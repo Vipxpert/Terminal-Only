@@ -4347,6 +4347,22 @@ def announce_scope_changes(me, ack=False):
             print("  [%s] %s from %s: %s" % (m["id"], m.get("kind", "message"), m.get("from", "?"), m.get("text", "")))
         for e in legacy:
             print("  %s from %s: %s" % (e["kind"], e["session"], e.get("text", "")))
+    if os.path.isfile(peer_messages_path()):
+        here_norm = _norm_ws(os.getcwd())
+        peers_doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+        peer_pending = [
+            m for m in pstore.get("msgs", [])
+            if _norm_ws(m.get("to_ws") or "") == here_norm
+            and (m.get("to_session") or "").lower() == me.lower()
+            and ((m.get("receipt") or {}).get("state") in ("queued", "delivered"))
+        ]
+        if peer_pending:
+            mark_peer_message_delivered([m["id"] for m in peer_pending])
+            print("\n=== PEER MESSAGES FOR THIS SESSION (from registered peer workspaces; @MSG_ACK <id> to acknowledge) ===")
+            for m in peer_pending:
+                from_alias = _peer_alias_for_ws(peers_doc, _norm_ws(m.get("from_ws") or ""), m.get("from_alias") or "peer")
+                print("  [%s] from %s:%s: %s" % (m["id"], from_alias, m.get("from_session", "?"), m.get("text", "")))
     if first:
         others = [(n, r["scope"]) for n, r in reg.items() if n != me and r.get("scope")]
         if others:
@@ -4528,6 +4544,171 @@ MSG_STATE_MAP = {"ack": "ack", "acknowledged": "ack", "accept": "accepted", "acc
 def messages_path():
     return os.path.join(HARNESS_DIR, "messages.json")
 
+def peer_dir():
+    # Comment (decision): store peer workspace aliases and cross-workspace PM-### messages outside both repos' private .git/llm_harness state so neither workspace commits transient chatter or couples its session registry
+    return os.environ.get("LLM_HARNESS_PEER_DIR") or os.path.join(os.path.expanduser("~"), ".llm_harness")
+
+def peers_path():
+    return os.path.join(peer_dir(), "peers.json")
+
+def peer_messages_path():
+    return os.path.join(peer_dir(), "peer_messages.json")
+
+def _norm_ws(path):
+    return os.path.normcase(os.path.abspath(path)) if path else ""
+
+def _peer_alias_for_ws(peers_doc, ws_norm, fallback=""):
+    for alias, info in sorted((peers_doc.get("peers") or {}).items()):
+        p = info.get("path") if isinstance(info, dict) else str(info or "")
+        if _norm_ws(p) == ws_norm:
+            return alias
+    return fallback or os.path.basename(ws_norm.rstrip("\\/")) or "peer"
+
+@contextlib.contextmanager
+def peer_bus_lock():
+    base = peer_dir()
+    os.makedirs(base, exist_ok=True)
+    path = os.path.join(base, "peer_bus.lock")
+    deadline = time.time() + LOCK_WAIT_S
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            break
+        except (FileExistsError, PermissionError):
+            try:
+                if time.time() - os.path.getmtime(path) > LOCK_STALE_S:
+                    os.remove(path)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError("could not get the peer bus lock at %s within %ds" % (path, LOCK_WAIT_S))
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+def peer_cli():
+    """User terminal command: harness.py --peer <alias> <workspace_path> | list | remove <alias>."""
+    args = sys.argv[1:]
+    i = args.index("--peer")
+    rest = [a for a in args[i + 1:] if not a.startswith("--")]
+    if not rest or rest[0].lower() == "list":
+        doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        peers = doc.get("peers") or {}
+        if not peers:
+            print("PEERS: none registered (add one with: harness.py --peer <alias> <workspace_path>)")
+            return
+        print("PEERS (%d):" % len(peers))
+        for alias, info in sorted(peers.items()):
+            p = info.get("path") if isinstance(info, dict) else str(info or "")
+            print("  %s -> %s" % (alias, p))
+        return
+    if rest[0].lower() in ("remove", "rm", "delete"):
+        if len(rest) < 2:
+            print("usage: harness.py --peer remove <alias>")
+            return
+        alias = re.sub(r"[^A-Za-z0-9_.-]+", "-", rest[1]).strip("-")
+        with peer_bus_lock():
+            doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+            peers = doc.setdefault("peers", {})
+            victim = next((k for k in peers if k.lower() == alias.lower()), None)
+            if not victim:
+                print("PEER NOT FOUND: %s" % alias)
+                return
+            del peers[victim]
+            save_json(peers_path(), doc)
+        print("PEER REMOVED: %s" % victim)
+        return
+    if len(rest) < 2:
+        print("usage: harness.py --peer <alias> <workspace_path> | list | remove <alias>")
+        return
+    alias = re.sub(r"[^A-Za-z0-9_.-]+", "-", rest[0]).strip("-")
+    target_ws = os.path.abspath(rest[1])
+    if not alias or not os.path.isdir(target_ws):
+        print("PEER REFUSED: alias '%s' invalid or workspace folder does not exist: %s" % (rest[0], rest[1]))
+        return
+    with peer_bus_lock():
+        doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        peers = doc.setdefault("peers", {})
+        existing = next((k for k in peers if k.lower() == alias.lower()), alias)
+        peers[existing] = {"path": target_ws, "added_at": time.time()}
+        save_json(peers_path(), doc)
+    print("PEER REGISTERED: %s -> %s" % (existing, target_ws))
+
+def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text, script_id):
+    with peer_bus_lock():
+        peers_doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        from_alias = _peer_alias_for_ws(peers_doc, _norm_ws(from_ws))
+        store = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+        key = "%s|%s|%s|%s|%s|%s" % (script_id or "", _norm_ws(from_ws), from_session, _norm_ws(to_ws), to_session.lower(), text)
+        if script_id:
+            for m in store.get("msgs", []):
+                if m.get("key") == key:
+                    return m["id"], True
+        store["seq"] = int(store.get("seq", 0)) + 1
+        mid = "PM-%03d" % store["seq"]
+        now = time.time()
+        rec = {
+            "id": mid,
+            "from_ws": os.path.abspath(from_ws),
+            "from_alias": from_alias,
+            "from_session": from_session,
+            "to_ws": os.path.abspath(to_ws),
+            "to_alias": to_alias,
+            "to_session": to_session,
+            "text": text,
+            "key": key,
+            "time": now,
+            "receipt": {"state": "queued", "note": "", "time": now},
+        }
+        store["msgs"] = (store.get("msgs", []) + [rec])[-500:]
+        save_json(peer_messages_path(), store)
+        return mid, False
+
+def mark_peer_message_delivered(ids):
+    if not ids:
+        return
+    want = {i.upper() for i in ids if i}
+    with peer_bus_lock():
+        store = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+        changed = False
+        now = time.time()
+        for m in store.get("msgs", []):
+            if (m.get("id") or "").upper() in want:
+                r = m.setdefault("receipt", {"state": "queued", "note": "", "time": now})
+                if r.get("state") == "queued":
+                    r["state"], r["time"] = "delivered", now
+                    changed = True
+        if changed:
+            save_json(peer_messages_path(), store)
+
+def _new_peer_replies_since(me, peer_ws, peer_sessions, since_ts):
+    if not os.path.isfile(peer_messages_path()):
+        return []
+    store = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+    here_norm = _norm_ws(os.getcwd())
+    peer_norm = _norm_ws(peer_ws)
+    sender_set = {s.lower() for s in (peer_sessions or []) if s}
+    out = []
+    for m in store.get("msgs", []):
+        if float(m.get("time") or 0) < since_ts:
+            continue
+        if _norm_ws(m.get("from_ws") or "") != peer_norm or _norm_ws(m.get("to_ws") or "") != here_norm:
+            continue
+        if (m.get("from_session") or "").lower() not in sender_set:
+            continue
+        if (m.get("to_session") or "").lower() != me.lower():
+            continue
+        out.append(m)
+    return out
+
 def mark_messages_delivered(me, ids):
     if not me or not ids:
         return
@@ -4571,9 +4752,34 @@ def apply_msg_acks(P):
         store = load_json(messages_path(), {"seq": 0, "msgs": []})
         by_id = {m["id"].upper(): m for m in store.get("msgs", []) if m.get("id")}
         changed = False
+        here_norm = _norm_ws(os.getcwd())
         for arg in P["msg_acks"]:
             parts = [x.strip() for x in arg.split("|")]
             mid = parts[0].upper() if parts else ""
+            if mid.startswith("PM-"):
+                with peer_bus_lock():
+                    pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+                    pm = next((m for m in pstore.get("msgs", []) if (m.get("id") or "").upper() == mid), None)
+                    if not pm:
+                        print("  [MSG_ACK] unknown peer message '%s'" % mid)
+                        continue
+                    if _norm_ws(pm.get("to_ws") or "") != here_norm or (pm.get("to_session") or "").lower() != me.lower():
+                        print("  [MSG_ACK] %s is not addressed to %s in this workspace" % (mid, me))
+                        continue
+                    state_tok = parts[1].lower() if len(parts) > 1 and parts[1] else "ack"
+                    if state_tok in MSG_STATE_MAP:
+                        st = MSG_STATE_MAP[state_tok]
+                        note = " | ".join(parts[2:]).strip()
+                    else:
+                        st = "ack"
+                        note = " | ".join(parts[1:]).strip()
+                    r = pm.setdefault("receipt", {"state": "queued", "note": "", "time": time.time()})
+                    r["state"], r["time"] = st, time.time()
+                    if note:
+                        r["note"] = note
+                    save_json(peer_messages_path(), pstore)
+                    print("  [MSG_ACK] %s -> %s (by %s)%s" % (mid, st, me, (": " + note) if note else ""))
+                continue
             if mid not in by_id:
                 print("  [MSG_ACK] unknown message '%s'" % mid)
                 continue
@@ -4663,10 +4869,14 @@ def wait_for_messages(P):
     if not me:
         print("  [WAIT_MSG REFUSED] @WAIT_MSG needs an @SESSION line.")
         return
-    # Comment (decision): resolve 'last'/empty IDs to messages sent in the same script so a single turn can send a question and wait for the reply or ack
-    sent_in_script = [m for m in (load_json(messages_path(), {"seq": 0, "msgs": []}) or {}).get("msgs", [])
-                      if m.get("from") == me and (not P.get("id") or m.get("key", "").startswith((P.get("id") or "") + "|"))]
-    default_mids = [m["id"] for m in sent_in_script]
+    # Comment (decision): resolve 'last'/empty IDs to messages sent in the same script (local M-### or peer PM-###) so a single turn can send a question and wait for the reply or ack
+    here_norm = _norm_ws(os.getcwd())
+    sent_local = [m for m in (load_json(messages_path(), {"seq": 0, "msgs": []}) or {}).get("msgs", [])
+                  if m.get("from") == me and (not P.get("id") or m.get("key", "").startswith((P.get("id") or "") + "|"))]
+    sent_peer = [m for m in ((load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {}).get("msgs", []) if os.path.isfile(peer_messages_path()) else [])
+                 if _norm_ws(m.get("from_ws") or "") == here_norm and (m.get("from_session") or "").lower() == me.lower() and (not P.get("id") or m.get("key", "").startswith((P.get("id") or "") + "|"))]
+    sent_all = sorted(sent_local + sent_peer, key=lambda m: float(m.get("time") or 0))
+    default_mids = [m["id"] for m in sent_all]
     for arg in P["wait_msgs"]:
         parts = [x.strip() for x in arg.split("|") if x.strip()]
         raw_id = parts[0] if parts else ""
@@ -4678,6 +4888,63 @@ def wait_for_messages(P):
                 target_st = "delivered" if pl == "delivered" else MSG_STATE_MAP.get(pl, pl)
             elif re.fullmatch(r"\d+(?:\.\d+)?s?", pl):
                 timeout_s = max(0.1, float(pl.rstrip("s")))
+        if mid.startswith("PM-"):
+            pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) if os.path.isfile(peer_messages_path()) else {"seq": 0, "msgs": []}
+            prec = next((m for m in pstore.get("msgs", []) if (m.get("id") or "").upper() == mid and _norm_ws(m.get("from_ws") or "") == here_norm and (m.get("from_session") or "").lower() == me.lower()), None)
+            if not prec:
+                print("  [WAIT_MSG] unknown peer message '%s'" % mid)
+                continue
+            peers_doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+            peer_alias = _peer_alias_for_ws(peers_doc, _norm_ws(prec.get("to_ws") or ""), prec.get("to_alias") or "peer")
+            to_label = "%s:%s" % (peer_alias, prec.get("to_session", "?"))
+            wait_started = time.time()
+            wait_info = {
+                "mids": [prec["id"]],
+                "targets": [prec.get("to_session", "")],
+                "target_state": target_st,
+                "session": me,
+                "started_at": wait_started,
+                "peer": True,
+                "to_ws": prec.get("to_ws", ""),
+                "to_alias": peer_alias,
+            }
+            _set_session_wait(me, wait_info)
+            want_rank = MSG_RANK.get(target_st, 2)
+            deadline = wait_started + timeout_s
+            reached, broken, replies = False, False, []
+            while True:
+                try:
+                    pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+                    prec = next((m for m in pstore.get("msgs", []) if (m.get("id") or "").upper() == prec["id"].upper()), prec)
+                    r = prec.get("receipt") or {}
+                    replies = _new_peer_replies_since(me, prec.get("to_ws") or "", [prec.get("to_session", "")], wait_started)
+                    if replies or MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank:
+                        reached = True
+                        break
+                    if time.time() >= deadline:
+                        break
+                    time.sleep(min(0.25, max(0.05, deadline - time.time())))
+                except KeyboardInterrupt:
+                    print("\n  [WAIT_PERSISTED] Ctrl+C ignored for breaking wait on [%s]; session %s remains locked until satisfied or broken with 'BREAK %s' (%s)" % (prec["id"], me, prec["id"], _format_wait_requirements(wait_info)))
+                    if _prompt_break_wait(wait_info):
+                        broken = True
+                        break
+            r = prec.get("receipt") or {}
+            print("\n=== WAIT_MSG: %s (target: %s) ===" % (prec["id"], target_st))
+            print("  %s: %s%s" % (to_label, r.get("state", "queued"), (" (" + r["note"] + ")") if r.get("note") else ""))
+            if replies:
+                mark_peer_message_delivered([m["id"] for m in replies])
+                for rep_m in replies:
+                    print("  [REPLY] [%s] from %s:%s: %s" % (rep_m["id"], peer_alias, rep_m.get("from_session", "?"), rep_m.get("text", "")))
+            if reached:
+                _set_session_wait(me, None)
+                print("  [WAIT_MSG] reached")
+            elif broken:
+                _set_session_wait(me, None)
+                print("  [WAIT_BROKEN] user broke wait on [%s] (%s)" % (prec["id"], _format_wait_requirements(wait_info)))
+            else:
+                print("  [WAIT_MSG] timed out after %gs (session %s remains in waiting_msg until satisfied or broken with 'BREAK %s')" % (timeout_s, me, prec["id"]))
+            continue
         store = load_json(messages_path(), {"seq": 0, "msgs": []})
         rec = next((m for m in store.get("msgs", []) if (m.get("id") or "").upper() == mid), None)
         if not rec:
@@ -4787,6 +5054,31 @@ def send_messages(P):
                     log_event({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid})
                 print("  [SENT] broadcast [%s] to %s: %s" % (mid, ", ".join(targets), text))
                 continue
+            if kind == "message" and ":" in raw_to:
+                raw_peer, raw_sess = [x.strip() for x in raw_to.split(":", 1)]
+                peer_alias = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_peer).strip("-")
+                target_sess = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_sess).strip("-")
+                peers_doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+                peers_map = peers_doc.get("peers") or {}
+                matched_alias = next((k for k in peers_map if k.lower() == peer_alias.lower()), None)
+                if not matched_alias or not target_sess or not text:
+                    why_peer = ("unknown peer '%s' (register it at the terminal with: harness.py --peer %s <workspace_path>)" % (raw_peer, peer_alias or "<alias>")) if not matched_alias else ("no target session after ':'" if not target_sess else "no text")
+                    print("  [NOT SENT] peer message to '%s': %s" % (raw_to, why_peer))
+                    continue
+                pinfo = peers_map[matched_alias]
+                to_ws = pinfo.get("path") if isinstance(pinfo, dict) else str(pinfo or "")
+                if not to_ws or not os.path.isdir(to_ws):
+                    print("  [NOT SENT] peer message to '%s': registered workspace missing on disk (%s)" % (raw_to, to_ws))
+                    continue
+                if _norm_ws(to_ws) == _norm_ws(os.getcwd()) and target_sess.lower() == me.lower():
+                    print("  [NOT SENT] peer message to '%s': cannot send to self" % raw_to)
+                    continue
+                mid, dup = record_peer_message(os.getcwd(), me, to_ws, matched_alias, target_sess, text, P.get("id"))
+                if dup:
+                    print("  [SENT (duplicate)] peer message [%s] to %s:%s: %s" % (mid, matched_alias, target_sess, text))
+                    continue
+                print("  [SENT] peer message [%s] to %s:%s: %s" % (mid, matched_alias, target_sess, text))
+                continue
             to = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
             if to not in reg or to == me or not text:
                 print("  [NOT SENT] %s to '%s': %s" % (kind, parts[0], "no text" if to in reg and to != me else "no other session by that name (see the sessions list)"))
@@ -4821,22 +5113,40 @@ def enforce_session_wait(P):
     target_st = w.get("target_state", "ack")
     want_rank = MSG_RANK.get(target_st, 2)
     started_at = float(w.get("started_at") or 0)
-    store = load_json(messages_path(), {"seq": 0, "msgs": []})
-    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
-    replies = _new_replies_since(me, w.get("targets") or [], started_at)
-    all_ok = bool(mids) and all(
-        (mid.upper() in by_id) and (by_id[mid.upper()].get("receipts") or {}) and
-        all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in (by_id[mid.upper()].get("receipts") or {}).values())
-        for mid in mids
-    )
-    if replies or all_ok:
-        _set_session_wait(me, None)
-        if replies:
-            mark_messages_delivered(me, [m["id"] for m in replies])
-            for rep_m in replies:
-                print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
-        print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
-        return
+    if w.get("peer"):
+        pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) if os.path.isfile(peer_messages_path()) else {"seq": 0, "msgs": []}
+        by_id = {(m.get("id") or "").upper(): m for m in pstore.get("msgs", [])}
+        replies = _new_peer_replies_since(me, w.get("to_ws") or "", w.get("targets") or [], started_at)
+        all_ok = bool(mids) and all(
+            (mid.upper() in by_id) and MSG_RANK.get(((by_id[mid.upper()].get("receipt") or {}).get("state", "queued")), 0) >= want_rank
+            for mid in mids
+        )
+        if replies or all_ok:
+            _set_session_wait(me, None)
+            if replies:
+                mark_peer_message_delivered([m["id"] for m in replies])
+                alias = w.get("to_alias") or "peer"
+                for rep_m in replies:
+                    print("  [REPLY] [%s] from %s:%s: %s" % (rep_m["id"], alias, rep_m.get("from_session", "?"), rep_m.get("text", "")))
+            print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
+            return
+    else:
+        store = load_json(messages_path(), {"seq": 0, "msgs": []})
+        by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
+        replies = _new_replies_since(me, w.get("targets") or [], started_at)
+        all_ok = bool(mids) and all(
+            (mid.upper() in by_id) and (by_id[mid.upper()].get("receipts") or {}) and
+            all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in (by_id[mid.upper()].get("receipts") or {}).values())
+            for mid in mids
+        )
+        if replies or all_ok:
+            _set_session_wait(me, None)
+            if replies:
+                mark_messages_delivered(me, [m["id"] for m in replies])
+                for rep_m in replies:
+                    print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
+            print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
+            return
     req = _format_wait_requirements(w)
     primary = mids[0] if mids else "WAIT"
     if _prompt_break_wait(w):
@@ -7307,8 +7617,8 @@ def print_card(shell, workspace):
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
   @SCOPE_END    @SESSION_END                      release this session's scope / end the session; refused while its changes are uncommitted, unless followed by 'handover'; @SESSION_END also waits for blocked work listed under WAITING ON, unless followed by 'drop'
-  @MESSAGE <session | *> | <text>                 sends a tracked message (M-###, idempotent on replay) to one session or broadcasts to all active sessions with '*'; receipts track queued -> delivered -> ack -> accepted/rejected -> completed
-  @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for message <id> (default: ack)
+  @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered --peer workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
+  @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits up to 90s (default) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
@@ -7627,6 +7937,8 @@ def main():
         return agent_allow_cli()
     if "--link" in sys.argv[1:]:
         return link_cli()
+    if "--peer" in sys.argv[1:]:
+        return peer_cli()
     if "--merge" in sys.argv[1:]:
         return merge_session_cli()
     for flag in ("--release", "--unbrake"):
