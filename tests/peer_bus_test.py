@@ -65,6 +65,11 @@ def main():
     wait_out = proc.communicate(timeout=15)[0].decode("utf-8", "replace")
     check("@WAIT_MSG last wakes on peer reply PM-003", "=== WAIT_MSG: PM-002" in wait_out and "[REPLY] [PM-003] from orig:advisor: HR-ATT-001 allows grace period 15m" in wait_out and "[WAIT_MSG] reached" in wait_out, wait_out)
 
+    plist = run(ws_clone, "builder", "@PEER list", env_extra=env)
+    pnoterm = run(ws_clone, "builder", "@PEER extra " + ws_orig, env_extra=env)
+    pagent = run(ws_clone, "builder", "@PEER extra " + ws_orig, env_extra=dict(env, LLM_HARNESS_AGENT="test-host"))
+    check("in-script @PEER list works, @PEER registration requires terminal confirmation, and auto-shell refuses @PEER", "[PEER] 2 registered:" in plist and "[PEER NOT CHANGED] it needs you at a terminal to answer" in pnoterm and "[PEER REFUSED]" in pagent, plist + pnoterm + pagent)
+
     rm = subprocess.run([sys.executable, HARNESS, "--peer", "remove", "orig"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")
     check("--peer remove deletes alias", "PEER REMOVED: orig" in rm, rm)
 

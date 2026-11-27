@@ -748,7 +748,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1026,6 +1026,8 @@ def parse_payload(txt):
             P["git_init"] = arg or True
         elif d == "SIDE":
             P["side"] = True
+        elif d == "PEER":
+            P["peer"] = arg.strip() or "list"
         elif d == "STEWARD":
             P["steward"] = arg.strip().lower() or "status"
         elif d == "TAKEOVER":
@@ -2877,8 +2879,8 @@ def run_command(cmd, timeout, shell):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|auto|agent-allow)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link and --steward are the user's own commands, typed in their terminal; a script never runs them.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward and --peer are CLI commands; use in-script @PEER instead, never inside @RUN.")
         return
     if agent_mode():
         # Comment (decision): host permissions are not a sandbox, so in agent mode the harness itself is the gate: only an allowlisted program, named without a path, with arguments matching its pattern in full, run directly with no shell (so no operators, no cd, no second command)
@@ -4641,6 +4643,84 @@ def peer_cli():
         peers[existing] = {"path": target_ws, "added_at": time.time()}
         save_json(peers_path(), doc)
     print("PEER REGISTERED: %s -> %s" % (existing, target_ws))
+
+def peer_directive(P):
+    """@PEER <alias> <workspace_path> | list | remove <alias>: register, list, or remove peer workspaces inside a script with user confirmation at the terminal."""
+    raw = (P.get("peer") or "").strip()
+    if not raw or raw.lower() == "list":
+        doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        peers = doc.get("peers") or {}
+        if not peers:
+            print("  [PEER] none registered (register with: @PEER <alias> <workspace_path>)")
+            return
+        print("  [PEER] %d registered:" % len(peers))
+        for alias, info in sorted(peers.items()):
+            p = info.get("path") if isinstance(info, dict) else str(info or "")
+            print("    %s -> %s" % (alias, p))
+        return
+    if agent_mode():
+        print("  [PEER REFUSED] auto-shell cannot register or remove peer workspaces; ask the user to run @PEER in a chat script.")
+        return
+    if P.get("side") or P.get("repeatable"):
+        print("  [PEER REFUSED] a @SIDE or @REPEATABLE script cannot change peer registrations. Nothing changed.")
+        return
+    m_rm = re.match(r"^(?:remove|rm|delete)\s+(\S+)\s*$", raw, re.I)
+    if m_rm:
+        alias = re.sub(r"[^A-Za-z0-9_.-]+", "-", m_rm.group(1)).strip("-")
+        doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+        peers = doc.get("peers") or {}
+        victim = next((k for k in peers if k.lower() == alias.lower()), None)
+        if not victim:
+            print("  [PEER NOT FOUND] %s" % alias)
+            return
+        ans = ask_console("\nThe AI asks to remove peer workspace '%s'.\nPress Enter to agree, or type n to keep it: " % victim)
+        if ans is None:
+            print("  [PEER NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+            return
+        if ans.strip().lower() in ("", "y", "yes"):
+            with peer_bus_lock():
+                doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+                peers = doc.setdefault("peers", {})
+                victim = next((k for k in peers if k.lower() == alias.lower()), None)
+                if victim:
+                    del peers[victim]
+                    save_json(peers_path(), doc)
+            print("  [PEER REMOVED] %s" % victim)
+        else:
+            print("  [PEER NOT CHANGED] you answered no; '%s' stays registered." % victim)
+        return
+    m_add = re.match(r"^(\S+)\s+(.+)$", raw)
+    if not m_add:
+        print("  [PEER REFUSED] expected @PEER <alias> <workspace_path>, @PEER list, or @PEER remove <alias>.")
+        return
+    alias = re.sub(r"[^A-Za-z0-9_.-]+", "-", m_add.group(1)).strip("-")
+    target_ws = os.path.abspath(m_add.group(2).strip().strip('"').strip("'"))
+    if not alias or not os.path.isdir(target_ws):
+        print("  [PEER REFUSED] alias '%s' invalid or workspace folder does not exist: %s" % (m_add.group(1), m_add.group(2).strip()))
+        return
+    doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+    peers = doc.get("peers") or {}
+    existing = next((k for k in peers if k.lower() == alias.lower()), None)
+    if existing:
+        cur_p = peers[existing].get("path") if isinstance(peers[existing], dict) else str(peers[existing] or "")
+        if _norm_ws(cur_p) == _norm_ws(target_ws):
+            print("  [PEER] '%s' is already registered -> %s; nothing to ask" % (existing, cur_p))
+            return
+    # Comment (decision): a script can propose a peer workspace link, but only the user's answer at the terminal creates or updates it
+    ans = ask_console("\nThe AI asks to register peer workspace '%s' -> %s.\nPress Enter to agree, or type n to cancel: " % (alias, target_ws))
+    if ans is None:
+        print("  [PEER NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+        return
+    if ans.strip().lower() in ("", "y", "yes"):
+        with peer_bus_lock():
+            doc = load_json(peers_path(), {"peers": {}}) or {"peers": {}}
+            peers = doc.setdefault("peers", {})
+            key_name = existing or alias
+            peers[key_name] = {"path": target_ws, "added_at": time.time()}
+            save_json(peers_path(), doc)
+        print("  [PEER REGISTERED] %s -> %s" % (key_name, target_ws))
+    else:
+        print("  [PEER NOT CHANGED] you answered no; nothing registered.")
 
 def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text, script_id):
     with peer_bus_lock():
@@ -6485,7 +6565,7 @@ def expand_text_ops(P):
 
 def side_allowed(P):
     """A @SIDE script may only read, search and @RUN: no file, note, goal, git or undo actions."""
-    return not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P["brake_ack"] or P["verdicts"] or P["campaigns"] or P.get("steward") or P.get("takeover") or P.get("borrow") or P.get("reclaim") or P.get("unclaim") or P.get("guide") or P.get("milestone"))
+    return not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P["brake_ack"] or P["verdicts"] or P["campaigns"] or (P.get("peer") and P.get("peer").lower() != "list") or P.get("steward") or P.get("takeover") or P.get("borrow") or P.get("reclaim") or P.get("unclaim") or P.get("guide") or P.get("milestone"))
 
 def side_run_path(raw_txt):
     return os.path.join(runs_dir(), "side_%s.json" % payload_key(raw_txt)[:16])
@@ -6553,7 +6633,7 @@ def idle_script(P):
 
 def read_only(P):
     """True when a script only reads: no file, note, goal, git, undo or @RUN actions."""
-    return not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["runs"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P["brake_ack"] or P["verdicts"] or P["campaigns"] or P.get("steward") or P.get("takeover") or P.get("borrow") or P.get("reclaim") or P.get("unclaim") or P.get("guide") or P.get("milestone"))
+    return not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["runs"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P["brake_ack"] or P["verdicts"] or P["campaigns"] or (P.get("peer") and P.get("peer").lower() != "list") or P.get("steward") or P.get("takeover") or P.get("borrow") or P.get("reclaim") or P.get("unclaim") or P.get("guide") or P.get("milestone"))
 
 def load_state():
     """Numbering and shell from the machine-local state file; the goal from .llm_harness/goal.md, which travels with the project."""
@@ -7617,7 +7697,8 @@ def print_card(shell, workspace):
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
   @SCOPE_END    @SESSION_END                      release this session's scope / end the session; refused while its changes are uncommitted, unless followed by 'handover'; @SESSION_END also waits for blocked work listed under WAITING ON, unless followed by 'drop'
-  @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered --peer workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
+  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
+  @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits up to 90s (default) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
@@ -8069,6 +8150,8 @@ def main():
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
     enforce_session_wait(P)
     enforce_brake(P)
+    if P.get("peer"):
+        peer_directive(P)
     send_messages(P)
     apply_msg_acks(P)
     wait_for_messages(P)
