@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- @RUN now refuses --inspect (and its refusal names --auto and --agent-allow too) as a flag only the user may type, so an AI cannot switch inspect mode on or off.
+
 - Inspect mode: the user's own --inspect on|off <folder> keeps all harness state for that project under ~/.llm_harness/inspect/ so nothing is written in it (no .llm_harness, no tokens.json, no .git/llm_harness; the upstream fetch and automatic memory commits are off, git runs without optional locks), and only reads and searches run there: file edits, @RUN, git changes and undo are refused.
 
 - A replay now prints the state of the session's open message waits after the saved output (each message, each recipient's receipt, any reply text, whether the rule is met) and never re-sends; @SESSION_END is refused while a message wait is open (drop or handover still ends it).
