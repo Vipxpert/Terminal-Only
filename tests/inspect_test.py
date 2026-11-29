@@ -40,6 +40,8 @@ def main():
     cli("--inspect", "off", ws)
     out = run("@LIST_DIR /")
     check("after --inspect off the harness writes its usual state in the project again", "INSPECT MODE" not in out and ".llm_harness" in os.listdir(ws), (out, os.listdir(ws)))
+    out = run("@RUN python harness.py --inspect on .")
+    check("@RUN cannot run --inspect, so an AI cannot switch inspect mode on or off", "[REFUSED]" in out and "--inspect" in out and "user's own commands" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 
