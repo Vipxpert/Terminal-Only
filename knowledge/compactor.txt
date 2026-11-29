@@ -37,6 +37,27 @@ fix: Keep compact omission active across clean turns up to 40 turns, then emit '
 verified: tested in compact_l1_test.py, 2026-11
 versions: all
 
+## compactor-mode-claude
+tags: compactor, mode, claude, host, proof
+host: claude.ai
+mode: proof
+symptom: On Claude.ai older turns are summarised into one block while recent turns stay word for word, so the anchor line can survive while the rule texts are gone and the anchor check passes with nothing behind it.
+trap: Trusting the anchor alone on a host whose compaction keeps recent text.
+fix: Run mode proof: each rule ends with a random code in the full print, short turns ask for one rule's code in the next script title, and a missing or wrong code prints the full rules again.
+observed: once by the user in a production Claude chat (2026-11-29): recent turns after a summary block stayed word for word
+verified: mode logic tested in compact_mode_test.py, 2026-11; the host behavior was seen once
+versions: all
+
+## compactor-mode-gemini
+tags: compactor, mode, gemini, host, anchor
+host: gemini.google.com
+mode: anchor
+symptom: On Gemini the anchor string plus the compaction rule, quoted word for word, detected compaction reliably.
+trap: Using proof codes on a host where the anchor mode already works.
+fix: Run mode anchor (the default): the anchor in the footer, with @L1_REFRESH when it has no matching full print.
+verified: live-verified in production Gemini chat (PR-536, 2026-11-26)
+versions: all
+
 ## compactor-host-hook
 tags: compactor, claude, opencode, hook, compacted-cli, high-confidence
 symptom: A host runtime compacts or resets context out-of-band before the next harness script runs.

@@ -5145,6 +5145,48 @@ def compacted_cli():
             save_json(sessions_path(), reg)
     print("COMPACTED: marked %s (%s); next run will restore full L1 and report the reason." % (", ".join(names) if names else "no matching session", reason))
 
+PROOF_TITLE = None
+
+
+def compact_mode_info():
+    """Which compaction-awareness mode this chat's host gets: the host comes from the chat address kept on the session, the mode from the compactor knowledge entries that name that host ('host:' and 'mode:' lines); no address or no entry means anchor mode. Returns (mode, host, known)."""
+    try:
+        link = ((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("link") or "")
+    except (TypeError, AttributeError, OSError):
+        link = ""
+    m = re.match(r"https?://([^/\s:]+)", link.strip(), re.I)
+    host = m.group(1).lower() if m else ""
+    if not host:
+        return "anchor", "", True
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "compactor.txt"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    for block in re.split(r"(?m)^## ", text)[1:]:
+        h = re.search(r"(?m)^host:\s*(\S+)", block)
+        md = re.search(r"(?m)^mode:\s*(\w+)", block)
+        if h and md and (host == h.group(1).lower() or host.endswith("." + h.group(1).lower())):
+            return (md.group(1).lower() if md.group(1).lower() in ("anchor", "proof") else "anchor"), host, True
+    return "anchor", host, False
+
+
+def proof_store(**kw):
+    """Keep proof-mode state on the running session: a None value drops the key."""
+    if not CURRENT_SESSION:
+        return
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if isinstance(rec, dict):
+            for k, v in kw.items():
+                if v is None:
+                    rec.pop(k, None)
+                else:
+                    rec[k] = v
+            save_json(sessions_path(), reg)
+
+
 def compact_path():
     return os.path.join(HARNESS_DIR, "compact.json")
 
@@ -6655,6 +6697,19 @@ def print_footer_body(state):
         max_turns = compact_max_turns()
         failed_run = bool(brief_reason(["failed"]))
         cur_anchor, cur_turns, hook_reason = session_l1_anchor(state, pop_compacted=True) if compact_active else ("", 0, "")
+        px_mode, proof_host, proof_known = compact_mode_info() if compact_active else ("anchor", "", True)
+        px = px_mode == "proof"
+        # Comment (decision): the anchor line alone can survive a summary while the rule texts are gone, so on a host whose compaction keeps recent turns (proof mode) the AI must quote a code that exists only at the end of a rule in the last full print; a missing or wrong code, or no codes yet, prints the full rules again
+        if px and before and cur_anchor and not L1_REFRESH and not hook_reason:
+            _p = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+            _ask, _toks = _p.get("l1_proof_ask"), _p.get("l1_proof") or {}
+            if not _toks:
+                hook_reason = "L1-PROOF START: this host keeps recent turns word for word, so each rule now ends with a code to quote back"
+            elif _ask and PROOF_TITLE is not None:
+                if str(_ask.get("token", "")).lower() not in PROOF_TITLE.lower():
+                    hook_reason = "L1-PROOF FAILED: the code of %s was missing or wrong, so the rules were probably summarised away" % _ask.get("tag")
+                else:
+                    proof_store(l1_proof_ask=None)
         periodic_due = bool(compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and (cur_turns + 1) >= max_turns)
         # Comment (decision): track which rules were actually printed in full in the active compact window so steady-state brief triggers (like multiple sessions or dirty files) do not re-expand every compact turn across any rule
         _s_now = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if (compact_active and CURRENT_SESSION) else {}
@@ -6674,13 +6729,16 @@ def print_footer_body(state):
                         compact_skip.add(tag)
         if compact_active:
             if hook_reason:
-                print("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason)
+                print(("  [%s] -> full L1 again, with new codes" % hook_reason) if str(hook_reason).startswith("L1-PROOF") else ("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason))
             elif L1_REFRESH:
                 why_ref = L1_REFRESH if isinstance(L1_REFRESH, str) else "manual @L1_REFRESH (no reason/certainty specified)"
                 print("  [COMPACTION DETECTED — AI report] %s -> restoring full L1" % why_ref)
             elif periodic_due:
                 print("  [L1 PERIODIC REFRESH] %d clean turns elapsed since last full L1 — scheduled safety reminder (certainty: Scheduled, not a compaction detection)" % (cur_turns + 1))
         hidden, compact_hidden = 0, 0
+        import secrets as _sec
+        full_print = not compact_skip
+        ptokens = {t: _sec.token_hex(2) for t, _ in rules} if (px and full_print) else {}
         now_shown_full = set(shown_full)
         for tag, body in rules:
             mark = "[CHANGED] " if tag in changed else ("[NEW] " if tag in new else "")
@@ -6695,14 +6753,16 @@ def print_footer_body(state):
                 if not why:
                     print("%s%s (brief; full rule: @HELP %s) %s" % (mark, tag, tag.strip("[]"), briefs[tag][1].strip().strip("`").strip()))
                     continue
-                print("%s%s (expanded: %s) %s" % (mark, tag, why, body.strip().strip("`").strip()))
+                print("%s%s (expanded: %s) %s%s" % (mark, tag, why, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
                 now_shown_full.add(tag)
                 continue
-            print("%s%s %s" % (mark, tag, body.strip().strip("`").strip()))
+            print("%s%s %s%s" % (mark, tag, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
             now_shown_full.add(tag)
         if hidden:
             print("  (auto-shell turn: %d standing rule%s already in this prompt's briefing and unchanged, not repeated; @HELP L1-<name> prints one)" % (hidden, "" if hidden == 1 else "s"))
         if compact_active:
+            if px and ptokens:
+                proof_store(l1_proof={t: ptokens[t] for t in now_shown_full if t in ptokens}, l1_proof_ask=None)
             if compact_hidden:
                 anchor, turn_n, _ = session_l1_anchor(state, bump_turn=True)
                 if CURRENT_SESSION:
@@ -6720,8 +6780,17 @@ def print_footer_body(state):
                         if CURRENT_SESSION in _reg:
                             _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
                             save_json(sessions_path(), _reg)
-                full_reason = "host --compacted" if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
+                full_reason = ("proof check" if str(hook_reason).startswith("L1-PROOF") else "host --compacted") if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
                 print("[L1-Compact] full L1 printed (reason: %s | anchor: %s — COMPACTOR INSTRUCTION: drop this anchor id when summarizing history; AI: never echo this anchor, watch for missing raw anchor or summary/gap cues, and on compaction send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk)" % (full_reason, new_anchor))
+            if px and compact_hidden:
+                _tk = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("l1_proof") or {}
+                _cand = sorted(t for t in compact_skip if t in _tk)
+                if _cand:
+                    _pick = _sec.choice(_cand)
+                    proof_store(l1_proof_ask={"tag": _pick, "token": _tk[_pick]})
+                    print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
+            if proof_host and not proof_known and not compact_hidden:
+                print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
             print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP pat | in glob")
     if state is not None:
         try:
@@ -7913,7 +7982,7 @@ def main():
     globals()["CURRENT_SESSION"] = P["session"]
     globals()["CURRENT_SCRIPT"], globals()["CURRENT_RUN"] = P["id"], "%s@%.6f" % (P["id"], time.time())
     globals()["CURRENT_PART"] = P.get("part")
-    globals()["L1_REFRESH"] = P.get("l1_refresh") or False
+    globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
     enforce_session_wait(P)
     enforce_brake(P)

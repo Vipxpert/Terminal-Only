@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- Compaction awareness has modes chosen per host: the host comes from the chat's address and its mode from compactor knowledge entries (host: and mode: lines). Gemini and unknown hosts keep the anchor mode (an unknown host gets a note to report what it saw); claude.ai runs proof mode, where each rule ends with a random code in the full print, short turns ask for one rule's code in the next script title, and a missing or wrong code prints the full rules again with [L1-PROOF FAILED]. No new directive.
+
 - @RUN now refuses --inspect (and its refusal names --auto and --agent-allow too) as a flag only the user may type, so an AI cannot switch inspect mode on or off.
 
 - Inspect mode: the user's own --inspect on|off <folder> keeps all harness state for that project under ~/.llm_harness/inspect/ so nothing is written in it (no .llm_harness, no tokens.json, no .git/llm_harness; the upstream fetch and automatic memory commits are off, git runs without optional locks), and only reads and searches run there: file edits, @RUN, git changes and undo are refused.
