@@ -4024,6 +4024,8 @@ def sym_range(path, sym):
     return None if note else (lo, hi)
 
 def auto_commit_memory(P):
+    if INSPECT_DIR:
+        return
     """In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it: no chat lists these files in its own commits, so they would never travel with the project. Left alone, with a note, on a protected branch, during an unfinished git operation, on a detached HEAD, and when .gitignore hides them."""
     if MODE != "git":
         return
@@ -4140,6 +4142,11 @@ def apply_scope_change(P):
         if P["session_end"] and rec.get("waiting") and not re.search(r"\b(drop|handover)\b", str(P["session_end"]).lower()):
             print("  [SESSION END REFUSED] this session still waits on blocked work: %s" % "; ".join("/%s (held by %s)" % (w["path"], w["owner"]) for w in rec["waiting"][:6]))
             print("  -> finish it once it is free, or end with '@SESSION_END drop' to give it up and tell the user what is left undone.")
+            return
+        # Comment (decision): an unanswered message is an open obligation, so the session cannot end while its wait is open, the same as while blocked work waits
+        if P["session_end"] and rec.get("waiting_msg") and not re.search(r"\b(drop|handover)\b", str(P["session_end"]).lower()):
+            print("  [SESSION END REFUSED] this session still waits for an answer to: %s" % ", ".join((rec.get("waiting_msg") or {}).get("mids") or []))
+            print("  -> wait for the ack or reply (or ask the user to type BREAK), or end with '@SESSION_END drop' and tell the user what is left unanswered.")
             return
         if P["session_end"] or P["scope_end"]:
             pending = own_uncommitted(me)
@@ -4892,6 +4899,25 @@ def send_messages(P):
                 log_event({"session": me, "kind": kind, "to": to, "text": text})
                 print("  [SENT] %s to %s: %s" % (kind, to, text))
         save_json(sessions_path(), reg)
+
+def replay_wait_note(me):
+    """After a replay's saved output: where the session's open message waits stand now. Prints only; nothing is re-sent and nothing is cleared."""
+    if not me:
+        return
+    w = (load_json(sessions_path(), {}).get(me) or {}).get("waiting_msg")
+    if not w:
+        return
+    met, rows, replies = _wait_status(w, me)
+    print("\n  === WAIT STATE (replay; nothing was re-sent) ===")
+    for row_mid, to, st, note in rows:
+        print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
+    for rep_m in replies:
+        print("    reply [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
+    if met:
+        print("  the rule is met: the next script clears the wait (%s)" % _format_wait_requirements(w))
+    else:
+        print("  still waiting: the lock holds on the next script until it is met or the user types BREAK (%s)" % _format_wait_requirements(w))
+
 
 def enforce_session_wait(P):
     """If a previous @WAIT_MSG was interrupted (e.g. terminal closed/killed), keep the session blocked until the awaited receipt/reply arrives or the user types BREAK <M-###>."""
@@ -6721,6 +6747,52 @@ def enter_workspace(path):
     set_mode("git" if os.path.isfile(os.path.join(".git", "HEAD")) or os.path.isfile(".git") else "nogit")
     return None
 
+INSPECT_DIR = ""
+
+
+def inspect_registry_path():
+    return os.path.join(os.path.expanduser("~"), ".llm_harness", "inspect.json")
+
+
+def apply_inspect():
+    """In a folder the user put in inspect mode (--inspect on <folder>), every piece of harness state lives under ~/.llm_harness/inspect/<name>-<id>/ and nothing is written in the project."""
+    global INSPECT_DIR, HARNESS_DIR, SHARED_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, WORKSPACE_NOTES_DIR, WORKSPACE_NOTES_PATH, GOAL_PATH
+    INSPECT_DIR = ""
+    full = os.path.normcase(os.path.abspath("."))
+    if not (load_json(inspect_registry_path(), {}) or {}).get(full):
+        return
+    import hashlib
+    d = os.path.join(os.path.expanduser("~"), ".llm_harness", "inspect", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(full))[:30] + "-" + hashlib.sha1(full.encode("utf-8")).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    INSPECT_DIR = HARNESS_DIR = SHARED_DIR = WORKSPACE_NOTES_DIR = d
+    HISTORY_DIR = os.path.join(d, "history")
+    STATE_PATH = os.path.join(d, "state.json")
+    CONFIG_PATH = os.path.join(d, "config.json")
+    GRAPH_PATH = os.path.join(d, "graph.json")
+    WORKSPACE_NOTES_PATH = os.path.join(d, "notes.md")
+    GOAL_PATH = os.path.join(d, "goal.md")
+    # Comment (constraint): the automatic upstream fetch writes into .git, and git status may refresh .git/index unless optional locks are off; inspect mode must touch neither
+    os.environ["LLM_HARNESS_FETCH"] = "off"
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+
+
+def inspect_cli():
+    """--inspect on|off <folder>: the user's own switch, kept on this machine outside every project; no directive reaches it."""
+    args = [a for a in sys.argv[1:] if a != "--inspect"]
+    if len(args) != 2 or args[0].lower() not in ("on", "off") or not os.path.isdir(os.path.expanduser(args[1])):
+        print("usage: harness.py --inspect on|off <existing project folder>")
+        return
+    full = os.path.normcase(os.path.abspath(os.path.expanduser(args[1])))
+    reg = load_json(inspect_registry_path(), {}) or {}
+    if args[0].lower() == "on":
+        reg[full] = True
+    else:
+        reg.pop(full, None)
+    os.makedirs(os.path.dirname(inspect_registry_path()), exist_ok=True)
+    save_json(inspect_registry_path(), reg)
+    print("inspect mode %s for %s: %s" % (args[0].lower(), full, "the harness keeps all its state under ~/.llm_harness/inspect and refuses edits, @RUN, git changes and undo there" if args[0].lower() == "on" else "the harness writes its usual state in the project again"))
+
+
 def set_mode(mode):
     """git mode keeps harness state in the checkout's git folder (llm_harness/), no-git mode in .llm_harness next to the notes. In a git worktree the numbering and its lock live in the repository's common git folder, shared by every worktree; sessions, scopes, the undo journal and saved runs stay with each worktree, because each has its own files."""
     global MODE, HARNESS_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, SHARED_DIR, GIT_DIR
@@ -6739,6 +6811,7 @@ def set_mode(mode):
     STATE_PATH = os.path.join(SHARED_DIR, "state.json")
     CONFIG_PATH = os.path.join(HARNESS_DIR, "config.json")
     GRAPH_PATH = os.path.join(HARNESS_DIR, "graph.json")
+    apply_inspect()
 
 def mode_label():
     if MODE != "git":
@@ -7704,6 +7777,8 @@ def main():
         return new_turn_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
+    if "--inspect" in sys.argv[1:]:
+        return inspect_cli()
     if "--link" in sys.argv[1:]:
         return link_cli()
     if "--merge" in sys.argv[1:]:
@@ -7733,6 +7808,12 @@ def main():
         print("  [REFUSED] %s Nothing was run." % err)
         return print_footer(None)
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
+    if INSPECT_DIR:
+        print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
+        blocked = [k for k in ("ops", "runs", "git", "undo", "git_init") if P.get(k)]
+        if blocked:
+            print("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.")
+            return print_footer(None)
     state = load_state()
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies
     if agent_mode() and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
@@ -7763,7 +7844,7 @@ def main():
         if prior:
             print("  [REPLAY] this @SIDE script already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:")
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             return print_footer(state)
         print("  [SIDE] runs outside the numbering: no script number used, nothing journaled")
     elif P["num"] is None:
@@ -7780,7 +7861,7 @@ def main():
         if prior:
             print("  [REPLAY] [%s] already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:" % prior.get("id"))
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
             return print_footer(state)
         assign_number(P, state)
@@ -7802,7 +7883,7 @@ def main():
         elif same:
             print("  [REPLAY] [%s] already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:" % P["id"])
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             return print_footer(state)
         elif prior or not read_only(P):
             print("  [STALE OR DUPLICATE SCRIPT] [%s] is not newer than the last executed script [%s]. Nothing was run." % (P["id"], state["last_id"]))
