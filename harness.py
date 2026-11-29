@@ -4597,14 +4597,31 @@ def apply_msg_acks(P):
         if changed:
             save_json(messages_path(), store)
 
-def _set_session_wait(me, wait_info):
+def _set_session_wait(me, wait_info, clear_mids=None):
+    """A new wait joins the session's open one (each message keeps its own rule); clear_mids drops only those messages; neither drops the whole wait."""
     if not me:
         return
     with state_lock():
         reg = load_json(sessions_path(), {})
         if me in reg:
-            if wait_info:
+            cur = reg[me].get("waiting_msg")
+            # Comment (invariant): one session can wait on several messages at once; overwriting the record would silently drop an earlier unanswered message
+            if wait_info and cur and cur.get("mids"):
+                merged = dict(cur)
+                merged["mids"] = list(cur["mids"]) + [m for m in wait_info.get("mids") or [] if m not in cur["mids"]]
+                merged["targets"] = sorted(set(cur.get("targets") or []) | set(wait_info.get("targets") or []))
+                merged["rules"] = dict(cur.get("rules") or {}, **(wait_info.get("rules") or {}))
+                merged["correlated"] = list(cur.get("correlated") or []) + [m for m in wait_info.get("correlated") or [] if m not in (cur.get("correlated") or [])]
+                reg[me]["waiting_msg"] = merged
+            elif wait_info:
                 reg[me]["waiting_msg"] = wait_info
+            elif clear_mids and cur:
+                left = [m for m in cur.get("mids") or [] if m not in clear_mids]
+                if left:
+                    cur["mids"] = left
+                    reg[me]["waiting_msg"] = cur
+                else:
+                    reg[me].pop("waiting_msg", None)
             else:
                 reg[me].pop("waiting_msg", None)
             save_json(sessions_path(), reg)
@@ -4613,6 +4630,10 @@ def _set_session_wait(me, wait_info):
 def _format_wait_requirements(w):
     mids = ", ".join(w.get("mids") or []) or "(none)"
     targets = ", ".join(w.get("targets") or []) or "(any)"
+    corr = [m for m in (w.get("mids") or []) if m in (w.get("correlated") or [])]
+    if corr:
+        rules = ", ".join("%s=%s" % (m, (w.get("rules") or {}).get(m, "ack")) for m in corr)
+        return "msgs=%s | recipients=%s | rules %s (ack = an ack or a reply; reply = a reply naming the message; both = an ack and such a reply)" % (mids, targets, rules)
     return "msgs=%s | recipients=%s | target_state=%s or reply_to=%s" % (mids, targets, w.get("target_state", "ack"), w.get("session", ""))
 
 
@@ -4641,7 +4662,7 @@ def _prompt_break_wait(w):
     return norm in valid
 
 
-def _new_replies_since(me, senders, since_ts):
+def _new_replies_since(me, senders, since_ts, mid=None):
     store = load_json(messages_path(), {"seq": 0, "msgs": []})
     sender_set = {s.lower() for s in (senders or []) if s}
     out = []
@@ -4650,16 +4671,64 @@ def _new_replies_since(me, senders, since_ts):
             continue
         if (m.get("from") or "").lower() not in sender_set:
             continue
+        if mid and not re.search(r"\b%s\b" % re.escape(mid), m.get("text") or "", re.I):
+            continue
         rcpts = m.get("receipts") or {}
         if me in rcpts or "*" in rcpts:
             out.append(m)
     return out
 
 
-def wait_for_messages(P):
-    if not P.get("wait_msgs"):
+def _queue_auto_wait(P, mid, text, wait_rule):
+    # Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
+    if re.match(r"\s*re[:\s]+M-\d+", text or "", re.I):
         return
+    rule, secs = wait_rule or ("ack", None)
+    P.setdefault("auto_waits", []).append((mid, rule, secs))
+
+
+def _wait_status(w, me):
+    """Whether a wait's rule is met, per recipient: its receipt state and its reply (one naming the message when the wait correlates, any later message otherwise). Returns (met, [(to, state, note)], replies)."""
+    store = load_json(messages_path(), {"seq": 0, "msgs": []})
+    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
+    rules, correlated = w.get("rules") or {}, set(w.get("correlated") or [])
+    want = MSG_RANK.get(w.get("target_state", "ack"), 2)
+    started = float(w.get("started_at") or 0)
+    mids = w.get("mids") or []
+    met, rows, replies = bool(mids), [], []
+    for mid in mids:
+        rec = by_id.get(mid.upper()) or {}
+        rcpts = rec.get("receipts") or {}
+        if not rcpts:
+            met = False
+            continue
+        corr, rule = mid in correlated, rules.get(mid, "ack")
+        since = float(rec.get("time") or started) if corr else started
+        per = {to: _new_replies_since(me, [to], since, mid if corr else None) for to in rcpts}
+        any_rep = any(per.values())
+        for to, r in sorted(rcpts.items()):
+            reps = per[to]
+            replies += [m for m in reps if m not in replies]
+            ranked = MSG_RANK.get(r.get("state", "queued"), 0) >= want
+            # Comment (decision): an uncorrelated @WAIT_MSG keeps its old meaning: any reply from any recipient ends it
+            if not corr:
+                ok = ranked or any_rep
+            elif rule == "both":
+                ok = ranked and bool(reps)
+            elif rule == "reply":
+                ok = bool(reps)
+            else:
+                ok = ranked or bool(reps)
+            met = met and ok
+            rows.append((mid, to, r.get("state", "queued"), r.get("note", "")))
+    return met, rows, replies
+
+
+def wait_for_messages(P):
     me = P.get("session")
+    explicit = list(P.get("wait_msgs") or [])
+    if not explicit and not P.get("auto_waits"):
+        return
     if not me:
         print("  [WAIT_MSG REFUSED] @WAIT_MSG needs an @SESSION line.")
         return
@@ -4667,14 +4736,25 @@ def wait_for_messages(P):
     sent_in_script = [m for m in (load_json(messages_path(), {"seq": 0, "msgs": []}) or {}).get("msgs", [])
                       if m.get("from") == me and (not P.get("id") or m.get("key", "").startswith((P.get("id") or "") + "|"))]
     default_mids = [m["id"] for m in sent_in_script]
-    for arg in P["wait_msgs"]:
+    # Comment (invariant): an explicit @WAIT_MSG on a message (also through 'last') replaces that message's automatic wait, so one message never gets two waits
+    explicit_ids = set()
+    for x in explicit:
+        first = (x.split("|")[0] or "").strip()
+        explicit_ids.add(first.upper() if first and first.lower() != "last" else (default_mids[-1].upper() if default_mids else ""))
+    autos = [a for a in (P.get("auto_waits") or []) if a[0].upper() not in explicit_ids]
+    # Comment (decision): the in-script wait for an automatic one is short (30s by default) because the lock on later scripts is what enforces it; it only catches a quick answer
+    auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "30")
+    args = explicit + ["%s | rule:%s | %s" % (mid, rule, secs or auto_secs) for mid, rule, secs in autos]
+    for arg in args:
         parts = [x.strip() for x in arg.split("|") if x.strip()]
         raw_id = parts[0] if parts else ""
         mid = raw_id.upper() if raw_id and raw_id.lower() != "last" else (default_mids[-1] if default_mids else "")
-        target_st, timeout_s = "ack", 90.0
+        target_st, timeout_s, rule, correlate = "ack", 90.0, "ack", False
         for p in parts[1:]:
             pl = p.lower()
-            if pl in ("delivered", "ack", "accepted", "rejected", "done", "complete", "completed"):
+            if pl.startswith("rule:"):
+                rule, correlate = pl[5:], True
+            elif pl in ("delivered", "ack", "accepted", "rejected", "done", "complete", "completed"):
                 target_st = "delivered" if pl == "delivered" else MSG_STATE_MAP.get(pl, pl)
             elif re.fullmatch(r"\d+(?:\.\d+)?s?", pl):
                 timeout_s = max(0.1, float(pl.rstrip("s")))
@@ -4690,23 +4770,19 @@ def wait_for_messages(P):
             "targets": sorted(rcpts.keys()),
             "target_state": target_st,
             "session": me,
-            "started_at": wait_started,
+            # Comment (invariant): a correlated wait counts replies from the message's own time, so a reply that arrives before the wait loop starts is not missed
+            "started_at": float(rec.get("time") or wait_started) if correlate else wait_started,
+            "rules": {rec["id"]: rule},
+            "correlated": [rec["id"]] if correlate else [],
         }
         _set_session_wait(me, wait_info)
-        want_rank = MSG_RANK.get(target_st, 2)
         deadline = wait_started + timeout_s
-        reached, broken, replies = False, False, []
+        reached, broken = False, False
         # Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
         while True:
             try:
-                store = load_json(messages_path(), {"seq": 0, "msgs": []})
-                rec = next((m for m in store.get("msgs", []) if (m.get("id") or "").upper() == rec["id"].upper()), rec)
-                rcpts = rec.get("receipts") or {}
-                replies = _new_replies_since(me, rcpts.keys(), wait_started)
-                if replies or (rcpts and all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in rcpts.values())):
-                    reached = True
-                    break
-                if time.time() >= deadline:
+                reached = _wait_status(wait_info, me)[0]
+                if reached or time.time() >= deadline:
                     break
                 time.sleep(min(0.25, max(0.05, deadline - time.time())))
             except KeyboardInterrupt:
@@ -4714,19 +4790,20 @@ def wait_for_messages(P):
                 if _prompt_break_wait(wait_info):
                     broken = True
                     break
-        print("\n=== WAIT_MSG: %s (target: %s) ===" % (rec["id"], target_st))
-        for to, r in sorted(rcpts.items()):
-            print("  %s: %s%s" % (to, r.get("state", "queued"), (" (" + r["note"] + ")") if r.get("note") else ""))
+        reached, rows, replies = _wait_status(wait_info, me)
+        print("\n=== WAIT_MSG: %s (target: %s) ===" % (rec["id"], ("rule " + rule) if correlate else target_st))
+        for row_mid, to, st, note in rows:
+            print("  %s: %s%s" % (to, st, (" (" + note + ")") if note else ""))
         if replies:
             mark_messages_delivered(me, [m["id"] for m in replies])
             for rep_m in replies:
                 print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
-        if reached:
-            _set_session_wait(me, None)
-            print("  [WAIT_MSG] reached")
-        elif broken:
-            _set_session_wait(me, None)
+        if broken:
+            _set_session_wait(me, None, clear_mids=[rec["id"]])
             print("  [WAIT_BROKEN] user broke wait on [%s] (%s)" % (rec["id"], _format_wait_requirements(wait_info)))
+        elif reached:
+            _set_session_wait(me, None, clear_mids=[rec["id"]])
+            print("  [WAIT_MSG] reached")
         else:
             print("  [WAIT_MSG] timed out after %gs (session %s remains in waiting_msg until satisfied or broken with 'BREAK %s')" % (timeout_s, me, rec["id"]))
 
@@ -4774,12 +4851,19 @@ def send_messages(P):
             parts = [x.strip() for x in arg.split("|")]
             raw_to = parts[0].strip() if parts else ""
             text = " | ".join(parts[1:]).strip()
+            wait_rule = None
+            if kind == "message" and len(parts) > 2:
+                wm = re.fullmatch(r"wait\s+(ack|reply|both)(?:\s+(\d+(?:\.\d+)?)s?)?", parts[-1].strip().lower())
+                if wm:
+                    wait_rule = (wm.group(1), wm.group(2))
+                    text = " | ".join(parts[1:-1]).strip()
             if kind == "message" and raw_to == "*":
                 targets = sorted(n for n, r in reg.items() if n != me and not r.get("unclaimed"))
                 if not targets or not text:
                     print("  [NOT SENT] broadcast to '*': %s" % ("no text" if targets else "no other active sessions"))
                     continue
                 mid, dup = record_message(me, targets, text, P.get("id"), broadcast=True)
+                _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] broadcast [%s] to %s: %s" % (mid, ", ".join(targets), text))
                     continue
@@ -4798,6 +4882,7 @@ def send_messages(P):
                 reg[to]["brake"] = {"from": me, "text": text}
             if kind == "message":
                 mid, dup = record_message(me, [to], text, P.get("id"), broadcast=False)
+                _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] message [%s] to %s: %s" % (mid, to, text))
                     continue
@@ -4818,18 +4903,8 @@ def enforce_session_wait(P):
     if not w:
         return
     mids = w.get("mids") or []
-    target_st = w.get("target_state", "ack")
-    want_rank = MSG_RANK.get(target_st, 2)
-    started_at = float(w.get("started_at") or 0)
-    store = load_json(messages_path(), {"seq": 0, "msgs": []})
-    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
-    replies = _new_replies_since(me, w.get("targets") or [], started_at)
-    all_ok = bool(mids) and all(
-        (mid.upper() in by_id) and (by_id[mid.upper()].get("receipts") or {}) and
-        all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in (by_id[mid.upper()].get("receipts") or {}).values())
-        for mid in mids
-    )
-    if replies or all_ok:
+    met, rows, replies = _wait_status(w, me)
+    if met:
         _set_session_wait(me, None)
         if replies:
             mark_messages_delivered(me, [m["id"] for m in replies])
@@ -4844,6 +4919,10 @@ def enforce_session_wait(P):
         print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (primary, req))
         return
     print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI." % (me, primary, req, primary))
+    for row_mid, to, st, note in rows:
+        print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
+    for rep_m in replies:
+        print("    reply so far [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
     for op in P.get("ops") or []:
         op["blocked"] = "session %s is locked in @WAIT_MSG (%s)" % (me, req)
 
