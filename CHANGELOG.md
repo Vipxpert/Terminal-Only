@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- Inspect mode: the user's own --inspect on|off <folder> keeps all harness state for that project under ~/.llm_harness/inspect/ so nothing is written in it (no .llm_harness, no tokens.json, no .git/llm_harness; the upstream fetch and automatic memory commits are off, git runs without optional locks), and only reads and searches run there: file edits, @RUN, git changes and undo are refused.
+
+- A replay now prints the state of the session's open message waits after the saved output (each message, each recipient's receipt, any reply text, whether the rule is met) and never re-sends; @SESSION_END is refused while a message wait is open (drop or handover still ends it).
+
 - Every @MESSAGE now makes its sender wait: an optional last part '| wait ack|reply|both [secs]' sets the rule (ack by default, and a reply also counts as an ack); the script ends with a short wait (30s by default) and an unmet wait keeps locking the sender's later changes until it is met or the user types BREAK at the terminal. Replies are matched by the message id they name ('re M-104 ...'), a reply or an ack never creates a wait, and the lock shows each recipient's receipt and any reply so far.
 
 - Auto-shell (`agent_mode`) now follows compaction-aware L1 across `--new-turn` prompts (80-turn periodic safety ceiling, falling back to per-prompt `agent_quiet` only when `--compact off`), chat mode's periodic safety ceiling is increased from 40 to 50 turns, and `[L1-Syntax]` plus `workflow_commands.txt` standing rules now surface hybrid-turn packing, Tree/`Refs`/`Check` navigation, `@GREP ... | in <glob>`, `@MILESTONE`, `@GIT_PULL rebase|merge`, and agent `@L1_REFRESH` cues across compactions.

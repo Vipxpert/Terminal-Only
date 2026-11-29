@@ -46,6 +46,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - @TEXT_REPLACE refuses old text under 12 characters, so renaming .sql to .csv in one test took 15 whole-line replacements, and a three-character token in the pull test needed whole statements again; a short token with a stated count could be allowed. (2026-11-22)
 
 ## Deferred
+- Inspect mode (first slice built): --inspect is not yet in the user-only list that @RUN refuses in chat mode, so an AI could run --inspect off from another workspace; the code-graph cache is not redirected outside the project; project git hooks or config may still write, so the guarantee covers what the harness does. (2026-11-29)
 - A MODE: chat line in the chat flow's handshake waits for the desktop's P-323 merge, which adds its states line at the same place in the handshake. The hook-without-shell mismatch warning is dropped: inside Claude Code the harness now switches to auto-shell by itself. Code comments still say agent mode; the AGENT TURN marker stays because the hooks read it. (2026-11-24)
 - OpenCode adapter (adapters/opencode, V2 plugin for 2.4.1) has project detection, the tool guard and a global install from setup, but none of it has run in OpenCode: run the trial in its README (main agent, subagent, Code Mode, Batch, ordinary project); to confirm there: where the session's subpath sits, that @opencode/plugin resolves from the global plugin folder, and that the here-string pipeline matches the exact-command check. (2026-11-24)
 
