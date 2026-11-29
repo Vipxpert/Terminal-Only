@@ -122,6 +122,7 @@
     ├── msg_wait_test.py (Every @MESSAGE makes its sender wait and locks its later changes; an ack releases an ack wait; only a reply naming the message releases a reply wait and its text is shown; a reply creates no wait; BREAK clears one)
     ├── msg_wait_replay_test.py (A replayed message script prints the wait's state after its saved output without sending again, and @SESSION_END is refused while a wait is open)
     ├── inspect_test.py (In a folder under --inspect on, a read leaves the project untouched with state kept under ~/.llm_harness/inspect, edits and @RUN are refused, and --inspect off restores the usual state; runs on a fake home)
+    ├── compact_mode_test.py (The host comes from the chat address and its mode from the compactor knowledge: a claude.ai chat runs proof mode with a code ending each rule, a quiz on short turns and a full reprint on a missing code; a gemini chat keeps the anchor mode)
     ├── history_test.py (@HISTORY <session> [| files] [| n] lists a session's recent journaled scripts, filters by session, supports '| files' and '| n', and reflects @UNDO status)
     ├── compact_l1_test.py (Compaction-aware L1 in chat (50-turn ceiling) and auto-shell across --new-turn prompts (80-turn ceiling), footer-only anchor, full user-note omission, steady-state expansion deduplication, @L1_REFRESH reason/certainty reporting, --compacted host-hook CLI, and --compact off opt-out)
     ├── probe_relative_test.py (Anchor-relative @PROBE slicing: +N top-down, -N bottom-up, A-B relative range, and N single relative line)
