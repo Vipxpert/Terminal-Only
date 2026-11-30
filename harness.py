@@ -1923,6 +1923,22 @@ def upstream_status():
         return None
     return {"up": up, "ahead": ahead, "behind": behind, "files": run_git(["diff", "--name-only", "HEAD...@{u}"])[1].splitlines()}
 
+def install_stale_line():
+    """The footer's INSTALL STALE line: this workspace holds its own harness.py (the harness project) and it differs from the running, installed one, so a pull or an edit has not been installed yet. Silent everywhere else, in inspect mode, and when the files match; it only reads."""
+    if MODE != "git" or INSPECT_DIR:
+        return
+    ws = os.path.abspath("harness.py")
+    if not os.path.isfile(ws) or os.path.normcase(ws) == os.path.normcase(SELF_PATH):
+        return
+    try:
+        with open(ws, "rb") as a, open(SELF_PATH, "rb") as b:
+            same = hashlib.sha256(a.read()).digest() == hashlib.sha256(b.read()).digest()
+    except OSError:
+        return
+    if not same:
+        print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run setup.cmd (or setup.sh) ===" % SELF_PATH)
+
+
 def unpushed_age_line():
     """The footer's UNPUSHED line: commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit). It prints when the branch is only ahead too, which upstream_line does not, and it never fetches."""
     if MODE != "git":
@@ -7127,6 +7143,7 @@ def print_footer_body(state):
             print("=== GIT POLICY: on branch %s%s | protected: %s%s ===" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else ""))
     if rules:
         upstream_line(CURRENT_SESSION)
+        install_stale_line()
         unpushed_age_line()
         account_hint()
     if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:
