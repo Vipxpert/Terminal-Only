@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a waiting session now reads typed keys on Windows, so typing BREAK <id> and pressing Enter stops the wait without Ctrl+C (the wait loop used to read no input at all), and a wait saved by an older version counts replies from its message's own time, so one already answered clears by itself.
+
 - fix: a message to a session in another project folder (@MESSAGE <peer>:<session>) now makes its sender wait for a reply like a local message (it queued no wait before), a reply wait is met only by a reply, and the wait lock polls peer waits too.
 
 - Every @MESSAGE now makes its sender wait for a reply by default (the harness cannot tell a request from a notice by its wording, so this replaces the question-mark rule); a pure notice says '| wait ack'. The take-over, stewardship and borrow terminal questions now say what they do before they ask.

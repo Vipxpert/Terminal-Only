@@ -5235,7 +5235,7 @@ def _wait_status(w, me):
             met = False
             continue
         corr, rule = mid in correlated, rules.get(mid, "ack")
-        since = float(rec.get("time") or started) if corr else started
+        since = float(rec.get("time") or started)
         per = {to: _new_replies_since(me, [to], since, mid if corr else None) for to in rcpts}
         any_rep = any(per.values())
         for to, r in sorted(rcpts.items()):
@@ -5538,6 +5538,44 @@ def replay_wait_note(me):
         print("  still waiting: the lock holds on the next script until it is met or the user types BREAK (%s)" % _format_wait_requirements(w))
 
 
+_TYPED_KEYS = []
+
+
+def _poll_typed(secs):
+    """Wait up to secs seconds while reading keys typed at the Windows console (echoed, edited with Backspace); returns the finished line when Enter is pressed, else None. Elsewhere it only sleeps, and Ctrl+C opens the break prompt."""
+    if os.name != "nt" or not os.isatty(1):
+        time.sleep(secs)
+        return None
+    import msvcrt
+    end = time.time() + secs
+    while time.time() < end:
+        if not msvcrt.kbhit():
+            time.sleep(0.05)
+            continue
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            line = "".join(_TYPED_KEYS)
+            del _TYPED_KEYS[:]
+            sys.__stdout__.write("\n")
+            sys.__stdout__.flush()
+            return line
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch == "\x08":
+            if _TYPED_KEYS:
+                _TYPED_KEYS.pop()
+                sys.__stdout__.write("\b \b")
+                sys.__stdout__.flush()
+            continue
+        if ch in ("\x00", "\xe0"):
+            msvcrt.getwch()
+            continue
+        _TYPED_KEYS.append(ch)
+        sys.__stdout__.write(ch)
+        sys.__stdout__.flush()
+    return None
+
+
 def _poll_session_wait(me, w):
     """Keep a locked session waiting until its message wait is met: at a terminal without a time limit, in auto-shell up to 600s (LLM_HARNESS_WAIT_POLL=<seconds> forces polling, for tests). Ctrl+C opens the break prompt: Enter keeps waiting, BREAK <id> stops. Returns 'met', 'broken', 'timeout' or 'skipped'."""
     forced = os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip()
@@ -5548,7 +5586,7 @@ def _poll_session_wait(me, w):
     else:
         return "skipped"
     mids = w.get("mids") or []
-    print("  [WAIT_MSG] session %s is waiting on [%s] (%s); this continues by itself when the answer arrives. Ctrl+C, then type BREAK %s, stops waiting." % (me, ", ".join(mids), _format_wait_requirements(w), mids[0] if mids else ""))
+    print("  [WAIT_MSG] session %s is waiting on [%s] (%s); this continues by itself when the answer arrives. To stop waiting, type BREAK %s and press Enter." % (me, ", ".join(mids), _format_wait_requirements(w), mids[0] if mids else ""))
     deadline = time.time() + limit
     while True:
         try:
@@ -5567,7 +5605,11 @@ def _poll_session_wait(me, w):
                 return "met"
             if time.time() >= deadline:
                 return "timeout"
-            time.sleep(min(0.5, max(0.05, deadline - time.time())))
+            typed = _poll_typed(min(0.5, max(0.05, deadline - time.time())))
+            if typed is not None and " ".join(typed.upper().split()) in ({"BREAK"} | {"BREAK " + x.upper() for x in mids}):
+                _set_session_wait(me, None)
+                print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (mids[0] if mids else "WAIT", _format_wait_requirements(w)))
+                return "broken"
         except KeyboardInterrupt:
             if _prompt_break_wait(w):
                 _set_session_wait(me, None)
