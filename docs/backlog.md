@@ -46,6 +46,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - @TEXT_REPLACE refuses old text under 12 characters, so renaming .sql to .csv in one test took 15 whole-line replacements, and a three-character token in the pull test needed whole statements again; a short token with a stated count could be allowed. (2026-11-22)
 
 ## Deferred
+- tests/agent_restrict_test.py runs "python -V": where @RUN uses bash (WSL on the work desktop) only python3 exists, so 2 of its 6 checks fail until a python link is on the PATH (6/6 with one, P-751); make the test use whichever of python or python3 exists. (2026-11-30)
 - N015 remaining: @HELP cards for @INSPECT and @AGENT_ALLOW; the confirmed path of @PEER, @ATTACH and @INSPECT is untested because tests have no terminal. (2026-11-30)
 - Edits in a normal attached folder can be undone with '@UNDO <n> | name::' (built) (the journal is kept under ~/.llm_harness/inspect/<name>-<id>/history with the pre-edit snapshots); still open: @DELETE_FILE, @RENAME and @TEXT_REPLACE there, and attached_context duplicates the state redirect of attached_read (merge them once both are tested). (2026-11-30)
 - @ATTACH reads are built (name:: on @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE and @PROBE; @XREF is not covered); still to build: edits across folders checked against each folder's own mode and scope, an @HELP card for @ATTACH, and an in-script way to confirm a mode change. (2026-11-30)
