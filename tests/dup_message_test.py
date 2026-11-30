@@ -19,7 +19,7 @@ def main():
     run(ws, "beta", "boot", "@LIST_DIR /")
     first = run(ws, "alpha", "first", "@MESSAGE beta | status update")
     second = run(ws, "alpha", "second try", "@MESSAGE beta | status update")
-    ok = "[SENT] message [M-001]" in first and "[SENT (duplicate)] message [M-001]" in second and "M-002" not in second
+    ok = "[SENT] message [M-001]" in first and "[SENT (duplicate)] message [M-001]" in second and "M-002" not in second and "timed out" not in second
     print("%s an identical message from a second script is not sent twice" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    ..." + (first + second)[-1400:].replace("\n", "\n    "))

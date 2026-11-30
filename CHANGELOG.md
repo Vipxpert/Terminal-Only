@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a message sent again as a duplicate (same script pasted again, or identical text within 10 minutes) no longer queues a new wait, so a script pasted again after BREAK cannot trap its sender in a second wait on the same message.
+
 - fix: a script refused because its @WORKSPACE line is missing (or the folder does not exist) now prints the refusal and one pointer line, not every standing rule and note again; runs with a workspace are unchanged.
 
 - fix: a message is no longer sent twice when the same sender sends identical text to the same recipients within 10 minutes (a script cancelled during its wait never saved its run, so pasting it again re-sent its messages under new ids); the sender reuses the old id and waits on it. LLM_HARNESS_DUP_SECS changes the window, 0 turns it off.

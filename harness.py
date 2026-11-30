@@ -5491,7 +5491,8 @@ def send_messages(P):
                     print("  [NOT SENT] broadcast to '*': %s" % ("no text" if targets else "no other active sessions"))
                     continue
                 mid, dup = record_message(me, targets, text, P.get("id"), broadcast=True)
-                _queue_auto_wait(P, mid, text, wait_rule)
+                if not dup:
+                    _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] broadcast [%s] to %s: %s" % (mid, ", ".join(targets), text))
                     continue
@@ -5519,7 +5520,8 @@ def send_messages(P):
                     print("  [NOT SENT] peer message to '%s': cannot send to self" % raw_to)
                     continue
                 mid, dup = record_peer_message(os.getcwd(), me, to_ws, matched_alias, target_sess, text, P.get("id"))
-                _queue_auto_wait(P, mid, text, wait_rule)
+                if not dup:
+                    _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] peer message [%s] to %s:%s: %s" % (mid, matched_alias, target_sess, text))
                     continue
@@ -5536,7 +5538,9 @@ def send_messages(P):
                 reg[to]["brake"] = {"from": me, "text": text}
             if kind == "message":
                 mid, dup = record_message(me, [to], text, P.get("id"), broadcast=False)
-                _queue_auto_wait(P, mid, text, wait_rule)
+                # Comment (invariant): a duplicate is a message already sent, so it must not queue a second wait; otherwise pasting a script again after BREAK trapped its sender in a new wait on the same message
+                if not dup:
+                    _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] message [%s] to %s: %s" % (mid, to, text))
                     continue
