@@ -4,6 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- A script that commits a path and also edits it now prints [COMMIT ORDER] naming the file: commits run before edits, so the edit lands after the commit and stays uncommitted.
+
+- setup.sh now also refuses to install when harness.py or workflow_commands.txt has a real merge conflict marker at the start of a line, the same as setup.cmd.
+
+- setup.cmd now refuses to install when harness.py or workflow_commands.txt has a real merge conflict marker at the start of a line, and says nothing was installed, so an unfinished merge can no longer replace a working harness with a broken one.
+
 - Cross-workspace peer messaging (in-script `@PEER <alias> <workspace_path> | list | remove <alias>` confirmed at the terminal, plus `--peer` CLI, stored outside both repos in `~/.llm_harness/peers.json` + `peer_messages.json`): sessions in registered peer workspaces can exchange tracked `PM-###` messages (`@MESSAGE <peer>:<session> | <text>`), receive incoming peer messages in `=== PEER MESSAGES FOR THIS SESSION ===`, acknowledge receipts (`@MSG_ACK PM-###`), and wait for receipts or replies (`@WAIT_MSG PM-### | last`).
 - Compaction awareness has modes chosen per host: the host comes from the chat's address and its mode from compactor knowledge entries (host: and mode: lines). Gemini and unknown hosts keep the anchor mode (an unknown host gets a note to report what it saw); claude.ai runs proof mode, where each rule ends with a random code in the full print, short turns ask for one rule's code in the next script title, and a missing or wrong code prints the full rules again with [L1-PROOF FAILED]. No new directive.
 

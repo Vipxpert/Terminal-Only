@@ -57,6 +57,13 @@ if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -
     echo "WARNING: git pull did not complete. Installing the files that are already here."
     PULL_FAILED=1
 fi
+# Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
+for f in harness.py workflow_commands.txt; do
+    if [ -f "$SOURCE_DIR/$f" ] && grep -Eq '^(<<<<<<<|>>>>>>>) ' "$SOURCE_DIR/$f"; then
+        echo "ERROR: $f has unresolved merge conflict markers, so nothing was installed. Finish the merge first."
+        exit 1
+    fi
+done
 TARGET_DIR="$HOME/.llm_harness"
 
 for file in harness.py workflow_commands.txt; do

@@ -64,6 +64,14 @@ for %%F in (harness.py workflow_commands.txt) do (
     )
 )
 
+:: Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
+for %%F in (harness.py workflow_commands.txt) do (
+    findstr /b /r /c:"<<<<<<< " /c:">>>>>>> " "%SOURCE_DIR%%%F" >nul 2>&1
+    if not errorlevel 1 (
+        echo ERROR: %%F has unresolved merge conflict markers, so nothing was installed. Finish the merge first.
+        goto :failed
+    )
+)
 call :getver "%SOURCE_DIR%harness.py" AVAILABLE
 call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
 echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%

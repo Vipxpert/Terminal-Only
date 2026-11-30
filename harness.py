@@ -4263,6 +4263,17 @@ def own_scope_covers(me, rel):
     sc = (load_json(sessions_path(), {}).get(me) or {}).get("scope") or {}
     return granted(me, rel) or any(scope_path_covers(rel, e) for e in sc.get("paths", []))
 
+def commit_order_warning(P):
+    """Git operations run before file edits in one script, so an edit to a path the same script commits lands after the commit and stays uncommitted: say so. A warning only."""
+    norm = lambda p: str(p).strip().replace("\\", "/").lstrip("/") if p else ""
+    edited = {norm(p) for op in P["ops"] for p in (op.get("file"), op.get("to")) if norm(p)}
+    if not edited:
+        return
+    hit = sorted({norm(p) for op in P["git"] for p in (op.get("paths") or []) if norm(p) in edited})
+    if hit:
+        print("  [COMMIT ORDER] this script commits and also edits: %s. Commits run first, so those edits land after the commit and stay uncommitted; put the edit in an earlier script, or commit them in the next one." % ", ".join("/" + h for h in hit))
+
+
 def guard_ops(P):
     """Refuse file changes that fall inside another session's declared scope, unless the user granted them."""
     if not P["ops"]:
@@ -8413,6 +8424,7 @@ def main():
         milestone_directive(P)
     if P["git_init"] and not agent_mode():
         git_init(P["git_init"])
+    commit_order_warning(P)
     git_ok = False
     if P["undo"] and (P["ops"] or P["git"]):
         print("  [REFUSED] @UNDO must be in its own script (probes, searches, notes and @RUN may ride along). No changes were made.")
