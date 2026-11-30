@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- File edits are now refused when the upstream has newer changes to the same file (pull and resolve first); other files stay editable, and nothing is refused during an unfinished merge or rebase or in inspect mode.
+
 - The footer now prints an UNPUSHED line when this checkout has commits its upstream lacks and the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit), also when the branch is only ahead and the UPSTREAM line stays silent.
 
 - A script that commits a path and also edits it now prints [COMMIT ORDER] naming the file: commits run before edits, so the edit lands after the commit and stays uncommitted.

@@ -4296,12 +4296,33 @@ def commit_order_warning(P):
         print("  [COMMIT ORDER] this script commits and also edits: %s. Commits run first, so those edits land after the commit and stay uncommitted; put the edit in an earlier script, or commit them in the next one." % ", ".join("/" + h for h in hit))
 
 
+def incoming_files():
+    """Files the upstream's new commits change, when this checkout is behind and no merge or rebase is unfinished (resolving conflicts must stay possible); empty otherwise and in inspect mode."""
+    if MODE != "git" or INSPECT_DIR:
+        return set()
+    if run_git(["rev-parse", "-q", "--verify", "MERGE_HEAD"])[0] == 0:
+        return set()
+    if any(os.path.isdir(os.path.join(GIT_DIR, d)) for d in ("rebase-merge", "rebase-apply")):
+        return set()
+    st = upstream_status()
+    return {str(f).strip().replace("\\", "/").lstrip("/") for f in st["files"]} if st else set()
+
+
 def guard_ops(P):
     """Refuse file changes that fall inside another session's declared scope, unless the user granted them."""
     if not P["ops"]:
         return
     warned, blocked = set(), []
+    # Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
+    incoming = incoming_files()
     for op in P["ops"]:
+        for path in (op.get("file"), op.get("to")):
+            hit = path.strip().replace("\\", "/").lstrip("/") if path else ""
+            if hit and hit in incoming:
+                op["blocked"] = "GitHub has newer changes to /%s: bring them in first with @GIT_PULL (@GIT_PULL merge when diverged), resolve any conflict, then resend" % hit
+                break
+        if op.get("blocked"):
+            continue
         for path in (op.get("file"), op.get("to")):
             rel = path.strip().replace("\\", "/").lstrip("/") if path else ""
             owner, sc = scope_owner(rel, P["session"], op) if rel else (None, None)
