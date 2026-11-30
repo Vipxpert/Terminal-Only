@@ -5243,6 +5243,8 @@ def _queue_auto_wait(P, mid, text, wait_rule):
     if re.match(r"\s*re[:\s]+M-\d+", text or "", re.I):
         return
     # Comment (decision): the harness cannot tell a request from a notice by its wording, so every message waits for a reply by default; a pure notice says '| wait ack', and a reply ('re M-###') creates no wait
+    if wait_rule and wait_rule[0] == "none":
+        return
     rule, secs = wait_rule or ("reply", None)
     P.setdefault("auto_waits", []).append((mid, rule, secs))
 
@@ -5481,7 +5483,7 @@ def send_messages(P):
             text = " | ".join(parts[1:]).strip()
             wait_rule = None
             if kind == "message" and len(parts) > 2:
-                wm = re.fullmatch(r"wait\s+(ack|reply|both)(?:\s+(\d+(?:\.\d+)?)s?)?", parts[-1].strip().lower())
+                wm = re.fullmatch(r"wait\s+(ack|reply|both|none)(?:\s+(\d+(?:\.\d+)?)s?)?", parts[-1].strip().lower())
                 if wm:
                     wait_rule = (wm.group(1), wm.group(2))
                     text = " | ".join(parts[1:-1]).strip()
@@ -8900,7 +8902,6 @@ def main():
         peer_directive(P)
     send_messages(P)
     apply_msg_acks(P)
-    wait_for_messages(P)
     print_ping(P)
     if P["scope"] is not None:
         apply_scope_change(dict(P, scope_end=False, session_end=False))
@@ -8997,6 +8998,8 @@ def main():
     record_verdicts(P)
     for pr in P["probes"]:
         timed(attached_read, run_probe, pr)
+    # Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
+    wait_for_messages(P)
     for h in P["helps"]:
         print_help(h, state.get("shell") or shell)
     for arg in P["verdict_lists"]:
