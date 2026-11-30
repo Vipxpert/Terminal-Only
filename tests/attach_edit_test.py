@@ -50,7 +50,7 @@ def main():
     check("an edit naming an unknown folder is refused as not attached", "no attached folder named 'nowhere'" in out, out)
     before = snapshot(nor)
     out = run("@NEW_FILE nor:: /b.txt\nx\n@END_NEW_FILE")
-    check("an edit to a normal folder is refused as not built yet and the folder is unchanged", "are not built yet" in out and snapshot(nor) == before, out)
+    check("an edit to a normal folder is refused without a scope claim and the folder is unchanged", "with @SCOPE <aim>" in out and snapshot(nor) == before, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- @FILE with @HUNK and @NEW_FILE now work in a normal attached folder ('name:: /path'), once the session has claimed the file with '@SCOPE <aim> | name::/path' (no space after the colons): the edit runs inside the folder with the undo journal and state kept outside it, paths that leave the folder or reach .git or .llm_harness are refused, and delete, rename and text replace stay refused there.
+
 - An edit whose path starts with 'name::' (an attached folder) is now refused before anything runs: an inspect folder is read-only, an unknown name is not attached, and edits in a normal folder are not built yet; an edit that is already refused keeps its own message instead of the generic scope one.
 
 - The malformed-hunk message for a missing OLD block now says that LINE EDITS replaces NEW after OLD and that its line numbers count inside the OLD block.

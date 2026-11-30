@@ -8229,9 +8229,52 @@ def attached_read(fn, arg, *extra):
             os.environ["GIT_OPTIONAL_LOCKS"] = old_env
 
 
+@contextlib.contextmanager
+def attached_context(target):
+    """Run edits inside an attached folder: change into it and point the undo journal and the other state paths at a folder outside it, then restore everything. WORKSPACE_NOTES_DIR stays as it is, so safe_rel keeps refusing the folder's own .llm_harness."""
+    g = globals()
+    names = ["MODE", "HARNESS_DIR", "SHARED_DIR", "HISTORY_DIR", "STATE_PATH", "CONFIG_PATH", "GRAPH_PATH"]
+    saved = {n: g[n] for n in names}
+    old_cwd = os.getcwd()
+    # Comment (constraint): the journal and state paths are relative to the current folder, so they must be redirected before the switch or .git/llm_harness would be created in the attached folder
+    d = os.path.join(peer_dir(), "inspect", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(target))[:30] + "-" + hashlib.sha1(os.path.normcase(target).encode("utf-8")).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    try:
+        os.chdir(target)
+        g["MODE"] = "git" if (os.path.isfile(os.path.join(".git", "HEAD")) or os.path.isfile(".git")) else "nogit"
+        g["HARNESS_DIR"] = g["SHARED_DIR"] = d
+        g["HISTORY_DIR"] = os.path.join(d, "history")
+        g["STATE_PATH"] = os.path.join(d, "state.json")
+        g["CONFIG_PATH"] = os.path.join(d, "config.json")
+        g["GRAPH_PATH"] = os.path.join(d, "graph.json")
+        yield d
+    finally:
+        os.chdir(old_cwd)
+        g.update(saved)
+
+
+def run_attached_edits(P, raw_txt):
+    """Run the edits the guard routed to normal attached folders, one group per folder, each inside attached_context, with the journal kept outside the folder."""
+    groups = {}
+    for op in P.get("attached_ops") or []:
+        groups.setdefault(op["folder_key"], []).append(op)
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    for key, gops in groups.items():
+        target = os.path.abspath((folders.get(key) or {}).get("path") or "")
+        if not os.path.isdir(target):
+            print("\n=== ATTACHED FOLDER EDITS: %s (REFUSED) ===\n  [ATTACH REFUSED] the folder is gone: %s" % (key, target))
+            continue
+        with attached_context(target):
+            print("\n=== ATTACHED FOLDER EDITS: %s -> %s ===" % (key, target))
+            hunk_log, files_log = execute_ops(gops)
+            if files_log:
+                save_history(P, raw_txt, hunk_log, files_log)
+
+
 def guard_attached_ops(P):
     """Refuse every edit whose path starts with 'name::' (an attached folder): an inspect folder is read-only, an unknown name is not attached, and edits in a normal folder are not built yet. Runs before the text and delete expansion, which would look the path up in the session's own folder."""
     folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    routed = []
     for op in P["ops"]:
         if op.get("malformed") or op.get("blocked"):
             continue
@@ -8244,9 +8287,26 @@ def guard_attached_ops(P):
                 op["blocked"] = "no attached folder named '%s' (see @ATTACH list; only the user's answer at the terminal attaches one)" % m.group(1)
             elif folders[key].get("mode") == "inspect":
                 op["blocked"] = "folder '%s' is attached as inspect: it is read-only, so no edit is made in it" % key
+            elif op.get("type") not in ("hunk", "new_file") or path is not op.get("file"):
+                op["blocked"] = "in a normal attached folder only @FILE with @HUNK and @NEW_FILE are supported so far (not delete, rename or text replace); nothing was changed"
             else:
-                op["blocked"] = "edits in the attached folder '%s' are not built yet (reads with %s:: work); nothing was changed" % (key, key)
+                rel = m.group(2).strip().replace("\\", "/").lstrip("/")
+                parts = rel.split("/")
+                canon = "%s::/%s" % (key, rel)
+                me = P["session"]
+                owner = scope_owner(canon, me, op)[0] if rel else None
+                if not rel or ".." in parts or parts[0] in (".git", WORKSPACE_NOTES_DIR):
+                    op["blocked"] = "path '%s' leaves the attached folder '%s' or targets git or harness internals; nothing was changed" % (rel, key)
+                elif owner:
+                    op["blocked"] = "%s is inside session %s's scope; tell the user, who can coordinate or --grant it" % (canon, owner)
+                elif me and not own_scope_covers(me, canon):
+                    op["blocked"] = "outside this session's write scope for the attached folder '%s': claim it first with @SCOPE <aim> | %s (no space after the colons) and resend" % (key, canon)
+                else:
+                    op["file"], op["folder_key"], op["_routed"] = rel, key, True
+                    routed.append(op)
             break
+    P["ops"] = [o for o in P["ops"] if not o.get("_routed")]
+    P["attached_ops"] = routed
 
 
 def timed(fn, *args):
@@ -8658,6 +8718,8 @@ def main():
             hunk_log, files_log = execute_ops(P["ops"])
             if files_log:
                 save_history(P, raw_txt, hunk_log, files_log)
+    if P.get("attached_ops") and git_ok and not P["undo"] and not agent_mode():
+        run_attached_edits(P, raw_txt)
     if P["scope_end"] or P["session_end"]:
         _DIRTY.clear()
         apply_scope_change(dict(P, scope=None))
