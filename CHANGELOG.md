@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- @UNDO <n> | name:: undoes the edits script <n> made in a normal attached folder (optionally limited to one path), using the journal kept outside the folder; an unknown folder or an inspect folder is refused.
+
 - New @AGENT_ALLOW <program> [<argument pattern>] | list | clear is the in-script form of --agent-allow: the AI proposes and only the user's answer at the terminal adds an entry to, or clears, the project's agent-mode @RUN allowlist; auto-shell, @SIDE and @REPEATABLE scripts are refused.
 
 - New @INSPECT on|off <folder> | list is the in-script form of --inspect: the AI proposes and only the user's answer at the terminal switches inspect mode, in both directions; auto-shell, @SIDE and @REPEATABLE scripts are refused.

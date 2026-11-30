@@ -8346,6 +8346,25 @@ def attached_context(target):
         g.update(saved)
 
 
+def undo_attached(spec, state):
+    """@UNDO <n> | name:: [/path]: undo a script's edits in an attached normal folder by running run_undo inside attached_context, which finds the journal kept outside the folder. Any other spec runs as before."""
+    m = re.match(r"^\s*([0-9.\s]+?)\s*\|\s*([A-Za-z0-9_.-]+)::\s*(.*)$", spec)
+    if not m:
+        return run_undo(spec, state)
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    key = next((k for k in folders if k.lower() == m.group(2).lower()), None)
+    if not key or not os.path.isdir(folders[key].get("path") or ""):
+        print("\n=== ATTACHED FOLDER UNDO: %s (REFUSED) ===\n  [ATTACH REFUSED] no attached folder named '%s' (see @ATTACH list)" % (m.group(2), m.group(2)))
+        return
+    if folders[key].get("mode") == "inspect":
+        print("\n=== ATTACHED FOLDER UNDO: %s (REFUSED) ===\n  [ATTACH REFUSED] folder '%s' is attached as inspect: nothing was edited there, so there is nothing to undo" % (key, key))
+        return
+    rest = m.group(3).strip()
+    with attached_context(os.path.abspath(folders[key]["path"])):
+        print("\n=== ATTACHED FOLDER UNDO: %s ===" % key)
+        run_undo(m.group(1).strip() + ((" | " + rest) if rest else ""), state)
+
+
 def run_attached_edits(P, raw_txt):
     """Run the edits the guard routed to normal attached folders, one group per folder, each inside attached_context, with the journal kept outside the folder."""
     groups = {}
@@ -8808,7 +8827,7 @@ def main():
                 git_ok = run_repo_ops(repo_ops)
         if P["undo"]:
             for spec in P["undo"]:
-                run_undo(spec, state)
+                undo_attached(spec, state)
         elif P["ops"] and not git_ok:
             print("\n  [SKIPPED] file changes in this script, because the commit before them failed. -> fix the commit, then resend.")
         elif P["ops"]:
