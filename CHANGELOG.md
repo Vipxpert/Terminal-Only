@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a script refused because its @WORKSPACE line is missing (or the folder does not exist) now prints the refusal and one pointer line, not every standing rule and note again; runs with a workspace are unchanged.
+
 - fix: a message is no longer sent twice when the same sender sends identical text to the same recipients within 10 minutes (a script cancelled during its wait never saved its run, so pasting it again re-sent its messages under new ids); the sender reuses the old id and waits on it. LLM_HARNESS_DUP_SECS changes the window, 0 turns it off.
 
 - fix: a session waiting on a message can still run a script that only sends messages or acks (the wait lock now lets it through), so two chats that wait on each other can send their replies instead of deadlocking; edits, notes, git, @RUN and scope changes still wait.

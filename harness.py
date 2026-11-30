@@ -8779,7 +8779,9 @@ def main():
     err = enter_workspace(P["workspace"])
     if err:
         print("  [REFUSED] %s Nothing was run." % err)
-        return print_footer(None)
+        # Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual
+        print("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP SCRIPT); the standing rules print on the next run that has one.")
+        return
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
     if INSPECT_DIR:
         print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
