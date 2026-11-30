@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a message wait can always be lifted: when only one open wait addresses a recipient, that recipient's next message to the sender answers it (with several open waits on the same recipient the M-### id is still required); a wait on an idle or unknown session says so and only BREAK ends it; BREAK sends the awaited session a note that the user stopped the wait (an override, not an answer). Peer waits do not get these three yet.
+
 - fix: the in-script message wait now runs after the script's edits, commits and @RUN, so a message in the same script can no longer hold back a commit; a message ending in '| wait none' queues no wait (for notices such as "done").
 
 - fix: a message sent again as a duplicate (same script pasted again, or identical text within 10 minutes) no longer queues a new wait, so a script pasted again after BREAK cannot trap its sender in a second wait on the same message.

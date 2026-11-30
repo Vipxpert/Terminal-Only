@@ -5186,7 +5186,42 @@ def _set_session_wait(me, wait_info, clear_mids=None):
             save_json(sessions_path(), reg)
 
 
+def _wait_idle_note(w):
+    """Why a wait may be stuck: an awaited session that has not run a script for a while, or that no longer exists."""
+    if w.get("peer"):
+        return ""
+    reg = load_json(sessions_path(), {})
+    notes = []
+    for t in (w.get("targets") or []):
+        rec = reg.get(t)
+        if not rec:
+            notes.append("%s is not a known session" % t)
+            continue
+        age = time.time() - rec.get("last_active", 0)
+        if age > 600:
+            notes.append("%s has not run a script for %dm" % (t, age // 60))
+    return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
+
+
+def _notify_break(w):
+    """BREAK is the user's override, not an answer: tell the awaited sessions so neither side mistakes it for a reply."""
+    me = w.get("session")
+    if not me or w.get("peer"):
+        return
+    targets = [t for t in (w.get("targets") or []) if t and t != me]
+    if not targets:
+        return
+    try:
+        record_message(me, targets, "the user stopped my wait on %s (a user override, not an answer from you); you need not reply to it" % ", ".join(w.get("mids") or []), None)
+    except Exception:
+        pass
+
+
 def _format_wait_requirements(w):
+    return _format_wait_core(w) + _wait_idle_note(w)
+
+
+def _format_wait_core(w):
     mids = ", ".join(w.get("mids") or []) or "(none)"
     targets = ", ".join(w.get("targets") or []) or "(any)"
     corr = [m for m in (w.get("mids") or []) if m in (w.get("correlated") or [])]
@@ -5218,7 +5253,10 @@ def _prompt_break_wait(w):
         valid.add("BREAK " + mids[0].upper())
         for m in mids:
             valid.add("BREAK " + m.upper())
-    return norm in valid
+    broke = norm in valid
+    if broke:
+        _notify_break(w)
+    return broke
 
 
 def _new_replies_since(me, senders, since_ts, mid=None):
@@ -5266,7 +5304,12 @@ def _wait_status(w, me):
             continue
         corr, rule = mid in correlated, rules.get(mid, "ack")
         since = float(rec.get("time") or started)
-        per = {to: _new_replies_since(me, [to], since, mid if corr else None) for to in rcpts}
+        # Comment (decision): when only one open wait addresses a recipient, its next message to this session is the answer, so a plain-words reply lifts the block; with two or more open waits on the same recipient the message id is required, so an unrelated message cannot answer the wrong question
+        open_to = {}
+        for m2 in mids:
+            for t2 in ((by_id.get(m2.upper()) or {}).get("receipts") or {}):
+                open_to[t2] = open_to.get(t2, 0) + 1
+        per = {to: _new_replies_since(me, [to], since, mid if (corr and open_to.get(to, 0) > 1) else None) for to in rcpts}
         any_rep = any(per.values())
         for to, r in sorted(rcpts.items()):
             reps = per[to]
@@ -5641,6 +5684,7 @@ def _poll_session_wait(me, w):
                 return "timeout"
             typed = _poll_typed(min(0.5, max(0.05, deadline - time.time())))
             if typed is not None and " ".join(typed.upper().split()) in ({"BREAK"} | {"BREAK " + x.upper() for x in mids}):
+                _notify_break(w)
                 _set_session_wait(me, None)
                 print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (mids[0] if mids else "WAIT", _format_wait_requirements(w)))
                 return "broken"
