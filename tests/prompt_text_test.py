@@ -3,7 +3,7 @@
 import os, sys
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
-MARKS = ["inspect mode makes the harness treat that folder as read-only", "an attached folder lets this session read that folder by name", "a peer workspace lets sessions in two project folders send each other messages", "it lets the auto-shell AI run that program through the harness", "a take-over moves everything that other chat holds", "stewardship adds a rule that makes the AI keep a backlog file", "lending lets this chat work on that session's files"]
+MARKS = ["inspect mode makes the harness treat that folder as read-only", "an attached folder lets this session read that folder by name", "a peer workspace lets sessions in two project folders send each other messages", "it lets the auto-shell AI run that program through the harness", "a take-over moves everything that other chat holds", "stewardship adds a rule that makes the AI keep a backlog file", "lending lets this chat work on that session's files", "the URL is just a piece of text", "the files this chat lent out return to its scope", "a loan lets one chat work on another session's files", "it restores the files these scripts changed", "the files return to how they were before that script ran"]
 
 
 def main():

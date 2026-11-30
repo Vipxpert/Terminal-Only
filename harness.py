@@ -1446,7 +1446,7 @@ def undo_from(start, session, state):
     if not todo:
         print("  nothing to undo: no uncommitted file changes from this chat since that script")
         return
-    if (ask_console("Undo these %d script(s)? (y/n) " % len(todo)) or "").lower()[:1] != "y":
+    if (ask_console("  What this is: it restores the files these scripts changed to how they were before; committed work is kept.\nUndo these %d script(s)? (y/n) " % len(todo)) or "").lower()[:1] != "y":
         print("  [UNDO CANCELLED] nothing was changed")
         return
     for e in todo:
@@ -1482,7 +1482,7 @@ def loan_undo_allowed(e):
     files = [r for r in e.get("files", {}) if any(path_in(r, p) for ln in loans for p in ln.get("paths", []))]
     if not files:
         return None
-    ans = ask_console("\nSession %s asks to undo [%s] (%s), which %s ran while it borrowed this session's work; it changed %s.\nPress Enter to undo those files, or type n to leave them: " % (CURRENT_SESSION, e.get("id"), e.get("title", ""), holder, ", ".join("/" + r for r in files)))
+    ans = ask_console("\nSession %s asks to undo [%s] (%s), which %s ran while it borrowed this session's work; it changed %s.\n  What this is: the files return to how they were before that script ran.\n  If you agree: only those files are restored; nothing else changes.\nPress Enter to undo those files, or type n to leave them: " % (CURRENT_SESSION, e.get("id"), e.get("title", ""), holder, ", ".join("/" + r for r in files)))
     if ans is None:
         print("\n  [UNDO SKIPPED] [%s] was run by %s while it borrowed this work; undoing it needs the user's answer at a terminal" % (e.get("id"), holder))
         return False
@@ -3747,6 +3747,9 @@ def chat_link(name):
     rec = load_json(sessions_path(), {}).get(name) or {}
     return " (chat: %s)" % rec["link"] if valid_link(rec.get("link")) else (" (host: %s session %s)" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
 
+def _link_cancelled(ans):
+    return ans is not None and ans.strip().lower() in ("n", "no", "cancel", "skip")
+
 def valid_link(link):
     return bool(link) and re.match(r"^https?://\S+$", link.strip()) is not None
 
@@ -3763,14 +3766,22 @@ def ask_chat_link(name):
     if not name:
         return
     rec = load_json(sessions_path(), {}).get(name) or {}
-    if valid_link(rec.get("link")):
+    if valid_link(rec.get("link")) or rec.get("link_skipped"):
         return
-    ans = ask_console("\nThis chat (session %s) needs its address, so other chats can point you back to it.\nPaste it from the browser's address bar: " % name)
+    ans = ask_console("\nThis chat (session %s) needs its URL.\n  What this is: the URL is just a piece of text, the web page link of this chat. The harness only stores it on this machine so other chats can point you back to this page if you lose it. Nothing is opened or sent anywhere.\nPaste the URL from the browser's address bar, or type n to skip (you can add it later with @CHAT_LINK <URL>): " % name)
     tries = 1
-    while ans is not None and not valid_link(ans) and tries < 5:
-        ans = ask_console("  That is not a web address (it starts with http). Paste it again: ")
+    while ans is not None and not _link_cancelled(ans) and not valid_link(ans) and tries < 5:
+        ans = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to skip: ")
         tries += 1
     if ans is None:
+        return
+    if _link_cancelled(ans):
+        with state_lock():
+            reg = load_json(sessions_path(), {})
+            if name in reg:
+                reg[name]["link_skipped"] = True
+                save_json(sessions_path(), reg)
+        print("  [SKIPPED] no URL was saved and this chat will not be asked again; add one any time with @CHAT_LINK <URL>")
         return
     if not valid_link(ans):
         print("  [NOT SAVED] no web address was given; you will be asked again on the next script, or use @CHAT_LINK <address>")
@@ -3784,7 +3795,10 @@ def set_chat_link(name, address):
     print("\n=== CHAT LINK ===")
     if not address:
         print("  current: %s" % (old or "none"))
-        address = ask_console("\nPaste the new address%s: " % (" (Enter keeps the current one)" if old else ""))
+        address = ask_console("\nPaste the new URL%s, or type n to cancel. (The URL is just a piece of text: the web page link of this chat, kept on this machine so you can find the page again.): " % (" (Enter keeps the current one)" if old else ""))
+        if _link_cancelled(address):
+            print("  [CANCELLED] nothing changed")
+            return
         if address is None:
             print("  -> at a terminal, bare @CHAT_LINK asks the user directly; without one, send @CHAT_LINK <address>")
             return
@@ -3793,7 +3807,10 @@ def set_chat_link(name, address):
             return
         tries = 1
         while address is not None and not valid_link(address) and tries < 5:
-            address = ask_console("  That is not a web address (it starts with http). Paste it again: ")
+            address = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to cancel: ")
+            if _link_cancelled(address):
+                print("  [CANCELLED] nothing changed")
+                return
             if old and address is not None and not address.strip():
                 print("  kept as it was")
                 return
@@ -6088,7 +6105,7 @@ def borrow_directive(P):
             print("  [RECLAIM REFUSED] nothing of session %s is lent out. Nothing changed." % me)
             return
         holder, files = lent["to"], ", ".join("/" + p for p in lent.get("paths", [])[:6])
-        ans = ask_console("\nSession %s asks for its work back from %s (%s; %s was last active %s).\nPress Enter to take it back now, with %s's uncommitted changes in those files, or type n to only ask %s to return it: " % (me, holder, files, holder, ago(holder), holder, holder))
+        ans = ask_console("\nSession %s asks for its work back from %s (%s; %s was last active %s).\n  What this is: the files this chat lent out return to its scope.\n  If you agree (Enter): they come back now, including the other chat's uncommitted changes in them; n only asks the other chat to give them back.\nPress Enter to take it back now, with %s's uncommitted changes in those files, or type n to only ask %s to return it: " % (me, holder, files, holder, ago(holder), holder, holder))
         if ans is None:
             print("  [RECLAIM NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.")
             return
@@ -6124,7 +6141,7 @@ def borrow_directive(P):
     files = ", ".join("/" + p for p in paths[:6])
     # Comment (decision): a loan has one owner and at most one holder; borrowing work that is already lent moves the loan from its holder to this chat, so the work always returns to its owner and loans never chain
     if holder:
-        q = "\nSession %s asks to take over the loan of %s's work from %s (%s; %s was last active %s; the work stays %s's).\nPress Enter to move the loan to %s, or type n to only ask %s to return it to %s: " % (me, src, holder, files, holder, ago(holder), src, me, holder, src)
+        q = "\nSession %s asks to take over the loan of %s's work from %s (%s; %s was last active %s; the work stays %s's).\n  What this is: a loan lets one chat work on another session's files while they still belong to their owner; this moves the loan to this chat.\nPress Enter to move the loan to %s, or type n to only ask %s to return it to %s: " % (me, src, holder, files, holder, ago(holder), src, me, holder, src)
     else:
         q = "\nSession %s asks to borrow %s's work (%s; %s was last active %s; it stays %s's and comes back with @RETURN or @RECLAIM).\n  What this is: lending lets this chat work on that session's files while the files still belong to the original session.\n  If you agree: this chat can edit those files until it returns them or the owner asks for them back.\nPress Enter to lend it, or type n to leave it: " % (me, src, files, src, ago(src), src)
     ans = ask_console(q)

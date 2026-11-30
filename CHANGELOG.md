@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- The chat's address question now says URL, explains that it is only text stored on this machine so you can find the page again, and can be skipped with n (the chat is then not asked again; @CHAT_LINK <URL> adds one later); the reclaim, move-loan, borrower-undo and undo-everything terminal questions also say what they do before they ask.
+
 - fix: a waiting session now reads typed keys on Windows, so typing BREAK <id> and pressing Enter stops the wait without Ctrl+C (the wait loop used to read no input at all), and a wait saved by an older version counts replies from its message's own time, so one already answered clears by itself.
 
 - fix: a message to a session in another project folder (@MESSAGE <peer>:<session>) now makes its sender wait for a reply like a local message (it queued no wait before), a reply wait is met only by a reply, and the wait lock polls peer waits too.
