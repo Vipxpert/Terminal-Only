@@ -20,7 +20,10 @@ def main():
     check("a message ending in ? waits for a reply", p.get("auto_waits") == [("M-1", "reply", None)])
     p = {}
     mod._queue_auto_wait(p, "M-2", "schema is ready", None)
-    check("a plain message keeps the ack wait", p.get("auto_waits") == [("M-2", "ack", None)])
+    check("a plain message waits for a reply too", p.get("auto_waits") == [("M-2", "reply", None)])
+    p = {}
+    mod._queue_auto_wait(p, "M-4", "fyi, docs done", ("ack", None))
+    check("an explicit wait ack keeps the ack wait", p.get("auto_waits") == [("M-4", "ack", None)])
     p = {}
     mod._queue_auto_wait(p, "M-3", "re M-1 yes, it is ready?", None)
     check("a reply queues no wait", not p.get("auto_waits"))

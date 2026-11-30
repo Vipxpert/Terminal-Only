@@ -5214,8 +5214,8 @@ def _queue_auto_wait(P, mid, text, wait_rule):
     # Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
     if re.match(r"\s*re[:\s]+M-\d+", text or "", re.I):
         return
-    # Comment (decision): a message ending in a question mark asks for an answer, so its sender waits for a reply by default; any other message keeps the ack wait, and an explicit '| wait ...' still wins
-    rule, secs = wait_rule or (("reply", None) if (text or "").rstrip().endswith("?") else ("ack", None))
+    # Comment (decision): the harness cannot tell a request from a notice by its wording, so every message waits for a reply by default; a pure notice says '| wait ack', and a reply ('re M-###') creates no wait
+    rule, secs = wait_rule or ("reply", None)
     P.setdefault("auto_waits", []).append((mid, rule, secs))
 
 
@@ -6072,7 +6072,7 @@ def borrow_directive(P):
     if holder:
         q = "\nSession %s asks to take over the loan of %s's work from %s (%s; %s was last active %s; the work stays %s's).\nPress Enter to move the loan to %s, or type n to only ask %s to return it to %s: " % (me, src, holder, files, holder, ago(holder), src, me, holder, src)
     else:
-        q = "\nSession %s asks to borrow %s's work (%s; %s was last active %s; it stays %s's and comes back with @RETURN or @RECLAIM).\nPress Enter to lend it, or type n to leave it: " % (me, src, files, src, ago(src), src)
+        q = "\nSession %s asks to borrow %s's work (%s; %s was last active %s; it stays %s's and comes back with @RETURN or @RECLAIM).\n  What this is: lending lets this chat work on that session's files while the files still belong to the original session.\n  If you agree: this chat can edit those files until it returns them or the owner asks for them back.\nPress Enter to lend it, or type n to leave it: " % (me, src, files, src, ago(src), src)
     ans = ask_console(q)
     if ans is None:
         print("  [BORROW NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.")
@@ -6165,7 +6165,7 @@ def takeover_directive(P):
     age = time.time() - reg[src].get("last_active", 0)
     when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600)
     # Comment (decision): a script can ask but never decide: another chat's work moves only on the user's own answer at the terminal, so no terminal means no change
-    ans = ask_console("\nSession %s asks to take over what session %s holds (its write scope, grants, notes, verdicts and unread messages; %s was last active %s).\nPress Enter to agree, or type n to leave it as it is: " % (me, src, src, when))
+    ans = ask_console("\nSession %s asks to take over what session %s holds (its write scope, grants, notes, verdicts and unread messages; %s was last active %s).\n  What this is: a take-over moves everything that other chat holds (its claimed files, notes, messages) to this chat, so this chat continues its work; use it when that chat is finished or lost.\n  If you agree: the other session is merged into this one and its work is now this chat's.\nPress Enter to agree, or type n to leave it as it is: " % (me, src, src, when))
     if ans is None:
         print("  [TAKEOVER NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.")
         return
@@ -6192,7 +6192,7 @@ def steward_directive(P):
         print("  [STEWARD] it is already %s here; nothing to ask" % word.upper())
         return
     # Comment (decision): a script can ask but never decide: the switch changes only on the user's own answer at the terminal, so no terminal means no change
-    ans = ask_console("\nThe AI asks to switch project stewardship %s for this project on this machine (%s).\nPress Enter to agree, or type n to leave it as it is: " % (word.upper(), "it keeps docs/backlog.md and reviews before calling work done" if word == "on" else "the backlog and review rule leaves the footer"))
+    ans = ask_console("\nThe AI asks to switch project stewardship %s for this project on this machine (%s).\n  What this is: stewardship adds a rule that makes the AI keep a backlog file and review the work before calling it done.\n  If you agree: the setting is saved for this project on this machine only, and you can switch it back.\nPress Enter to agree, or type n to leave it as it is: " % (word.upper(), "it keeps docs/backlog.md and reviews before calling work done" if word == "on" else "the backlog and review rule leaves the footer"))
     if ans is None:
         print("  [STEWARD NOT CHANGED] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.")
         return

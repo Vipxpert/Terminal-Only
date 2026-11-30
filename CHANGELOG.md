@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- Every @MESSAGE now makes its sender wait for a reply by default (the harness cannot tell a request from a notice by its wording, so this replaces the question-mark rule); a pure notice says '| wait ack'. The take-over, stewardship and borrow terminal questions now say what they do before they ask.
+
 - The terminal questions of @INSPECT, @ATTACH, @PEER and @AGENT_ALLOW now say what the feature is and what Enter changes before they ask; the older questions (take over, borrow, stewardship, chat address, undo, break) are still to do.
 
 - fix: a plain @WAIT_MSG now counts replies from the message's own time, so a message already answered (for example by a reply the wait lock consumed) ends the wait at once instead of waiting out its whole limit.
