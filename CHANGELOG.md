@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- @ADVISOR is now accepted as a second name for @GUIDE (the advisor-only session that changes no code); @GUIDE keeps working and stored sessions are unchanged.
+
 - @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE and @PROBE accept 'name:: ' to read an attached folder (see @ATTACH): the harness state for that read is kept outside the folder, so nothing is created in it, and an unknown name is refused.
 
 - New @ATTACH <name> inspect|normal <path> | list | remove <name> records the folders a session may work with and each folder's mode in ~/.llm_harness/folders.json (outside every repo); only the user's answer at the terminal adds, changes or removes one, and auto-shell, @SIDE and @REPEATABLE scripts are refused. This first slice only records the folders; reads and edits that use them follow.
