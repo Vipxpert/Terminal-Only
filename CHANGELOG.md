@@ -4,6 +4,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- The terminal questions of @INSPECT, @ATTACH, @PEER and @AGENT_ALLOW now say what the feature is and what Enter changes before they ask; the older questions (take over, borrow, stewardship, chat address, undo, break) are still to do.
+
+- fix: a plain @WAIT_MSG now counts replies from the message's own time, so a message already answered (for example by a reply the wait lock consumed) ends the wait at once instead of waiting out its whole limit.
+
+- fix: a session locked in a message wait now keeps waiting by itself (at a terminal without a limit, in auto-shell up to 600s) and continues when the reply or receipt arrives, instead of printing WAIT_LOCKED after one check; Ctrl+C opens the break prompt, where Enter keeps waiting and BREAK <id> stops (local M-### waits; peer waits still check once).
+
+- A message whose text ends in a question mark now makes its sender wait for a reply (not just an ack); other messages keep the ack wait, and an explicit '| wait ...' still wins.
+
 - A message wait with no number now lasts until the answer comes in the chat flow (only the reply, the user's Enter or BREAK ends it) and 600 seconds in auto-shell, instead of 90 seconds (explicit) and 30 seconds (after @MESSAGE); a number in @WAIT_MSG and LLM_HARNESS_AUTO_WAIT_SECS still win. The handshake output is now captured, so it is auto-copied like any other output.
 
 - fix: @ADVISOR, the new name of @GUIDE, is now refused in auto-shell like @GUIDE (an auto-shell session could otherwise have made itself the project's guide), and the @SIDE refusal says that auto-shell scripts need no @SIDE.

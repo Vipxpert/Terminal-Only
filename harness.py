@@ -4764,7 +4764,7 @@ def agent_allow_directive(P):
             return
         name = exe.lower()[:-4] if exe.lower().endswith(".exe") else exe.lower()
         change = (name, pattern)
-        question = "\nThe AI asks to allow auto-shell to run '%s' with arguments matching '%s' in %s.\nPress Enter to agree, or type n to cancel: " % (name, pattern or "(none)", os.path.abspath("."))
+        question = "\nThe AI asks to allow auto-shell to run '%s' with arguments matching '%s' in %s.\n  What this is: it lets the auto-shell AI run that program through the harness, with no shell; the arguments must match the pattern in full.\n  If you agree: the AI can run it on its own in this project until you clear the list (@AGENT_ALLOW clear).\nPress Enter to agree, or type n to cancel: " % (name, pattern or "(none)", os.path.abspath("."))
     # Comment (decision): only the user's answer at the terminal widens or clears the agent-mode allowlist, so an AI can never grant itself a command
     ans = ask_console(question)
     if ans is None:
@@ -4802,7 +4802,7 @@ def inspect_directive(P):
     mode = m.group(1).lower()
     full = os.path.normcase(os.path.abspath(os.path.expanduser(m.group(2).strip().strip('"').strip("'"))))
     # Comment (decision): only the user's answer at the terminal changes inspect mode, in both directions, so an AI can neither leave a folder it must not touch nor lift the protection
-    ans = ask_console("\nThe AI asks to switch inspect mode %s for %s.\nPress Enter to agree, or type n to cancel: " % (mode.upper(), full))
+    ans = ask_console("\nThe AI asks to switch inspect mode %s for %s.\n  What this is: inspect mode makes the harness treat that folder as read-only: all its state is kept outside it, and edits, @RUN, git changes and undo there are refused.\n  If you agree: the setting is saved on this machine and stays until switched again (ON protects the folder, OFF lets the harness write there).\nPress Enter to agree, or type n to cancel: " % (mode.upper(), full))
     if ans is None:
         print("  [INSPECT NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
         return
@@ -4875,7 +4875,7 @@ def attach_directive(P):
         print("  [ATTACH] '%s' is already attached as %s -> %s; nothing to ask" % (cur, mode, target))
         return
     # Comment (decision): a script can propose a folder and its mode, but only the user's answer at the terminal creates or changes it, so an AI can never turn an inspect folder into a normal one by itself
-    ans = ask_console("\nThe AI asks to attach folder '%s' as %s -> %s.\nPress Enter to agree, or type n to cancel: " % (name, mode.upper(), target))
+    ans = ask_console("\nThe AI asks to attach folder '%s' as %s -> %s.\n  What this is: an attached folder lets this session read that folder by name (INSPECT = read only; NORMAL = it may also edit files you have claimed there).\n  If you agree: the folder is listed on this machine until you detach it; nothing in the folder changes by attaching.\nPress Enter to agree, or type n to cancel: " % (name, mode.upper(), target))
     if ans is None:
         print("  [ATTACH NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
         return
@@ -4952,7 +4952,7 @@ def peer_directive(P):
             print("  [PEER] '%s' is already registered -> %s; nothing to ask" % (existing, cur_p))
             return
     # Comment (decision): a script can propose a peer workspace link, but only the user's answer at the terminal creates or updates it
-    ans = ask_console("\nThe AI asks to register peer workspace '%s' -> %s.\nPress Enter to agree, or type n to cancel: " % (alias, target_ws))
+    ans = ask_console("\nThe AI asks to register peer workspace '%s' -> %s.\n  What this is: a peer workspace lets sessions in two project folders send each other messages.\n  If you agree: the link is saved on this machine; nothing in either project changes, and you can remove it with @PEER remove.\nPress Enter to agree, or type n to cancel: " % (alias, target_ws))
     if ans is None:
         print("  [PEER NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
         return
@@ -5214,7 +5214,8 @@ def _queue_auto_wait(P, mid, text, wait_rule):
     # Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
     if re.match(r"\s*re[:\s]+M-\d+", text or "", re.I):
         return
-    rule, secs = wait_rule or ("ack", None)
+    # Comment (decision): a message ending in a question mark asks for an answer, so its sender waits for a reply by default; any other message keeps the ack wait, and an explicit '| wait ...' still wins
+    rule, secs = wait_rule or (("reply", None) if (text or "").rstrip().endswith("?") else ("ack", None))
     P.setdefault("auto_waits", []).append((mid, rule, secs))
 
 
@@ -5368,7 +5369,8 @@ def wait_for_messages(P):
             "target_state": target_st,
             "session": me,
             # Comment (invariant): a correlated wait counts replies from the message's own time, so a reply that arrives before the wait loop starts is not missed
-            "started_at": float(rec.get("time") or wait_started) if correlate else wait_started,
+            # Comment (decision): every wait counts replies from the message's own time, not from when the wait began; a plain @WAIT_MSG used to ignore a reply that had already arrived (for example one the lock consumed) and then waited out its whole limit
+            "started_at": float(rec.get("time") or wait_started),
             "rules": {rec["id"]: rule},
             "correlated": [rec["id"]] if correlate else [],
         }
@@ -5534,6 +5536,33 @@ def replay_wait_note(me):
         print("  still waiting: the lock holds on the next script until it is met or the user types BREAK (%s)" % _format_wait_requirements(w))
 
 
+def _poll_session_wait(me, w):
+    """Keep a locked session waiting until its message wait is met: at a terminal without a time limit, in auto-shell up to 600s (LLM_HARNESS_WAIT_POLL=<seconds> forces polling, for tests). Ctrl+C opens the break prompt: Enter keeps waiting, BREAK <id> stops. Returns 'met', 'broken', 'timeout' or 'skipped'."""
+    forced = os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip()
+    if forced:
+        limit = float(forced)
+    elif agent_mode() or os.isatty(1):
+        limit = default_wait_secs()
+    else:
+        return "skipped"
+    mids = w.get("mids") or []
+    print("  [WAIT_MSG] session %s is waiting on [%s] (%s); this continues by itself when the answer arrives. Ctrl+C, then type BREAK %s, stops waiting." % (me, ", ".join(mids), _format_wait_requirements(w), mids[0] if mids else ""))
+    deadline = time.time() + limit
+    while True:
+        try:
+            cur = (load_json(sessions_path(), {}).get(me) or {}).get("waiting_msg")
+            if not cur or _wait_status(cur, me)[0]:
+                return "met"
+            if time.time() >= deadline:
+                return "timeout"
+            time.sleep(min(0.5, max(0.05, deadline - time.time())))
+        except KeyboardInterrupt:
+            if _prompt_break_wait(w):
+                _set_session_wait(me, None)
+                print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (mids[0] if mids else "WAIT", _format_wait_requirements(w)))
+                return "broken"
+
+
 def enforce_session_wait(P):
     """If a previous @WAIT_MSG was interrupted (e.g. terminal closed/killed), keep the session blocked until the awaited receipt/reply arrives or the user types BREAK <M-###>."""
     me = P.get("session")
@@ -5544,6 +5573,8 @@ def enforce_session_wait(P):
     if not w:
         return
     mids = w.get("mids") or []
+    if not w.get("peer") and _poll_session_wait(me, w) == "broken":
+        return
     met, rows, replies = False, [], []
     if w.get("peer"):
         target_st = w.get("target_state", "ack")
