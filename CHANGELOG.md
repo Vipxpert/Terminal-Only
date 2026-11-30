@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- An edit whose path starts with 'name::' (an attached folder) is now refused before anything runs: an inspect folder is read-only, an unknown name is not attached, and edits in a normal folder are not built yet; an edit that is already refused keeps its own message instead of the generic scope one.
+
 - The malformed-hunk message for a missing OLD block now says that LINE EDITS replaces NEW after OLD and that its line numbers count inside the OLD block.
 
 - @ADVISOR is now accepted as a second name for @GUIDE (the advisor-only session that changes no code); @GUIDE keeps working and stored sessions are unchanged.

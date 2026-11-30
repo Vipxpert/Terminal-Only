@@ -4334,6 +4334,8 @@ def guard_ops(P):
     # Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
     incoming = incoming_files()
     for op in P["ops"]:
+        if op.get("blocked"):
+            continue
         for path in (op.get("file"), op.get("to")):
             hit = path.strip().replace("\\", "/").lstrip("/") if path else ""
             if hit and hit in incoming:
@@ -8227,6 +8229,26 @@ def attached_read(fn, arg, *extra):
             os.environ["GIT_OPTIONAL_LOCKS"] = old_env
 
 
+def guard_attached_ops(P):
+    """Refuse every edit whose path starts with 'name::' (an attached folder): an inspect folder is read-only, an unknown name is not attached, and edits in a normal folder are not built yet. Runs before the text and delete expansion, which would look the path up in the session's own folder."""
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    for op in P["ops"]:
+        if op.get("malformed") or op.get("blocked"):
+            continue
+        for path in (op.get("file"), op.get("to")):
+            m = ATTACH_REF.match(path or "")
+            if not m:
+                continue
+            key = next((k for k in folders if k.lower() == m.group(1).lower()), None)
+            if not key:
+                op["blocked"] = "no attached folder named '%s' (see @ATTACH list; only the user's answer at the terminal attaches one)" % m.group(1)
+            elif folders[key].get("mode") == "inspect":
+                op["blocked"] = "folder '%s' is attached as inspect: it is read-only, so no edit is made in it" % key
+            else:
+                op["blocked"] = "edits in the attached folder '%s' are not built yet (reads with %s:: work); nothing was changed" % (key, key)
+            break
+
+
 def timed(fn, *args):
     """Run one read-only directive and print how long it took, so slow steps are visible."""
     t = time.time()
@@ -8582,6 +8604,7 @@ def main():
     if P["scope"] is not None:
         apply_scope_change(dict(P, scope_end=False, session_end=False))
     expand_rename_ops(P)
+    guard_attached_ops(P)
     expand_text_ops(P)
     expand_delete_ops(P)
     guard_ops(P)
