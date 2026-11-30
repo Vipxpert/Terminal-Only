@@ -748,7 +748,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@PEER @ATTACH @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @ATTACH @INSPECT @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1030,6 +1030,8 @@ def parse_payload(txt):
             P["peer"] = arg.strip() or "list"
         elif d == "ATTACH":
             P["attach"] = arg.strip() or "list"
+        elif d == "INSPECT":
+            P["inspect"] = arg.strip() or "list"
         elif d == "STEWARD":
             P["steward"] = arg.strip().lower() or "status"
         elif d == "TAKEOVER":
@@ -4724,6 +4726,42 @@ def peer_cli():
         peers[existing] = {"path": target_ws, "added_at": time.time()}
         save_json(peers_path(), doc)
     print("PEER REGISTERED: %s -> %s" % (existing, target_ws))
+
+def inspect_directive(P):
+    """@INSPECT on|off <folder> | list: the in-script form of --inspect. The AI proposes and only the user's answer at the terminal changes the registry, so an AI can never switch inspect mode off by itself."""
+    raw = (P.get("inspect") or "").strip()
+    reg = load_json(inspect_registry_path(), {}) or {}
+    if not raw or raw.lower() == "list":
+        print("  [INSPECT] %d folder(s) in inspect mode%s" % (len(reg), (": " + ", ".join(sorted(reg))) if reg else ""))
+        return
+    if agent_mode():
+        print("  [INSPECT REFUSED] auto-shell cannot switch inspect mode; ask the user to send @INSPECT in a chat script.")
+        return
+    if P.get("side") or P.get("repeatable"):
+        print("  [INSPECT REFUSED] a @SIDE or @REPEATABLE script cannot change inspect mode. Nothing changed.")
+        return
+    m = re.match(r"^(on|off)\s+(.+)$", raw, re.I)
+    if not m or not os.path.isdir(os.path.expanduser(m.group(2).strip().strip('"').strip("'"))):
+        print("  [INSPECT REFUSED] expected @INSPECT on|off <existing project folder>, or @INSPECT list.")
+        return
+    mode = m.group(1).lower()
+    full = os.path.normcase(os.path.abspath(os.path.expanduser(m.group(2).strip().strip('"').strip("'"))))
+    # Comment (decision): only the user's answer at the terminal changes inspect mode, in both directions, so an AI can neither leave a folder it must not touch nor lift the protection
+    ans = ask_console("\nThe AI asks to switch inspect mode %s for %s.\nPress Enter to agree, or type n to cancel: " % (mode.upper(), full))
+    if ans is None:
+        print("  [INSPECT NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+        return
+    if ans.strip().lower() in ("", "y", "yes"):
+        if mode == "on":
+            reg[full] = True
+        else:
+            reg.pop(full, None)
+        os.makedirs(os.path.dirname(inspect_registry_path()), exist_ok=True)
+        save_json(inspect_registry_path(), reg)
+        print("  [INSPECT %s] %s" % (mode.upper(), full))
+    else:
+        print("  [INSPECT NOT CHANGED] you answered no.")
+
 
 def folders_path():
     return os.path.join(peer_dir(), "folders.json")
@@ -8684,6 +8722,8 @@ def main():
         guide_directive(P)
     if P.get("attach"):
         attach_directive(P)
+    if P.get("inspect"):
+        inspect_directive(P)
     if P.get("milestone") is not None:
         milestone_directive(P)
     if P["git_init"] and not agent_mode():
