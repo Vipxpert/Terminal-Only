@@ -28,7 +28,7 @@ def main():
     peer_dir = tempfile.mkdtemp(prefix="harness-peer-bus-")
     ws_orig = tempfile.mkdtemp(prefix="harness-orig-")
     ws_clone = tempfile.mkdtemp(prefix="harness-clone-")
-    env = {"LLM_HARNESS_PEER_DIR": peer_dir}
+    env = {"LLM_HARNESS_PEER_DIR": peer_dir, "LLM_HARNESS_AUTO_WAIT_SECS": "1"}
 
     r1 = subprocess.run([sys.executable, HARNESS, "--peer", "orig", ws_orig], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")
     r2 = subprocess.run([sys.executable, HARNESS, "--peer", "clone", ws_clone], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=dict(os.environ, **env)).stdout.decode("utf-8", "replace")

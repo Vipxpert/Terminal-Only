@@ -5316,6 +5316,7 @@ def wait_for_messages(P):
                 "session": me,
                 "started_at": wait_started,
                 "peer": True,
+                "rule": rule,
                 "to_ws": prec.get("to_ws", ""),
                 "to_alias": peer_alias,
             }
@@ -5328,8 +5329,8 @@ def wait_for_messages(P):
                     pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
                     prec = next((m for m in pstore.get("msgs", []) if (m.get("id") or "").upper() == prec["id"].upper()), prec)
                     r = prec.get("receipt") or {}
-                    replies = _new_peer_replies_since(me, prec.get("to_ws") or "", [prec.get("to_session", "")], wait_started)
-                    if replies or MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank:
+                    replies = _new_peer_replies_since(me, prec.get("to_ws") or "", [prec.get("to_session", "")], float(prec.get("time") or wait_started))
+                    if replies or (rule not in ("reply", "both") and MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank):
                         reached = True
                         break
                     if time.time() >= deadline:
@@ -5490,6 +5491,7 @@ def send_messages(P):
                     print("  [NOT SENT] peer message to '%s': cannot send to self" % raw_to)
                     continue
                 mid, dup = record_peer_message(os.getcwd(), me, to_ws, matched_alias, target_sess, text, P.get("id"))
+                _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] peer message [%s] to %s:%s: %s" % (mid, matched_alias, target_sess, text))
                     continue
@@ -5551,7 +5553,17 @@ def _poll_session_wait(me, w):
     while True:
         try:
             cur = (load_json(sessions_path(), {}).get(me) or {}).get("waiting_msg")
-            if not cur or _wait_status(cur, me)[0]:
+            if not cur:
+                return "met"
+            if cur.get("peer"):
+                if _new_peer_replies_since(me, cur.get("to_ws") or "", cur.get("targets") or [], float(cur.get("started_at") or 0)):
+                    return "met"
+                if cur.get("rule") not in ("reply", "both") and cur.get("mids"):
+                    by = {(m.get("id") or "").upper(): m for m in (load_json(peer_messages_path(), {"msgs": []}) or {}).get("msgs", [])}
+                    want = MSG_RANK.get(cur.get("target_state", "ack"), 2)
+                    if all(MSG_RANK.get(((by.get(x.upper()) or {}).get("receipt") or {}).get("state", "queued"), 0) >= want for x in cur["mids"]):
+                        return "met"
+            elif _wait_status(cur, me)[0]:
                 return "met"
             if time.time() >= deadline:
                 return "timeout"
@@ -5573,7 +5585,7 @@ def enforce_session_wait(P):
     if not w:
         return
     mids = w.get("mids") or []
-    if not w.get("peer") and _poll_session_wait(me, w) == "broken":
+    if _poll_session_wait(me, w) == "broken":
         return
     met, rows, replies = False, [], []
     if w.get("peer"):
@@ -5587,7 +5599,7 @@ def enforce_session_wait(P):
             (mid.upper() in by_id) and MSG_RANK.get(((by_id[mid.upper()].get("receipt") or {}).get("state", "queued")), 0) >= want_rank
             for mid in mids
         )
-        if replies or all_ok:
+        if replies or (all_ok and w.get("rule") not in ("reply", "both")):
             _set_session_wait(me, None)
             if replies:
                 mark_peer_message_delivered([m["id"] for m in replies])
