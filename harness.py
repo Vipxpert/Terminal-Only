@@ -748,7 +748,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@PEER @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @ATTACH @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1028,6 +1028,8 @@ def parse_payload(txt):
             P["side"] = True
         elif d == "PEER":
             P["peer"] = arg.strip() or "list"
+        elif d == "ATTACH":
+            P["attach"] = arg.strip() or "list"
         elif d == "STEWARD":
             P["steward"] = arg.strip().lower() or "status"
         elif d == "TAKEOVER":
@@ -4721,6 +4723,77 @@ def peer_cli():
         save_json(peers_path(), doc)
     print("PEER REGISTERED: %s -> %s" % (existing, target_ws))
 
+def folders_path():
+    return os.path.join(peer_dir(), "folders.json")
+
+
+def attach_directive(P):
+    """@ATTACH <name> inspect|normal <path> | list | remove <name>: the folders a session may work with, each with a mode. The list lives outside every repo; the AI proposes and only the user's answer at the terminal changes it. This slice only records them."""
+    raw = (P.get("attach") or "").strip()
+    doc = load_json(folders_path(), {"folders": {}}) or {"folders": {}}
+    folders = doc.get("folders") or {}
+    if not raw or raw.lower() == "list":
+        if not folders:
+            print("  [ATTACH] none attached (attach with: @ATTACH <name> inspect|normal <path>)")
+            return
+        print("  [ATTACH] %d attached:" % len(folders))
+        for n, info in sorted(folders.items()):
+            print("    %s -> %s (%s)" % (n, info.get("path"), info.get("mode")))
+        return
+    if agent_mode():
+        print("  [ATTACH REFUSED] auto-shell cannot attach or change folders; ask the user to send @ATTACH in a chat script.")
+        return
+    if P.get("side") or P.get("repeatable"):
+        print("  [ATTACH REFUSED] a @SIDE or @REPEATABLE script cannot change attached folders. Nothing changed.")
+        return
+    m_rm = re.match(r"^(?:remove|rm|detach)\s+(\S+)\s*$", raw, re.I)
+    if m_rm:
+        name = next((k for k in folders if k.lower() == m_rm.group(1).lower()), None)
+        if not name:
+            print("  [ATTACH NOT FOUND] %s" % m_rm.group(1))
+            return
+        ans = ask_console("\nThe AI asks to detach folder '%s'.\nPress Enter to agree, or type n to keep it: " % name)
+        if ans is None:
+            print("  [ATTACH NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+            return
+        if ans.strip().lower() in ("", "y", "yes"):
+            with peer_bus_lock():
+                d2 = load_json(folders_path(), {"folders": {}}) or {"folders": {}}
+                d2.setdefault("folders", {}).pop(name, None)
+                save_json(folders_path(), d2)
+            print("  [ATTACH REMOVED] %s" % name)
+        else:
+            print("  [ATTACH NOT CHANGED] you answered no; '%s' stays attached." % name)
+        return
+    m = re.match(r"^(\S+)\s+(inspect|normal)\s+(.+)$", raw, re.I)
+    if not m:
+        print("  [ATTACH REFUSED] expected @ATTACH <name> inspect|normal <path>, @ATTACH list, or @ATTACH remove <name>.")
+        return
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", m.group(1)).strip("-")
+    mode = m.group(2).lower()
+    target = os.path.abspath(m.group(3).strip().strip('"').strip("'"))
+    if not name or not os.path.isdir(target):
+        print("  [ATTACH REFUSED] name '%s' invalid or folder does not exist: %s" % (m.group(1), m.group(3).strip()))
+        return
+    cur = next((k for k in folders if k.lower() == name.lower()), None)
+    if cur and _norm_ws(folders[cur].get("path") or "") == _norm_ws(target) and folders[cur].get("mode") == mode:
+        print("  [ATTACH] '%s' is already attached as %s -> %s; nothing to ask" % (cur, mode, target))
+        return
+    # Comment (decision): a script can propose a folder and its mode, but only the user's answer at the terminal creates or changes it, so an AI can never turn an inspect folder into a normal one by itself
+    ans = ask_console("\nThe AI asks to attach folder '%s' as %s -> %s.\nPress Enter to agree, or type n to cancel: " % (name, mode.upper(), target))
+    if ans is None:
+        print("  [ATTACH NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+        return
+    if ans.strip().lower() in ("", "y", "yes"):
+        with peer_bus_lock():
+            d2 = load_json(folders_path(), {"folders": {}}) or {"folders": {}}
+            d2.setdefault("folders", {})[cur or name] = {"path": target, "mode": mode, "added_at": time.time()}
+            save_json(folders_path(), d2)
+        print("  [ATTACH REGISTERED] %s -> %s (%s)" % (cur or name, target, mode))
+    else:
+        print("  [ATTACH NOT CHANGED] you answered no; nothing attached.")
+
+
 def peer_directive(P):
     """@PEER <alias> <workspace_path> | list | remove <alias>: register, list, or remove peer workspaces inside a script with user confirmation at the terminal."""
     raw = (P.get("peer") or "").strip()
@@ -8109,6 +8182,51 @@ def handshake(workspace, shell):
     # Comment (decision): the owner pasted workflow_commands.txt beside the handshake at the start of every chat; printing it here makes one paste start a chat, and the footers keep the standing rules in view after that
     print_rules_file()
 
+ATTACH_REF = re.compile(r"^\s*([A-Za-z0-9_.-]+)::\s*(.*)$", re.S)
+
+
+def attached_read(fn, arg, *extra):
+    """Run one read directive (@GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @PROBE) inside an attached folder when its argument starts with 'name::'; any other argument runs as before. State goes to a folder outside the attached one, and every global is restored afterwards."""
+    m = ATTACH_REF.match(arg or "")
+    if not m:
+        return fn(arg, *extra)
+    name, rest = m.group(1), m.group(2)
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    key = next((k for k in folders if k.lower() == name.lower()), None)
+    if not key or not os.path.isdir(folders[key].get("path") or ""):
+        print("\n=== ATTACHED FOLDER: %s (REFUSED) ===" % name)
+        print("  [ATTACH REFUSED] no attached folder named '%s' (see @ATTACH list; only the user's answer at the terminal attaches one)" % name)
+        return
+    target = os.path.abspath(folders[key]["path"])
+    g = globals()
+    names = ["MODE", "HARNESS_DIR", "SHARED_DIR", "HISTORY_DIR", "STATE_PATH", "CONFIG_PATH", "GRAPH_PATH", "WORKSPACE_NOTES_DIR", "WORKSPACE_NOTES_PATH", "GOAL_PATH", "INSPECT_DIR"]
+    saved = {n: g[n] for n in names}
+    old_cwd, old_env = os.getcwd(), os.environ.get("GIT_OPTIONAL_LOCKS")
+    # Comment (constraint): harness state paths are relative to the current folder, so reading inside an attached folder must first point every state path at a folder outside it, or the inspection log and the lock would create .git/llm_harness there
+    d = os.path.join(peer_dir(), "inspect", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(target))[:30] + "-" + hashlib.sha1(os.path.normcase(target).encode("utf-8")).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    try:
+        os.chdir(target)
+        g["MODE"] = "git" if (os.path.isfile(os.path.join(".git", "HEAD")) or os.path.isfile(".git")) else "nogit"
+        g["INSPECT_DIR"] = g["HARNESS_DIR"] = g["SHARED_DIR"] = g["WORKSPACE_NOTES_DIR"] = d
+        g["HISTORY_DIR"] = os.path.join(d, "history")
+        g["STATE_PATH"] = os.path.join(d, "state.json")
+        g["CONFIG_PATH"] = os.path.join(d, "config.json")
+        g["GRAPH_PATH"] = os.path.join(d, "graph.json")
+        g["WORKSPACE_NOTES_PATH"] = os.path.join(d, "notes.md")
+        g["GOAL_PATH"] = os.path.join(d, "goal.md")
+        os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+        print("\n=== ATTACHED FOLDER: %s (%s) -> %s ===" % (key, folders[key].get("mode"), target))
+        fn(rest, *extra)
+    finally:
+        os.chdir(old_cwd)
+        g.update(saved)
+        if old_env is None:
+            os.environ.pop("GIT_OPTIONAL_LOCKS", None)
+        else:
+            os.environ["GIT_OPTIONAL_LOCKS"] = old_env
+
+
 def timed(fn, *args):
     """Run one read-only directive and print how long it took, so slow steps are visible."""
     t = time.time()
@@ -8481,6 +8599,8 @@ def main():
         unclaim_directive(P)
     if P.get("guide"):
         guide_directive(P)
+    if P.get("attach"):
+        attach_directive(P)
     if P.get("milestone") is not None:
         milestone_directive(P)
     if P["git_init"] and not agent_mode():
@@ -8534,19 +8654,19 @@ def main():
     if P["git_status"]:
         git_status_report()
     for d in P["list_dir"]:
-        timed(run_list, d, False)
+        timed(attached_read, run_list, d, False)
     for d in P["list_rec"]:
-        timed(run_list, d, True)
+        timed(attached_read, run_list, d, True)
     for f in P["finds"]:
-        timed(run_find, f)
+        timed(attached_read, run_find, f)
     for g in P["greps"]:
-        timed(run_grep, g)
+        timed(attached_read, run_grep, g)
     for s in P["xrefs"]:
         timed(run_xref, s)
     apply_campaigns(P)
     record_verdicts(P)
     for pr in P["probes"]:
-        timed(run_probe, pr)
+        timed(attached_read, run_probe, pr)
     for h in P["helps"]:
         print_help(h, state.get("shell") or shell)
     for arg in P["verdict_lists"]:
