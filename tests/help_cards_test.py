@@ -26,6 +26,10 @@ def main():
     check("@HELP ADVISOR prints its card", "makes this session the project's advisor" in out, out)
     out = help_out(ws, "ATTACH")
     check("@HELP ATTACH prints its card", "attach a folder with a mode" in out, out)
+    out = help_out(ws, "INSPECT")
+    check("@HELP INSPECT prints its card", "switch inspect mode for a project folder" in out, out)
+    out = help_out(ws, "AGENT_ALLOW")
+    check("@HELP AGENT_ALLOW prints its card", "agent-mode @RUN allowlist" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

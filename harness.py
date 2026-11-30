@@ -748,7 +748,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@PEER @ATTACH @INSPECT @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1032,6 +1032,8 @@ def parse_payload(txt):
             P["attach"] = arg.strip() or "list"
         elif d == "INSPECT":
             P["inspect"] = arg.strip() or "list"
+        elif d == "AGENT_ALLOW":
+            P["agent_allow"] = arg.strip() or "list"
         elif d == "STEWARD":
             P["steward"] = arg.strip().lower() or "status"
         elif d == "TAKEOVER":
@@ -4727,6 +4729,59 @@ def peer_cli():
         save_json(peers_path(), doc)
     print("PEER REGISTERED: %s -> %s" % (existing, target_ws))
 
+def agent_allow_directive(P):
+    """@AGENT_ALLOW <program> [<argument pattern>] | list | clear: the in-script form of --agent-allow. The AI proposes and only the user's answer at the terminal changes this project's agent-mode @RUN allowlist; auto-shell cannot use it, because there the AI would be granting itself the permission."""
+    raw = (P.get("agent_allow") or "").strip()
+    data = load_json(agent_allow_path(), {"entries": []}) or {"entries": []}
+
+    def show():
+        print("  [AGENT_ALLOW] allowlist for %s:" % os.path.abspath("."))
+        for e in data.get("entries", []) or []:
+            print("    %s  %s" % (e.get("exe"), e.get("args") or "(no arguments)"))
+        if not data.get("entries"):
+            print("    (empty: agent mode refuses every @RUN)")
+    if not raw or raw.lower() == "list":
+        show()
+        return
+    if agent_mode():
+        print("  [AGENT_ALLOW REFUSED] auto-shell cannot change its own allowlist; ask the user to send @AGENT_ALLOW in a chat script.")
+        return
+    if P.get("side") or P.get("repeatable"):
+        print("  [AGENT_ALLOW REFUSED] a @SIDE or @REPEATABLE script cannot change the allowlist. Nothing changed.")
+        return
+    if raw.lower() == "clear":
+        question, change = "\nThe AI asks to CLEAR this project's agent-mode allowlist.\nPress Enter to agree, or type n to cancel: ", None
+    else:
+        bits = raw.split(None, 1)
+        exe, pattern = bits[0], (bits[1] if len(bits) > 1 else "")
+        if "/" in exe or "\\" in exe:
+            print("  [AGENT_ALLOW REFUSED] give the program by name (for example pytest), not by path. Nothing changed.")
+            return
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            print("  [AGENT_ALLOW REFUSED] the argument pattern is not a valid regular expression (%s). Nothing changed." % e)
+            return
+        name = exe.lower()[:-4] if exe.lower().endswith(".exe") else exe.lower()
+        change = (name, pattern)
+        question = "\nThe AI asks to allow auto-shell to run '%s' with arguments matching '%s' in %s.\nPress Enter to agree, or type n to cancel: " % (name, pattern or "(none)", os.path.abspath("."))
+    # Comment (decision): only the user's answer at the terminal widens or clears the agent-mode allowlist, so an AI can never grant itself a command
+    ans = ask_console(question)
+    if ans is None:
+        print("  [AGENT_ALLOW NOT CHANGED] it needs you at a terminal to answer. Nothing changed.")
+        return
+    if ans.strip().lower() not in ("", "y", "yes"):
+        print("  [AGENT_ALLOW NOT CHANGED] you answered no.")
+        return
+    os.makedirs(HARNESS_DIR, exist_ok=True)
+    if change is None:
+        data["entries"] = []
+    else:
+        data["entries"] = [e for e in data.get("entries", []) if (e.get("exe"), e.get("args")) != change] + [{"exe": change[0], "args": change[1]}]
+    save_json(agent_allow_path(), data)
+    show()
+
+
 def inspect_directive(P):
     """@INSPECT on|off <folder> | list: the in-script form of --inspect. The AI proposes and only the user's answer at the terminal changes the registry, so an AI can never switch inspect mode off by itself."""
     raw = (P.get("inspect") or "").strip()
@@ -8107,7 +8162,7 @@ def print_card(shell, workspace):
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
   @SCOPE_END    @SESSION_END                      release this session's scope / end the session; refused while its changes are uncommitted, unless followed by 'handover'; @SESSION_END also waits for blocked work listed under WAITING ON, unless followed by 'drop'
-  @ADVISOR [off]                                  same as @GUIDE: makes this session the project's advisor (one at a time), claiming only docs/, never code; @GUIDE stays accepted\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
+  @ADVISOR [off]                                  same as @GUIDE: makes this session the project's advisor (one at a time), claiming only docs/, never code; @GUIDE stays accepted\n  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits up to 90s (default) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
@@ -8724,6 +8779,8 @@ def main():
         attach_directive(P)
     if P.get("inspect"):
         inspect_directive(P)
+    if P.get("agent_allow"):
+        agent_allow_directive(P)
     if P.get("milestone") is not None:
         milestone_directive(P)
     if P["git_init"] and not agent_mode():

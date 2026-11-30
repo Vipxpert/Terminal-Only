@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- New @AGENT_ALLOW <program> [<argument pattern>] | list | clear is the in-script form of --agent-allow: the AI proposes and only the user's answer at the terminal adds an entry to, or clears, the project's agent-mode @RUN allowlist; auto-shell, @SIDE and @REPEATABLE scripts are refused.
+
 - New @INSPECT on|off <folder> | list is the in-script form of --inspect: the AI proposes and only the user's answer at the terminal switches inspect mode, in both directions; auto-shell, @SIDE and @REPEATABLE scripts are refused.
 
 - @FILE with @HUNK and @NEW_FILE now work in a normal attached folder ('name:: /path'), once the session has claimed the file with '@SCOPE <aim> | name::/path' (no space after the colons): the edit runs inside the folder with the undo journal and state kept outside it, paths that leave the folder or reach .git or .llm_harness are refused, and delete, rename and text replace stay refused there.
