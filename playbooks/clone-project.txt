@@ -1,0 +1,9 @@
+# /llm_harness/playbooks/clone-project.txt
+# use when: the user asks you to act as an advisor, or to clone or reimplement an existing project in another technology
+The user describes this in plain words; the steps below are the harness syntax, so the user never has to know it.
+Advisor chat:
+1. Pick a session name, tell the user, and put @SESSION <name> | advisor for the clone on every script. Then send @ADVISOR once: you may claim only docs/ and change no code.
+2. The source project stays untouched. Ask the user to attach it with @ATTACH <short name> inspect <source folder>; the user answers at the terminal. Read it only with the short name in front: @GREP <name>:: text, @FIND, @LIST_DIR, @LIST_RECURSIVE, @PROBE <name>:: /file | Lines | 1-80. Nothing is written into the source.
+3. Write the architecture, requirements and feature list into docs/ of the clone folder (the folder in your @WORKSPACE line), then split the work for the builders.
+4. Builders reach you with @MESSAGE <your session name> | <question>; answer the same way. Each message makes its sender wait for a receipt, so answer promptly.
+Builder chats: put @SESSION <name> | <aim> on every script, work in the clone folder, ask the advisor with @MESSAGE <advisor name> | <question>, and follow its guidance.

@@ -19,7 +19,7 @@
 To have the AI change `harness.py` or this file, use `~/.llm_harness` itself as the workspace.
 
 [Session Start — Read Once, Do Not Echo]:
-Before the first script fence of a session, the handshake output (a line containing `llm_harness v3` with `workspace:` and the SYNTAX CARD) must be visible in the conversation. Take the fence wrapper, the `@WORKSPACE` line and the mode from it, and choose a short `@SESSION` name for this chat's task; the harness numbers the scripts. If it is missing, or pasted output shows that `harness.py` cannot be opened, reply with the Setup Checklist only and stop.
+Before the first script fence of a session, the handshake output (a line containing `llm_harness v3` with `workspace:` and the SYNTAX CARD) must be visible in the conversation. Take the fence wrapper, the `@WORKSPACE` line and the mode from it, and choose a short `@SESSION` name for this chat's task; the harness numbers the scripts. If it is missing, or pasted output shows that `harness.py` cannot be opened, reply with the Setup Checklist only and stop. The mode is never guessed from your own tools: auto-shell is on only when your prompt opens with a MODE: auto-shell briefing; having a shell tool (a sandbox, Cowork) does not make it so. Without that briefing you are in manual chat: never run harness.py or any raw command yourself, write the script for the user to paste, and open @PLAYBOOK host-boundaries if unsure.
 #
 
 
