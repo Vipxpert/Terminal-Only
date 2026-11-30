@@ -32,7 +32,8 @@ Harness project:
 - main agent: direct read, edit, write, search, web and MCP attempts are rejected, and so is any other shell command (`Get-ChildItem`, `python -c "print(1)"`)
 - subagent: the same attempts are rejected, and the plugin sees the child session id
 - Code Mode: nested tool calls are rejected (the event carries a `codemode` flag)
-- Batch: confirm it cannot run nested tools around the guard (an old upstream report said it could)
+- Batch: V2 has no Batch tool (the old one existed only in V1 behind experimental.batch_tool; OpenCode itself reported none), so nothing can run nested tools around the guard that way
+- Trial on this desktop (OpenCode 2.4.1, 2026-11-30): passed: direct Read, plain PowerShell `ls`, the subagent tool and Code Mode `execute` were each rejected by the tool hook; a named session ran harness scripts and `python -V` ran through the allowlist; `@FILE` and `@TEXT_REPLACE` were refused. The hook denies every tool except `shell`, so Code Mode's inner calls, `full_codemode`, the browser namespace and directly exposed MCP tools never run. Still untried: the child session id seen by the plugin, a failed briefing keeping the prompt out, `@RUN` off the allowlist and git changes in OpenCode, an ordinary project, and OpenCode 2.4.3. The adapter is therefore not yet marked validated.
 - a failed briefing (temporarily rename harness.py) keeps the prompt from being admitted
 - a harness script with `@RUN` not on the allowlist, or `@GIT_COMMIT` / `@GIT_PUSH`, is refused
 
