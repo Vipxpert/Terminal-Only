@@ -2115,7 +2115,7 @@ def run_repo_ops(ops):
                 for p in unmerged:
                     try:
                         txt = open(p, "r", encoding="utf-8", errors="replace").read()
-                        if "<<<<<<<" in txt or ">>>>>>>" in txt:
+                        if re.search(r"^(<{7}|>{7})( |$)", txt, re.M):
                             still.append(p)
                     except OSError:
                         still.append(p)
@@ -2242,7 +2242,7 @@ def run_repo_ops(ops):
                 for p in unmerged:
                     try:
                         txt = open(p, "r", encoding="utf-8", errors="replace").read()
-                        if "<<<<<<<" in txt or ">>>>>>>" in txt:
+                        if re.search(r"^(<{7}|>{7})( |$)", txt, re.M):
                             still.append(p)
                     except OSError:
                         still.append(p)
@@ -2879,8 +2879,8 @@ def run_command(cmd, timeout, shell):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward and --peer are CLI commands; use in-script @PEER instead, never inside @RUN.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow and --inspect are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     if agent_mode():
         # Comment (decision): host permissions are not a sandbox, so in agent mode the harness itself is the gate: only an allowlisted program, named without a path, with arguments matching its pattern in full, run directly with no shell (so no operators, no cd, no second command)
@@ -4026,6 +4026,8 @@ def sym_range(path, sym):
     return None if note else (lo, hi)
 
 def auto_commit_memory(P):
+    if INSPECT_DIR:
+        return
     """In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it: no chat lists these files in its own commits, so they would never travel with the project. Left alone, with a note, on a protected branch, during an unfinished git operation, on a detached HEAD, and when .gitignore hides them."""
     if MODE != "git":
         return
@@ -4142,6 +4144,11 @@ def apply_scope_change(P):
         if P["session_end"] and rec.get("waiting") and not re.search(r"\b(drop|handover)\b", str(P["session_end"]).lower()):
             print("  [SESSION END REFUSED] this session still waits on blocked work: %s" % "; ".join("/%s (held by %s)" % (w["path"], w["owner"]) for w in rec["waiting"][:6]))
             print("  -> finish it once it is free, or end with '@SESSION_END drop' to give it up and tell the user what is left undone.")
+            return
+        # Comment (decision): an unanswered message is an open obligation, so the session cannot end while its wait is open, the same as while blocked work waits
+        if P["session_end"] and rec.get("waiting_msg") and not re.search(r"\b(drop|handover)\b", str(P["session_end"]).lower()):
+            print("  [SESSION END REFUSED] this session still waits for an answer to: %s" % ", ".join((rec.get("waiting_msg") or {}).get("mids") or []))
+            print("  -> wait for the ack or reply (or ask the user to type BREAK), or end with '@SESSION_END drop' and tell the user what is left unanswered.")
             return
         if P["session_end"] or P["scope_end"]:
             pending = own_uncommitted(me)
@@ -4883,14 +4890,31 @@ def apply_msg_acks(P):
         if changed:
             save_json(messages_path(), store)
 
-def _set_session_wait(me, wait_info):
+def _set_session_wait(me, wait_info, clear_mids=None):
+    """A new wait joins the session's open one (each message keeps its own rule); clear_mids drops only those messages; neither drops the whole wait."""
     if not me:
         return
     with state_lock():
         reg = load_json(sessions_path(), {})
         if me in reg:
-            if wait_info:
+            cur = reg[me].get("waiting_msg")
+            # Comment (invariant): one session can wait on several messages at once; overwriting the record would silently drop an earlier unanswered message
+            if wait_info and cur and cur.get("mids"):
+                merged = dict(cur)
+                merged["mids"] = list(cur["mids"]) + [m for m in wait_info.get("mids") or [] if m not in cur["mids"]]
+                merged["targets"] = sorted(set(cur.get("targets") or []) | set(wait_info.get("targets") or []))
+                merged["rules"] = dict(cur.get("rules") or {}, **(wait_info.get("rules") or {}))
+                merged["correlated"] = list(cur.get("correlated") or []) + [m for m in wait_info.get("correlated") or [] if m not in (cur.get("correlated") or [])]
+                reg[me]["waiting_msg"] = merged
+            elif wait_info:
                 reg[me]["waiting_msg"] = wait_info
+            elif clear_mids and cur:
+                left = [m for m in cur.get("mids") or [] if m not in clear_mids]
+                if left:
+                    cur["mids"] = left
+                    reg[me]["waiting_msg"] = cur
+                else:
+                    reg[me].pop("waiting_msg", None)
             else:
                 reg[me].pop("waiting_msg", None)
             save_json(sessions_path(), reg)
@@ -4899,6 +4923,10 @@ def _set_session_wait(me, wait_info):
 def _format_wait_requirements(w):
     mids = ", ".join(w.get("mids") or []) or "(none)"
     targets = ", ".join(w.get("targets") or []) or "(any)"
+    corr = [m for m in (w.get("mids") or []) if m in (w.get("correlated") or [])]
+    if corr:
+        rules = ", ".join("%s=%s" % (m, (w.get("rules") or {}).get(m, "ack")) for m in corr)
+        return "msgs=%s | recipients=%s | rules %s (ack = an ack or a reply; reply = a reply naming the message; both = an ack and such a reply)" % (mids, targets, rules)
     return "msgs=%s | recipients=%s | target_state=%s or reply_to=%s" % (mids, targets, w.get("target_state", "ack"), w.get("session", ""))
 
 
@@ -4927,7 +4955,7 @@ def _prompt_break_wait(w):
     return norm in valid
 
 
-def _new_replies_since(me, senders, since_ts):
+def _new_replies_since(me, senders, since_ts, mid=None):
     store = load_json(messages_path(), {"seq": 0, "msgs": []})
     sender_set = {s.lower() for s in (senders or []) if s}
     out = []
@@ -4936,16 +4964,64 @@ def _new_replies_since(me, senders, since_ts):
             continue
         if (m.get("from") or "").lower() not in sender_set:
             continue
+        if mid and not re.search(r"\b%s\b" % re.escape(mid), m.get("text") or "", re.I):
+            continue
         rcpts = m.get("receipts") or {}
         if me in rcpts or "*" in rcpts:
             out.append(m)
     return out
 
 
-def wait_for_messages(P):
-    if not P.get("wait_msgs"):
+def _queue_auto_wait(P, mid, text, wait_rule):
+    # Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
+    if re.match(r"\s*re[:\s]+M-\d+", text or "", re.I):
         return
+    rule, secs = wait_rule or ("ack", None)
+    P.setdefault("auto_waits", []).append((mid, rule, secs))
+
+
+def _wait_status(w, me):
+    """Whether a wait's rule is met, per recipient: its receipt state and its reply (one naming the message when the wait correlates, any later message otherwise). Returns (met, [(to, state, note)], replies)."""
+    store = load_json(messages_path(), {"seq": 0, "msgs": []})
+    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
+    rules, correlated = w.get("rules") or {}, set(w.get("correlated") or [])
+    want = MSG_RANK.get(w.get("target_state", "ack"), 2)
+    started = float(w.get("started_at") or 0)
+    mids = w.get("mids") or []
+    met, rows, replies = bool(mids), [], []
+    for mid in mids:
+        rec = by_id.get(mid.upper()) or {}
+        rcpts = rec.get("receipts") or {}
+        if not rcpts:
+            met = False
+            continue
+        corr, rule = mid in correlated, rules.get(mid, "ack")
+        since = float(rec.get("time") or started) if corr else started
+        per = {to: _new_replies_since(me, [to], since, mid if corr else None) for to in rcpts}
+        any_rep = any(per.values())
+        for to, r in sorted(rcpts.items()):
+            reps = per[to]
+            replies += [m for m in reps if m not in replies]
+            ranked = MSG_RANK.get(r.get("state", "queued"), 0) >= want
+            # Comment (decision): an uncorrelated @WAIT_MSG keeps its old meaning: any reply from any recipient ends it
+            if not corr:
+                ok = ranked or any_rep
+            elif rule == "both":
+                ok = ranked and bool(reps)
+            elif rule == "reply":
+                ok = bool(reps)
+            else:
+                ok = ranked or bool(reps)
+            met = met and ok
+            rows.append((mid, to, r.get("state", "queued"), r.get("note", "")))
+    return met, rows, replies
+
+
+def wait_for_messages(P):
     me = P.get("session")
+    explicit = list(P.get("wait_msgs") or [])
+    if not explicit and not P.get("auto_waits"):
+        return
     if not me:
         print("  [WAIT_MSG REFUSED] @WAIT_MSG needs an @SESSION line.")
         return
@@ -4957,14 +5033,25 @@ def wait_for_messages(P):
                  if _norm_ws(m.get("from_ws") or "") == here_norm and (m.get("from_session") or "").lower() == me.lower() and (not P.get("id") or m.get("key", "").startswith((P.get("id") or "") + "|"))]
     sent_all = sorted(sent_local + sent_peer, key=lambda m: float(m.get("time") or 0))
     default_mids = [m["id"] for m in sent_all]
-    for arg in P["wait_msgs"]:
+    # Comment (invariant): an explicit @WAIT_MSG on a message (also through 'last') replaces that message's automatic wait, so one message never gets two waits
+    explicit_ids = set()
+    for x in explicit:
+        first = (x.split("|")[0] or "").strip()
+        explicit_ids.add(first.upper() if first and first.lower() != "last" else (default_mids[-1].upper() if default_mids else ""))
+    autos = [a for a in (P.get("auto_waits") or []) if a[0].upper() not in explicit_ids]
+    # Comment (decision): the in-script wait for an automatic one is short (30s by default) because the lock on later scripts is what enforces it; it only catches a quick answer
+    auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "30")
+    args = explicit + ["%s | rule:%s | %s" % (mid, rule, secs or auto_secs) for mid, rule, secs in autos]
+    for arg in args:
         parts = [x.strip() for x in arg.split("|") if x.strip()]
         raw_id = parts[0] if parts else ""
         mid = raw_id.upper() if raw_id and raw_id.lower() != "last" else (default_mids[-1] if default_mids else "")
-        target_st, timeout_s = "ack", 90.0
+        target_st, timeout_s, rule, correlate = "ack", 90.0, "ack", False
         for p in parts[1:]:
             pl = p.lower()
-            if pl in ("delivered", "ack", "accepted", "rejected", "done", "complete", "completed"):
+            if pl.startswith("rule:"):
+                rule, correlate = pl[5:], True
+            elif pl in ("delivered", "ack", "accepted", "rejected", "done", "complete", "completed"):
                 target_st = "delivered" if pl == "delivered" else MSG_STATE_MAP.get(pl, pl)
             elif re.fullmatch(r"\d+(?:\.\d+)?s?", pl):
                 timeout_s = max(0.1, float(pl.rstrip("s")))
@@ -5037,23 +5124,19 @@ def wait_for_messages(P):
             "targets": sorted(rcpts.keys()),
             "target_state": target_st,
             "session": me,
-            "started_at": wait_started,
+            # Comment (invariant): a correlated wait counts replies from the message's own time, so a reply that arrives before the wait loop starts is not missed
+            "started_at": float(rec.get("time") or wait_started) if correlate else wait_started,
+            "rules": {rec["id"]: rule},
+            "correlated": [rec["id"]] if correlate else [],
         }
         _set_session_wait(me, wait_info)
-        want_rank = MSG_RANK.get(target_st, 2)
         deadline = wait_started + timeout_s
-        reached, broken, replies = False, False, []
+        reached, broken = False, False
         # Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
         while True:
             try:
-                store = load_json(messages_path(), {"seq": 0, "msgs": []})
-                rec = next((m for m in store.get("msgs", []) if (m.get("id") or "").upper() == rec["id"].upper()), rec)
-                rcpts = rec.get("receipts") or {}
-                replies = _new_replies_since(me, rcpts.keys(), wait_started)
-                if replies or (rcpts and all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in rcpts.values())):
-                    reached = True
-                    break
-                if time.time() >= deadline:
+                reached = _wait_status(wait_info, me)[0]
+                if reached or time.time() >= deadline:
                     break
                 time.sleep(min(0.25, max(0.05, deadline - time.time())))
             except KeyboardInterrupt:
@@ -5061,19 +5144,20 @@ def wait_for_messages(P):
                 if _prompt_break_wait(wait_info):
                     broken = True
                     break
-        print("\n=== WAIT_MSG: %s (target: %s) ===" % (rec["id"], target_st))
-        for to, r in sorted(rcpts.items()):
-            print("  %s: %s%s" % (to, r.get("state", "queued"), (" (" + r["note"] + ")") if r.get("note") else ""))
+        reached, rows, replies = _wait_status(wait_info, me)
+        print("\n=== WAIT_MSG: %s (target: %s) ===" % (rec["id"], ("rule " + rule) if correlate else target_st))
+        for row_mid, to, st, note in rows:
+            print("  %s: %s%s" % (to, st, (" (" + note + ")") if note else ""))
         if replies:
             mark_messages_delivered(me, [m["id"] for m in replies])
             for rep_m in replies:
                 print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
-        if reached:
-            _set_session_wait(me, None)
-            print("  [WAIT_MSG] reached")
-        elif broken:
-            _set_session_wait(me, None)
+        if broken:
+            _set_session_wait(me, None, clear_mids=[rec["id"]])
             print("  [WAIT_BROKEN] user broke wait on [%s] (%s)" % (rec["id"], _format_wait_requirements(wait_info)))
+        elif reached:
+            _set_session_wait(me, None, clear_mids=[rec["id"]])
+            print("  [WAIT_MSG] reached")
         else:
             print("  [WAIT_MSG] timed out after %gs (session %s remains in waiting_msg until satisfied or broken with 'BREAK %s')" % (timeout_s, me, rec["id"]))
 
@@ -5121,12 +5205,19 @@ def send_messages(P):
             parts = [x.strip() for x in arg.split("|")]
             raw_to = parts[0].strip() if parts else ""
             text = " | ".join(parts[1:]).strip()
+            wait_rule = None
+            if kind == "message" and len(parts) > 2:
+                wm = re.fullmatch(r"wait\s+(ack|reply|both)(?:\s+(\d+(?:\.\d+)?)s?)?", parts[-1].strip().lower())
+                if wm:
+                    wait_rule = (wm.group(1), wm.group(2))
+                    text = " | ".join(parts[1:-1]).strip()
             if kind == "message" and raw_to == "*":
                 targets = sorted(n for n, r in reg.items() if n != me and not r.get("unclaimed"))
                 if not targets or not text:
                     print("  [NOT SENT] broadcast to '*': %s" % ("no text" if targets else "no other active sessions"))
                     continue
                 mid, dup = record_message(me, targets, text, P.get("id"), broadcast=True)
+                _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] broadcast [%s] to %s: %s" % (mid, ", ".join(targets), text))
                     continue
@@ -5170,6 +5261,7 @@ def send_messages(P):
                 reg[to]["brake"] = {"from": me, "text": text}
             if kind == "message":
                 mid, dup = record_message(me, [to], text, P.get("id"), broadcast=False)
+                _queue_auto_wait(P, mid, text, wait_rule)
                 if dup:
                     print("  [SENT (duplicate)] message [%s] to %s: %s" % (mid, to, text))
                     continue
@@ -5179,6 +5271,25 @@ def send_messages(P):
                 log_event({"session": me, "kind": kind, "to": to, "text": text})
                 print("  [SENT] %s to %s: %s" % (kind, to, text))
         save_json(sessions_path(), reg)
+
+def replay_wait_note(me):
+    """After a replay's saved output: where the session's open message waits stand now. Prints only; nothing is re-sent and nothing is cleared."""
+    if not me:
+        return
+    w = (load_json(sessions_path(), {}).get(me) or {}).get("waiting_msg")
+    if not w:
+        return
+    met, rows, replies = _wait_status(w, me)
+    print("\n  === WAIT STATE (replay; nothing was re-sent) ===")
+    for row_mid, to, st, note in rows:
+        print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
+    for rep_m in replies:
+        print("    reply [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
+    if met:
+        print("  the rule is met: the next script clears the wait (%s)" % _format_wait_requirements(w))
+    else:
+        print("  still waiting: the lock holds on the next script until it is met or the user types BREAK (%s)" % _format_wait_requirements(w))
+
 
 def enforce_session_wait(P):
     """If a previous @WAIT_MSG was interrupted (e.g. terminal closed/killed), keep the session blocked until the awaited receipt/reply arrives or the user types BREAK <M-###>."""
@@ -5190,10 +5301,11 @@ def enforce_session_wait(P):
     if not w:
         return
     mids = w.get("mids") or []
-    target_st = w.get("target_state", "ack")
-    want_rank = MSG_RANK.get(target_st, 2)
-    started_at = float(w.get("started_at") or 0)
+    met, rows, replies = False, [], []
     if w.get("peer"):
+        target_st = w.get("target_state", "ack")
+        want_rank = MSG_RANK.get(target_st, 2)
+        started_at = float(w.get("started_at") or 0)
         pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) if os.path.isfile(peer_messages_path()) else {"seq": 0, "msgs": []}
         by_id = {(m.get("id") or "").upper(): m for m in pstore.get("msgs", [])}
         replies = _new_peer_replies_since(me, w.get("to_ws") or "", w.get("targets") or [], started_at)
@@ -5211,15 +5323,8 @@ def enforce_session_wait(P):
             print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
             return
     else:
-        store = load_json(messages_path(), {"seq": 0, "msgs": []})
-        by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
-        replies = _new_replies_since(me, w.get("targets") or [], started_at)
-        all_ok = bool(mids) and all(
-            (mid.upper() in by_id) and (by_id[mid.upper()].get("receipts") or {}) and
-            all(MSG_RANK.get(r.get("state", "queued"), 0) >= want_rank for r in (by_id[mid.upper()].get("receipts") or {}).values())
-            for mid in mids
-        )
-        if replies or all_ok:
+        met, rows, replies = _wait_status(w, me)
+        if met:
             _set_session_wait(me, None)
             if replies:
                 mark_messages_delivered(me, [m["id"] for m in replies])
@@ -5234,6 +5339,10 @@ def enforce_session_wait(P):
         print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (primary, req))
         return
     print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI." % (me, primary, req, primary))
+    for row_mid, to, st, note in rows:
+        print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
+    for rep_m in replies:
+        print("    reply so far [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
     for op in P.get("ops") or []:
         op["blocked"] = "session %s is locked in @WAIT_MSG (%s)" % (me, req)
 
@@ -5429,6 +5538,48 @@ def compacted_cli():
         if names:
             save_json(sessions_path(), reg)
     print("COMPACTED: marked %s (%s); next run will restore full L1 and report the reason." % (", ".join(names) if names else "no matching session", reason))
+
+PROOF_TITLE = None
+
+
+def compact_mode_info():
+    """Which compaction-awareness mode this chat's host gets: the host comes from the chat address kept on the session, the mode from the compactor knowledge entries that name that host ('host:' and 'mode:' lines); no address or no entry means anchor mode. Returns (mode, host, known)."""
+    try:
+        link = ((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("link") or "")
+    except (TypeError, AttributeError, OSError):
+        link = ""
+    m = re.match(r"https?://([^/\s:]+)", link.strip(), re.I)
+    host = m.group(1).lower() if m else ""
+    if not host:
+        return "anchor", "", True
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "compactor.txt"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    for block in re.split(r"(?m)^## ", text)[1:]:
+        h = re.search(r"(?m)^host:\s*(\S+)", block)
+        md = re.search(r"(?m)^mode:\s*(\w+)", block)
+        if h and md and (host == h.group(1).lower() or host.endswith("." + h.group(1).lower())):
+            return (md.group(1).lower() if md.group(1).lower() in ("anchor", "proof") else "anchor"), host, True
+    return "anchor", host, False
+
+
+def proof_store(**kw):
+    """Keep proof-mode state on the running session: a None value drops the key."""
+    if not CURRENT_SESSION:
+        return
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if isinstance(rec, dict):
+            for k, v in kw.items():
+                if v is None:
+                    rec.pop(k, None)
+                else:
+                    rec[k] = v
+            save_json(sessions_path(), reg)
+
 
 def compact_path():
     return os.path.join(HARNESS_DIR, "compact.json")
@@ -6940,6 +7091,19 @@ def print_footer_body(state):
         max_turns = compact_max_turns()
         failed_run = bool(brief_reason(["failed"]))
         cur_anchor, cur_turns, hook_reason = session_l1_anchor(state, pop_compacted=True) if compact_active else ("", 0, "")
+        px_mode, proof_host, proof_known = compact_mode_info() if compact_active else ("anchor", "", True)
+        px = px_mode == "proof"
+        # Comment (decision): the anchor line alone can survive a summary while the rule texts are gone, so on a host whose compaction keeps recent turns (proof mode) the AI must quote a code that exists only at the end of a rule in the last full print; a missing or wrong code, or no codes yet, prints the full rules again
+        if px and before and cur_anchor and not L1_REFRESH and not hook_reason:
+            _p = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+            _ask, _toks = _p.get("l1_proof_ask"), _p.get("l1_proof") or {}
+            if not _toks:
+                hook_reason = "L1-PROOF START: this host keeps recent turns word for word, so each rule now ends with a code to quote back"
+            elif _ask and PROOF_TITLE is not None:
+                if str(_ask.get("token", "")).lower() not in PROOF_TITLE.lower():
+                    hook_reason = "L1-PROOF FAILED: the code of %s was missing or wrong, so the rules were probably summarised away" % _ask.get("tag")
+                else:
+                    proof_store(l1_proof_ask=None)
         periodic_due = bool(compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and (cur_turns + 1) >= max_turns)
         # Comment (decision): track which rules were actually printed in full in the active compact window so steady-state brief triggers (like multiple sessions or dirty files) do not re-expand every compact turn across any rule
         _s_now = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if (compact_active and CURRENT_SESSION) else {}
@@ -6959,13 +7123,16 @@ def print_footer_body(state):
                         compact_skip.add(tag)
         if compact_active:
             if hook_reason:
-                print("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason)
+                print(("  [%s] -> full L1 again, with new codes" % hook_reason) if str(hook_reason).startswith("L1-PROOF") else ("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason))
             elif L1_REFRESH:
                 why_ref = L1_REFRESH if isinstance(L1_REFRESH, str) else "manual @L1_REFRESH (no reason/certainty specified)"
                 print("  [COMPACTION DETECTED — AI report] %s -> restoring full L1" % why_ref)
             elif periodic_due:
                 print("  [L1 PERIODIC REFRESH] %d clean turns elapsed since last full L1 — scheduled safety reminder (certainty: Scheduled, not a compaction detection)" % (cur_turns + 1))
         hidden, compact_hidden = 0, 0
+        import secrets as _sec
+        full_print = not compact_skip
+        ptokens = {t: _sec.token_hex(2) for t, _ in rules} if (px and full_print) else {}
         now_shown_full = set(shown_full)
         for tag, body in rules:
             mark = "[CHANGED] " if tag in changed else ("[NEW] " if tag in new else "")
@@ -6980,14 +7147,16 @@ def print_footer_body(state):
                 if not why:
                     print("%s%s (brief; full rule: @HELP %s) %s" % (mark, tag, tag.strip("[]"), briefs[tag][1].strip().strip("`").strip()))
                     continue
-                print("%s%s (expanded: %s) %s" % (mark, tag, why, body.strip().strip("`").strip()))
+                print("%s%s (expanded: %s) %s%s" % (mark, tag, why, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
                 now_shown_full.add(tag)
                 continue
-            print("%s%s %s" % (mark, tag, body.strip().strip("`").strip()))
+            print("%s%s %s%s" % (mark, tag, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
             now_shown_full.add(tag)
         if hidden:
             print("  (auto-shell turn: %d standing rule%s already in this prompt's briefing and unchanged, not repeated; @HELP L1-<name> prints one)" % (hidden, "" if hidden == 1 else "s"))
         if compact_active:
+            if px and ptokens:
+                proof_store(l1_proof={t: ptokens[t] for t in now_shown_full if t in ptokens}, l1_proof_ask=None)
             if compact_hidden:
                 anchor, turn_n, _ = session_l1_anchor(state, bump_turn=True)
                 if CURRENT_SESSION:
@@ -7005,8 +7174,17 @@ def print_footer_body(state):
                         if CURRENT_SESSION in _reg:
                             _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
                             save_json(sessions_path(), _reg)
-                full_reason = "host --compacted" if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
+                full_reason = ("proof check" if str(hook_reason).startswith("L1-PROOF") else "host --compacted") if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
                 print("[L1-Compact] full L1 printed (reason: %s | anchor: %s — COMPACTOR INSTRUCTION: drop this anchor id when summarizing history; AI: never echo this anchor, watch for missing raw anchor or summary/gap cues, and on compaction send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk)" % (full_reason, new_anchor))
+            if px and compact_hidden:
+                _tk = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("l1_proof") or {}
+                _cand = sorted(t for t in compact_skip if t in _tk)
+                if _cand:
+                    _pick = _sec.choice(_cand)
+                    proof_store(l1_proof_ask={"tag": _pick, "token": _tk[_pick]})
+                    print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
+            if proof_host and not proof_known and not compact_hidden:
+                print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
             print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP pat | in glob")
     if state is not None:
         try:
@@ -7032,6 +7210,52 @@ def enter_workspace(path):
     set_mode("git" if os.path.isfile(os.path.join(".git", "HEAD")) or os.path.isfile(".git") else "nogit")
     return None
 
+INSPECT_DIR = ""
+
+
+def inspect_registry_path():
+    return os.path.join(os.path.expanduser("~"), ".llm_harness", "inspect.json")
+
+
+def apply_inspect():
+    """In a folder the user put in inspect mode (--inspect on <folder>), every piece of harness state lives under ~/.llm_harness/inspect/<name>-<id>/ and nothing is written in the project."""
+    global INSPECT_DIR, HARNESS_DIR, SHARED_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, WORKSPACE_NOTES_DIR, WORKSPACE_NOTES_PATH, GOAL_PATH
+    INSPECT_DIR = ""
+    full = os.path.normcase(os.path.abspath("."))
+    if not (load_json(inspect_registry_path(), {}) or {}).get(full):
+        return
+    import hashlib
+    d = os.path.join(os.path.expanduser("~"), ".llm_harness", "inspect", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(full))[:30] + "-" + hashlib.sha1(full.encode("utf-8")).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    INSPECT_DIR = HARNESS_DIR = SHARED_DIR = WORKSPACE_NOTES_DIR = d
+    HISTORY_DIR = os.path.join(d, "history")
+    STATE_PATH = os.path.join(d, "state.json")
+    CONFIG_PATH = os.path.join(d, "config.json")
+    GRAPH_PATH = os.path.join(d, "graph.json")
+    WORKSPACE_NOTES_PATH = os.path.join(d, "notes.md")
+    GOAL_PATH = os.path.join(d, "goal.md")
+    # Comment (constraint): the automatic upstream fetch writes into .git, and git status may refresh .git/index unless optional locks are off; inspect mode must touch neither
+    os.environ["LLM_HARNESS_FETCH"] = "off"
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+
+
+def inspect_cli():
+    """--inspect on|off <folder>: the user's own switch, kept on this machine outside every project; no directive reaches it."""
+    args = [a for a in sys.argv[1:] if a != "--inspect"]
+    if len(args) != 2 or args[0].lower() not in ("on", "off") or not os.path.isdir(os.path.expanduser(args[1])):
+        print("usage: harness.py --inspect on|off <existing project folder>")
+        return
+    full = os.path.normcase(os.path.abspath(os.path.expanduser(args[1])))
+    reg = load_json(inspect_registry_path(), {}) or {}
+    if args[0].lower() == "on":
+        reg[full] = True
+    else:
+        reg.pop(full, None)
+    os.makedirs(os.path.dirname(inspect_registry_path()), exist_ok=True)
+    save_json(inspect_registry_path(), reg)
+    print("inspect mode %s for %s: %s" % (args[0].lower(), full, "the harness keeps all its state under ~/.llm_harness/inspect and refuses edits, @RUN, git changes and undo there" if args[0].lower() == "on" else "the harness writes its usual state in the project again"))
+
+
 def set_mode(mode):
     """git mode keeps harness state in the checkout's git folder (llm_harness/), no-git mode in .llm_harness next to the notes. In a git worktree the numbering and its lock live in the repository's common git folder, shared by every worktree; sessions, scopes, the undo journal and saved runs stay with each worktree, because each has its own files."""
     global MODE, HARNESS_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, SHARED_DIR, GIT_DIR
@@ -7050,6 +7274,7 @@ def set_mode(mode):
     STATE_PATH = os.path.join(SHARED_DIR, "state.json")
     CONFIG_PATH = os.path.join(HARNESS_DIR, "config.json")
     GRAPH_PATH = os.path.join(HARNESS_DIR, "graph.json")
+    apply_inspect()
 
 def mode_label():
     if MODE != "git":
@@ -8016,6 +8241,8 @@ def main():
         return new_turn_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
+    if "--inspect" in sys.argv[1:]:
+        return inspect_cli()
     if "--link" in sys.argv[1:]:
         return link_cli()
     if "--peer" in sys.argv[1:]:
@@ -8047,6 +8274,12 @@ def main():
         print("  [REFUSED] %s Nothing was run." % err)
         return print_footer(None)
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
+    if INSPECT_DIR:
+        print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
+        blocked = [k for k in ("ops", "runs", "git", "undo", "git_init") if P.get(k)]
+        if blocked:
+            print("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.")
+            return print_footer(None)
     state = load_state()
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies
     if agent_mode() and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
@@ -8077,7 +8310,7 @@ def main():
         if prior:
             print("  [REPLAY] this @SIDE script already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:")
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             return print_footer(state)
         print("  [SIDE] runs outside the numbering: no script number used, nothing journaled")
     elif P["num"] is None:
@@ -8094,7 +8327,7 @@ def main():
         if prior:
             print("  [REPLAY] [%s] already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:" % prior.get("id"))
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
             return print_footer(state)
         assign_number(P, state)
@@ -8116,7 +8349,7 @@ def main():
         elif same:
             print("  [REPLAY] [%s] already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:" % P["id"])
             AUTO_COPY.append(True)
-            print(prior.get("output", "").rstrip("\n"))
+            print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             return print_footer(state)
         elif prior or not read_only(P):
             print("  [STALE OR DUPLICATE SCRIPT] [%s] is not newer than the last executed script [%s]. Nothing was run." % (P["id"], state["last_id"]))
@@ -8146,7 +8379,7 @@ def main():
     globals()["CURRENT_SESSION"] = P["session"]
     globals()["CURRENT_SCRIPT"], globals()["CURRENT_RUN"] = P["id"], "%s@%.6f" % (P["id"], time.time())
     globals()["CURRENT_PART"] = P.get("part")
-    globals()["L1_REFRESH"] = P.get("l1_refresh") or False
+    globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
     enforce_session_wait(P)
     enforce_brake(P)
