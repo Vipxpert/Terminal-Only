@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- The malformed-hunk message for a missing OLD block now says that LINE EDITS replaces NEW after OLD and that its line numbers count inside the OLD block.
+
 - @ADVISOR is now accepted as a second name for @GUIDE (the advisor-only session that changes no code); @GUIDE keeps working and stored sessions are unchanged.
 
 - @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE and @PROBE accept 'name:: ' to read an attached folder (see @ATTACH): the harness state for that read is kept outside the folder, so nothing is created in it, and an unknown name is refused.

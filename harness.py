@@ -893,7 +893,7 @@ def parse_payload(txt):
             while j < n and not lines[j].strip():
                 j += 1
             if j >= n or lines[j].rstrip() not in OLD_MS:
-                bad("hunk", cur_file, label, "expected '%s' right after @HUNK" % OLD_M, i)
+                bad("hunk", cur_file, label, "expected '%s' right after @HUNK (%s replaces %s after %s, and its line numbers count inside the OLD block)" % (OLD_M, LINE_M, NEW_M, OLD_M), i)
             else:
                 k = j + 1
                 while k < n and lines[k].rstrip() not in (NEW_MS | LINE_MS):
