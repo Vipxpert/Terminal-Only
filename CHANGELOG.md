@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- A message wait with no number now lasts until the answer comes in the chat flow (only the reply, the user's Enter or BREAK ends it) and 600 seconds in auto-shell, instead of 90 seconds (explicit) and 30 seconds (after @MESSAGE); a number in @WAIT_MSG and LLM_HARNESS_AUTO_WAIT_SECS still win. The handshake output is now captured, so it is auto-copied like any other output.
+
 - fix: @ADVISOR, the new name of @GUIDE, is now refused in auto-shell like @GUIDE (an auto-shell session could otherwise have made itself the project's guide), and the @SIDE refusal says that auto-shell scripts need no @SIDE.
 
 - @UNDO <n> | name:: undoes the edits script <n> made in a normal attached folder (optionally limited to one path), using the journal kept outside the folder; an unknown folder or an inspect folder is refused.

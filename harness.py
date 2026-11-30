@@ -5255,6 +5255,11 @@ def _wait_status(w, me):
     return met, rows, replies
 
 
+def default_wait_secs():
+    """How long a message wait lasts when no number is given: no limit in the chat flow (only the answer, the user's Enter or BREAK ends it), 600 seconds in auto-shell."""
+    return 600.0 if agent_mode() else float("inf")
+
+
 def wait_for_messages(P):
     me = P.get("session")
     explicit = list(P.get("wait_msgs") or [])
@@ -5277,14 +5282,14 @@ def wait_for_messages(P):
         first = (x.split("|")[0] or "").strip()
         explicit_ids.add(first.upper() if first and first.lower() != "last" else (default_mids[-1].upper() if default_mids else ""))
     autos = [a for a in (P.get("auto_waits") or []) if a[0].upper() not in explicit_ids]
-    # Comment (decision): the in-script wait for an automatic one is short (30s by default) because the lock on later scripts is what enforces it; it only catches a quick answer
-    auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "30")
+    # Comment (decision): a wait without a number lasts default_wait_secs(): until answered in the chat flow, 600s in auto-shell; LLM_HARNESS_AUTO_WAIT_SECS still sets a shorter limit (the tests use it)
+    auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "")
     args = explicit + ["%s | rule:%s | %s" % (mid, rule, secs or auto_secs) for mid, rule, secs in autos]
     for arg in args:
         parts = [x.strip() for x in arg.split("|") if x.strip()]
         raw_id = parts[0] if parts else ""
         mid = raw_id.upper() if raw_id and raw_id.lower() != "last" else (default_mids[-1] if default_mids else "")
-        target_st, timeout_s, rule, correlate = "ack", 90.0, "ack", False
+        target_st, timeout_s, rule, correlate = "ack", default_wait_secs(), "ack", False
         for p in parts[1:]:
             pl = p.lower()
             if pl.startswith("rule:"):
@@ -8639,6 +8644,8 @@ def main():
     if "--grant" in sys.argv[1:] or "--revoke" in sys.argv[1:]:
         return grant_cli()
     if len(sys.argv) > 1 or sys.stdin.isatty():
+        # Comment (order): offer_copy copies only what OutputTee captured, and the tee used to be installed after this branch returned, so the handshake output was never copied
+        sys.stdout = OutputTee(sys.stdout)
         handshake(arg_value("--workspace"), shell)
         return
     raw_txt = decode_payload(sys.stdin.buffer.read())
