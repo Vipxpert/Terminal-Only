@@ -1923,6 +1923,28 @@ def upstream_status():
         return None
     return {"up": up, "ahead": ahead, "behind": behind, "files": run_git(["diff", "--name-only", "HEAD...@{u}"])[1].splitlines()}
 
+def unpushed_age_line():
+    """The footer's UNPUSHED line: commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit). It prints when the branch is only ahead too, which upstream_line does not, and it never fetches."""
+    if MODE != "git":
+        return
+    rc, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    if rc != 0:
+        return
+    rc, out, _ = run_git(["log", "@{u}..HEAD", "--format=%ct"])
+    stamps = [int(x) for x in out.split() if x.isdigit()] if rc == 0 else []
+    if not stamps:
+        return
+    try:
+        limit = float(os.environ.get("LLM_HARNESS_UNPUSHED_HOURS", "24"))
+    except ValueError:
+        limit = 24.0
+    hours = (time.time() - min(stamps)) / 3600.0
+    if hours < limit:
+        return
+    age = "%d day(s)" % int(hours // 24) if hours >= 48 else "%d hour(s)" % int(hours)
+    print("=== UNPUSHED: this checkout has %d commit(s) that %s lacks, the oldest %s old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead) ===" % (len(stamps), up.strip(), age))
+
+
 def upstream_line(me):
     """The footer's UPSTREAM line: the incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled."""
     st = upstream_status()
@@ -7084,6 +7106,7 @@ def print_footer_body(state):
             print("=== GIT POLICY: on branch %s%s | protected: %s%s ===" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else ""))
     if rules:
         upstream_line(CURRENT_SESSION)
+        unpushed_age_line()
         account_hint()
     if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:
         print("=== LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next ===" % LOOP_AT)
