@@ -5074,6 +5074,17 @@ def record_message(me, targets, text, script_id, broadcast=False):
         for m in store.get("msgs", []):
             if m.get("key") == key:
                 return m["id"], True
+    # Comment (decision): a script cancelled during its wait never saves its run, so pasting it again gets a new number and would send the same message again; identical text from the same sender to the same recipients inside the window is therefore the same message (LLM_HARNESS_DUP_SECS changes the window, 0 turns it off)
+    try:
+        window = float(os.environ.get("LLM_HARNESS_DUP_SECS", "600"))
+    except ValueError:
+        window = 600.0
+    if window > 0:
+        for m in reversed(store.get("msgs", [])):
+            if time.time() - float(m.get("time") or 0) > window:
+                break
+            if m.get("from") == me and m.get("text") == text and bool(m.get("broadcast")) == bool(broadcast) and sorted((m.get("receipts") or {}).keys()) == sorted(targets):
+                return m["id"], True
     store["seq"] = int(store.get("seq", 0)) + 1
     mid = "M-%03d" % store["seq"]
     now = time.time()

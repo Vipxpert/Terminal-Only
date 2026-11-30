@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a message is no longer sent twice when the same sender sends identical text to the same recipients within 10 minutes (a script cancelled during its wait never saved its run, so pasting it again re-sent its messages under new ids); the sender reuses the old id and waits on it. LLM_HARNESS_DUP_SECS changes the window, 0 turns it off.
+
 - fix: a session waiting on a message can still run a script that only sends messages or acks (the wait lock now lets it through), so two chats that wait on each other can send their replies instead of deadlocking; edits, notes, git, @RUN and scope changes still wait.
 
 - The chat's address question now says URL, explains that it is only text stored on this machine so you can find the page again, and can be skipped with n (the chat is then not asked again; @CHAT_LINK <URL> adds one later); the reclaim, move-loan, borrower-undo and undo-everything terminal questions also say what they do before they ask.
