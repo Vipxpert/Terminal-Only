@@ -5644,6 +5644,9 @@ def enforce_session_wait(P):
     if not w:
         return
     mids = w.get("mids") or []
+    # Comment (invariant): a waiting session must still be able to answer, or two chats waiting on each other could never release one another; so a script that only sends messages or acks (no edits, notes, git, @RUN, scope or session changes) skips the lock, and everything else still waits
+    if (P["msgs"] or P["msg_acks"]) and not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["runs"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"]):
+        return
     if _poll_session_wait(me, w) == "broken":
         return
     met, rows, replies = False, [], []
