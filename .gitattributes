@@ -2,3 +2,4 @@
 .llm_harness/notes.md merge=llm-harness-notes
 .llm_harness/verdicts.json merge=llm-harness-verdicts
 .llm_harness/tokens.json merge=llm-harness-tokens
+.llm_harness/tree_hashes.json merge=llm-harness-treehashes

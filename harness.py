@@ -1581,6 +1581,7 @@ GITATTRIBUTES_DEFAULT = """# The harness merges its own committed memory (notes 
 .llm_harness/notes.md merge=llm-harness-notes
 .llm_harness/verdicts.json merge=llm-harness-verdicts
 .llm_harness/tokens.json merge=llm-harness-tokens
+.llm_harness/tree_hashes.json merge=llm-harness-treehashes
 """
 
 GITIGNORE_DEFAULT = """# Machine-local harness state (numbering, undo journal, saved runs, graph stamp).
@@ -1590,6 +1591,7 @@ GITIGNORE_DEFAULT = """# Machine-local harness state (numbering, undo journal, s
 !.llm_harness/notes.md
 !.llm_harness/verdicts.json
 !.llm_harness/tokens.json
+!.llm_harness/tree_hashes.json
 !.llm_harness/git.json
 __pycache__/
 """
@@ -8805,6 +8807,22 @@ def merge_tokens_text(base, ours, theirs):
         merged[bkey] = ent
     return json.dumps({"buckets": merged}, ensure_ascii=True, indent=1, sort_keys=True)
 
+def merge_tree_hashes_text(base, ours, theirs):
+    """Merge of tree_hashes.json by node: nodes only one side has are kept, and when both sides hold a node the newer 'time' wins, so a confirmation is never lost and an old one never overwrites a newer one. Raises ValueError when a side is not a JSON object."""
+    def load(text):
+        data = json.loads(text) if text.strip() else {}
+        if not isinstance(data, dict):
+            raise ValueError("tree_hashes.json is not a JSON object")
+        return data
+    o, t = load(ours), load(theirs)
+    load(base)
+    merged = dict(o.get("nodes") or {})
+    for key, tv in (t.get("nodes") or {}).items():
+        ov = merged.get(key)
+        if ov is None or float((tv or {}).get("time") or 0) > float((ov or {}).get("time") or 0):
+            merged[key] = tv
+    return json.dumps({"nodes": merged}, ensure_ascii=True, indent=1, sort_keys=True)
+
 def merge_memory_cli(args):
     """git's merge driver: --merge-memory <notes|verdicts|tokens> <base> <ours> <theirs>. The merged text replaces <ours>; exit 0 when merged, 1 when a side could not be read (git then leaves the usual conflict)."""
     try:
@@ -8816,7 +8834,7 @@ def merge_memory_cli(args):
                     texts.append(f.read().replace("\r\n", "\n"))
             except FileNotFoundError:
                 texts.append("")
-        fn = {"notes": merge_notes_text, "verdicts": merge_verdicts_text, "tokens": merge_tokens_text}[kind]
+        fn = {"notes": merge_notes_text, "verdicts": merge_verdicts_text, "tokens": merge_tokens_text, "treehashes": merge_tree_hashes_text}[kind]
         merged = fn(*texts)
         with open(ours_p, "w", encoding="utf-8", newline="\n") as f:
             f.write(merged)
@@ -8825,7 +8843,7 @@ def merge_memory_cli(args):
         print("llm_harness merge driver: %s" % exc, file=sys.stderr)
         sys.exit(1)
 
-MERGE_DRIVERS = {"llm-harness-notes": "notes", "llm-harness-verdicts": "verdicts", "llm-harness-tokens": "tokens"}
+MERGE_DRIVERS = {"llm-harness-notes": "notes", "llm-harness-verdicts": "verdicts", "llm-harness-tokens": "tokens", "llm-harness-treehashes": "treehashes"}
 
 def has_merge_rules():
     """True when .gitattributes names the harness's merge drivers."""
