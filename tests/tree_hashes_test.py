@@ -50,6 +50,14 @@ def main():
     run("@PROBE %s | Check | Confirm Stage: Load" % TREE)
     out = run("@PROBE %s | Check" % TREE)
     check("confirming the stage clears the list", "0 changed since confirmed" in out and "CHANGED:" not in out, out)
+    put("app.py", app(3))
+    out = run("@PROBE %s | Check" % TREE)
+    check("a stage whose code changed again is listed as CHANGED", "CHANGED: " in out and "Stage: Load" in out, out)
+    put("docs/trees/tree_master.txt", "\n".join(["# /%s/docs/trees/tree_master.txt" % proj, "/%s (Root)" % proj, "|-- app.py (App)", "    |-- # Stage: Load (Reads the input now)", "    |-- # Stage: Save (Writes)", ""]))
+    out = run("@PROBE %s | Check" % TREE)
+    check("editing the description makes it count as reviewed: refreshed, not CHANGED", "[REFRESHED] 1 node(s)" in out and "CHANGED:" not in out, out)
+    out = run("@PROBE %s | Check" % TREE)
+    check("the refresh was saved: nothing changed and no second refresh", "0 changed since confirmed" in out and "[REFRESHED]" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

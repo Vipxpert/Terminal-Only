@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: the tree check also stores a hash of each confirmed node's description; a node whose description was edited since it was confirmed counts as reviewed, so its hash is refreshed and it is not listed as CHANGED (nothing is written in auto-shell or inspect mode).
+
 - feat: .llm_harness/tree_hashes.json (the confirmed tree node hashes) is tracked by git like the notes and verdicts and merged by a harness merge driver (union of nodes, the newer confirmation wins), so a confirmation made on one machine reaches the other.
 
 - feat: `@PROBE <tree file> | Check` hashes each node's own code (a file, or the lines of a `# Stage` node) and lists CHANGED and UNCONFIRMED nodes against .llm_harness/tree_hashes.json; `| Check | Confirm all` or `| Confirm <part of a node>` records the current hash as reviewed. Sharing the file across machines is still to do.
