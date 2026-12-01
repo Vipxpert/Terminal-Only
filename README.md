@@ -101,6 +101,7 @@ Several chats can work in the same project at once, each with its own aim:
 
 - Each chat names itself with `@SESSION <name>` on every script and leaves the script number out; the harness assigns numbers under a lock, so two chats never collide.
 - Before changing files, a chat declares `@SCOPE <aim> | <paths or globs>`. A scope that overlaps another session's is refused when it is declared.
+- A scope entry can also be a name that is not a path, such as `@SCOPE test database | resource:test-db`: two sessions cannot claim the same name, so it works as a reservation for a shared database, port or device. It only stops another `@SCOPE` on that name; it does not stop the resource being used, so sessions must claim it first.
 - Every other session is told about a scope change in its footers until it sends its next numbered script (a replay shows it again). The harness cannot push a message into another chat window; it informs each chat when that chat runs.
 - File changes made through the harness inside another session's scope are refused. Changes made by `@RUN` commands are detected and reported, not prevented, because the harness cannot know in advance what a command will write.
 - `@UNDO` only reverses the session's own scripts, and `@GIT_FOLD` is refused while other sessions hold scopes.
