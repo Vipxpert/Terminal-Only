@@ -1673,7 +1673,7 @@ def git_status_report():
     if len(rows) > 60:
         print("    ... +%d more" % (len(rows) - 60))
 
-MEMORY_FILES = {p: p for p in (WORKSPACE_NOTES_DIR + "/goal.md", WORKSPACE_NOTES_DIR + "/notes.md", WORKSPACE_NOTES_DIR + "/verdicts.json", ".gitignore")}
+MEMORY_FILES = {p: p for p in (WORKSPACE_NOTES_DIR + "/goal.md", WORKSPACE_NOTES_DIR + "/notes.md", WORKSPACE_NOTES_DIR + "/verdicts.json", WORKSPACE_NOTES_DIR + "/tree_hashes.json", ".gitignore")}
 
 COMMIT_TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test")
 REPO_KINDS = ("branch", "worktree", "tag", "push", "pull", "merge", "account")
@@ -4194,7 +4194,7 @@ def auto_commit_memory(P):
     """In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it: no chat lists these files in its own commits, so they would never travel with the project. Left alone, with a note, on a protected branch, during an unfinished git operation, on a detached HEAD, and when .gitignore hides them."""
     if MODE != "git":
         return
-    present = [n for n in (os.path.join(WORKSPACE_NOTES_DIR, f).replace("\\", "/") for f in ("goal.md", "notes.md", "verdicts.json", "tokens.json", "git.json")) if os.path.isfile(n)]
+    present = [n for n in (os.path.join(WORKSPACE_NOTES_DIR, f).replace("\\", "/") for f in ("goal.md", "notes.md", "verdicts.json", "tokens.json", "git.json", "tree_hashes.json")) if os.path.isfile(n)]
     if not present:
         return
     _, out, _ = run_git(["status", "--porcelain", "--"] + present)
