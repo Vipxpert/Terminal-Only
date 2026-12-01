@@ -62,7 +62,7 @@
         ├── pretooluse_hook.py (Tool hook: allows only the harness call in a Terminal-Only project and denies every other tool)
         ├── unblock_auto_shell.cmd (Emergency exit: removes the hooks without Python)
         ├── unblock_auto_shell.ps1 (PowerShell part of the emergency exit)
-    ├── /opencode (V2 plugin terminal-only/index.ts that starts a harness turn per prompt and fails closed and sets the agent environment for shell commands, a config sample, and a README with setup and a bypass trial; not yet tried)
+    ├── /opencode (V2 plugin terminal-only/index.ts that starts a harness turn per prompt and fails closed and sets the agent environment for shell commands, a config sample, and a README with setup and a bypass trial; refusal checks passed on one desktop, not yet validated)
         ├── README.md (OpenCode adapter guide: setup, what the plugin does, the emergency exit, limits and the trial with its results)
 ├── /tests (Harness self-tests, run through @RUN)
     ├── brief_rules_test.py (A rule with a brief prints the brief normally and its full text when its condition holds (failed, ledger, sessions, dirty); @HELP L1-<name> prints any rule in full)
