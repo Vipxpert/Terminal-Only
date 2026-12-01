@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: BREAK on a wait for a session in another project folder now sends that session a note that the user stopped the wait (an override, not an answer), as local waits do. Peer waits already accepted a plain-words reply.
+
 - fix: .llm_harness/tree_hashes.json is now one of the harness's memory files, so a @GIT_COMMIT may name it (it was refused as a harness internal) and the harness commits it by itself after a confirmation, like notes and verdicts.
 
 - feat: the tree check also stores a hash of each confirmed node's description; a node whose description was edited since it was confirmed counts as reviewed, so its hash is refreshed and it is not listed as CHANGED (nothing is written in auto-shell or inspect mode).

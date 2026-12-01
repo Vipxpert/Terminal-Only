@@ -5308,7 +5308,15 @@ def _wait_idle_note(w):
 def _notify_break(w):
     """BREAK is the user's override, not an answer: tell the awaited sessions so neither side mistakes it for a reply."""
     me = w.get("session")
-    if not me or w.get("peer"):
+    if me and w.get("peer"):
+        # Comment (decision): BREAK is the user's override, so the awaited session in the other folder is told, as for a local wait; the peer wait record holds the folder, alias and session, which is all record_peer_message needs
+        for t in [x for x in (w.get("targets") or []) if x]:
+            try:
+                record_peer_message(os.getcwd(), me, w.get("to_ws") or "", w.get("to_alias") or "peer", t, "the user stopped my wait on %s (a user override, not an answer from you); you need not reply to it" % ", ".join(w.get("mids") or []), None)
+            except Exception:
+                pass
+        return
+    if not me:
         return
     targets = [t for t in (w.get("targets") or []) if t and t != me]
     if not targets:
