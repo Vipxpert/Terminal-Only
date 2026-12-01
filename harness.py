@@ -3544,8 +3544,29 @@ _VERDICT_SHOWN = set()
 def verdicts_path():
     return os.path.join(WORKSPACE_NOTES_DIR, "verdicts.json")
 
+ATT_TARGET_RE = re.compile(r"^([A-Za-z0-9_.-]+)::\s*(.+)$")
+
+def attached_inventory(name, rest):
+    """Fingerprints for a verdict on a file (or file#Class.method) inside a folder attached with @ATTACH: the folder is only read, and keys keep the 'name::' prefix; None when the name, the file or the scope is unknown (folders are not supported)."""
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    key = next((k for k in folders if k.lower() == name.lower()), None)
+    root = (folders[key].get("path") or "") if key else ""
+    rest = rest.strip().lstrip("/")
+    if not root or not os.path.isdir(root) or not rest or not os.path.isfile(os.path.join(os.path.abspath(root), rest.partition("#")[0])):
+        return None
+    old = os.getcwd()
+    try:
+        os.chdir(root)
+        inv = verdict_inventory(rest)
+    finally:
+        os.chdir(old)
+    return {"%s::%s" % (key, f): h for f, h in inv.items()} if inv else None
+
 def verdict_inventory(target):
     """Fingerprints of what a verdict covers: a folder's files, a file, or one file#Class.method; None when the target does not exist."""
+    am = ATT_TARGET_RE.match(target)
+    if am:
+        return attached_inventory(am.group(1), am.group(2))
     path, _, scope = target.partition("#")
     if scope:
         if not os.path.isfile(path):

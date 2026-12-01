@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: `@VERDICT <name>::/path | <verdict>` records a verdict on a file (or file#Class.method) in a folder attached with `@ATTACH`, read-only; a later change to that file marks it stale in `@VERDICTS stale`. This lets a chat accept a contract file that lives in another project. No new directive.
+
 - feat: a @SCOPE entry that is a name (resource:test-db) is claimed like a path, so two sessions cannot reserve the same database, port or device; no new directive, and a test covers it.
 
 - fix: a script with several @GIT_COMMIT blocks checks every path before the first commit and is refused whole when one names a git-ignored, untracked file, instead of committing the earlier blocks and failing on the later one.
