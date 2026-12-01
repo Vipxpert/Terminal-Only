@@ -2470,6 +2470,14 @@ def run_git_ops(ops):
     if commits and policy.get("branches") and not re.match(policy["branches"], branch or ""):
         print("  [BRANCH NAME] %s does not match this project's branch pattern %s; the commit goes ahead, but rename the branch before pushing" % (branch, policy["branches"]))
 
+    # Comment (order): every @GIT_COMMIT path is checked before the first commit, so a later block naming an ignored, untracked file cannot leave an earlier block committed and then fail; a tracked file that matches an ignore rule is still allowed
+    for op in commits:
+        for p in op["paths"]:
+            rel = MEMORY_FILES.get(p.strip().replace("\\", "/").lstrip("/")) or safe_rel(p)
+            if rel and os.path.exists(rel) and run_git(["check-ignore", "-q", "--", rel])[0] == 0 and run_git(["ls-files", "--error-unmatch", "--", rel])[0] != 0:
+                print("  [COMMIT REFUSED] /%s is ignored by .gitignore and not tracked, so '%s' could not commit it. Nothing was committed. -> add a '!' line to .gitignore or drop the path, then resend" % (rel, op["msg"][:80]))
+                return False
+
     def fail(msg):
         print("  [FAILED] " + msg)
         if orig:
