@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: a @SCOPE entry that is a name (resource:test-db) is claimed like a path, so two sessions cannot reserve the same database, port or device; no new directive, and a test covers it.
+
 - fix: a script with several @GIT_COMMIT blocks checks every path before the first commit and is refused whole when one names a git-ignored, untracked file, instead of committing the earlier blocks and failing on the later one.
 
 - feat: a file created by @NEW_FILE (or a rename target) that .gitignore hides prints a [WARN] right away, instead of failing later at @GIT_COMMIT.
