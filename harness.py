@@ -3095,15 +3095,77 @@ TREE_BARE_FILE_RE = re.compile(r"^(?:[A-Z][A-Za-z]*file|LICENSE|README|CODEOWNER
 def tree_file_name(p, here):
     """True when a tree node names a file: a name with an extension, a well-known extensionless file (Dockerfile, Makefile, .gitignore...), or any existing file."""
     return bool(TREE_FILE_RE.match(p) or TREE_BARE_FILE_RE.match(p) or os.path.isfile((here + "/" + p).lstrip("/")))
+TREE_HASHES_PATH = os.path.join(".llm_harness", "tree_hashes.json")
+
+def stage_hash(body, anchor):
+    """Hash of the lines of one # Stage node: from its anchor comment to the next anchor comment (or the end of the file); None when the anchor is missing."""
+    lines, start = body.split("\n"), None
+    for n, l in enumerate(lines):
+        if not ANCHOR_RE.match(l):
+            continue
+        if start is not None:
+            return hashlib.sha1("\n".join(lines[start:n]).encode("utf-8", "surrogateescape")).hexdigest()
+        a = norm_ws(re.sub(r"^\s*(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*", "", l))
+        if a == anchor or (a.startswith(anchor) and a[len(anchor)] in " (:"):
+            start = n
+    if start is None:
+        return None
+    return hashlib.sha1("\n".join(lines[start:]).encode("utf-8", "surrogateescape")).hexdigest()
+
+def load_tree_hashes():
+    """The confirmed node hashes in .llm_harness/tree_hashes.json, or None when no baseline exists yet."""
+    data = load_json(TREE_HASHES_PATH, None)
+    return data["nodes"] if isinstance(data, dict) and isinstance(data.get("nodes"), dict) else None
+
+def tree_hash_report(rel, current, action):
+    """Compare each node's code hash with the last confirmed one and list CHANGED (the code differs: review needed, not necessarily a wrong description) and UNCONFIRMED (never confirmed) nodes; 'Confirm all' or 'Confirm <part of a node>' records the current hashes as reviewed. A file node whose stages have their own nodes is left to them."""
+    mine = {k: v for k, v in current.items() if v}
+    parents = {k.split(" # ", 1)[0] for k in mine if " # " in k}
+    mine = {k: v for k, v in mine.items() if k not in parents}
+    stored = load_tree_hashes()
+    word, _, what = (action or "").strip().partition(" ")
+    what = what.strip()
+    if word.lower() == "confirm":
+        if agent_mode() or INSPECT_DIR:
+            print("  [CONFIRM REFUSED] recording a confirmation writes project memory, so it is not done in auto-shell or inspect mode. Nothing changed.")
+            return
+        if not what:
+            print("  [CONFIRM] say which: '| Check | Confirm all' or '| Check | Confirm <part of a node's text>'. Nothing changed.")
+            return
+        picked = {k: v for k, v in mine.items() if what.lower() == "all" or what.lower() in k.lower()}
+        if not picked:
+            print("  [CONFIRM] no node matches '%s'. Nothing changed." % what)
+            return
+        nodes, now = dict(stored or {}), time.time()
+        for k, v in picked.items():
+            nodes[k] = {"hash": v, "time": now}
+        os.makedirs(".llm_harness", exist_ok=True)
+        save_json(TREE_HASHES_PATH, {"nodes": nodes})
+        print("  [CONFIRMED] %d node(s) recorded as reviewed against their current code" % len(picked))
+        return
+    if stored is None:
+        print("--- [TREE HASHES: no baseline yet] ---")
+        print("  -> after checking the descriptions, record today's code as reviewed with: @PROBE /%s | Check | Confirm all" % rel)
+        return
+    changed = sorted(k for k, v in mine.items() if k in stored and (stored[k] or {}).get("hash") != v)
+    new = sorted(k for k in mine if k not in stored)
+    print("--- [TREE HASHES: %d changed since confirmed, %d never confirmed] ---" % (len(changed), len(new)))
+    for k in changed[:30]:
+        print("  CHANGED: " + k)
+    for k in new[:30]:
+        print("  UNCONFIRMED: " + k)
+    if changed or new:
+        print("  -> review each: edit its description with @HUNK, or leave it and run @PROBE /%s | Check | Confirm <part of the node's text>. CHANGED means review needed, not that the description is wrong." % rel)
+
 TREE_NAME_RE = re.compile(r"([A-Za-z_$][\w$]*)\(\)")
 
-def check_tree(rel, lines):
+def check_tree(rel, lines, target):
     """Drift check: tree nodes whose file, function/class name or # Stage anchor no longer exists in the code."""
     nodes = tree_nodes(lines)
     proj = "/" + project_name()
     texts, stale, counts, anchor_lines = {}, [], {"file": 0, "name": 0, "anchor": 0}, {}
     folders, files = [], []
-    documented, tree_dirs = set(), set()
+    documented, tree_dirs, current = set(), set(), {}
     for i, d, label in nodes:
         while folders and folders[-1][0] >= d:
             folders.pop()
@@ -3124,6 +3186,9 @@ def check_tree(rel, lines):
             paths = [(here + "/" + p).lstrip("/") for p in parts]
             files.append((d, paths[0]))
             documented.update(paths)
+            _hs = [sha_of(p) for p in paths]
+            if all(_hs):
+                current["%s | %s" % (rel, " / ".join(paths))] = "+".join(_hs)
             for p in paths:
                 counts["file"] += 1
                 if not os.path.isfile(p):
@@ -3142,6 +3207,10 @@ def check_tree(rel, lines):
                 anchor_lines[fpath] = [norm_ws(re.sub(r"^\s*(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*", "", l)) for l in body.split("\n") if ANCHOR_RE.match(l)]
             if anchor and not any(a == anchor or (a.startswith(anchor) and a[len(anchor)] in " (:") for a in anchor_lines[fpath]):
                 stale.append((i, label, "anchor not found in /%s: %s" % (fpath, anchor)))
+            elif anchor:
+                _h = stage_hash(body, anchor)
+                if _h:
+                    current["%s | %s # %s" % (rel, fpath, anchor)] = _h
             continue
         names = TREE_NAME_RE.findall(head)
         m = re.match(r"^(?:->|\(\))\s*([A-Za-z_$][\w$]*)", head)
@@ -3168,6 +3237,7 @@ def check_tree(rel, lines):
         if len(undoc) > 30:
             print("  ... +%d more" % (len(undoc) - 30))
         print("  -> add a node for each in the script that next touches the tree; report only, nothing was changed.")
+    tree_hash_report(rel, current, target)
 
 UNUSED_ROW_RE = re.compile(r"^\s+(\S+)\s+(Function|Method|Class)\s+(\d+)-(\d+)\s+(\d+)\s+(\d+)\s*$")
 UNUSED_HEAD_RE = re.compile(r"^\S.*\(([^()]+)\):\s*$")
@@ -3583,7 +3653,7 @@ def run_probe(spec):
         depth = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 2
         probe_tree(lines, target, depth)
     elif mode == "check":
-        check_tree(rel, lines)
+        check_tree(rel, lines, target)
     elif mode == "unused":
         check_unused(rel, lines)
     elif mode == "refs":
