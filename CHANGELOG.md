@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: a file created by @NEW_FILE (or a rename target) that .gitignore hides prints a [WARN] right away, instead of failing later at @GIT_COMMIT.
+
 - fix: a wait for a session in another project folder now says when that session has no record there or has not run a script for over 10 minutes, and that only BREAK ends the wait (the other folder's session list is only read).
 
 - fix: BREAK on a wait for a session in another project folder now sends that session a note that the user stopped the wait (an override, not an answer), as local waits do. Peer waits already accepted a plain-words reply.

@@ -1340,6 +1340,11 @@ def execute_ops(ops):
     for op, text in fails:
         print_diagnostics(op["file"], text, op["scope"], op["find"], op["status"], op["detail"])
     live = [rel for rel in changed if rel not in rolled]
+    # Comment (decision): a new file that .gitignore hides cannot be committed, and the failure used to show only at @GIT_COMMIT; warn as soon as it is created (a warning, never a refusal)
+    if MODE == "git":
+        for rel in live:
+            if (pre.get(rel) or {}).get("raw") is None and os.path.isfile(rel) and run_git(["check-ignore", "-q", "--", rel])[0] == 0:
+                print("  [WARN] /%s is ignored by .gitignore: a commit naming it will fail unless the ignore rule is changed" % rel)
     tree_sync_reminder(live, pre)
     if any(os.path.abspath(rel) == SELF_PATH for rel in live) and pre.get(os.path.relpath(SELF_PATH, ".").replace("\\", "/"), {}).get("raw"):
         write_bytes(os.path.join(SELF_DIR, "harness.prev.py"), pre[os.path.relpath(SELF_PATH, ".").replace("\\", "/")]["raw"])
