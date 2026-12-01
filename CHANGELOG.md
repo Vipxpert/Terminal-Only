@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: `@PROBE <tree file> | Check` also lists files in documented folders that have no tree node under UNDOCUMENTED (up to 30, report only); no new directive.
+
 - fix: a message wait can always be lifted: when only one open wait addresses a recipient, that recipient's next message to the sender answers it (with several open waits on the same recipient the M-### id is still required); a wait on an idle or unknown session says so and only BREAK ends it; BREAK sends the awaited session a note that the user stopped the wait (an override, not an answer). Peer waits do not get these three yet.
 
 - fix: the in-script message wait now runs after the script's edits, commits and @RUN, so a message in the same script can no longer hold back a commit; a message ending in '| wait none' queues no wait (for notices such as "done").

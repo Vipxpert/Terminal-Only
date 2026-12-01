@@ -3103,6 +3103,7 @@ def check_tree(rel, lines):
     proj = "/" + project_name()
     texts, stale, counts, anchor_lines = {}, [], {"file": 0, "name": 0, "anchor": 0}, {}
     folders, files = [], []
+    documented, tree_dirs = set(), set()
     for i, d, label in nodes:
         while folders and folders[-1][0] >= d:
             folders.pop()
@@ -3115,12 +3116,14 @@ def check_tree(rel, lines):
             segs = [s for s in path.split("/") if s]
             base = "/".join(segs) if len(segs) != 1 or not folders else folders[-1][1] + "/" + segs[0]
             folders.append((d, base.strip("/")))
+            tree_dirs.add(base.strip("/"))
             continue
         parts = [p.strip() for p in key.split(" / ")]
         here = folders[-1][1] if folders else ""
         if parts and all(tree_file_name(p, here) for p in parts):
             paths = [(here + "/" + p).lstrip("/") for p in parts]
             files.append((d, paths[0]))
+            documented.update(paths)
             for p in paths:
                 counts["file"] += 1
                 if not os.path.isfile(p):
@@ -3153,6 +3156,18 @@ def check_tree(rel, lines):
         print("  L%d: %s\n      -> %s" % (i + 1, label[:110], why))
     if stale:
         print("  -> fix a stale node in the script that next touches its file; a tree-only cleanup needs the user's request.")
+    # Comment (decision): UNDOCUMENTED covers the project root and the folders the tree names, so a folder the tree never mentions cannot flood the list; it only reports, the AI writes the node
+    try:
+        undoc = sorted(f for f in (x.replace("\\", "/") for x in repo_files(".")) if f not in documented and f.rpartition("/")[0] in tree_dirs)
+    except Exception:
+        undoc = []
+    if undoc:
+        print("--- [UNDOCUMENTED: %d file(s) in documented folders have no tree node] ---" % len(undoc))
+        for f in undoc[:30]:
+            print("  /" + f)
+        if len(undoc) > 30:
+            print("  ... +%d more" % (len(undoc) - 30))
+        print("  -> add a node for each in the script that next touches the tree; report only, nothing was changed.")
 
 UNUSED_ROW_RE = re.compile(r"^\s+(\S+)\s+(Function|Method|Class)\s+(\d+)-(\d+)\s+(\d+)\s+(\d+)\s*$")
 UNUSED_HEAD_RE = re.compile(r"^\S.*\(([^()]+)\):\s*$")
