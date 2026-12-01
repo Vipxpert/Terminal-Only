@@ -5291,7 +5291,19 @@ def _set_session_wait(me, wait_info, clear_mids=None):
 def _wait_idle_note(w):
     """Why a wait may be stuck: an awaited session that has not run a script for a while, or that no longer exists."""
     if w.get("peer"):
-        return ""
+        # Comment (decision): a peer wait stores the awaited folder as to_ws; its session list is .git/llm_harness/sessions.json in a git project and .llm_harness/sessions.json otherwise, and it is only read, never written
+        ws, notes, preg = w.get("to_ws") or "", [], {}
+        for p in (os.path.join(ws, ".git", "llm_harness", "sessions.json"), os.path.join(ws, ".llm_harness", "sessions.json")):
+            if os.path.isfile(p):
+                preg = load_json(p, {}) or {}
+                break
+        for t in (w.get("targets") or []):
+            rec = preg.get(t)
+            if not rec:
+                notes.append("%s is not a known session in that folder" % t)
+            elif time.time() - rec.get("last_active", 0) > 600:
+                notes.append("%s has not run a script for %dm" % (t, (time.time() - rec.get("last_active", 0)) // 60))
+        return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
     reg = load_json(sessions_path(), {})
     notes = []
     for t in (w.get("targets") or []):

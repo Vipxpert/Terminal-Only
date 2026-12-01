@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a wait for a session in another project folder now says when that session has no record there or has not run a script for over 10 minutes, and that only BREAK ends the wait (the other folder's session list is only read).
+
 - fix: BREAK on a wait for a session in another project folder now sends that session a note that the user stopped the wait (an override, not an answer), as local waits do. Peer waits already accepted a plain-words reply.
 
 - fix: .llm_harness/tree_hashes.json is now one of the harness's memory files, so a @GIT_COMMIT may name it (it was refused as a harness internal) and the harness commits it by itself after a confirmation, like notes and verdicts.
