@@ -173,6 +173,7 @@
     ├── peer_idle_note_test.py (A wait for a session in another project folder says when that session has no record there; two temp folders and a temp peer list)
     ├── ignored_new_file_test.py (A file created by @NEW_FILE that .gitignore hides prints a [WARN] at once and an ordinary file prints none; temp git repo)
     ├── commit_preflight_test.py (A script with two @GIT_COMMIT blocks whose second names a git-ignored file is refused before the first commits anything; temp git repo)
+    ├── resource_claim_test.py (A @SCOPE entry that is a name such as resource:test-db is claimed like a path: the same name is refused a second time and a different name is accepted; temp folder)
     ├── history_test.py (@HISTORY <session> [| files] [| n] lists a session's recent journaled scripts, filters by session, supports '| files' and '| n', and reflects @UNDO status)
     ├── compact_l1_test.py (Compaction-aware L1 in chat (50-turn ceiling) and auto-shell across --new-turn prompts (80-turn ceiling), footer-only anchor, full user-note omission, steady-state expansion deduplication, @L1_REFRESH reason/certainty reporting, --compacted host-hook CLI, and --compact off opt-out)
     ├── probe_relative_test.py (Anchor-relative @PROBE slicing: +N top-down, -N bottom-up, A-B relative range, and N single relative line)
