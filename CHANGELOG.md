@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat: a bare `harness.py` call at a terminal (or `--menu`) opens a numbered menu: it lists the projects remembered in `~/.llm_harness/projects.json` (updated whenever a project is entered, scratch folders under the temp folder skipped) or takes a pasted folder path, and per project it prints the chat handshake (with the clipboard offer), the sessions with their chat URLs (and sets a URL), the notes and the status; setup installs `llm-harness.cmd` to start it by double-click. Calls with flags or piped scripts are unchanged.
+- feat: a bare `harness.py` call at a terminal (or `--menu`) opens a numbered menu: it lists the projects remembered in `~/.llm_harness/projects.json` (updated whenever a project is entered, scratch folders under the temp folder skipped) or takes a pasted folder path, and per project it prints the chat handshake (with the clipboard offer), the sessions with their chat URLs (and sets a URL), the notes, the status, the auto-shell allowlist and the compaction, auto-line and steward switches; setup installs `llm-harness.cmd` to start it by double-click. Calls with flags or piped scripts are unchanged.
 
 - fix: an unnumbered script pasted a second time while its first copy is still running is halted ("DUPLICATE PASTE: STILL RUNNING") instead of running again under a new number (which applied every edit twice); the claim is released when the first run ends or its process dies, and after that the same paste replays as before.
 

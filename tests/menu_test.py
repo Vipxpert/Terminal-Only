@@ -31,6 +31,9 @@ def main():
     check("a new chat URL can be set and is shown after", "saved for a" in out and "chat URL: https://example.com/c/2" in out, out)
     code, out = run(["--menu"], "p\n%s\nq\n" % os.path.join(ws, "no-such-folder"))
     check("a path that is no folder is refused and the menu goes on", code == 0 and "not a folder" in out, out)
+    code, out = run(["--menu"], "p\n%s\n6\na\npytest\n.*\nb\n7\n1\nb\nq\n" % ws)
+    check("a program can be allowed for auto-shell from the menu", code == 0 and "pytest  .*" in out, out)
+    check("a setting can be switched from the menu", "COMPACTION-AWARE L1 IS OFF" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

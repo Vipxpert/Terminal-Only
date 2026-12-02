@@ -8780,6 +8780,50 @@ def menu_status():
     except Exception as e:
         print("  status unavailable: %s" % e)
 
+def run_cli_as(cli, flag, *words):
+    """Run one of the user-only command-line functions from the menu exactly as it would be typed, so the menu and the command line can never differ: its arguments are put in sys.argv for the call."""
+    saved = sys.argv
+    sys.argv = [saved[0], "--workspace", os.path.abspath("."), flag] + list(words)
+    try:
+        cli()
+    finally:
+        sys.argv = saved
+
+def menu_allowlist():
+    """The programs auto-shell may run in this project: show, allow one, clear."""
+    while True:
+        run_cli_as(agent_allow_cli, "--agent-allow", "list")
+        print("  a) allow a program     c) clear the list     b) back")
+        ans = ask_line("choose: ")
+        if ans is None or ans.lower() in ("", "b", "back"):
+            return
+        if ans.lower() == "a":
+            exe = ask_line("program name (for example pytest): ")
+            if not exe:
+                continue
+            pattern = ask_line("argument pattern, a regular expression the whole argument string must match (Enter = no arguments, .* = any arguments): ")
+            if pattern is None:
+                return
+            run_cli_as(agent_allow_cli, "--agent-allow", exe, *([pattern] if pattern else []))
+        elif ans.lower() == "c":
+            if (ask_line("clear the whole list? type y to confirm: ") or "").lower() == "y":
+                run_cli_as(agent_allow_cli, "--agent-allow", "clear")
+
+def menu_settings():
+    """The switches that are kept per project on this machine."""
+    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"))
+    while True:
+        print("\n  settings for this project on this machine:")
+        for key, flag, cli, on, label in switches:
+            print("  %s) %s: %s" % (key, label, "ON" if on() else "OFF"))
+        print("  type a number to switch it, b to go back")
+        ans = ask_line("choose: ")
+        if ans is None or ans.lower() in ("", "b", "back"):
+            return
+        for key, flag, cli, on, label in switches:
+            if ans == key:
+                run_cli_as(cli, flag, "off" if on() else "on")
+
 def menu_project(path, shell):
     """One project's screen. -> 'back' or 'quit'."""
     err = enter_workspace(path)
@@ -8794,6 +8838,8 @@ def menu_project(path, shell):
         print("  3) set a session's chat URL")
         print("  4) notes")
         print("  5) status: goal and git")
+        print("  6) auto-shell: the programs it may run")
+        print("  7) settings: compaction, auto line, steward")
         print("  b) back to the projects     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
@@ -8810,6 +8856,10 @@ def menu_project(path, shell):
             print_workspace_notes()
         elif ans == "5":
             menu_status()
+        elif ans == "6":
+            menu_allowlist()
+        elif ans == "7":
+            menu_settings()
 
 def menu_cli():
     """The interactive menu: pick or paste a project, then work with it by number."""
