@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: the `[L1-Knowledge]` rule names every field of a knowledge entry (a confidence tag in `tags`, `observed`, `variables`, besides symptom, trap, fix and verified), and `@KB` prints each entry's `tags` as well, so an AI adding an entry sees the whole shape and not only the condensed view.
+
 - docs: the auto-shell `[L1-Harness]` rule says to run every read, search, probe and allowlisted check yourself and to hand the user only what the harness refuses; `[L1-Scope]` says a test, benchmark or experiment calls the real code it examines instead of a copy, and changes the real module when it shows a change is needed.
 
 - fix: `@RUN` and `@RUN_BLOCK` have no time limit in a manual chat (it was 300 s, which cut off a full test run); auto-shell keeps the 300 s default, and its stop message says to run only the tests covering the change before raising the limit; `--timeout <seconds>` still sets one, up to an hour, and the stop message names that explicit limit.

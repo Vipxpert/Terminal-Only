@@ -8332,7 +8332,7 @@ def print_kb(words):
     used, shown = 0, 0
     for e in hits:
         lines = ["  [%s] %s%s" % (e["tech"], e["id"], "   (OBSOLETE: %s)" % e["obsolete"] if e.get("obsolete") else "")]
-        lines += ["    %s: %s" % (k, e[k]) for k in ("symptom", "trap", "fix", "observed", "variables", "versions", "verified") if e.get(k)]
+        lines += ["    %s: %s" % (k, e[k]) for k in ("tags", "symptom", "trap", "fix", "observed", "variables", "versions", "verified") if e.get(k)]
         block = "\n".join(lines)
         if shown >= 6 or (shown and used + len(block) > 5000):
             break
