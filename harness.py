@@ -1093,7 +1093,7 @@ def parse_payload(txt):
 # ---------------------------------------------------------------- Stage: Executing file operations
 
 NEXT_STEPS = {
-    "MISMATCH": "rebuild ONLY that hunk from the on-disk excerpt printed below (never from memory) and resend it under the next script number.",
+    "MISMATCH": "rebuild ONLY that hunk from the on-disk excerpt printed below (never from memory) and resend it under the next script number; when OLD is one long line (a tree node description, a rule line), send @TEXT_REPLACE /<path> with a short unique piece of it instead.",
     "AMBIGUOUS": "resend ONLY that hunk with 2-3 more distinguishing context lines or a narrower scope.",
     "MALFORMED": "a marker line is missing (if the fence was cut short, write " + SENT_BT3 + " for three backticks); resend that hunk and every hunk after it, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ corrections for the broken markers instead of resending it whole.",
     "ROLLED BACK": "the file was restored to its pre-script state; resend every hunk for that file, corrected.",
