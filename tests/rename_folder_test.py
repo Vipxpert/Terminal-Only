@@ -67,7 +67,7 @@ def main():
     put("pkg/b.py", b"b = 1\n")
     run("alpha | owns a", "@SCOPE a | pkg/a.py")
     out = run("beta | moves pkg", "@SCOPE b | pkg/b.py, pkg2/b.py", "@RENAME /pkg -> /pkg2")
-    check("claims apply file by file: another chat's file stays, the rest moves", exists("pkg/a.py") and exists("pkg2/b.py") and "inside session alpha's scope" in out, out)
+    check("a folder move that touches another chat's file is refused whole: nothing moves", exists("pkg/a.py") and exists("pkg/b.py") and not exists("pkg2/b.py") and "inside session alpha's scope" in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 

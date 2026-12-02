@@ -19,12 +19,38 @@ HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID
 SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3")
 
 
+import json, tempfile
+
+# Comment (decision): the slowest suites decide the wall time, so they start first; their last durations are kept in the temp folder, outside the repository, and a suite never timed counts as slow so a new one is not left for last
+TIMES_PATH = os.path.join(tempfile.gettempdir(), "llm_harness_suite_times.json")
+
+
+def load_times():
+    try:
+        with open(TIMES_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_times(times):
+    try:
+        merged = load_times()
+        merged.update(times)
+        with open(TIMES_PATH, "w", encoding="utf-8") as f:
+            json.dump(merged, f)
+    except OSError:
+        pass
+
+
 def main():
     harness = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None
     if harness and not os.path.isfile(harness):
         print("no such file: " + harness)
         return 2
     suites = [s for s in sorted(glob.glob(os.path.join(HERE, "*_test.py"))) if not sys.argv[2:] or any(w in os.path.basename(s) for w in sys.argv[2:])]
+    known, times = load_times(), {}
+    suites.sort(key=lambda p: -float(known.get(os.path.basename(p)[:-len("_test.py")], 999)))
     total = dict.fromkeys(KINDS, 0)
     failed = []
     lock = threading.Lock()
@@ -43,11 +69,11 @@ def main():
         bad = code != 0 or counts["FAIL"] > 0 or (counts["PASS"] == 0 and counts["SKIP"] == 0)
         return name, time.time() - begun, out, counts, bad
 
-    workers = min(len(suites) or 1, max(4, os.cpu_count() or 4))
+    workers = min(len(suites) or 1, max(8, 2 * (os.cpu_count() or 4)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(run_suite, p) for p in suites]
         for fut in as_completed(futures):
-            name, elapsed, out, counts, bad = fut.result()
+            name, elapsed, out, counts, bad = fut.result(); times[name] = elapsed
             with lock:
                 for k in KINDS:
                     total[k] += counts[k]
@@ -56,6 +82,7 @@ def main():
                 if bad:
                     failed.append(name)
                     print("    " + out.rstrip().replace("\n", "\n    "))
+    save_times(times)
     print("")
     print("%d suite(s), %d check(s) passed, %d failed, %d skipped, %.0fs" % (len(suites), total["PASS"], total["FAIL"], total["SKIP"], time.time() - started))
     if failed:

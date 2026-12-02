@@ -54,7 +54,7 @@ def main():
     put("pkg/b.py", b"b = 1\n")
     run("alpha | owns a", "@SCOPE a | pkg/a.py")
     out = run("beta | owns b", "@SCOPE b | pkg/b.py", "@DELETE_FILE /pkg")
-    check("claims apply file by file: another chat's file stays", exists("pkg/a.py") and not exists("pkg/b.py") and "inside session alpha's scope" in out, out)
+    check("a folder delete that touches another chat's file is refused whole: nothing is deleted", exists("pkg/a.py") and exists("pkg/b.py") and "inside session alpha's scope" in out, out)
     put("y.txt", b"first\n")
     run("gamma | edits y", "@SCOPE y | y.txt", "@FILE /y.txt", "@HUNK TOP | e", "--- [OLD CODE] ---", "first", "+++ [NEW CODE] +++", "second", "=== [END HUNK] ===")
     num = STEP[0]

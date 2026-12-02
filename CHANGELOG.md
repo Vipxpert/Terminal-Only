@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a folder move or delete that touches a file in another chat's scope is refused whole, like every other script's file changes, instead of leaving that file behind and moving or deleting the rest.
+- perf: `tests/run_all.py` starts the suites that took longest last time first (durations kept in the temp folder) and runs more of them at once, so the full run is bounded by the slowest suite rather than by queueing.
+
 - fix: a script's file changes are applied together or not at all when scope refuses any of them, and a refused `@SCOPE` (spaced paths, no paths) leaves the whole script unapplied; the spaced-entry refusal prints the comma-separated line to resend, and `[L1-Sessions]` says paths are separated by commas.
 - fix: an edit that rewords a `Comment` line is reported as `[COMMENT REWORDED]` with the ids, numbers and long words that are no longer in it, and only a deleted comment is `[COMMENT REMOVED]`.
 - fix: `@RUN` no longer raises a `[SCOPE ALERT]` for a file that another session's own harness edit wrote during the run; the harness logs each file it writes (path, content hash, time, session) and the alert ignores a file whose content is exactly such a write.
