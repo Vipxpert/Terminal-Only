@@ -171,6 +171,8 @@
     ├── run_timeout_test.py (A run past its limit is reported as stopped and @HELP RUN says no limit in a manual chat and 300s in auto-shell; temp workspace)
     ├── inflight_paste_test.py (An identical script pasted while the first copy still runs is halted, and replays once the first has finished; temp workspace)
     ├── menu_test.py (--menu takes a pasted project folder, shows the sessions with their chat URLs, sets a URL, refuses a path that is no folder; temp workspace and temp home)
+    ├── edit_guard_test.py (A refused @SCOPE or one refused file change leaves the whole script unapplied and names the comma form; a reworded Comment line is reported as reworded, a deleted one as removed; temp workspace)
+    ├── run_alert_test.py (Another session's own harness edit during a long @RUN is not blamed on the run, a change the run made itself still alerts; temp workspace)
     ├── wait_order_test.py (A script's @RUN runs before its message wait, and a message ending in wait none queues no wait; temp folder)
     ├── wait_reply_match_test.py (One open wait on a recipient is answered by a plain message from it, two open waits need the id, and BREAK tells the awaited session; temp folders)
     ├── playbook_hosts_test.py (@PLAYBOOK lists host-boundaries and clone-project and opens host-boundaries; temp folder)
