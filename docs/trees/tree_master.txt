@@ -202,7 +202,7 @@
     ├── kb_search_test.py (A project's technologies are detected from manifests, file types, file names and imports; the search shows only those unless named or all, needs a strong match or two matched words, and leaves out entries that cover little of the question)
     ├── playbook_test.py (@PLAYBOOK lists the playbooks and when to use each, prints one by name without its automatic header, says so for an unknown name; the shipped playbooks say when to use them and stay short)
     ├── rename_folder_test.py (@RENAME on a folder moves it file by file through the journal, binary files and exact bytes kept; undo restores it; unsafe moves are refused whole; claims apply per file)
-    ├── run_all.py (Runs every *_test.py suite in parallel and prints one summary; with a harness path it tests that file, as the GitHub Actions workflow does)
+    ├── run_all.py (Runs every *_test.py suite in parallel and prints one summary; with a harness path it tests that file, as the GitHub Actions workflow does; words after the path run only the suites whose name contains one; each suite starts without the host-session variables and with a short message wait; load_times / save_times keep the last durations in the temp folder so the slowest suites start first)
     ├── scope_glob_test.py (A scope glob collides only with files it really matches; a spaced file name stays claimable after deletion)
     ├── name_regex_test.py (@FIND and @GREP | in accept re:<regex> on the path)
     ├── undo_multi_test.py (Several @UNDO lines, comma lists, globs, and '/old -> /new' recovery to another path)
