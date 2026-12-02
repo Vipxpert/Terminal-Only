@@ -164,6 +164,7 @@
     ├── refused_footer_test.py (A script refused for a missing workspace prints the refusal and a pointer, and no standing rules or notes)
     ├── audience_rules_test.py (The last-seen rules are kept per audience so one run by the auto-shell AI and one by the user's terminal do not flag [CHANGED], a refused session directive in auto-shell prints the refused line for the user, and a missing-workspace refusal names the folder it ran in; temp workspace)
     ├── text_replace_shift_test.py (A whole-file @TEXT_REPLACE still matches after an earlier hunk in the same script added a line above its target; temp workspace)
+    ├── payload_escape_test.py (A character spelled as an escape in a script is decoded before matching, so an edit can match on-disk text that holds an em dash; temp workspace)
     ├── wait_order_test.py (A script's @RUN runs before its message wait, and a message ending in wait none queues no wait; temp folder)
     ├── wait_reply_match_test.py (One open wait on a recipient is answered by a plain message from it, two open waits need the id, and BREAK tells the awaited session; temp folders)
     ├── playbook_hosts_test.py (@PLAYBOOK lists host-boundaries and clone-project and opens host-boundaries; temp folder)
