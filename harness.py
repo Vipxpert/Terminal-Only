@@ -2954,7 +2954,7 @@ def run_command(cmd, timeout, shell):
         prefix = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         args = [shutil.which("powershell") or shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command", prefix + cmd]
     else:
-        args = [shutil.which("bash") or "/bin/sh", "-c", cmd]
+        args = [shutil.which("bash") or "/bin/sh", "-c", RUN_PATH_PREFIX + cmd]
     start = time.time()
     try:
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
@@ -3971,12 +3971,15 @@ def project_checks():
     data = (load_json(checks_path(), {}) or {}).get(os.path.normcase(os.path.abspath(".")))
     return {k: v for k, v in (data or {}).items() if isinstance(k, str) and k.startswith(".") and isinstance(v, str) and v.strip()}
 
+# Comment (workaround): a run starts a non-login bash, which never reads the profile where rustup adds ~/.cargo/bin, so cargo was missing from a run's PATH; the prefix is expanded by that bash itself, so it uses that shell's own home
+RUN_PATH_PREFIX = 'PATH="$HOME/.cargo/bin:$PATH"; '
+
 def run_check_command(cmd):
     """(exit code, output) of one check command run from the workspace folder in the harness's shell; the code is 'timeout' after five minutes and None when the command could not start."""
     if os.name == "nt":
         args = [shutil.which("powershell") or shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd]
     else:
-        args = [shutil.which("bash") or "/bin/sh", "-c", cmd]
+        args = [shutil.which("bash") or "/bin/sh", "-c", RUN_PATH_PREFIX + cmd]
     try:
         r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         return r.returncode, (r.stdout + r.stderr).strip()
