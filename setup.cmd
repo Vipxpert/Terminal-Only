@@ -163,7 +163,7 @@ if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\open
     if exist "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled" del /q "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled"
     echo OpenCode: the Terminal-Only plugin was installed in %OC_BASE%\opencode\plugins\terminal-only
 )
-rd /s /q "%TEMP_DIR%" 2>nul
+rd /s /q "%TEMP_DIR%" 2>nul & if exist "%SOURCE_DIR%llm-harness.cmd" copy /y "%SOURCE_DIR%llm-harness.cmd" "%TARGET_DIR%\llm-harness.cmd" >nul && echo Start the menu with: %TARGET_DIR%\llm-harness.cmd
 
 echo.
 if defined PULL_FAILED (

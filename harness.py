@@ -7857,6 +7857,7 @@ def enter_workspace(path):
     os.chdir(full)
     # Comment (invariant): a .git folder counts only with a HEAD inside it (or as a file, for a worktree); a folder holding only harness state is no repository, and every git command would fail in it
     set_mode("git" if os.path.isfile(os.path.join(".git", "HEAD")) or os.path.isfile(".git") else "nogit")
+    record_project(full)
     return None
 
 INSPECT_DIR = ""
@@ -8656,6 +8657,168 @@ def print_rules_file():
     print("\n=== WORKFLOW AND RULES (workflow_commands.txt, printed once per chat; the footers repeat the standing rules after every run) ===")
     print(text)
 
+def home_dir():
+    """The folder the harness keeps per-user data in (the project list); LLM_HARNESS_HOME moves it, which the tests use."""
+    return os.environ.get("LLM_HARNESS_HOME") or os.path.join(os.path.expanduser("~"), ".llm_harness")
+
+def projects_path():
+    return os.path.join(home_dir(), "projects.json")
+
+def record_project(path):
+    """Remember a project folder for the menu's project list. Folders under the system temp folder are skipped, so tests and scratch runs never fill the list; a folder seen in the last minute is not written again."""
+    import tempfile
+    full = os.path.abspath(path)
+    try:
+        tmp = os.path.abspath(tempfile.gettempdir())
+        if os.path.normcase(os.path.commonpath([full, tmp])) == os.path.normcase(tmp):
+            return
+    except ValueError:
+        pass
+    try:
+        data = load_json(projects_path(), {}) or {}
+        seen = float(((data.get("projects") or {}).get(full) or {}).get("last_used") or 0)
+        if time.time() - seen < 60:
+            return
+        os.makedirs(home_dir(), exist_ok=True)
+        data.setdefault("projects", {})[full] = {"last_used": time.time()}
+        save_json(projects_path(), data)
+    except OSError:
+        pass
+
+def ask_line(prompt):
+    """One line typed at the menu, or None at the end of the input (a closed pipe, Ctrl+C), so a scripted run ends cleanly."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print("")
+        return None
+
+def ago_text(ts):
+    age = max(0, time.time() - float(ts or 0))
+    if age < 7200:
+        return "%dm ago" % (age // 60)
+    return "%dh ago" % (age // 3600) if age < 172800 else "%dd ago" % (age // 86400)
+
+def menu_projects():
+    """The project list: -> the folder the user chose or pasted, or None to quit."""
+    while True:
+        known = sorted(((p, r) for p, r in ((load_json(projects_path(), {}) or {}).get("projects") or {}).items() if os.path.isdir(p)), key=lambda kv: -float(kv[1].get("last_used") or 0))
+        print("\nllm_harness v%s | projects" % VERSION)
+        if known:
+            for i, (p, r) in enumerate(known, 1):
+                print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
+        else:
+            print("  no project used yet: paste a project folder path to start")
+        print("  p) paste a project folder path     q) quit")
+        ans = ask_line("choose: ")
+        if ans is None or ans.lower() in ("q", "quit", "exit"):
+            return None
+        if ans.isdigit() and 1 <= int(ans) <= len(known):
+            return known[int(ans) - 1][0]
+        path = ans
+        if ans.lower() == "p":
+            path = ask_line("project folder path: ")
+            if path is None:
+                return None
+        path = path.strip().strip('"')
+        if not path:
+            continue
+        full = os.path.abspath(os.path.expanduser(path))
+        if os.path.isdir(full):
+            return full
+        print("  not a folder: %s" % full)
+
+def menu_sessions():
+    """Print this project's sessions, newest first, with the chat URL of each. -> their names in the order printed."""
+    reg = load_json(sessions_path(), {})
+    names = sorted(reg, key=lambda n: -float(reg[n].get("last_active") or 0))
+    if not names:
+        print("  no sessions yet")
+    for i, n in enumerate(names, 1):
+        r = reg[n]
+        sc = r.get("scope")
+        print("  %d) %s | aim: %s | last %s | write scope: %s" % (i, n, r.get("aim") or "not set", ago_text(r.get("last_active")), ((sc.get("aim") or "held") if sc else "none")))
+        if valid_link(r.get("link")):
+            print("       chat URL: %s" % r["link"].strip())
+        elif r.get("host_session_id"):
+            print("       chat URL: none (%s session %s)" % (r.get("host") or "agent", r["host_session_id"]))
+        else:
+            print("       chat URL: none")
+    return names
+
+def menu_set_link():
+    names = menu_sessions()
+    if not names:
+        return
+    pick = ask_line("session number to set the chat URL of (Enter to cancel): ")
+    if not pick or not pick.isdigit() or not 1 <= int(pick) <= len(names):
+        return
+    link = ask_line("chat URL (the page address of that chat): ")
+    if link and valid_link(link):
+        store_chat_link(names[int(pick) - 1], link)
+        print("  saved for %s" % names[int(pick) - 1])
+    elif link:
+        print("  not saved: a chat URL starts with http:// or https://")
+
+def menu_handshake(shell):
+    """The chat handshake, with the clipboard offer, exactly as a run with --workspace prints it."""
+    real = sys.stdout
+    sys.stdout = OutputTee(real)
+    try:
+        handshake(os.path.abspath("."), shell)
+        offer_copy()
+    finally:
+        sys.stdout = real
+
+def menu_status():
+    st = load_state()
+    print_goal(st)
+    try:
+        if MODE == "git":
+            git_status_report()
+            install_stale_line()
+    except Exception as e:
+        print("  status unavailable: %s" % e)
+
+def menu_project(path, shell):
+    """One project's screen. -> 'back' or 'quit'."""
+    err = enter_workspace(path)
+    if err:
+        print("  " + err)
+        return "back"
+    while True:
+        st = load_state()
+        print("\n%s | %s | last script: %s | sessions: %d" % (os.path.abspath("."), mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {}))))
+        print("  1) print the chat handshake (paste it into a new chat)")
+        print("  2) sessions: aim, write scope and chat URL")
+        print("  3) set a session's chat URL")
+        print("  4) notes")
+        print("  5) status: goal and git")
+        print("  b) back to the projects     q) quit")
+        ans = ask_line("choose: ")
+        if ans is None or ans.lower() in ("q", "quit", "exit"):
+            return "quit"
+        if ans.lower() in ("b", "back"):
+            return "back"
+        if ans == "1":
+            menu_handshake(shell)
+        elif ans == "2":
+            menu_sessions()
+        elif ans == "3":
+            menu_set_link()
+        elif ans == "4":
+            print_workspace_notes()
+        elif ans == "5":
+            menu_status()
+
+def menu_cli():
+    """The interactive menu: pick or paste a project, then work with it by number."""
+    shell = (arg_value("--shell") or ("powershell" if os.name == "nt" else "bash")).lower()
+    while True:
+        path = menu_projects()
+        if path is None or menu_project(path, shell) == "quit":
+            return
+
 def handshake(workspace, shell):
     line = "llm_harness v%s | python %s" % (VERSION, sys.version.split()[0])
     if not workspace:
@@ -9063,6 +9226,9 @@ def main():
             return session_cli(flag)
     if "--grant" in sys.argv[1:] or "--revoke" in sys.argv[1:]:
         return grant_cli()
+    # Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
+    if "--menu" in sys.argv[1:] or (len(sys.argv) == 1 and sys.stdin.isatty()):
+        return menu_cli()
     if len(sys.argv) > 1 or sys.stdin.isatty():
         # Comment (order): offer_copy copies only what OutputTee captured, and the tee used to be installed after this branch returned, so the handshake output was never copied
         sys.stdout = OutputTee(sys.stdout)
