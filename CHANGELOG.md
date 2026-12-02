@@ -4,6 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: `[L1-Notes]` lets the AI write its own notes (pinned to its session, marked as its own) only for what has no better home: where work stands, the user's decisions from the chat, and cross-chat intent. A fact that fits a code comment, the tree, a rule or a tool's output goes there instead, and a note never stands in for a fix. The AI still never edits or removes the user's notes. No new directive.
+
+- fix: the last-seen rules are kept per audience (the auto-shell AI and the user's terminal), so the two no longer flag `[CHANGED]` and force a full rules reprint on every switch between them.
+
+- fix: refusing a session directive in auto-shell now prints the refused lines and says the user must run them at their own terminal, so the AI can hand over a ready script.
+
 - feat: `@VERDICT <name>::/path | <verdict>` records a verdict on a file (or file#Class.method) in a folder attached with `@ATTACH`, read-only; a later change to that file marks it stale in `@VERDICTS stale`. This lets a chat accept a contract file that lives in another project. No new directive.
 
 - feat: a @SCOPE entry that is a name (resource:test-db) is claimed like a path, so two sessions cannot reserve the same database, port or device; no new directive, and a test covers it.

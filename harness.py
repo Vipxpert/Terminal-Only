@@ -7553,11 +7553,13 @@ def rules_seen(rules):
             rec = reg.get(CURRENT_SESSION)
             if rec is None:
                 return {}, None
-            old, old_mode = rec.get("rules_seen"), rec.get("rules_mode", MODE)
+            # Comment (decision): the rule text differs by audience (auto-shell agent runs print the agent variant, the user's terminal the manual one), so each audience keeps its own last-seen fingerprints; one shared record flagged [CHANGED] on every switch between them and forced a full reprint
+            sfx = "_agent" if agent_mode() else ""
+            old, old_mode = rec.get("rules_seen" + sfx), rec.get("rules_mode" + sfx, MODE)
             if old is None and MODE == "git":
                 prior = load_json(os.path.join(WORKSPACE_NOTES_DIR, "sessions.json"), {}).get(CURRENT_SESSION) or {}
-                old, old_mode = prior.get("rules_seen"), "nogit"
-            rec["rules_seen"], rec["rules_mode"] = {tag: rule_hash(body) for tag, body in rules}, MODE
+                old, old_mode = prior.get("rules_seen" + sfx), "nogit"
+            rec["rules_seen" + sfx], rec["rules_mode" + sfx] = {tag: rule_hash(body) for tag, body in rules}, MODE
             save_json(sessions_path(), reg)
             return (old or {}), (old_mode if old else None)
     except Exception:
@@ -8993,7 +8995,9 @@ def main():
         _blocked_session_ops = {"@SESSIONS", "@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@GUIDE", "@ADVISOR", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"}
         _hit = (P.get("seen") or set()) & _blocked_session_ops
         if _hit:
-            print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
+            print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
+            _hand = [ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in _hit]
+            print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(_hand))
             return
     tee = sys.stdout = OutputTee(sys.stdout)
     t_start = time.time()
