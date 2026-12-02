@@ -139,10 +139,49 @@ def read_bytes(rel):
     with open(rel, "rb") as f:
         return f.read()
 
+def writes_log_path():
+    return os.path.join(os.path.dirname(sessions_path()), "writes.log")
+
+def log_harness_write(rel, data):
+    """Record that the harness itself wrote a file (path, content hash, time, session), so a @RUN scope alert can tell another session's own edit from a change the command made."""
+    path = rel.replace("\\", "/").lstrip("/")
+    if path.startswith((".llm_harness/", ".git/")):
+        return
+    try:
+        log = writes_log_path()
+        os.makedirs(os.path.dirname(log) or ".", exist_ok=True)
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"path": path, "sha": sha_bytes(data), "t": time.time(), "s": CURRENT_SESSION or ""}) + "\n")
+        if os.path.getsize(log) > 262144:
+            with open(log, "r", encoding="utf-8") as f:
+                keep = f.read().splitlines()[-400:]
+            with open(log, "w", encoding="utf-8") as f:
+                f.write("\n".join(keep) + "\n")
+    except OSError:
+        pass
+
+def recent_harness_writes(since):
+    """{path: {content hashes}} of the files the harness wrote since this time, for any session."""
+    out = {}
+    try:
+        with open(writes_log_path(), "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()[-400:]
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if float(e.get("t") or 0) >= since:
+            out.setdefault(e.get("path"), set()).add(e.get("sha"))
+    return out
+
 def write_bytes(rel, data):
     os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
     with open(rel, "wb") as f:
         f.write(data)
+    log_harness_write(rel, data)
 
 def read_text(rel):
     return decode_bytes(read_bytes(rel))[0]
@@ -1169,6 +1208,11 @@ def suggest_line_edits(ops):
 
 COMMENT_LINE_RE = re.compile(r"^\s*(#|//|/\*+|<!--|--)\s*Comment\b")
 
+def comment_words(text):
+    """The words of a Comment line without its marker and type, lower-cased: ids, numbers and names count, since they are what a recorded reason is made of."""
+    body = re.sub(r"^\s*(#|//|/\*+|<!--|--)\s*Comment\b(\s*\([^)]*\))?\s*:?", "", text or "")
+    return set(w.rstrip(".-_") for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.\-]*", body.lower()))
+
 def report_removed_comments(changed, pre, rolled):
     """A change that deletes a 'Comment' line (a recorded reason) is flagged, so the AI confirms the reason is really gone; nothing is refused."""
     for rel in changed:
@@ -1178,9 +1222,20 @@ def report_removed_comments(changed, pre, rolled):
         old = [l.strip() for l in decode_bytes(raw)[0].split("\n") if COMMENT_LINE_RE.match(l)]
         if not old:
             continue
-        new = set(l.strip() for l in decode_bytes(read_bytes(rel))[0].split("\n")) if os.path.isfile(rel) else set()
+        now_lines = [l.strip() for l in decode_bytes(read_bytes(rel))[0].split("\n")] if os.path.isfile(rel) else []
+        new = set(now_lines)
+        added = [l for l in now_lines if COMMENT_LINE_RE.match(l) and l not in old]
         for c in old:
-            if c not in new:
+            if c in new:
+                continue
+            # Comment (decision): a comment edited in place is not a deleted one, but trimming it can still drop the reason; the closest new Comment line (sharing at least 40 percent of its words) marks a rewording, and the ids, numbers and long words that are no longer in it are named so a lost reason stands out
+            words = comment_words(c)
+            best = max(added, key=lambda a: len(words & comment_words(a)), default=None)
+            share = (len(words & comment_words(best)) / float(len(words) or 1)) if best else 0
+            if best and share >= 0.4:
+                lost = sorted(w for w in words - comment_words(best) if any(ch.isdigit() for ch in w) or len(w) >= 7)[:8]
+                print("  [COMMENT REWORDED] /%s: %s -> %s | no longer in it: %s -> confirm nothing the old comment explained was lost; put back what still holds" % (rel, c[:120], best[:120], ", ".join(lost) or "only short words"))
+            else:
                 print("  [COMMENT REMOVED] /%s: %s -> confirm its reason no longer holds; if it still does, put it back" % (rel, c[:160]))
 
 def execute_ops(ops):
@@ -4439,7 +4494,8 @@ def apply_scope_change(P):
             aim, _, raw = P["scope"].partition("|")
             paths = [x.strip().replace("\\", "/").lstrip("/") for x in raw.split(",") if x.strip()]
             if not paths:
-                print("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged.")
+                P["scope_refused"] = True
+                print("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.")
                 return
             # Comment (decision): the project's guide keeps the direction and never changes code, so its claims stay inside docs/ (plans, the tree, the backlog); edits outside a session's scope are refused already
             if rec.get("role") == "guide":
@@ -4449,7 +4505,8 @@ def apply_scope_change(P):
                     return
             spaced = [x for x in paths if spaced_entry_problem(scope_item(x)[0])]
             if spaced:
-                print("  [REFUSED] scope entry '%s' holds a space and names no existing path: separate scope paths with commas (a.py, b.py). Scopes are unchanged." % spaced[0])
+                P["scope_refused"] = True
+                print("  [REFUSED] scope entry '%s' holds a space and names no existing path: separate scope paths with commas. Did you mean: @SCOPE %s | %s ? Scopes are unchanged, and no file change in this script was applied." % (spaced[0], aim.strip(), ", ".join(", ".join(x.split()) for x in paths)))
                 return
             for x in paths:
                 pat, sym, _ = scope_item(x)
@@ -4558,6 +4615,11 @@ def guard_ops(P):
     """Refuse file changes that fall inside another session's declared scope, unless the user granted them."""
     if not P["ops"]:
         return
+    # Comment (invariant): a refused @SCOPE means the script is not what its author meant, so none of its file changes run; the refusal text already says how to resend it
+    if P.get("scope_refused"):
+        for op in P["ops"]:
+            op.setdefault("blocked", "the @SCOPE line of this script was refused, so no file change in it was applied: fix the @SCOPE line, then @REDO <this script's number> with the correction")
+        return
     warned, blocked = set(), []
     # Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
     incoming = incoming_files()
@@ -4585,6 +4647,10 @@ def guard_ops(P):
             if others and rel not in warned:
                 warned.add(rel)
                 print("  [SHARED FILE] /%s holds uncommitted changes from session %s: your edit lands in the same file, and you cannot commit it until they commit or hand theirs over." % (rel, ", ".join(others)))
+    # Comment (invariant): file changes of one script are applied together or not at all, so a refusal never leaves a half-patched set of files that a later @RUN would run against
+    if any(op.get("blocked") for op in P["ops"]):
+        for op in P["ops"]:
+            op.setdefault("blocked", "not applied: another file change in this script was refused, and a script's file changes are applied together or not at all: fix that refusal, then @REDO <this script's number> or resend")
     if blocked and P["session"]:
         with state_lock():
             reg = load_json(sessions_path(), {})
@@ -4605,7 +4671,7 @@ def watch_other_scopes(me):
                 marks[f] = (owners[0], st.st_size, st.st_mtime_ns)
             except OSError:
                 pass
-    return {"marks": marks, "pats": pats}
+    return {"marks": marks, "pats": pats, "t0": time.time()}
 
 def report_scope_changes(watched):
     """Detected, not prevented: report files in other sessions' scopes that @RUN commands created, changed or deleted."""
@@ -4622,6 +4688,9 @@ def report_scope_changes(watched):
             owners = [n for n, g in watched["pats"] if scope_path_covers(f, g)]
             if owners:
                 hits.append((owners[0], f, "created"))
+    # Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content is exactly what the harness wrote for any session since this run started is that edit, not the command's, so only changes the harness did not make are alerted
+    own = recent_harness_writes(watched.get("t0") or 0)
+    hits = [h for h in hits if not (h[2] != "deleted" and sha_of(h[1]) in own.get(h[1].replace("\\", "/"), ()))]
     if hits:
         print("\n=== [SCOPE ALERT] @RUN changed files inside other sessions' scopes ===")
         for owner, f, what in hits[:20]:

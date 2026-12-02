@@ -38,7 +38,7 @@ def main():
     out = run(*hunk("/w.py", ["    # Comment (order): release the lock before awaiting the task", "    lock.release()"], ["    lock.release()"]))
     check("removing a Comment line is flagged with its text", "[COMMENT REMOVED] /w.py: # Comment (order): release the lock before awaiting the task" in out and "[OK] /w.py" in out, out)
     out = run(*hunk("/s.go", ["// Comment (constraint): the device accepts at most 3 retries"], ["// Comment (constraint): the device accepts at most 5 retries"]))
-    check("rewording a Comment line flags the old wording too, also with // comments", "[COMMENT REMOVED] /s.go: // Comment (constraint): the device accepts at most 3 retries" in out, out)
+    check("rewording a Comment line flags the old wording too, also with // comments", "[COMMENT REWORDED] /s.go: // Comment (constraint): the device accepts at most 3 retries" in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
