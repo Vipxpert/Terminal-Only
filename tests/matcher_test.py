@@ -44,7 +44,7 @@ def main():
     write("c.txt", "value\t= 1    # the note\n")
     out = run(*hunk("/c.txt", "TOP", ["value = 1 # the note"], ["value = 2 # the note"]))
     check("whitespace differences inside lines are tolerated and reported", "value = 2" in read("c.txt") and "ignoring whitespace inside lines" in out, out)
-    out = run("@TEXT_REPLACE /c.txt | expect 1 | too short", "--- [OLD TEXT] ---", "value", "+++ [NEW TEXT] +++", "x", "=== [END TEXT] ===")
+    out = run("@TEXT_REPLACE /c.txt | expect 1 | two lines", "--- [OLD TEXT] ---", "value", "second line", "+++ [NEW TEXT] +++", "x", "=== [END TEXT] ===")
     check("a malformed directive gets a hint that fits it", "fix what the parentheses above say" in out and "a marker line is missing" not in out, out)
     write("docs/trees/tree_master.txt", "# /m/docs/trees/tree_master.txt\n/m (Root)\n\\-- u.py (Uses # Stage: Tracked Stage)\n")
     write("t.py", "x = 1\n# Stage: Untracked Thing\ny = 2\n")
