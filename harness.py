@@ -2588,7 +2588,7 @@ def run_git_ops(ops):
             committed = True
             print("  [COMMITTED] %s %s (%d path(s))" % (run_git(["rev-parse", "--short", "HEAD"])[1], op["msg"], len(paths)))
             kind = re.match(r"^(feat|fix|perf)\b", op["msg"])
-            if kind and os.path.isfile("CHANGELOG.md") and "CHANGELOG.md" not in paths:
+            if kind and os.path.isfile("CHANGELOG.md") and "CHANGELOG.md" not in paths and not all(p.replace("\\", "/").lstrip("/").startswith(("tests/", "test/")) for p in paths):
                 print("  -> CHANGELOG.md was not in this %s commit: add a line under '## Unreleased' and commit it with the next change" % kind.group(1))
     if folded and fold_paths:
         _, left, _ = run_git(["status", "--porcelain", "--"] + fold_paths)

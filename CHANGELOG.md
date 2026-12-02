@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a `fix` commit whose files are all under `tests/` no longer gets the missing-CHANGELOG reminder (a test change is not a user-visible change).
+
 - feat: `@TEXT_REPLACE` takes OLD text of any length (the exact count, `expect N` or 1, already refuses an ambiguous match) and counts each replace against the file as the earlier replaces of the same script leave it; a change held back by another refusal says so in one short line.
 - fix(tests): agent_restrict_test uses python or python3, whichever exists; loop_check_test and handoff_test check markers and names instead of whole sentences, so rewording a message no longer fails them.
 
