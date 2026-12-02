@@ -162,6 +162,7 @@
     ├── wait_deadlock_test.py (Two sessions that each wait for the other's reply can both send their replies, because a message-only script skips the wait lock; temp folder)
     ├── dup_message_test.py (The same text from the same sender to the same recipient within the window is not sent twice and queues no second wait; temp folder)
     ├── refused_footer_test.py (A script refused for a missing workspace prints the refusal and a pointer, and no standing rules or notes)
+    ├── audience_rules_test.py (The last-seen rules are kept per audience so one run by the auto-shell AI and one by the user's terminal do not flag [CHANGED], a refused session directive in auto-shell prints the refused line for the user, and a missing-workspace refusal names the folder it ran in; temp workspace)
     ├── wait_order_test.py (A script's @RUN runs before its message wait, and a message ending in wait none queues no wait; temp folder)
     ├── wait_reply_match_test.py (One open wait on a recipient is answered by a plain message from it, two open waits need the id, and BREAK tells the awaited session; temp folders)
     ├── playbook_hosts_test.py (@PLAYBOOK lists host-boundaries and clone-project and opens host-boundaries; temp folder)
