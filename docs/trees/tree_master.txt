@@ -167,6 +167,7 @@
     ├── payload_escape_test.py (A character spelled as an escape in a script is decoded before matching, so an edit can match on-disk text that holds an em dash; temp workspace)
     ├── mismatch_hint_test.py (A hunk whose OLD text is not on disk is reported as a mismatch with a hint to use @TEXT_REPLACE for one long line; temp workspace)
     ├── run_path_test.py (A run through bash has ~/.cargo/bin in front of PATH; skipped on Windows, where runs use PowerShell; temp workspace)
+    ├── grep_window_test.py (A long matching line is shown around the match with ... where it was cut, and a short line whole; temp workspace)
     ├── wait_order_test.py (A script's @RUN runs before its message wait, and a message ending in wait none queues no wait; temp folder)
     ├── wait_reply_match_test.py (One open wait on a recipient is answered by a plain message from it, two open waits need the id, and BREAK tells the awaited session; temp folders)
     ├── playbook_hosts_test.py (@PLAYBOOK lists host-boundaries and clone-project and opens host-boundaries; temp folder)

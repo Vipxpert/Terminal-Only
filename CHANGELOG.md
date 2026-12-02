@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: `@GREP` shows a 160-character window around the match of a long line, with `...` where the line was cut, instead of only its first 160 characters, so a match deep in a long line (a rule, a tree description) is visible.
+
 - fix: the compaction-awareness clause now lives once, in the shared `[L1-Script]` rule, instead of twice (chat and agent) in `[L1-Harness]`.
 
 - fix: `@RUN` and `@RUN_BLOCK` through bash now put `~/.cargo/bin` in front of PATH, since the non-login shell never read the profile where rustup adds it; the folder is resolved by that bash; a Windows harness runs through PowerShell by default and is not affected.

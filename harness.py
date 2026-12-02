@@ -2872,6 +2872,17 @@ def run_find(pattern):
         print("  ... +%d more (narrow the pattern)" % (len(rows) - LIST_CAP))
     print("  (%d file(s))" % len(rows))
 
+GREP_WIDTH = 160
+
+def grep_window(line, rx):
+    """The part of a matching line to print: the whole line when it fits, otherwise GREP_WIDTH characters starting a little before the first match, with ... where the line was cut."""
+    if len(line) <= GREP_WIDTH:
+        return line
+    m = rx.search(line)
+    start = max(0, (m.start() if m else 0) - 40)
+    end = start + GREP_WIDTH
+    return ("..." if start else "") + line[start:end] + ("..." if end < len(line) else "")
+
 def run_grep(arg):
     """Lines containing a text (case-insensitive) or matching a /regex/, optionally limited to paths after '| in'."""
     arg, depth = split_depth(arg)
@@ -2907,7 +2918,7 @@ def run_grep(arg):
         for i, l in enumerate(norm_nl(raw.decode("utf-8", "replace")).split("\n")):
             if rx.search(l):
                 files.add(rel)
-                hits.append("  /%s:%d: %s" % (rel, i + 1, l.strip()[:160]))
+                hits.append("  /%s:%d: %s" % (rel, i + 1, grep_window(l.strip(), rx)))
     for row in hits[:GREP_CAP]:
         print(row)
     if len(hits) > GREP_CAP:
