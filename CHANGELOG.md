@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs: the auto-shell `[L1-Harness]` rule says to run every read, search, probe and allowlisted check yourself and to hand the user only what the harness refuses; `[L1-Scope]` says a test, benchmark or experiment calls the real code it examines instead of a copy, and changes the real module when it shows a change is needed.
+
 - fix: `@RUN` and `@RUN_BLOCK` have no time limit in a manual chat (it was 300 s, which cut off a full test run); auto-shell keeps the 300 s default, and its stop message says to run only the tests covering the change before raising the limit; `--timeout <seconds>` still sets one, up to an hour, and the stop message names that explicit limit.
 
 - fix: `tests/run_all.py` takes optional suite-name filters (`python tests/run_all.py harness.py wait msg` runs only the suites whose file name contains one of the words), starts every suite without the host-session variables and with `LLM_HARNESS_AUTO_WAIT_SECS=3`, and stops a stuck suite after 180 s instead of 600 s; `[L1-Script]` tells sessions to run only the tests covering their change and the whole suite once before a push.
