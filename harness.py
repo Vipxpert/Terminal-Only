@@ -4,7 +4,7 @@
 # Stdlib only, OS-agnostic, pure-ASCII source. Reads one payload from stdin per run.
 # Install: save next to workflow_commands.txt in one folder (e.g. ~/.llm_harness), then run:
 #   python harness.py --workspace "<project folder>"
-import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings
+import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit
 
 VERSION = "3.16"
 WORKSPACE_NOTES_DIR = ".llm_harness"
@@ -3861,6 +3861,57 @@ def save_state(state):
             cur["last_num"], cur["last_id"] = state["last_num"], state["last_id"]
         save_json(STATE_PATH, cur)
 
+def pid_alive(pid):
+    """True while a process with this id is running, checked without signalling it (on Windows os.kill would terminate it)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return bool(ok) and code.value == 259
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+def inflight_path():
+    return os.path.join(HARNESS_DIR, "inflight.json")
+
+def release_inflight(key):
+    """Drop this process's claim on a script fingerprint."""
+    try:
+        with state_lock():
+            cur = load_json(inflight_path(), {}) or {}
+            if int((cur.get(key) or {}).get("pid") or 0) == os.getpid():
+                del cur[key]
+                save_json(inflight_path(), cur)
+    except Exception:
+        pass
+
+def claim_inflight(key):
+    """Register this process as running the script with this fingerprint. -> None when it was free, else the entry of the live run that holds it. Claims of processes that no longer exist are dropped."""
+    with state_lock():
+        cur = {k: v for k, v in (load_json(inflight_path(), {}) or {}).items() if pid_alive(int(v.get("pid") or 0))}
+        held = cur.get(key)
+        if held and int(held.get("pid") or 0) != os.getpid():
+            save_json(inflight_path(), cur)
+            return held
+        cur[key] = {"pid": os.getpid(), "started": time.time()}
+        save_json(inflight_path(), cur)
+    atexit.register(release_inflight, key)
+    return None
+
 def find_run_by_key(key):
     """Saved run whose payload fingerprint matches, so an identical re-paste of an unnumbered script replays."""
     for path in glob.glob(os.path.join(runs_dir(), "*.json")):
@@ -6051,7 +6102,7 @@ COMPACT_MAX_TURNS_AGENT = 80
 
 def compact_max_turns():
     """Loose periodic safety ceiling (default 50 clean turns in chat mode, 80 in auto-shell) before full L1 reprints automatically."""
-    default = COMPACT_MAX_TURNS_AGENT if agent_mode() else COMPACT_MAX_TURNS
+    default = COMPACT_MAX_TURNS_AGENT if agent_audience() else COMPACT_MAX_TURNS
     try:
         return max(2, int(os.environ.get("LLM_HARNESS_COMPACT_MAX_TURNS") or default))
     except ValueError:
@@ -7423,6 +7474,14 @@ def agent_mode():
     """True when a host app (Claude Code first) runs the harness as its tool and sets LLM_HARNESS_AGENT; unset, the chat-browser flow is exactly as before."""
     return bool(os.environ.get("LLM_HARNESS_AGENT", "").strip() or os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip())
 
+
+def agent_audience():
+    """True when the footer prints the auto-shell variant of the standing rules and its turn ceiling: the harness runs as a host's tool, or this session is one a host registered (record_host), so a script the user runs by hand in their own terminal prints what the AI will read."""
+    if agent_mode():
+        return True
+    rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
+    return bool(rec.get("host"))
+
 def agent_allow_path():
     return os.path.join(HARNESS_DIR, "agent_allow.json")
 
@@ -7574,8 +7633,8 @@ def rules_seen(rules):
             rec = reg.get(CURRENT_SESSION)
             if rec is None:
                 return {}, None
-            # Comment (decision): the rule text differs by audience (auto-shell agent runs print the agent variant, the user's terminal the manual one), so each audience keeps its own last-seen fingerprints; one shared record flagged [CHANGED] on every switch between them and forced a full reprint
-            sfx = "_agent" if agent_mode() else ""
+            # Comment (decision): the rule text differs by audience (an auto-shell session prints the agent variant, also when the user runs its script in their own terminal; every other session the manual one), so each audience keeps its own last-seen fingerprints; one shared record flagged [CHANGED] on every switch between them and forced a full reprint
+            sfx = "_agent" if agent_audience() else ""
             old, old_mode = rec.get("rules_seen" + sfx), rec.get("rules_mode" + sfx, MODE)
             if old is None and MODE == "git":
                 prior = load_json(os.path.join(WORKSPACE_NOTES_DIR, "sessions.json"), {}).get(CURRENT_SESSION) or {}
@@ -7647,7 +7706,7 @@ def print_footer_body(state):
         found = re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text)
         briefs = {tag: ([c.strip().lower() for c in conds.split(",")], brief) for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
         modes = {"git": "git", "nogit": "nogit", "no-git": "nogit"}
-        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_mode() if cond.lower() == "agent" else (not agent_mode()) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
+        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_audience() if cond.lower() == "agent" else (not agent_audience()) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)
         return
@@ -9085,6 +9144,12 @@ def main():
             AUTO_COPY.append(True)
             print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
+            return print_footer(state)
+        # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
+        held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt))
+        if held:
+            print("  [DUPLICATE PASTE: STILL RUNNING] this identical script has been running since %s (process %d), so this paste was not run. Pasting it again after the first run has finished replays that run's saved output." % (time.strftime("%H:%M:%S", time.localtime(held.get("started") or 0)), int(held.get("pid") or 0)))
+            print("  -> for the AI: this is not a result; the script is still running, so wait for the user to paste its output.")
             return print_footer(state)
         assign_number(P, state)
         assigned = True

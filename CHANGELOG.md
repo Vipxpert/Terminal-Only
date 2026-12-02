@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: an unnumbered script pasted a second time while its first copy is still running is halted ("DUPLICATE PASTE: STILL RUNNING") instead of running again under a new number (which applied every edit twice); the claim is released when the first run ends or its process dies, and after that the same paste replays as before.
+
+- fix: a session that an auto-shell host registered prints the auto-shell standing rules and the 80-turn ceiling also when its script is run by hand in the user's terminal, so pasted outputs no longer carry the manual-chat rules (such as the reply manifest) and the turn count no longer flips between 50 and 80.
+
 - fix: the `[L1-Knowledge]` rule names every field of a knowledge entry (a confidence tag in `tags`, `observed`, `variables`, besides symptom, trap, fix and verified), and `@KB` prints each entry's `tags` as well, so an AI adding an entry sees the whole shape and not only the condensed view.
 
 - docs: the auto-shell `[L1-Harness]` rule says to run every read, search, probe and allowlisted check yourself and to hand the user only what the harness refuses; `[L1-Scope]` says a test, benchmark or experiment calls the real code it examines instead of a copy, and changes the real module when it shows a change is needed.
