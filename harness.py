@@ -1445,6 +1445,15 @@ def save_history(P, raw_txt, hunk_log, files_log):
         except OSError:
             pass
 
+def record_run(cmd, code):
+    """Add a @RUN command and its exit code to this script's journal record (scripts that edit files have one), so @HISTORY shows what each edit was checked with."""
+    m = re.search(r"(\d+)$", CURRENT_SCRIPT or "")
+    path = history_path(int(m.group(1))) if m else None
+    rec = load_json(path, None) if path else None
+    if rec and rec.get("id") == CURRENT_SCRIPT:
+        rec["runs"] = (rec.get("runs") or []) + [{"cmd": cmd.splitlines()[0][:120], "exit": code}]
+        save_json(path, rec)
+
 def drain_console(fi):
     """Throw away input already waiting at the terminal (a second paste, keys typed ahead), so only what the user types after the question counts."""
     try:
@@ -3049,6 +3058,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     for l in shown:
         print("  " + l[:400])
     print("  [exit %s | %.1fs]" % (code, time.time() - start))
+    record_run(cmd, code)
     if code != 0:
         globals()["RUN_FAILED"] = True
     if code == "TIMEOUT":
@@ -4237,7 +4247,7 @@ def print_sessions(current, full=False):
 
     def describe(rec):
         age = time.time() - rec.get("last_active", 0)
-        when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600)
+        when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago, IDLE (no script for days: the user may end it, or a chat may @TAKEOVER it)" % (age // 86400)
         sc = rec.get("scope")
         scope = "%s (%s)" % (sc.get("aim") or "no aim", ", ".join(sc.get("paths", []))) if sc else "none"
         brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
@@ -8578,6 +8588,8 @@ def history_listing(arg):
             secs = 0
         age = ("%dm ago" % (secs // 60)) if secs < 3600 else ("%dh ago" % (secs // 3600)) if secs < 86400 else ("%dd ago" % (secs // 86400))
         print("  %s | %s | %s | %s" % (rec.get("id") or "?", rec.get("title") or rec.get("aim") or "", age, st))
+        runs = rec.get("runs") or []
+        print("    checks: %s" % ("; ".join("%s -> exit %s" % (r.get("cmd"), r.get("exit")) for r in runs[-3:]) if runs else "none run in this script"))
         if show_files and files:
             print("    files: %s" % ", ".join(sorted(files.keys())))
         shown += 1

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: each script's `@RUN` commands and exit codes are kept in its journal record, and `@HISTORY` shows them as `checks:` (or `none run in this script`); the sessions list marks a session with no script for 3 days as IDLE.
+
 - feat: an edit to a file warns `[STALE READ]` when a function this session read earlier changed outside the harness since (a warning only; the edit applies); `@HISTORY` shows the session aim for scripts without a title; the README has an adapter verification table.
 
 - fix: a `fix` commit whose files are all under `tests/` no longer gets the missing-CHANGELOG reminder (a test change is not a user-visible change).
