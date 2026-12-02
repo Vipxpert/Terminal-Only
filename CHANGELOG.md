@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: a script can spell a non-ASCII character as `<<U+hex>>` (its hex code, for example 2014 for an em dash); the harness decodes it before matching, so edits that match text with em dashes or other non-ASCII characters work through a shell pipe that turns them into `?`. No new directive.
+
 - fix: a whole-file `@TEXT_REPLACE` no longer misses its target when an earlier hunk in the same script added lines above it; it was matched against a line range measured before the script ran.
 
 - fix: the edit syntax, `@PART`, `@REDO`, `@REPEATABLE` and the other script rules now live once in a shared `[L1-Script]` rule that both the chat flow and auto-shell see, and `[L1-Sessions]` reaches auto-shell too; only the reply format (manifest or plain prose) stays per audience.

@@ -180,6 +180,8 @@ def decode_payload(raw):
     """Stdin bytes -> payload text: UTF-8 (BOM tolerated), LF, NBSP -> space, UI-safe sentinels decoded."""
     txt = norm_nl(raw.decode("utf-8-sig", "replace")).replace("\u00a0", " ")
     txt = re.sub(r"([A-Za-z][A-Za-z0-9+.\-]*)@@://", r"\1://", txt)
+    # Comment (decision): a PowerShell pipe turns non-ASCII text into '?', so a script spells such a character as a code between double angle brackets (U+ and 4 or 5 hex digits) and the harness decodes it here, before any text is matched
+    txt = re.sub(r"<<U\+([0-9A-Fa-f]{4,5})>>", lambda m: chr(int(m.group(1), 16)), txt)
     return txt.replace(SENT_BT3, BT3)
 
 # ---------------------------------------------------------------- Stage: Line-1 header and tree glyphs
