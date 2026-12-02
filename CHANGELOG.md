@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: `@TEXT_REPLACE` takes OLD text of any length (the exact count, `expect N` or 1, already refuses an ambiguous match) and counts each replace against the file as the earlier replaces of the same script leave it; a change held back by another refusal says so in one short line.
+- fix(tests): agent_restrict_test uses python or python3, whichever exists; loop_check_test and handoff_test check markers and names instead of whole sentences, so rewording a message no longer fails them.
+
 - feat: `setup.sh` installs `llm-harness.sh`, which opens the harness menu on Linux and macOS (python3, or python when python3 is missing).
 
 - fix: a folder move or delete that touches a file in another chat's scope is refused whole, like every other script's file changes, instead of leaving that file behind and moving or deleting the rest.

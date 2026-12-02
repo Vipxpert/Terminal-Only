@@ -31,7 +31,6 @@ T_END = chr(0x2514) + chr(0x2500) * 2 + " "
 T_BAR = chr(0x2502)
 OLD_M, NEW_M, END_M = "=== OLD ===", "=== NEW ===", "=== END ==="
 TXT_OLD, TXT_NEW, TXT_END = "=== OLD ===", "=== NEW ===", "=== END ==="
-TEXT_MIN = 12
 LINE_M = "=== LINE EDITS ==="
 # Comment (decision): uniform === markers avoid ---/+++ left-right typos; keep legacy markers and +++ ... --- typos accepted so existing sessions never break mid-flight
 OLD_MS = {OLD_M, "--- [OLD CODE] ---", "=== [OLD CODE] ==="}
@@ -987,8 +986,8 @@ def parse_payload(txt):
                     bad("text", target.strip(), label, "missing '%s' or '%s'" % (TXT_NEW, TXT_END), i)
                 elif len(old) != 1 or len(new) > 1:
                     bad("text", target.strip(), label, "OLD TEXT and NEW TEXT are one line each; use @HUNK for multi-line changes", i)
-                elif len(old[0]) < TEXT_MIN:
-                    bad("text", target.strip(), label, "OLD TEXT needs at least %d characters so it cannot hit the wrong place; include more of the line" % TEXT_MIN, i)
+                elif not old[0].strip():
+                    bad("text", target.strip(), label, "OLD TEXT is empty: copy the exact text to replace from a read", i)
                 else:
                     P["ops"].append({"type": "text", "file": target.strip(), "scope": "TEXT", "label": label, "find": old[0], "replace": new[0] if new else "", "expect": expect,
                                      "depth": int(md.group(1)) if md else None})
@@ -4650,7 +4649,7 @@ def guard_ops(P):
     # Comment (invariant): file changes of one script are applied together or not at all, so a refusal never leaves a half-patched set of files that a later @RUN would run against
     if any(op.get("blocked") for op in P["ops"]):
         for op in P["ops"]:
-            op.setdefault("blocked", "not applied: another file change in this script was refused, and a script's file changes are applied together or not at all: fix that refusal, then @REDO <this script's number> or resend")
+            op.setdefault("blocked", "not applied: held back because another change in this script was refused (its reason is on its own line); a script's changes apply together")
     if blocked and P["session"]:
         with state_lock():
             reg = load_json(sessions_path(), {})
@@ -7372,7 +7371,7 @@ def expand_delete_ops(P):
 
 def expand_text_ops(P):
     """Check each @TEXT_REPLACE's total match count against its expect, then turn it into one edit per file it touches."""
-    out, renames = [], {}
+    out, renames, sim = [], {}, {}
     for op in P["ops"]:
         if op.get("type") == "rename" and not op.get("malformed") and not op.get("blocked"):
             renames[op["to"].strip().replace("\\", "/").lstrip("/")] = op["file"].strip().replace("\\", "/").lstrip("/")
@@ -7395,10 +7394,14 @@ def expand_text_ops(P):
             src = src_of.get(f, f)
             if safe_rel(src) is None or os.path.getsize(src) > 2000000:
                 continue
-            raw = read_bytes(src)
-            if b"\0" in raw[:4096]:
-                continue
-            lines = decode_bytes(raw)[0].split("\n")
+            # Comment (order): edits run in script order, so a @TEXT_REPLACE counts against the file as the earlier @TEXT_REPLACE lines of this script leave it, not as it sat before the script
+            if src in sim:
+                lines = sim[src]
+            else:
+                raw = read_bytes(src)
+                if b"\0" in raw[:4096]:
+                    continue
+                lines = decode_bytes(raw)[0].split("\n")
             lo, hi = 0, len(lines)
             if scope.strip():
                 lo, hi, note = resolve_scope(f, lines, scope.strip())
@@ -7407,14 +7410,15 @@ def expand_text_ops(P):
             found = [(i, lines[i].count(op["find"])) for i in range(lo, min(hi, len(lines))) if op["find"] in lines[i]]
             if found:
                 hits += [(f, i, c) for i, c in found]
-                per_file.append((f, lo, hi, sum(c for _, c in found)))
+                per_file.append((f, lo, hi, sum(c for _, c in found), lines))
         total = sum(c for _, _, c in hits)
         if total != op["expect"]:
             where = ", ".join("/%s:%d" % (f, i + 1) for f, i, _ in hits[:12]) + (" ..." if len(hits) > 12 else "")
             op["blocked"] = "found %d occurrence(s), expected %d%s; nothing was replaced. Check with @GREP and resend with the right scope or expect" % (total, op["expect"], (": " + where) if hits else "")
             out.append(op)
             continue
-        for f, lo, hi, count in per_file:
+        for f, lo, hi, count, lines in per_file:
+            sim[src_of.get(f, f)] = lines[:lo] + [l.replace(op["find"], op["replace"]) for l in lines[lo:hi]] + lines[hi:]
             out.append({"type": "text_file", "file": f, "scope": "TEXT" + (" " + scope.strip() if scope.strip() else ""), "label": "%s (%d here)" % (op["label"], count),
                         # Comment (invariant): a whole-file replace has no range to keep, so its end is unbounded; the range was measured before the script ran, and an earlier hunk that adds lines above the target pushed it past the stored end and made it mismatch
                         "find": op["find"], "replace": op["replace"], "lo": lo, "hi": hi if scope.strip() else 10 ** 9, "count": count})
@@ -8681,7 +8685,7 @@ def print_card(shell, workspace):
   @RENAME /<old> -> /<new>                        later hunks and @TEXT_REPLACE in the same script use the new path; a folder moves file by file through the journal (each file recoverable with @UNDO, refused whole if the destination exists); the line-1 path header is rewritten to the new path, so later OLD shows the new header
   @TEXT_REPLACE <file, file#Class.method, folder or glob> | expect <N> | <label>   then these marker lines (one line of text each; legacy markers also accepted):
   === OLD ===
-  <exact text, at least 12 characters, found exactly N times in that scope (default N = 1)>
+  <exact text found exactly N times in that scope (default N = 1), counted after the earlier @TEXT_REPLACE lines of this script>
   === NEW ===
   <replacement; empty removes it>
   === END ===
