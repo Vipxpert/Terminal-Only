@@ -7276,7 +7276,8 @@ def expand_text_ops(P):
             continue
         for f, lo, hi, count in per_file:
             out.append({"type": "text_file", "file": f, "scope": "TEXT" + (" " + scope.strip() if scope.strip() else ""), "label": "%s (%d here)" % (op["label"], count),
-                        "find": op["find"], "replace": op["replace"], "lo": lo, "hi": hi, "count": count})
+                        # Comment (invariant): a whole-file replace has no range to keep, so its end is unbounded; the range was measured before the script ran, and an earlier hunk that adds lines above the target pushed it past the stored end and made it mismatch
+                        "find": op["find"], "replace": op["replace"], "lo": lo, "hi": hi if scope.strip() else 10 ** 9, "count": count})
     P["ops"] = out
 
 def side_allowed(P):

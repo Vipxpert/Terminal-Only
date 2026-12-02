@@ -4,6 +4,11 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a whole-file `@TEXT_REPLACE` no longer misses its target when an earlier hunk in the same script added lines above it; it was matched against a line range measured before the script ran.
+
+- fix: the edit syntax, `@PART`, `@REDO`, `@REPEATABLE` and the other script rules now live once in a shared `[L1-Script]` rule that both the chat flow and auto-shell see, and `[L1-Sessions]` reaches auto-shell too; only the reply format (manifest or plain prose) stays per audience.
+
+
 - fix: the auto-shell `[L1-Harness]` rule now tells the AI to hand the user ONE script per reply, with the earlier confirmed commit first and the next edits, checks and probes after it, instead of an edit script followed by a commit script.
 
 - fix: the refusal for a missing `@WORKSPACE` line now names the folder the command ran in, so the line can be copied; it used to point at a syntax card the auto-shell AI never sees.
