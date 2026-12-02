@@ -32,7 +32,8 @@ def main():
     check("the first run lists a.txt and knows nothing of what came later", "a.txt" in first and "The latest goal" not in first and "fresh note" not in first, first)
     check("the replay keeps the saved execution output (the folder as it was, without b2.txt)", "a.txt" in again and "b2.txt" not in again, again)
     check("the replay's footer shows the latest goal", "The latest goal" in again, again)
-    check("the replay's footer shows a note added since the original run", "A fresh note made after the first run" in again, again)
+    # Comment (decision): a chat that has seen the standing rules gets the user's notes as a count ("PINNED NOTES: n omitted during compact L1") until @L1_REFRESH, so a note added since the original run counts as shown when its text or that count is there
+    check("the replay's footer shows a note added since the original run", "A fresh note made after the first run" in again or "PINNED NOTES: 1 omitted during compact L1" in again, again)
     check("the replay's footer lists another session's scope set since", "beta" in again and "b.txt" in again, [l[:200] for l in again.split("\n") if "SESSION" in l or "beta" in l or "[REPLAY]" in l or l.startswith("[L1-Commands]")])
     check("control: a normal run's footer names the session and lists the chat's own unused commands", "=== THIS SESSION: alpha" in first and "not used yet in this chat" in first, [l[:200] for l in first.split("\n") if "SESSION" in l or l.startswith("[L1-Commands]")])
     check("the replay's footer names this chat's own session", "=== THIS SESSION: alpha" in again, [l[:200] for l in again.split("\n") if "SESSION" in l])

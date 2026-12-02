@@ -4,7 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- fix: `tests/run_all.py` starts every suite without the host-session variables (`LLM_HARNESS_AGENT`, `CLAUDE_CODE_SESSION_ID`, `OPENCODE_SESSION_ID`), so run from inside auto-shell the child harnesses stay in chat mode and the messaging suites (message_flows, msg_receipts, replay_footer, takeover, handoff, msg_persist) no longer hang until their timeout.
+- fix: `@RUN` and `@RUN_BLOCK` have no time limit in a manual chat (it was 300 s, which cut off a full test run); auto-shell keeps the 300 s default, and its stop message says to run only the tests covering the change before raising the limit; `--timeout <seconds>` still sets one, up to an hour, and the stop message names that explicit limit.
+
+- fix: `tests/run_all.py` takes optional suite-name filters (`python tests/run_all.py harness.py wait msg` runs only the suites whose file name contains one of the words), starts every suite without the host-session variables and with `LLM_HARNESS_AUTO_WAIT_SECS=3`, and stops a stuck suite after 180 s instead of 600 s; `[L1-Script]` tells sessions to run only the tests covering their change and the whole suite once before a push.
 
 - fix: `@GREP` shows a 160-character window around the match of a long line, with `...` where the line was cut, instead of only its first 160 characters, so a match deep in a long line (a rule, a tree description) is visible.
 

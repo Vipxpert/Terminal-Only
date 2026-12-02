@@ -11,25 +11,34 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = ("PASS", "FAIL", "SKIP")
 
 
+
+
+
+
+HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3")
+
+
 def main():
     harness = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None
     if harness and not os.path.isfile(harness):
         print("no such file: " + harness)
         return 2
-    suites = sorted(glob.glob(os.path.join(HERE, "*_test.py")))
+    suites = [s for s in sorted(glob.glob(os.path.join(HERE, "*_test.py"))) if not sys.argv[2:] or any(w in os.path.basename(s) for w in sys.argv[2:])]
     total = dict.fromkeys(KINDS, 0)
     failed = []
     lock = threading.Lock()
     started = time.time()
 
+    # Comment (workaround): a suite that sends @MESSAGE without handling the sender's reply wait would block until its own timeout; LLM_HARNESS_AUTO_WAIT_SECS caps that wait at a few seconds. Suites that test the wait set their own value.
     def run_suite(path):
         name = os.path.basename(path)[:-len("_test.py")]
         begun = time.time()
         try:
-            p = subprocess.run([sys.executable, path] + ([harness] if harness else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+            p = subprocess.run([sys.executable, path] + ([harness] if harness else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, env=SUITE_ENV)
             out, code = p.stdout.decode("utf-8", "replace").replace("\r", ""), p.returncode
         except subprocess.TimeoutExpired:
-            out, code = "timed out after 600 s\n", 1
+            out, code = "timed out after 180 s\n", 1
         counts = dict((k, len(re.findall(r"(?m)^%s " % k, out))) for k in KINDS)
         bad = code != 0 or counts["FAIL"] > 0 or (counts["PASS"] == 0 and counts["SKIP"] == 0)
         return name, time.time() - begun, out, counts, bad

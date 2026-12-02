@@ -835,17 +835,17 @@ def parse_payload(txt):
                 P["warnings"].append("@GOAL needs the goal text, e.g. '@GOAL Port every Python service to Go'")
         elif d in ("RUN", "RUN_ALWAYS"):
             mt = re.match(r"^--timeout\s+(\d+)\s+(.*)$", arg)
-            cmd, limit = (mt.group(2), min(3600, int(mt.group(1)))) if mt else (arg, RUN_TIMEOUT)
+            cmd, limit = (mt.group(2), min(3600, int(mt.group(1)))) if mt else (arg, RUN_TIMEOUT if agent_mode() else None)
             nxt = lines[i + 1] if i + 1 < n else ""
             # Comment (invariant): an @RUN is one line, so a line after it that is not blank, not a # comment and not a directive means the command was probably broken across lines (a multi-line python -c, say); running the first line alone could do something else than was meant, so the command is not run
             if cmd.strip() and nxt.strip() and not nxt.startswith("#") and not re.match(r"^@([A-Z0-9_]+)(?:[ \t]+(.*))?$", nxt):
                 P["warnings"].append("@RUN at payload line %d is directly followed by a line that is not a directive, so the command was probably cut off at the line break and was not run (an @RUN is one line: use @RUN_BLOCK ... @END_RUN_BLOCK for multi-line commands, or @NEW_FILE + @RUN python <file>)" % (i + 1))
             elif cmd.strip():
-                P["runs"].append({"cmd": cmd.strip(), "timeout": max(1, limit), "always": d == "RUN_ALWAYS"})
+                P["runs"].append({"cmd": cmd.strip(), "timeout": max(1, limit) if limit else None, "explicit": bool(mt), "always": d == "RUN_ALWAYS"})
             else:
                 P["warnings"].append("@%s needs a command" % d)
         elif d == "RUN_BLOCK":
-            at, always, limit = i, False, RUN_TIMEOUT
+            at, always, limit = i, False, (RUN_TIMEOUT if agent_mode() else None)
             for tok in arg.split():
                 if tok.lower() == "always":
                     always = True
@@ -862,7 +862,7 @@ def parse_payload(txt):
                 continue
             cmd = "\n".join(body).strip()
             if cmd:
-                P["runs"].append({"cmd": cmd, "timeout": max(1, limit), "always": always})
+                P["runs"].append({"cmd": cmd, "timeout": max(1, limit) if limit else None, "explicit": bool(mt), "always": always})
             else:
                 P["warnings"].append("@RUN_BLOCK at payload line %d is empty" % (at + 1))
         elif d == "FIND":
@@ -2945,7 +2945,8 @@ def kill_tree(proc):
     except OSError:
         pass
 
-def run_command(cmd, timeout, shell):
+# Comment (decision): a manual chat has no default run limit, since its user can stop a command at the terminal; auto-shell keeps RUN_TIMEOUT because a hung command there would block the host's tool call, and only an explicit --timeout overrides it
+def run_command(cmd, timeout, shell, explicit=True):
     """Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time."""
     print("\n=== RUN: %s ===" % cmd)
     if GIT_WRITE_RE.search(cmd):
@@ -2996,7 +2997,10 @@ def run_command(cmd, timeout, shell):
     if code != 0:
         globals()["RUN_FAILED"] = True
     if code == "TIMEOUT":
-        print("  -> the command hit the %ds limit and was stopped; use '@RUN --timeout <seconds> <command>' for longer jobs." % timeout)
+        if explicit:
+            print("  -> the command hit the %ds limit set with --timeout and was stopped." % timeout)
+        else:
+            print("  -> the command hit auto-shell's default %ds limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last." % timeout)
     elif code != 0:
         print("  -> exited with code %s: judge it from the output above (some tools use non-zero codes for 'nothing found')." % code)
 
@@ -8567,7 +8571,7 @@ def print_card(shell, workspace):
   @LIST_DIR /<path>    @LIST_RECURSIVE /<path>
   (@FIND, @GREP, @LIST_RECURSIVE and @TEXT_REPLACE take a last '| depth N': at most N folder levels below the fixed part of the path, 1 = directly inside. @LIST_DIR and @LIST_RECURSIVE count instead of list what .gitignore excludes and binary or media files; add '| all' to list them (a recursive listing in a git project never shows ignored files: use @LIST_DIR <folder> | all).
    Globs: with a '/' they start at the workspace root and * stays in one folder, ** crosses folders; without a '/' they match file names at any depth.)
-  @RUN [--timeout <s>] <command>                  any other command (tests, builds, installs, CLI tools) in the workspace; default limit 300s; skipped if an earlier @GIT_COMMIT or @FILE failed; use @RUN_ALWAYS to run anyway
+  @RUN [--timeout <s>] <command>                  any other command (tests, builds, installs, CLI tools) in the workspace; no time limit in a manual chat, 300s in auto-shell, unless --timeout is given; skipped if an earlier @GIT_COMMIT or @FILE failed; use @RUN_ALWAYS to run anyway
   @RUN_BLOCK [always] [--timeout <s>] ... @END_RUN_BLOCK   multi-line command block without temp files
   @INIT_DEBUG <slug>                              creates docs/debug/bug_<slug>.txt with its four sections and prints it
   @UNDO <hi>..<lo>  or  @UNDO <number>            reverses journaled scripts, newest first; add '| /path, /other, /ye*' to restore only those files (e.g. @UNDO 117 | /bot.py), the rest of those scripts stays; '/old -> /new' (or '-> /folder/') copies the file as it was to another path; several @UNDO lines may share a script
@@ -9216,7 +9220,7 @@ def main():
             first_line = r["cmd"].splitlines()[0][:80]
             print("\n=== RUN: %s ===\n  [SKIPPED] earlier @GIT_COMMIT or @FILE failed in this script (use @RUN_ALWAYS to run anyway)" % first_line)
             continue
-        run_command(r["cmd"], r["timeout"], run_shell)
+        run_command(r["cmd"], r["timeout"], run_shell, r.get("explicit", True))
     if watched:
         report_scope_changes(watched)
     if P["git_status"]:
