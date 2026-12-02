@@ -23,7 +23,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Questions
 
-- ChatGPT shortlist, the owner has not picked (from the audit-desktop handover): a verification evidence record per script; fencing epochs for ownership transfer; heartbeat and stale-session recovery; stale-read detection (a hash taken at read time, compared before an edit); an adapter verification matrix (implemented, installed, tested, enforced, bypasses); cross-machine coordination; continuation capsules. Medium: risk-based review, atomic publication of messages, independent investigation campaigns, a coordination event history. Not wanted: a mandatory task lifecycle, a supervisor hierarchy, a background daemon, automatic scope release on timeout. Some exist in part ([REVISIT] read tracking, the upstream-behind edit refusal, the idle note for waits), so read the code before planning. (2026-12-02)
+- ChatGPT shortlist, still open: a verification evidence record per script (edits already show Check: PASS or UNCHECKED); fencing epochs for ownership transfer; heartbeat and stale-session recovery; risk-based review (vague, kept). Built: the stale-read warning and the README adapter table. Removed as already covered: cross-machine coordination, continuation capsules, investigation campaigns, atomic messages, event history. Not wanted: a mandatory task lifecycle, a supervisor hierarchy, a background daemon, automatic scope release on timeout. (2026-12-02)
 
 - Gemini (another project, script ids not visible here) reported a message that never appeared in the recipient's footers. Ask it for the sender's [SENT] line and the recipient's exact @SESSION name; the loss paths found so far are listed under Gaps. (2026-11-22)
 

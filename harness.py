@@ -1248,6 +1248,7 @@ def execute_ops(ops):
                 raw = read_bytes(rel)
                 cur[rel], meta[rel] = decode_bytes(raw)
                 pre[rel] = {"raw": raw, "mode": os.stat(rel).st_mode & 0o777}
+                warn_stale_reads(rel, cur[rel], raw)
             else:
                 cur[rel], meta[rel], pre[rel] = None, None, {"raw": None, "mode": None}
         return cur[rel]
@@ -1435,7 +1436,7 @@ def save_history(P, raw_txt, hunk_log, files_log):
     if old_path:
         os.remove(old_path)
     name = "%04d_%s.json" % (P["num"], re.sub(r"[^A-Za-z0-9_-]", "_", P["id"]))
-    save_json(os.path.join(HISTORY_DIR, name), {"id": P["id"], "num": P["num"], "title": P["title"], "session": P.get("session"),
+    save_json(os.path.join(HISTORY_DIR, name), {"id": P["id"], "num": P["num"], "title": P["title"], "session": P.get("session"), "aim": P.get("session_aim"),
                                                  "payload": raw_txt, "hunks": hunk_log, "files": files_log})
     entries = sorted(glob.glob(os.path.join(HISTORY_DIR, "*.json")))
     for stale in entries[:max(0, len(entries) - MAX_HISTORY)]:
@@ -3609,6 +3610,27 @@ def note_inspection(rel, lines, a, b):
     if len(again) > 6:
         print("  [REVISIT] ... and %d more unchanged definitions read before" % (len(again) - 6))
     show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
+
+def warn_stale_reads(rel, text, raw):
+    """Before a script edits a file, name the definitions this session read earlier that changed since outside the harness (the user's editor, another tool), so the AI rereads them before trusting what it remembers; a warning only, the edit still applies."""
+    if not CURRENT_SESSION or text is None:
+        return
+    log = load_json(inspections_path(), {})
+    mine = {k[len(rel) + 1:]: v for k, v in log.items() if k.startswith(rel + "#") and k.endswith("()") and v.get("session") == CURRENT_SESSION and v.get("run") != CURRENT_RUN}
+    if not mine:
+        return
+    # Comment (decision): when the file's current bytes are the harness's own last write, the change came through a script (this AI's edits, or another session's scoped ones), so it is not a stale read
+    if sha_bytes(raw) in recent_harness_writes(min(v.get("time", 0) for v in mine.values())).get(rel, set()):
+        return
+    lines = text.split("\n")
+    units, _ = read_units(lines, 0, len(lines))
+    stale = []
+    for name, v in sorted(mine.items()):
+        span = units.get(name[:-2])
+        if span and hashlib.sha1("\n".join(lines[span[0]:span[1]]).encode("utf-8", "surrogateescape")).hexdigest() != v.get("fp"):
+            stale.append((name, v))
+    for name, v in stale[:6]:
+        print("  [STALE READ] /%s %s changed outside the harness since this session read it (%s): reread it before trusting what you remember; the edit still applies" % (rel, name, v.get("script") or "?"))
 
 _VERDICT_SHOWN = set()
 
@@ -8555,7 +8577,7 @@ def history_listing(arg):
         except OSError:
             secs = 0
         age = ("%dm ago" % (secs // 60)) if secs < 3600 else ("%dh ago" % (secs // 3600)) if secs < 86400 else ("%dd ago" % (secs // 86400))
-        print("  %s | %s | %s | %s" % (rec.get("id") or "?", rec.get("title") or "", age, st))
+        print("  %s | %s | %s | %s" % (rec.get("id") or "?", rec.get("title") or rec.get("aim") or "", age, st))
         if show_files and files:
             print("    files: %s" % ", ".join(sorted(files.keys())))
         shown += 1

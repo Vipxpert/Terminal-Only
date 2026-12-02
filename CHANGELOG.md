@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: an edit to a file warns `[STALE READ]` when a function this session read earlier changed outside the harness since (a warning only; the edit applies); `@HISTORY` shows the session aim for scripts without a title; the README has an adapter verification table.
+
 - fix: a `fix` commit whose files are all under `tests/` no longer gets the missing-CHANGELOG reminder (a test change is not a user-visible change).
 
 - feat: `@TEXT_REPLACE` takes OLD text of any length (the exact count, `expect N` or 1, already refuses an ambiguous match) and counts each replace against the file as the earlier replaces of the same script leave it; a change held back by another refusal says so in one short line.
