@@ -7770,7 +7770,7 @@ def print_footer_body(state):
 def enter_workspace(path):
     """chdir into the project a script names. Returns an error message, or None on success."""
     if not path:
-        return "missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, exactly as shown in the SYNTAX CARD."
+        return "missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, e.g. '@WORKSPACE " + os.getcwd() + "' (the folder this ran in; see @HELP SCRIPT)."
     full = os.path.abspath(os.path.expanduser(path))
     if not os.path.isdir(full):
         return "workspace folder does not exist: %s" % full

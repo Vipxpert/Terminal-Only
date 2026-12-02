@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: the auto-shell `[L1-Harness]` rule now tells the AI to hand the user ONE script per reply, with the earlier confirmed commit first and the next edits, checks and probes after it, instead of an edit script followed by a commit script.
+
+- fix: the refusal for a missing `@WORKSPACE` line now names the folder the command ran in, so the line can be copied; it used to point at a syntax card the auto-shell AI never sees.
+
 - feat: `[L1-Notes]` lets the AI write its own notes (pinned to its session, marked as its own) only for what has no better home: where work stands, the user's decisions from the chat, and cross-chat intent. A fact that fits a code comment, the tree, a rule or a tool's output goes there instead, and a note never stands in for a fix. The AI still never edits or removes the user's notes. No new directive.
 
 - fix: the last-seen rules are kept per audience (the auto-shell AI and the user's terminal), so the two no longer flag `[CHANGED]` and force a full rules reprint on every switch between them.
