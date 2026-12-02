@@ -31,6 +31,7 @@ def main():
     agent = run(ws, AGENT)
     check("agent mode shows the agent version of [L1-Harness] and not the manifest rule", "plain conversational prose" in agent and "Here's the script [" not in agent, agent[:1200])
     check("both audiences get the shared [L1-Script] and [L1-Sessions] rules", all(t in chat and t in agent for t in ("[L1-Script]", "[L1-Sessions]")), chat[:600] + agent[:600])
+    check("each audience gets the compaction clause exactly once", chat.count("Compaction awareness") == 1 and agent.count("Compaction awareness") == 1, chat[:600] + agent[:600])
     sys.exit(0 if all(RESULTS) else 1)
 
 

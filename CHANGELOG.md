@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: the compaction-awareness clause now lives once, in the shared `[L1-Script]` rule, instead of twice (chat and agent) in `[L1-Harness]`.
+
 - fix: `@RUN` and `@RUN_BLOCK` through bash now put `~/.cargo/bin` in front of PATH, since the non-login shell never read the profile where rustup adds it; the folder is resolved by that bash; a Windows harness runs through PowerShell by default and is not affected.
 
 - fix: a hunk mismatch now also says to use `@TEXT_REPLACE /<path>` with a short unique piece when OLD is one long line (a tree node description, a rule line), the usual cause of repeated mismatches there.
