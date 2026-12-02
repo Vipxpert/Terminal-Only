@@ -23,6 +23,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Questions
 
+- ChatGPT shortlist, the owner has not picked (from the audit-desktop handover): a verification evidence record per script; fencing epochs for ownership transfer; heartbeat and stale-session recovery; stale-read detection (a hash taken at read time, compared before an edit); an adapter verification matrix (implemented, installed, tested, enforced, bypasses); cross-machine coordination; continuation capsules. Medium: risk-based review, atomic publication of messages, independent investigation campaigns, a coordination event history. Not wanted: a mandatory task lifecycle, a supervisor hierarchy, a background daemon, automatic scope release on timeout. Some exist in part ([REVISIT] read tracking, the upstream-behind edit refusal, the idle note for waits), so read the code before planning. (2026-12-02)
+
 - Gemini (another project, script ids not visible here) reported a message that never appeared in the recipient's footers. Ask it for the sender's [SENT] line and the recipient's exact @SESSION name; the loss paths found so far are listed under Gaps. (2026-11-22)
 
 - MongoDB entries for the knowledge library: what Motor's AsyncIOMotorGridFSBucket.find() yields, and the documented fix for $$ROOT memory use inside $group. Ask ChatGPT. (2026-11-22)
@@ -38,15 +40,12 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - [L1-Notes] is printed in full on every footer and keeps growing; give it a short form once the planning and backlog clauses have proven themselves. (2026-11-22)
 
 ## Friction
-- Two tests failed after a rule and a refusal message were reworded (loop_check, handoff) because they assert exact sentences; the behaviour was right both times. Assert a stable token (the refusal marker and the command name) instead, and reread tests that quote wording when a message changes. (2026-11-22)
 - The owner had to remember and type --steward on, and said so: the AI is the harness's main user. A user-only command should be a directive the AI sends, with the terminal asking the owner one key (as @CHAT_LINK does), never a command to type; @STEWARD is done; --check, --grant, --merge and the others remain where it fits. (2026-11-22)
-- @SCOPE_END is refused when this session once changed a file it later dropped and another session now owns; the way out (@SCOPE_END handover) cost one extra script (reported once by Gemini). The refusal could name handover for exactly that case. (2026-11-22)
 - A script that installs a new harness.py and then probes with it runs the probes with the old code, because the harness running the script was loaded before the install; only subprocess tests see the new code. Hit twice: @HELP LANGUAGES right after its install, and the tree drift check right after the anchor fix. The probe has to go in the next script, or the harness could say so when a script installs it. (2026-11-22)
 - Checks in a second project need a second pasted script: the Unity @KB check was skipped three times in one session. A read-only probe of another workspace from the same script would remove the second paste. (2026-11-22)
-- @TEXT_REPLACE refuses old text under 12 characters, so renaming .sql to .csv in one test took 15 whole-line replacements, and a three-character token in the pull test needed whole statements again; a short token with a stated count could be allowed. (2026-11-22)
 
 ## Deferred
-- tests/agent_restrict_test.py runs "python -V": where @RUN uses bash (WSL on the work desktop) only python3 exists, so 2 of its 6 checks fail until a python link is on the PATH (6/6 with one, P-751); make the test use whichever of python or python3 exists. (2026-11-30)
+- tests/agent_restrict_test.py now uses python or python3, whichever exists, and its shell run falls back to python3; confirm 6/6 on the work desktop, where @RUN uses WSL bash, without the python link. (2026-12-02)
 - N015 remaining: @HELP cards for @INSPECT and @AGENT_ALLOW; the confirmed path of @PEER, @ATTACH and @INSPECT is untested because tests have no terminal. (2026-11-30)
 - Edits in a normal attached folder can be undone with '@UNDO <n> | name::' (built) (the journal is kept under ~/.llm_harness/inspect/<name>-<id>/history with the pre-edit snapshots); still open: @DELETE_FILE, @RENAME and @TEXT_REPLACE there, and attached_context duplicates the state redirect of attached_read (merge them once both are tested). (2026-11-30)
 - @ATTACH reads are built (name:: on @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE and @PROBE; @XREF is not covered); still to build: edits across folders checked against each folder's own mode and scope, an @HELP card for @ATTACH, and an in-script way to confirm a mode change. (2026-11-30)
