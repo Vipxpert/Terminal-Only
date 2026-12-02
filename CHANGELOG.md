@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: `setup.sh` installs `llm-harness.sh`, which opens the harness menu on Linux and macOS (python3, or python when python3 is missing).
+
 - fix: a folder move or delete that touches a file in another chat's scope is refused whole, like every other script's file changes, instead of leaving that file behind and moving or deleting the rest.
 - perf: `tests/run_all.py` starts the suites that took longest last time first (durations kept in the temp folder) and runs more of them at once, so the full run is bounded by the slowest suite rather than by queueing.
 

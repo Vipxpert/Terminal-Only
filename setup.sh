@@ -217,7 +217,7 @@ if [ -d "$SOURCE_DIR/adapters/claude-code" ]; then
     cp "$SOURCE_DIR"/adapters/claude-code/*.py "$TARGET_DIR/"
     python3 "$TARGET_DIR/install_hooks.py" || python "$TARGET_DIR/install_hooks.py" || echo "WARNING: the Claude Code auto-shell hooks could not be installed."
 fi
-chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"
+chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"; if [ -f "$SOURCE_DIR/llm-harness.sh" ]; then cp "$SOURCE_DIR/llm-harness.sh" "$TARGET_DIR/llm-harness.sh" && chmod 755 "$TARGET_DIR/llm-harness.sh" && echo "Start the menu with: $TARGET_DIR/llm-harness.sh"; fi
 
 # Comment (workaround): Linux terminal output copy needs wl-copy, xclip, or xsel; install one best-effort without aborting setup under set -eu
 if [ "$(uname -s 2>/dev/null || true)" != "Darwin" ] && ! command -v pbcopy >/dev/null 2>&1 && ! command -v wl-copy >/dev/null 2>&1 && ! command -v xclip >/dev/null 2>&1 && ! command -v xsel >/dev/null 2>&1; then

@@ -25,7 +25,7 @@ A chat orchestrator, a code implementation tool that is...
 
 3.  Bring the output to the AI with your needs laid out. Tada~ you can work on your project. Remember to read the Talk section of the AI.
 
-Prefer a menu to typing paths? Run `python "$HOME\.llm_harness\harness.py"` with nothing after it, or double-click `llm-harness.cmd` in your `.llm_harness` folder (setup installs it; Windows only for now). A numbered menu lists the projects the harness has seen, or takes a pasted folder path, and then offers: the chat handshake (with the clipboard copy), the sessions with their chat URLs (and a way to set a URL), the notes, the status, the programs auto-shell may run, and the compaction, AUTO-line and steward switches. Every flag and every piped script behaves exactly as before.
+Prefer a menu to typing paths? Run `python "$HOME\.llm_harness\harness.py"` with nothing after it, or double-click `llm-harness.cmd` in your `.llm_harness` folder (setup installs it; on Linux and macOS run `~/.llm_harness/llm-harness.sh`). A numbered menu lists the projects the harness has seen, or takes a pasted folder path, and then offers: the chat handshake (with the clipboard copy), the sessions with their chat URLs (and a way to set a URL), the notes, the status, the programs auto-shell may run, and the compaction, AUTO-line and steward switches. Every flag and every piped script behaves exactly as before.
 
 Manual chat mode:
 The AI'll give you a script, you give the AI the output, and it'll give you another until everything is done.
@@ -290,7 +290,7 @@ Install codebase-memory-mcp (github.com/DeusData/codebase-memory-mcp) to enable 
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`.
 - `playbooks/`: the planning, review and newcomer-introduction procedures printed by `@PLAYBOOK`.
-- `setup.cmd`, `setup.sh`: installers (`setup.cmd` also installs `llm-harness.cmd`, the launcher for the menu).
+- `setup.cmd`, `setup.sh`: installers (they also install the menu launcher: `llm-harness.cmd` on Windows, `llm-harness.sh` on Linux and macOS).
 - `adapters/claude-code/`: the auto-shell hooks, their installer (run by setup) and a guide for Claude Code.
 - `adapters/opencode/`: the agent-mode V2 plugin, config sample and setup guide for OpenCode (not yet tried).
 - `docs/trees/tree_master.txt`: this project's architecture tree.
