@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: `@GIT_TAG` accepts two-part versions like `v3.17`, a refused tag no longer stops the script's other git steps (a branch push still runs), and a missing `@WORKSPACE` says that `@REDO` needs it too.
+
 ## 3.17 (2026-12-02)
 
 - feat: each script's `@RUN` commands and exit codes are kept in its journal record, and `@HISTORY` shows them as `checks:` (or `none run in this script`); the sessions list marks a session with no script for 3 days as IDLE.

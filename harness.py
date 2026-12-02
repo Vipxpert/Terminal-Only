@@ -2137,8 +2137,8 @@ def run_repo_ops(ops):
         elif op["kind"] == "tag":
             name = op.get("name") or ""
             why = ""
-            if not re.match(r"^v?\d+\.\d+\.\d+(?:[-+.][\w.\-]+)?$", name):
-                why = "'%s' is not a version tag like v1.4.0" % name
+            if not re.match(r"^v?\d+\.\d+(?:\.\d+)?(?:[-+.][\w.\-]+)?$", name):
+                why = "'%s' is not a version tag like v1.4.0 or v3.17" % name
             elif run_git(["rev-parse", "--verify", "-q", "refs/tags/" + name])[0] == 0:
                 why = "tag %s already exists" % name
             src = policy.get("tags_from")
@@ -2154,7 +2154,8 @@ def run_repo_ops(ops):
                     why = "CHANGELOG.md has no '## %s' section, which this project requires before tagging" % name.lstrip("v")
             if why:
                 print("  [TAG REFUSED] %s. Nothing changed." % why)
-                return False
+                # Comment (decision): a refused tag changes nothing, so the script's other git steps (a branch push) still run
+                continue
             rc, out, err = run_git(["tag", "-a", name, "-m", op.get("msg") or "release " + name])
             if rc:
                 print("  [TAG FAILED] %s. Nothing changed." % (err or out))
@@ -7955,7 +7956,7 @@ def print_footer_body(state):
 def enter_workspace(path):
     """chdir into the project a script names. Returns an error message, or None on success."""
     if not path:
-        return "missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, e.g. '@WORKSPACE " + os.getcwd() + "' (the folder this ran in; see @HELP SCRIPT)."
+        return "missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, e.g. '@WORKSPACE " + os.getcwd() + "' (the folder this ran in; see @HELP SCRIPT). A @REDO needs it too: script numbers belong to one project."
     full = os.path.abspath(os.path.expanduser(path))
     if not os.path.isdir(full):
         return "workspace folder does not exist: %s" % full
