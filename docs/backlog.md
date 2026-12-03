@@ -40,7 +40,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - [L1-Notes] is printed in full on every footer and keeps growing; give it a short form once the planning and backlog clauses have proven themselves. (2026-11-22)
 
 ## Friction
-- msg_receipts_test's "same-turn @MESSAGE + @WAIT_MSG last wakes on reply" check fails in about one full run in two under parallel load and passes when run alone; give its wait more room or make it wait for the reply event instead of a fixed time. (2026-12-02)
 - The owner had to remember and type --steward on, and said so: the AI is the harness's main user. A user-only command should be a directive the AI sends, with the terminal asking the owner one key (as @CHAT_LINK does), never a command to type; @STEWARD is done; --check, --grant, --merge and the others remain where it fits. (2026-11-22)
 - A script that installs a new harness.py and then probes with it runs the probes with the old code, because the harness running the script was loaded before the install; only subprocess tests see the new code. Hit twice: @HELP LANGUAGES right after its install, and the tree drift check right after the anchor fix. The probe has to go in the next script, or the harness could say so when a script installs it. (2026-11-22)
 - Checks in a second project need a second pasted script: the Unity @KB check was skipped three times in one session. A read-only probe of another workspace from the same script would remove the second paste. (2026-11-22)

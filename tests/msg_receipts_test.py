@@ -65,7 +65,8 @@ def main():
 
     t2 = threading.Thread(target=reply_later)
     t2.start()
-    sw = run(ws, "alpha", CHAT, "@MESSAGE beta | quick question", "@WAIT_MSG last | done | 4")
+    # Comment (workaround): beta's reply is a whole new harness process; during the full parallel run starting one can take seconds, so a 4s wait failed about one run in two; the wait returns on the reply, so a long limit costs nothing when it arrives fast
+    sw = run(ws, "alpha", CHAT, "@MESSAGE beta | quick question", "@WAIT_MSG last | done | 20")
     t2.join()
     check("same-turn @MESSAGE + @WAIT_MSG last wakes on reply and delivers it", "[REPLY]" in sw and "answer from beta" in sw and "[WAIT_MSG] reached" in sw, sw)
 
