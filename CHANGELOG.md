@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(guide): a worker's footer sends questions about requirements, design and direction to the guide by @MESSAGE instead of the user, since the guide settled that design; the guide's footer says to answer workers itself and to state what is settled in each @SPLIT brief
+
 - feat(hunks): a hunk whose OLD only fails because its non-ASCII characters arrived as '?' (Windows PowerShell 5.1 pipes scripts to Python as ASCII) now says so, names the line it would match, and says to keep OLD and NEW ASCII (|-- connectors in tree files)
 
 - feat(new-file): '@NEW_FILE /<new> from /<old>' copies a file in one line, and later hunks in the script change the copy; a new file that mostly repeats one in its folder is flagged with how to send only the change; the advisor's footer says to change mockups with hunks, never by resending the page

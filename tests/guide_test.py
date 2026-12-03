@@ -43,7 +43,7 @@ def main():
     out = run(ws, "lead", "@LIST_DIR /")
     lead_foot = "=== YOU ARE THE PROJECT'S GUIDE" in out and "docs/prototypes/" in out
     out = run(ws, "coder", "@LIST_DIR /")
-    check("the guide's footer reminds it of its job, and a worker's footer names the guide", lead_foot and "=== GUIDE: lead" in out, out)
+    check("the guide's footer reminds it of its job, and a worker's footer names the guide", lead_foot and "=== GUIDE: lead" in out and "not to the user" in out, out)
     out = run(ws, "lead", "@GUIDE off")
     after = run(ws, "coder", "@LIST_DIR /")
     check("@GUIDE off ends the role and the workers' footers drop it", "is no longer the project's guide" in out and "=== GUIDE:" not in after, (out, after))
