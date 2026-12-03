@@ -51,7 +51,7 @@ If something should have run and did not, the rules have a gap, simply tell it t
 These features require your decisions:
 
 - a chat taking over (merging) or borrowing another chat's session needs your answer at the terminal, for when something went wrong with the original chat (token exhaustion, context loss, accidental deletion, or offloading the work to a more capable chat); creating, splitting, claiming and unclaiming sessions the AI does by itself when the rules call for it
-- a session can act as the project's advisor (@ADVISOR, or @GUIDE): it claims only docs/, changes no code, builds self-contained HTML mockups in docs/prototypes/ to settle a look before specs go out, guides other chats by message and can read an untouchable source project through @ATTACH (used in real work: an advisor chat guided a clone project)
+- a session can act as the project's advisor (@ADVISOR, or @GUIDE): it claims only docs/, changes no code, builds self-contained HTML mockups in docs/prototypes/ to settle a look before specs go out (changed with hunks, a variant copied with `@NEW_FILE /<new> from /<old>`, never resent whole), guides other chats by message and can read an untouchable source project through @ATTACH (used in real work: an advisor chat guided a clone project)
 
 ### New?
 

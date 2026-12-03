@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(new-file): '@NEW_FILE /<new> from /<old>' copies a file in one line, and later hunks in the script change the copy; a new file that mostly repeats one in its folder is flagged with how to send only the change; the advisor's footer says to change mockups with hunks, never by resending the page
+- fix(help): @WAIT_MSG's help said it waits up to 90s by default, which misled chats into reporting a 90-second timeout; it now states the real default (until answered in the chat flow, 600s in auto-shell)
+
 - feat(milestone): each @MILESTONE carries what the harness saw: the chat's last @RUN since its last edit with its exit code, or UNVERIFIED; the footer marks it OUTDATED once a later script changes files. Every @RUN is now also kept on its session, read-only scripts included
 - feat(playbooks): review step 7: a big change gets an independent reviewer through @SPLIT, briefed with the goal and the diff but never the implementer's conclusions
 

@@ -917,6 +917,10 @@ def parse_payload(txt):
                 P["probes"].append("/%s | Lines | 1-200" % path)
         elif d == "FILE":
             cur_file = arg
+        elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*$", arg):
+            # Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again
+            dst, src = re.match(r"^(\S+)\s+from\s+(\S+)\s*$", arg).groups()
+            P["ops"].append({"type": "new_file", "file": dst, "scope": "TOP", "label": "Copy of " + src, "copy_from": src})
         elif d == "NEW_FILE":
             j = i + 1
             while j < n and lines[j].rstrip() != "@END_NEW_FILE":
@@ -1237,6 +1241,34 @@ def report_removed_comments(changed, pre, rolled):
             else:
                 print("  [COMMENT REMOVED] /%s: %s -> confirm its reason no longer holds; if it still does, put it back" % (rel, c[:160]))
 
+def resent_hint(rel, body):
+    """A new file that mostly repeats a file of the same type in its folder (a page sent again whole, a 'v2' of it): say so, and how to send only the change."""
+    new = [l.strip() for l in body.split("\n") if l.strip()]
+    if len(new) < 20:
+        return None
+    folder = os.path.dirname(rel)
+    ext = os.path.splitext(rel)[1].lower()
+    try:
+        names = sorted(os.listdir(folder or "."))
+    except OSError:
+        return None
+    best, where = 0.0, None
+    for name in names:
+        path = (folder + "/" + name) if folder else name
+        if os.path.splitext(name)[1].lower() != ext or not os.path.isfile(path):
+            continue
+        try:
+            old = set(l.strip() for l in decode_bytes(read_bytes(path))[0].split("\n") if l.strip())
+        except Exception:
+            continue
+        share = sum(1 for l in new if l in old) / float(len(new))
+        if share > best:
+            best, where = share, path
+    if best < 0.6:
+        return None
+    return "%d%% of these %d lines repeat /%s: next time send only the change, with @FILE hunks on it, or copy it with '@NEW_FILE /<new> from /%s' and change the copy with hunks" % (int(best * 100), len(new), where, where)
+
+
 def execute_ops(ops):
     """Apply ops on an in-memory view, flush once, syntax-check, print the scorecard. -> (hunk_log, files_log)"""
     cur, meta, pre, dirty, new_mode, fails = {}, {}, {}, [], {}, []
@@ -1310,6 +1342,17 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "OK", "%d line(s) removed, from line %d" % (len(gone), gone[0] + 1)
             else:
                 op["status"], op["detail"] = "OK", "line %d now: %s" % (at[0] + 1, shown if len(shown) <= 110 else shown[:110] + "...")
+        elif op["type"] == "new_file" and op.get("copy_from"):
+            src = safe_rel(op["copy_from"])
+            stext = load(src) if src else None
+            if text is not None:
+                op["status"], op["detail"] = "MISMATCH", "file exists: use @FILE hunks"
+            elif stext is None:
+                op["status"], op["detail"] = "MISMATCH", "copy source /%s does not exist" % (src or op["copy_from"])
+            else:
+                cur[rel], meta[rel] = stext, meta[src]
+                op["status"], op["detail"] = "OK", "copied from /%s" % src
+                touch(rel)
         elif op["type"] == "new_file":
             if text is not None and op.get("init"):
                 op["status"], op["detail"] = "ALREADY APPLIED", "ledger exists: update it with @FILE hunks scoped by its # Stage anchors"
@@ -1317,7 +1360,7 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "MISMATCH", "file exists: use @FILE hunks"
             else:
                 cur[rel], meta[rel] = sanitize_tree(rel, op["replace"]), default_meta(rel)
-                op["status"] = "OK"
+                op["status"], op["detail"] = "OK", resent_hint(rel, op["replace"])
                 touch(rel)
         elif op["type"] == "delete":
             if text is None:
@@ -4442,7 +4485,7 @@ def print_sessions(current, full=False):
         print("=== DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s ===" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in mine["delegated"]))
     guide = next((n for n, r in reg.items() if r.get("role") == "guide"), None)
     if guide and guide == current:
-        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers and hand out work with @SPLIT; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; @GUIDE off ends the role ===")
+        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers and hand out work with @SPLIT; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
     elif guide:
         print("=== GUIDE: %s%s keeps the project's direction: @MESSAGE it about cross-worker interfaces, architecture, data ownership or a change of direction; never wait on it for local work ===" % (guide, chat_link(guide)))
     if mine.get("lent"):
@@ -9353,7 +9396,7 @@ def print_card(shell, workspace):
   @ADVISOR [off]                                  same as @GUIDE: makes this session the project's advisor (one at a time), claiming only docs/ (plans, the tree, HTML prototypes), never code; @GUIDE stays accepted\n  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
-  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits up to 90s (default) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
+  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
@@ -9385,7 +9428,7 @@ def print_card(shell, workspace):
   === END ===
   (or, in place of === NEW === and its lines: === LINE EDITS === then one edit per line: 'N: new text' replaces line N,
    'N-' deletes it, 'N+ text' inserts after it (0 = before line 1); N counts the recited OLD lines from 1, not counting blank lines before the first or after the last, so it is always verified)
-  @NEW_FILE /<path>  <content>  @END_NEW_FILE     each on its own line; rejected if the file exists
+  @NEW_FILE /<path>  <content>  @END_NEW_FILE     each on its own line; rejected if the file exists; '@NEW_FILE /<new> from /<old>' (one line, no @END_NEW_FILE) copies a file, and later hunks in the script change the copy
   @DELETE_FILE /<path, folder or glob>             each file goes into the script's journal first: recoverable with @UNDO <n> (or @UNDO <n> | /path); emptied folders are removed
   @RENAME /<old> -> /<new>                        later hunks and @TEXT_REPLACE in the same script use the new path; a folder moves file by file through the journal (each file recoverable with @UNDO, refused whole if the destination exists); the line-1 path header is rewritten to the new path, so later OLD shows the new header
   @TEXT_REPLACE <file, file#Class.method, folder or glob> | expect <N> | <label>   then these marker lines (one line of text each; legacy markers also accepted):
