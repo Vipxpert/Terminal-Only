@@ -1,8 +1,10 @@
 # /llm_harness/tests/agent_restrict_test.py
 """Agent-restriction test for llm_harness: in agent mode a terminal question gets no answer at once, @RUN runs only an allowlisted program with matching arguments and no shell (shell operators refused), and git changes are refused; the chat-browser flow runs @RUN through the shell as before."""
-import importlib.util, os, shutil, subprocess, sys, tempfile
+import importlib.util, os, shutil, subprocess, sys, tempfile, time
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+# Comment (constraint): trust is kept in the per-user home, so a standalone run gets a private one before any environment below is copied from os.environ
+os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-agentr-home-"))
 RESULTS = []
 COUNT = [0]
 AGENT = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h1")
@@ -53,6 +55,73 @@ def main():
     check("shell operators are refused even after an allowlisted program", "shell operators" in out, out)
     out = run(ws, AGENT, "@GIT_COMMIT feat: x", "/a.txt", "@END_GIT_COMMIT")
     check("agent mode refuses git changes", "[REFUSED] auto-shell: git changes" in out, out)
+    tw = tempfile.mkdtemp(prefix="harness-trust-")
+    git = lambda *a: subprocess.run(["git"] + list(a), cwd=tw, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    with open(os.path.join(tw, "a.txt"), "w") as f:
+        f.write("first line here\n")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    user_env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
+    trust = lambda env, *a: subprocess.run([sys.executable, HARNESS, "--workspace", tw, "--trust"] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env).stdout.decode("utf-8", "replace")
+    edit = lambda old, new: ["@SCOPE trust work | a.txt, .llm_harness/x.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", old, "=== NEW ===", new, "=== END ==="]
+    read_a = lambda: open(os.path.join(tw, "a.txt")).read()
+    run(tw, AGENT, "@GREP first line")
+    out = trust(AGENT, "alpha")
+    check("a chat cannot switch trust on", "[REFUSED] --trust is the user's own switch" in out, out)
+    out = run(tw, AGENT, *edit("first line here", "changed line"))
+    check("without trust agent mode refuses code changes", "code changes are applied only" in out and "changed line" not in read_a(), out)
+    out = trust(user_env, "alpha")
+    check("the user's --trust names the chat it trusts, with no end time by default", "TRUST for" in out and "session alpha" in out and "with no end time" in out, out)
+    out = run(tw, AGENT, *edit("first line here", "changed line"))
+    check("the trusted chat applies its own edit", "changed line" in read_a(), out)
+    check("its footer says it is trusted and for how long", "TRUSTED BY THE USER with no end time" in out, out)
+    out = run(tw, AGENT, "@RUN " + PY + " -c \"print(41+1)\"")
+    check("a trusted chat's @RUN still keeps to the allowlist", "runs only commands on this project's allowlist" in out and "42" not in out, out)
+    out = run(tw, AGENT, "@RUN git push")
+    check("git publishing through @RUN stays refused", "[REFUSED] git commands" in out, out)
+    out = run(tw, AGENT, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT")
+    check("the trusted chat commits", git("log", "-1", "--format=%s").strip() == "fix: trusted change", out)
+    out = run(tw, AGENT, "@GIT_PUSH")
+    check("push still waits for the user", "only commits and folds run from this chat" in out, out)
+    out = run(tw, AGENT, "@NEW_FILE /.llm_harness/x.txt", "x", "@END_NEW_FILE")
+    check("a trusted chat cannot change the harness's own files", "may not change /.llm_harness/x.txt" in out and not os.path.exists(os.path.join(tw, ".llm_harness", "x.txt")), out)
+    out = run(tw, AGENT, "@TAKEOVER beta")
+    check("@TAKEOVER is still refused", "[REFUSED] session operation @TAKEOVER" in out, out)
+    img = os.environ.get("LLM_HARNESS_TEST_IMAGE", "python:3.12-slim")
+    have = bool(shutil.which("docker")) and subprocess.run(["docker", "info"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).returncode == 0
+    if have and subprocess.run(["docker", "image", "inspect", img], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).returncode != 0:
+        # Comment (workaround): a shell @RUN may land in a WSL distro without Docker integration, so the test pulls its image itself through the same docker the harness calls
+        have = subprocess.run(["docker", "pull", img], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900).returncode == 0
+    if not have:
+        print("SKIP sandbox checks: Docker is not running or the image %s could not be pulled" % img)
+    else:
+        out = trust(user_env, "alpha", "--sandbox", img)
+        import re
+        m = re.search(r"sandbox container (\S+)", out)
+        check("trust with --sandbox starts its container", bool(m), out)
+        name = m.group(1) if m else "none"
+        out = run(tw, AGENT, "@RUN pwd; cat a.txt")
+        check("a trusted @RUN runs inside the sandbox and sees the project's current files", "/work" in out and "changed line" in out, out)
+        out = run(tw, AGENT, "@RUN touch .git/sandbox-probe")
+        check("git's folder is read-only in the sandbox", not os.path.exists(os.path.join(tw, ".git", "sandbox-probe")), out)
+        out = run(tw, AGENT, "@RUN python3 -c \"import socket; socket.create_connection(('1.1.1.1', 53), 3)\"")
+        check("the sandbox has no network", "[exit 0 " not in out, out)
+        trust(user_env, "off")
+        gone = subprocess.run(["docker", "inspect", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).returncode != 0
+        check("--trust off removes the sandbox container", gone, name)
+        trust(user_env, "alpha")
+    out = run(tw, dict(AGENT, LLM_HARNESS_HOST_SESSION="h2"), *edit("changed line", "third line"))
+    check("another host chat under the same session name is not trusted", "third line" not in read_a(), out)
+    trust(user_env, "off")
+    out = run(tw, AGENT, *edit("changed line", "third line"))
+    check("--trust off ends it", "code changes are applied only" in out and "third line" not in read_a(), out)
+    trust(user_env, "alpha", "0.0003")
+    time.sleep(2)
+    out = run(tw, AGENT, *edit("changed line", "third line"))
+    check("trust ends at its time", "code changes are applied only" in out and "third line" not in read_a(), out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

@@ -3029,10 +3029,17 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow and --inspect are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect and --trust are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
-    if agent_mode():
+    # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
+    sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
+    if sandbox:
+        args, why = sandbox_args(sandbox, cmd, timeout)
+        if args is None:
+            print("  [REFUSED] this trusted chat's @RUN runs only inside its sandbox, and %s, so nothing was run; it waits for the user (start Docker Desktop, or switch trust on again)." % why)
+            return
+    elif agent_mode():
         # Comment (decision): host permissions are not a sandbox, so in agent mode the harness itself is the gate: only an allowlisted program, named without a path, with arguments matching its pattern in full, run directly with no shell (so no operators, no cd, no second command)
         args, why = agent_run_args(cmd)
         if args is None:
@@ -4211,7 +4218,8 @@ def ask_chat_link(name):
     if not name:
         return
     rec = load_json(sessions_path(), {}).get(name) or {}
-    if valid_link(rec.get("link")) or rec.get("link_skipped"):
+    # Comment (decision): a chat a host app runs (Claude Code, OpenCode) has no web page to paste, and its host session id already names it in listings, so the user running that chat's script at the terminal is not asked
+    if valid_link(rec.get("link")) or rec.get("link_skipped") or rec.get("host_session_id"):
         return
     ans = ask_console("\nThis chat (session %s) needs its URL.\n  What this is: the URL is just a piece of text, the web page link of this chat. The harness only stores it on this machine so other chats can point you back to this page if you lose it. Nothing is opened or sent anywhere.\nPaste the URL from the browser's address bar, or type n to skip (you can add it later with @CHAT_LINK <URL>): " % name)
     tries = 1
@@ -4813,6 +4821,11 @@ def guard_ops(P):
     incoming = incoming_files()
     for op in P["ops"]:
         if op.get("blocked"):
+            continue
+        # Comment (invariant): a trusted chat applies its own edits, but never to git's folder, the harness's own state or the host's settings, so it cannot widen its allowlist, its scope, its trust or its hooks
+        guarded = [p for p in (op.get("file"), op.get("to")) if p and agent_mode() and trust_guarded(p)]
+        if guarded:
+            op["blocked"] = "a chat may not change /%s (git, the harness's own state or the host's settings): only the user changes those, at their terminal" % guarded[0].strip().replace("\\", "/").lstrip("/")
             continue
         for path in (op.get("file"), op.get("to")):
             hit = path.strip().replace("\\", "/").lstrip("/") if path else ""
@@ -7757,6 +7770,184 @@ def agent_audience():
 def agent_allow_path():
     return os.path.join(HARNESS_DIR, "agent_allow.json")
 
+
+TRUST_GIT_KINDS = ("commit", "fold")
+TRUST_GUARDED = (".git", ".llm_harness", ".claude", ".opencode")
+
+
+def trust_path():
+    """The user's trust switches, kept per user outside every project, so no chat can edit its own."""
+    return os.path.join(home_dir(), "trust.json")
+
+
+def trust_key():
+    return os.path.normcase(os.path.realpath("."))
+
+
+def trust_guarded(path):
+    """True for a path no auto-shell chat may change, trusted or not: git's own folder, the harness's state and the host's settings."""
+    r = path.strip().replace("\\", "/").lstrip("/").lower()
+    return any(r == p or r.startswith(p + "/") for p in TRUST_GUARDED)
+
+
+def trust_for(session):
+    """The user's trust for this run, or None: an auto-shell run from the one host chat the user trusted at their terminal for this project, before it ends."""
+    if not (session and agent_mode()):
+        return None
+    t = (load_json(trust_path(), {}) or {}).get(trust_key())
+    hid = host_session_id()
+    # Comment (invariant): trust follows the host's own session id from the environment, which a script cannot set, never the @SESSION name a script can claim; a session ended and started again under the same name is a new chat and is not trusted
+    if not t or not hid or t.get("host_session_id") != hid or t.get("session") != session or (t.get("until") is not None and float(t["until"]) <= time.time()):
+        return None
+    rec = load_json(sessions_path(), {}).get(session)
+    if not rec or float(rec.get("created", 0)) > float(t.get("since") or 0):
+        return None
+    return t
+
+
+def sandbox_name():
+    """The one sandbox container of this project on this machine."""
+    return "llm-harness-trust-" + hashlib.sha256(trust_key().encode("utf-8")).hexdigest()[:12]
+
+
+def docker_run(args, timeout=60):
+    """Run one docker command. -> (exit code, output); the code is None when docker is missing or hung."""
+    try:
+        p = subprocess.run(["docker"] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+
+
+def sandbox_start(image):
+    """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
+    code, out = docker_run(["info", "--format", "{{.ServerVersion}}"], 30)
+    if code != 0:
+        return "Docker is not running (start Docker Desktop, wait until it is up, then switch trust on again): " + out[-200:]
+    name, root = sandbox_name(), os.path.realpath(".")
+    docker_run(["rm", "-f", name], 60)
+    # Comment (invariant): the container gets no network and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks
+    args = ["run", "-d", "--name", name, "--network", "none", "-v", "%s:/work" % root, "-w", "/work"]
+    for d in TRUST_GUARDED:
+        if os.path.exists(os.path.join(root, d)):
+            args += ["-v", "%s:/work/%s:ro" % (os.path.join(root, d), d)]
+    code, out = docker_run(args + ["--entrypoint", "sleep", image, "infinity"], 600)
+    if code != 0:
+        return "the sandbox did not start: " + out[-300:]
+    return None
+
+
+def sandbox_stop():
+    docker_run(["rm", "-f", sandbox_name()], 60)
+
+
+def sandbox_args(sb, cmd, timeout):
+    """The docker command that runs one trusted @RUN inside the sandbox. -> (args, ""), or (None, why) when the sandbox cannot run, so nothing runs on this machine instead."""
+    code, out = docker_run(["inspect", "-f", "{{.State.Running}}", sb["container"]], 30)
+    if code is None:
+        return None, "Docker cannot be reached (%s)" % out[-200:]
+    if out.strip() != "true":
+        code, out = docker_run(["start", sb["container"]], 120)
+        if code != 0:
+            return None, "its container is not running and could not start (%s)" % out[-200:]
+    return ["docker", "exec", "-w", "/work", sb["container"], "timeout", str(int(timeout or 3600)), "sh", "-c", cmd], ""
+
+
+def trust_run_text(t, for_user=False):
+    """What a trusted chat's @RUN may run, for the user's trust line or the AI's footer."""
+    sb = t.get("sandbox")
+    if sb and for_user:
+        return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, no network, the project folder only, with .git and the harness's state read-only; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
+    if sb:
+        return "(@RUN runs any command inside the %s sandbox: Linux, no network, only the project folder, with .git and the harness's state read-only; Windows programs such as python.exe are not there, so use python3 and the like)" % sb["image"]
+    if for_user:
+        return "Its @RUN runs only your allowlist; an allowed program that runs project code (a test runner) runs code this chat can now edit, with your rights, so keep such programs off the allowlist while a chat is trusted, or use --sandbox."
+    return "(@RUN runs only the allowlist)"
+
+
+def trust_until_text(t):
+    """How long a trust grant lasts, in words: its end time, or none until the user switches it off."""
+    end = t.get("until")
+    return ("until " + time.strftime("%Y-%m-%d %H:%M", time.localtime(float(end)))) if end is not None else "with no end time (until the user switches it off)"
+
+
+def trust_line():
+    """The footer line of a trusted run: there the AI learns that it applies its own edits and commits, and when that ends."""
+    t = trust_for(CURRENT_SESSION)
+    if t:
+        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
+
+
+def trust_cli():
+    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
+    args = sys.argv[1:]
+    i = args.index("--trust")
+    rest, j = [], i + 1
+    while j < len(args):
+        if args[j] == "--workspace":
+            j += 2
+            continue
+        rest.append(args[j])
+        j += 1
+    # Comment (invariant): only the person at the terminal turns trust on; a run from a host chat (agent mode) is refused here, and @RUN refuses the flag too
+    if agent_mode():
+        print("  [REFUSED] --trust is the user's own switch, typed at their terminal or picked in the menu; a chat cannot set it. Nothing changed.")
+        return
+    image = None
+    if "--sandbox" in rest:
+        k = rest.index("--sandbox")
+        image = (rest[k + 1] if k + 1 < len(rest) else "").strip()
+        rest = rest[:k] + rest[k + 2:]
+        if not image:
+            print("  [REFUSED] --sandbox needs a Docker image, for example --sandbox python:3.12-slim. Nothing changed.")
+            return
+    err = enter_workspace(arg_value("--workspace"))
+    if err:
+        print("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | " + err)
+        return
+    data = load_json(trust_path(), {}) or {}
+    key, word = trust_key(), (rest[0] if rest else "show")
+    if word.lower() == "off":
+        if (data.get(key) or {}).get("sandbox"):
+            sandbox_stop()
+        data.pop(key, None)
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(trust_path(), data)
+    elif word.lower() != "show":
+        try:
+            hours = float(rest[1]) if len(rest) > 1 else None
+        except ValueError:
+            hours = -1.0
+        rec = load_json(sessions_path(), {}).get(word)
+        if hours is not None and hours <= 0:
+            print("  [REFUSED] hours must be a number above 0 (leave it out for no end time). Nothing changed.")
+            return
+        if not rec:
+            print("  [REFUSED] there is no session named %s in this project. Nothing changed." % word)
+            return
+        if not rec.get("host_session_id"):
+            print("  [REFUSED] session %s has no host chat (Claude Code, OpenCode): only a chat a host app runs can be trusted, since a pasted chat already runs every script at your terminal. Nothing changed." % word)
+            return
+        if (data.get(key) or {}).get("sandbox"):
+            sandbox_stop()
+        sb = None
+        if image:
+            print("  starting the sandbox (Docker image %s; the first start may pull the image)..." % image)
+            err = sandbox_start(image)
+            if err:
+                print("  [REFUSED] %s. Trust was not switched on." % err)
+                return
+            sb = {"image": image, "container": sandbox_name()}
+        now = time.time()
+        data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb}
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(trust_path(), data)
+    t = data.get(key)
+    if t and (t.get("until") is None or float(t["until"]) > time.time()):
+        print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
+    else:
+        print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
+
 def agent_allow_cli():
     """User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear. Keeps this project's agent-mode @RUN allowlist on this machine, outside the project; a script can never run it."""
     args = sys.argv[1:]
@@ -7994,6 +8185,7 @@ def print_footer_body(state):
     if rules:
         upstream_line(CURRENT_SESSION)
         install_stale_line()
+        trust_line()
         unpushed_age_line()
         account_hint()
     if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:
@@ -9182,6 +9374,28 @@ def menu_settings():
             if ans == key:
                 run_cli_as(cli, flag, "off" if on() else "on")
 
+
+def menu_trust():
+    """Trust one chat a host app runs to apply its own edits and commits while you are away, or switch trust off."""
+    run_cli_as(trust_cli, "--trust", "show")
+    reg = load_json(sessions_path(), {})
+    hosted = sorted((n for n in reg if reg[n].get("host_session_id")), key=lambda n: -float(reg[n].get("last_active") or 0))
+    for i, n in enumerate(hosted, 1):
+        print("  %d) %s | aim: %s | last %s | %s session %s" % (i, n, reg[n].get("aim") or "not set", ago_text(reg[n].get("last_active")), reg[n].get("host") or "agent", reg[n]["host_session_id"]))
+    if not hosted:
+        print("  no chat a host app runs has worked in this project yet")
+    print("  type a number to trust that chat, o to switch trust off, b to go back")
+    ans = ask_line("choose: ")
+    if ans is None or ans.lower() in ("", "b", "back"):
+        return
+    if ans.lower() == "o":
+        run_cli_as(trust_cli, "--trust", "off")
+    elif ans.isdigit() and 1 <= int(ans) <= len(hosted):
+        hours = ask_line("for how many hours (Enter = no end time, until you switch it off): ")
+        image = ask_line("Docker image of a sandbox for its @RUN, for example python:3.12-slim (Enter = no sandbox: @RUN keeps to the allowlist): ") if hours is not None else None
+        if image is not None:
+            run_cli_as(trust_cli, "--trust", hosted[int(ans) - 1], *([hours.strip()] if hours.strip() else []), *(["--sandbox", image.strip()] if image.strip() else []))
+
 def menu_project(path, shell):
     """One project's screen. -> 'back' or 'quit'."""
     err = enter_workspace(path)
@@ -9198,6 +9412,7 @@ def menu_project(path, shell):
         print("  5) status: goal and git")
         print("  6) auto-shell: the programs it may run")
         print("  7) settings: compaction, auto line, steward")
+        print("  8) trust: let one chat apply its own edits and commits while you are away")
         print("  b) back to the projects     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
@@ -9218,6 +9433,8 @@ def menu_project(path, shell):
             menu_allowlist()
         elif ans == "7":
             menu_settings()
+        elif ans == "8":
+            menu_trust()
 
 def menu_cli():
     """The interactive menu: pick or paste a project, then work with it by number."""
@@ -9621,6 +9838,8 @@ def main():
         return new_turn_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
+    if "--trust" in sys.argv[1:]:
+        return trust_cli()
     if "--inspect" in sys.argv[1:]:
         return inspect_cli()
     if "--link" in sys.argv[1:]:
@@ -9670,8 +9889,10 @@ def main():
             print("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.")
             return print_footer(None)
     state = load_state()
-    # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies
-    if agent_mode() and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
+    trusted = trust_for(P["session"])
+    globals()["TRUSTED"] = trusted
+    # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
+    if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
         return print_footer(state)
     name_session(P)
@@ -9819,7 +10040,10 @@ def main():
     if P["undo"] and (P["ops"] or P["git"]):
         print("  [REFUSED] @UNDO must be in its own script (probes, searches, notes and @RUN may ride along). No changes were made.")
         print("  -> resend the undo and the other changes as separate scripts with consecutive numbers.")
-    elif (P["git"] or P["git_init"]) and agent_mode():
+    elif (P["git"] or P["git_init"]) and agent_mode() and trusted and (P["git_init"] or any(op["kind"] not in TRUST_GIT_KINDS for op in P["git"])):
+        print("  [REFUSED] trusted auto-shell: only commits and folds run from this chat; push, pull, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.")
+        print("  -> resend the commit and the edits without those lines, and tell the user what waits for them.")
+    elif (P["git"] or P["git_init"]) and agent_mode() and not trusted:
         print("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.")
         print("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal.")
     elif P["git"] and MODE != "git":

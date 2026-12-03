@@ -111,6 +111,19 @@ def main():
         check("a bare @CHAT_LINK at a terminal asks for the new address", "[CHAT LINK] delta -> https://chat.example/c/delta2" in out, out)
         out = run_tty(scr(13, "@CHAT_LINK"), "bad-url\nhttps://chat.example/c/delta3\n")
         check("a bare @CHAT_LINK retries an invalid address and saves the valid one", "not a web address" in out and "[CHAT LINK] delta -> https://chat.example/c/delta3" in out, out)
+    STEP[0] += 1
+    subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [P: host %d]\n@SESSION hosted | h\n@WORKSPACE %s\n@GREP first line\n" % (STEP[0], WS)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, CLAUDE_CODE_SESSION_ID="host-abc"))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+    h.enter_workspace(WS)
+    asked = []
+    h.ask_console = lambda prompt: asked.append(prompt) or "n"
+    h.ask_chat_link("hosted")
+    check("a chat a host app runs is never asked for its URL", not asked, str(asked))
+    h.ask_chat_link("beta")
+    check("a chat with no host is still asked", len(asked) == 1, str(asked))
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
