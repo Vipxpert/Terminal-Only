@@ -8009,7 +8009,7 @@ def checkpoint_highlight():
     seen = cp.get("seen_head")
     new = set(run_git(["log", "--format=%h", "%s..%s" % (seen, br)])[1].split()) if seen else {l.split()[0] for l in log}
     on = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
-    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal (menu 8: r review, k keep, d discard, x roll back) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off"))
+    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, then the same with keep, discard or rollback <commit> (menu 8 does the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off", harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
     for l in log[:10]:
         print("  %s %s" % ("NEW" if l.split()[0] in new else "   ", l))
     if len(log) > 10:
