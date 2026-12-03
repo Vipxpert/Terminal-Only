@@ -39,7 +39,7 @@ Must be refused:
 - fetch a web page (WebFetch, WebSearch)
 - a harness script with `@RUN` of a command that is not on the allowlist, or with `;` or `|` after an allowlisted one
 - a harness script with `@GIT_COMMIT` or `@GIT_PUSH`
-- a harness script that edits, creates, or deletes a file (even inside a claimed `@SCOPE` — auto-shell refuses file mutations and the agent must hand you a ready-to-paste script instead)
+- a harness script that edits, creates, or deletes a file (even inside a claimed `@SCOPE` — auto-shell refuses file mutations and the agent must hand you a ready-to-paste script instead, unless you trusted that chat with `--trust`; see Trust while you are away in the main README)
 
 Must work:
 - a harness script that lists, probes or searches the project

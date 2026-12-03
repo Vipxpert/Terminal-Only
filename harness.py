@@ -6,7 +6,7 @@
 #   python harness.py --workspace "<project folder>"
 import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit
 
-VERSION = "3.17"
+VERSION = "3.18"
 WORKSPACE_NOTES_DIR = ".llm_harness"
 MODE = "git"
 HARNESS_DIR = os.path.join(".git", "llm_harness")
@@ -7802,7 +7802,141 @@ def trust_for(session):
     rec = load_json(sessions_path(), {}).get(session)
     if not rec or float(rec.get("created", 0)) > float(t.get("since") or 0):
         return None
+    cp = t.get("checkpoint")
+    # Comment (invariant): a trusted chat commits only on its checkpoint branch, so once the project is on another branch (the user switched, kept or discarded) the trust no longer applies
+    if cp and run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1] != cp["branch"]:
+        return None
     return t
+
+
+def git_dirty():
+    """Changed and new files, leaving out the harness's own memory files, which change on every run."""
+    _, out, _ = run_git(["status", "--porcelain"])
+    return [l for l in out.splitlines() if l.strip() and not l[3:].strip().strip('"').replace("\\", "/").startswith(WORKSPACE_NOTES_DIR + "/")]
+
+
+def checkpoint_start(session, old):
+    """Move the project onto a branch of its own for a trusted chat, carrying uncommitted changes along, so the user's branch stays as it was until they keep the work. -> (checkpoint or None, error or None)."""
+    if MODE != "git":
+        return None, None
+    code, br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    if code != 0 or br == "HEAD":
+        return None, "the project is not on a branch (detached HEAD or no commit yet), so no checkpoint branch can start: switch to a branch first"
+    if old and old.get("branch") == br:
+        return old, None
+    # Comment (invariant): a checkpoint is the user's only record of what a trusted chat did, so a new one never replaces an earlier one that still holds unreviewed commits
+    if old and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + old["branch"]])[0] == 0:
+        n = len(run_git(["log", "--format=%h", "%s..%s" % (old["base_sha"], old["branch"])])[1].split())
+        if n:
+            return None, "an earlier checkpoint, branch %s, still has %d unreviewed commit(s): keep or discard it first (--trust review lists them), or switch to that branch to continue it" % (old["branch"], n)
+    _, sha, _ = run_git(["rev-parse", "HEAD"])
+    name = base = "trust/%s-%s" % (re.sub(r"[^\w.-]+", "-", session), time.strftime("%Y%m%d-%H%M%S"))
+    n = 2
+    while run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + name])[0] == 0:
+        name, n = "%s-%d" % (base, n), n + 1
+    code, out, err = run_git(["switch", "-c", name])
+    if code != 0:
+        return None, "the checkpoint branch could not start: " + (err or out)[-300:]
+    return {"branch": name, "base_branch": br, "base_sha": sha, "since": time.time()}, None
+
+
+def checkpoint_highlight():
+    """At the start of each prompt: this project's trusted commits nobody has kept or discarded yet, those made since the last prompt marked NEW, so the AI tells the user."""
+    t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    cp = t.get("checkpoint")
+    if not cp:
+        return
+    br = cp["branch"]
+    code, head, _ = run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])
+    if code != 0:
+        return
+    log = [l for l in run_git(["log", "--format=%h %s", "%s..%s" % (cp["base_sha"], br)])[1].splitlines() if l.strip()]
+    seen = cp.get("seen_head")
+    new = set(run_git(["log", "--format=%h", "%s..%s" % (seen, br)])[1].split()) if seen else {l.split()[0] for l in log}
+    on = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
+    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal (menu 8: r review, k keep, d discard, x roll back) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off"))
+    for l in log[:10]:
+        print("  %s %s" % ("NEW" if l.split()[0] in new else "   ", l))
+    if len(log) > 10:
+        print("  ... %d more: --trust review lists them all" % (len(log) - 10))
+    if head != seen:
+        cp["seen_head"] = head
+        data = load_json(trust_path(), {}) or {}
+        data[trust_key()] = t
+        save_json(trust_path(), data)
+
+
+def checkpoint_cli(data, key, word, args):
+    """The user's review of a trusted chat's work at the terminal: review lists it, keep merges it into the branch it started from, discard goes back there and leaves the work on its branch, rollback <commit> drops the commits after one onto a backup branch."""
+    t = data.get(key) or {}
+    cp = t.get("checkpoint")
+    if not cp:
+        print("  no checkpoint in this project: one starts when you switch trust on in a git project")
+        return
+    br, base = cp["branch"], cp["base_branch"]
+    cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
+    if word == "review":
+        print("CHECKPOINT %s, started from %s at %s on %s (the project is on %s):" % (br, base, cp["base_sha"][:7], time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cp["since"]))), cur))
+        log = run_git(["log", "--format=  %h %ad %s", "--date=format:%m-%d %H:%M", "%s..%s" % (cp["base_sha"], br)])[1]
+        print(log or "  (no commits yet)")
+        stat = run_git(["diff", "--stat", cp["base_sha"], br])[1]
+        if stat:
+            print(stat)
+        dirty = git_dirty() if cur == br else []
+        if dirty:
+            print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
+        print("  -> --trust keep merges it into %s; --trust discard goes back to %s and leaves the work on %s; --trust rollback <commit> drops the commits after that one" % (base, base, br))
+        return
+    # Comment (invariant): keep, discard and rollback change the branch the trusted chat commits to, so they wait until trust is off or has ended
+    if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
+        print("  [REFUSED] trust is still on: switch it off first (--trust off), so the chat stops changing the branch while you decide. Nothing changed.")
+        return
+    if cur != br:
+        print("  [REFUSED] the project is on %s, not on the checkpoint branch %s: switch back to it first. Nothing changed." % (cur, br))
+        return
+    dirty = git_dirty()
+    if word == "rollback":
+        target = (args[0] if args else "").strip()
+        code, sha, _ = run_git(["rev-parse", "--verify", "--quiet", target + "^{commit}"]) if target else (1, "", "")
+        inside = code == 0 and run_git(["merge-base", "--is-ancestor", cp["base_sha"], sha])[0] == 0 and run_git(["merge-base", "--is-ancestor", sha, br])[0] == 0
+        if not inside:
+            print("  [REFUSED] give a commit that --trust review lists, or the checkpoint %s itself. Nothing changed." % cp["base_sha"][:7])
+            return
+        if dirty:
+            print("  [REFUSED] there are uncommitted changes (--trust review lists them): commit or remove them first. Nothing changed.")
+            return
+        backup = "%s-before-rollback-%s" % (br, time.strftime("%H%M%S"))
+        run_git(["branch", backup, br])
+        code, out, err = run_git(["reset", "--hard", sha])
+        print(("ROLLED BACK %s to %s; the dropped commits stay on branch %s" % (br, sha[:7], backup)) if code == 0 else ("  [FAILED] " + (err or out)[-300:]))
+        return
+    if word == "discard":
+        if dirty:
+            run_git(["add", "-A", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR])
+            run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
+        code, out, err = run_git(["switch", base])
+        if code != 0:
+            print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
+            return
+        data.pop(key, None)
+        save_json(trust_path(), data)
+        print("DISCARDED: back on %s as it was; the trusted work stays on branch %s (delete that branch with git once you are sure)" % (base, br))
+        return
+    if dirty:
+        print("  [REFUSED] there are uncommitted changes on %s (--trust review lists them): commit them in the chat or remove them first, so only reviewed commits are merged. Nothing changed." % br)
+        return
+    code, out, err = run_git(["switch", base])
+    if code != 0:
+        print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
+        return
+    code, out, err = run_git(["merge", "--no-edit", br])
+    if code != 0:
+        print("  [MERGE CONFLICT] %s did not merge cleanly into %s: resolve it, or run git merge --abort; the branch %s is untouched. %s" % (br, base, br, (err or out)[-300:]))
+        return
+    run_git(["branch", "-d", br])
+    data.pop(key, None)
+    save_json(trust_path(), data)
+    print("KEPT: %s merged into %s, and its branch deleted" % (br, base))
 
 
 def sandbox_name():
@@ -7874,12 +8008,14 @@ def trust_until_text(t):
 def trust_line():
     """The footer line of a trusted run: there the AI learns that it applies its own edits and commits, and when that ends."""
     t = trust_for(CURRENT_SESSION)
+    if t and t.get("checkpoint"):
+        print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s; the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"]))
     if t:
         print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
 
 
 def trust_cli():
-    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
+    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | keep | discard | rollback <commit>. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
     args = sys.argv[1:]
     i = args.index("--trust")
     rest, j = [], i + 1
@@ -7903,16 +8039,23 @@ def trust_cli():
             return
     err = enter_workspace(arg_value("--workspace"))
     if err:
-        print("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | " + err)
+        print("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | keep | discard | rollback <commit> | " + err)
         return
     data = load_json(trust_path(), {}) or {}
     key, word = trust_key(), (rest[0] if rest else "show")
     if word.lower() == "off":
         if (data.get(key) or {}).get("sandbox"):
             sandbox_stop()
-        data.pop(key, None)
+        cp = (data.get(key) or {}).get("checkpoint")
+        # Comment (decision): ending trust keeps its checkpoint, so the user can still review, keep, discard or roll back the trusted work afterwards
+        if cp:
+            data[key] = {"checkpoint": cp}
+        else:
+            data.pop(key, None)
         os.makedirs(home_dir(), exist_ok=True)
         save_json(trust_path(), data)
+    elif word.lower() in ("review", "keep", "discard", "rollback"):
+        return checkpoint_cli(data, key, word.lower(), rest[1:])
     elif word.lower() != "show":
         try:
             hours = float(rest[1]) if len(rest) > 1 else None
@@ -7928,6 +8071,10 @@ def trust_cli():
         if not rec.get("host_session_id"):
             print("  [REFUSED] session %s has no host chat (Claude Code, OpenCode): only a chat a host app runs can be trusted, since a pasted chat already runs every script at your terminal. Nothing changed." % word)
             return
+        cp, err = checkpoint_start(word, (data.get(key) or {}).get("checkpoint"))
+        if err:
+            print("  [REFUSED] %s. Trust was not switched on and nothing changed." % err)
+            return
         if (data.get(key) or {}).get("sandbox"):
             sandbox_stop()
         sb = None
@@ -7935,11 +8082,15 @@ def trust_cli():
             print("  starting the sandbox (Docker image %s; the first start may pull the image)..." % image)
             err = sandbox_start(image)
             if err:
-                print("  [REFUSED] %s. Trust was not switched on." % err)
+                if cp:
+                    data[key] = {"checkpoint": cp}
+                    os.makedirs(home_dir(), exist_ok=True)
+                    save_json(trust_path(), data)
+                print("  [REFUSED] %s. Trust was not switched on%s." % (err, (" (the project stays on its checkpoint branch %s)" % cp["branch"]) if cp else ""))
                 return
             sb = {"image": image, "container": sandbox_name()}
         now = time.time()
-        data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb}
+        data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
         os.makedirs(home_dir(), exist_ok=True)
         save_json(trust_path(), data)
     t = data.get(key)
@@ -7947,6 +8098,9 @@ def trust_cli():
         print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
     else:
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
+    cp = (data.get(key) or {}).get("checkpoint")
+    if cp:
+        print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review lists it, then --trust keep (merge into %s), discard (back to %s, the work stays on its branch) or rollback <commit>" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
 
 def agent_allow_cli():
     """User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear. Keeps this project's agent-mode @RUN allowlist on this machine, outside the project; a script can never run it."""
@@ -8067,6 +8221,10 @@ def new_turn_cli():
         save_json(agent_turn_path(), data)
     print("AGENT TURN %d starts%s: the next harness run in it briefs the full standing rules once | harness session: %s" % (
         t["turn"], " for host session " + hid if hid else "", t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
+    try:
+        checkpoint_highlight()
+    except Exception:
+        pass
 
 def agent_quiet(rules, briefs):
     """Agent mode only: the tags of standing rules this prompt turn already briefed and that have not changed or newly triggered since, so the footer does not repeat them. The first run of a turn for a session records the briefing (rule fingerprint and why it is expanded) and hides nothing; the chat flow always gets an empty set."""
@@ -8085,6 +8243,29 @@ def agent_quiet(rules, briefs):
             return set()
         snap = rec.get("turn_rules") or {}
     return {tag for tag, v in now.items() if snap.get(tag) == v}
+
+def footer_repeat():
+    """True when this auto-shell run is not the first of the user's current prompt in this session, so the footer's goal, notes and rules were printed already in this prompt. Marks the prompt as briefed."""
+    hid = host_session_id()
+    if not (agent_mode() and hid):
+        return False
+    data = load_json(agent_turn_path(), {}) or {}
+    h = (data.get("hosts") or {}).get(hid) or {}
+    mark = "%s:%s" % (h.get("turn", 0), CURRENT_SESSION or "")
+    if h.get("footer_mark") == mark:
+        return True
+    h["footer_mark"] = mark
+    data.setdefault("hosts", {})[hid] = h
+    os.makedirs(HARNESS_DIR, exist_ok=True)
+    save_json(agent_turn_path(), data)
+    return False
+
+
+def rules_seen_peek():
+    """The rule fingerprints this chat saw last, read without replacing them (rules_seen replaces them)."""
+    rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
+    return rec.get("rules_seen" + ("_agent" if agent_audience() else "")) or {}
+
 
 def rules_seen(rules):
     """(rule fingerprints this chat saw last time, the mode it saw them in), replaced by the current ones; after a switch to git the no-git record is read once. Without a session nothing is kept."""
@@ -8148,6 +8329,7 @@ def brief_reason(conds):
 
 def print_footer_body(state):
     """Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode."""
+    repeat = False
     if state is not None:
         print("\n=== NEXT SCRIPT NUMBER: %d ===" % (state["last_num"] + 1))
         if PING_ONLY:
@@ -8155,13 +8337,16 @@ def print_footer_body(state):
         if CURRENT_PART and CURRENT_PART[0] < CURRENT_PART[1]:
             print("=== PART %d of %d: the goal, notes and standing rules follow after part %d ===" % (CURRENT_PART[0], CURRENT_PART[1], CURRENT_PART[1]))
             return
-        print_goal(state)
+        repeat = footer_repeat()
+        if not repeat:
+            print_goal(state)
         compact_hide_pinned = False
         if bool(CURRENT_SESSION) and compact_on():
             _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
             _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
-        print_footer_notes(hide_pinned=compact_hide_pinned)
+        if not repeat:
+            print_footer_notes(hide_pinned=compact_hide_pinned)
         print_footer_campaigns()
         print_footer_links()
     try:
@@ -8190,7 +8375,14 @@ def print_footer_body(state):
         account_hint()
     if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:
         print("=== LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next ===" % LOOP_AT)
-    if rules:
+    # Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks
+    quiet_turn = False
+    if rules and repeat:
+        seen = rules_seen_peek()
+        quiet_turn = not (L1_REFRESH or brief_reason(["failed"]) or any(seen.get(tag) != rule_hash(body) for tag, body in rules))
+    if quiet_turn:
+        print("=== goal, notes and standing rules: unchanged since this prompt's first run, so not repeated (@L1_REFRESH prints them again) ===")
+    if rules and not quiet_turn:
         print("=== L1 CONTRACT (standing rules; apply, never echo) ===")
         before, before_mode = rules_seen(rules)
         changed = [tag for tag, body in rules if tag in before and before[tag] != rule_hash(body)]
@@ -8300,6 +8492,8 @@ def print_footer_body(state):
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
             print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP pat | in glob")
+    if quiet_turn:
+        return
     if state is not None:
         try:
             kb_hint()
@@ -9384,11 +9578,17 @@ def menu_trust():
         print("  %d) %s | aim: %s | last %s | %s session %s" % (i, n, reg[n].get("aim") or "not set", ago_text(reg[n].get("last_active")), reg[n].get("host") or "agent", reg[n]["host_session_id"]))
     if not hosted:
         print("  no chat a host app runs has worked in this project yet")
-    print("  type a number to trust that chat, o to switch trust off, b to go back")
+    print("  type a number to trust that chat, o to switch trust off, r to review its checkpoint, k to keep that work, d to discard it, x to roll it back to a commit, b to go back")
     ans = ask_line("choose: ")
     if ans is None or ans.lower() in ("", "b", "back"):
         return
-    if ans.lower() == "o":
+    if ans.lower() in ("r", "k", "d"):
+        run_cli_as(trust_cli, "--trust", {"r": "review", "k": "keep", "d": "discard"}[ans.lower()])
+    elif ans.lower() == "x":
+        c = ask_line("roll back to which commit (from the review): ")
+        if c:
+            run_cli_as(trust_cli, "--trust", "rollback", c.strip())
+    elif ans.lower() == "o":
         run_cli_as(trust_cli, "--trust", "off")
     elif ans.isdigit() and 1 <= int(ans) <= len(hosted):
         hours = ask_line("for how many hours (Enter = no end time, until you switch it off): ")

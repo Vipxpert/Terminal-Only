@@ -15,7 +15,7 @@ Optionally, allow at your own terminal each command the AI may run through `@RUN
 - **Prompt hook:** reads the session's project folder, finds the Terminal-Only project from it (the nearest folder with `.llm_harness/`, never the install or home folder), and only there starts a harness turn with the message id, appends `MODE: auto-shell` and the briefing, and rejects the prompt if the turn cannot start.
 - **Tool hook (`execute.before`):** only in a Terminal-Only project, allows only the `shell` tool running exactly one single-quoted here-string piped into `python` and the installed `harness.py`; every other tool, and every other command, is rejected with the way to do it through the harness. Subagents and child sessions run the same hook. If the session's folder cannot be read, nothing is blocked.
 - **Shell hook:** sets the auto-shell environment for the AI's shell commands.
-- In auto-shell the harness itself refuses terminal questions, any `@RUN` not on the allowlist, and every git change; the AI asks you in its reply for anything that needs approval.
+- In auto-shell the harness itself refuses terminal questions, any `@RUN` not on the allowlist, and every git change (file edits and commits too, unless you trusted that chat with `--trust`; see Trust while you are away in the main README); the AI asks you in its reply for anything that needs approval.
 
 ## Emergency exit
 
