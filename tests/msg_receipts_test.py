@@ -59,16 +59,31 @@ def main():
     t.join()
     check("chat-mode @WAIT_MSG blocks until both broadcast recipients reach done", "[WAIT_MSG] reached" in waited and "beta: completed (beta ok)" in waited and "gamma: completed (gamma ok)" in waited, waited)
 
-    def reply_later():
-        time.sleep(0.35)
-        run(ws, "beta", CHAT, "@MESSAGE alpha | answer from beta")
+    stamps = {}
 
+    def reply_later():
+        # Comment (order): reply only once alpha's question is stored; a fixed sleep let the reply race ahead of the question when the full parallel run slowed alpha's start, and the reply then answered nothing alpha waited on
+        box = os.path.join(ws, ".llm_harness", "messages.json")
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                with open(box, encoding="utf-8") as f:
+                    if "quick question" in f.read():
+                        break
+            except OSError:
+                pass
+            time.sleep(0.1)
+        stamps["reply_start"] = time.time()
+        stamps["reply_out"] = run(ws, "beta", CHAT, "@MESSAGE alpha | answer from beta")
+        stamps["reply_end"] = time.time()
+
+    stamps["alpha_start"] = time.time()
     t2 = threading.Thread(target=reply_later)
     t2.start()
     # Comment (workaround): beta's reply is a whole new harness process; during the full parallel run starting one can take seconds, so a 4s wait failed about one run in two; the wait returns on the reply, so a long limit costs nothing when it arrives fast
     sw = run(ws, "alpha", CHAT, "@MESSAGE beta | quick question", "@WAIT_MSG last | done | 20")
     t2.join()
-    check("same-turn @MESSAGE + @WAIT_MSG last wakes on reply and delivers it", "[REPLY]" in sw and "answer from beta" in sw and "[WAIT_MSG] reached" in sw, sw)
+    check("same-turn @MESSAGE + @WAIT_MSG last wakes on reply and delivers it", "[REPLY]" in sw and "answer from beta" in sw and "[WAIT_MSG] reached" in sw, "TIMING alpha_end=%.1f reply_start=%.1f reply_end=%.1f (seconds after alpha started)\nALPHA: %s\nBETA: %s" % (time.time() - stamps["alpha_start"], stamps.get("reply_start", 0) - stamps["alpha_start"], stamps.get("reply_end", 0) - stamps["alpha_start"], " / ".join(l.strip() for l in sw.splitlines() if re.search(r"WAIT|REPLY|M-\d|answer|SENT|reached|timed", l)), " / ".join(l.strip() for l in stamps.get("reply_out", "").splitlines() if re.search(r"M-\d|SENT|reply|REPLY", l))))
 
     to_out = run(ws, "alpha", CHAT, "@MESSAGE beta | hang test", "@WAIT_MSG last | done | 0.2")
     hm = re.search(r"\[(M-\d+)\]", to_out)
