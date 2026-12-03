@@ -146,7 +146,7 @@ def main():
     run(tw, AGENT, *edit("r1", "r2"))
     run(tw, AGENT, "@GIT_COMMIT fix: r2", "/a.txt", "@END_GIT_COMMIT")
     out = trust(user_env, "rollback", r1[:7])
-    check("rollback while trusted switches trust off itself first", "[TRUST OFF]" in out and "off (auto-shell" in trust(user_env, "show"), out)
+    check("rollback while trusted switches trust off itself first, then rolls back", "[TRUST OFF]" in out and "ROLLED BACK" in out, out)
     check("--trust rollback drops later commits and keeps them on a backup branch", git("rev-parse", "HEAD").strip() == r1 and "before-rollback" in git("branch") and "r1" in read_a(), (out, git("log", "--format=%h %s")))
     fenv = dict(AGENT, LLM_HARNESS_HOST_SESSION="h9")
     footer = lambda n: subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [P: footer %d]\n@WORKSPACE %s\n@SESSION fox | footer check\n@GREP first line\n" % (n, ws)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=fenv).stdout.decode("utf-8", "replace")
