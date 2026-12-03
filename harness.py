@@ -1007,26 +1007,26 @@ def parse_payload(txt):
                 who, text, own = note_audience(arg)
                 P["notes"].append({"action": "add", "text": text, "for": who, "own": own})
         elif d == "NOTE_EDIT":
-            nm = re.match(r"^(N\d+)\s+(.+)$", arg)
+            nm = re.match(r"^([NG]\d+)\s+(.+)$", arg)
             if not nm:
                 P["warnings"].append("expected '@NOTE_EDIT <note-id> <text>'")
             else:
                 who, text, own = note_audience(nm.group(2))
                 P["notes"].append({"action": "edit", "id": nm.group(1).upper(), "text": text, "for": who, "own": own})
         elif d == "NOTE_BRIEF":
-            bm = re.match(r"^(N\d+)\s*\|?\s*(.+)$", arg, re.IGNORECASE)
+            bm = re.match(r"^([NG]\d+)\s*\|?\s*(.+)$", arg, re.IGNORECASE)
             if not bm:
                 P["warnings"].append("expected '@NOTE_BRIEF <note-id> | <short text>'")
             else:
                 P["notes"].append({"action": "brief", "id": bm.group(1).upper(), "short": bm.group(2).strip()})
         elif d == "NOTE_PIN":
-            pm = re.match(r"^(N\d+)\s+(.+)$", arg, re.IGNORECASE)
+            pm = re.match(r"^([NG]\d+)\s+(.+)$", arg, re.IGNORECASE)
             if not pm:
-                P["warnings"].append("expected '@NOTE_PIN <note-id> <*, names, all or own>'")
+                P["warnings"].append("expected '@NOTE_PIN <note-id> <*, names, all, own, machine or machine current>'")
             else:
                 P["notes"].append({"action": "pin", "id": pm.group(1).upper(), "aud": pm.group(2).strip()})
         elif d == "NOTE_REMOVE":
-            if not re.fullmatch(r"N\d+", arg, re.IGNORECASE):
+            if not re.fullmatch(r"[NG]\d+", arg, re.IGNORECASE):
                 P["warnings"].append("expected '@NOTE_REMOVE <note-id>'")
             else:
                 P["notes"].append({"action": "remove", "id": arg.upper()})
@@ -4021,6 +4021,9 @@ def touch_session(P):
                     orec["merged_from"] = [m for m in orec["merged_from"] if m != P["session"]]
                     print("=== MERGED: session %s was taken over by %s%s (its scope, notes and queues moved there); this chat starts again with nothing claimed: check @SESSIONS and ask the user before changing anything ===" % (P["session"], owner, chat_link(owner)))
         rec = reg.get(P["session"], {})
+        # Comment (decision): kept so a machine note pinned to 'machine current' can tell chats that existed at the pin from later ones
+        if P["session"] not in reg:
+            rec["created"] = time.time()
         claimed = False if P.get("unclaimed_now") else rec.pop("unclaimed", False)
         if claimed:
             rec["link_asked"] = False
@@ -7570,6 +7573,16 @@ def print_footer_notes(hide_pinned=False):
                 hidden_pinned.append(note["id"])
             else:
                 print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", brief_text(note)))
+    try:
+        machine, _ = load_workspace_notes(machine_notes_path())
+    except (OSError, ValueError):
+        machine = []
+    for note in machine:
+        if machine_note_for(note, CURRENT_SESSION):
+            if hide_pinned:
+                hidden_pinned.append(note["id"])
+            else:
+                print("=== NOTE %s (the user's, pinned to every chat on this machine%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", brief_text(note)))
     if hidden_pinned:
         print("=== PINNED NOTES: %d omitted during compact L1 (%s; @NOTE_LIST to view, restored on @L1_REFRESH) ===" % (len(hidden_pinned), ", ".join(hidden_pinned)))
 
@@ -8041,7 +8054,7 @@ def mode_label():
 
 
 NOTE_HEADER_RE = re.compile(r"^<!-- llm_harness_notes_next_id: (\d+) -->$")
-NOTE_ENTRY_RE = re.compile(r"^- \[(N\d+)\] (.+)$")
+NOTE_ENTRY_RE = re.compile(r"^- \[([NG]\d+)\] (.+)$")
 
 
 def note_audience(arg):
@@ -8070,12 +8083,81 @@ def note_for(note, session):
     who = note.get("for")
     return not who or bool(session) and any(fnmatch.fnmatchcase(session.lower(), w.lower()) for w in who)
 
-def load_workspace_notes():
-    """Load (notes, next_id); refuse to overwrite a manually damaged notes file."""
-    if not os.path.isfile(WORKSPACE_NOTES_PATH):
+def machine_notes_path():
+    """The per-user file of machine notes (G### ids), shown to chats in every project on this machine."""
+    # Comment (constraint): never named notes.md: a project opened at the home folder keeps its own notes at ~/.llm_harness/notes.md, the same folder
+    return os.path.join(home_dir(), "machine_notes.md")
+
+def machine_note_for(note, session):
+    """A machine note reaches every chat with a session in any project ('*'), or only the chats that existed when it was pinned ('since <time>')."""
+    if not session:
+        return False
+    who = note.get("for") or ["*"]
+    if who == ["*"]:
+        return True
+    m = re.match(r"since ([\d.]+)$", who[0])
+    if not m:
+        return False
+    rec = load_json(sessions_path(), {}).get(session)
+    if not rec:
+        return False
+    # Comment (decision): a record without a creation time predates the stamp, so it counts as a chat that already existed
+    return float(rec.get("created", 0)) < float(m.group(1))
+
+def pin_machine_note(note_id, low):
+    """@NOTE_PIN for machine notes: 'machine' = every chat on this machine, new ones too; 'machine current' = only the chats that exist now; a project note becomes a machine note only after the user agrees at the terminal; a machine note pinned to any other audience returns to this project."""
+    mpath = machine_notes_path()
+    mnotes, mnext = load_workspace_notes(mpath)
+    pnotes, pnext = load_workspace_notes()
+    words = low.split()
+    if words[0] == "machine":
+        current = words[1:2] in (["current"], ["now"], ["existing"])
+        who = ["since %.3f" % time.time()] if current else ["*"]
+        shown = "the chats on this machine that exist now, not chats that appear later" if current else "every chat on this machine, in every project, new ones too"
+        if note_id.startswith("G"):
+            found = next((n for n in mnotes if n["id"] == note_id), None)
+            if found is None:
+                print("  [NOTE ERROR] machine note not found: %s" % note_id)
+                return
+            found["for"], found["own"] = who, False
+            write_workspace_notes(mnotes, mnext, mpath)
+            print("  [NOTE PINNED] %s -> %s" % (note_id, shown))
+            return
+        found = next((n for n in pnotes if n["id"] == note_id), None)
+        if found is None:
+            print("  [NOTE ERROR] note ID not found: %s" % note_id)
+            return
+        # Comment (decision): only the user's answer at the terminal makes a project note machine-wide, since it then reaches every project's chats; switching a machine note between new-chats-too and existing-only asks nothing
+        ans = ask_console("\nThe AI asks to make note %s machine-wide: %s\n  What this is: the note moves from this project to %s and shows in the footer of %s.\nPress Enter to agree, or type n to keep it in this project: " % (note_id, found["text"][:200], mpath, shown))
+        if ans is None:
+            print("  [NOTE NOT CHANGED] making a note machine-wide needs you at a terminal to answer. Nothing changed.")
+            return
+        if ans.strip().lower() not in ("", "y", "yes"):
+            print("  [NOTE NOT CHANGED] %s stays in this project." % note_id)
+            return
+        new_id = "G%03d" % mnext
+        mnotes.append({"id": new_id, "text": found["text"], "for": who, "own": False})
+        write_workspace_notes(mnotes, mnext + 1, mpath)
+        write_workspace_notes([n for n in pnotes if n["id"] != note_id], pnext)
+        print("  [NOTE PINNED] %s is now machine note %s -> %s" % (note_id, new_id, shown))
+        return
+    found = next((n for n in mnotes if n["id"] == note_id), None)
+    if found is None:
+        print("  [NOTE ERROR] machine note not found: %s" % note_id)
+        return
+    new_id = "N%03d" % pnext
+    pnotes.append({"id": new_id, "text": found["text"], "for": None, "own": False})
+    write_workspace_notes(pnotes, pnext + 1)
+    write_workspace_notes([n for n in mnotes if n["id"] != note_id], mnext, mpath)
+    print("  [NOTE MOVED] machine note %s is now this project's note %s (for every chat here); pin it with @NOTE_PIN %s <audience>" % (note_id, new_id, new_id))
+
+def load_workspace_notes(path=None):
+    """Load (notes, next_id) from this project's notes.md, or from another notes file (the machine notes); refuse to overwrite a manually damaged notes file."""
+    path = path or WORKSPACE_NOTES_PATH
+    if not os.path.isfile(path):
         return [], 1
 
-    with open(WORKSPACE_NOTES_PATH, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8") as f:
         lines = f.read().splitlines()
 
     next_id, notes, seen = 1, [], set()
@@ -8099,16 +8181,17 @@ def load_workspace_notes():
     return notes, next_id
 
 
-def write_workspace_notes(notes, next_id):
-    """Atomically persist notes while retaining the next ID after removals."""
-    os.makedirs(WORKSPACE_NOTES_DIR, exist_ok=True)
-    tmp = WORKSPACE_NOTES_PATH + ".tmp"
+def write_workspace_notes(notes, next_id, path=None):
+    """Atomically persist notes (this project's, or another notes file such as the machine notes) while retaining the next ID after removals."""
+    path = path or WORKSPACE_NOTES_PATH
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             f.write("<!-- llm_harness_notes_next_id: %d -->\n" % next_id)
             for note in notes:
                 f.write("- [%s] %s%s\n" % (note["id"], note_mark(note), note["text"]))
-        os.replace(tmp, WORKSPACE_NOTES_PATH)
+        os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -8121,9 +8204,13 @@ def print_workspace_notes(query=None):
     except (OSError, ValueError) as exc:
         print("WARNING: could not read workspace notes: %s" % exc)
         return
+    try:
+        notes = notes + [dict(n, machine=True) for n in load_workspace_notes(machine_notes_path())[0]]
+    except (OSError, ValueError):
+        pass
 
     words = (query or "").lower().split()
-    if len(words) == 1 and re.fullmatch(r"n\d+", words[0]):
+    if len(words) == 1 and re.fullmatch(r"[ng]\d+", words[0]):
         notes = [n for n in notes if n["id"].lower() == words[0]]
     elif words:
         notes = [n for n in notes if all(w in ("%s %s" % (" ".join(n.get("for") or []), n["text"])).lower() for w in words)]
@@ -8132,14 +8219,16 @@ def print_workspace_notes(query=None):
         print("(none)")
         return
     for note in notes:
-        print("  [%s] %s%s" % (note["id"], note_mark(note), note["text"]))
+        print("  [%s] %s%s%s" % (note["id"], "[machine] " if note.get("machine") else "", note_mark(note), note["text"]))
 
 
 def execute_note_ops(ops):
     """Apply note commands and print confirmation plus the resulting workspace notes."""
     for op in ops:
         try:
-            notes, next_id = load_workspace_notes()
+            # Comment (decision): a G### id is a machine note, kept in the per-user machine_notes.md instead of this project's notes.md
+            npath = machine_notes_path() if str(op.get("id") or "").upper().startswith("G") else None
+            notes, next_id = load_workspace_notes(npath)
             action = op["action"]
 
             if action == "list":
@@ -8171,16 +8260,19 @@ def execute_note_ops(ops):
                     found["for"], found["own"] = [CURRENT_SESSION], True
                 elif op.get("for") is not None:
                     found["for"], found["own"] = op["for"], False
-                write_workspace_notes(notes, next_id)
+                write_workspace_notes(notes, next_id, npath)
                 print("  [NOTE EDITED] %s" % op["id"])
 
             elif action == "pin":
+                aud = re.sub(r"(?i)^(pin|for)\s+", "", op["aud"].strip())
+                low = aud.lower()
+                if op["id"].startswith("G") or low.split()[0] == "machine":
+                    pin_machine_note(op["id"], low)
+                    continue
                 found = next((n for n in notes if n["id"] == op["id"]), None)
                 if found is None:
                     print("  [NOTE ERROR] note ID not found: %s" % op["id"])
                     continue
-                aud = re.sub(r"(?i)^(pin|for)\s+", "", op["aud"].strip())
-                low = aud.lower()
                 if low in ("all", "plain", "none"):
                     found["for"], found["own"] = None, False
                     shown = "every chat, and runs without a session"
@@ -8205,7 +8297,7 @@ def execute_note_ops(ops):
                         continue
                     found["for"], found["own"] = names, False
                     shown = "every chat with a session, new ones too" if names == ["*"] else ", ".join(names)
-                write_workspace_notes(notes, next_id)
+                write_workspace_notes(notes, next_id, npath)
                 print("  [NOTE PINNED] %s -> %s" % (op["id"], shown))
 
             elif action == "brief":
@@ -8219,7 +8311,7 @@ def execute_note_ops(ops):
                 # Comment (decision): the existing text is kept whole behind the new short part (an old short part is replaced), so briefing a long note never means retyping it; audience, pin and own mark are untouched
                 full = found["text"].split(" || ", 1)[1] if " || " in found["text"] else found["text"]
                 found["text"] = op["short"] + " || " + full
-                write_workspace_notes(notes, next_id)
+                write_workspace_notes(notes, next_id, npath)
                 print("  [NOTE BRIEFED] %s" % op["id"])
 
             elif action == "remove":
@@ -8227,7 +8319,7 @@ def execute_note_ops(ops):
                 if len(kept) == len(notes):
                     print("  [NOTE ERROR] note ID not found: %s" % op["id"])
                     continue
-                write_workspace_notes(kept, next_id)
+                write_workspace_notes(kept, next_id, npath)
                 print("  [NOTE REMOVED] %s" % op["id"])
 
         except (OSError, ValueError) as exc:
@@ -8703,7 +8795,7 @@ def print_card(shell, workspace):
   @NOTE_ADD <text>                                adds a persistent workspace note; '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
   @NOTE_BRIEF <note-id> | <short text>            puts a short version before a note's existing text (footers print only that, with a pointer to @NOTE_LIST <note-id>); a note's old short part is replaced, its audience stays
-  @NOTE_PIN <note-id> <*|names|all|own>           changes only who sees a note, never its text: * every chat with a session (new ones too), current = only the chats that exist now (not later ones), names or patterns, all = a plain note (also for runs without a session), own = this chat's own to-do; a note's text before ' || ' is all footers print, '@NOTE_LIST <note-id>' prints it whole
+  @NOTE_PIN <note-id> <*|names|all|own>           changes only who sees a note, never its text: * every chat with a session (new ones too), current = only the chats that exist now (not later ones), names or patterns, all = a plain note (also for runs without a session), own = this chat's own to-do, machine = every chat in every project on this machine (new ones too), machine current = only the chats on this machine that exist now (switch between the two at any time); making a project note machine-wide asks the user at the terminal and moves it to a G### note in ~/.llm_harness/machine_notes.md, and pinning a G### note to *, names, all or own moves it back to this project; a note's text before ' || ' is all footers print, '@NOTE_LIST <note-id>' prints it whole
   @NOTE_REMOVE <note-id>                          removes an existing note
   @NOTE_LIST [words]                              prints all workspace notes, or those whose category, pins or text contain every word
   @FILE /<path>                                   selects the file for the hunks that follow

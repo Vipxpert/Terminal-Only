@@ -240,6 +240,7 @@
     ├── revisit_test.py ([REVISIT] for rereads of unchanged definitions across ranges, scopes, sessions and side scripts; silence for changed code and within one run)
     ├── stale_read_test.py ([STALE READ] when a read function changed outside the harness before an edit, the edit still applying, silence when the harness made the last change, and @HISTORY showing the session aim)
     ├── run_record_test.py (@RUN commands and exit codes kept in the script's journal record and shown by @HISTORY as checks, none ran for an edit-only script, and IDLE on a session with no script for days)
+    ├── note_machine_test.py (a G### machine note in every project's footers, 'machine current' hiding it from later chats and 'machine' showing it again, switched live, and @NOTE_LIST listing it)
     ├── scopes_test.py (Two sessions with write scopes: overlap refusal, one-time announcements, refused edits into another scope, @RUN alerts, the user's grant, session-limited undo, scope release)
     ├── session_merge_test.py (--merge <from> <into> absorbs a dead or released session's scope, grants, uncommitted history ownership, pinned notes, verdicts, and delegations into an active session)
     ├── symbol_scope_test.py (Scopes on single methods, # Stage anchors and tree node paths: sibling nodes stay free, edits inside an owned node are refused, enclosing parents overlap; folder scopes with a depth)

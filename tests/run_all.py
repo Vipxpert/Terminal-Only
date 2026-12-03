@@ -5,7 +5,7 @@ Usage: python tests/run_all.py [path to harness.py]
 Without an argument each suite tests the installed copy (~/.llm_harness/harness.py); with one, every suite tests that file, which is what the GitHub Actions workflow does. Exit code 0 only when every suite passed.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import glob, os, re, subprocess, sys, threading, time
+import glob, os, re, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = ("PASS", "FAIL", "SKIP")
@@ -16,7 +16,7 @@ KINDS = ("PASS", "FAIL", "SKIP")
 
 
 HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
-SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3")
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"))
 
 
 import json, tempfile

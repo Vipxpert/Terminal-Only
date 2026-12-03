@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat: machine notes: `@NOTE_PIN <id> machine` moves a note (after the user agrees at the terminal) to `~/.llm_harness/machine_notes.md` as `G###`, shown to every chat in every project on this machine; `@NOTE_PIN G### machine current` limits it to the chats that exist now and `machine` opens it to new ones again, switched live; pinning a `G###` note to `*`, names, `all` or `own` brings it back to the project; the test runner gives suites a private home folder.
+
 - fix: `@GIT_TAG` accepts two-part versions like `v3.17`, a refused tag no longer stops the script's other git steps (a branch push still runs), and a missing `@WORKSPACE` says that `@REDO` needs it too.
 
 ## 3.17 (2026-12-02)
