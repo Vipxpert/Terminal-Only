@@ -1289,6 +1289,11 @@ def execute_ops(ops):
                 continue
             lines = text.split("\n")
             at = [i for i in range(op["lo"], min(op["hi"], len(lines))) if op["find"] in lines[i]]
+            if sum(lines[i].count(op["find"]) for i in at) != op["count"] and op["scope"].startswith("TEXT "):
+                # Comment (order): the scope's range was measured before the script ran; an earlier hunk of the same script may have moved it, so it is measured again on the file as it is now
+                lo2, hi2, note2 = resolve_scope(rel, lines, op["scope"][5:].strip())
+                if not note2:
+                    at = [i for i in range(lo2, min(hi2, len(lines))) if op["find"] in lines[i]]
             if sum(lines[i].count(op["find"]) for i in at) != op["count"]:
                 op["status"], op["detail"] = "MISMATCH", "an earlier change in this script moved or altered the matches; send the text replacement in its own script"
                 continue
@@ -1342,6 +1347,13 @@ def execute_ops(ops):
                 op["status"] = "OK"
                 touch(rel)
                 touch(dst)
+
+    # Comment (invariant): a script's file changes apply together or not at all, also when a change fails only here, while being applied (a MISMATCH found after the guard passed): nothing is written, so a later @RUN never runs against a half-patched set of files
+    if any(op.get("status") in ("MISMATCH", "AMBIGUOUS", "MALFORMED") for op in ops):
+        for op in ops:
+            if op.get("status") == "OK":
+                op["status"], op["detail"] = "REFUSED", "not applied: held back because another change in this script did not apply (its reason is on its own line); a script's changes apply together"
+        del dirty[:]
 
     changed = []
     for rel in dirty:
