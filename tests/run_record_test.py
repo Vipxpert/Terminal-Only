@@ -31,7 +31,7 @@ def main():
     run("alpha", *tr("two", "three"))
     out = run("alpha", "@HISTORY alpha")
     hist = out.split("=== HISTORY")[-1]
-    check("@HISTORY shows the checks a script ran after its edits", "echo checked -> exit 0" in hist, out)
+    check("@HISTORY shows the checks a script ran after its edits", "echo checked -> exit 0" in hist and "OUTDATED: files changed since by" in hist, out)
     check("a script with edits and no @RUN says none ran", "none run in this script" in hist, out)
     run("beta", "@GREP three")
     path = os.path.join(WS, ".llm_harness", "sessions.json")

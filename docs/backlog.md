@@ -46,6 +46,9 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - Checks in a second project need a second pasted script: the Unity @KB check was skipped three times in one session. A read-only probe of another workspace from the same script would remove the second paste. (2026-11-22)
 
 ## Deferred
+- Adapter regression checklist (from ChatGPT): a repeatable trial per host and version covering each native tool, direct Edit/NotebookEdit, shell bypasses, chained commands, subagents and a failed briefing; needs the real Claude Code and OpenCode, so it is a manual run on the owner's machines. (2026-12-03)
+- Cross-project dependencies (from ChatGPT): projects declaring what they produce (an API contract) and what they depend on, so a change names the projects to review; builds on @ATTACH, @PEER and @VERDICT, needs @PLAYBOOK plan-first before any code. (2026-12-03)
+- Idea (from ChatGPT, vague): campaign disagreement consolidation and decision provenance tracking. (2026-12-03)
 - tests/agent_restrict_test.py now uses python or python3, whichever exists, and its shell run falls back to python3; confirm 6/6 on the work desktop, where @RUN uses WSL bash, without the python link. (2026-12-02)
 - N015 remaining: @HELP cards for @INSPECT and @AGENT_ALLOW; the confirmed path of @PEER, @ATTACH and @INSPECT is untested because tests have no terminal. (2026-11-30)
 - Edits in a normal attached folder can be undone with '@UNDO <n> | name::' (built) (the journal is kept under ~/.llm_harness/inspect/<name>-<id>/history with the pre-edit snapshots); still open: @DELETE_FILE, @RENAME and @TEXT_REPLACE there, and attached_context duplicates the state redirect of attached_read (merge them once both are tested). (2026-11-30)

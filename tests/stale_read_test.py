@@ -34,11 +34,18 @@ def main():
     with open(path, "w") as f:
         f.write(text.replace("return 1", "return 10"))
     out = run("alpha", "@SCOPE edit | a.py", *hunk("    return 2", "    return 3"))
-    check("an edit warns when a definition read earlier changed outside the harness", "[STALE READ] /a.py f()" in out, out)
+    check("an edit warns when a definition read earlier changed outside the harness", "[STALE READ] /a.py f()" in out and "edits other code" in out, out)
     with open(path) as f:
         check("the edit still applies", "return 3" in f.read(), out)
     out = run("alpha", *hunk("    return 3", "    return 4"))
     check("no warning when the harness made the last change", "[STALE READ]" not in out and "[OK] /a.py" in out, out)
+    run("alpha", "@PROBE /a.py | Scope | g")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace("    return 4", "    y = 0\n    return 4"))
+    out = run("alpha", *hunk("    return 4", "    return 5"))
+    check("the warning says when the edited function itself changed", "g(), which this script edits" in out, out)
     out = run("alpha", "@HISTORY alpha")
     check("@HISTORY shows the session aim for a script without a title", "stale reads" in out.split("=== HISTORY")[-1], out)
     print("test workspace: " + WS)

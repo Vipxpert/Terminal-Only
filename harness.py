@@ -1248,7 +1248,7 @@ def execute_ops(ops):
                 raw = read_bytes(rel)
                 cur[rel], meta[rel] = decode_bytes(raw)
                 pre[rel] = {"raw": raw, "mode": os.stat(rel).st_mode & 0o777}
-                warn_stale_reads(rel, cur[rel], raw)
+                warn_stale_reads(rel, cur[rel], raw, [o.get("scope") or "" for o in ops if safe_rel(o.get("file") or "") == rel])
             else:
                 cur[rel], meta[rel], pre[rel] = None, None, {"raw": None, "mode": None}
         return cur[rel]
@@ -3634,7 +3634,7 @@ def note_inspection(rel, lines, a, b):
         print("  [REVISIT] ... and %d more unchanged definitions read before" % (len(again) - 6))
     show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
 
-def warn_stale_reads(rel, text, raw):
+def warn_stale_reads(rel, text, raw, edited=()):
     """Before a script edits a file, name the definitions this session read earlier that changed since outside the harness (the user's editor, another tool), so the AI rereads them before trusting what it remembers; a warning only, the edit still applies."""
     if not CURRENT_SESSION or text is None:
         return
@@ -3652,8 +3652,13 @@ def warn_stale_reads(rel, text, raw):
         span = units.get(name[:-2])
         if span and hashlib.sha1("\n".join(lines[span[0]:span[1]]).encode("utf-8", "surrogateescape")).hexdigest() != v.get("fp"):
             stale.append((name, v))
+    scopes = [s.replace("TEXT", "", 1).strip() for s in edited if s and s not in ("TOP", "TEXT")]
     for name, v in stale[:6]:
-        print("  [STALE READ] /%s %s changed outside the harness since this session read it (%s): reread it before trusting what you remember; the edit still applies" % (rel, name, v.get("script") or "?"))
+        base = name[:-2]
+        if any(base == s or base.endswith("." + s) or s.endswith("." + base) for s in scopes):
+            print("  [STALE READ] /%s %s, which this script edits, changed outside the harness since this session read it (%s): reread it before trusting what you remember; the edit still applies" % (rel, name, v.get("script") or "?"))
+        else:
+            print("  [STALE READ] /%s %s changed outside the harness since this session read it (%s), but this script edits other code in the file; the edit still applies" % (rel, name, v.get("script") or "?"))
 
 _VERDICT_SHOWN = set()
 
@@ -8675,6 +8680,7 @@ def history_listing(arg):
         print("\n=== HISTORY ===\n  expected '@HISTORY <session> [| files] [| n]'")
         return
     print("\n=== HISTORY: %s ===" % session)
+    every = [r for r in (load_json(hp, None) for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json"))) if r]
     shown = 0
     for hp in sorted(glob.glob(os.path.join(HISTORY_DIR, "*.json")), reverse=True):
         rec = load_json(hp, None)
@@ -8694,7 +8700,10 @@ def history_listing(arg):
         age = ("%dm ago" % (secs // 60)) if secs < 3600 else ("%dh ago" % (secs // 3600)) if secs < 86400 else ("%dd ago" % (secs // 86400))
         print("  %s | %s | %s | %s" % (rec.get("id") or "?", rec.get("title") or rec.get("aim") or "", age, st))
         runs = rec.get("runs") or []
-        print("    checks: %s" % ("; ".join("%s -> exit %s" % (r.get("cmd"), r.get("exit")) for r in runs[-3:]) if runs else "none run in this script"))
+        later = [r for r in every if (r.get("num") or 0) > (rec.get("num") or 0) and r.get("files")]
+        # Comment (decision): a check proves only the code it ran on; once a later script changed files it stays in the history but is marked outdated, so an old pass is not read as proof of the current code
+        stale = (" | OUTDATED: files changed since by %s%s" % (", ".join(r.get("id") or "?" for r in later[:3]), " and %d more" % (len(later) - 3) if len(later) > 3 else "")) if runs and later else ""
+        print("    checks: %s%s" % ("; ".join("%s -> exit %s" % (r.get("cmd"), r.get("exit")) for r in runs[-3:]) if runs else "none run in this script", stale))
         if show_files and files:
             print("    files: %s" % ", ".join(sorted(files.keys())))
         shown += 1
