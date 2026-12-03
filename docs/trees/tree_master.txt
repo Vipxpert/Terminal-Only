@@ -168,7 +168,7 @@
     ├── audience_rules_test.py (The last-seen rules are kept per audience so one run by the auto-shell AI and one by the user's terminal do not flag [CHANGED], a refused session directive in auto-shell prints the refused line for the user, and a missing-workspace refusal names the folder it ran in; temp workspace)
     ├── text_replace_shift_test.py (A whole-file @TEXT_REPLACE still matches after an earlier hunk in the same script added a line above its target; temp workspace)
     ├── payload_escape_test.py (A character spelled as an escape in a script is decoded before matching, so an edit can match on-disk text that holds an em dash; temp workspace)
-    ├── mismatch_hint_test.py (A hunk whose OLD text is not on disk is reported as a mismatch with a hint to use @TEXT_REPLACE for one long line; temp workspace)
+    ├── mismatch_hint_test.py (A hunk whose OLD text is not on disk is reported as a mismatch with a hint to use @TEXT_REPLACE for one long line, and an OLD whose ? marks stand for non-ASCII characters lost on the way in is told so; temp workspace)
     ├── run_path_test.py (A run through bash has ~/.cargo/bin in front of PATH; skipped on Windows, where runs use PowerShell; temp workspace)
     ├── grep_window_test.py (A long matching line is shown around the match with ... where it was cut, and a short line whole; temp workspace)
     ├── run_timeout_test.py (A run past its limit is reported as stopped and @HELP RUN says no limit in a manual chat and 300s in auto-shell; temp workspace)

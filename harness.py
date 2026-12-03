@@ -626,6 +626,20 @@ def reindent(disk_first, needle_first, repl_lines):
             out.append(unit * max(0, width(rl[:indent_of(rl)]) + delta) + rl.lstrip())
     return out
 
+def lost_chars_line(lines, needle):
+    """Where OLD would match if each '?' in it were one non-ASCII character lost on the way in (Windows PowerShell 5.1 pipes a script to Python as ASCII, so box glyphs, accents and emoji arrive as '?'): the 0-based line, or None."""
+    rows = [l.strip() for l in needle if l.strip()]
+    if not rows or not any("?" in r for r in rows):
+        return None
+    pats = [re.compile("^" + "".join("(?:\\?|[^\\x00-\\x7f])" if ch == "?" else re.escape(ch) for ch in r) + "$") for r in rows]
+    body = [(i, l.strip()) for i, l in enumerate(lines) if l.strip()]
+    for k in range(len(body) - len(pats) + 1):
+        got = [body[k + j][1] for j in range(len(pats))]
+        if all(p.match(g) for p, g in zip(pats, got)) and any(ord(c) > 127 for g in got for c in g):
+            return body[k][0]
+    return None
+
+
 def apply_match(rel, content, scope, find_s, repl_s):
     """Scope-first unique matching. -> (new_content, status, detail); status is OK / ALREADY APPLIED / MISMATCH / AMBIGUOUS."""
     lines = content.split("\n")
@@ -664,6 +678,10 @@ def apply_match(rel, content, scope, find_s, repl_s):
             rh = find_exact(lines, repl, a, b) or find_fuzzy(lines, repl, a, b)
             if len(rh) == 1:
                 return content, "ALREADY APPLIED", None
+    # Comment (decision): a '?' that stands where the file has a non-ASCII character means the script lost it on the way in, not that the AI misread the file; saying so stops the AI from resending the same OLD again
+    lost = lost_chars_line(lines, needle)
+    if lost is not None:
+        return content, "MISMATCH", "line %d matches once each '?' in OLD stands for one non-ASCII character: the script's non-ASCII text arrived as '?' (Windows PowerShell 5.1 pipes it to Python as ASCII), so keep OLD and NEW ASCII: anchor on an ASCII-only line, @TEXT_REPLACE an ASCII piece of the line, and in a tree file write |-- and `-- for the connectors" % (lost + 1)
     if len(needle) == 1 and needle[0].strip():
         part = [i for i, l in enumerate(lines) if needle[0].strip() in l and l.strip() != needle[0].strip()]
         if len(part) == 1:

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(hunks): a hunk whose OLD only fails because its non-ASCII characters arrived as '?' (Windows PowerShell 5.1 pipes scripts to Python as ASCII) now says so, names the line it would match, and says to keep OLD and NEW ASCII (|-- connectors in tree files)
+
 - feat(new-file): '@NEW_FILE /<new> from /<old>' copies a file in one line, and later hunks in the script change the copy; a new file that mostly repeats one in its folder is flagged with how to send only the change; the advisor's footer says to change mockups with hunks, never by resending the page
 - fix(help): @WAIT_MSG's help said it waits up to 90s by default, which misled chats into reporting a 90-second timeout; it now states the real default (until answered in the chat flow, 600s in auto-shell)
 
