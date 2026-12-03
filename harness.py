@@ -1465,6 +1465,15 @@ def record_run(cmd, code):
     if rec and rec.get("id") == CURRENT_SCRIPT:
         rec["runs"] = (rec.get("runs") or []) + [{"cmd": cmd.splitlines()[0][:120], "exit": code}]
         save_json(path, rec)
+    # Comment (decision): the session keeps its last 5 runs too, read-only scripts included, since a chat often tests in a script that changes nothing; a milestone reads them as evidence
+    if m and CURRENT_SESSION:
+        with state_lock():
+            reg = load_json(sessions_path(), {})
+            if CURRENT_SESSION in reg:
+                log = reg[CURRENT_SESSION].setdefault("checks", [])
+                log.append({"script": CURRENT_SCRIPT, "num": int(m.group(1)), "cmd": cmd.splitlines()[0][:120], "exit": code, "time": time.time()})
+                reg[CURRENT_SESSION]["checks"] = log[-5:]
+                save_json(sessions_path(), reg)
 
 def drain_console(fi):
     """Throw away input already waiting at the terminal (a second paste, keys typed ahead), so only what the user types after the question counts."""
@@ -4443,7 +4452,7 @@ def print_sessions(current, full=False):
         print("=== BORROWING (this chat holds %s's work: %s; it stays %s's: after each finished step record it with @MILESTONE <what is done>, so a lost chat leaves a trail; when done, @RETURN %s | <what was done>) ===" % (b["from"], ", ".join("/" + p for p in b.get("paths", [])[:6]), b["from"], b["from"]))
     recent = [m for m in mine.get("milestones", []) if time.time() - m.get("time", 0) < 7 * 86400][-3:]
     if recent:
-        print("=== MILESTONES (what chats that held this session's work recorded as done, a week at most): %s ===" % "; ".join("%s at %s: %s" % (m.get("by"), m.get("script") or "?", m.get("text", "")) for m in recent))
+        print("=== MILESTONES (what chats that held this session's work recorded as done, a week at most): %s ===" % "; ".join("%s at %s: %s%s" % (m.get("by"), m.get("script") or "?", m.get("text", ""), evidence_text(m.get("evidence"))) for m in recent))
     others = sorted(((n, r) for n, r in reg.items() if n != current), key=lambda kv: -kv[1].get("last_active", 0))
     if others:
         # Comment (decision): every footer used to list every registered session with its scope and address, a cost that grows with the number of chats and never shrinks (idle ones stayed); now a count and the names, and the full list only on request (@SESSIONS) or when this chat waits, holds delegated or inherited work, or is braked
@@ -6313,6 +6322,30 @@ def is_borrower():
     except Exception:
         return False
 
+def check_evidence(session):
+    """What the harness itself saw check this session's latest edits: its newest @RUN in or after its last file-changing script, or why there is none; @MILESTONE keeps it, so a claim of done and the observed checks stay apart."""
+    checks = (load_json(sessions_path(), {}).get(session) or {}).get("checks") or []
+    recs = [r for r in (load_json(hp, None) for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json"))) if r and r.get("files") and r.get("session") == session]
+    last = max([r.get("num") or 0 for r in recs] or [0])
+    after = [c for c in checks if c.get("num", 0) >= last]
+    if after:
+        c = after[-1]
+        return {"cmd": c.get("cmd"), "exit": c.get("exit"), "at": c.get("script"), "num": c.get("num", 0)}
+    edit = next((r.get("id") for r in recs if (r.get("num") or 0) == last), None)
+    return {"none": ("no @RUN since its last edit (%s)" % edit) if edit else "no edit or @RUN recorded"}
+
+
+def evidence_text(ev):
+    """A milestone's evidence for the footer: the check and its exit code, OUTDATED once any later script changed files; milestones from before evidence existed show nothing."""
+    if not ev:
+        return ""
+    if ev.get("none"):
+        return " [UNVERIFIED: %s]" % ev["none"]
+    later = sorted(r.get("id") or "?" for r in (load_json(hp, None) for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json"))) if r and r.get("files") and (r.get("num") or 0) > ev.get("num", 0))
+    stale = (", OUTDATED: files changed since by " + ", ".join(later[:3])) if later else ""
+    return " [%s: %s -> exit %s at %s%s]" % ("checked" if ev.get("exit") == 0 else "CHECK FAILED", ev.get("cmd"), ev.get("exit"), ev.get("at"), stale)
+
+
 def milestone_directive(P):
     """@MILESTONE <what is done>: a borrower records a finished step on the session whose work it holds (<owner> | <text> when it borrows from several); the last 20 are kept on the owner's record, so they survive a return, a second borrow and a takeover, and the owner's footer shows the latest."""
     me, text = P.get("session"), (P.get("milestone") or "").strip()
@@ -6333,11 +6366,12 @@ def milestone_directive(P):
         if not target:
             print("  [MILESTONE REFUSED] %s. Nothing recorded." % ("this session borrows no work" if not owners else "it borrows from several sessions (%s): write @MILESTONE <owner> | <what is done>" % ", ".join(owners)))
             return
+        ev = check_evidence(me)
         log = reg[target].setdefault("milestones", [])
-        log.append({"by": me, "script": CURRENT_SCRIPT, "text": text[:300], "time": time.time()})
+        log.append({"by": me, "script": CURRENT_SCRIPT, "text": text[:300], "time": time.time(), "evidence": ev})
         reg[target]["milestones"] = log[-20:]
         save_json(sessions_path(), reg)
-    print("  [MILESTONE] recorded on %s's session: %s" % (target, text[:120]))
+    print("  [MILESTONE] recorded on %s's session: %s%s" % (target, text[:120], evidence_text(ev)))
 
 def harness_states_line():
     """One handshake line with the switches that change how the harness behaves on this machine for this project; the hidden AUTO line is named only while it is on."""

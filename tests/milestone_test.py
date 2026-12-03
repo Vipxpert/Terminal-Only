@@ -1,5 +1,5 @@
 # /llm_harness/tests/milestone_test.py
-"""Milestone test for llm_harness: only a session that borrows work may record @MILESTONE, the owner's footer shows what was recorded (while the work is lent and after it returned), only the borrower is told about the command, the log keeps the last 20, and the handshake shows the harness states line."""
+"""Milestone test for llm_harness: only a session that borrows work may record @MILESTONE, the owner's footer shows what was recorded (while the work is lent and after it returned), only the borrower is told about the command, the log keeps the last 20, each milestone carries the check the harness saw (UNVERIFIED with none since the edit, the passing @RUN otherwise, OUTDATED after a later edit), and the handshake shows the harness states line."""
 import contextlib, importlib.util, io, os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -51,6 +51,15 @@ def main():
             hh.milestone_directive({"session": "relief", "milestone": "step %d" % i})
     log = hh.load_json(hh.sessions_path(), {})["owner"]["milestones"]
     check("the log keeps the last 20", len(log) == 20 and log[-1]["text"] == "step 24", [m["text"] for m in log])
+    run(ws, "relief", "@TEXT_REPLACE /a.txt", "=== OLD ===", "x", "=== NEW ===", "y", "=== END ===")
+    out = run(ws, "relief", "@MILESTONE changed a.txt")
+    check("a milestone with no check since its edit says UNVERIFIED", "[UNVERIFIED: no @RUN since its last edit" in out, out)
+    run(ws, "relief", "@RUN echo proved")
+    out = run(ws, "relief", "@MILESTONE proved a.txt")
+    check("a milestone after a passing check carries it", "[checked: echo proved -> exit 0 at" in out, out)
+    run(ws, "third", "@SCOPE third aim | b.txt", "@NEW_FILE /b.txt", "b", "@END_NEW_FILE")
+    own3 = run(ws, "owner", "@LIST_DIR /")
+    check("the owner's footer marks that check OUTDATED once files changed after it", "proved a.txt [checked: echo proved -> exit 0" in own3 and "OUTDATED: files changed since by" in own3, own3[-1500:])
     hs = subprocess.run([sys.executable, HARNESS, "--workspace", ws], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
     check("the handshake shows the states line, without naming the hidden AUTO line", "=== HARNESS STATES" in hs and "stewardship" in hs and "auto-copy" in hs and "AUTO status line" not in hs, hs[:1500])
     sys.exit(0 if all(RESULTS) else 1)

@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(milestone): each @MILESTONE carries what the harness saw: the chat's last @RUN since its last edit with its exit code, or UNVERIFIED; the footer marks it OUTDATED once a later script changes files. Every @RUN is now also kept on its session, read-only scripts included
+- feat(playbooks): review step 7: a big change gets an independent reviewer through @SPLIT, briefed with the goal and the diff but never the implementer's conclusions
+
 - feat(guide): the advisor's footer, start message and help say it may build self-contained HTML mockups in docs/prototypes/ (Option A / B toggle, file:/// link for the user) before writing specs for workers
 
 ## 3.18 (2026-12-03)
