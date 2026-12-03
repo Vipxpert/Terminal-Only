@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix: a session a host registered that ends with `@SESSION_END` keeps the auto-shell standing rules in that run's footer, instead of falling back to the manual-chat manifest format.
+
 - feat: link verdicts: `@VERDICT link:<name> | declare | <attached>::<file or file#symbol> -> <paths here>` records, for the whole project, that this code relies on a contract in another (attached) project, named by its normalized git remote; chats whose scope covers those paths see NEEDS REVIEW when the contract's text changes (naming the copy compared against, never claiming anything broke), `needs change` keeps the notice with its reason, `confirmed` clears it, and `@VERDICTS links` lists them.
 
 - feat: `@HISTORY` marks a script's checks OUTDATED once a later script changed files, and `[STALE READ]` says whether the changed function is the one the script edits or other code in the file.

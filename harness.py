@@ -4675,6 +4675,8 @@ def apply_scope_change(P):
             event = {"session": me, "kind": kind, "aim": "", "paths": []}
             release_unfinished(reg, me)
             if P["session_end"]:
+                # Comment (decision): this run's footer still speaks to the chat that sent the script, so a session a host registered keeps the auto-shell audience after its record is removed
+                globals()["ENDED_HOST"] = bool((reg.get(me) or {}).get("host"))
                 reg.pop(me, None)
         else:
             aim, _, raw = P["scope"].partition("|")
@@ -7750,7 +7752,7 @@ def agent_audience():
     if agent_mode():
         return True
     rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
-    return bool(rec.get("host"))
+    return bool(rec.get("host")) or bool(globals().get("ENDED_HOST"))
 
 def agent_allow_path():
     return os.path.join(HARNESS_DIR, "agent_allow.json")
