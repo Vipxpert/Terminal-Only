@@ -3122,11 +3122,13 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  [REFUSED] auto-shell runs only commands on this project's allowlist, as a program and its arguments with no shell: %s. Nothing was run." % why)
             print("  -> tell the user what you need to run; only they can allow it, at their terminal: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>]")
             return
-    elif shell == "powershell":
+    elif shell != "powershell" and run_bash():
+        args = [run_bash(), "-c", RUN_PATH_PREFIX + cmd]
+    else:
+        if shell != "powershell":
+            print("  (no Git Bash on this machine, and WSL's bash would not find its Windows programs by their usual names: this runs in PowerShell)")
         prefix = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         args = [shutil.which("powershell") or shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command", prefix + cmd]
-    else:
-        args = [shutil.which("bash") or "/bin/sh", "-c", RUN_PATH_PREFIX + cmd]
     start = time.time()
     try:
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
@@ -3164,6 +3166,32 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  -> the command hit auto-shell's default %ds limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last." % timeout)
     elif code != 0:
         print("  -> exited with code %s: judge it from the output above (some tools use non-zero codes for 'nothing found')." % code)
+
+
+def wsl_launcher(path):
+    """True for WSL's bash launchers on Windows (in System32, or the WindowsApps alias)."""
+    p = (path or "").replace("/", "\\").lower()
+    return "\\system32\\" in p or "\\windowsapps\\" in p
+
+
+def run_bash():
+    """The bash a bash-shell @RUN uses: bash on PATH elsewhere; on Windows Git Bash, or None when there is none."""
+    if os.name != "nt":
+        return shutil.which("bash") or "/bin/sh"
+    # Comment (constraint): on Windows the bash on PATH is often WSL's launcher (System32\bash.exe or the WindowsApps alias), a Linux machine where this machine's Windows programs answer only to their .exe names (plain python is not found), so a bash @RUN uses Git Bash, found next to git.exe or in the usual install folders
+    cands = [shutil.which("bash")]
+    git = shutil.which("git")
+    if git:
+        d = os.path.dirname(os.path.realpath(git))
+        for root in (os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
+            cands += [os.path.join(root, "bin", "bash.exe"), os.path.join(root, "usr", "bin", "bash.exe")]
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432"), os.path.join(os.environ["LOCALAPPDATA"], "Programs") if os.environ.get("LOCALAPPDATA") else None):
+        if base:
+            cands.append(os.path.join(base, "Git", "bin", "bash.exe"))
+    for c in cands:
+        if c and not wsl_launcher(c) and os.path.isfile(c):
+            return c
+    return None
 
 def print_toc(lines):
     for i, l in enumerate(lines):

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): on Windows a bash @RUN uses Git Bash instead of WSL's bash, where plain python is not found, and falls back to PowerShell when there is no Git Bash
+
 - fix(trust): --trust keep, discard and rollback switch trust off themselves instead of refusing while it is on
 
 - fix(trust): the unreviewed-work line now gives the chat the ready --trust review/keep/discard/rollback command to hand the user, instead of pointing them into the menu

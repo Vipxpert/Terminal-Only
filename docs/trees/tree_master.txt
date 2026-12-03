@@ -171,6 +171,7 @@
     ├── payload_escape_test.py (A character spelled as an escape in a script is decoded before matching, so an edit can match on-disk text that holds an em dash; temp workspace)
     ├── mismatch_hint_test.py (A hunk whose OLD text is not on disk is reported as a mismatch with a hint to use @TEXT_REPLACE for one long line, and an OLD whose ? marks stand for non-ASCII characters lost on the way in is told so; temp workspace)
     ├── run_path_test.py (A run through bash has ~/.cargo/bin in front of PATH; skipped on Windows, where runs use PowerShell; temp workspace)
+    ├── run_bash_test.py (On Windows a bash @RUN uses Git Bash, never WSL's launcher, and falls back to PowerShell; imports the harness)
     ├── grep_window_test.py (A long matching line is shown around the match with ... where it was cut, and a short line whole; temp workspace)
     ├── run_timeout_test.py (A run past its limit is reported as stopped and @HELP RUN says no limit in a manual chat and 300s in auto-shell; temp workspace)
     ├── inflight_paste_test.py (An identical script pasted while the first copy still runs is halted, and replays once the first has finished; temp workspace)
