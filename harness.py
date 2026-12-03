@@ -3729,6 +3729,9 @@ def record_verdicts(P):
             parts = [x.strip() for x in arg.split("|")]
             target = parts[0].replace("\\", "/").strip("/")
             word = parts[1] if len(parts) > 1 else ""
+            if target.lower().startswith("link:"):
+                record_link(data, target[5:].strip(), parts)
+                continue
             if not target or not word:
                 print("  [VERDICT REFUSED] expected '@VERDICT <path> | <verdict> | <note>' (or '| clear'): %s" % arg)
                 continue
@@ -3772,6 +3775,9 @@ def list_verdicts(arg):
     """@VERDICTS [all | stale | session <name>]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same."""
     data = load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
     a = arg.strip()
+    if a.lower() == "links":
+        list_links()
+        return
     rows = verdict_items(data)
     if a.lower().startswith("session "):
         who = a.split(None, 1)[1].strip()
@@ -3802,6 +3808,134 @@ def list_verdicts(arg):
         shown += 1
     if not shown:
         print("  (none)")
+
+def norm_remote(url):
+    """One spelling per repository: https://host/owner/repo(.git), ssh://git@host/owner/repo and git@host:owner/repo all become host/owner/repo, in lower case."""
+    u = (url or "").strip()
+    m = re.match(r"^[\w.-]+@([^:/]+):(.+)$", u)
+    if m:
+        host, path = m.group(1), m.group(2)
+    else:
+        u = re.sub(r"^[a-zA-Z+]+://", "", u).split("@", 1)[-1]
+        host, _, path = u.partition("/")
+        host = host.split(":")[0]
+    path = re.sub(r"\.git/?$", "", path.strip("/"))
+    return ("%s/%s" % (host, path)).lower() if host and path else ""
+
+def folder_remotes(root):
+    """{remote name: normalized identity} of a git checkout; {} when the folder has none."""
+    rc, out, _ = run_git(["-C", root, "remote", "-v"])
+    found = {}
+    for line in (out or "").splitlines() if rc == 0 else []:
+        parts = line.split()
+        if len(parts) >= 2:
+            found[parts[0]] = norm_remote(parts[1])
+    return found
+
+def link_fingerprint(link):
+    """(fingerprints, attach name, the copy compared against) for a link's upstream anchor, read from this machine's attached copy of that repository; fingerprints are None when no attached copy or no such anchor exists."""
+    folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+    # Comment (decision): the upstream project is found by its remote identity, never by the attach name, which is this machine's own label for its copy
+    name = next((n for n, info in sorted(folders.items()) if os.path.isdir((info or {}).get("path") or "") and link["remote"] in folder_remotes(info["path"]).values()), None)
+    if not name:
+        return None, None, "no attached folder on this machine has the remote %s (attach your copy with @ATTACH <name> inspect <path>)" % link["remote"]
+    rc, out, _ = run_git(["-C", folders[name]["path"], "log", "-1", "--format=%h, %cr"])
+    copy = "your copy '%s' (last commit %s)" % (name, out.strip()) if rc == 0 and out.strip() else "your copy '%s'" % name
+    inv = attached_inventory(name, link["anchor"])
+    return ({k.split("::", 1)[1]: h for k, h in inv.items()} if inv else None), name, copy
+
+def link_state(link):
+    """('needs review' | 'needs change' | 'confirmed' | 'unavailable', the copy compared against)."""
+    inv, _, copy = link_fingerprint(link)
+    if inv is None:
+        return "unavailable", copy
+    if link.get("state") == "needs change":
+        return "needs change", copy
+    return ("needs review" if inv != link.get("fingerprint") else "confirmed"), copy
+
+def record_link(data, name, parts):
+    """@VERDICT link:<name> | declare | <attached name>::<file or file#symbol> -> <paths here> [| remote <name>], then | confirmed | <note>, | needs change | <note> or | clear: a project-shared link to a contract in another project, kept under 'links' in verdicts.json apart from the per-chat verdicts."""
+    links = data.setdefault("links", {})
+    word = (parts[1] if len(parts) > 1 else "").lower()
+    note = " | ".join(p for p in parts[2:] if not p.lower().startswith("remote "))
+    if not name or not word:
+        print("  [LINK REFUSED] expected '@VERDICT link:<name> | declare | <attached name>::<anchor> -> <paths here>', or '| confirmed | <note>', '| needs change | <note>', '| clear'")
+        return
+    if word == "declare":
+        m = re.match(r"^([A-Za-z0-9_.-]+)::\s*(.+?)\s*->\s*(.+)$", parts[2] if len(parts) > 2 else "")
+        if not m:
+            print("  [LINK REFUSED] declare needs '<attached name>::<file or file#symbol> -> <paths in this project, separated by commas>'")
+            return
+        folders = (load_json(folders_path(), {"folders": {}}) or {}).get("folders") or {}
+        key = next((k for k in folders if k.lower() == m.group(1).lower()), None)
+        if not key:
+            print("  [LINK REFUSED] no attached folder named '%s' on this machine (attach it first: @ATTACH <name> inspect <path>)" % m.group(1))
+            return
+        remotes = folder_remotes(folders[key].get("path") or "")
+        want = next((p.split(None, 1)[1].strip() for p in parts[3:] if p.lower().startswith("remote ")), None)
+        # Comment (decision): the upstream is an explicitly chosen canonical remote; with several remotes and none named the link is refused rather than guessed from 'origin'
+        ident = remotes.get(want) if want else (list(remotes.values())[0] if len(set(remotes.values())) == 1 else None)
+        if not ident:
+            print("  [LINK REFUSED] name the upstream remote of '%s' with '| remote <name>' (its remotes: %s)" % (key, ", ".join(sorted(remotes)) or "none: it is not a git checkout with a remote"))
+            return
+        down = [d.strip().replace("\\", "/").strip("/") for d in m.group(3).split(",") if d.strip()]
+        link = {"remote": ident, "anchor": m.group(2).strip().lstrip("/"), "downstream": down, "state": "confirmed", "note": "declared", "session": CURRENT_SESSION, "script": CURRENT_SCRIPT, "time": time.time()}
+        inv, _, copy = link_fingerprint(link)
+        if not inv:
+            print("  [LINK REFUSED] %s is not an existing file or resolvable file#symbol in %s" % (link["anchor"], copy))
+            return
+        link["fingerprint"] = inv
+        links[name] = link
+        print("  [LINK DECLARED] %s: %s %s -> %s (confirmed against %s)" % (name, ident, link["anchor"], ", ".join(down), copy))
+        return
+    link = links.get(name)
+    if link is None:
+        print("  [LINK REFUSED] no link named '%s' in this project (declare it first)" % name)
+        return
+    if word == "clear":
+        links.pop(name)
+        print("  [LINK CLEARED] %s" % name)
+    elif word in ("confirmed", "confirm"):
+        inv, _, copy = link_fingerprint(link)
+        if not inv:
+            print("  [LINK REFUSED] cannot confirm %s: its anchor %s was not found in %s" % (name, link["anchor"], copy))
+            return
+        link.update(fingerprint=inv, state="confirmed", note=note, session=CURRENT_SESSION, script=CURRENT_SCRIPT, time=time.time())
+        print("  [LINK CONFIRMED] %s against %s%s" % (name, copy, (" - " + note) if note else ""))
+    elif word in ("needs change", "needs-change"):
+        # Comment (decision): the confirmed fingerprint stays, so the link keeps asking for attention until someone confirms it after the downstream work; editing the downstream code never clears it
+        link.update(state="needs change", note=note, session=CURRENT_SESSION, script=CURRENT_SCRIPT, time=time.time())
+        print("  [LINK NEEDS CHANGE] %s%s" % (name, (" - " + note) if note else ""))
+    else:
+        print("  [LINK REFUSED] a link verdict is declare, confirmed, needs change or clear, not '%s'" % word)
+
+def list_links():
+    """@VERDICTS links: every project-shared link with its state and the copy it was compared against."""
+    links = (load_json(verdicts_path(), {}) or {}).get("links") or {}
+    print("\n=== LINKS (project-shared, kept in .llm_harness/verdicts.json) ===")
+    if not links:
+        print("  (none)")
+        return
+    for name, link in sorted(links.items()):
+        state, copy = link_state(link)
+        print("  %s [%s] %s %s -> %s" % (name, state.upper(), link["remote"], link["anchor"], ", ".join(link.get("downstream") or [])))
+        print("      last verdict by %s%s | compared against %s" % (link.get("session") or "?", (": " + link["note"]) if link.get("note") else "", copy))
+
+def print_footer_links():
+    """A link's notice reaches only the chats whose write scope covers its downstream paths: NEEDS REVIEW once its upstream anchor changed since it was confirmed, NEEDS CHANGE until someone confirms it again; it never says the downstream code is broken."""
+    links = (load_json(verdicts_path(), {}) or {}).get("links") or {}
+    if not links or not CURRENT_SESSION:
+        return
+    sc = ((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("scope") or {}).get("paths", [])
+    for name, link in sorted(links.items()):
+        down = link.get("downstream") or []
+        if not any(path_in(d, s) or path_in(s, d) for d in down for s in sc):
+            continue
+        state, copy = link_state(link)
+        if state == "needs review":
+            print("=== LINK %s NEEDS REVIEW: %s in %s changed since this project last confirmed it (compared against %s); used here by %s; no compatibility conclusion is made: read the change, then @VERDICT link:%s | confirmed | <why it still holds> or | needs change | <what must change> ===" % (name, link["anchor"], link["remote"], copy, ", ".join(down), name))
+        elif state == "needs change":
+            print("=== LINK %s NEEDS CHANGE: %s (by %s); used here by %s; after the work, @VERDICT link:%s | confirmed | <note> ===" % (name, link.get("note") or "no note", link.get("session") or "?", ", ".join(down), name))
 
 def run_probe(spec):
     parts = [p.strip() for p in spec.split("|")]
@@ -7836,6 +7970,7 @@ def print_footer_body(state):
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
         print_footer_notes(hide_pinned=compact_hide_pinned)
         print_footer_campaigns()
+        print_footer_links()
     try:
         with open(RULES_PATH, "r", encoding="utf-8") as f:
             rules_text = f.read()
@@ -8786,7 +8921,7 @@ def print_card(shell, workspace):
   @SIDE                                           runs the script outside the numbering (its @SCRIPT needs no number; only reads, searches and @RUN), so a second chat can work in a project another chat drives; an identical re-paste replays
   @REPEATABLE                                     the script runs on every paste, also an identical one, so the user can rerun it or edit its values by hand (no number; only reads, searches and @RUN)
   @PART <i>/<n>                                   one of n scripts sent in the same reply (e.g. a long @RUN kept apart from many probes); only part n prints the goal, notes and standing rules
-  @VERDICT <folder, file or file#Class.method> | <verdict> | <note>   a conclusion about that area, kept in .llm_harness/verdicts.json (travels with git); later changes there mark it STALE; each chat keeps its own verdict on a path; '| clear' removes this chat's
+  @VERDICT <folder, file or file#Class.method> | <verdict> | <note>   a conclusion about that area, kept in .llm_harness/verdicts.json (travels with git); later changes there mark it STALE; each chat keeps its own verdict on a path; '| clear' removes this chat's; 'link:<name>' verdicts are project-shared links to a contract in an attached project: '@VERDICT link:<name> | declare | <attached name>::<file or file#symbol> -> <paths here> [| remote <name>]', then '| confirmed | <note>', '| needs change | <note>' or '| clear'; chats whose scope covers those paths see NEEDS REVIEW when the contract changes; '@VERDICTS links' lists them; this chat's
   @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description; a folder verdict hides children that say the same (default: this session's)
   @CAMPAIGN <name> | <word> = <meaning>; ...      starts a sweep (only when the user asks): its verdict words, a footer line and the [L1-Campaign] rule while it runs; Tree probes show <<verdict: ...>> on marked nodes
   @CAMPAIGN_END <name>                            ends the sweep and removes every verdict it recorded
@@ -9328,7 +9463,7 @@ def merge_verdicts_text(base, ours, theirs):
     b, o, t = load(base), load(ours), load(theirs)
     out = dict(o)
     newer = lambda x, y: y if (y.get("time") or 0) > (x.get("time") or 0) else x
-    for section in ("verdicts", "campaigns"):
+    for section in ("verdicts", "campaigns", "links"):
         bs, os_, ts = (side.get(section) or {} for side in (b, o, t))
         merged = dict(os_)
         for key, tv in ts.items():
