@@ -121,7 +121,7 @@
     ├── scope_hint_test.py (A missing tree node lists the names at that level; a refused @SCOPE counts its free and busy paths and names the free ones)
     ├── session_split_test.py (@SPLIT and @NEW_SESSION set up UNCLAIMED sessions, the list marks them, the first chat that names one claims it with its brief and files, and a split whose files cannot move creates nothing)
     ├── unclaim_test.py (@UNCLAIM needs a brief, hands the chat's own session on without claiming it back, the handshake lists it, and the next chat claims it with its brief, files and own to-do)
-    ├── guide_test.py (@GUIDE makes one optional project guide that claims only docs/, a second guide or one holding code is refused, both footers say so, and @GUIDE off ends it)
+    ├── guide_test.py (@GUIDE makes one optional project guide that claims only docs/, a second guide or one holding code is refused, it may write an HTML prototype in docs/prototypes/ (doctype kept first), both footers say so, and @GUIDE off ends it)
     ├── auto_line_test.py (Off by default; with --auto on, a pure read ends AUTO: CONTINUE, a change, @ASK_USER and a do-nothing script end AUTO: PAUSE, and the tenth read in a row pauses)
     ├── milestone_test.py (Only a borrower may @MILESTONE and only it is told how; the owner's footer shows the latest milestones during and after the loan; the log keeps 20; the handshake shows the states line)
     ├── agent_turn_test.py (With --compact off, chat flow prints every rule each run while LLM_HARNESS_AGENT briefs them once per --new-turn and skips unchanged ones later in that turn; one --new-turn event counts once)

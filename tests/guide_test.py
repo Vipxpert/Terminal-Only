@@ -1,5 +1,5 @@
 # /llm_harness/tests/guide_test.py
-"""Guide test for llm_harness: @GUIDE makes a session the project's guide, a second guide and a guide that holds code are refused, a guide may claim docs/ but not code, the guide's footer and every worker's footer say so, and @GUIDE off ends the role."""
+"""Guide test for llm_harness: @GUIDE makes a session the project's guide, a second guide and a guide that holds code are refused, a guide may claim docs/ but not code, the guide may write an HTML prototype in docs/prototypes/ and its footer says so, every worker's footer names the guide, and @GUIDE off ends the role."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -36,8 +36,12 @@ def main():
     ok_code = "the project's guide: it may claim only docs/" in out
     out = run(ws, "lead", "@SCOPE plan | docs/plan.md")
     check("the guide may claim docs/ but not code", ok_code and "[SCOPE] lead scope set" in out, out)
+    proto = os.path.join(ws, "docs", "prototypes", "look.html")
+    out = run(ws, "lead", "@SCOPE plan | docs/plan.md, docs/prototypes/look.html", "@NEW_FILE /docs/prototypes/look.html", "<!doctype html>", "<p>Option A</p>", "@END_NEW_FILE")
+    made = os.path.isfile(proto) and open(proto, encoding="utf-8").read().startswith("<!doctype html>")
+    check("the guide may write an HTML prototype in docs/prototypes/, doctype kept first", made, out)
     out = run(ws, "lead", "@LIST_DIR /")
-    lead_foot = "=== YOU ARE THE PROJECT'S GUIDE" in out
+    lead_foot = "=== YOU ARE THE PROJECT'S GUIDE" in out and "docs/prototypes/" in out
     out = run(ws, "coder", "@LIST_DIR /")
     check("the guide's footer reminds it of its job, and a worker's footer names the guide", lead_foot and "=== GUIDE: lead" in out, out)
     out = run(ws, "lead", "@GUIDE off")
