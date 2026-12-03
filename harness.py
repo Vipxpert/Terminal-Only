@@ -1528,11 +1528,12 @@ def record_run(cmd, code):
         save_json(path, rec)
     # Comment (decision): the session keeps its last 5 runs too, read-only scripts included, since a chat often tests in a script that changes nothing; a milestone reads them as evidence
     if m and CURRENT_SESSION:
+        fp = content_fingerprint()
         with state_lock():
             reg = load_json(sessions_path(), {})
             if CURRENT_SESSION in reg:
                 log = reg[CURRENT_SESSION].setdefault("checks", [])
-                log.append({"script": CURRENT_SCRIPT, "num": int(m.group(1)), "cmd": cmd.splitlines()[0][:120], "exit": code, "time": time.time()})
+                log.append({"script": CURRENT_SCRIPT, "num": int(m.group(1)), "cmd": cmd.splitlines()[0][:120], "exit": code, "time": time.time(), "fp": fp})
                 reg[CURRENT_SESSION]["checks"] = log[-5:]
                 save_json(sessions_path(), reg)
 
@@ -2616,6 +2617,11 @@ def run_git_ops(ops):
     if commits and branch in (policy.get("protected") or []):
         print("  [COMMIT REFUSED] %s is a protected branch in .llm_harness/git.json: commit on a feature branch; it reaches %s through a pull request. Nothing was committed." % (branch, branch))
         return False
+    if commits and policy.get("require_check"):
+        why = commit_check_problem(policy["require_check"], [p for op in commits for p in op["paths"]], policy)
+        if why:
+            print("  [COMMIT REFUSED] %s. Nothing was committed." % why)
+            return False
     if commits and policy.get("branches") and not re.match(policy["branches"], branch or ""):
         print("  [BRANCH NAME] %s does not match this project's branch pattern %s; the commit goes ahead, but rename the branch before pushing" % (branch, policy["branches"]))
 
@@ -6383,6 +6389,55 @@ def is_borrower():
     except Exception:
         return False
 
+CHECK_EXEMPT = ["**/*.md", "docs/**"]
+
+
+def content_fingerprint():
+    """A hash of the working tree's contents (tracked and untracked files, .gitignore respected; the harness's memory and the git.json check_exempt globs left out), independent of commits, so a check stays evidence exactly while the files it ran on are unchanged. None outside git."""
+    if run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0:
+        return None
+    # Comment (decision): a private index kept between runs, so git re-hashes only changed files; the real index and HEAD are never touched
+    env = dict(os.environ, GIT_INDEX_FILE=os.path.abspath(os.path.join(HARNESS_DIR, "fingerprint.index")))
+    excl = [":(exclude).llm_harness"] + [":(exclude,glob)" + g for g in (git_policy().get("check_exempt") or CHECK_EXEMPT)]
+    try:
+        os.makedirs(HARNESS_DIR, exist_ok=True)
+        if subprocess.run(["git", "add", "-A", "--", "."] + excl, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120).returncode != 0:
+            return None
+        t = subprocess.run(["git", "write-tree"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return (t.stdout.decode("utf-8", "replace").strip() or None) if t.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def check_exempt(path, policy):
+    """True for a path whose changes need no check: the harness's memory, or a git.json check_exempt glob (Markdown and docs/ by default)."""
+    p = path.strip().replace("\\", "/").lstrip("/")
+    globs = policy.get("check_exempt") or CHECK_EXEMPT
+    return p.startswith(".llm_harness/") or any(fnmatch.fnmatch(p, g) or (g.startswith("**/") and fnmatch.fnmatch(p, g[3:])) for g in globs)
+
+
+def commit_check_problem(need, paths, policy):
+    """Why git.json's require_check refuses this commit, or '': a passing @RUN whose command matches 'need' (true: any) must have run, in any session, on the files exactly as they are now."""
+    if all(check_exempt(p, policy) for p in paths):
+        return ""
+    cur = content_fingerprint()
+    if cur is None:
+        print("  [CHECK GATE] the working tree could not be fingerprinted, so the require_check gate was skipped for this commit")
+        return ""
+
+    def matches(cmd):
+        if need is True:
+            return True
+        try:
+            return bool(re.search(str(need), cmd or ""))
+        except re.error:
+            return str(need) in (cmd or "")
+    for rec in load_json(sessions_path(), {}).values():
+        if any(c.get("exit") == 0 and c.get("fp") == cur and matches(c.get("cmd")) for c in rec.get("checks") or []):
+            return ""
+    return "this project's .llm_harness/git.json requires a passing check (%s) on the files exactly as they are now, and none matches: run it with @RUN in a script before this commit (a script's commits run before its @RUN), then commit" % ("any @RUN" if need is True else need)
+
+
 def check_evidence(session):
     """What the harness itself saw check this session's latest edits: its newest @RUN in or after its last file-changing script, or why there is none; @MILESTONE keeps it, so a claim of done and the observed checks stay apart."""
     checks = (load_json(sessions_path(), {}).get(session) or {}).get("checks") or []
@@ -6391,7 +6446,7 @@ def check_evidence(session):
     after = [c for c in checks if c.get("num", 0) >= last]
     if after:
         c = after[-1]
-        return {"cmd": c.get("cmd"), "exit": c.get("exit"), "at": c.get("script"), "num": c.get("num", 0)}
+        return {"cmd": c.get("cmd"), "exit": c.get("exit"), "at": c.get("script"), "num": c.get("num", 0), "fp": c.get("fp")}
     edit = next((r.get("id") for r in recs if (r.get("num") or 0) == last), None)
     return {"none": ("no @RUN since its last edit (%s)" % edit) if edit else "no edit or @RUN recorded"}
 
@@ -6402,8 +6457,13 @@ def evidence_text(ev):
         return ""
     if ev.get("none"):
         return " [UNVERIFIED: %s]" % ev["none"]
-    later = sorted(r.get("id") or "?" for r in (load_json(hp, None) for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json"))) if r and r.get("files") and (r.get("num") or 0) > ev.get("num", 0))
-    stale = (", OUTDATED: files changed since by " + ", ".join(later[:3])) if later else ""
+    cur = content_fingerprint() if ev.get("fp") else None
+    if cur is not None:
+        # Comment (decision): in git the check is compared with the files themselves, so an unrelated script does not outdate it and an edit made outside the harness does
+        stale = "" if cur == ev["fp"] else ", OUTDATED: the files changed since this check ran"
+    else:
+        later = sorted(r.get("id") or "?" for r in (load_json(hp, None) for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json"))) if r and r.get("files") and (r.get("num") or 0) > ev.get("num", 0))
+        stale = (", OUTDATED: files changed since by " + ", ".join(later[:3])) if later else ""
     return " [%s: %s -> exit %s at %s%s]" % ("checked" if ev.get("exit") == 0 else "CHECK FAILED", ev.get("cmd"), ev.get("exit"), ev.get("at"), stale)
 
 

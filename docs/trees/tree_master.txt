@@ -134,6 +134,7 @@
     ├── unblock_test.py (Windows: the emergency exit removes only Terminal-Only's hooks with a backup, and a reinstall puts them back while another tool's hook survives both)
     ├── cmd_front_test.py (Windows: the cmd front answers ordinary folders at once and reports the time, guards a project from its root, a nested folder and the home-fallback case, and ignores the install folder)
     ├── replay_note_test.py (A repeated paste gives a replay that explains itself to the AI)
+    ├── evidence_gate_test.py (With require_check in git.json a commit waits for a passing matching @RUN on the files exactly as they are; a later code edit, a failed check or another command do not count; exempt Markdown edits keep it valid and need none; temp git repo)
     ├── new_file_copy_test.py (@NEW_FILE /<new> from /<old> copies a file and later hunks change the copy; a missing source is refused; a new file that mostly repeats one in its folder is told to send only the change; a short one is not)
     ├── msg_wait_test.py (Every @MESSAGE makes its sender wait and locks its later changes; an ack releases an ack wait; only a reply naming the message releases a reply wait and its text is shown; a reply creates no wait; BREAK clears one)
     ├── msg_wait_replay_test.py (A replayed message script prints the wait's state after its saved output without sending again, and @SESSION_END is refused while a wait is open)
