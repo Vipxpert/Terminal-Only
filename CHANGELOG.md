@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): --trust keep, discard and rollback switch trust off themselves instead of refusing while it is on
+
 - fix(trust): the unreviewed-work line now gives the chat the ready --trust review/keep/discard/rollback command to hand the user, instead of pointing them into the menu
 
 - feat(evidence): every @RUN records a fingerprint of the working tree's contents (independent of commits, Markdown and docs/ left out), so a milestone's check turns OUTDATED exactly when the files it ran on changed, including edits made outside the harness, and no longer when an unrelated script runs; an opt-in "require_check" in .llm_harness/git.json refuses a commit until a passing @RUN of a matching command ran on the files exactly as they are

@@ -8042,10 +8042,13 @@ def checkpoint_cli(data, key, word, args):
             print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
         print("  -> --trust keep merges it into %s; --trust discard goes back to %s and leaves the work on %s; --trust rollback <commit> drops the commits after that one" % (base, base, br))
         return
-    # Comment (invariant): keep, discard and rollback change the branch the trusted chat commits to, so they wait until trust is off or has ended
+    # Comment (decision): keep, discard and rollback are the user's verdict and change the branch the trusted chat commits to, so they switch trust off themselves first instead of refusing and sending the user to --trust off
     if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
-        print("  [REFUSED] trust is still on: switch it off first (--trust off), so the chat stops changing the branch while you decide. Nothing changed.")
-        return
+        if t.get("sandbox"):
+            sandbox_stop()
+        data[key] = t = {"checkpoint": cp}
+        save_json(trust_path(), data)
+        print("  [TRUST OFF] %s switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)" % word)
     if cur != br:
         print("  [REFUSED] the project is on %s, not on the checkpoint branch %s: switch back to it first. Nothing changed." % (cur, br))
         return
