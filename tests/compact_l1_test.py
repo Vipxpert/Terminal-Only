@@ -42,7 +42,7 @@ def main():
     a1 = run(ws, "agent-s", "@LIST_DIR /", env_extra=ag_env)
     subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "ev-1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=dict(os.environ, **ag_env))
     a2 = run(ws, "agent-s", "@LIST_DIR /", env_extra=ag_env)
-    check("auto-shell follows compaction-aware L1 across --new-turn prompts with an 80-turn ceiling", "[L1-Harness]" in a1 and "@L1_REFRESH" in a1 and "[L1-Harness]" not in a2 and "turn 1/80 since full L1" in a2 and "@GREP pat | in glob" in a2, a1[-400:] + "\n---\n" + a2[-600:])
+    check("auto-shell follows compaction-aware L1 across --new-turn prompts with an 80-turn ceiling", "[L1-Harness]" in a1 and "@L1_REFRESH" in a1 and "[L1-Harness]" not in a2 and "turn 1/80 since full L1" in a2 and "@GREP text or /regex/ | in glob" in a2, a1[-400:] + "\n---\n" + a2[-600:])
 
     run(ws, "beta", "@LIST_DIR /")
     t_b1 = run(ws, "alpha", "@LIST_DIR /")

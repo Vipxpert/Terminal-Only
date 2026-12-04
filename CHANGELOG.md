@@ -4,6 +4,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(output): rereads print one [REVISIT] line per file naming every unchanged definition, and the @VERDICT hint once per session instead of on every run
+
+- feat(edits): an edit that leaves a file without a def, class or function it had prints [DEFINITION REMOVED], so a hunk that took a def line with it shows at once instead of as a NameError far away
+
+- fix(grep): @GREP text that matches nothing as written but looks like a regex (^def, a|b, .*) is tried as a regex and the output says so; the syntax card shows the /regex/ form
+
+- fix(rules): the chat-only reply rule no longer prints for a script without @SESSION (an install or one-off script the user runs)
+
 - fix(files): a file another program holds for a moment (Windows scanners, indexers, Docker's file sharing) is written again for a few seconds instead of crashing the script with 'Invalid argument'
 
 - fix(scope): @DELETE_FILE of a file git does not track (a leftover run output) needs no claim, so a chat no longer falls back to a raw rm that cannot be undone; another chat's claim still refuses it

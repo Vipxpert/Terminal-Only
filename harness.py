@@ -1242,6 +1242,24 @@ def comment_words(text):
     body = re.sub(r"^\s*(#|//|/\*+|<!--|--)\s*Comment\b(\s*\([^)]*\))?\s*:?", "", text or "")
     return set(w.rstrip(".-_") for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.\-]*", body.lower()))
 
+DEF_NAME_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function)\s+([A-Za-z_$][\w$]*)")
+
+
+def report_removed_definitions(changed, pre, rolled):
+    """A change that leaves a file without a def, class or function name it had is flagged, since a hunk whose OLD ended on a def line can drop it without any error; nothing is refused."""
+    # Comment (decision): a hunk once removed 'def guard_ops(P):' along with the lines above it, and every test then failed with a NameError far from the edit; naming the definition right in the scorecard shows it at once
+    for rel in changed:
+        raw = (pre.get(rel) or {}).get("raw")
+        if raw is None or rel in rolled or not os.path.isfile(rel):
+            continue
+        import collections
+        names = lambda text: collections.Counter(m.group(1) for m in (DEF_NAME_RE.match(l) for l in text.split("\n")) if m)
+        old, new = names(decode_bytes(raw)[0]), names(decode_bytes(read_bytes(rel))[0])
+        gone = sorted(n for n in old if new[n] < old[n])
+        if gone:
+            print("  [DEFINITION REMOVED] /%s: %s no longer defined here -> if no edit meant to remove it, a hunk took its line with it: put it back" % (rel, ", ".join(gone[:8]) + (" and %d more" % (len(gone) - 8) if len(gone) > 8 else "")))
+
+
 def report_removed_comments(changed, pre, rolled):
     """A change that deletes a 'Comment' line (a recorded reason) is flagged, so the AI confirms the reason is really gone; nothing is refused."""
     for rel in changed:
@@ -1460,6 +1478,7 @@ def execute_ops(ops):
         chk = (checks.get(files[-1]) or "UNCHANGED") if op["status"] in ("OK", "ROLLED BACK") else "-"
         print("  [%s] /%s | Scope: %s | %s | Check: %s" % (st, op["file"].lstrip("/"), op["scope"], op["label"], chk))
     report_removed_comments(changed, pre, rolled)
+    report_removed_definitions(changed, pre, rolled)
     report_pruned(pruned)
     suggest_line_edits(ops)
     seen = set(op["status"] for op in ops)
@@ -3076,22 +3095,35 @@ def run_grep(arg):
     in_flt = path_filter(flt) if flt.strip() else (lambda rel: True)
     base = "" if flt.strip().lower().startswith("re:") else (literal_base(flt) if any(c in flt for c in "*?[") else "")
     keep = lambda rel: in_flt(rel) and within_depth(rel, base, depth)
-    hits, files = [], set()
-    for rel in repo_files("."):
-        if not keep(rel):
-            continue
-        try:
-            if os.path.getsize(rel) > 1000000:
+
+    def scan(rx):
+        hits, files = [], set()
+        for rel in repo_files("."):
+            if not keep(rel):
                 continue
-            raw = read_bytes(rel)
-        except OSError:
-            continue
-        if b"\0" in raw[:4096]:
-            continue
-        for i, l in enumerate(norm_nl(raw.decode("utf-8", "replace")).split("\n")):
-            if rx.search(l):
-                files.add(rel)
-                hits.append("  /%s:%d: %s" % (rel, i + 1, grep_window(l.strip(), rx)))
+            try:
+                if os.path.getsize(rel) > 1000000:
+                    continue
+                raw = read_bytes(rel)
+            except OSError:
+                continue
+            if b"\0" in raw[:4096]:
+                continue
+            for i, l in enumerate(norm_nl(raw.decode("utf-8", "replace")).split("\n")):
+                if rx.search(l):
+                    files.add(rel)
+                    hits.append("  /%s:%d: %s" % (rel, i + 1, grep_window(l.strip(), rx)))
+        return hits, files
+
+    hits, files = scan(rx)
+    # Comment (decision): chats wrote ^def or a|b without the /.../ that marks a regex and got 0 matches, then probed again; a text that finds nothing as written but looks like a regex is tried as one, and the output says so
+    if not hits and not mr and re.search(r"^\^|\$$|\.\*|\||\\[sdwbS]", text):
+        try:
+            rx = re.compile(text, re.I)
+            hits, files = scan(rx)
+            print("  (no line holds that text as written, so it was read as a regular expression; write /<regex>/ to say so)")
+        except re.error:
+            pass
     for row in hits[:GREP_CAP]:
         print(row)
     if len(hits) > GREP_CAP:
@@ -3779,16 +3811,23 @@ def note_inspection(rel, lines, a, b):
         if len(log) > 5000:
             log = dict(sorted(log.items(), key=lambda kv: kv[1].get("time", 0))[-4000:])
         save_json(inspections_path(), log)
-    for name, prev in again[:6]:
+    # Comment (decision): one line per definition filled the output when a chat reread a file it was about to edit; the names are joined into one line per file, with the most recent earlier read
+    if again:
+        name0, prev = max(again, key=lambda x: x[1].get("time", 0))
         age = now - prev.get("time", now)
         when = "%dm" % (age // 60) if age < 7200 else ("%dh" % (age // 3600) if age < 172800 else "%dd" % (age // 86400))
-        print("  [REVISIT] /%s %s was read %s ago by %s (%s) and has not changed since" % (rel, name, when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?"))
-    if len(again) > 6:
-        print("  [REVISIT] ... and %d more unchanged definitions read before" % (len(again) - 6))
+        names = [n for n, _ in again]
+        print("  [REVISIT] /%s: %s%s unchanged since read %s ago by %s (%s)" % (rel, ", ".join(names[:6]), " and %d more" % (len(names) - 6) if len(names) > 6 else "", when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?"))
     covered = show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
-    # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); one hint per run points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps
-    if again and not covered and not _REVISIT_HINTED:
+    # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); the hint points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps; it prints once per session, since rereading before an edit is normal and the same hint every run was noise
+    hint_key = "#revisit-hint:" + (CURRENT_SESSION or "")
+    if again and not covered and not _REVISIT_HINTED and not (CURRENT_SESSION and load_json(inspections_path(), {}).get(hint_key)):
         _REVISIT_HINTED.append(rel)
+        if CURRENT_SESSION:
+            with state_lock():
+                log = load_json(inspections_path(), {})
+                log[hint_key] = {"fp": "", "time": now}
+                save_json(inspections_path(), log)
         first = again[0][0]
         target = "/" + rel + ("" if first.startswith("(") else "#" + first[:-2])
         print("  -> [REVISIT] read before and unchanged, with no verdict on it: once you have judged code, stamp it once with @VERDICT %s | <verdict> | <note> (or the whole file or folder), so the next pass and other chats see your conclusion here instead of reading it again; for a broad sweep the user asked for (find more to optimize, audit everything), offer the user @CAMPAIGN so each area gets one verdict" % target)
@@ -9032,7 +9071,7 @@ def print_footer_body(state):
         found = re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text)
         briefs = {tag: ([c.strip().lower() for c in conds.split(",")], brief) for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
         modes = {"git": "git", "nogit": "nogit", "no-git": "nogit"}
-        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_audience() if cond.lower() == "agent" else (not agent_audience()) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
+        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)
         return
@@ -9168,7 +9207,7 @@ def print_footer_body(state):
                     print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
-            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP pat | in glob")
+            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
     if quiet_turn:
         return
     if state is not None:

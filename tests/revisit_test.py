@@ -22,23 +22,27 @@ def check(name, ok, out=""):
         print("    ..." + out[-700:].replace("\n", "\n    "))
 
 
+def seen(out, name):
+    return any(l.strip().startswith("[REVISIT] /m.py:") and name in l for l in out.split("\n"))
+
+
 def main():
     with open(os.path.join(WS, "m.py"), "w") as f:
         f.write("# /m/m.py\nclass Box:\n    def first(self):\n        a = 1\n        return a\n\n    def second(self):\n        b = 2\n        return b\n")
     out = run("@PROBE /m.py | Lines | 3-5", session="alpha")
     check("a first read is silent", "[REVISIT]" not in out, out)
     out = run("@PROBE /m.py | Lines | 3-6", session="alpha")
-    check("an overlapping range over the same unchanged method is reported", "[REVISIT] /m.py Box.first() was read" in out and "by session alpha" in out, out)
+    check("an overlapping range over the same unchanged method is reported", "[REVISIT] /m.py: Box.first()" in out and "by session alpha" in out, out)
     out = run("@PROBE /m.py | Scope | Box.first", session="beta")
-    check("another session sees who read it before", "Box.first() was read" in out, out)
+    check("another session sees who read it before", seen(out, "Box.first()") and "by session alpha" in out, out)
     run("@SCOPE change | m.py", "@FILE /m.py", "@HUNK Box.first | change", "--- [OLD CODE] ---", "        a = 1", "+++ [NEW CODE] +++", "        a = 10", "=== [END HUNK] ===", session="alpha")
     out = run("@PROBE /m.py | Lines | 3-5", session="alpha")
-    check("a changed method is not reported", "Box.first() was read" not in out, out)
+    check("a changed method is not reported", not seen(out, "Box.first()"), out)
     out = run("@PROBE /m.py | Scope | Box.second", "@PROBE /m.py | Lines | 7-9", session="alpha")
-    check("two reads in the same script are not reported against each other", "Box.second() was read" not in out, out)
+    check("two reads in the same script are not reported against each other", not seen(out, "Box.second()"), out)
     out = run("@PROBE /m.py | Lines | 7-9", side=True, session="gamma")
     out2 = run("@PROBE /m.py | Lines | 7-8", side=True, session="gamma")
-    check("side scripts are told too", "Box.second() was read" in out and "Box.second() was read" in out2, out2)
+    check("side scripts are told too", seen(out, "Box.second()") and seen(out2, "Box.second()"), out2)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
