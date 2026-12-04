@@ -297,6 +297,10 @@ JS_ASSIGN = re.compile(r"^\s*" + _MOD + r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)
 JS_PROP = re.compile(r"^\s*([A-Za-z_$][\w$]*)\s*:\s*(?:async\s*)?(?:function\b|\([^()]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)")
 VUE_OPT = re.compile(r"^\s*(methods|computed|watch|props|emits|components)\s*:\s*[\{\[]")
 SFC_BLOCK = re.compile(r"^<(template|script|style)\b")
+# Comment (decision): CSS rules (in .css, .scss and .less files and inside <style> blocks of HTML and Vue files) and data constants such as const GAMES = [ ... ] are scopes too; listing them in the TOC and ending them at their own closing bracket keeps an AI from falling back to TOP hunks with large OLD blocks copied from memory, which drift
+CSS_RULE = re.compile(r"^\s*[^\s{}/*;][^{};]*\{\s*$")
+CSS_EXTS = (".css", ".scss", ".less")
+DATA_DEF = re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*[\[{]\s*$")
 # Comment (decision): harness.py's own stage comments carry a run of dashes ("# ----- Stage: IO helpers") and workflow_commands.txt sections are "#* Heading" lines; the plain pattern never matched either, so every tree node for them read as stale
 ANCHOR_RE = re.compile(r"^\s*(?:(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*(?:Stage|Step)\b|#\*\s+\S)")
 TOC_EXTRA = re.compile(r"^\s*@\w|\b(?:HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\(|\b(?:app|router)\.(?:get|post|put|patch|delete|use)\(")
@@ -411,6 +415,19 @@ def brace_block_end(lines, i):
             return j + 1
     return None
 
+def bracket_block_end(lines, i):
+    """The line after the bracket that closes the first (, [ or { opened at line i or below, skipping strings and comments; None when they never balance."""
+    depth, seen = 0, False
+    for j in range(i, len(lines)):
+        for ch in code_only(lines[j], False):
+            if ch in "([{":
+                depth, seen = depth + 1, True
+            elif ch in ")]}":
+                depth -= 1
+        if seen and depth <= 0:
+            return j + 1
+    return None
+
 def block_bounds(lines, i, anchor):
     """Line range [start, end) of the block opened at line i (a definition, or a '# Stage' style anchor)."""
     n, base = len(lines), indent_of(lines[i])
@@ -467,7 +484,7 @@ def resolve_code_scope(lines, scope):
     segs = split_scope(scope)
     lo, hi, n, k = 0, len(lines), len(lines), 0
     while k < len(segs):
-        seg = segs[k]
+        seg, data = segs[k], False
         if IDENT.match(seg):
             name = re.sub(r"\(\)$", "", seg)
             if k + 1 < len(segs) and IDENT.match(segs[k + 1]):
@@ -481,6 +498,9 @@ def resolve_code_scope(lines, scope):
             if not hits and k > 0:
                 py_re = re.compile(r"^\s*(?:async\s+)?def\s+" + re.escape(name) + r"\s*\(")
                 hits = [j for j in range(lo, hi) if py_re.match(lines[j])]
+            if not hits:
+                hits = [j for j in range(lo, hi) if (DATA_DEF.match(lines[j]) or [None, None])[1] == name]
+                data = bool(hits)
             anchor = False
         else:
             key = norm_ws(seg)
@@ -492,7 +512,10 @@ def resolve_code_scope(lines, scope):
         if len(hits) > 1:
             where = ", ".join(str(j + 1) for j in hits[:6])
             return 0, n, "scope segment '%s' matches %d places (lines %s); qualify it as Parent > %s" % (seg, len(hits), where, seg)
-        lo, hi = block_bounds(lines, hits[0], anchor)
+        j = hits[0]
+        # Comment (decision): a text scope on a line that opens a brace (a CSS rule such as .tile:hover or #modal .banner, an @media block, a call taking a callback) is a block, not a # Stage anchor: the indentation rule ran it on through the rules after it
+        end = bracket_block_end(lines, j) if data or (anchor and code_only(lines[j], False).rstrip().endswith("{")) else None
+        lo, hi = (j, end) if end else block_bounds(lines, j, anchor)
         k += 1
     return lo, hi, None
 
@@ -3306,9 +3329,15 @@ def run_bash():
             return c
     return None
 
-def print_toc(lines):
+def print_toc(lines, rel=""):
+    """The file's scope names, one per line: definitions, anchors, data constants, and CSS rules in style sheets and <style> blocks."""
+    ext = os.path.splitext(rel)[1].lower()
+    in_style = ext in CSS_EXTS
     for i, l in enumerate(lines):
-        if is_toc_line(l):
+        if ext in (".html", ".htm", ".vue") and re.match(r"\s*</?style\b", l):
+            in_style = not l.lstrip().startswith("</")
+        css = in_style and CSS_RULE.match(l) and not l.lstrip().startswith(SKIPPABLE[1:])
+        if is_toc_line(l) or css or DATA_DEF.match(l):
             print("  L%d: %s" % (i + 1, l.rstrip()[:110]))
 
 def tree_node_paths(lines):
@@ -4228,7 +4257,7 @@ def run_probe(spec):
     m = re.match(r"^(\d+)\s*-\s*(\d+)$", target or (parts[1] if len(parts) > 1 else ""))
     if mode == "toc":
         print("--- [On-Disk Lines 1-%d of %d | Signature TOC] ---" % (tot, tot))
-        print_toc(lines)
+        print_toc(lines, rel)
     elif mode == "tree":
         depth = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 2
         probe_tree(lines, target, depth)
@@ -4267,7 +4296,7 @@ def run_probe(spec):
         lo, hi, note = resolve_scope(rel, lines, target)
         if note:
             print("--- [SCOPE NOT RESOLVED: %s | Signature TOC shown instead] ---" % note)
-            print_toc(lines)
+            print_toc(lines, rel)
             return
         hi = min(hi, tot)
         rel_spec = parts[3].strip() if len(parts) > 3 else ""
