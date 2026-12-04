@@ -8258,8 +8258,64 @@ def trust_run_text(t, for_user=False):
 
 
 def trust_offer(session):
-    """The ready command the user runs to trust this auto-shell chat, for refusals that would otherwise send its work to them."""
-    return "%s --workspace '%s' --trust %s (add --sandbox <docker image> so its @RUN can run any command inside a container)" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), session or "<session>")
+    """The ready command the user runs to trust this auto-shell chat, for refusals that would otherwise send its work to them; it carries the sandbox image that fits the project, or says why no container can build it."""
+    image, why = sandbox_hint()
+    if why:
+        tail = " (no --sandbox for this project: %s; trusted without one, its @RUN runs only what you allow with --agent-allow, on this machine)" % why
+    elif image:
+        tail = " --sandbox %s (its @RUN then runs any command inside that container; leave --sandbox out to keep its @RUN to your --agent-allow list on this machine)" % image
+    else:
+        tail = " (add --sandbox <docker image> so its @RUN can run any command inside a container)"
+    return "%s --workspace '%s' --trust %s%s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), session or "<session>", tail)
+
+# Comment (decision): the image follows the project's own build files and the first match wins, so a .NET solution with a package.json for its web assets still gets the .NET SDK
+SANDBOX_IMAGES = [
+    (("*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj", "global.json"), "mcr.microsoft.com/dotnet/sdk:10.0"),
+    (("Cargo.toml",), "rust:1"),
+    (("go.mod",), "golang:1"),
+    (("pom.xml", "mvnw"), "maven:3-eclipse-temurin-21"),
+    (("build.gradle", "build.gradle.kts", "gradlew"), "gradle:jdk21"),
+    (("pubspec.yaml",), "ghcr.io/cirruslabs/flutter:stable"),
+    (("mix.exs",), "elixir:1"),
+    (("Gemfile",), "ruby:3"),
+    (("composer.json",), "composer:2"),
+    (("Package.swift",), "swift:6"),
+    (("package.json", "deno.json", "bun.lockb"), "node:22"),
+    (("pyproject.toml", "requirements.txt", "setup.py", "Pipfile"), "python:3.12"),
+]
+
+def sandbox_hint(root="."):
+    """The --sandbox image that fits the project's build files (in its top folder and one level down): (image, None); (None, why) when its build needs Windows; (None, None) when nothing is recognised."""
+    import fnmatch
+    files = []
+    try:
+        top = list(os.scandir(root))
+    except OSError:
+        return None, None
+    for e in top:
+        if e.is_file():
+            files.append(e.path)
+        elif e.is_dir() and not e.name.startswith(".") and e.name.lower() not in ("node_modules", "bin", "obj", "target", "build", "dist", "venv", "packages"):
+            try:
+                files += [s.path for s in os.scandir(e.path) if s.is_file()]
+            except OSError:
+                pass
+    for p in files:
+        low = p.lower()
+        if low.endswith(".vcxproj"):
+            return None, "%s is a Visual C++ project, which builds only on Windows" % os.path.relpath(p, root)
+        if low.endswith((".csproj", ".vbproj", ".fsproj")):
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    text = f.read(65536)
+            except OSError:
+                continue
+            if re.search(r"<(UseWPF|UseWindowsForms)>\s*true|<TargetFrameworks?>[^<]*-windows", text, re.I):
+                return None, "%s targets Windows (WPF, Windows Forms or a -windows framework), which no Linux container can build" % os.path.relpath(p, root)
+    for pats, image in SANDBOX_IMAGES:
+        if any(fnmatch.fnmatch(os.path.basename(p).lower(), pat.lower()) for p in files for pat in pats):
+            return image, None
+    return None, None
 
 
 def trust_until_text(t):
@@ -8356,6 +8412,12 @@ def trust_cli():
         data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
         os.makedirs(home_dir(), exist_ok=True)
         save_json(trust_path(), data)
+        if not image:
+            fit, why = sandbox_hint()
+            if why:
+                print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine (%s)" % why)
+            elif fit:
+                print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: %s" % trust_offer(word))
     t = data.get(key)
     if t and (t.get("until") is None or float(t["until"]) > time.time()):
         print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))

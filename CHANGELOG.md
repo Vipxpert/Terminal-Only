@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): the ready --trust command a refusal hands carries the Docker image that fits the project's build files (.NET SDK, node, rust, golang, maven, gradle, flutter, elixir, ruby, composer, swift, python), and for a WPF, Windows Forms, -windows or Visual C++ project says no container can build it and points to --agent-allow; switching trust on without --sandbox says the same
+
 - feat(allowlist): the built-in defaults also cover bun, deno, Ruby (bundle, rake, rspec), PHP (composer install, phpunit), Dart and Flutter, Swift, CMake, CTest, Ninja, MSBuild, Elixir (mix), tsc, the project's own gradlew and mvnw, and every tool's version and installed-SDK listing (dotnet --list-sdks, node --version, go version)
 
 - fix(run): a Git Bash @RUN passes Windows-style arguments as written, so 'cmd.exe /c setup.cmd' installs again instead of opening an interactive cmd, and 'dotnet build /p:X' keeps its switch

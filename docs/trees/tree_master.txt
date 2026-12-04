@@ -159,6 +159,7 @@
     ├── agent_advisor_test.py (In auto-shell @ADVISOR is refused like @GUIDE and @SIDE is refused with a hint that it is not needed; temp folder)
     ├── agent_allow_match_test.py (Allowlist patterns match as a * wildcard or a regular expression; built-in defaults allow builds, tests and lockfile installs only for an untrusted chat; a refused @RUN names the patterns and the ready --agent-allow command; temp workspace)
     ├── docker_start_test.py (Docker Desktop is found next to docker.exe or under Program Files, launched and waited for when Docker is down; Docker faked)
+    ├── sandbox_hint_test.py (the ready --trust command carries the Docker image that fits the project's build files, or says no container can build a WPF, Windows Forms or Visual C++ project)
     ├── cli_help_test.py (--help and unknown options list the user's commands with --trust; an auto-shell code change is refused with the ready --trust command; @GIT_STATUS shows HEAD's tags; temp folders)
     ├── wait_default_test.py (The default message-wait limit is unlimited in the chat flow and 600 seconds in auto-shell)
     ├── reply_default_test.py (A message ending in ? queues a reply wait, a plain message an ack wait, and a reply none)
