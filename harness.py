@@ -8385,13 +8385,14 @@ def checkpoint_act(data, key, word, args):
         return
     br, base = cp["branch"], cp["base_branch"]
     cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
-    # Comment (decision): keep, discard and rollback are the user's verdict and change the branch the trusted chat commits to, so they switch trust off themselves first instead of refusing and sending the user to --trust off
-    if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
-        if t.get("sandbox"):
-            sandbox_stop()
-        data[key] = t = {"checkpoint": cp}
-        save_json(trust_path(), data)
-        print("  [TRUST OFF] %s switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)" % word)
+    # Comment (decision): keep, discard and rollback are the user's verdict and change the branch the trusted chat commits to, so they switch trust off themselves instead of refusing and sending the user to --trust off; they do it only once nothing refuses the action, since a refused keep that had already switched trust off left the chat stopped for nothing
+    def trust_off():
+        if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
+            if t.get("sandbox"):
+                sandbox_stop()
+            data[key] = {"checkpoint": cp}
+            save_json(trust_path(), data)
+            print("  [TRUST OFF] %s switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)" % word)
     if cur != br:
         print("  [REFUSED] the project is on %s, not on the checkpoint branch %s: switch back to it first. Nothing changed." % (cur, br))
         return
@@ -8406,12 +8407,14 @@ def checkpoint_act(data, key, word, args):
         if dirty:
             print("  [REFUSED] there are uncommitted changes (--trust review lists them): commit or remove them first. Nothing changed.")
             return
+        trust_off()
         backup = "%s-before-rollback-%s" % (br, time.strftime("%H%M%S"))
         run_git(["branch", backup, br])
         code, out, err = run_git(["reset", "--hard", sha])
         print(("ROLLED BACK %s to %s; the dropped commits stay on branch %s" % (br, sha[:7], backup)) if code == 0 else ("  [FAILED] " + (err or out)[-300:]))
         return
     if word == "discard":
+        trust_off()
         if dirty:
             run_git(["add", "-A", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR])
             run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
@@ -8423,9 +8426,19 @@ def checkpoint_act(data, key, word, args):
         save_json(trust_path(), data)
         print("DISCARDED: back on %s as it was; the trusted work stays on branch %s (delete that branch with git once you are sure)" % (base, br))
         return
-    if dirty:
-        print("  [REFUSED] there are uncommitted changes on %s (--trust review lists them): commit them in the chat or remove them first, so only reviewed commits are merged. Nothing changed." % br)
+    # Comment (decision): a leftover untracked file (a run's output) refused the keep although git merges past it; only changes to tracked files, which would ride into the merge unreviewed, and untracked files the merge would overwrite refuse it, and the rest stay in place
+    loose = [l[3:].strip().strip('"') for l in dirty if l.startswith("??")]
+    tracked = [l for l in dirty if not l.startswith("??")]
+    if tracked:
+        print("  [REFUSED] there are uncommitted changes to tracked files on %s (--trust review lists them): commit them in the chat or remove them first, so only reviewed commits are merged. Nothing changed." % br)
         return
+    hit = sorted(set(run_git(["ls-tree", "-r", "--name-only", base])[1].splitlines()) & set(loose))
+    if hit:
+        print("  [REFUSED] these untracked files would be overwritten by files of the same name on %s: %s; move or delete them first. Nothing changed." % (base, ", ".join(hit[:8])))
+        return
+    if loose:
+        print("  (left in place, untracked and not part of the keep: %s)" % ", ".join(loose[:8]))
+    trust_off()
     code, out, err = run_git(["switch", base])
     if code != 0:
         print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
@@ -11187,6 +11200,9 @@ def main():
     prior_failed = (bool(P["git"]) and not git_ok) or (bool(P["ops"]) and RUN_FAILED)
     watched = watch_other_scopes(P["session"]) if P["runs"] else None
     runs_ok = True
+    # Comment (decision): a run that wrote its output into the project (suite_result.txt) left an untracked file that later stood in the way of the user's review; files a script's runs create and leave untracked are named right away, so the chat removes them or writes such output outside the project
+    untracked = lambda: set(run_git(["ls-files", "--others", "--exclude-standard"])[1].splitlines()) if MODE == "git" and P["runs"] else set()
+    loose_before = untracked()
     for r in P["runs"]:
         if prior_failed and not r.get("always"):
             first_line = r["cmd"].splitlines()[0][:80]
@@ -11194,6 +11210,9 @@ def main():
             runs_ok = False
             continue
         runs_ok = run_command(r["cmd"], r["timeout"], run_shell, r.get("explicit", True)) == 0 and runs_ok
+    left = sorted(untracked() - loose_before - set(n.lstrip("/") for op in P["ops"] for n in (op.get("file"), op.get("to")) if n))
+    if left:
+        print("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: %s -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them" % ", ".join("/" + x for x in left[:8]) + (" and %d more" % (len(left) - 8) if len(left) > 8 else ""))
     late = P.get("deferred_git") or []
     if late and git_ok and runs_ok and not RUN_FAILED:
         if run_git_ops(late):

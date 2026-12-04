@@ -74,6 +74,13 @@ def main():
     out = trust("c\nq\n", "review")
     check("c ends the review instead of asking about the new, empty checkpoint", out.count("choose:") == 1, out)
     check("c keeps the work and trusts the chat again on a new checkpoint", "KEPT:" in out and "TRUST for" in out and "fix: again 1" in git("log", base, "--format=%s") and git("rev-parse", "--abbrev-ref", "HEAD").strip().startswith("trust/alpha-"), out)
+    with open(os.path.join(tw, "a.txt"), "a") as f:
+        f.write("not committed\n")
+    with open(os.path.join(tw, "stray.txt"), "w") as f:
+        f.write("a run's leftover output\n")
+    out = trust("k\nq\n", "review")
+    check("a keep refused for uncommitted tracked changes leaves trust on", "[REFUSED] there are uncommitted changes to tracked files" in out and "[TRUST OFF]" not in out and git("rev-parse", "--abbrev-ref", "HEAD").strip().startswith("trust/alpha-"), out)
+    git("checkout", "--", "a.txt")
     remote = tempfile.mkdtemp(prefix="harness-review-remote-")
     subprocess.run(["git", "init", "-q", "--bare", remote], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     git("remote", "add", "origin", remote)
@@ -96,6 +103,7 @@ def main():
     out = trust("k\nq\n", "review", env=dict(USER, LLM_HARNESS_SOURCE=tw))
     check("a keep in the folder the install comes from installs what was kept", "INSTALLED:" in out and os.path.isfile(os.path.join(tw, "installed.txt")), out)
     print("trust review: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+    check("an untracked leftover file did not block the keep and stays in place", os.path.isfile(os.path.join(tw, "stray.txt")), out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

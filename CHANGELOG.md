@@ -4,6 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a keep, discard or rollback that is refused leaves trust on; trust goes off only once the action will run
+
+- fix(trust): a keep is refused only by uncommitted changes to tracked files or by untracked files the merge would overwrite; other untracked files (a run's leftover output) are listed and left in place
+
+- feat(run): a script whose @RUN lines leave new untracked files in the project names them with [LEFT BEHIND], so run output is removed or written outside the project
+
 - feat(git): a @GIT_COMMIT written after an @RUN runs last, only when every edit applied and every run passed ([COMMIT HELD] otherwise), so edits, checks and their commit fit in one script; a commit before the @RUN lines still runs first, and [COMMIT ORDER] says where to put it
 
 - feat(trees): the TREE SYNC REMINDER names the tree file, the parent node path and the exact sibling line (ASCII connectors) for a new file, and the node path for a changed one, so the tree hunk needs no probing
