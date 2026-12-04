@@ -752,6 +752,11 @@ def print_diagnostics(rel, content, scope, find_s, status, detail):
         return
     print("--- ON-DISK CODE [Lines %d-%d of %d | Stage: %s] ---" % (a + 1, b, tot, stage))
     print("\n".join(lines[a:b]))
+    # Comment (decision): a TOP or wide hunk that missed is usually OLD written from memory over a large span; naming the small scope that holds the closest match (a CSS rule, an @media block, a function, a data constant) turns the retry into a short scoped hunk copied from a Scope probe
+    hit = [j for j in range(best_i, min(hi, best_i + win)) if kf(lines[j]) in keys] if best_i >= 0 else []
+    around = scope_around(rel, lines, hit[0], hit[-1], lo, hi) if hit else None
+    if around:
+        print("  -> [SCOPE HINT] the closest match sits in %s (lines %d-%d): resend only this hunk as @HUNK %s | <label>, its OLD copied from @PROBE /%s | Scope | %s" % (around[0], around[1] + 1, around[2], around[0], rel, around[0]))
 
 # ---------------------------------------------------------------- Stage: Syntax checks and rollback
 
@@ -3218,6 +3223,9 @@ def kill_tree(proc):
 def run_command(cmd, timeout, shell, explicit=True):
     """Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time."""
     print("\n=== RUN: %s ===" % cmd)
+    # Comment (workaround): @RUN already runs through a shell, so a nested sh -c "...; e=$?; ...; exit $e" had $? and $e expanded by the outer shell before the inner one ran: e became 0 and exit took the last command's status, which let a failing test pass and its commit land
+    if re.search(r"\b(?:ba|da|z)?sh\s+-c\s+\"[^\"]*\$", cmd):
+        print("  [QUOTING] this command already runs through a shell, so the $ inside the double-quoted sh -c \"...\" is expanded by that outer shell first ($? and variables set inside become 0 or empty, so an exit $e exits with the wrong status): drop the sh -c wrapper, or put its command in single quotes")
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
@@ -3329,16 +3337,48 @@ def run_bash():
             return c
     return None
 
-def print_toc(lines, rel=""):
-    """The file's scope names, one per line: definitions, anchors, data constants, and CSS rules in style sheets and <style> blocks."""
+def style_flags(rel, lines):
+    """Per line, whether it is style sheet code: the whole of a .css, .scss or .less file, or the inside of <style> blocks in HTML and Vue files."""
     ext = os.path.splitext(rel)[1].lower()
-    in_style = ext in CSS_EXTS
-    for i, l in enumerate(lines):
+    in_style, out = ext in CSS_EXTS, []
+    for l in lines:
         if ext in (".html", ".htm", ".vue") and re.match(r"\s*</?style\b", l):
             in_style = not l.lstrip().startswith("</")
-        css = in_style and CSS_RULE.match(l) and not l.lstrip().startswith(SKIPPABLE[1:])
+        out.append(in_style)
+    return out
+
+def toc_scope_name(line, styled):
+    """The scope name a TOC line stands for: a definition's or data constant's name, or a CSS rule's or @-block's own text; None for any other line."""
+    info = def_info(line)
+    if info and not SFC_BLOCK.match(line):
+        return info[0]
+    m = DATA_DEF.match(line)
+    if m:
+        return m.group(1)
+    if (styled and CSS_RULE.match(line) and not line.lstrip().startswith(SKIPPABLE[1:])) or re.match(r"^\s*@\w[^{;]*\{\s*$", line):
+        return norm_ws(line.strip()[:-1])
+    return None
+
+def print_toc(lines, rel=""):
+    """The file's scope names, one per line: definitions, anchors, data constants, and CSS rules in style sheets and <style> blocks."""
+    styled = style_flags(rel, lines)
+    for i, l in enumerate(lines):
+        css = styled[i] and CSS_RULE.match(l) and not l.lstrip().startswith(SKIPPABLE[1:])
         if is_toc_line(l) or css or DATA_DEF.match(l):
             print("  L%d: %s" % (i + 1, l.rstrip()[:110]))
+
+def scope_around(rel, lines, a, b, lo=0, hi=None):
+    """(name, start, end) of the smallest named scope that holds lines a..b and is narrower than lo..hi, or None."""
+    hi = len(lines) if hi is None else hi
+    styled, best = style_flags(rel, lines), None
+    for j in range(max(lo, a - 200), min(hi, b + 1)):
+        name = toc_scope_name(lines[j], styled[j])
+        if not name:
+            continue
+        s, e, note = resolve_code_scope(lines, name)
+        if note is None and s <= a and b < e and (s, e) != (lo, hi) and (best is None or e - s < best[2] - best[1]):
+            best = (name, s, e)
+    return best
 
 def tree_node_paths(lines):
     """{line index: workspace path} for the folder and file nodes of a tree file, resolved the way the drift check does."""

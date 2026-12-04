@@ -79,6 +79,10 @@ def main():
     with open(os.path.join(WS, "page.html")) as f:
         text = f.read()
     check("a hunk scoped to a data constant applies inside it", "[OK]" in out and "{ id: 2 }" in text, out)
+    out = run("@FILE /page.html", "@HUNK TOP | wrong ratio", "=== OLD ===", "  #modal .banner {", "    aspect-ratio: 16 / 9;", "  }", "=== NEW ===", "  #modal .banner {", "    aspect-ratio: 4 / 3;", "  }", "=== END ===")
+    check("a TOP hunk that misses names the CSS rule around the closest match", "[MISMATCH]" in out and "[SCOPE HINT] the closest match sits in #modal .banner" in out and "@HUNK #modal .banner |" in out, out)
+    out = run("@FILE /page.html", "@HUNK TOP | wrong body", "=== OLD ===", "  function openDetail(id) {", "    return GAMES[id + 1];", "  }", "=== NEW ===", "  function openDetail(id) {", "    return null;", "  }", "=== END ===")
+    check("a TOP hunk that misses inside a function names the function", "[SCOPE HINT] the closest match sits in openDetail" in out, out)
     print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 

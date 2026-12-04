@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): an `@RUN` that wraps `sh -c "..."` with a `$` inside the double quotes prints `[QUOTING]`: the command already runs through a shell, which expands `$?` and variables first, so `exit $e` exited with the wrong status and once let a failing test pass before its commit
+- fix(hunks): a hunk that misses gets a `[SCOPE HINT]` naming the smallest scope around its closest match (a CSS rule, an `@media` block, a function or a data constant) and the Scope probe to copy OLD from, so a TOP hunk written from memory is retried as a short scoped one
+
 - fix(scopes): a CSS rule, an `@media` block or any text scope on a line that opens a brace now ends at its own closing brace instead of running on through the rules after it; a data constant (`const GAMES = [ ... ]`, `const state = { ... }`) resolves as a scope by name; and the TOC lists CSS rules (in style sheets and `<style>` blocks of HTML and Vue files) and data constants, so an AI editing an HTML page finds small scopes instead of falling back to TOP hunks copied from memory
 
 - fix(trust): every save of `trust.json` re-reads it under a lock in the harness home and changes only its own project's entry, so trust switched on or off in two projects at once no longer drops one of them; a chat that comes back under a new host session id (a rewind, `/clear` or a new chat) is told `TRUST NOT CARRIED OVER` with the `--trust` command that moves trust to it, instead of silently losing trust, and the review notice says trust is on for an earlier chat only; trust still never moves by itself
