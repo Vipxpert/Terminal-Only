@@ -10164,8 +10164,8 @@ def print_card(shell, workspace):
         print("  '@ | %s" % call)
         print("No payload line may begin with '@.")
     else:
-        print("  # ---\n  # ---\n  # ---\n  HARNESS_EOF")
-        print("At most 120 payload lines per script and nothing after HARNESS_EOF (serial/SSH paste safety); split larger changes into consecutive numbers.")
+        print("  HARNESS_EOF")
+        print("HARNESS_EOF alone on the last line ends the script.")
     print("""Directives:
   @GOAL <text>                                    pins the user's long-term goal in .llm_harness/goal.md (travels with the project); every run prints it in the footer
   @SIDE                                           runs the script outside the numbering (its @SCRIPT needs no number; only reads, searches and @RUN), so a second chat can work in a project another chat drives; an identical re-paste replays
