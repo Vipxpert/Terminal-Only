@@ -157,6 +157,7 @@
     ├── agent_allow_directive_test.py (@AGENT_ALLOW without a terminal changes nothing and auto-shell refuses it; temp folder)
     ├── attached_undo_test.py (@UNDO <n> | name:: restores a claimed edit made in a normal attached folder, the folder holds only the original file afterwards, and an unknown name is refused; the folder list is written into a temp dir)
     ├── agent_advisor_test.py (In auto-shell @ADVISOR is refused like @GUIDE and @SIDE is refused with a hint that it is not needed; temp folder)
+    ├── agent_allow_match_test.py (Allowlist patterns match as a * wildcard or a regular expression; a refused @RUN names the patterns and the ready --agent-allow command; temp workspace)
     ├── wait_default_test.py (The default message-wait limit is unlimited in the chat flow and 600 seconds in auto-shell)
     ├── reply_default_test.py (A message ending in ? queues a reply wait, a plain message an ack wait, and a reply none)
     ├── wait_poll_test.py (A session locked in a reply wait keeps waiting by itself and continues when the other session replies, without a key press)

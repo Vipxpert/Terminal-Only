@@ -1,0 +1,42 @@
+# /llm_harness/tests/agent_allow_match_test.py
+"""Allowlist pattern test: an argument pattern matches as a * wildcard (a trailing ' *' also takes no arguments) or as a regular expression; --agent-allow takes a wildcard that is not a valid regular expression; an auto-shell @RUN of an allowed program with other arguments is refused naming the patterns and the ready --agent-allow command. Imports the given harness and runs it against a temp workspace."""
+import importlib.util, os, subprocess, sys, tempfile
+
+HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-allowm-home-"))
+AGENT = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h1")
+PY = os.path.basename(sys.executable).lower().replace(".exe", "")
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(ok)
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and detail:
+        print("    ..." + str(detail)[-1200:].replace("\n", "\n    "))
+
+
+def main():
+    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+    m = h.allow_match
+    check("'build *' takes 'build WayText.sln -c Debug'", m("build *", "build WayText.sln -c Debug"))
+    check("'build *' also takes a bare 'build'", m("build *", "build"))
+    check("'build *' refuses another subcommand", not m("build *", "run WayText.csproj"))
+    check("a regular expression still matches in full", m(r"test( .*)?", "test --no-build") and not m("test", "test x"))
+    check("a literal pattern matches only itself", m("-V", "-V") and not m("-V", "-V -c x"))
+    ws = tempfile.mkdtemp(prefix="harness-allowm-")
+    cli = lambda *a: subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--agent-allow"] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    out = cli("dotnet", "*.sln")
+    check("--agent-allow takes a wildcard that is no valid regular expression", "REFUSED" not in out and "*.sln" in out, out)
+    cli(PY, "build *")
+    script = "@SCRIPT [R: allow]\n@WORKSPACE %s\n@SESSION a | allow test\n@RUN %s -V\n" % (ws, PY)
+    out = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=AGENT).stdout.decode("utf-8", "replace")
+    check("other arguments of an allowed program are refused naming its patterns", "allowed here only with arguments matching" in out and "'build *'" in out, out)
+    check("the refusal hands the ready --agent-allow command and the one-off script route", "--agent-allow %s \"-V *\"" % PY in out and "harness script with this @RUN" in out, out)
+    sys.exit(0 if all(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

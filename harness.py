@@ -3120,7 +3120,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         args, why = agent_run_args(cmd)
         if args is None:
             print("  [REFUSED] auto-shell runs only commands on this project's allowlist, as a program and its arguments with no shell: %s. Nothing was run." % why)
-            print("  -> tell the user what you need to run; only they can allow it, at their terminal: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>]")
+            toks = cmd.split()
+            print("  -> to allow it here, hand the user the ready command: %s --workspace '%s' --agent-allow %s%s ; for a one-off command, hand them a harness script with this @RUN instead (it runs at their terminal, without this restriction), never the bare command" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), toks[0] if toks else "<program>", (' "%s *"' % toks[1]) if len(toks) > 1 else ""))
             return
     elif shell != "powershell" and run_bash():
         args = [run_bash(), "-c", RUN_PATH_PREFIX + cmd]
@@ -8316,12 +8317,13 @@ def agent_allow_cli():
         try:
             re.compile(pattern)
         except re.error as e:
-            print("  [REFUSED] the argument pattern is not a valid regular expression (%s). Nothing changed." % e)
-            return
+            if "*" not in pattern and "?" not in pattern:
+                print("  [REFUSED] the argument pattern is neither a * wildcard nor a valid regular expression (%s). Nothing changed." % e)
+                return
         name = exe.lower()[:-4] if exe.lower().endswith(".exe") else exe.lower()
         data["entries"] = [e for e in data.get("entries", []) if (e.get("exe"), e.get("args")) != (name, pattern)] + [{"exe": name, "args": pattern}]
         save_json(agent_allow_path(), data)
-    print("AGENT-MODE @RUN ALLOWLIST for %s on this machine (the whole argument string must match the pattern; no shell, no shell operators; runs in the project folder):" % os.path.abspath("."))
+    print("AGENT-MODE @RUN ALLOWLIST for %s on this machine (the whole argument string must match a pattern, read as a * wildcard, where a trailing ' *' also takes no arguments, or as a regular expression; no shell, no shell operators; runs in the project folder):" % os.path.abspath("."))
     for e in data.get("entries", []) or []:
         print("  %s  %s" % (e.get("exe"), e.get("args") or "(no arguments)"))
     if not data.get("entries"):
@@ -8344,17 +8346,28 @@ def agent_run_args(cmd):
         return None, "name the program, not a path to it"
     name = toks[0].lower()[:-4] if toks[0].lower().endswith(".exe") else toks[0].lower()
     rest = " ".join(toks[1:])
-    for e in (load_json(agent_allow_path(), {}) or {}).get("entries", []) or []:
-        try:
-            ok = e.get("exe") == name and re.fullmatch(e.get("args") or "", rest) is not None
-        except re.error:
-            ok = False
-        if ok:
+    mine = [e.get("args") or "" for e in (load_json(agent_allow_path(), {}) or {}).get("entries", []) or [] if e.get("exe") == name]
+    for pattern in mine:
+        if allow_match(pattern, rest):
             path = shutil.which(toks[0])
             if not path:
                 return None, "%s is allowed but was not found on this machine" % toks[0]
             return [path] + toks[1:], ""
+    if mine:
+        return None, "%s is allowed here only with arguments matching %s, and '%s' does not" % (name, " or ".join("'%s'" % p for p in mine), rest)
     return None, "'%s' is not on this project's allowlist" % cmd.strip()
+
+
+def allow_match(pattern, rest):
+    """True when an allowlist argument pattern accepts these arguments in full: as a * wildcard (a trailing ' *' also takes no arguments) or as a regular expression."""
+    import fnmatch
+    # Comment (decision): users and chats write patterns like 'build *' as wildcards, which as a regular expression would mean 'build' and spaces only, so a pattern counts when either reading accepts the arguments
+    if fnmatch.fnmatchcase(rest, pattern) or (pattern.endswith(" *") and fnmatch.fnmatchcase(rest, pattern[:-2])):
+        return True
+    try:
+        return re.fullmatch(pattern, rest) is not None
+    except re.error:
+        return False
 
 def host_session_id():
     """The host app's own session id in agent mode: LLM_HARNESS_HOST_SESSION when a host adapter sets it, else Claude Code's CLAUDE_CODE_SESSION_ID (given to its shell tools and hooks, and new after /clear); empty outside agent mode."""
