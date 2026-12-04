@@ -50,7 +50,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - Trust needs a named session first, so the order is fixed: @SESSION run, then the owner's --trust, then the edit resent whole (the refused script, scope claim included, was not saved for @REDO). A refused-for-trust script could be kept and replayed once trust is on. (2026-12-04)
 - A refused script reprints the whole L1 contract even when it was already printed in the same prompt a few runs earlier (seen: refusal for trust after the first briefing), which is the costliest output of the session. (2026-12-04)
 - Default trust has no end time; the owner may not expect trust to outlive the task. Consider a default length, or say "until --trust off" in the menu prompt. (2026-12-04)
-- A trusted chat cannot pull, and it sits on a checkpoint branch with no upstream, so bringing in the owner's own GitHub edits takes --trust off, a pull script and --trust again. A fast-forward-only pull of main, taken while the checkpoint branch has no commits, could be allowed or offered as one terminal key. (2026-12-05)
 
 ## Deferred
 - Adapter regression checklist (from ChatGPT): a repeatable trial per host and version covering each native tool, direct Edit/NotebookEdit, shell bypasses, chained commands, subagents and a failed briefing; needs the real Claude Code and OpenCode, so it is a manual run on the owner's machines. (2026-12-03)

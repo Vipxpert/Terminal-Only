@@ -282,6 +282,7 @@
     ├── text_replace_test.py (Count-locked @TEXT_REPLACE: edits inside a long line, insert and trim, folder-wide import paths, refusals for wrong counts, ambiguity, short or multi-line text, #Class.method scopes, undo and session scopes)
     ├── trust_home_race_test.py (six projects saving trust.json at once each keep their own entry; the same session from a new host chat id is not trusted, hears TRUST NOT CARRIED OVER with the command that moves trust, and the review notice says trust is on for an earlier chat only)
     ├── trust_nogit_test.py (trust in a folder without git makes a local repository on main with one snapshot commit, heavy folders left out and a machine identity when git has none; a repository with no commit gets the same snapshot)
+    ├── trust_pull_test.py (a trusted chat's plain @GIT_PULL fast-forwards its empty checkpoint and the user's branch to the user's upstream, so the review lists only the chat's work; a rebase pull, or a pull once the checkpoint holds commits, is refused with nothing changed)
     ├── verdict_test.py (@VERDICT on folders, files and definitions; @VERDICTS with tree descriptions, collapsed children, stale detection and filters; verdicts shown on reads; refusals and clearing)
     └── waiting_test.py (Blocked work from refusals, overlaps and scope requests listed under WAITING ON, the holder told once, [UNBLOCKED] once when free, @SESSION_END refused until done or dropped)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
