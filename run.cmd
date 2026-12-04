@@ -130,10 +130,13 @@ if exist "%TARGET_DIR%\harness.py" set "EXISTING=1"
 if exist "%TARGET_DIR%\workflow_commands.txt" set "EXISTING=1"
 
 echo.
+:: Comment (decision): LLM_SKIP_CBM=1 skips the CBM release check and download, for tests and offline installs
+if defined LLM_SKIP_CBM goto :cbm_done
 echo Checking Codebase Memory (CBM)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $cbm=(Get-Command 'codebase-memory-mcp.exe' -ErrorAction SilentlyContinue).Source; if(-not $cbm){$candidate=Join-Path $env:LOCALAPPDATA 'Programs\codebase-memory-mcp\codebase-memory-mcp.exe'; if(Test-Path $candidate){$cbm=$candidate}}; try{$release=Invoke-RestMethod -Uri 'https://api.github.com/repos/DeusData/codebase-memory-mcp/releases/latest' -TimeoutSec 8; $latest=([string]$release.tag_name -replace '^v','')}catch{if($cbm){Write-Host 'CBM: GitHub unavailable or offline. Keeping the installed version.'}else{Write-Host 'CBM: GitHub unavailable or offline. Skipping CBM installation.'}; exit 0}; if($latest -notmatch '^\d+\.\d+\.\d+$'){Write-Host 'CBM: Latest version could not be identified. Leaving CBM unchanged.'; exit 0}; if($cbm){$output=(& $cbm --version 2>&1 | Out-String); $match=[regex]::Match($output,'\d+\.\d+\.\d+'); if(-not $match.Success){Write-Host 'CBM: Installed version could not be read safely. Leaving it unchanged.'; exit 0}; $installed=$match.Value; if([version]$installed -ge [version]$latest){Write-Host ('CBM: Installed version '+$installed+' is already at least latest '+$latest+'. Skipping.'); exit 0}; Write-Host ('CBM: Updating '+$installed+' to latest release '+$latest+'...')}else{Write-Host ('CBM: Not installed. Installing latest release '+$latest+'...')}; try{$installer=Join-Path '%TEMP_DIR%' 'cbm-install.ps1'; Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.ps1' -OutFile $installer -TimeoutSec 60; & $installer --skip-config; if($LASTEXITCODE -ne 0){Write-Warning 'CBM installer returned a failure code. Continuing with the existing CBM state.'}}catch{Write-Warning ('CBM installation/update failed: '+$_+'. Continuing with harness setup.')}"
 
 
+:cbm_done
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul
