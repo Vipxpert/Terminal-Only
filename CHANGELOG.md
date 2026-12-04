@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(copy): every command that works on a project (--trust, --agent-allow, --steward and the rest, the handshake, a script) is captured once at the start, so its output is copied to the clipboard the same way; the menu and the launcher stay uncaptured
+
+- feat(verdicts): a [REVISIT] of unchanged code that no verdict covers adds one hint per run to stamp it with @VERDICT, and to offer the user @CAMPAIGN for a broad sweep
+
 - feat(messages): a waiting run ends with one plain WAITING NOW line (whose answer, to which message and its first words, how to stop), and the very bottom of each run lists the waits it ended and any wait still open; a worker's GUIDE line says how to relay the user's request so it stands alone
 
 - feat(trust): while the chat is still trusted, --trust review offers c: keep the work and trust the same chat again on a new checkpoint, with its end time and sandbox image

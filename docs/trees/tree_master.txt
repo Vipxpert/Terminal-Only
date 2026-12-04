@@ -164,6 +164,8 @@
     ├── trust_review_test.py (--trust review is the user's one screen for trusted work: it numbers the checkpoint's commits, lists earlier discarded trust branches and rollback backups, and reads k keep, d discard, r <n> roll back, m b<n> merge earlier work, x b<n> delete it after a y, q quit, asking again after each; with prompts off it only lists; temp folders)
     ├── wait_banner_test.py (a waiting run ends with one plain WAITING NOW line: whose answer, to which message, how to stop; the bottom of a run lists the waits it ended and a wait still open; a worker's GUIDE line says how to relay a request; imports the harness)
     ├── already_applied_test.py (a new script whose edits an earlier script already made is told to go on with the next step, not that it was pasted twice; temp folders)
+    ├── cli_copy_test.py (a user command at a real terminal, --agent-allow list here, is copied to the clipboard like a script run, through the one capture main installs; stand-in xclip and a pseudo-terminal; skipped on Windows)
+    ├── verdict_hint_test.py (a second read of unchanged code with no verdict on it adds one hint to stamp it with @VERDICT and to offer @CAMPAIGN for a broad sweep; with a verdict the verdict shows and the hint stops; temp folders)
     ├── cli_help_test.py (--help and unknown options list the user's commands with --trust; an auto-shell code change is refused with the ready --trust command; @GIT_STATUS shows HEAD's tags; temp folders)
     ├── wait_default_test.py (The default message-wait limit is unlimited in the chat flow and 600 seconds in auto-shell)
     ├── reply_default_test.py (A message ending in ? queues a reply wait, a plain message an ack wait, and a reply none)

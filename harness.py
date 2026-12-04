@@ -3750,6 +3750,9 @@ def read_units(lines, a, b):
         units[name] = (d[1], d[2])
     return units, outside
 
+_REVISIT_HINTED = []
+
+
 def note_inspection(rel, lines, a, b):
     """Record what a read covered; say when the same definition was read before and has not changed since (context was lost, or it is still in context)."""
     units, outside = read_units(lines, a, b)
@@ -3774,7 +3777,13 @@ def note_inspection(rel, lines, a, b):
         print("  [REVISIT] /%s %s was read %s ago by %s (%s) and has not changed since" % (rel, name, when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?"))
     if len(again) > 6:
         print("  [REVISIT] ... and %d more unchanged definitions read before" % (len(again) - 6))
-    show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
+    covered = show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
+    # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); one hint per run points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps
+    if again and not covered and not _REVISIT_HINTED:
+        _REVISIT_HINTED.append(rel)
+        first = again[0][0]
+        target = "/" + rel + ("" if first.startswith("(") else "#" + first[:-2])
+        print("  -> [REVISIT] read before and unchanged, with no verdict on it: once you have judged code, stamp it once with @VERDICT %s | <verdict> | <note> (or the whole file or folder), so the next pass and other chats see your conclusion here instead of reading it again; for a broad sweep the user asked for (find more to optimize, audit everything), offer the user @CAMPAIGN so each area gets one verdict" % target)
 
 def warn_stale_reads(rel, text, raw, edited=()):
     """Before a script edits a file, name the definitions this session read earlier that changed since outside the harness (the user's editor, another tool), so the AI rereads them before trusting what it remembers; a warning only, the edit still applies."""
@@ -3901,17 +3910,20 @@ def record_verdicts(P):
         print("  -> .llm_harness/verdicts.json is ignored by .gitignore, so verdicts will not travel with the project: add the line !.llm_harness/verdicts.json")
 
 def show_verdicts_for(rel, scoped):
-    """While reading code, show each verdict that covers it (once per run), with a stale warning when its area changed since."""
+    """While reading code, show each verdict that covers it (once per run), with a stale warning when its area changed since. -> how many verdicts cover it, shown now or earlier in the run."""
     data = load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
+    found = 0
     for key, target, v in sorted(verdict_items(data), key=lambda t: (t[1], t[2].get("session") or "")):
         base = target.split("#")[0]
         covers = target in scoped if "#" in target else (rel == base or rel.startswith(base + "/") or not base)
+        found += 1 if covers else 0
         if not covers or key in _VERDICT_SHOWN:
             continue
         _VERDICT_SHOWN.add(key)
         new, changed, gone = verdict_changes(v, target)
         stale = " [STALE VERDICT: %d new, %d changed, %d deleted since]" % (len(new), len(changed), len(gone)) if new or changed or gone else ""
         print("  [VERDICT] /%s: %s%s (session %s)%s" % (target, v["verdict"], (" - " + v["note"]) if v.get("note") else "", v.get("session") or "none", stale))
+    return found
 
 def list_verdicts(arg):
     """@VERDICTS [all | stale | session <name>]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same."""
@@ -10759,6 +10771,9 @@ def main():
         except (AttributeError, ValueError):
             pass
     shell = (arg_value("--shell") or ("powershell" if os.name == "nt" else "bash")).lower()
+    # Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
+    if not any(a in sys.argv[1:] for a in ("--menu", "--launch")) and (any(a in sys.argv[1:] for a in ("--workspace", "--shell")) or not sys.stdin.isatty()):
+        sys.stdout = OutputTee(sys.stdout)
     if "--version" in sys.argv[1:]:
         print("llm_harness v%s" % VERSION)
         return
@@ -10803,8 +10818,6 @@ def main():
     if unknown:
         return print_cli_help(shell, unknown)
     if len(sys.argv) > 1 or sys.stdin.isatty():
-        # Comment (order): offer_copy copies only what OutputTee captured, and the tee used to be installed after this branch returned, so the handshake output was never copied
-        sys.stdout = OutputTee(sys.stdout)
         handshake(arg_value("--workspace"), shell)
         return
     raw_txt = decode_payload(sys.stdin.buffer.read())
@@ -10818,7 +10831,8 @@ def main():
             _hand = [ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in _hit]
             print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(_hand))
             return
-    tee = sys.stdout = OutputTee(sys.stdout)
+    tee = sys.stdout if isinstance(sys.stdout, OutputTee) else OutputTee(sys.stdout)
+    sys.stdout = tee
     t_start = time.time()
     print("=== llm_harness v%s | EXECUTING [%s: %s] ===" % (VERSION, P["id"] or "UNKNOWN", P["title"]))
     err = enter_workspace(P["workspace"])
