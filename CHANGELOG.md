@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): in the sandbox a dependency install or uninstall given as the whole @RUN (npm ci, pip install -r, dotnet restore, cargo fetch, go mod download, bundle install, composer install and the like) joins Docker's network for that command only; the container otherwise sits on its own internal network, packages are cached once per machine in the llm-harness-cache volume, and a Node or Python project's node_modules or .venv gets its own volume so the Linux copies never replace the host's
+
 - feat(launcher): run.cmd and run.sh replace setup.cmd, setup.sh and llm-harness.cmd/.sh. Run from the harness folder or the install folder, they hand over to the installed harness, which pulls, installs only when the shipped files changed (keeping the five newest backups) and opens the menu; it refuses to install while a chat is trusted in that folder or its trusted work waits for review, and hands the --trust review command; --install-only stops before the menu
 
 - feat(trust): the ready --trust command a refusal hands carries the Docker image that fits the project's build files (.NET SDK, node, rust, golang, maven, gradle, flutter, elixir, ruby, composer, swift, python), and for a WPF, Windows Forms, -windows or Visual C++ project says no container can build it and points to --agent-allow; switching trust on without --sandbox says the same

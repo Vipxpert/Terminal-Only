@@ -158,6 +158,7 @@
     ├── agent_allow_match_test.py (Allowlist patterns match as a * wildcard or a regular expression; built-in defaults allow builds, tests and lockfile installs only for an untrusted chat; a refused @RUN names the patterns and the ready --agent-allow command; temp workspace)
     ├── docker_start_test.py (Docker Desktop is found next to docker.exe or under Program Files, launched and waited for when Docker is down; Docker faked)
     ├── sandbox_hint_test.py (the ready --trust command carries the Docker image that fits the project's build files, or says no container can build a WPF, Windows Forms or Visual C++ project)
+    ├── sandbox_network_test.py (the sandbox starts on its own internal network with the shared cache volume and per-project node_modules or .venv volumes; a dependency install as the whole @RUN joins the bridge network for that command only; others stay offline; a container that cannot leave it is removed; Docker faked)
     ├── install_launch_test.py (run.sh installs, says up to date, installs a change, the installed run.sh updates from its recorded folder, and a trusted chat or unreviewed trusted work there blocks the update with the --trust review command; Linux and macOS)
     ├── install_launch_cmd_test.py (the same checks for run.cmd on Windows, with a temporary USERPROFILE and LLM_SKIP_CBM=1)
     ├── cli_help_test.py (--help and unknown options list the user's commands with --trust; an auto-shell code change is refused with the ready --trust command; @GIT_STATUS shows HEAD's tags; temp folders)

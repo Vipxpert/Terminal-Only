@@ -3118,11 +3118,15 @@ def run_command(cmd, timeout, shell, explicit=True):
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
     sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
+    online = False
     if sandbox:
         args, why = sandbox_args(sandbox, cmd, timeout)
         if args is None:
             print("  [REFUSED] this trusted chat's @RUN runs only inside its sandbox, and %s, so nothing was run; it waits for the user (start Docker Desktop, or switch trust on again)." % why)
             return
+        if dependency_command(cmd):
+            online, why = sandbox_network(sandbox, True)
+            print("  (dependency install: the sandbox has the network for this command only)" if online else "  (dependency install, but the sandbox could not join the network (%s), so it runs offline; a sandbox started before network installs existed needs trust switched off and on again)" % why[-200:])
     elif agent_mode():
         # Comment (decision): host permissions are not a sandbox, so in agent mode the harness itself is the gate: only an allowlisted program, named without a path, with arguments matching its pattern in full, run directly with no shell (so no operators, no cd, no second command)
         args, why = agent_run_args(cmd)
@@ -3156,6 +3160,11 @@ def run_command(cmd, timeout, shell, explicit=True):
         except subprocess.TimeoutExpired:
             raw = b""
         code = "TIMEOUT"
+    if online:
+        left, why = sandbox_network(sandbox, False)
+        if not left:
+            docker_run(["rm", "-f", sandbox["container"]], 60)
+            print("  [SANDBOX REMOVED] the container could not leave the network after the install (%s), so it was removed; @RUN waits until the user switches trust on again" % why[-200:])
     out = (raw or b"").decode("utf-8", "replace")
     lines = norm_nl(out).rstrip("\n").split("\n") if out.strip() else []
     if len(lines) > RUN_HEAD + RUN_TAIL:
@@ -8164,11 +8173,16 @@ def sandbox_start(image):
         return "Docker is not running and could not be started here (%s): start Docker Desktop, wait until it is up, then switch trust on again" % why
     name, root = sandbox_name(), os.path.realpath(".")
     docker_run(["rm", "-f", name], 60)
-    # Comment (invariant): the container gets no network and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks
-    args = ["run", "-d", "--name", name, "--network", "none", "-v", "%s:/work" % root, "-w", "/work"]
+    # Comment (invariant): the container sits on its own internal network (no way out) and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks; only a dependency install joins Docker's bridge network, for that one command (run_command)
+    docker_run(["network", "create", "--internal", name + "-net"], 60)
+    args = ["run", "-d", "--name", name, "--network", name + "-net", "-v", "%s:/work" % root, "-w", "/work", "-v", SANDBOX_CACHE + ":/cache"]
+    for k in sorted(SANDBOX_CACHE_ENV):
+        args += ["-e", "%s=%s" % (k, SANDBOX_CACHE_ENV[k])]
     for d in TRUST_GUARDED:
         if os.path.exists(os.path.join(root, d)):
             args += ["-v", "%s:/work/%s:ro" % (os.path.join(root, d), d)]
+    for d in sandbox_dep_dirs(root):
+        args += ["-v", "%s-%s:/work/%s" % (name, d.strip("."), d)]
     code, out = docker_run(args + ["--entrypoint", "sleep", image, "infinity"], 600)
     if code != 0:
         return "the sandbox did not start: " + out[-300:]
@@ -8177,18 +8191,66 @@ def sandbox_start(image):
 
 def sandbox_stop():
     docker_run(["rm", "-f", sandbox_name()], 60)
+    docker_run(["network", "rm", sandbox_name() + "-net"], 60)
+
+
+# Comment (decision): one cache volume for every project's sandbox, so a package is downloaded once per machine, never the host's own caches (a trusted chat could plant packages there that this machine's builds would then use)
+SANDBOX_CACHE = "llm-harness-cache"
+SANDBOX_CACHE_ENV = {"NPM_CONFIG_CACHE": "/cache/npm", "YARN_CACHE_FOLDER": "/cache/yarn", "npm_config_store_dir": "/cache/pnpm", "BUN_INSTALL_CACHE_DIR": "/cache/bun", "PIP_CACHE_DIR": "/cache/pip", "UV_CACHE_DIR": "/cache/uv", "POETRY_CACHE_DIR": "/cache/poetry", "NUGET_PACKAGES": "/cache/nuget", "GOMODCACHE": "/cache/go/mod", "COMPOSER_CACHE_DIR": "/cache/composer", "BUNDLE_PATH": "/cache/bundle", "PUB_CACHE": "/cache/pub", "HEX_HOME": "/cache/hex", "GRADLE_USER_HOME": "/cache/gradle", "MAVEN_OPTS": "-Dmaven.repo.local=/cache/m2"}
+
+
+def sandbox_dep_dirs(root):
+    """The project's dependency folders that get their own volume in the sandbox: Linux builds of native packages would break this machine's copy in the shared folder, so each side keeps its own."""
+    have = lambda *names: any(os.path.isfile(os.path.join(root, n)) for n in names)
+    out = []
+    if have("package.json"):
+        out.append("node_modules")
+    if have("pyproject.toml", "requirements.txt", "requirements-dev.txt", "Pipfile"):
+        out.append(".venv")
+    return out
+
+
+# Comment (decision): only a dependency install or uninstall, as the whole @RUN, gets the network; everything else a trusted chat runs in its sandbox stays offline
+DEPENDENCY_RE = re.compile(r"\s*(?:"
+    r"(?:npm|pnpm|yarn|bun)(?:\s+-\S+)*\s+(?:ci|i|install|add|remove|rm|uninstall|un|update|up|upgrade)\b|yarn\s*$"
+    r"|deno\s+(?:install|add|remove|cache)\b"
+    r"|(?:pip3?|(?:python3?|py)\s+-m\s+pip)\s+(?:install|uninstall|download)\b"
+    r"|uv\s+(?:sync|add|remove|lock|pip\s+(?:install|uninstall))\b|poetry\s+(?:install|add|remove|update|lock)\b|pipenv\s+(?:install|uninstall|sync)\b"
+    r"|dotnet\s+(?:restore\b|tool\s+restore\b|(?:add|remove)\s+(?:\S+\s+)?package\b)"
+    r"|cargo\s+(?:fetch|add|remove|update|generate-lockfile)\b|go\s+(?:mod\s+(?:download|tidy)|get)\b"
+    r"|bundle\s+(?:install|add|remove|update)\b|gem\s+(?:install|uninstall)\b|composer\s+(?:install|require|remove|update)\b"
+    r"|(?:dart|flutter)\s+pub\s+(?:get|add|remove|upgrade)\b|mix\s+deps\.(?:get|update)\b"
+    r"|mvn\s+(?:-\S+\s+)*dependency:(?:go-offline|resolve)\b|swift\s+package\s+(?:resolve|update)\b"
+    r")", re.I)
+
+
+def dependency_command(cmd):
+    """True for an @RUN that is one dependency install or uninstall (npm ci, pip install, dotnet restore and the like) with no shell operators: the one kind a trusted chat's sandbox runs with the network."""
+    return not re.search(r"[|&;<>`\r\n]|\$\(", cmd) and bool(DEPENDENCY_RE.match(cmd))
+
+
+def sandbox_network(sb, on):
+    """Join (on) or leave Docker's bridge network for the sandbox container. -> (done, docker's output)."""
+    code, out = docker_run(["network", "connect" if on else "disconnect"] + ([] if on else ["-f"]) + ["bridge", sb["container"]], 60)
+    return code == 0, out
 
 
 def sandbox_args(sb, cmd, timeout):
     """The docker command that runs one trusted @RUN inside the sandbox. -> (args, ""), or (None, why) when the sandbox cannot run, so nothing runs on this machine instead."""
-    code, out = docker_run(["inspect", "-f", "{{.State.Running}}", sb["container"]], 30)
+    state = "{{.State.Running}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}"
+    code, out = docker_run(["inspect", "-f", state, sb["container"]], 30)
     if code != 0:
         # Comment (constraint): a chat's tool call has its own time limit, so the wait for Docker Desktop here is shorter than when the user switches trust on
         up, why = docker_up(90)
         if not up:
             return None, "Docker is not running and could not be started (%s); if Docker Desktop is starting, send the script again once it is up" % why
-        code, out = docker_run(["inspect", "-f", "{{.State.Running}}", sb["container"]], 30)
-    if out.strip() != "true":
+        code, out = docker_run(["inspect", "-f", state, sb["container"]], 30)
+    # Comment (invariant): a run cut off during a dependency install can leave the container on the bridge network, so it leaves it before anything else runs; if it cannot, nothing runs
+    if "bridge" in out.split()[1:]:
+        done, why = sandbox_network(sb, False)
+        if not done:
+            return None, "its container is still on the network from an earlier install and could not leave it (%s)" % why[-200:]
+    if (out.split() or [""])[0] != "true":
         code, out = docker_run(["start", sb["container"]], 120)
         if code != 0:
             return None, "its container is not running and could not start (%s)" % out[-200:]
@@ -8249,9 +8311,9 @@ def trust_run_text(t, for_user=False):
     """What a trusted chat's @RUN may run, for the user's trust line or the AI's footer."""
     sb = t.get("sandbox")
     if sb and for_user:
-        return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, no network, the project folder only, with .git and the harness's state read-only; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
+        return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, the project folder only, with .git and the harness's state read-only, and no network except for a dependency install or uninstall (npm ci, pip install, dotnet restore and the like), which gets it for that one command, so its install scripts could send the project's files out; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
     if sb:
-        return "(@RUN runs any command inside the %s sandbox: Linux, no network, only the project folder, with .git and the harness's state read-only; Windows programs such as python.exe are not there, so use python3 and the like; with no network a dependency install fails there, so hand the user a harness script with that @RUN)" % sb["image"]
+        return "(@RUN runs any command inside the %s sandbox: Linux, only the project folder, with .git and the harness's state read-only, and no network except a dependency install or uninstall given as the whole @RUN (npm ci or install, pip install -r, dotnet restore or add package, cargo fetch, go mod download, bundle install, composer install, flutter pub get and the like), which gets the network for that command; Windows programs such as python.exe are not there, so use python3 and the like)" % sb["image"]
     if for_user:
         return "Its @RUN runs only your allowlist; an allowed program that runs project code (a test runner) runs code this chat can now edit, with your rights, so keep such programs off the allowlist while a chat is trusted, or use --sandbox."
     return "(@RUN runs only the allowlist)"
