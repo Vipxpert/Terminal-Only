@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): --trust review lists its choices one per line with the key first, keep-and-go-on-trusting (c) right after keep, and the CHECKPOINT line names that choice too
+
 - fix(copy): every command that works on a project (--trust, --agent-allow, --steward and the rest, the handshake, a script) is captured once at the start, so its output is copied to the clipboard the same way; the menu and the launcher stay uncaptured
 
 - feat(verdicts): a [REVISIT] of unchanged code that no verdict covers adds one hint per run to stamp it with @VERDICT, and to offer the user @CAMPAIGN for a broad sweep

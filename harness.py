@@ -8204,13 +8204,13 @@ def checkpoint_review(data, key):
             dirty = git_dirty() if cur == br else []
             if dirty:
                 print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
-            choices += ["k keep it (merge into %s)" % base, "d discard it (back to %s; the work stays on %s)" % (base, br)]
+            choices += [("k", "keep it (merge into %s)" % base), ("d", "discard it (back to %s; the work stays on %s)" % (base, br))]
             t = data.get(key) or {}
             live = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
             if live:
-                choices.append("c keep it and go on trusting %s (a new checkpoint from %s)" % (t["session"], base))
+                choices.insert(1, ("c", "keep it and go on trusting %s (a new checkpoint from %s)" % (t["session"], base)))
             if commits:
-                choices.append("r <n> roll back to commit n (later ones go to a backup branch)")
+                choices.append(("r <n>", "roll back to commit n (later ones go to a backup branch)"))
         else:
             print("  no checkpoint in this project now: one starts when you switch trust on in a git project")
         old = trust_old_branches(cp["branch"] if cp else None)
@@ -8218,14 +8218,16 @@ def checkpoint_review(data, key):
             print("EARLIER TRUSTED WORK that %s does not have (discarded checkpoints, rollback backups):" % cur)
             for i, (b, n, last) in enumerate(old, 1):
                 print("  b%d) %s: %d commit(s), last %s" % (i, b, n, last))
-            choices += ["m b<n> merge that work into %s" % (cp["base_branch"] + " (after k or d)" if cp else cur), "x b<n> delete that branch"]
+            choices += [("m b<n>", "merge that work into %s" % (cp["base_branch"] + " (after k or d)" if cp else cur)), ("x b<n>", "delete that branch")]
         if not choices:
             return
         # Comment (decision): the review asks instead of handing the user more flags; a run with prompts off (LLM_HARNESS_NO_PROMPT) only lists
         if os.environ.get("LLM_HARNESS_NO_PROMPT"):
-            print("  -> run --trust review at your terminal to choose: " + "; ".join(choices))
+            print("  -> run --trust review at your terminal to choose: " + "; ".join("%s %s" % c for c in choices))
             return
-        print("  " + "; ".join(choices + ["q quit"]))
+        print("  choose one:")
+        for key_, what in choices + [("q", "quit")]:
+            print("    %-6s %s" % (key_, what))
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("", "q", "quit"):
             return
@@ -8667,7 +8669,7 @@ def trust_cli():
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
     cp = (data.get(key) or {}).get("checkpoint")
     if cp:
-        print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review shows it and asks: keep it (merge into %s), discard it (back to %s, the work stays on its branch) or roll it back to one of its commits" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
+        print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review shows it and asks: keep it (merge into %s), keep it and go on trusting, discard it (back to %s, the work stays on its branch) or roll it back to one of its commits" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
 
 def agent_allow_cli():
     """User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear. Keeps this project's agent-mode @RUN allowlist on this machine, outside the project; a script can never run it."""
