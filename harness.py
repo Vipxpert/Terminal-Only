@@ -5014,6 +5014,7 @@ def apply_scope_change(P):
                     print("  -> if the work on the free paths stands alone, claim them in their own @SCOPE (%s) and leave the rest waiting; when nothing in this script was applied, send @REDO <this script's number> with the @SCOPE line corrected." % ", ".join(free[:8]))
                 note_waiting(reg, me, [(x, name) for name, x, y in clashes])
                 save_json(sessions_path(), reg)
+                clash_again([name for name, x, y in clashes], [x for name, x, y in clashes])
                 return
             rec["scope"] = {"aim": aim.strip(), "paths": paths}
             event = {"session": me, "kind": "scope set", "aim": aim.strip(), "paths": paths}
@@ -5151,6 +5152,48 @@ def guard_ops(P):
             reg = load_json(sessions_path(), {})
             note_waiting(reg, P["session"], blocked)
             save_json(sessions_path(), reg)
+        clash_again([o for _, o in blocked], [r for r, _ in blocked])
+
+
+CLASH_REPEAT_S = 30 * 60
+
+
+def clash_again(owners, paths):
+    """Manual chat flow: when the same scope clash comes back in a later script of this session, say how to stop handing it to the user."""
+    # Comment (decision): the user wants a chat whose clash keeps coming back (they paste on without settling it) to stop handing the clash to them: with a holder that is active it settles the split itself by @MESSAGE, and with an idle holder, whose chat would not answer, it wakes the user with one very short sentence; auto-shell chats cannot message, so this is the manual flow only
+    if agent_mode() or not CURRENT_SESSION or not owners:
+        return
+    key = ",".join(sorted(set(owners))) + "|" + ",".join(sorted(set(paths)))
+    path = os.path.join(HARNESS_DIR, "clash_repeats.json")
+    log = load_json(path, {}) or {}
+    prev, now = log.get(CURRENT_SESSION) or {}, time.time()
+    again = prev.get("key") == key and prev.get("run") != CURRENT_RUN and now - prev.get("time", 0) < CLASH_REPEAT_S
+    log[CURRENT_SESSION] = {"key": key, "run": CURRENT_RUN, "time": now, "owners": sorted(set(owners)), "paths": sorted(set(paths))}
+    save_json(path, log)
+    if again:
+        clash_advice(owners, paths)
+
+
+def clash_replayed(output):
+    """An identical repaste is replayed, not run: when the replayed run hit a scope clash, it is the same clash coming back."""
+    if agent_mode() or not CURRENT_SESSION or not re.search(r"\[SCOPE REFUSED\]|inside session \S+'s scope", output or ""):
+        return
+    rec = (load_json(os.path.join(HARNESS_DIR, "clash_repeats.json"), {}) or {}).get(CURRENT_SESSION) or {}
+    if rec.get("owners") and time.time() - rec.get("time", 0) < CLASH_REPEAT_S:
+        clash_advice(rec["owners"], rec.get("paths") or [])
+
+
+def clash_advice(owners, paths):
+    now = time.time()
+    reg = load_json(sessions_path(), {}) or {}
+    held = ", ".join("/" + p.lstrip("/") for p in sorted(set(paths))[:4])
+    for o in sorted(set(owners)):
+        idle = now - (reg.get(o) or {}).get("last_active", 0)
+        ago = "%dm" % (idle // 60) if idle < 7200 else ("%dh" % (idle // 3600) if idle < 172800 else "%dd" % (idle // 86400))
+        if idle < ACTIVE_S:
+            print("  -> [CLASH AGAIN] the same clash with %s over %s came back: the user pasted on without settling it, so stop handing it to them. %s is active (last script %s ago): work out with it how to share the work, by @MESSAGE %s | <what you must change in which files and why, and a proposed split: who edits which file, who waits for whom, or who hands files over with @DELEGATE>; go on meanwhile with what is free, and tell the user in one line that you are settling it with %s" % (o, held, o, ago, o, o))
+        else:
+            print("  -> [CLASH AGAIN] the same clash with %s over %s came back and %s is idle (last script %s ago), so a message would wait: open your reply with one very short sentence naming the holder and the one thing the user must do (such as '%s holds %s: release it?'), and send no further script into the clash until the user acts" % (o, held, o, ago, o, held))
 
 def watch_other_scopes(me):
     """Fingerprints of the files inside other sessions' scopes, taken before @RUN so changes made by commands can be reported."""
@@ -11230,6 +11273,7 @@ def main():
             AUTO_COPY.append(True)
             print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
+            clash_replayed(prior.get("output", ""))
             return print_footer(state)
         # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
         held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt))

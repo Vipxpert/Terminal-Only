@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): in the manual chat flow, a scope clash that comes back in a later script of the same session (the user pasted on without settling it) prints `[CLASH AGAIN]`: with an active holder the chat settles the split itself by `@MESSAGE`, and with an idle holder it opens its reply with one very short sentence naming the holder and what the user must do; the first clash and auto-shell chats are unchanged
+
 - fix(antigravity): the adapter follows Antigravity's hook docs as relayed: the briefing is a nested system message, PreInvocation is a flat list of handlers, a prompt the harness cannot brief is stopped with a terminate answer and a failed tool check answers deny (Antigravity ignores failing exit codes), and setup installs where any Antigravity client folder is (app, CLI, IDE or the shared config)
 
 - fix(antigravity): a prompt that repeats an earlier one later in the chat (a second "yes") still briefs, since `--new-turn ... --last-only` compares with the previous prompt alone; setup installs only where Antigravity's own folders are, not where `~/.gemini` is only Gemini CLI's; `unblock_auto_shell.cmd` also removes the Codex hooks and Antigravity's entry; the clone playbook tells a worker to read the reference it is given whole
