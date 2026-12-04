@@ -2108,7 +2108,7 @@ def install_stale_line():
     if not same:
         held = install_blocked(".")
         if held:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the launcher installs it after the user's --trust review and keep ===" % (SELF_PATH, held))
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the user's keep in --trust review (k, or c to go on trusting) installs it ===" % (SELF_PATH, held))
         else:
             print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
 
@@ -8334,6 +8334,7 @@ def checkpoint_act(data, key, word, args):
     data.pop(key, None)
     save_json(trust_path(), data)
     print("KEPT: %s merged into %s, and its branch deleted" % (br, base))
+    install_after_keep()
 
 
 def sandbox_name():
@@ -10107,18 +10108,46 @@ def install_refusal(src):
     return "  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness stays as it is. Review it first: %s --workspace '%s' --trust review (keep or discard it there)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
 
 
+def install_source():
+    """The harness folder this install comes from: LLM_HARNESS_SOURCE, else the source_dir.txt the launcher left next to the installed harness, else ''."""
+    src = os.environ.get("LLM_HARNESS_SOURCE", "").strip()
+    if not src:
+        try:
+            with open(os.path.join(os.path.dirname(SELF_PATH), "source_dir.txt"), encoding="utf-8") as f:
+                src = f.read().strip()
+        except OSError:
+            src = ""
+    return src
+
+
+def install_run(src):
+    """Install from the harness folder src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code."""
+    env = dict(os.environ, LLM_HARNESS_INSTALLING="1", NO_PAUSE="1")
+    env.pop("LLM_SETUP_PULLED", None)
+    script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh")
+    return subprocess.call(["cmd.exe", "/d", "/c", script] if os.name == "nt" else ["sh", script], env=env)
+
+
+def install_after_keep():
+    """After the user keeps trusted work in the folder the installed harness comes from (the harness project itself), install what they just kept; silent in every other project and when the install is already up to date."""
+    src = install_source()
+    here = os.path.normcase(os.path.realpath("."))
+    if not src or os.path.normcase(os.path.realpath(src)) != here or here == os.path.normcase(os.path.realpath(os.path.dirname(SELF_PATH))):
+        return
+    if not os.path.isfile(os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh")) or not install_changes(src, os.path.dirname(SELF_PATH)) or install_blocked(src):
+        return
+    # Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
+    print("  installing the kept harness (this folder is where the installed harness comes from)...")
+    rc = install_run(src)
+    print("INSTALLED: the next harness command runs the kept code" if rc == 0 else "  [NOT INSTALLED] the install exited %d; run run.cmd here (run.sh on Linux and macOS) to retry" % rc)
+
+
 def launch_cli():
     """The launcher's entry (run.cmd, run.sh): brings this install up to date from the harness folder it came from, unless install_blocked says no, then opens the menu; --install-only stops before the menu. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
     only = "--install-only" in sys.argv[1:]
     rest = [a for a in sys.argv[1:] if a not in ("--launch", "--install-only")]
     target = os.path.dirname(SELF_PATH)
-    src = os.environ.get("LLM_HARNESS_SOURCE", "").strip()
-    if not src:
-        try:
-            with open(os.path.join(target, "source_dir.txt"), encoding="utf-8") as f:
-                src = f.read().strip()
-        except OSError:
-            src = ""
+    src = install_source()
     script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
     rc = 0
     if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
@@ -10130,9 +10159,7 @@ def launch_cli():
             print(refusal)
             rc = 1
         else:
-            env = dict(os.environ, LLM_HARNESS_INSTALLING="1", NO_PAUSE="1")
-            env.pop("LLM_SETUP_PULLED", None)
-            rc = subprocess.call(["cmd.exe", "/d", "/c", script] if os.name == "nt" else ["sh", script], env=env)
+            rc = install_run(src)
     if only:
         sys.exit(rc)
     code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)

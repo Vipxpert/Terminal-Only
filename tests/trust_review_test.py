@@ -77,6 +77,16 @@ def main():
     trust("", "off")
     out = trust("", "show")
     check("--trust show no longer advertises keep, discard or rollback flags", "--trust keep" not in out and "rollback <commit>" not in out, out)
+    with open(os.path.join(tw, "harness.py"), "w") as f:
+        f.write("# a stand-in harness that differs from the installed one\n")
+    with open(os.path.join(tw, "run.sh"), "w") as f:
+        f.write('echo installed > "$(dirname "$0")/installed.txt"\n')
+    with open(os.path.join(tw, "run.cmd"), "w") as f:
+        f.write('@echo installed>"%~dp0installed.txt"\r\n')
+    git("add", "harness.py", "run.sh", "run.cmd")
+    git("commit", "-qm", "stand-in harness folder")
+    out = trust("k\nq\n", "review", env=dict(USER, LLM_HARNESS_SOURCE=tw))
+    check("a keep in the folder the install comes from installs what was kept", "INSTALLED:" in out and os.path.isfile(os.path.join(tw, "installed.txt")), out)
     print("trust review: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
