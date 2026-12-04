@@ -14,9 +14,9 @@ def check(name, ok, out=""):
         print("    ..." + str(out)[-900:].replace("\n", "\n    "))
 
 
-def hook(cwd, tool, command=None):
+def hook(cwd, tool, command=None, file_path="x.txt"):
     env = dict(os.environ, LLM_HARNESS_PATH=HARNESS)
-    payload = {"cwd": cwd, "tool_name": tool, "tool_input": {"command": command} if command is not None else {"file_path": "x.txt"}, "hook_event_name": "PreToolUse"}
+    payload = {"cwd": cwd, "tool_name": tool, "tool_input": {"command": command} if command is not None else {"file_path": file_path}, "hook_event_name": "PreToolUse"}
     p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env)
     out = p.stdout.decode("utf-8", "replace")
     try:
@@ -49,6 +49,18 @@ def main():
     check("python given by path is denied", d == "deny" and "not given by path" in out, out)
     code, out, d = hook(inst, "Read")
     check("the harness install folder is not a Terminal-Only project", code == 0 and not out.strip(), out)
+    tasks = tempfile.mkdtemp(prefix="claude-", dir=tempfile.gettempdir())
+    os.makedirs(os.path.join(tasks, "claude", "s1", "tasks"))
+    task = os.path.join(tasks, "claude", "s1", "tasks", "b1.output")
+    open(task, "w").close()
+    code, out, d = hook(proj, "Read", file_path=task)
+    check("Claude Code's own background-task output can be read", d == "allow", out)
+    other = os.path.join(tasks, "claude", "s1", "notes.txt")
+    open(other, "w").close()
+    code, out, d = hook(proj, "Read", file_path=other)
+    check("any other file under the temp folder is still denied", d == "deny", out)
+    code, out, d = hook(proj, "Write", file_path=task)
+    check("writing a task output file is still denied", d == "deny", out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

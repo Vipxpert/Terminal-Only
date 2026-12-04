@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(scope): @DELETE_FILE of a file git does not track (a leftover run output) needs no claim, so a chat no longer falls back to a raw rm that cannot be undone; another chat's claim still refuses it
+
+- fix(claude-code): in a Terminal-Only project the hook lets Claude Code read its own background-task output files, so a long harness run started in the background no longer has to be rerun to see its result
+
 - feat(trust): --trust review choice p keeps the work, pushes it and goes on trusting the chat, in place of a keep, a push script and a fresh --trust
 
 - fix(trust): a sandboxed @RUN carries the user's git name and email, so commits made inside the container (tests, builds) no longer fail with 'unable to auto-detect email address'

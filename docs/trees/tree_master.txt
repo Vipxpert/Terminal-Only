@@ -59,7 +59,7 @@
         ├── harness_project.py (Finds a Terminal-Only project from cwd, never the install or home folder)
         ├── install_hooks.py (Registers the two hooks in Claude Code's user settings, keeping other settings)
         ├── new_turn_hook.py (Prompt hook: starts a harness turn per prompt and fails closed)
-        ├── pretooluse_hook.py (Tool hook: allows only the harness call in a Terminal-Only project and denies every other tool)
+        ├── pretooluse_hook.py (Tool hook: allows only the harness call in a Terminal-Only project, plus Reads of Claude Code's own background-task output files (task_output), and denies every other tool)
         ├── unblock_auto_shell.cmd (Emergency exit: removes the hooks without Python)
         ├── unblock_auto_shell.ps1 (PowerShell part of the emergency exit)
     ├── /opencode (V2 plugin terminal-only/index.ts that starts a harness turn per prompt and fails closed and sets the agent environment for shell commands, a config sample, and a README with setup and a bypass trial; refusal checks passed on one desktop, not yet validated)

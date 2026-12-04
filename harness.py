@@ -4954,6 +4954,12 @@ def incoming_files():
     return {str(f).strip().replace("\\", "/").lstrip("/") for f in st["files"]} if st else set()
 
 
+def stray_file(op, rel):
+    """Whether a delete may remove rel without this chat claiming it: an existing plain file that git does not track in a git project, such as output a run left behind; another chat's claim is checked first and still refuses it, and the file stays recoverable with @UNDO."""
+    # Comment (decision): a chat had to remove its own leftover result file with a raw rm (gone for good) because @DELETE_FILE, which keeps an undo copy, asked for a claim on a file no one owns
+    return op.get("type") == "delete" and MODE == "git" and os.path.isfile(rel) and run_git(["ls-files", "--error-unmatch", "--", rel])[0] != 0
+
+
 def guard_ops(P):
     """Refuse file changes that fall inside another session's declared scope, unless the user granted them."""
     if not P["ops"]:
@@ -4988,7 +4994,7 @@ def guard_ops(P):
                 op["blocked"] = "inside session %s's scope (%s): %s%s; tell the user, who can coordinate or --grant it" % (owner, sc.get("owned"), sc.get("aim") or "no aim", chat_link(owner))
                 blocked.append((rel, owner))
                 break
-            if rel and P["session"] and not own_scope_covers(P["session"], rel):
+            if rel and P["session"] and not own_scope_covers(P["session"], rel) and not stray_file(op, rel):
                 op["blocked"] = "outside this session's write scope: claim it with @SCOPE <aim> | <paths> (a claim in the same script runs before the changes) and resend; when nothing in this script was applied, send @REDO <this script's number> with the @SCOPE line corrected instead of resending it whole"
                 break
             others = foreign_uncommitted(rel) if rel and P["session"] else []

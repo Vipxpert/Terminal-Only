@@ -1,6 +1,6 @@
 # /llm_harness/adapters/claude-code/pretooluse_hook.py
 """Claude Code PreToolUse hook (matcher *) for Terminal-Only auto-shell. In a Terminal-Only project it allows only the harness call through the PowerShell tool (one single-quoted here-string piped into python and the installed harness.py) and denies every other tool call with the reason and the way to do it through the harness; in any other project it says nothing, so Claude Code behaves as usual. Inside a project, anything unexpected blocks (exit 2) rather than letting a tool through."""
-import json, os, re, sys
+import json, os, re, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
@@ -29,6 +29,16 @@ def allowed_command(cmd):
     return ""
 
 
+def task_output(path):
+    """Whether path is one of Claude Code's own background-task output files: <temp>/claude/.../tasks/<id>.output, resolved through any links, so nothing else under the temp folder is readable."""
+    if not path:
+        return False
+    full = os.path.normcase(os.path.realpath(path))
+    temp = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+    parts = full.replace("\\", "/").split("/")
+    return full.startswith(temp + os.sep) and full.endswith(".output") and len(parts) > 2 and parts[-2] == "tasks" and "claude" in parts[len(temp.replace("\\", "/").split("/")):]
+
+
 def main():
     root = None
     try:
@@ -42,6 +52,9 @@ def main():
         if not root:
             return 0
         tool = str(data.get("tool_name") or "")
+        if tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
+            # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
+            return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
         if tool == "PowerShell":
             why = allowed_command(str((data.get("tool_input") or {}).get("command") or ""))
             if not why:

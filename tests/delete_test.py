@@ -34,6 +34,7 @@ def check(name, ok, out=""):
 
 
 def main():
+    global WS
     put("api/v1/a.py", b"x = 1\n")
     put("api/v1/endpoints/__pycache__/a.cpython-312.pyc", bytes(range(256)))
     put("keep.txt", b"keep\n")
@@ -62,6 +63,17 @@ def main():
     run("delta | takes y", "@SCOPE y | y.txt")
     out = run("gamma | edits y", "@UNDO %d" % num)
     check("undo leaves a file that another chat now holds", "[UNDO SKIPPED] /y.txt is inside session delta's scope" in out and "second" in open(os.path.join(WS, "y.txt")).read(), out)
+    WS = tempfile.mkdtemp(prefix="harness-delete-git-")
+    for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git"] + args, cwd=WS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    put("tracked.txt", b"t\n")
+    subprocess.run(["git", "add", "tracked.txt"], cwd=WS, stdout=subprocess.PIPE)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=WS, stdout=subprocess.PIPE)
+    put("result.txt", b"suite output\n")
+    out = run("eps | own", "@SCOPE own | own.txt", "@DELETE_FILE /result.txt")
+    check("an untracked leftover file is deleted without a claim and can be undone", not exists("result.txt") and "recoverable: @UNDO" in out, out)
+    out = run("eps | own", "@DELETE_FILE /tracked.txt")
+    check("a tracked file outside the scope still needs a claim", exists("tracked.txt") and "outside this session's write scope" in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
