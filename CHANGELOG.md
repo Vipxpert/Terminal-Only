@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(probe): whole-file reads: `@PROBE /file | Lines | all` prints a file whole (up to 3000 lines); a file of up to 1500 lines read in parts across three scripts of one session gets one `[FRAGMENTED]` hint to read it whole, `[REVISIT]` on such a file names the whole read, a cut-off scope read of one points to it instead of the next slice, the No-Guess rule says to read a reference (prototype, spec, sample) whole in one probe, and a guide's brief tells the worker to read the mockup whole, since parts read across prompts drop out of context one by one and a gap goes unnoticed
+
 - feat(codex): auto-shell for Codex: setup registers the Claude Code adapter's hooks in `~/.codex/hooks.json` with the agent name codex (prompt briefing on UserPromptSubmit with its turn_id, a tool guard on every tool that allows only the harness call as Codex's Bash call, the compaction note on SessionStart compact), writing the same bytes each run so Codex's `/hooks` trust holds; the harness knows a Codex chat by `CODEX_SESSION_ID` or `CODEX_THREAD_ID` and says `CODEX HOOKS NOT RUNNING` in every footer until a prompt hook has run for it; the tool guard also checks the hook's own folder, so a call naming another working folder is still guarded (not yet validated in Codex)
 
 - feat(trust): a trusted chat may not change `.codex` or `.agents` either (Codex's and Antigravity's project settings and hooks), and the sandbox mounts them read-only like `.claude` and `.opencode`

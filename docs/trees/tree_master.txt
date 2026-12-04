@@ -212,6 +212,7 @@
     ├── compact_hook_test.py (Claude Code compaction hook: marks only that chat's sessions, whose next auto-shell run prints the rules in full while other chats stay quiet, returns the auto-shell context, silent outside a project)
     ├── auto_shell_launcher_test.py (Windows: the real cmd, PowerShell and Python hook chain denies a call from the home folder into a project, blocks nothing there when Python is broken, and never blocks in compaction mode)
     ├── probe_relative_test.py (Anchor-relative @PROBE slicing: +N top-down, -N bottom-up, A-B relative range, and N single relative line)
+    ├── whole_read_test.py (Lines | all prints a whole file and refuses one over 3000 lines; a small file read in parts across three scripts gets one [FRAGMENTED] hint; a whole read or a large file stays silent; a cut-off scope read of a small file points to the whole read)
     ├── msg_persist_test.py (Unacknowledged session messages persist across stacked numbered scripts and [REPLAY] until @MSG_ACK changes their receipt state)
     ├── kb_handshake_test.py (Fresh-chat @KB handshake cue on Turn 1, non-repetition on Turn 2, and observed/variables confidence fields in @KB output)
     ├── peer_bus_test.py (Cross-workspace peer messaging via --peer external registry, @MESSAGE <peer>:<session> PM-### delivery, @MSG_ACK PM-###, and @WAIT_MSG reply wakeup)

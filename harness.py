@@ -3833,11 +3833,41 @@ def read_units(lines, a, b):
     return units, outside
 
 _REVISIT_HINTED = []
+_FRAGMENT_HINTED = []
+# Comment (decision): 1500 lines (three probe caps) is about what a chat can hold whole without crowding out its work, so a file up to that size is pointed to the whole read; harness.py-sized files are meant to be read by scope and get neither hint; 3000 caps Lines | all so a stray whole read of a generated file cannot flood the output
+FRAGMENT_LINES, WHOLE_CAP = 1500, 3000
+
+def note_fragments(rel, lines, a, b):
+    """Track which scripts of this session read parts of a small file; on the third, say once to read it whole."""
+    # Comment (decision): the user watched a chat build against an HTML prototype it had read in parts over several prompts and miss what was in the parts it no longer held; parts read in different prompts drop out of context one at a time and a gap goes unnoticed, while a file read whole stays coherent and its absence shows, so a small file read in parts across scripts gets one hint per session
+    if not CURRENT_SESSION or len(lines) > FRAGMENT_LINES or rel in _FRAGMENT_HINTED:
+        return
+    fp = hashlib.sha1("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()
+    key = "#reads:%s:%s" % (CURRENT_SESSION, rel)
+    with state_lock():
+        log = load_json(inspections_path(), {})
+        rec = log.get(key) or {}
+        if rec.get("fp") != fp:
+            rec = {"fp": fp, "runs": [], "whole": False, "hinted": rec.get("hinted", False)}
+        if a <= 0 and b >= len(lines):
+            rec["whole"] = True
+        elif CURRENT_RUN not in rec["runs"]:
+            rec["runs"] = (rec["runs"] + [CURRENT_RUN])[-10:]
+        rec["time"] = time.time()
+        fire = not rec["whole"] and not rec.get("hinted") and len(rec["runs"]) >= 3
+        if fire:
+            rec["hinted"] = True
+        log[key] = rec
+        save_json(inspections_path(), log)
+    if fire:
+        _FRAGMENT_HINTED.append(rel)
+        print("  -> [FRAGMENTED] /%s (%dL) read in parts across %d scripts of this session: read it whole in one probe (@PROBE /%s | Lines | all) and work from that copy; parts read in different prompts drop out of context one at a time and a missing part goes unnoticed, while a file read whole stays coherent and its absence shows" % (rel, len(lines), len(rec["runs"]), rel))
 
 
 def note_inspection(rel, lines, a, b):
     """Record what a read covered; say when the same definition was read before and has not changed since (context was lost, or it is still in context)."""
     units, outside = read_units(lines, a, b)
+    note_fragments(rel, lines, a, b)
     seen = [(name + "()", hashlib.sha1("\n".join(lines[s:e]).encode("utf-8", "surrogateescape")).hexdigest()) for name, (s, e) in units.items()]
     if outside:
         seen.append(("(code outside definitions)", hashlib.sha1("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()))
@@ -3859,7 +3889,8 @@ def note_inspection(rel, lines, a, b):
         age = now - prev.get("time", now)
         when = "%dm" % (age // 60) if age < 7200 else ("%dh" % (age // 3600) if age < 172800 else "%dd" % (age // 86400))
         names = [n for n, _ in again]
-        print("  [REVISIT] /%s: %s%s unchanged since read %s ago by %s (%s)" % (rel, ", ".join(names[:6]), " and %d more" % (len(names) - 6) if len(names) > 6 else "", when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?"))
+        reread = "; no longer verbatim in context -> reread it whole in one probe: @PROBE /%s | Lines | all" % rel if len(lines) <= FRAGMENT_LINES else ""
+        print("  [REVISIT] /%s: %s%s unchanged since read %s ago by %s (%s)%s" % (rel, ", ".join(names[:6]), " and %d more" % (len(names) - 6) if len(names) > 6 else "", when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?", reread))
     covered = show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
     # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); the hint points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps; it prints once per session, since rereading before an edit is normal and the same hint every run was noise
     hint_key = "#revisit-hint:" + (CURRENT_SESSION or "")
@@ -4207,6 +4238,13 @@ def run_probe(spec):
         check_unused(rel, lines)
     elif mode == "refs":
         refs_in_scope(rel, lines, target)
+    elif mode == "lines" and target.lower() in ("all", "whole"):
+        if tot > WHOLE_CAP:
+            print("--- [WHOLE READ REFUSED: %d lines is over %d; read what you work against with Scope or Lines | a-b] ---" % (tot, WHOLE_CAP))
+            return
+        print("--- [On-Disk Lines 1-%d of %d | whole file] ---" % (tot, tot))
+        print("\n".join(lines))
+        note_inspection(rel, lines, 0, tot)
     elif m:
         a, b = max(1, int(m.group(1))), min(tot, int(m.group(2)))
         print("--- [On-Disk Lines %d-%d of %d] ---" % (a, b, tot))
@@ -4254,7 +4292,8 @@ def run_probe(spec):
                 s_lo, s_hi = min(hi, lo + a - 1), min(hi, lo + a)
                 applied_rel = str(a)
         cut = min(s_hi, s_lo + PROBE_CAP)
-        more = " | TRUNCATED at %dL: continue with Lines %d-%d" % (PROBE_CAP, cut + 1, s_hi) if cut < s_hi else ""
+        # Comment (decision): "continue with Lines" led chats to read a small file in slices across prompts; a file small enough to hold whole is pointed to the whole read instead
+        more = (" | TRUNCATED at %dL: the file is %dL, read it whole with Lines | all" % (PROBE_CAP, tot) if tot <= FRAGMENT_LINES else " | TRUNCATED at %dL: continue with Lines %d-%d" % (PROBE_CAP, cut + 1, s_hi)) if cut < s_hi else ""
         scope_label = "%s (%s)" % (target or "TOP", applied_rel) if applied_rel else (target or "TOP")
         print("--- [On-Disk Lines %d-%d of %d | Scope: %s%s] ---" % (s_lo + 1, cut, tot, scope_label, more))
         print("\n".join(lines[s_lo:cut]))
@@ -4682,7 +4721,7 @@ def print_sessions(current, full=False):
         print("=== DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s ===" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in mine["delegated"]))
     guide = next((n for n, r in reg.items() if r.get("role") == "guide"), None)
     if guide and guide == current:
-        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows), with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
+        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
     elif guide:
         print("=== GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work ===" % (guide, chat_link(guide)))
     if mine.get("lent"):
@@ -9365,7 +9404,7 @@ def print_footer_body(state):
                     print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
-            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
+            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
     if quiet_turn:
         return
     if state is not None:
