@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(claude-code): a chat started in the home or temp folder, outside every Terminal-Only project, can no longer reach into one: a tool call whose path is inside a project, or that names a known project's folder (absolute, or relative with a separator), is denied with the folder to open the chat in; everything else there stays normal Claude Code, and a broken Python blocks nothing there
+
 - feat(claude-code): a SessionStart (compact) hook records each compaction for only that chat's sessions (`--compacted --host <id>`), so its next harness run prints the full rules again while other chats keep their anchors, and it puts the auto-shell mode and the harness call back into the context; it never blocks the session
 
 - feat(probe): `@PROBE /file | Scope | 160 | +20` (or `| Lines | 160 | +20`, `-N`, or a bare line number for 40 lines) reads by line number instead of falling back to the signature list, and the [L1-Syntax] card now shows `| Lines | a-b`

@@ -29,10 +29,20 @@ try {
     if (-not $cwd) { $cwd = (Get-Location).Path }
     $root = Find-HarnessRoot $cwd
 } catch { exit 0 }
-if (-not $root) { exit 0 }
+# Comment (decision): the home and temp folders are outside every project, but a chat started there can still name a project's files, so their tool calls go to the Python check, which refuses only calls into a Terminal-Only project; when that check cannot run, nothing is blocked there
+$outside = $false
+if (-not $root) {
+    $homeDir = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+    $here = ''
+    try { $here = [IO.Path]::GetFullPath($cwd).TrimEnd('\') } catch { }
+    $tempDir = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+    if ($Mode -ne 'pretool' -or ($here -ne $homeDir -and $here -ne $tempDir)) { exit 0 }
+    $outside = $true
+}
 
 function Block([string]$why) {
     # Comment (decision): the compaction hook only records a note and restores context; a failure there must never stop the session, so it warns and lets it go on
+    if ($outside) { exit 0 }
     if ($Mode -eq 'compact') {
         [Console]::Error.WriteLine("llm_harness: $why, so the compaction was not recorded; ask the chat to send @L1_REFRESH.")
         exit 0
@@ -72,7 +82,7 @@ try {
 } catch { Block ("Python could not start: " + $_.Exception.Message) }
 # Comment (workaround): Windows may answer 'python' with a Store shortcut that exits with an error instead of running Python; any exit other than 0 or 2 counts as Python failing
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { Block ("the Python hook failed (exit " + $p.ExitCode + ")") }
-if ($Mode -eq 'pretool' -and $p.ExitCode -eq 0 -and -not $stdout.Trim()) { Block "the Python hook gave no decision" }
+if ($Mode -eq 'pretool' -and -not $outside -and $p.ExitCode -eq 0 -and -not $stdout.Trim()) { Block "the Python hook gave no decision" }
 [Console]::Out.Write($stdout)
 if ($stderr) { [Console]::Error.Write($stderr) }
 exit $p.ExitCode

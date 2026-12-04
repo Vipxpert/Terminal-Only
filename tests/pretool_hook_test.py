@@ -61,7 +61,41 @@ def main():
     check("any other file under the temp folder is still denied", d == "deny", out)
     code, out, d = hook(proj, "Write", file_path=task)
     check("writing a task output file is still denied", d == "deny", out)
+    outside(base)
     sys.exit(0 if all(RESULTS) else 1)
+
+
+def outside(base):
+    """A chat whose folder is outside every project (the home folder, say) may not reach into a Terminal-Only project; everything else there is left alone."""
+    home_dir = os.path.join(base, "harness-home")
+    deep = os.path.join(base, "work", "app")
+    os.makedirs(os.path.join(deep, ".llm_harness"))
+    os.makedirs(home_dir)
+    with open(os.path.join(home_dir, "projects.json"), "w", encoding="utf-8") as f:
+        json.dump({"projects": {deep: {"last_used": 1}}}, f)
+
+    def ask(tool, tin):
+        env = dict(os.environ, LLM_HARNESS_PATH=HARNESS, LLM_HARNESS_HOME=home_dir)
+        payload = {"cwd": base, "tool_name": tool, "tool_input": tin, "hook_event_name": "PreToolUse"}
+        p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env)
+        out = p.stdout.decode("utf-8", "replace")
+        try:
+            return out, json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+        except (ValueError, KeyError, TypeError):
+            return out, ""
+
+    out, d = ask("Edit", {"file_path": os.path.join(deep, "main.py"), "old_string": "a", "new_string": "b"})
+    check("from outside, an edit of a file inside a Terminal-Only project is denied", d == "deny" and "outside the Terminal-Only project" in out, out)
+    out, d = ask("Read", {"file_path": os.path.join("work", "app", "main.py")})
+    check("a relative path into the project is denied too", d == "deny", out)
+    out, d = ask("PowerShell", {"command": "Set-Content '%s' x" % os.path.join(deep, "a.txt").replace("/", "\\")})
+    check("a shell command naming the project's folder is denied", d == "deny", out)
+    out, d = ask("Bash", {"command": "cd work/app && rm -rf src"})
+    check("a shell command naming it relative to the chat's folder is denied", d == "deny", out)
+    out, d = ask("Bash", {"command": "ls work/other && echo app"})
+    check("other commands from outside get no answer, so Claude Code behaves as usual", not out.strip(), out)
+    out, d = ask("Read", {"file_path": os.path.join(base, "notes.txt")})
+    check("reading a file outside every project gets no answer", not out.strip(), out)
 
 
 if __name__ == "__main__":

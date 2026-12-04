@@ -39,6 +39,61 @@ def task_output(path):
     return full.startswith(temp + os.sep) and full.endswith(".output") and len(parts) > 2 and parts[-2] == "tasks" and "claude" in parts[len(temp.replace("\\", "/").split("/")):]
 
 
+PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "directory")
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from strings(v)
+
+
+def known_projects():
+    """Terminal-Only projects the harness has worked in (its project list), each still a project root."""
+    home = os.environ.get("LLM_HARNESS_HOME") or os.path.join(os.path.expanduser("~"), ".llm_harness")
+    try:
+        with open(os.path.join(home, "projects.json"), encoding="utf-8") as f:
+            listed = (json.load(f) or {}).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    found = []
+    for p in listed:
+        r = harness_root(p) if isinstance(p, str) and os.path.isdir(p) else None
+        if r and os.path.normcase(os.path.abspath(r)) == os.path.normcase(os.path.abspath(p)):
+            found.append(r)
+    return found
+
+
+def reached_project(cwd, tool_input):
+    """The Terminal-Only project a tool call from outside every project reaches into, or None: a path argument inside one, or a known project's folder named in any argument (as an absolute path, or relative to the chat's folder when that has a folder separator)."""
+    tin = tool_input if isinstance(tool_input, dict) else {}
+    for k in PATH_KEYS:
+        v = tin.get(k)
+        if isinstance(v, str) and v.strip():
+            r = harness_root(v if os.path.isabs(v) else os.path.join(cwd, v))
+            if r:
+                return r
+    text = "\n".join(strings(tin)).replace("\\", "/").lower()
+    if not text:
+        return None
+    for p in known_projects():
+        forms = [os.path.abspath(p)]
+        try:
+            rel = os.path.relpath(p, cwd)
+            if not rel.startswith("..") and os.sep in rel:
+                forms.append(rel)
+        except ValueError:
+            pass
+        if any(f.replace("\\", "/").lower().rstrip("/") in text for f in forms):
+            return p
+    return None
+
+
 def main():
     root = None
     try:
@@ -48,10 +103,15 @@ def main():
                 data = {}
         except ValueError:
             data = {}
-        root = harness_root(str(data.get("cwd") or os.getcwd()))
-        if not root:
-            return 0
+        cwd = str(data.get("cwd") or os.getcwd())
+        root = harness_root(cwd)
         tool = str(data.get("tool_name") or "")
+        if not root:
+            # Comment (decision): a chat started in the home folder is outside every project, so the guard never applied and it could edit a Terminal-Only project by its path; such a call is denied, and everything else there stays normal Claude Code
+            hit = reached_project(cwd, data.get("tool_input"))
+            if hit:
+                return decide("deny", "Terminal-Only auto-shell: this chat runs in %s, outside the Terminal-Only project %s, so the project's guard does not cover it and the %s call into that project is refused. Open the chat in %s itself (start Claude Code in that folder), where it works through the harness." % (cwd, hit, tool or "requested", hit))
+            return 0
         if tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
             # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
             return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
