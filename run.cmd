@@ -5,11 +5,11 @@ setlocal EnableExtensions
 title llm_harness
 :: Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which updates itself from the harness folder it came from (unless a chat is trusted there or trusted work waits for review) and opens the menu; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
 set "LLM_HARNESS_PAUSE="
-echo %cmdcmdline% | find /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
+echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
 if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
 :: Comment (constraint): an install replaces the copy in the install folder while it runs, and cmd reads a batch file as it runs, so each hand-over and its exit /b stay on one line
-if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* & exit /b
-if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* & exit /b
+if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* && exit /b 0 || exit /b 1
+if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || exit /b 1
 :: Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
 if not defined LLM_HARNESS_INSTALLING (
     python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0." 2>nul
