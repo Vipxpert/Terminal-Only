@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): switching trust on with a sandbox, or a trusted @RUN, starts Docker Desktop when it is installed but not running and waits for it, instead of refusing
+- feat(allowlist): built-in defaults let an auto-shell chat you have not trusted build, test and install from the project's own manifest or lockfile (dotnet, npm, pnpm, yarn, cargo, go, pytest, pip -r requirements, uv, poetry, mvn, gradle, make) with no --agent-allow; never a package name, an address or a flag that runs another program; --agent-allow defaults off|on
+
 - fix(allowlist): an --agent-allow pattern like 'build *' matches as a wildcard (it was read only as a regular expression, so dotnet build was refused); a refused @RUN names the program's patterns and hands the ready --agent-allow command, or a harness script for a one-off
 
 - fix(run): on Windows a bash @RUN uses Git Bash instead of WSL's bash, where plain python is not found, and falls back to PowerShell when there is no Git Bash

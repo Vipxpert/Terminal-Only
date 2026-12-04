@@ -8142,9 +8142,9 @@ def docker_run(args, timeout=60):
 
 def sandbox_start(image):
     """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
-    code, out = docker_run(["info", "--format", "{{.ServerVersion}}"], 30)
-    if code != 0:
-        return "Docker is not running (start Docker Desktop, wait until it is up, then switch trust on again): " + out[-200:]
+    up, why = docker_up(180)
+    if not up:
+        return "Docker is not running and could not be started here (%s): start Docker Desktop, wait until it is up, then switch trust on again" % why
     name, root = sandbox_name(), os.path.realpath(".")
     docker_run(["rm", "-f", name], 60)
     # Comment (invariant): the container gets no network and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks
@@ -8165,13 +8165,67 @@ def sandbox_stop():
 def sandbox_args(sb, cmd, timeout):
     """The docker command that runs one trusted @RUN inside the sandbox. -> (args, ""), or (None, why) when the sandbox cannot run, so nothing runs on this machine instead."""
     code, out = docker_run(["inspect", "-f", "{{.State.Running}}", sb["container"]], 30)
-    if code is None:
-        return None, "Docker cannot be reached (%s)" % out[-200:]
+    if code != 0:
+        # Comment (constraint): a chat's tool call has its own time limit, so the wait for Docker Desktop here is shorter than when the user switches trust on
+        up, why = docker_up(90)
+        if not up:
+            return None, "Docker is not running and could not be started (%s); if Docker Desktop is starting, send the script again once it is up" % why
+        code, out = docker_run(["inspect", "-f", "{{.State.Running}}", sb["container"]], 30)
     if out.strip() != "true":
         code, out = docker_run(["start", sb["container"]], 120)
         if code != 0:
             return None, "its container is not running and could not start (%s)" % out[-200:]
     return ["docker", "exec", "-w", "/work", sb["container"], "timeout", str(int(timeout or 3600)), "sh", "-c", cmd], ""
+
+
+def docker_up(wait):
+    """Whether Docker answers; when it does not and Docker Desktop is installed, start it and wait up to wait seconds. -> (True, "") or (False, why)."""
+    code, out = docker_run(["info", "--format", "{{.ServerVersion}}"], 30)
+    if code == 0:
+        return True, ""
+    if wait <= 0 or not docker_desktop_launch():
+        return False, out[-200:] or "docker did not answer"
+    print("  Docker Desktop was not running: started it, waiting up to %ds for it to come up..." % wait)
+    sys.stdout.flush()
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(3)
+        code, out = docker_run(["info", "--format", "{{.ServerVersion}}"], 30)
+        if code == 0:
+            print("  Docker Desktop is up.")
+            return True, ""
+    return False, "Docker Desktop was started but did not come up within %ds" % wait
+
+
+def docker_desktop_exe(which=None, env=None):
+    """Docker Desktop's program on Windows: three folders above docker.exe on PATH (Docker\\Docker\\resources\\bin), else under Program Files. -> its path, or None."""
+    which, env = which or shutil.which, os.environ if env is None else env
+    cands = []
+    d = which("docker")
+    if d:
+        cands.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(d)))), "Docker Desktop.exe"))
+    for v in ("ProgramFiles", "ProgramW6432"):
+        if env.get(v):
+            cands.append(os.path.join(env[v], "Docker", "Docker", "Docker Desktop.exe"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def docker_desktop_launch():
+    """Start Docker Desktop detached (Windows: its program; macOS: open -a Docker). -> True when it was launched."""
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["open", "-a", "Docker"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+        exe = docker_desktop_exe() if os.name == "nt" else None
+        if not exe:
+            return False
+        # Comment (constraint): detached and in its own process group, so Docker Desktop keeps running after this harness run ends and a Ctrl+C at the terminal does not reach it
+        subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=0x00000008 | 0x00000200)
+        return True
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def trust_run_text(t, for_user=False):
