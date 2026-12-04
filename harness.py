@@ -8309,6 +8309,9 @@ def agent_allow_cli():
     if rest[0].lower() == "clear":
         data["entries"] = []
         save_json(agent_allow_path(), data)
+    elif rest[0].lower() == "defaults" and len(rest) > 1 and rest[1].lower() in ("on", "off"):
+        data["defaults"] = rest[1].lower() == "on"
+        save_json(agent_allow_path(), data)
     elif rest[0].lower() != "list":
         exe, pattern = rest[0], " ".join(rest[1:])
         if "/" in exe or "\\" in exe:
@@ -8327,7 +8330,13 @@ def agent_allow_cli():
     for e in data.get("entries", []) or []:
         print("  %s  %s" % (e.get("exe"), e.get("args") or "(no arguments)"))
     if not data.get("entries"):
-        print("  (empty: agent mode refuses every @RUN)")
+        print("  (no entries of your own)")
+    if data.get("defaults", True):
+        print("BUILT-IN DEFAULTS (builds, tests and installs from the project's own manifest or lockfile; only for a chat you have not trusted, since it cannot change what they run; --agent-allow defaults off removes them):")
+        for exe, p in DEFAULT_AGENT_ALLOW:
+            print("  %s  %s" % (exe, p))
+    else:
+        print("BUILT-IN DEFAULTS: off for this project (--agent-allow defaults on brings them back)")
 
 def agent_run_args(cmd):
     """Agent mode: the program and arguments to run directly (no shell) when the command has no shell operators, names its program without a path, and matches an allowlist entry in full; else None and the reason."""
@@ -8346,7 +8355,11 @@ def agent_run_args(cmd):
         return None, "name the program, not a path to it"
     name = toks[0].lower()[:-4] if toks[0].lower().endswith(".exe") else toks[0].lower()
     rest = " ".join(toks[1:])
-    mine = [e.get("args") or "" for e in (load_json(agent_allow_path(), {}) or {}).get("entries", []) or [] if e.get("exe") == name]
+    data = load_json(agent_allow_path(), {}) or {}
+    mine = [e.get("args") or "" for e in data.get("entries", []) or [] if e.get("exe") == name]
+    # Comment (invariant): the built-in defaults hold only where the chat cannot change the files a build or install runs (untrusted auto-shell); a trusted chat without a sandbox edits code itself, so a build there would run its code with the user's rights, and it keeps to the user's own entries
+    if data.get("defaults", True) and not globals().get("TRUSTED"):
+        mine += [p for exe, p in DEFAULT_AGENT_ALLOW if exe == name]
     for pattern in mine:
         if allow_match(pattern, rest):
             path = shutil.which(toks[0])
@@ -8356,6 +8369,30 @@ def agent_run_args(cmd):
     if mine:
         return None, "%s is allowed here only with arguments matching %s, and '%s' does not" % (name, " or ".join("'%s'" % p for p in mine), rest)
     return None, "'%s' is not on this project's allowlist" % cmd.strip()
+
+
+# Comment (constraint): each default names its subcommand and takes only plain arguments, never a package name, an address or a flag that runs another program (cargo --config, go -exec/-toolexec), so installs come only from the project's own manifest or lockfile
+ALLOW_ARG = r"[\w./\\:=+~,@\[\]-]+"
+ALLOW_FLAGS = r"( --?[\w-]+(=[\w./\\:,@-]+)?)*"
+DEFAULT_AGENT_ALLOW = [
+    ("dotnet", r"(build|test|restore)( %s)*" % ALLOW_ARG),
+    ("npm", r"(ci|install|test|run (build|test|lint))" + ALLOW_FLAGS),
+    ("pnpm", r"(install|test|build|lint|run (build|test|lint))" + ALLOW_FLAGS),
+    ("yarn", r"((install|test|build|lint|run (build|test|lint))%s)?" % ALLOW_FLAGS),
+    ("cargo", r"(build|test|check|fetch|clippy)( (?!--config)%s)*" % ALLOW_ARG),
+    ("go", r"(build|test|vet)( (?!-(exec|toolexec)\b)%s)*|mod download" % ALLOW_ARG),
+    ("pytest", r"( %s)*" % ALLOW_ARG),
+    ("python", r"-m pytest( %s)*|-m pip install -r requirements[\w.-]*\.txt" % ALLOW_ARG),
+    ("python3", r"-m pytest( %s)*|-m pip install -r requirements[\w.-]*\.txt" % ALLOW_ARG),
+    ("py", r"-m pytest( %s)*|-m pip install -r requirements[\w.-]*\.txt" % ALLOW_ARG),
+    ("pip", r"install -r requirements[\w.-]*\.txt"),
+    ("pip3", r"install -r requirements[\w.-]*\.txt"),
+    ("uv", r"sync%s|run pytest( %s)*" % (ALLOW_FLAGS, ALLOW_ARG)),
+    ("poetry", r"install" + ALLOW_FLAGS),
+    ("mvn", r"(-q )?(compile|test|package|verify)( -[\w.=-]+)*"),
+    ("gradle", r"(build|test|assemble|check)" + ALLOW_FLAGS),
+    ("make", r"(build|test|check|all)?"),
+]
 
 
 def allow_match(pattern, rest):

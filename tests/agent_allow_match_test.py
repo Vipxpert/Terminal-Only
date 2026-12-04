@@ -35,6 +35,19 @@ def main():
     out = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=AGENT).stdout.decode("utf-8", "replace")
     check("other arguments of an allowed program are refused naming its patterns", "allowed here only with arguments matching" in out and "'build *'" in out, out)
     check("the refusal hands the ready --agent-allow command and the one-off script route", "--agent-allow %s \"-V *\"" % PY in out and "harness script with this @RUN" in out, out)
+    h.enter_workspace(ws)
+    h.TRUSTED = None
+    reason = lambda c: h.agent_run_args(c)[1]
+    allowed = lambda c: "allowlist" not in reason(c) and "only with arguments" not in reason(c)
+    for c in ("dotnet build WayText.sln -c Debug", "dotnet test", "npm ci", "npm run build -- --prod", "cargo test --release", "go test ./...", "python -m pytest -q tests", "pip install -r requirements-dev.txt", "make"):
+        check("default allows '%s'" % c, allowed(c), reason(c))
+    for c in ("dotnet run", "npm install lodash", "npm exec evil", "pip install -r https://x/r.txt", "pip install evil", "cargo build --config build.rustc=evil", "go test -exec evil ./...", "python -c print(1)", "make install"):
+        check("default refuses '%s'" % c, not allowed(c), reason(c))
+    h.TRUSTED = {"session": "a"}
+    check("a trusted chat without a sandbox does not get the defaults", not allowed("dotnet build"), reason("dotnet build"))
+    h.TRUSTED = None
+    out = cli("defaults", "off")
+    check("--agent-allow defaults off removes them", not allowed("dotnet build") and "BUILT-IN DEFAULTS: off" in out, (out, reason("dotnet build")))
     sys.exit(0 if all(RESULTS) else 1)
 
 
