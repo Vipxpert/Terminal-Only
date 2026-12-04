@@ -32,6 +32,11 @@ try {
 if (-not $root) { exit 0 }
 
 function Block([string]$why) {
+    # Comment (decision): the compaction hook only records a note and restores context; a failure there must never stop the session, so it warns and lets it go on
+    if ($Mode -eq 'compact') {
+        [Console]::Error.WriteLine("llm_harness: $why, so the compaction was not recorded; ask the chat to send @L1_REFRESH.")
+        exit 0
+    }
     if ($Mode -eq 'prompt') {
         [Console]::Error.WriteLine("llm_harness: $why, so this prompt is held back in the Terminal-Only project $root; other projects are not affected.")
         exit 2
@@ -42,7 +47,7 @@ function Block([string]$why) {
     exit 0
 }
 
-$hook = Join-Path $PSScriptRoot $(if ($Mode -eq 'prompt') { 'new_turn_hook.py' } else { 'pretooluse_hook.py' })
+$hook = Join-Path $PSScriptRoot $(if ($Mode -eq 'prompt') { 'new_turn_hook.py' } elseif ($Mode -eq 'compact') { 'compact_hook.py' } else { 'pretooluse_hook.py' })
 $pyName = if ($env:LLM_HARNESS_PYTHON) { $env:LLM_HARNESS_PYTHON } else { 'python' }
 $py = Get-Command $pyName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $py) { Block "Python ($pyName) could not be found" }
@@ -67,7 +72,7 @@ try {
 } catch { Block ("Python could not start: " + $_.Exception.Message) }
 # Comment (workaround): Windows may answer 'python' with a Store shortcut that exits with an error instead of running Python; any exit other than 0 or 2 counts as Python failing
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { Block ("the Python hook failed (exit " + $p.ExitCode + ")") }
-if ($Mode -ne 'prompt' -and $p.ExitCode -eq 0 -and -not $stdout.Trim()) { Block "the Python hook gave no decision" }
+if ($Mode -eq 'pretool' -and $p.ExitCode -eq 0 -and -not $stdout.Trim()) { Block "the Python hook gave no decision" }
 [Console]::Out.Write($stdout)
 if ($stderr) { [Console]::Error.Write($stderr) }
 exit $p.ExitCode

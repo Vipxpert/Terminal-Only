@@ -6797,7 +6797,7 @@ def compacted_cli():
     rest = []
     j = i + 1
     while j < len(args):
-        if args[j] in ("--workspace", "--shell"):
+        if args[j] in ("--workspace", "--shell", "--host"):
             j += 2
             continue
         if args[j].startswith("--"):
@@ -6807,11 +6807,16 @@ def compacted_cli():
         j += 1
     err = enter_workspace(arg_value("--workspace"))
     if err:
-        print("usage: harness.py --workspace <project folder> --compacted [<session>] [<reason>] | " + err)
+        print("usage: harness.py --workspace <project folder> --compacted [--host <host session id>] [<session>] [<reason>] | " + err)
         return
+    host = arg_value("--host")
     with state_lock():
         reg = load_json(sessions_path(), {})
-        if rest and rest[0] in reg:
+        # Comment (decision): a host hook knows only its own chat's id; marking every session made the other chats in the project lose their anchors and reprint all the rules, so --host marks just the sessions that chat ran
+        if host:
+            names = [n for n, r in reg.items() if isinstance(r, dict) and r.get("host_session_id") == host]
+            reason = " ".join(rest).strip()
+        elif rest and rest[0] in reg:
             names, reason = [rest[0]], " ".join(rest[1:]).strip()
         elif rest and not any(k == rest[0] for k in reg):
             names, reason = list(reg.keys()), " ".join(rest).strip()
@@ -9192,7 +9197,9 @@ def print_footer_body(state):
         if CURRENT_PART and CURRENT_PART[0] < CURRENT_PART[1]:
             print("=== PART %d of %d: the goal, notes and standing rules follow after part %d ===" % (CURRENT_PART[0], CURRENT_PART[1], CURRENT_PART[1]))
             return
-        repeat = footer_repeat()
+        # Comment (decision): a host compaction hook marks the session in the middle of a prompt, after its first run already briefed the rules; without this the next run said the rules were unchanged and the summary had dropped them
+        hooked = bool(CURRENT_SESSION) and bool((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("compacted_reason"))
+        repeat = footer_repeat() and not hooked
         if not repeat:
             print_goal(state)
         compact_hide_pinned = False

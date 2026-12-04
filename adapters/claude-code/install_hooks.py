@@ -2,7 +2,7 @@
 """Registers the Terminal-Only auto-shell hooks in Claude Code's user settings (~/.claude/settings.json), once per computer, so every Terminal-Only project opens in auto-shell and every other project stays normal Claude Code. It keeps every other setting, writes a backup first, replaces its own older entries instead of adding duplicates, leaves a file it cannot read untouched, and --uninstall removes only its own entries. Windows only for now: the tool guard allows the PowerShell tool."""
 import json, os, shutil, sys
 
-MARKS = ("auto_shell_hook.cmd", "auto_shell_hook.ps1", "new_turn_hook.py", "pretooluse_hook.py")
+MARKS = ("auto_shell_hook.cmd", "auto_shell_hook.ps1", "new_turn_hook.py", "pretooluse_hook.py", "compact_hook.py")
 
 
 def ours(hook):
@@ -33,9 +33,12 @@ def strip(settings):
         settings.pop("hooks", None)
 
 
-def entry(launcher, mode, timeout):
+def entry(launcher, mode, timeout, block=True):
     # Comment (decision): the hooks start with a cmd front that recognises the project from the working folder without PowerShell or Python (/q keeps its output clean, /d skips AutoRun), so ordinary projects pay almost nothing and a broken Python blocks only Terminal-Only projects
-    return {"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", launcher, mode], "timeout": timeout, "onFailure": "block"}
+    hook = {"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", launcher, mode], "timeout": timeout}
+    if block:
+        hook["onFailure"] = "block"
+    return hook
 
 
 def main(argv):
@@ -66,6 +69,8 @@ def main(argv):
         hooks = settings.setdefault("hooks", {})
         hooks.setdefault("UserPromptSubmit", []).append({"hooks": [entry(os.path.join(hooks_dir, "auto_shell_hook.cmd"), "prompt", 30)]})
         hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [entry(os.path.join(hooks_dir, "auto_shell_hook.cmd"), "pretool", 15)]})
+        # Comment (decision): SessionStart with source compact runs after Claude Code summarises a chat and before its next model call, so the harness learns of the compaction and the auto-shell rules go back into the context; it never blocks
+        hooks.setdefault("SessionStart", []).append({"matcher": "compact", "hooks": [entry(os.path.join(hooks_dir, "auto_shell_hook.cmd"), "compact", 30, block=False)]})
         env = settings.setdefault("env", {})
         if isinstance(env, dict):
             env.setdefault("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1")
