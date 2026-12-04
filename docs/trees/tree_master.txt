@@ -3,7 +3,7 @@
 ├── .gitattributes (The harness's merge rules for its committed notes, verdicts, and tokens: notes by note id, verdicts by key, tokens by <account>@<machine> bucket, run by git through a merge driver the harness registers in each clone)
 ├── .gitignore (Keeps machine-local harness state out of git; .llm_harness/goal.md, notes.md, verdicts.json, and tokens.json stay tracked)
 ├── CHANGELOG.md (Notable changes per version, newest first; feat, fix and perf commits add their line under Unreleased)
-├── harness.py (Declarative patch / probe / search / run / undo / git CLI; reads one payload from stdin per run; git and no-git workspaces)
+├── harness.py (Declarative patch / probe / search / run / undo / git CLI; reads one payload from stdin per run; git and no-git workspaces; clash_again, clash_replayed and clash_advice turn a scope clash that comes back in the manual flow into [CLASH AGAIN] advice)
     ├── # Stage: IO helpers (Byte-exact file IO keeping EOL style, BOM and undecodable bytes; payload decoding with UI-safe sentinels; workspace path guard)
     ├── # Stage: Line-1 header and tree glyphs (Inserts the /<project>/<path> first-line comment with each language's own marker (// # -- <!-- --> /* */), below a shebang, Python coding line, HTML doctype, XML declaration or PHP opening tag; turns ASCII tree connectors into box glyphs)
     ├── # Stage: Scope resolution (Finds Python/Go/JS/TS/Vue and C#/Java/Kotlin/Rust/C/C++ definitions (brace blocks, C# attributes and Allman braces included) and block bounds; resolves Class.method, Parent > # Stage and tree node paths)
