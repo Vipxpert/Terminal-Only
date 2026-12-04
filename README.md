@@ -170,7 +170,7 @@ Linux / macOS:
 
     python3 ~/.llm_harness/harness.py --workspace ~/path/to/project
 
-On Windows with Git Bash or WSL, add `--shell bash` so the syntax card shows the bash wrapper.
+On Windows with Git Bash or WSL, add `--shell bash` so the syntax card shows the bash wrapper. In Bash a script is pasted as a heredoc, `python '<path to harness.py>' <<'EOF'`, the script's lines, then `EOF` alone on the last line; a PowerShell here-string (`@'...'@ | python ...`) never reaches python there, so the harness gets an empty script: it runs nothing and prints the form that works in the shell it was started from.
 
 Then open a new chat and paste two things: the handshake output and your task. The handshake prints the syntax card (every directive and the exact fence wrapper for your shell), the project's goal, its notes and the whole `workflow_commands.txt` (the workflow and every rule), so nothing else needs pasting; after that, the footer of every run repeats the standing rules. Projects with a git repository (a `.git` folder with a HEAD inside it, or a `.git` file for a worktree) run in git mode; any other folder runs in no-git mode, which keeps undo but has no git directives until `@GIT_INIT [Name <email>]` turns it into a repository, carrying its numbering and undo history over.
 
