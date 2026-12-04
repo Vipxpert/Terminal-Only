@@ -276,6 +276,7 @@
     ├── session_merge_test.py (--merge <from> <into> absorbs a dead or released session's scope, grants, uncommitted history ownership, pinned notes, verdicts, and delegations into an active session)
     ├── symbol_scope_test.py (Scopes on single methods, # Stage anchors and tree node paths: sibling nodes stay free, edits inside an owned node are refused, enclosing parents overlap; folder scopes with a depth)
     ├── text_replace_test.py (Count-locked @TEXT_REPLACE: edits inside a long line, insert and trim, folder-wide import paths, refusals for wrong counts, ambiguity, short or multi-line text, #Class.method scopes, undo and session scopes)
+    ├── trust_home_race_test.py (six projects saving trust.json at once each keep their own entry; the same session from a new host chat id is not trusted, hears TRUST NOT CARRIED OVER with the command that moves trust, and the review notice says trust is on for an earlier chat only)
     ├── trust_nogit_test.py (trust in a folder without git makes a local repository on main with one snapshot commit, heavy folders left out and a machine identity when git has none; a repository with no commit gets the same snapshot)
     ├── verdict_test.py (@VERDICT on folders, files and definitions; @VERDICTS with tree descriptions, collapsed children, stale detection and filters; verdicts shown on reads; refusals and clearing)
     └── waiting_test.py (Blocked work from refusals, overlaps and scope requests listed under WAITING ON, the holder told once, [UNBLOCKED] once when free, @SESSION_END refused until done or dropped)

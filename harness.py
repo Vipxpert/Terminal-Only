@@ -4330,12 +4330,22 @@ def runs_dir():
 
 LOCK_STALE_S, LOCK_WAIT_S = 120, 30
 
-@contextlib.contextmanager
 def state_lock():
     """Cross-process lock around shared state updates; held only for those updates, never while commands run."""
     os.makedirs(HARNESS_DIR, exist_ok=True)
     os.makedirs(SHARED_DIR, exist_ok=True)
-    path = os.path.join(SHARED_DIR, "state.lock")
+    return file_lock(os.path.join(SHARED_DIR, "state.lock"))
+
+
+def home_lock():
+    """Cross-process lock around trust.json in the harness home, which every project on this machine shares, while each project's state_lock guards only its own state."""
+    os.makedirs(home_dir(), exist_ok=True)
+    return file_lock(os.path.join(home_dir(), "trust.lock"))
+
+
+@contextlib.contextmanager
+def file_lock(path):
+    """Cross-process lock file at path, held only for a state update, never while commands run."""
     deadline = time.time() + LOCK_WAIT_S
     while True:
         try:
@@ -8261,6 +8271,42 @@ def trust_guarded(path):
     return any(r == p or r.startswith(p + "/") for p in TRUST_GUARDED)
 
 
+def save_trust(key, entry):
+    """Write one project's trust entry (None removes it), re-reading trust.json under the home lock so a run in another project at the same moment keeps its own entry."""
+    # Comment (invariant): trust.json is shared by every project on the machine and each project's state_lock guards only that project, so saving a whole copy read earlier dropped another project's entry written in between (seen when two test suites switched trust at once)
+    path = trust_path()
+    with home_lock():
+        data = load_json(path, {}) or {}
+        if entry is None:
+            data.pop(key, None)
+        else:
+            data[key] = entry
+        save_json(path, data)
+
+
+def trust_state(t):
+    """How the review notice names a checkpoint's trust: on for this chat, on only for an earlier chat, or off."""
+    if not (t.get("session") and (t.get("until") is None or float(t["until"]) > time.time())):
+        return "trust is off"
+    hid = host_session_id()
+    if hid and t.get("host_session_id") not in (None, hid):
+        return "trust is on for session %s in an earlier %s chat only, not this one" % (t["session"], t.get("host") or "host")
+    return "trust is still on for session " + t["session"]
+
+
+def trust_elsewhere_line():
+    """Auto-shell footer when the user trusted this session in an earlier host chat, so the chat says it lost trust instead of finding out from refusals."""
+    # Comment (decision): a rewind, /clear or new chat gets a new host session id and trust never follows it by itself (trust is the user's switch, given at their terminal to one chat), so the chat is told why it is untrusted and hands the user the command to move trust, never moves it
+    hid = host_session_id()
+    raw = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    if not (CURRENT_SESSION and hid and raw.get("session") == CURRENT_SESSION and raw.get("host_session_id") not in (None, hid)):
+        return
+    if raw.get("until") is not None and float(raw["until"]) <= time.time():
+        return
+    sb = (raw.get("sandbox") or {}).get("image")
+    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s (a rewind, /clear or new chat gets a new id), so this chat's edits and commits go to the user again as in an untrusted chat; trust never moves by itself: tell the user in one line, and if they want this chat trusted, they run %s --workspace '%s' --trust %s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), CURRENT_SESSION, (" --sandbox " + sb) if sb else ""))
+
+
 def trust_for(session):
     """The user's trust for this run, or None: an auto-shell run from the one host chat the user trusted at their terminal for this project, before it ends."""
     if not (session and agent_mode()):
@@ -8390,17 +8436,15 @@ def checkpoint_highlight():
     log = [l for l in run_git(["log", "--format=%h %s", "%s..%s" % (cp["base_sha"], br)])[1].splitlines() if l.strip()]
     seen = cp.get("seen_head")
     new = set(run_git(["log", "--format=%h", "%s..%s" % (seen, br)])[1].split()) if seen else {l.split()[0] for l in log}
-    on = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
-    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off", harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
+    state = trust_state(t)
+    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], state, harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
     for l in log[:10]:
         print("  %s %s" % ("NEW" if l.split()[0] in new else "   ", l))
     if len(log) > 10:
         print("  ... %d more: --trust review lists them all" % (len(log) - 10))
     if head != seen:
         cp["seen_head"] = head
-        data = load_json(trust_path(), {}) or {}
-        data[trust_key()] = t
-        save_json(trust_path(), data)
+        save_trust(trust_key(), t)
 
 
 def trust_old_branches(skip):
@@ -8557,7 +8601,7 @@ def checkpoint_act(data, key, word, args):
             if t.get("sandbox"):
                 sandbox_stop()
             data[key] = {"checkpoint": cp}
-            save_json(trust_path(), data)
+            save_trust(key, data.get(key))
             print("  [TRUST OFF] %s switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)" % word)
     if cur != br:
         print("  [REFUSED] the project is on %s, not on the checkpoint branch %s: switch back to it first. Nothing changed." % (cur, br))
@@ -8589,7 +8633,7 @@ def checkpoint_act(data, key, word, args):
             print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
             return
         data.pop(key, None)
-        save_json(trust_path(), data)
+        save_trust(key, data.get(key))
         print("DISCARDED: back on %s as it was; the trusted work stays on branch %s (delete that branch with git once you are sure)" % (base, br))
         return
     # Comment (decision): a leftover untracked file (a run's output) refused the keep although git merges past it; only changes to tracked files, which would ride into the merge unreviewed, and untracked files the merge would overwrite refuse it, and the rest stay in place
@@ -8615,7 +8659,7 @@ def checkpoint_act(data, key, word, args):
         return
     run_git(["branch", "-d", br])
     data.pop(key, None)
-    save_json(trust_path(), data)
+    save_trust(key, data.get(key))
     print("KEPT: %s merged into %s, and its branch deleted" % (br, base))
     install_after_keep()
 
@@ -8863,6 +8907,8 @@ def trust_until_text(t):
 def trust_line():
     """The footer line of a trusted run: there the AI learns that it applies its own edits and commits, and when that ends."""
     t = trust_for(CURRENT_SESSION)
+    if not t:
+        trust_elsewhere_line()
     if t and t.get("checkpoint"):
         print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s; the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"]))
     if t:
@@ -8908,7 +8954,7 @@ def trust_cli():
         else:
             data.pop(key, None)
         os.makedirs(home_dir(), exist_ok=True)
-        save_json(trust_path(), data)
+        save_trust(key, data.get(key))
     elif word.lower() in ("review", "keep", "discard", "rollback"):
         return checkpoint_cli(data, key, word.lower(), rest[1:])
     elif word.lower() != "show":
@@ -8945,14 +8991,14 @@ def trust_cli():
                 if cp:
                     data[key] = {"checkpoint": cp}
                     os.makedirs(home_dir(), exist_ok=True)
-                    save_json(trust_path(), data)
+                    save_trust(key, data.get(key))
                 print("  [REFUSED] %s. Trust was not switched on%s." % (err, (" (the project stays on its checkpoint branch %s)" % cp["branch"]) if cp else ""))
                 return
             sb = {"image": image, "container": sandbox_name()}
         now = time.time()
         data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
         os.makedirs(home_dir(), exist_ok=True)
-        save_json(trust_path(), data)
+        save_trust(key, data.get(key))
         if not image:
             fit, why = sandbox_hint()
             if why:
