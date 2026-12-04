@@ -178,8 +178,16 @@ def recent_harness_writes(since):
 
 def write_bytes(rel, data):
     os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
-    with open(rel, "wb") as f:
-        f.write(data)
+    # Comment (workaround): on Windows a scanner, indexer or Docker's file sharing can hold a file for a moment, and open() then fails with EINVAL or EACCES; the harness crashed mid-script on that, while the same write a few seconds later worked
+    for attempt in range(10):
+        try:
+            with open(rel, "wb") as f:
+                f.write(data)
+            break
+        except OSError as e:
+            if attempt == 9 or e.errno not in (22, 13):
+                raise
+            time.sleep(0.5)
     log_harness_write(rel, data)
 
 def read_text(rel):
