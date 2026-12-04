@@ -44,7 +44,7 @@ def main():
         check("a session that read the file whole gets no hint", "[FRAGMENTED]" not in "".join(after_whole), after_whole[-1])
         large = [run(ws, "gamma", "@PROBE /big.py | Lines | %d-%d" % (s, s + 49)) for s in (1, 51, 101)]
         check("a file over 1500 lines read in parts gets no hint", "[FRAGMENTED]" not in "".join(large), large[-1])
-        check("[REVISIT] on a large file leaves the whole read out", "reread it whole" not in "".join(large), large[-1])
+        check("[REVISIT] on a large file leaves the whole read out", not any(l.strip().startswith("[REVISIT] /big.py") and "Lines | all" in l for l in "".join(large).split("\n")) and "[REVISIT] /big.py" in "".join(large), large[-1])
         out = run(ws, "delta", "@PROBE /long.py | Scope | long_one")
         check("a cut-off scope read of a small file points to the whole read", "read it whole with Lines | all" in out and "continue with Lines" not in out, out)
         out = run(ws, "delta", "@PROBE /huge.txt | Lines | all")
