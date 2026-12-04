@@ -1,4 +1,14 @@
+<p align="center">
+  <!-- Logo slot: put the image at docs/assets/logo.png (a square PNG of 256 px or more looks right at this width) -->
+  <img src="docs/assets/logo.png" alt="Terminal Only logo" width="160">
+</p>
+
 # Terminal Only (Chat Interface LLM Harness)
+
+<p>
+  <a href="https://github.com/Vipxpert/Terminal-Only/stargazers"><img src="https://img.shields.io/github/stars/Vipxpert/Terminal-Only?style=flat" alt="GitHub stars"></a>
+  <a href="https://github.com/Vipxpert/Terminal-Only/commits/main"><img src="https://img.shields.io/github/last-commit/Vipxpert/Terminal-Only" alt="Last commit"></a>
+</p>
 
 Where there is a terminal and an AI, you can maintain a whole mega code project.
 
@@ -342,3 +352,12 @@ Coding agents print execution output (tool calls, paths, logs, progress) that is
 - Spec Kit (spec-driven development): a chain of commands writes a constitution, a specification, a plan (with research, data model and contracts) and a task checklist before any code. Its lasting idea, decisions before code and written down so the next chat knows why, is kept here as two short playbooks the AI proposes only when a request leaves several consequential decisions open: `plan-first` for one feature, and `plan-project` for a new project or a big redesign, whose `docs/plan.md` is a decision record, not a specification. Left out on purpose: task checklists and a task lifecycle (agents are reported to forget to tick them, and per-requirement lists push the work into one small change per turn; the active work is a Todo note pinned to the chat doing it, and ownership is the harness's scopes), and a shared active-feature pointer (each chat's session already says what it works on). A plan, Spec Kit's or ours, builds the solution the request names; the step before it, asking whether that solution is the right one (a platform instead of the one app, reuse instead of a rewrite), is in the rules and opens both playbooks.
 
 Execution and judgment are different jobs: significant architecture or business changes deserve an independent review by a second chat before they land.
+
+## Star history
+
+<a href="https://star-history.com/#Vipxpert/Terminal-Only&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Vipxpert/Terminal-Only&type=Date&theme=dark">
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=Vipxpert/Terminal-Only&type=Date">
+  </picture>
+</a>
