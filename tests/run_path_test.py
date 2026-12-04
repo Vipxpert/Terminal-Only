@@ -14,7 +14,7 @@ def main():
     ws = tempfile.mkdtemp(prefix="harness-path-")
     lines = ["@SCRIPT [R: path]", "@WORKSPACE " + ws, "@SESSION a | path test", "@RUN echo PATH_IS=$PATH"]
     out = subprocess.run([sys.executable, HARNESS], input=("\n".join(lines) + "\n").encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
-    path_line = out.split("PATH_IS=", 1)[1].split("\n", 1)[0] if "PATH_IS=" in out else ""
+    path_line = out.rsplit("PATH_IS=", 1)[1].split("\n", 1)[0] if "PATH_IS=" in out else ""
     ok = ".cargo/bin" in path_line
     print("%s a bash run has ~/.cargo/bin on its PATH" % ("PASS" if ok else "FAIL"))
     if not ok:

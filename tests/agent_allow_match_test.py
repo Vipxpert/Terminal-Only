@@ -38,7 +38,12 @@ def main():
     h.enter_workspace(ws)
     h.TRUSTED = None
     reason = lambda c: h.agent_run_args(c)[1]
-    allowed = lambda c: "allowlist" not in reason(c) and "only with arguments" not in reason(c)
+    allowed = lambda c: h.agent_run_args(c)[0] is not None or "is allowed but was not found" in reason(c)
+    open("gradlew", "w").close()
+    for c in ("bun install", "deno test -A", "bundle install", "bundle exec rspec spec/a_spec.rb", "rake test", "composer install --no-interaction", "phpunit", "dart pub get", "flutter build apk --release", "swift build", "cmake --build build --config Release", "cmake -S . -B build", "ctest --output-on-failure", "mix test", "dotnet --list-sdks", "node --version", "go version", "tsc -p .", "./gradlew build"):
+        check("default allows '%s'" % c, allowed(c), reason(c))
+    for c in ("npm version patch", "bun add evil", "composer require evil", "dart pub add evil", "cmake -E rm -rf x", "./other build", "../gradlew build", "./mvnw package"):
+        check("default refuses '%s'" % c, not allowed(c), reason(c))
     for c in ("dotnet build WayText.sln -c Debug", "dotnet test", "npm ci", "npm run build -- --prod", "cargo test --release", "go test ./...", "python -m pytest -q tests", "pip install -r requirements-dev.txt", "make"):
         check("default allows '%s'" % c, allowed(c), reason(c))
     for c in ("dotnet run", "npm install lodash", "npm exec evil", "pip install -r https://x/r.txt", "pip install evil", "cargo build --config build.rustc=evil", "go test -exec evil ./...", "python -c print(1)", "make install"):

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(allowlist): the built-in defaults also cover bun, deno, Ruby (bundle, rake, rspec), PHP (composer install, phpunit), Dart and Flutter, Swift, CMake, CTest, Ninja, MSBuild, Elixir (mix), tsc, the project's own gradlew and mvnw, and every tool's version and installed-SDK listing (dotnet --list-sdks, node --version, go version)
+
 - fix(run): a Git Bash @RUN passes Windows-style arguments as written, so 'cmd.exe /c setup.cmd' installs again instead of opening an interactive cmd, and 'dotnet build /p:X' keeps its switch
 
 - feat(trust): an auto-shell refusal of code changes or git hands the ready --trust command; --help, -h or an unknown option (such as --trusted) lists the user's terminal commands instead of the start-up screen; the auto-shell rule names trust; a sandbox footer says installs need a harness script for the user

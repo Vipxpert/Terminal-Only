@@ -8427,9 +8427,14 @@ def agent_run_args(cmd):
         toks = [t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else t for t in toks]
     if not toks:
         return None, "the command is empty"
-    if "/" in toks[0] or "\\" in toks[0]:
+    # Comment (decision): a project's own build wrapper (gradlew, mvnw) is the one program run by its path, and only from the project's top folder
+    wrapper = re.sub(r"^\.[\\/]", "", toks[0])
+    local = wrapper.lower() in BUILD_WRAPPERS and os.path.isfile(wrapper)
+    if not local and ("/" in toks[0] or "\\" in toks[0]):
         return None, "name the program, not a path to it"
-    name = toks[0].lower()[:-4] if toks[0].lower().endswith(".exe") else toks[0].lower()
+    if local and os.name == "nt" and not wrapper.lower().endswith((".bat", ".cmd")):
+        wrapper = next((wrapper + e for e in (".bat", ".cmd") if os.path.isfile(wrapper + e)), wrapper)
+    name = BUILD_WRAPPERS[wrapper.lower()] if local else (toks[0].lower()[:-4] if toks[0].lower().endswith(".exe") else toks[0].lower())
     rest = " ".join(toks[1:])
     data = load_json(agent_allow_path(), {}) or {}
     mine = [e.get("args") or "" for e in data.get("entries", []) or [] if e.get("exe") == name]
@@ -8438,7 +8443,7 @@ def agent_run_args(cmd):
         mine += [p for exe, p in DEFAULT_AGENT_ALLOW if exe == name]
     for pattern in mine:
         if allow_match(pattern, rest):
-            path = shutil.which(toks[0])
+            path = os.path.abspath(wrapper) if local else shutil.which(toks[0])
             if not path:
                 return None, "%s is allowed but was not found on this machine" % toks[0]
             return [path] + toks[1:], ""
@@ -8450,9 +8455,10 @@ def agent_run_args(cmd):
 # Comment (constraint): each default names its subcommand and takes only plain arguments, never a package name, an address or a flag that runs another program (cargo --config, go -exec/-toolexec), so installs come only from the project's own manifest or lockfile
 ALLOW_ARG = r"[\w./\\:=+~,@\[\]-]+"
 ALLOW_FLAGS = r"( --?[\w-]+(=[\w./\\:,@-]+)?)*"
+ALLOW_ARGS = r"(%s( %s)*)?" % (ALLOW_ARG, ALLOW_ARG)
 DEFAULT_AGENT_ALLOW = [
     ("dotnet", r"(build|test|restore)( %s)*" % ALLOW_ARG),
-    ("npm", r"(ci|install|test|run (build|test|lint))" + ALLOW_FLAGS),
+    ("npm", r"(ci|i|install|test|run (build|test|lint))" + ALLOW_FLAGS),
     ("pnpm", r"(install|test|build|lint|run (build|test|lint))" + ALLOW_FLAGS),
     ("yarn", r"((install|test|build|lint|run (build|test|lint))%s)?" % ALLOW_FLAGS),
     ("cargo", r"(build|test|check|fetch|clippy)( (?!--config)%s)*" % ALLOW_ARG),
@@ -8468,7 +8474,28 @@ DEFAULT_AGENT_ALLOW = [
     ("mvn", r"(-q )?(compile|test|package|verify)( -[\w.=-]+)*"),
     ("gradle", r"(build|test|assemble|check)" + ALLOW_FLAGS),
     ("make", r"(build|test|check|all)?"),
+    ("gradlew", r"(build|test|assemble|check)" + ALLOW_FLAGS),
+    ("mvnw", r"(-q )?(compile|test|package|verify)( -[\w.=-]+)*"),
+    ("bun", r"(install|test|build|run (build|test|lint))" + ALLOW_FLAGS),
+    ("deno", r"(test|check|lint|task (build|test|lint))( %s)*" % ALLOW_ARG),
+    ("bundle", r"install%s|exec (rake|rspec)( %s)*" % (ALLOW_FLAGS, ALLOW_ARG)),
+    ("rake", r"((test|spec|build)( %s)*)?" % ALLOW_ARG),
+    ("rspec", ALLOW_ARGS),
+    ("composer", r"install" + ALLOW_FLAGS),
+    ("phpunit", ALLOW_ARGS),
+    ("dart", r"pub get%s|(test|analyze)( %s)*" % (ALLOW_FLAGS, ALLOW_ARG)),
+    ("flutter", r"pub get%s|(test|analyze)( %s)*|build (apk|appbundle|web|windows|linux|macos|ios)%s" % (ALLOW_FLAGS, ALLOW_ARG, ALLOW_FLAGS)),
+    ("swift", r"(build|test)" + ALLOW_FLAGS),
+    ("cmake", r"(--build|-S|-B)( %s)*" % ALLOW_ARG),
+    ("ctest", ALLOW_ARGS),
+    ("ninja", ALLOW_ARGS),
+    ("msbuild", ALLOW_ARGS),
+    ("mix", r"(deps\.get|compile|test)( %s)*" % ALLOW_ARG),
+    ("tsc", ALLOW_ARGS),
 ]
+BUILD_WRAPPERS = {"gradlew": "gradlew", "gradlew.bat": "gradlew", "mvnw": "mvnw", "mvnw.cmd": "mvnw"}
+# Comment (decision): asking a tool for its version or installed SDKs changes nothing, so every tool above answers it; 'npm version' is left out, since it bumps the package version
+DEFAULT_AGENT_ALLOW += [(t, r"--?version|--info|--list-sdks|--list-runtimes") for t in ("dotnet", "node", "npm", "pnpm", "yarn", "bun", "deno", "cargo", "rustc", "go", "python", "python3", "py", "pip", "pip3", "uv", "poetry", "java", "javac", "mvn", "gradle", "make", "cmake", "ruby", "bundle", "php", "composer", "dart", "flutter", "swift", "mix", "elixir", "tsc", "git")] + [("go", r"version|env( \w+)*")]
 
 
 def allow_match(pattern, rest):
