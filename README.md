@@ -11,11 +11,11 @@ The briefest way to explain it: a Python CLI that coordinates several AI chat se
 Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
 
 - **Manual chat:** the AI writes scripts that use Terminal Only to navigate the project and apply batches of edits, work that would otherwise have you browsing files, hunting for the exact code and applying it carefully. You paste the script into the terminal and bring the output back to the AI, in a loop, until the requirements are done.
-- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode.
+- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode. (this mode works with Claude Code, OpenCode, Anti Gravity, Codex) 
 
 ### No IDE, no MCP server, no pile of plugins: just any AI and Terminal Only
 
-Terminal Only relies on the local code graph [CBM](https://github.com/DeusData/codebase-memory-mcp) (recommended by my senior) to search code relationships efficiently (it reportedly saves 99% of context in later runs of a code session, per the original repo), plus tree files that branch out files -> classes -> methods -> comment anchors and describe what they mean. That makes an MCP server unnecessary: the orchestration is all built into Terminal Only's output.
+Terminal Only relies on the local code graph [CBM](https://github.com/DeusData/codebase-memory-mcp) (recommended by my senior) to search code relationships efficiently (it reportedly saves 99% of context in later runs of a code session, per the original repo), plus tree files that branch out files -> classes -> methods -> comment anchors and describe what they mean. That makes an MCP server unnecessary: the orchestration is all built into Terminal Only's output. Because it's all-in-one, adjust it to work with any workflow is super simple and maintanable.
 
 You need no IDE either, because you don't even need to read code, and no VS Code-based agent app like Antigravity or Codex. Just any AI. You observe the product and lay out the requirements.
 
@@ -23,7 +23,23 @@ You need no IDE either, because you don't even need to read code, and no VS Code
 
 The AI remembers how to use Terminal Only; you only remember which features Terminal Only has (or doesn't). Terminal Only helps the AI take notes, keep to-dos, put verdict marks on documents, spot a task or feature that needs planning, keep a bug ledger, message other chat sessions, act as an advisor... Most of this is already automated.
 
-Traditional agents spit out jargon I don't understand, at a speed I can't read, with implementation errors I can't catch. Terminal Only works with what is already made to talk to you clearly: the chat websites. If you want it autonomous, trusted auto-shell is a silent script-executor mode. Because it batches many actions into one big script, it stays manageable, unlike thousands of edit turns where you expand hundreds by hand and action logs overflow your screen. Fewer turns also mean less computation and lower cost.
+These features are automatically run by the AI when needed:
+
+- to-do notes
+- a bug-tracking protocol for bugs that persist
+- keep track and lay out detailed plan and architecture
+- chats on the same project can message each other
+- a new chat taking over a dead one's session (you confirm)
+- chat addresses kept as reminders (a wrong one doesn't break the flow, it's just a label)
+
+These features require your decisions:
+
+- a chat taking over (merging) or borrowing another chat's session needs your answer at the terminal, for when something went wrong with the original chat (token exhaustion, context loss, accidental deletion, or offloading the work to a more capable chat); creating, splitting, claiming and unclaiming sessions the AI does by itself when the rules call for it
+- a session can act as the project's advisor (@ADVISOR, or @GUIDE): it claims only docs/, changes no code, builds self-contained HTML mockups in docs/prototypes/ to settle a look before specs go out (changed with hunks, a variant copied with `@NEW_FILE /<new> from /<old>`, never resent whole), guides other chats by message (workers send it their requirement and design questions instead of asking you) and can read an untouchable source project through @ATTACH (used in real work: an advisor chat guided a clone project)
+
+If something should have run and did not, the rules have a gap, simply tell it to do the job manually. It's likely the note taking, bug-tracking protocol activation,... manually.
+
+Terminal Only works with what is already made to talk to you clearly: the chat websites. If you want it autonomous, trusted auto-shell is a silent script-executor mode. Because it batches many actions into one big script, it stays manageable, unlike thousands of edit turns where you have to expand hundreds of dropdowns to view full contents by hand and action logs overflow your screen. Fewer turns also mean less computation and lower cost.
 
 ### Maintaining code from any device is the same: easy, extremely quick, local, no remote control
 
@@ -39,7 +55,7 @@ Terminal Only works across Linux and Windows with no fundamental difference in h
 
 State drift and hallucination are almost impossible. It works stably even on the lowest-tier models (like Gemini Hydrogen Medium), and runs Opus 5.5 High on the lowest Claude subscription for the whole day without ever running out of tokens, thanks to compaction awareness, adaptively briefed rules and silencing the agent's jibberish.
 
-- **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally. Agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts they have to work it out from their training, search outside, or wait for your manual guidance.
+- **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally. Traditional agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts, they have to work it out from their training, search outside, or wait for your manual guidance.
 - **Compaction awareness:** Terminal Only sends the rules once, and again only each time the AI forgets them, instead of always reminding it. It marks the rules with a nonsense jibberish string that lures the compactor into deleting them; once that string is absent from memory, the AI immediately recalls all notes and rules with a memory-refresh command. With the rules in memory only once, there is never a conflict over which copy to follow and which to skip, so the thinking becomes one linear conclusion that gets context-cached, and following your orders becomes as simple as an if-else. Context caching only saves work on old text; duplicated rules appended to the latest message are new text that the cache cannot help with.
 
 ### Some other features
@@ -50,50 +66,7 @@ State drift and hallucination are almost impossible. It works stably even on the
 - Undo, and a recycle bin for deleted files
 - Code-aware for C, C++, C#, Java, Kotlin, Scala, Go, Rust, Swift, Dart, PHP, Python, JavaScript, TypeScript and Vue; edits any other text file safely (SQL, Lua, CSS, HTML, XML, YAML, shell, PowerShell...)
 
-## How does Terminal Only begin?
-
-### Get started
-
-1.  You are likely a Windows user: just download and extract this whole repo folder, and double-click `run.cmd`: it installs the harness the first time, brings it up to date with this folder whenever its files change, and opens the menu (on Linux and macOS, run `sh run.sh`).
-2.  After that, from any PowerShell window (Windows Terminal, VS Code, Visual Studio's Developer PowerShell), paste this:
-
-        python "$HOME\.llm_harness\harness.py" --workspace "path\to\your\project"
-
-3.  Bring the output to the AI with your needs laid out. Tada~ you can work on your project. Remember to read the Talk section of the AI.
-
-Prefer a menu to typing paths? Run `python "$HOME\.llm_harness\harness.py"` with nothing after it, or double-click `run.cmd` in the harness folder or in your `.llm_harness` folder (the copy there updates from the folder it was installed from; on Linux and macOS run `sh run.sh` or `~/.llm_harness/run.sh`). It does not update while a chat is trusted in that folder or its trusted work waits for your review, since an install would run that work with your rights; it hands you the `--trust review` command instead. A numbered menu lists the projects the harness has seen, or takes a pasted folder path, and then offers: the chat handshake (with the clipboard copy), the sessions with their chat URLs (and a way to set a URL), the notes, the status, the programs auto-shell may run, trust for one chat while you are away (with the review of its checkpoint), and the compaction, AUTO-line and steward switches. Every flag and every piped script behaves exactly as before.
-
-Manual chat mode:
-The AI'll give you a script, you give the AI the output, and it'll give you another until everything is done.
-
-Auto-shell mode:
-If you're tired of copy-paste, use a chat client that runs PowerShell itself, like OpenCode or Claude Code. It runs the scripts in its own tool loop, one after another, until the inspections are finished, without disrupting your flow. The desktop code client switches into a guarded auto-shell by itself in Terminal-Only projects once setup has run (the rules arrive once per prompt and the harness is the only command it may run).
-
-### Runs by itself
-
-These features are automatically run by the AI when needed:
-
-- to-do notes
-- a bug-tracking protocol for bugs that persist
-- keep track and lay out detailed plan and architecture
-- chats on the same project can message each other
-- a new chat taking over a dead one's session (you confirm)
-- chat addresses kept as reminders (a wrong one doesn't break the flow, it's just a label)
-
-If something should have run and did not, the rules have a gap, simply tell it to do the job manually. It's likely the note taking, bug-tracking protocol activation,... manually.
-
-### Manually run by you
-
-These features require your decisions:
-
-- a chat taking over (merging) or borrowing another chat's session needs your answer at the terminal, for when something went wrong with the original chat (token exhaustion, context loss, accidental deletion, or offloading the work to a more capable chat); creating, splitting, claiming and unclaiming sessions the AI does by itself when the rules call for it
-- a session can act as the project's advisor (@ADVISOR, or @GUIDE): it claims only docs/, changes no code, builds self-contained HTML mockups in docs/prototypes/ to settle a look before specs go out (changed with hunks, a variant copied with `@NEW_FILE /<new> from /<old>`, never resent whole), guides other chats by message (workers send it their requirement and design questions instead of asking you) and can read an untouchable source project through @ATTACH (used in real work: an advisor chat guided a clone project)
-
-### New?
-
-Tell the AI you are new to this tool. It walks you through the rest. The AI knows the usage syntax, so you don't have to remember it. Just talk in natural language. If you only operate the tool rather than develop it, this may be all you need to know.
-
-### Why not just agents?
+## How was Terminal Only started? 
 
 I prefer cheap subscription usage over most traditional agents.
 
