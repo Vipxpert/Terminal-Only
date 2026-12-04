@@ -3839,7 +3839,7 @@ FRAGMENT_LINES, WHOLE_CAP = 1500, 3000
 
 def note_fragments(rel, lines, a, b):
     """Track which scripts of this session read parts of a small file; on the third, say once to read it whole."""
-    # Comment (decision): the user watched a chat build against an HTML prototype it had read in parts over several prompts and miss what was in the parts it no longer held; parts read in different prompts drop out of context one at a time and a gap goes unnoticed, while a file read whole stays coherent and its absence shows, so a small file read in parts across scripts gets one hint per session
+    # Comment (decision): the user watched a chat build against an HTML prototype it had read in parts over several prompts and miss what was in the parts it no longer held; parts read in different prompts drop out of context one at a time and a gap goes unnoticed, while a file read whole stays coherent and its absence shows, so a small file read in parts across scripts gets one hint per session; the hint is for a reference the work needs whole and that stays put over a long session, and a file that changes resets the count, so code being edited never gets it
     if not CURRENT_SESSION or len(lines) > FRAGMENT_LINES or rel in _FRAGMENT_HINTED:
         return
     fp = hashlib.sha1("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()
@@ -3861,7 +3861,7 @@ def note_fragments(rel, lines, a, b):
         save_json(inspections_path(), log)
     if fire:
         _FRAGMENT_HINTED.append(rel)
-        print("  -> [FRAGMENTED] /%s (%dL) read in parts across %d scripts of this session: read it whole in one probe (@PROBE /%s | Lines | all) and work from that copy; parts read in different prompts drop out of context one at a time and a missing part goes unnoticed, while a file read whole stays coherent and its absence shows" % (rel, len(lines), len(rec["runs"]), rel))
+        print("  -> [FRAGMENTED] /%s (%dL) unchanged, read in parts across %d scripts of this session: if your work needs its full picture (a reference such as a prototype, a spec or a sample that stays the same over the session), read it whole in one probe (@PROBE /%s | Lines | all) and work from that copy; parts read in different prompts drop out of context one at a time and a missing part goes unnoticed, while a file read whole stays coherent and its absence shows" % (rel, len(lines), len(rec["runs"]), rel))
 
 
 def note_inspection(rel, lines, a, b):
@@ -3889,7 +3889,7 @@ def note_inspection(rel, lines, a, b):
         age = now - prev.get("time", now)
         when = "%dm" % (age // 60) if age < 7200 else ("%dh" % (age // 3600) if age < 172800 else "%dd" % (age // 86400))
         names = [n for n, _ in again]
-        reread = "; no longer verbatim in context -> reread it whole in one probe: @PROBE /%s | Lines | all" % rel if len(lines) <= FRAGMENT_LINES else ""
+        reread = "; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /%s | Lines | all" % rel if len(lines) <= FRAGMENT_LINES else ""
         print("  [REVISIT] /%s: %s%s unchanged since read %s ago by %s (%s)%s" % (rel, ", ".join(names[:6]), " and %d more" % (len(names) - 6) if len(names) > 6 else "", when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?", reread))
     covered = show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
     # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); the hint points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps; it prints once per session, since rereading before an edit is normal and the same hint every run was noise
