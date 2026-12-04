@@ -2108,7 +2108,7 @@ def install_stale_line():
     if not same:
         held = install_blocked(".")
         if held:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the user's keep in --trust review (k, or c to go on trusting) installs it ===" % (SELF_PATH, held))
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the user's keep in --trust review (k; c to go on trusting; p to push too) installs it ===" % (SELF_PATH, held))
         else:
             print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
 
@@ -8209,6 +8209,7 @@ def checkpoint_review(data, key):
             live = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
             if live:
                 choices.insert(1, ("c", "keep it and go on trusting %s (a new checkpoint from %s)" % (t["session"], base)))
+            choices.insert(2 if live else 1, ("p", "keep it and push %s%s" % (base, ", then go on trusting %s" % t["session"] if live else "")))
             if commits:
                 choices.append(("r <n>", "roll back to commit n (later ones go to a backup branch)"))
         else:
@@ -8237,6 +8238,10 @@ def checkpoint_review(data, key):
             # Comment (decision): c leaves a fresh, empty checkpoint with trust on, so there is nothing left to judge; asking again made one c look like a loop
             keep_and_trust(data, key)
             return
+        if cp and verb == "p":
+            # Comment (decision): the push is the user's own act at the terminal; p saves them a keep, a separate push script and a fresh --trust in a row
+            keep_and_trust(data, key, push=True, trust_again=live)
+            return
         elif cp and verb in ("k", "keep", "d", "discard"):
             checkpoint_act(data, key, "keep" if verb.startswith("k") else "discard", [])
         elif cp and commits and verb in ("r", "rollback") and arg.isdigit() and int(arg) <= len(commits):
@@ -8251,11 +8256,15 @@ def checkpoint_review(data, key):
         print("")
 
 
-def keep_and_trust(data, key):
-    """Review choice c: keep the checkpoint, then switch trust straight back on for the same chat with a new checkpoint, keeping its end time and sandbox image."""
+def keep_and_trust(data, key, push=False, trust_again=True):
+    """Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint, keeping its end time and sandbox image."""
     t = dict(data.get(key) or {})
     checkpoint_act(data, key, "keep", [])
     if ((load_json(trust_path(), {}) or {}).get(key) or {}).get("checkpoint"):
+        return
+    if push:
+        run_repo_ops([{"kind": "push", "what": ""}])
+    if not trust_again:
         return
     args = [t["session"]]
     if t.get("until") is not None:
@@ -8439,7 +8448,13 @@ def sandbox_args(sb, cmd, timeout):
         code, out = docker_run(["start", sb["container"]], 120)
         if code != 0:
             return None, "its container is not running and could not start (%s)" % out[-200:]
-    return ["docker", "exec", "-w", "/work", sb["container"], "timeout", str(int(timeout or 3600)), "sh", "-c", cmd], ""
+    # Comment (decision): the container has no git config of its own, so every commit a test or build makes there failed with 'unable to auto-detect email address'; it gets the user's name and email from this machine's git config
+    ident = []
+    for part, conf in (("NAME", "user.name"), ("EMAIL", "user.email")):
+        value = run_git(["config", conf])[1].strip()
+        if value:
+            ident += ["-e", "GIT_AUTHOR_%s=%s" % (part, value), "-e", "GIT_COMMITTER_%s=%s" % (part, value)]
+    return ["docker", "exec", "-w", "/work"] + ident + [sb["container"], "timeout", str(int(timeout or 3600)), "sh", "-c", cmd], ""
 
 
 def docker_up(wait):

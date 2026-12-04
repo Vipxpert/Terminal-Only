@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): --trust review choice p keeps the work, pushes it and goes on trusting the chat, in place of a keep, a push script and a fresh --trust
+
+- fix(trust): a sandboxed @RUN carries the user's git name and email, so commits made inside the container (tests, builds) no longer fail with 'unable to auto-detect email address'
+
 - fix(trust): keeping trusted work in the harness's own folder (k or c in --trust review) installs it right away, so a review run straight through python no longer leaves the old harness running
 
 - fix(copy): an answer typed at a question (the review's choose:, a y/n) is copied right after the question, so pasted output shows what was chosen
