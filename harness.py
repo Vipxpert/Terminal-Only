@@ -8042,7 +8042,7 @@ def checkpoint_start(session, old):
     if old and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + old["branch"]])[0] == 0:
         n = len(run_git(["log", "--format=%h", "%s..%s" % (old["base_sha"], old["branch"])])[1].split())
         if n:
-            return None, "an earlier checkpoint, branch %s, still has %d unreviewed commit(s): keep or discard it first (--trust review lists them), or switch to that branch to continue it" % (old["branch"], n)
+            return None, "an earlier checkpoint, branch %s, still has %d unreviewed commit(s): the user keeps or discards it in --trust review first, or switch to that branch to continue it" % (old["branch"], n)
     _, sha, _ = run_git(["rev-parse", "HEAD"])
     name = base = "trust/%s-%s" % (re.sub(r"[^\w.-]+", "-", session), time.strftime("%Y%m%d-%H%M%S"))
     n = 2
@@ -8068,7 +8068,7 @@ def checkpoint_highlight():
     seen = cp.get("seen_head")
     new = set(run_git(["log", "--format=%h", "%s..%s" % (seen, br)])[1].split()) if seen else {l.split()[0] for l in log}
     on = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
-    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, then the same with keep, discard or rollback <commit> (menu 8 does the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off", harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
+    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], ("trust is still on for session " + t["session"]) if on else "trust is off", harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
     for l in log[:10]:
         print("  %s %s" % ("NEW" if l.split()[0] in new else "   ", l))
     if len(log) > 10:
@@ -8080,8 +8080,114 @@ def checkpoint_highlight():
         save_json(trust_path(), data)
 
 
+def trust_old_branches(skip):
+    """Earlier trusted work the project's current branch does not have: trust/* branches left by a discard or a rollback, with commits HEAD lacks. -> [(branch, commits, last commit line)]."""
+    found = []
+    for b in run_git(["for-each-ref", "--format=%(refname:short)", "refs/heads/trust/"])[1].splitlines():
+        b = b.strip()
+        if not b or b == skip:
+            continue
+        n = run_git(["rev-list", "--count", "HEAD.." + b])[1].strip()
+        if n.isdigit() and int(n) > 0:
+            found.append((b, int(n), run_git(["log", "-1", "--format=%ad %s", "--date=format:%m-%d %H:%M", b])[1].strip()))
+    return found
+
+
+def trust_old_act(word, branch, count, cp):
+    """Merge an earlier discarded trust branch into the current branch (m), or delete it for good after a y (x)."""
+    if word == "x":
+        ans = ask_line("  delete %s and its %d commit(s) for good? y/n: " % (branch, count))
+        if (ans or "").lower() not in ("y", "yes"):
+            print("  Nothing changed.")
+            return
+        code, out, err = run_git(["branch", "-D", branch])
+        print(("DELETED: branch %s" % branch) if code == 0 else ("  [FAILED] " + (err or out)[-300:]))
+        return
+    if cp:
+        print("  [REFUSED] keep or discard the current checkpoint first (k or d), so the earlier work merges into %s itself. Nothing changed." % cp["base_branch"])
+        return
+    cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
+    if cur.startswith("trust/") or cur == "HEAD":
+        print("  [REFUSED] the project is on %s: switch to your own branch first. Nothing changed." % cur)
+        return
+    if git_dirty():
+        print("  [REFUSED] there are uncommitted changes on %s: commit or remove them first. Nothing changed." % cur)
+        return
+    code, out, err = run_git(["merge", "--no-edit", branch])
+    if code != 0:
+        print("  [MERGE CONFLICT] %s did not merge cleanly into %s: resolve it, or run git merge --abort; the branch %s is untouched. %s" % (branch, cur, branch, (err or out)[-300:]))
+        return
+    run_git(["branch", "-d", branch])
+    print("KEPT: %s merged into %s, and its branch deleted" % (branch, cur))
+
+
+def checkpoint_review(data, key):
+    """--trust review, the user's one screen for trusted work: it lists the checkpoint (commits, changed files, uncommitted files) and earlier discarded trust branches, then asks: keep, discard, roll back to a listed commit, merge or delete earlier work, or quit; it asks again after each choice."""
+    while True:
+        cp = (data.get(key) or {}).get("checkpoint")
+        cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
+        commits, choices = [], []
+        if cp:
+            br, base = cp["branch"], cp["base_branch"]
+            print("CHECKPOINT %s, started from %s at %s on %s (the project is on %s):" % (br, base, cp["base_sha"][:7], time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cp["since"]))), cur))
+            for row in run_git(["log", "--format=%H %h %ad %s", "--date=format:%m-%d %H:%M", "%s..%s" % (cp["base_sha"], br)])[1].splitlines():
+                if row.strip():
+                    commits.append(row.split(" ", 1))
+            for i, (_, rest) in enumerate(commits):
+                print("  %d) %s" % (len(commits) - i, rest))
+            print("  0) the start, %s on %s" % (cp["base_sha"][:7], base) if commits else "  (no commits yet)")
+            stat = run_git(["diff", "--stat", cp["base_sha"], br])[1]
+            if stat:
+                print(stat)
+            dirty = git_dirty() if cur == br else []
+            if dirty:
+                print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
+            choices += ["k keep it (merge into %s)" % base, "d discard it (back to %s; the work stays on %s)" % (base, br)]
+            if commits:
+                choices.append("r <n> roll back to commit n (later ones go to a backup branch)")
+        else:
+            print("  no checkpoint in this project now: one starts when you switch trust on in a git project")
+        old = trust_old_branches(cp["branch"] if cp else None)
+        if old:
+            print("EARLIER TRUSTED WORK that %s does not have (discarded checkpoints, rollback backups):" % cur)
+            for i, (b, n, last) in enumerate(old, 1):
+                print("  b%d) %s: %d commit(s), last %s" % (i, b, n, last))
+            choices += ["m b<n> merge that work into %s" % (cp["base_branch"] + " (after k or d)" if cp else cur), "x b<n> delete that branch"]
+        if not choices:
+            return
+        # Comment (decision): the review asks instead of handing the user more flags; a run with prompts off (LLM_HARNESS_NO_PROMPT) only lists
+        if os.environ.get("LLM_HARNESS_NO_PROMPT"):
+            print("  -> run --trust review at your terminal to choose: " + "; ".join(choices))
+            return
+        print("  " + "; ".join(choices + ["q quit"]))
+        ans = ask_line("choose: ")
+        if ans is None or ans.lower() in ("", "q", "quit"):
+            return
+        parts = ans.lower().split()
+        verb, arg = parts[0], (parts[1] if len(parts) > 1 else "")
+        if cp and verb in ("k", "keep", "d", "discard"):
+            checkpoint_act(data, key, "keep" if verb.startswith("k") else "discard", [])
+        elif cp and commits and verb in ("r", "rollback") and arg.isdigit() and int(arg) <= len(commits):
+            n = int(arg)
+            checkpoint_act(data, key, "rollback", [commits[len(commits) - n][0] if n else cp["base_sha"]])
+        elif old and verb in ("m", "x") and arg.lstrip("b").isdigit() and 1 <= int(arg.lstrip("b")) <= len(old):
+            b, n, _ = old[int(arg.lstrip("b")) - 1]
+            trust_old_act(verb, b, n, cp)
+        else:
+            print("  [NOT UNDERSTOOD] %s: type one of the choices above" % ans)
+        data = load_json(trust_path(), {}) or {}
+        print("")
+
+
 def checkpoint_cli(data, key, word, args):
-    """The user's review of a trusted chat's work at the terminal: review lists it, keep merges it into the branch it started from, discard goes back there and leaves the work on its branch, rollback <commit> drops the commits after one onto a backup branch."""
+    """--trust review opens checkpoint_review; keep, discard and rollback <commit> are its actions, still accepted as words for scripts and tests but not offered to the user."""
+    if word == "review":
+        return checkpoint_review(data, key)
+    return checkpoint_act(data, key, word, args)
+
+
+def checkpoint_act(data, key, word, args):
+    """The user's verdict on a trusted chat's work: keep merges it into the branch it started from, discard goes back there and leaves the work on its branch, rollback <commit> drops the commits after one onto a backup branch."""
     t = data.get(key) or {}
     cp = t.get("checkpoint")
     if not cp:
@@ -8089,18 +8195,6 @@ def checkpoint_cli(data, key, word, args):
         return
     br, base = cp["branch"], cp["base_branch"]
     cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
-    if word == "review":
-        print("CHECKPOINT %s, started from %s at %s on %s (the project is on %s):" % (br, base, cp["base_sha"][:7], time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cp["since"]))), cur))
-        log = run_git(["log", "--format=  %h %ad %s", "--date=format:%m-%d %H:%M", "%s..%s" % (cp["base_sha"], br)])[1]
-        print(log or "  (no commits yet)")
-        stat = run_git(["diff", "--stat", cp["base_sha"], br])[1]
-        if stat:
-            print(stat)
-        dirty = git_dirty() if cur == br else []
-        if dirty:
-            print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
-        print("  -> --trust keep merges it into %s; --trust discard goes back to %s and leaves the work on %s; --trust rollback <commit> drops the commits after that one" % (base, base, br))
-        return
     # Comment (decision): keep, discard and rollback are the user's verdict and change the branch the trusted chat commits to, so they switch trust off themselves first instead of refusing and sending the user to --trust off
     if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
         if t.get("sandbox"):
@@ -8400,7 +8494,7 @@ def trust_line():
 
 
 def trust_cli():
-    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | keep | discard | rollback <commit>. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
+    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
     args = sys.argv[1:]
     i = args.index("--trust")
     rest, j = [], i + 1
@@ -8424,7 +8518,7 @@ def trust_cli():
             return
     err = enter_workspace(arg_value("--workspace"))
     if err:
-        print("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | keep | discard | rollback <commit> | " + err)
+        print("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | " + err)
         return
     data = load_json(trust_path(), {}) or {}
     key, word = trust_key(), (rest[0] if rest else "show")
@@ -8491,7 +8585,7 @@ def trust_cli():
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
     cp = (data.get(key) or {}).get("checkpoint")
     if cp:
-        print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review lists it, then --trust keep (merge into %s), discard (back to %s, the work stays on its branch) or rollback <commit>" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
+        print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review shows it and asks: keep it (merge into %s), discard it (back to %s, the work stays on its branch) or roll it back to one of its commits" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
 
 def agent_allow_cli():
     """User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear. Keeps this project's agent-mode @RUN allowlist on this machine, outside the project; a script can never run it."""
@@ -9924,7 +10018,7 @@ def install_refusal(src):
     why = install_blocked(src)
     if not why:
         return None
-    return "  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness stays as it is. Review it first: %s --workspace '%s' --trust review (then keep or discard)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
+    return "  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness stays as it is. Review it first: %s --workspace '%s' --trust review (keep or discard it there)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
 
 
 def launch_cli():
@@ -10141,16 +10235,12 @@ def menu_trust():
         print("  %d) %s | aim: %s | last %s | %s session %s" % (i, n, reg[n].get("aim") or "not set", ago_text(reg[n].get("last_active")), reg[n].get("host") or "agent", reg[n]["host_session_id"]))
     if not hosted:
         print("  no chat a host app runs has worked in this project yet")
-    print("  type a number to trust that chat, o to switch trust off, r to review its checkpoint, k to keep that work, d to discard it, x to roll it back to a commit, b to go back")
+    print("  type a number to trust that chat, o to switch trust off, r to review trusted work (keep, discard or roll it back, or bring back earlier discarded work), b to go back")
     ans = ask_line("choose: ")
     if ans is None or ans.lower() in ("", "b", "back"):
         return
-    if ans.lower() in ("r", "k", "d"):
-        run_cli_as(trust_cli, "--trust", {"r": "review", "k": "keep", "d": "discard"}[ans.lower()])
-    elif ans.lower() == "x":
-        c = ask_line("roll back to which commit (from the review): ")
-        if c:
-            run_cli_as(trust_cli, "--trust", "rollback", c.strip())
+    if ans.lower() == "r":
+        run_cli_as(trust_cli, "--trust", "review")
     elif ans.lower() == "o":
         run_cli_as(trust_cli, "--trust", "off")
     elif ans.isdigit() and 1 <= int(ans) <= len(hosted):
@@ -10580,7 +10670,7 @@ def print_cli_help(shell, unknown=()):
     print("llm_harness v%s: the user's own terminal commands (a chat never runs these: it hands them to the user ready to paste):" % VERSION)
     for line in ("--workspace '%s'   the start-up screen for that project" % ws,
                  "--workspace '%s' --trust <session> [hours] [--sandbox <docker image>]   let that host chat apply its own edits and commits on a checkpoint branch; with --sandbox its @RUN runs any command inside a Docker container" % ws,
-                 "--workspace '%s' --trust off | show | review | keep | discard | rollback <commit>   end trust, or review, keep, discard or roll back its checkpoint" % ws,
+                 "--workspace '%s' --trust off | show | review   end trust, or review its checkpoint (keep, discard or roll it back there)" % ws,
                  "--workspace '%s' --agent-allow <program> [<argument pattern>] | list | clear | defaults off|on   what an auto-shell chat's @RUN may run (a pattern is a * wildcard or a regular expression)" % ws,
                  "--menu   the interactive menu (also a bare call at a terminal)",
                  "--version"):

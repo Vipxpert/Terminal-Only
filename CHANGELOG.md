@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): --trust review (menu 8, then r) is now the one screen for trusted work: it numbers the checkpoint's commits and asks keep, discard or roll back to a listed commit, and lists earlier discarded trust branches and rollback backups to merge back in or delete; hints and help name only --trust review
+
+- fix(launcher): run.cmd uses Windows' own find.exe, so a launch from Git Bash no longer runs Git's find over the whole drive, and a refused hand-over now exits 1
+
 - fix(launcher): a first install from the harness folder also refuses while a chat is trusted there or its trusted work waits for review; INSTALL STALE says when trusted work holds the install; the sandbox's network disclosure names the local network and the shared package cache
 
 - feat(trust): in the sandbox a dependency install or uninstall given as the whole @RUN (npm ci, pip install -r, dotnet restore, cargo fetch, go mod download, bundle install, composer install and the like) joins Docker's network for that command only; the container otherwise sits on its own internal network, packages are cached once per machine in the llm-harness-cache volume, and a Node or Python project's node_modules or .venv gets its own volume so the Linux copies never replace the host's

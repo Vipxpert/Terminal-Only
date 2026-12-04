@@ -161,6 +161,7 @@
     ├── sandbox_network_test.py (the sandbox starts on its own internal network with the shared cache volume and per-project node_modules or .venv volumes; a dependency install as the whole @RUN joins the bridge network for that command only; others stay offline; a container that cannot leave it is removed; Docker faked)
     ├── install_launch_test.py (run.sh installs, says up to date, installs a change, the installed run.sh updates from its recorded folder, and a trusted chat or unreviewed trusted work there blocks the update with the --trust review command; Linux and macOS)
     ├── install_launch_cmd_test.py (the same checks for run.cmd on Windows, with a temporary USERPROFILE and LLM_SKIP_CBM=1)
+    ├── trust_review_test.py (--trust review is the user's one screen for trusted work: it numbers the checkpoint's commits, lists earlier discarded trust branches and rollback backups, and reads k keep, d discard, r <n> roll back, m b<n> merge earlier work, x b<n> delete it after a y, q quit, asking again after each; with prompts off it only lists; temp folders)
     ├── cli_help_test.py (--help and unknown options list the user's commands with --trust; an auto-shell code change is refused with the ready --trust command; @GIT_STATUS shows HEAD's tags; temp folders)
     ├── wait_default_test.py (The default message-wait limit is unlimited in the chat flow and 600 seconds in auto-shell)
     ├── reply_default_test.py (A message ending in ? queues a reply wait, a plain message an ack wait, and a reply none)
