@@ -4485,6 +4485,7 @@ def touch_session(P):
             rec["link_asked"] = False
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
         rec["last_active"], rec["last_script"] = time.time(), P["id"]
+        rec["runs"] = rec.get("runs", 0) + 1
         rec["idle_runs"] = rec.get("idle_runs", 0) + 1 if idle_script(P) else 0
         if P.get("session_aim"):
             rec["aim"] = P["session_aim"]
@@ -4724,6 +4725,8 @@ def print_sessions(current, full=False):
         for names, details in find_deadlocks(reg):
             if current in names:
                 print("=== DEADLOCK (chats waiting on each other's files, so none can finish): %s | chats: %s | tell the user; the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED] ===" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join("/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != current)))
+    if current in reg:
+        unsettled_clash_lines(reg, current)
     mine = reg.get(current) or {}
     if mine.get("inherited"):
         print("=== INHERITED (the user set delegation to run automatically: these files and tasks were handed to this chat and are in its scope now; do each task, then @RETURN <chat> | <result>): %s ===" % "; ".join("from %s%s: %s (%s)" % (i["from"], chat_link(i["from"]), i["task"], ", ".join("/" + p for p in i["paths"][:4])) for i in mine["inherited"]))
@@ -5024,7 +5027,6 @@ def apply_scope_change(P):
                     print("  -> if the work on the free paths stands alone, claim them in their own @SCOPE (%s) and leave the rest waiting; when nothing in this script was applied, send @REDO <this script's number> with the @SCOPE line corrected." % ", ".join(free[:8]))
                 note_waiting(reg, me, [(x, name) for name, x, y in clashes])
                 save_json(sessions_path(), reg)
-                clash_again([name for name, x, y in clashes], [x for name, x, y in clashes])
                 return
             rec["scope"] = {"aim": aim.strip(), "paths": paths}
             event = {"session": me, "kind": "scope set", "aim": aim.strip(), "paths": paths}
@@ -5051,7 +5053,8 @@ def note_waiting(reg, me, items, notify=True):
         if owner == me or (path, owner) in have:
             continue
         have.add((path, owner))
-        rec.setdefault("waiting", []).append({"path": path, "owner": owner, "script": CURRENT_SCRIPT, "time": time.time()})
+        # Comment (decision): runs0 is the session's script count when the item was first blocked, so the footer can tell how many scripts the user relayed past it without settling it (unsettled_clash_lines)
+        rec.setdefault("waiting", []).append({"path": path, "owner": owner, "script": CURRENT_SCRIPT, "time": time.time(), "runs0": rec.get("runs", 0)})
         if notify and owner in reg:
             log_event({"session": me, "kind": "message", "to": owner, "text": "session %s is blocked by your scope on %s%s: finish and release it, or hand it over (sent by the harness)" % (me, path, chat_link(me))})
 
@@ -5162,48 +5165,34 @@ def guard_ops(P):
             reg = load_json(sessions_path(), {})
             note_waiting(reg, P["session"], blocked)
             save_json(sessions_path(), reg)
-        clash_again([o for _, o in blocked], [r for r, _ in blocked])
 
 
-CLASH_REPEAT_S = 30 * 60
+# Comment (decision): two scripts relayed past a blocked item mean the user pastes on without reading or deciding; one further script is normal progress on free work
+CLASH_RELAYS = 2
 
 
-def clash_again(owners, paths):
-    """Manual chat flow: when the same scope clash comes back in a later script of this session, say how to stop handing it to the user."""
-    # Comment (decision): the user wants a chat whose clash keeps coming back (they paste on without settling it) to stop handing the clash to them: with a holder that is active it settles the split itself by @MESSAGE, and with an idle holder, whose chat would not answer, it wakes the user with one very short sentence; auto-shell chats cannot message, so this is the manual flow only
-    if agent_mode() or not CURRENT_SESSION or not owners:
+def unsettled_clash_lines(reg, current):
+    """Manual chat flow footer: blocked work or a deadlock still waiting after this session ran CLASH_RELAYS more scripts, so the chat settles it with the holder or wakes the user instead of passing it on again."""
+    # Comment (decision): the user wants a chat whose blocked work or deadlock outlasts scripts they keep relaying without deciding who finishes, who hands files over or how a deadlock breaks to stop passing the clash to them: with an active holder it settles the split by @MESSAGE, with an idle holder, whose chat would not answer, it opens every reply with one very short sentence for the user; auto-shell chats cannot message, so this is the manual flow only
+    if agent_mode():
         return
-    key = ",".join(sorted(set(owners))) + "|" + ",".join(sorted(set(paths)))
-    path = os.path.join(HARNESS_DIR, "clash_repeats.json")
-    log = load_json(path, {}) or {}
-    prev, now = log.get(CURRENT_SESSION) or {}, time.time()
-    again = prev.get("key") == key and prev.get("run") != CURRENT_RUN and now - prev.get("time", 0) < CLASH_REPEAT_S
-    log[CURRENT_SESSION] = {"key": key, "run": CURRENT_RUN, "time": now, "owners": sorted(set(owners)), "paths": sorted(set(paths))}
-    save_json(path, log)
-    if again:
-        clash_advice(owners, paths)
-
-
-def clash_replayed(output):
-    """An identical repaste is replayed, not run: when the replayed run hit a scope clash, it is the same clash coming back."""
-    if agent_mode() or not CURRENT_SESSION or not re.search(r"\[SCOPE REFUSED\]|inside session \S+'s scope", output or ""):
-        return
-    rec = (load_json(os.path.join(HARNESS_DIR, "clash_repeats.json"), {}) or {}).get(CURRENT_SESSION) or {}
-    if rec.get("owners") and time.time() - rec.get("time", 0) < CLASH_REPEAT_S:
-        clash_advice(rec["owners"], rec.get("paths") or [])
-
-
-def clash_advice(owners, paths):
-    now = time.time()
-    reg = load_json(sessions_path(), {}) or {}
-    held = ", ".join("/" + p.lstrip("/") for p in sorted(set(paths))[:4])
-    for o in sorted(set(owners)):
+    rec = reg.get(current) or {}
+    runs, now = rec.get("runs", 0), time.time()
+    stale = {}
+    for w in rec.get("waiting", []):
+        if w.get("owner") and runs - w.get("runs0", runs) >= CLASH_RELAYS:
+            stale.setdefault(w["owner"], []).append(w)
+    loop = {n for names, _ in find_deadlocks(reg) if current in names for n in names}
+    for o in sorted(stale):
+        held = ", ".join("/" + w["path"].lstrip("/") for w in stale[o][:4])
+        n = runs - min(w.get("runs0", runs) for w in stale[o])
         idle = now - (reg.get(o) or {}).get("last_active", 0)
         ago = "%dm" % (idle // 60) if idle < 7200 else ("%dh" % (idle // 3600) if idle < 172800 else "%dd" % (idle // 86400))
+        what = ("the deadlock with %s over %s" % (o, held)) if o in loop else ("the work on %s held by %s" % (held, o))
         if idle < ACTIVE_S:
-            print("  -> [CLASH AGAIN] the same clash with %s over %s came back: the user pasted on without settling it, so stop handing it to them. %s is active (last script %s ago): work out with it how to share the work, by @MESSAGE %s | <what you must change in which files and why, and a proposed split: who edits which file, who waits for whom, or who hands files over with @DELEGATE>; go on meanwhile with what is free, and tell the user in one line that you are settling it with %s" % (o, held, o, ago, o, o))
+            print("=== UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, so stop passing it to the user: %s is active (last script %s ago), so settle it with %s yourself: @MESSAGE %s | <what you must change in which files and why, and a proposed split: who finishes which part first, who hands files over with @DELEGATE%s>; go on meanwhile with what is free, and tell the user in one line that you are settling it with %s ===" % (what, n, o, ago, o, o, ", and who goes first to break the deadlock" if o in loop else ", or who waits for whom", o))
         else:
-            print("  -> [CLASH AGAIN] the same clash with %s over %s came back and %s is idle (last script %s ago), so a message would wait: open your reply with one very short sentence naming the holder and the one thing the user must do (such as '%s holds %s: release it?'), and send no further script into the clash until the user acts" % (o, held, o, ago, o, held))
+            print("=== UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, and %s is idle (last script %s ago), so a message would wait: open every reply with one very short sentence naming the holder and the one thing the user must do (such as '%s holds %s: release it?') and send no further script into the clash until the user acts ===" % (what, n, o, ago, o, held))
 
 def watch_other_scopes(me):
     """Fingerprints of the files inside other sessions' scopes, taken before @RUN so changes made by commands can be reported."""
@@ -11319,7 +11308,6 @@ def main():
             AUTO_COPY.append(True)
             print(prior.get("output", "").rstrip("\n")); replay_wait_note(P.get("session"))
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
-            clash_replayed(prior.get("output", ""))
             return print_footer(state)
         # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
         held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt))
