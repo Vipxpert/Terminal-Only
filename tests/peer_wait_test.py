@@ -27,7 +27,7 @@ def main():
         sys.exit(1)
     run(wb, "beta", "@MESSAGE a:alpha | re %s yes it is" % m.group(0))
     after = run(wa, "alpha", "@LIST_DIR /")
-    ok2 = "satisfied while away" in after
+    ok2 = "answered while away" in after
     print("%s a reply from the other folder releases the wait" % ("PASS" if ok2 else "FAIL"))
     if not ok2:
         print("    ..." + after[-1000:].replace("\n", "\n    "))

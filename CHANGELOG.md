@@ -4,6 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): a waiting run ends with one plain WAITING NOW line (whose answer, to which message and its first words, how to stop), and the very bottom of each run lists the waits it ended and any wait still open; a worker's GUIDE line says how to relay the user's request so it stands alone
+
+- feat(trust): while the chat is still trusted, --trust review offers c: keep the work and trust the same chat again on a new checkpoint, with its end time and sandbox image
+
+- fix(edits): a script whose edits were already made by an earlier script is told to go on with the next step instead of being called a repeated paste
+
 - feat(trust): --trust review (menu 8, then r) is now the one screen for trusted work: it numbers the checkpoint's commits and asks keep, discard or roll back to a listed commit, and lists earlier discarded trust branches and rollback backups to merge back in or delete; hints and help name only --trust review
 
 - fix(launcher): run.cmd uses Windows' own find.exe, so a launch from Git Bash no longer runs Git's find over the whole drive, and a refused hand-over now exits 1

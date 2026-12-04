@@ -162,6 +162,8 @@
     ├── install_launch_test.py (run.sh installs, says up to date, installs a change, the installed run.sh updates from its recorded folder, and a trusted chat or unreviewed trusted work there blocks the update with the --trust review command; Linux and macOS)
     ├── install_launch_cmd_test.py (the same checks for run.cmd on Windows, with a temporary USERPROFILE and LLM_SKIP_CBM=1)
     ├── trust_review_test.py (--trust review is the user's one screen for trusted work: it numbers the checkpoint's commits, lists earlier discarded trust branches and rollback backups, and reads k keep, d discard, r <n> roll back, m b<n> merge earlier work, x b<n> delete it after a y, q quit, asking again after each; with prompts off it only lists; temp folders)
+    ├── wait_banner_test.py (a waiting run ends with one plain WAITING NOW line: whose answer, to which message, how to stop; the bottom of a run lists the waits it ended and a wait still open; a worker's GUIDE line says how to relay a request; imports the harness)
+    ├── already_applied_test.py (a new script whose edits an earlier script already made is told to go on with the next step, not that it was pasted twice; temp folders)
     ├── cli_help_test.py (--help and unknown options list the user's commands with --trust; an auto-shell code change is refused with the ready --trust command; @GIT_STATUS shows HEAD's tags; temp folders)
     ├── wait_default_test.py (The default message-wait limit is unlimited in the chat flow and 600 seconds in auto-shell)
     ├── reply_default_test.py (A message ending in ? queues a reply wait, a plain message an ack wait, and a reply none)

@@ -1466,7 +1466,7 @@ def execute_ops(ops):
     if any("BUILD_PENDING" in v for v in checks.values()):
         print("  -> [BUILD_PENDING]: fix the errors listed under COMPILER DIAGNOSTICS in the next script.")
     if seen == {"ALREADY APPLIED"}:
-        print("  -> Every hunk was already applied: this is a repeated paste. Do not regenerate; tell the user in one sentence which script to paste next.")
+        print("  -> Every hunk was already on disk, so nothing changed: an earlier script made these edits. Do not resend them; go on with the next step (if the user pasted the same script twice, tell them in one sentence which script comes next).")
     for op, text in fails:
         print_diagnostics(op["file"], text, op["scope"], op["find"], op["status"], op["detail"])
     live = [rel for rel in changed if rel not in rolled]
@@ -4570,7 +4570,7 @@ def print_sessions(current, full=False):
     if guide and guide == current:
         print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
     elif guide:
-        print("=== GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); never wait on it for local work ===" % (guide, chat_link(guide)))
+        print("=== GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work ===" % (guide, chat_link(guide)))
     if mine.get("lent"):
         lt = mine["lent"]
         print("=== LENT (this session's work is held by %s%s since %s: %s; it stays yours, so do not change those files; @RECLAIM takes it back after the user's answer at the terminal) ===" % (lt["to"], chat_link(lt["to"]), lt.get("since") or "?", ", ".join("/" + p for p in lt.get("paths", [])[:6])))
@@ -4610,7 +4610,7 @@ def name_session(P):
 def print_footer(state):
     # Comment (decision): every early exit ends with print_footer, while a normal run prints the session state before it; the flag set by print_sessions keeps a normal run from printing it twice
     show_state_if_missing()
-    result = print_footer_body(state); print_auto_line(state); return result
+    result = print_footer_body(state); print_wait_tail(); print_auto_line(state); return result
 
 def events_path():
     return os.path.join(HARNESS_DIR, "scope_events.json")
@@ -5863,6 +5863,52 @@ def _format_wait_core(w):
     return "msgs=%s | recipients=%s | target_state=%s or reply_to=%s" % (mids, targets, w.get("target_state", "ack"), w.get("session", ""))
 
 
+WAIT_LOG = []
+
+
+def wait_plain(w):
+    """One plain sentence of what a message wait is for: whose answer, to which message, and that message's first words."""
+    mids = w.get("mids") or []
+    who = w.get("to_alias") or ", ".join(t for t in (w.get("targets") or []) if t) or "any session"
+    rule = ((w.get("rules") or {}).get(mids[0]) if mids else None) or w.get("rule") or w.get("target_state") or "ack"
+    want = {"reply": "to reply to", "both": "to acknowledge and reply to", "ack": "to acknowledge or reply to"}.get(rule, "to mark as %s" % rule)
+    text = ""
+    if mids and not w.get("peer"):
+        try:
+            store = load_json(messages_path(), {"msgs": []}) or {"msgs": []}
+            m = next((m for m in store.get("msgs", []) if (m.get("id") or "").upper() == mids[0].upper()), None)
+            text = " ".join(((m or {}).get("text") or "").split())
+        except Exception:
+            text = ""
+    return "for %s %s %s%s" % (who, want, ", ".join(mids) or "its message", (' ("%s")' % (text[:90] + ("..." if len(text) > 90 else ""))) if text else "")
+
+
+def wait_banner(me, w):
+    """The line a waiting run shows last, so the person at the terminal sees at once what it waits for and how to stop it."""
+    mids = w.get("mids") or []
+    print("\n=== WAITING NOW: session %s waits %s; it goes on by itself when that arrives. To stop waiting: type BREAK %s and press Enter ===" % (me, wait_plain(w), mids[0] if mids else ""))
+    sys.stdout.flush()
+
+
+def wait_done(w, how):
+    """Record how a wait ended, for the line at the very bottom of this run's output."""
+    WAIT_LOG.append("%s %s" % (", ".join(w.get("mids") or []) or "a wait", how))
+
+
+def print_wait_tail():
+    """The last lines of a run: the waits this run ended and how, and a wait this session is still in, so neither hides in the middle of the output."""
+    if WAIT_LOG:
+        print("=== WAITS THIS RUN: %s ===" % "; ".join(WAIT_LOG))
+    if not CURRENT_SESSION:
+        return
+    try:
+        w = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("waiting_msg")
+    except Exception:
+        w = None
+    if w:
+        print("=== STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits) ===" % (CURRENT_SESSION, wait_plain(w), (w.get("mids") or ["WAIT"])[0]))
+
+
 def _prompt_break_wait(w):
     """Require typing 'BREAK <first_mid>' (or 'BREAK') rather than Ctrl+C or a stray Enter so the user reads the active wait state."""
     mids = w.get("mids") or []
@@ -6026,6 +6072,8 @@ def wait_for_messages(P):
                 "to_alias": peer_alias,
             }
             _set_session_wait(me, wait_info)
+            if timeout_s > 0:
+                wait_banner(me, wait_info)
             want_rank = MSG_RANK.get(target_st, 2)
             deadline = wait_started + timeout_s
             reached, broken, replies = False, False, []
@@ -6055,7 +6103,7 @@ def wait_for_messages(P):
                     print("  [REPLY] [%s] from %s:%s: %s" % (rep_m["id"], peer_alias, rep_m.get("from_session", "?"), rep_m.get("text", "")))
             if reached:
                 _set_session_wait(me, None)
-                print("  [WAIT_MSG] reached")
+                print("  [WAIT_MSG] reached"); wait_done(wait_info, "answered" + ((" by " + ", ".join(m["id"] for m in replies)) if replies else ""))
             elif broken:
                 _set_session_wait(me, None)
                 print("  [WAIT_BROKEN] user broke wait on [%s] (%s)" % (prec["id"], _format_wait_requirements(wait_info)))
@@ -6081,6 +6129,8 @@ def wait_for_messages(P):
             "correlated": [rec["id"]] if correlate else [],
         }
         _set_session_wait(me, wait_info)
+        if timeout_s > 0:
+            wait_banner(me, wait_info)
         deadline = wait_started + timeout_s
         reached, broken = False, False
         # Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
@@ -6108,7 +6158,7 @@ def wait_for_messages(P):
             print("  [WAIT_BROKEN] user broke wait on [%s] (%s)" % (rec["id"], _format_wait_requirements(wait_info)))
         elif reached:
             _set_session_wait(me, None, clear_mids=[rec["id"]])
-            print("  [WAIT_MSG] reached")
+            print("  [WAIT_MSG] reached"); wait_done(wait_info, "answered" + ((" by " + ", ".join(m["id"] for m in replies)) if replies else ""))
         else:
             print("  [WAIT_MSG] timed out after %gs (session %s remains in waiting_msg until satisfied or broken with 'BREAK %s')" % (timeout_s, me, rec["id"]))
 
@@ -6295,7 +6345,7 @@ def _poll_session_wait(me, w):
     else:
         return "skipped"
     mids = w.get("mids") or []
-    print("  [WAIT_MSG] session %s is waiting on [%s] (%s); this continues by itself when the answer arrives. To stop waiting, type BREAK %s and press Enter." % (me, ", ".join(mids), _format_wait_requirements(w), mids[0] if mids else ""))
+    wait_banner(me, w)
     deadline = time.time() + limit
     while True:
         try:
@@ -6361,7 +6411,7 @@ def enforce_session_wait(P):
                 alias = w.get("to_alias") or "peer"
                 for rep_m in replies:
                     print("  [REPLY] [%s] from %s:%s: %s" % (rep_m["id"], alias, rep_m.get("from_session", "?"), rep_m.get("text", "")))
-            print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
+            print("  [WAIT_MSG] %s answered while away (the answer is above); this script goes on" % (", ".join(mids) or "wait")); wait_done(w, "answered while away")
             return
     else:
         met, rows, replies = _wait_status(w, me)
@@ -6371,7 +6421,7 @@ def enforce_session_wait(P):
                 mark_messages_delivered(me, [m["id"] for m in replies])
                 for rep_m in replies:
                     print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
-            print("  [WAIT_MSG] %s satisfied while away" % (", ".join(mids) or "wait"))
+            print("  [WAIT_MSG] %s answered while away (the answer is above); this script goes on" % (", ".join(mids) or "wait")); wait_done(w, "answered while away")
             return
     req = _format_wait_requirements(w)
     primary = mids[0] if mids else "WAIT"
@@ -8126,7 +8176,7 @@ def checkpoint_review(data, key):
     while True:
         cp = (data.get(key) or {}).get("checkpoint")
         cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
-        commits, choices = [], []
+        commits, choices, live = [], [], False
         if cp:
             br, base = cp["branch"], cp["base_branch"]
             print("CHECKPOINT %s, started from %s at %s on %s (the project is on %s):" % (br, base, cp["base_sha"][:7], time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cp["since"]))), cur))
@@ -8143,6 +8193,10 @@ def checkpoint_review(data, key):
             if dirty:
                 print("  uncommitted, in no commit yet:\n" + "\n".join("    " + l for l in dirty))
             choices += ["k keep it (merge into %s)" % base, "d discard it (back to %s; the work stays on %s)" % (base, br)]
+            t = data.get(key) or {}
+            live = bool(t.get("session")) and (t.get("until") is None or float(t["until"]) > time.time())
+            if live:
+                choices.append("c keep it and go on trusting %s (a new checkpoint from %s)" % (t["session"], base))
             if commits:
                 choices.append("r <n> roll back to commit n (later ones go to a backup branch)")
         else:
@@ -8165,7 +8219,9 @@ def checkpoint_review(data, key):
             return
         parts = ans.lower().split()
         verb, arg = parts[0], (parts[1] if len(parts) > 1 else "")
-        if cp and verb in ("k", "keep", "d", "discard"):
+        if cp and live and verb == "c":
+            keep_and_trust(data, key)
+        elif cp and verb in ("k", "keep", "d", "discard"):
             checkpoint_act(data, key, "keep" if verb.startswith("k") else "discard", [])
         elif cp and commits and verb in ("r", "rollback") and arg.isdigit() and int(arg) <= len(commits):
             n = int(arg)
@@ -8177,6 +8233,20 @@ def checkpoint_review(data, key):
             print("  [NOT UNDERSTOOD] %s: type one of the choices above" % ans)
         data = load_json(trust_path(), {}) or {}
         print("")
+
+
+def keep_and_trust(data, key):
+    """Review choice c: keep the checkpoint, then switch trust straight back on for the same chat with a new checkpoint, keeping its end time and sandbox image."""
+    t = dict(data.get(key) or {})
+    checkpoint_act(data, key, "keep", [])
+    if ((load_json(trust_path(), {}) or {}).get(key) or {}).get("checkpoint"):
+        return
+    args = [t["session"]]
+    if t.get("until") is not None:
+        args.append("%.4f" % max(0.001, (float(t["until"]) - time.time()) / 3600))
+    if (t.get("sandbox") or {}).get("image"):
+        args += ["--sandbox", t["sandbox"]["image"]]
+    run_cli_as(trust_cli, "--trust", *args)
 
 
 def checkpoint_cli(data, key, word, args):

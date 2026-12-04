@@ -24,7 +24,7 @@ def main():
     t0 = time.time()
     a = run(ws, "alpha", "@MESSAGE beta | re M-002 here is my answer", poll)
     b = run(ws, "beta", "@MESSAGE alpha | re M-001 here is my answer", poll)
-    ok = "[SENT]" in a and "[SENT]" in b and "is waiting on" not in a and "is waiting on" not in b and time.time() - t0 < 20
+    ok = "[SENT]" in a and "[SENT]" in b and "WAITING NOW" not in a and "WAITING NOW" not in b and time.time() - t0 < 20
     print("%s two sessions waiting on each other can both send their replies" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    ..." + (a + b)[-1400:].replace("\n", "\n    "))

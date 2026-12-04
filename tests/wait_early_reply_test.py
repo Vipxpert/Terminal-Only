@@ -25,7 +25,7 @@ def main():
     mid = m.group(0)
     run(ws, "beta", "@MESSAGE alpha | re %s noted" % mid)
     out = run(ws, "alpha", "@WAIT_MSG %s | done | 4" % mid)
-    ok = ("reached" in out or "satisfied while away" in out) and "timed out" not in out
+    ok = ("reached" in out or "answered while away" in out) and "timed out" not in out
     print("%s a plain wait on an already answered message ends at once" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    ..." + out[-1200:].replace("\n", "\n    "))

@@ -39,7 +39,7 @@ def main():
     except Exception:
         p.kill()
         out = ""
-    ok = "satisfied while away" in out and time.time() - t0 < 35
+    ok = "answered while away" in out and time.time() - t0 < 35
     print("%s a locked session keeps waiting by itself and continues when the reply arrives" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    ..." + out[-1200:].replace("\n", "\n    "))

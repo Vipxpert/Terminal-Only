@@ -26,7 +26,7 @@ def main():
     ok.append(ok1)
     run(ws, "alpha", "@WAIT_MSG last | ack | 1")
     out2 = run(ws, "alpha", "@MESSAGE beta | fyi only | wait none")
-    ok2 = "[SENT]" in out2 and "timed out" not in out2 and "is waiting on" not in out2
+    ok2 = "[SENT]" in out2 and "timed out" not in out2 and "WAITING NOW" not in out2
     print("%s a message ending in wait none queues no wait" % ("PASS" if ok2 else "FAIL"))
     if not ok2:
         print("    ..." + out2[-1200:].replace("\n", "\n    "))
