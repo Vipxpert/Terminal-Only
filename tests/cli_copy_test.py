@@ -6,7 +6,29 @@ HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser(
 os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-clicopy-home-"))
 
 
+def typed_answer_check():
+    """A question answered at the terminal is copied with its answer, so a pasted review shows what was chosen."""
+    import importlib.util, io
+    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+    saved_out, saved_in = sys.stdout, sys.stdin
+    tee = h.OutputTee(io.StringIO())
+    sys.stdout, sys.stdin = tee, io.StringIO("c\n")
+    try:
+        ans = h.ask_line("choose: ")
+    finally:
+        sys.stdout, sys.stdin = saved_out, saved_in
+    ok = ans == "c" and "choose: c\n" in tee.text()
+    print("%s a typed answer is copied right after its question" % ("PASS" if ok else "FAIL"))
+    if not ok:
+        print("    copied: %r answer: %r" % (tee.text(), ans))
+    return ok
+
+
 def main():
+    if not typed_answer_check():
+        sys.exit(1)
     if os.name == "nt":
         print("SKIP the CLI copy check uses a stand-in xclip and a pseudo-terminal; on Windows try it by hand")
         sys.exit(0)

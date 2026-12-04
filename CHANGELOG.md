@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(copy): an answer typed at a question (the review's choose:, a y/n) is copied right after the question, so pasted output shows what was chosen
+
 - fix(trust): review choice c ends the review, so keeping and trusting again no longer shows the new, empty checkpoint and asks again
 
 - feat(guide): the guide answers and asks before acting while the user is still choosing, and once a look is settled collapses the mockup to that one version and names it in the worker's brief as the implementation to match

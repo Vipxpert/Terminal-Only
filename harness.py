@@ -10175,7 +10175,11 @@ def record_project(path):
 def ask_line(prompt):
     """One line typed at the menu, or None at the end of the input (a closed pipe, Ctrl+C), so a scripted run ends cleanly."""
     try:
-        return input(prompt).strip()
+        ans = input(prompt)
+        if isinstance(sys.stdout, OutputTee):
+            # Comment (decision): the terminal echoes what was typed but never through stdout, so without this the copied output showed each question with no answer
+            sys.stdout.parts.append(ans + "\n")
+        return ans.strip()
     except (EOFError, KeyboardInterrupt):
         print("")
         return None
