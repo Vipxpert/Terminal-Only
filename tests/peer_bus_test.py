@@ -62,7 +62,13 @@ def main():
     import time
     time.sleep(0.5)
     run(ws_orig, "advisor", "@MESSAGE clone:builder | HR-ATT-001 allows grace period 15m", env_extra=env)
-    wait_out = proc.communicate(timeout=15)[0].decode("utf-8", "replace")
+    # Comment (workaround): stdin is already closed here, and communicate() flushes it first, which raises 'flush of closed file' on Linux; waiting and then reading the pipe needs no stdin
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    wait_out = proc.stdout.read().decode("utf-8", "replace")
     check("@WAIT_MSG last wakes on peer reply PM-003", "=== WAIT_MSG: PM-002" in wait_out and "[REPLY] [PM-003] from orig:advisor: HR-ATT-001 allows grace period 15m" in wait_out and "[WAIT_MSG] reached" in wait_out, wait_out)
 
     plist = run(ws_clone, "builder", "@PEER list", env_extra=env)
