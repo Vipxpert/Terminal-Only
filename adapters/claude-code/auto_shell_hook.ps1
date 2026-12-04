@@ -27,6 +27,8 @@ $root = $null
 try {
     $cwd = $null
     try { $cwd = ($raw | ConvertFrom-Json).cwd } catch { }
+    # Comment (decision): Antigravity's hooks may send only workspacePaths (not yet validated in Antigravity)
+    if (-not $cwd) { try { $cwd = @(($raw | ConvertFrom-Json).workspacePaths)[0] } catch { } }
     if (-not $cwd) { $cwd = (Get-Location).Path }
     $root = Find-HarnessRoot $cwd
     # Comment (invariant): Codex may report a tool call's own working folder as cwd, so a call aimed outside the project would look unguarded; the hook runs in the chat's folder, which is checked too
@@ -55,7 +57,8 @@ function Block([string]$why) {
         exit 2
     }
     $reason = "Terminal-Only auto-shell: $why, so tools are blocked in this project ($root) until that is fixed; other projects are not affected. Emergency exit: unblock_auto_shell.cmd in the harness folder."
-    $out = ConvertTo-Json -Compress -Depth 5 -InputObject @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'deny'; permissionDecisionReason = $reason } }
+    $answer = if ($Agent -eq 'antigravity') { @{ decision = 'deny'; reason = $reason } } else { @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'deny'; permissionDecisionReason = $reason } } }
+    $out = ConvertTo-Json -Compress -Depth 5 -InputObject $answer
     [Console]::Out.Write($out)
     exit 0
 }

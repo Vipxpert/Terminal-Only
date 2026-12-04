@@ -7,6 +7,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
+from host_payload import call_form, fields, prompt_context
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -21,15 +22,16 @@ def main():
     harness = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
     env = dict(os.environ)
     env.setdefault("LLM_HARNESS_AGENT", AGENT)
-    sid = str(data.get("session_id") or env.get("CLAUDE_CODE_SESSION_ID") or "")
+    f = fields(AGENT, data)
+    sid = str(f["session_id"] or env.get("CLAUDE_CODE_SESSION_ID") or "")
     if sid:
         env["LLM_HARNESS_HOST_SESSION"] = sid
-    root = harness_root(str(data.get("cwd") or os.getcwd())) or harness_root(os.getcwd())
+    root = harness_root(str(f["cwd"] or os.getcwd())) or harness_root(os.getcwd())
     if not root:
         # Comment (decision): not a Terminal-Only project, so stay silent and leave Claude Code as it is there
         return 0
     args = [sys.executable, harness, "--workspace", root, "--new-turn"]
-    pid = data.get("prompt_id") or data.get("turn_id")
+    pid = f["prompt_id"]
     if pid:
         args.append(str(pid))
     try:
@@ -42,8 +44,8 @@ def main():
         # Comment (decision): fail closed: exit 2 holds this prompt back (the settings add onFailure block for crashes and timeouts), so the agent never works a prompt without the harness rules
         sys.stderr.write("llm_harness: the prompt turn could not start, so this prompt is held back rather than run without the harness rules: %s\n" % out[-500:])
         return 2
-    context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  @'<script>'@ | python '%s'  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % harness
-    json.dump({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}, sys.stdout)
+    context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
+    json.dump(prompt_context(AGENT, context), sys.stdout)
     return 0
 
 

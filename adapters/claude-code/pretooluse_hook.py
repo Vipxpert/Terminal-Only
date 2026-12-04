@@ -4,20 +4,25 @@ import json, os, re, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
+from host_payload import ANTIGRAVITY_SHELL, call_form, fields, tool_decision
 
 HARNESS = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
-CALL = "@'<script>'@ | python '%s'" % HARNESS.replace("\\", "/")
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 # Comment (decision): Codex names every shell call Bash (its classic shell and unified exec alike), though on Windows it runs PowerShell, so the harness call arrives as a Bash call there
-SHELL_TOOL = {"codex": "Bash"}.get(AGENT, "PowerShell")
+# Comment (decision): Antigravity's shell tool is run_command with the command in CommandLine (from its hook docs; not yet validated in Antigravity)
+SHELL_TOOL = {"codex": "Bash", "antigravity": ANTIGRAVITY_SHELL}.get(AGENT, "PowerShell")
 
 
 def decide(kind, reason):
-    json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": kind, "permissionDecisionReason": reason}}, sys.stdout)
+    json.dump(tool_decision(AGENT, kind, reason), sys.stdout)
     return 0
 
 
-def allowed_command(cmd):
+def allowed_command(cmd, prefix=""):
+    if prefix:
+        if not cmd.lstrip().startswith(prefix):
+            return "the command does not open with %s, which tells the harness that this Antigravity chat runs it" % prefix.strip()
+        cmd = cmd.lstrip()[len(prefix):]
     m = re.fullmatch(r"\s*@'\r?\n(.*?)\r?\n'@[ \t]*\|[ \t]*(\S+)[ \t]+'([^'\r\n]+)'\s*", cmd, re.S)
     if not m:
         return "the command is not one here-string piped into the harness"
@@ -42,7 +47,7 @@ def task_output(path):
     return full.startswith(temp + os.sep) and full.endswith(".output") and len(parts) > 2 and parts[-2] == "tasks" and "claude" in parts[len(temp.replace("\\", "/").split("/")):]
 
 
-PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "directory")
+PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "directory", "absolutepath", "targetfile", "directorypath", "searchpath")
 
 
 def strings(value):
@@ -75,9 +80,8 @@ def known_projects():
 def reached_project(cwd, tool_input):
     """The Terminal-Only project a tool call from outside every project reaches into, or None: a path argument inside one, or a known project's folder named in any argument (as an absolute path, or relative to the chat's folder when that has a folder separator)."""
     tin = tool_input if isinstance(tool_input, dict) else {}
-    for k in PATH_KEYS:
-        v = tin.get(k)
-        if isinstance(v, str) and v.strip():
+    for k, v in tin.items():
+        if str(k).lower() in PATH_KEYS and isinstance(v, str) and v.strip():
             r = harness_root(v if os.path.isabs(v) else os.path.join(cwd, v))
             if r:
                 return r
@@ -106,12 +110,15 @@ def main():
                 data = {}
         except ValueError:
             data = {}
-        cwd = str(data.get("cwd") or os.getcwd())
+        f = fields(AGENT, data)
+        cwd = str(f["cwd"] or os.getcwd())
         root = harness_root(cwd) or harness_root(os.getcwd())
-        tool = str(data.get("tool_name") or "")
+        tool = str(f["tool_name"] or "")
+        sid = str(f["session_id"] or "")
+        call = call_form(AGENT, sid, HARNESS.replace("\\", "/"))
         if not root:
             # Comment (decision): a chat started in the home folder is outside every project, so the guard never applied and it could edit a Terminal-Only project by its path; such a call is denied, and everything else there stays normal Claude Code
-            hit = reached_project(cwd, data.get("tool_input"))
+            hit = reached_project(cwd, f["tool_input"])
             if hit:
                 return decide("deny", "Terminal-Only auto-shell: this chat runs in %s, outside the Terminal-Only project %s, so the project's guard does not cover it and the %s call into that project is refused. Open the chat in %s itself (start Claude Code in that folder), where it works through the harness." % (cwd, hit, tool or "requested", hit))
             return 0
@@ -119,11 +126,16 @@ def main():
             # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
             return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
         if tool == SHELL_TOOL:
-            why = allowed_command(str((data.get("tool_input") or {}).get("command") or ""))
+            prefix = ""
+            if AGENT == "antigravity":
+                if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", sid):
+                    return decide("deny", "Terminal-Only auto-shell: Antigravity sent no usable conversation id, so the harness call cannot name its chat and is refused")
+                prefix = call.split("@'", 1)[0]
+            why = allowed_command(str(f["command"] or ""), prefix)
             if not why:
                 return decide("allow", "Terminal-Only auto-shell: the harness call")
-            return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, CALL))
-        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s" % (tool or "requested", root, CALL))
+            return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, call))
+        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s" % (tool or "requested", root, call))
     except Exception as e:
         if root:
             sys.stderr.write("llm_harness: the tool check failed in a Terminal-Only project, so the call is blocked: %s\n" % e)

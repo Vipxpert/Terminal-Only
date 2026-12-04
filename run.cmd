@@ -187,6 +187,11 @@ if exist "%SOURCE_DIR%adapters\codex\" (
     copy /y "%SOURCE_DIR%adapters\codex\*.py" "%TARGET_DIR%\" >nul
     python "%TARGET_DIR%\install_codex_hooks.py"
 )
+rem Antigravity uses the same hook launcher with the agent name antigravity; its installer writes nothing when Antigravity's folder is missing
+if exist "%SOURCE_DIR%adapters\antigravity\" (
+    copy /y "%SOURCE_DIR%adapters\antigravity\*.py" "%TARGET_DIR%\" >nul
+    python "%TARGET_DIR%\install_antigravity_hooks.py"
+)
 set "OC_BASE=%XDG_CONFIG_HOME%"
 if not defined OC_BASE set "OC_BASE=%USERPROFILE%\.config"
 if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\opencode\" (
