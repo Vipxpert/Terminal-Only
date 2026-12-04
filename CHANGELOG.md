@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): a @GIT_COMMIT written after an @RUN runs last, only when every edit applied and every run passed ([COMMIT HELD] otherwise), so edits, checks and their commit fit in one script; a commit before the @RUN lines still runs first, and [COMMIT ORDER] says where to put it
+
+- feat(trees): the TREE SYNC REMINDER names the tree file, the parent node path and the exact sibling line (ASCII connectors) for a new file, and the node path for a changed one, so the tree hunk needs no probing
+
 - fix(output): rereads print one [REVISIT] line per file naming every unchanged definition, and the @VERDICT hint once per session instead of on every run
 
 - feat(edits): an edit that leaves a file without a def, class or function it had prints [DEFINITION REMOVED], so a hunk that took a def line with it shows at once instead of as a NameError far away

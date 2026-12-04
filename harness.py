@@ -1145,7 +1145,7 @@ def parse_payload(txt):
             if not closed:
                 P["warnings"].append("@GIT_COMMIT at payload line %d had no @END_GIT_COMMIT; its path list was closed at the %s -> end every path list with @END_GIT_COMMIT" % (i + 1, "next directive" if j < n else "end of the script"))
             if paths:
-                P["git"].append({"kind": "commit", "msg": arg, "paths": paths})
+                P["git"].append({"kind": "commit", "msg": arg, "paths": paths, "after_run": bool(P["runs"])})
             else:
                 P["warnings"].append("@GIT_COMMIT at payload line %d lists no paths; ignored" % (i + 1))
             i = j if closed else j - 1
@@ -1179,6 +1179,47 @@ def structure_sig(text):
             sig.add(norm_ws(ln.strip()))
     return sig
 
+def tree_ascii(line):
+    """A tree line with its box glyphs spelled the ASCII way a payload writes them, so it can be copied into a hunk's OLD as it is."""
+    return line.rstrip().replace(T_MID, "|-- ").replace(T_END, "\\-- ")
+
+
+def tree_place_hint(rel, new):
+    """Where a file sits in the tree files, ready for a hunk: for a new file the parent node path and the sibling line it goes after; for a listed file its own node path. Empty when no tree file lists its folder."""
+    # Comment (decision): chats probed the tree two or three times per new file to find the scope and the exact line to anchor on, then wrote the box glyphs wrong; the reminder now hands both over, in the ASCII form a payload uses
+    folder, name = os.path.dirname(rel).replace("\\", "/"), os.path.basename(rel)
+    for t in sorted(glob.glob(os.path.join("docs", "trees", "*.txt"))):
+        lines = read_text(t).split("\n")
+        nodes = tree_nodes(lines)
+        at = {n[0]: k for k, n in enumerate(nodes)}
+        paths = tree_node_paths(lines)
+        tf = "/" + t.replace("\\", "/")
+        if not new:
+            own = [at[i] for i, p in paths.items() if p == rel and i in at]
+            if own:
+                return "\n     tree: %s node '%s'" % (tf, tree_path(nodes, own[0]))
+            continue
+        for i, p in paths.items():
+            if p != folder or i not in at:
+                continue
+            k, d = at[i], nodes[at[i]][1]
+            kids = []
+            for j in range(k + 1, len(nodes)):
+                if nodes[j][1] <= d:
+                    break
+                if nodes[j][1] == d + 1:
+                    kids.append(j)
+            files = [j for j in kids if (nodes[j][0] in paths)] or kids
+            before = [j for j in files if tree_key(nodes[j][2]).lower() < name.lower()]
+            anchor = before[-1] if before else (files[0] if files else None)
+            where = ("after" if before else "before") if anchor is not None else "as the first child"
+            hint = "\n     tree: %s, @HUNK %s | ..., %s:" % (tf, tree_path(nodes, k), where)
+            if anchor is not None:
+                hint += "\n       " + tree_ascii(lines[nodes[anchor][0]])
+            return hint
+    return ""
+
+
 def tree_sync_reminder(changed, pre):
     """Say so when a script changed code structure (or added/removed files) without touching any tree file in the same script."""
     if not os.path.isfile(TREE_MASTER) or any(is_tree_file(rel) for rel in changed):
@@ -1199,21 +1240,21 @@ def tree_sync_reminder(changed, pre):
         before = structure_sig(decode_bytes(pre[rel]["raw"])[0]) if pre[rel]["raw"] is not None else None
         after = structure_sig(read_text(rel)) if os.path.isfile(rel) else None
         if before is None:
-            notes.append("/%s: file added" % rel)
+            notes.append("/%s: file added" % rel + tree_place_hint(rel, True))
         elif after is None:
-            notes.append("/%s: file removed" % rel)
+            notes.append("/%s: file removed" % rel + tree_place_hint(rel, False))
         elif before != after:
             tracked = any(in_trees(x) for x in before | after if ANCHOR_RE.match(x))
             keep = lambda x: tracked or not ANCHOR_RE.match(x)
             added, gone = [x for x in sorted(after - before) if keep(x)], [x for x in sorted(before - after) if keep(x)]
             added, gone = [x for x in added if not documented(x)], [x for x in gone if documented(x)]
             if added or gone:
-                notes.append("/%s: %s" % (rel, ", ".join(["+" + x for x in added[:5]] + ["-" + x for x in gone[:5]])))
+                notes.append("/%s: %s" % (rel, ", ".join(["+" + x for x in added[:5]] + ["-" + x for x in gone[:5]])) + tree_place_hint(rel, False))
     if notes:
         print("\n=== TREE SYNC REMINDER ===")
         for n in notes:
             print("  " + n)
-        print("  -> no tree file under /docs/trees/ was updated in this script: send the matching tree hunk(s) in the next script, scoped by parent node path.")
+        print("  -> no tree file under /docs/trees/ was updated in this script: send the matching tree hunk(s) in the next script, using the node path and line shown (OLD is that whole line, NEW is it plus the new node).")
 
 def suggest_line_edits(ops):
     """Tips, never refusals: a hunk that resent a long, mostly unchanged block could have used +++ [LINE EDITS] +++; line edits that rewrite most of their block read better as +++ [NEW CODE] +++."""
@@ -3228,6 +3269,7 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  -> the command hit auto-shell's default %ds limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last." % timeout)
     elif code != 0:
         print("  -> exited with code %s: judge it from the output above (some tools use non-zero codes for 'nothing found')." % code)
+    return code
 
 
 def run_env():
@@ -4984,9 +5026,9 @@ def commit_order_warning(P):
     edited = {norm(p) for op in P["ops"] for p in (op.get("file"), op.get("to")) if norm(p)}
     if not edited:
         return
-    hit = sorted({norm(p) for op in P["git"] for p in (op.get("paths") or []) if norm(p) in edited})
+    hit = sorted({norm(p) for op in P["git"] if not op.get("after_run") for p in (op.get("paths") or []) if norm(p) in edited})
     if hit:
-        print("  [COMMIT ORDER] this script commits and also edits: %s. Commits run first, so those edits land after the commit and stay uncommitted; put the edit in an earlier script, or commit them in the next one." % ", ".join("/" + h for h in hit))
+        print("  [COMMIT ORDER] this script commits and also edits: %s. A @GIT_COMMIT before the @RUN lines runs first, so those edits land after the commit and stay uncommitted; to commit them in this script, put the @GIT_COMMIT after the @RUN that checks them (it then runs last, only when every edit applied and every run passed)." % ", ".join("/" + h for h in hit))
 
 
 def incoming_files():
@@ -11117,7 +11159,9 @@ def main():
         git_ok = True
         if P["git"]:
             repo_ops = [op for op in P["git"] if op["kind"] in REPO_KINDS or op["kind"] == "remote"]
-            git_rest = [op for op in P["git"] if op["kind"] not in REPO_KINDS and op["kind"] != "remote"]
+            # Comment (decision): a commit always ran before the script's edits, so a chat needed one script for the edits and checks and another just to commit; a @GIT_COMMIT written after an @RUN now waits for the edits and the runs and commits only when all of them passed
+            P["deferred_git"] = [op for op in P["git"] if op.get("after_run")]
+            git_rest = [op for op in P["git"] if op["kind"] not in REPO_KINDS and op["kind"] != "remote" and not op.get("after_run")]
             git_ok = run_git_ops(git_rest) if git_rest else True
             if git_ok and git_rest:
                 state["committed_through"] = P["num"] - 1 if P["ops"] else P["num"]
@@ -11142,12 +11186,20 @@ def main():
     run_shell = state.get("shell") or shell
     prior_failed = (bool(P["git"]) and not git_ok) or (bool(P["ops"]) and RUN_FAILED)
     watched = watch_other_scopes(P["session"]) if P["runs"] else None
+    runs_ok = True
     for r in P["runs"]:
         if prior_failed and not r.get("always"):
             first_line = r["cmd"].splitlines()[0][:80]
             print("\n=== RUN: %s ===\n  [SKIPPED] earlier @GIT_COMMIT or @FILE failed in this script (use @RUN_ALWAYS to run anyway)" % first_line)
+            runs_ok = False
             continue
-        run_command(r["cmd"], r["timeout"], run_shell, r.get("explicit", True))
+        runs_ok = run_command(r["cmd"], r["timeout"], run_shell, r.get("explicit", True)) == 0 and runs_ok
+    late = P.get("deferred_git") or []
+    if late and git_ok and runs_ok and not RUN_FAILED:
+        if run_git_ops(late):
+            state["committed_through"] = P["num"]
+    elif late:
+        print("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and %s, so nothing was committed -> fix it and send the commit again with the fix." % ("an earlier commit failed" if not git_ok else "a run failed or was skipped" if not runs_ok else "an edit did not apply"))
     if watched:
         report_scope_changes(watched)
     if P["git_status"]:

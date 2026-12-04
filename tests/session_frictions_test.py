@@ -50,6 +50,30 @@ def main():
     check("the first reread in a session carries the verdict hint", "-> [REVISIT]" in again, again)
     third = run(ws, "@PROBE /b.py | Lines | 1-6")
     check("later rereads in the same session leave the verdict hint out", "[REVISIT] /b.py" in third and "-> [REVISIT]" not in third, third)
+    proj = os.path.basename(ws.rstrip("/\\"))
+    os.makedirs(os.path.join(ws, "docs", "trees"))
+    os.makedirs(os.path.join(ws, "tests"))
+    with open(os.path.join(ws, "tests", "alpha_test.py"), "w") as f:
+        f.write("# /%s/tests/alpha_test.py\nx = 1\n" % proj)
+    with open(os.path.join(ws, "docs", "trees", "tree_master.txt"), "w", encoding="utf-8") as f:
+        f.write("# /%s/docs/trees/tree_master.txt\n/%s (root)\n\u251c\u2500\u2500 a.py (module)\n\u2514\u2500\u2500 /tests (tests)\n    \u2514\u2500\u2500 alpha_test.py (alpha)\n" % (proj, proj))
+    tree = run(ws, "@SCOPE frictions | a.py, tests/beta_test.py", "@NEW_FILE /tests/beta_test.py", "y = 2", "@END_NEW_FILE")
+    check("the tree reminder for a new file names the parent node path and the ASCII sibling line", "@HUNK /%s > /tests" % proj in tree and "after:" in tree and "\\-- alpha_test.py (alpha)" in tree, tree[tree.find("TREE SYNC"):][:900])
+    gws = tempfile.mkdtemp(prefix="harness-latecommit-")
+    for cmd in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git"] + cmd, cwd=gws, check=True)
+    with open(os.path.join(gws, "c.txt"), "w") as f:
+        f.write("one\n")
+    subprocess.run(["git", "add", "c.txt"], cwd=gws, check=True)
+    subprocess.run(["git", "commit", "-qm", "start"], cwd=gws, check=True)
+    head = lambda: subprocess.run(["git", "log", "-1", "--format=%s"], cwd=gws, stdout=subprocess.PIPE).stdout.decode().strip()
+    late = run(gws, "@SCOPE late | c.txt", "@FILE /c.txt", "@HUNK TOP | e", "=== OLD ===", "one", "=== NEW ===", "two", "=== END ===", "@RUN true", "@GIT_COMMIT fix: late commit", "/c.txt", "@END_GIT_COMMIT")
+    shown = subprocess.run(["git", "show", "HEAD:c.txt"], cwd=gws, stdout=subprocess.PIPE).stdout.decode()
+    check("a @GIT_COMMIT after a passing @RUN commits this script's own edit", head() == "fix: late commit" and "two" in shown and "[COMMIT ORDER]" not in late, late)
+    held = run(gws, "@FILE /c.txt", "@HUNK TOP | e", "=== OLD ===", "two", "=== NEW ===", "three", "=== END ===", "@RUN false", "@GIT_COMMIT fix: should wait", "/c.txt", "@END_GIT_COMMIT")
+    check("a @GIT_COMMIT after a failing @RUN is held", head() == "fix: late commit" and "[COMMIT HELD]" in held, held)
+    early = run(gws, "@GIT_COMMIT fix: early", "/c.txt", "@END_GIT_COMMIT", "@FILE /c.txt", "@HUNK TOP | e", "=== OLD ===", "three", "=== NEW ===", "four", "=== END ===", "@RUN true")
+    check("a @GIT_COMMIT before the @RUN lines still runs first and the order warning says where to put it", head() == "fix: early" and "after the @RUN that checks them" in early, early)
     sys.exit(0 if all(RESULTS) else 1)
 
 
