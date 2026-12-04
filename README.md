@@ -11,7 +11,7 @@ The briefest way to explain it: a Python CLI that coordinates several AI chat se
 Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
 
 - **Manual chat:** the AI writes scripts that use Terminal Only to navigate the project and apply batches of edits, work that would otherwise have you browsing files, hunting for the exact code and applying it carefully. You paste the script into the terminal and bring the output back to the AI, in a loop, until the requirements are done.
-- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode.
+- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode. (this mode works with Claude Code, OpenCode, Anti Gravity, Codex) 
 
 ### No IDE, no MCP server, no pile of plugins: just any AI and Terminal Only
 
