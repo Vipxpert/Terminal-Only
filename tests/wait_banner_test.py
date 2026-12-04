@@ -33,6 +33,7 @@ def main():
     check("the bottom of a run lists the waits it ended", "WAITS THIS RUN: M-014 answered by M-015" in buf.getvalue(), buf.getvalue())
     src = open(HARNESS, encoding="utf-8").read()
     check("a worker's GUIDE line says how to relay a request", "it sees neither your chat nor the screen" in src)
+    check("the guide asks while the user is choosing and hands workers the collapsed prototype", "answer and ask before you send a script that acts on it" in src and "collapse the mockup to that one version" in src)
     print("wait banner: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

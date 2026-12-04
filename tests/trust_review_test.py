@@ -72,6 +72,7 @@ def main():
     out = trust("q\n", "review")
     check("while the chat is trusted the review offers c", "\n    k      keep it (merge into master)\n    c      keep it and go on trusting alpha" in out, out)
     out = trust("c\nq\n", "review")
+    check("c ends the review instead of asking about the new, empty checkpoint", out.count("choose:") == 1, out)
     check("c keeps the work and trusts the chat again on a new checkpoint", "KEPT:" in out and "TRUST for" in out and "fix: again 1" in git("log", base, "--format=%s") and git("rev-parse", "--abbrev-ref", "HEAD").strip().startswith("trust/alpha-"), out)
     trust("", "off")
     out = trust("", "show")

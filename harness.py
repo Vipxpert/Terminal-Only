@@ -4580,7 +4580,7 @@ def print_sessions(current, full=False):
         print("=== DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s ===" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in mine["delegated"]))
     guide = next((n for n, r in reg.items() if r.get("role") == "guide"), None)
     if guide and guide == current:
-        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
+        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows), with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
     elif guide:
         print("=== GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work ===" % (guide, chat_link(guide)))
     if mine.get("lent"):
@@ -8234,7 +8234,9 @@ def checkpoint_review(data, key):
         parts = ans.lower().split()
         verb, arg = parts[0], (parts[1] if len(parts) > 1 else "")
         if cp and live and verb == "c":
+            # Comment (decision): c leaves a fresh, empty checkpoint with trust on, so there is nothing left to judge; asking again made one c look like a loop
             keep_and_trust(data, key)
+            return
         elif cp and verb in ("k", "keep", "d", "discard"):
             checkpoint_act(data, key, "keep" if verb.startswith("k") else "discard", [])
         elif cp and commits and verb in ("r", "rollback") and arg.isdigit() and int(arg) <= len(commits):

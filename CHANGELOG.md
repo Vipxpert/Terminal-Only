@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): review choice c ends the review, so keeping and trusting again no longer shows the new, empty checkpoint and asks again
+
+- feat(guide): the guide answers and asks before acting while the user is still choosing, and once a look is settled collapses the mockup to that one version and names it in the worker's brief as the implementation to match
+
 - fix(trust): --trust review lists its choices one per line with the key first, keep-and-go-on-trusting (c) right after keep, and the CHECKPOINT line names that choice too
 
 - fix(copy): every command that works on a project (--trust, --agent-allow, --steward and the rest, the handshake, a script) is captured once at the start, so its output is copied to the clipboard the same way; the menu and the launcher stay uncaptured
