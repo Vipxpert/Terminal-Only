@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): a trusted chat may not change `.codex` or `.agents` either (Codex's and Antigravity's project settings and hooks), and the sandbox mounts them read-only like `.claude` and `.opencode`
+
 - fix(card): the Bash syntax card no longer sets a 120-line cap per script or pads the script with `# ---` lines; it only says that HARNESS_EOF alone on the last line ends the script
 
 - feat(claude-code): a chat started in the home or temp folder, outside every Terminal-Only project, can no longer reach into one: a tool call whose path is inside a project, or that names a known project's folder (absolute, or relative with a separator), is denied with the folder to open the chat in; everything else there stays normal Claude Code, and a broken Python blocks nothing there

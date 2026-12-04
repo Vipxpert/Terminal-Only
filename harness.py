@@ -8161,7 +8161,7 @@ def agent_allow_path():
 
 
 TRUST_GIT_KINDS = ("commit", "fold")
-TRUST_GUARDED = (".git", ".llm_harness", ".claude", ".opencode")
+TRUST_GUARDED = (".git", ".llm_harness", ".claude", ".opencode", ".codex", ".agents")
 
 
 def trust_path():
@@ -8784,7 +8784,7 @@ def trust_line():
     if t and t.get("checkpoint"):
         print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s; the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"]))
     if t:
-        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
+        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
 
 
 def trust_cli():
@@ -8879,7 +8879,7 @@ def trust_cli():
                 print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: %s" % trust_offer(word))
     t = data.get(key)
     if t and (t.get("until") is None or float(t["until"]) > time.time()):
-        print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude and .opencode, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
+        print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
     else:
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
     cp = (data.get(key) or {}).get("checkpoint")
