@@ -1814,6 +1814,14 @@ def git_status_report():
         if rc2 == 0 and len(cnt.split()) == 2:
             line += " | ahead %s, behind %s" % (cnt.split()[1], cnt.split()[0])
     print(line)
+    if rc == 0:
+        fh = run_git(["rev-parse", "--git-path", "FETCH_HEAD"])[1]
+        age = time.time() - os.path.getmtime(fh) if fh and os.path.isfile(fh) else None
+        when = "never" if age is None else ("%ds ago" % age if age < 120 else "%dm ago" % (age / 60) if age < 7200 else "%dh ago" % (age / 3600) if age < 172800 else "%dd ago" % (age / 86400))
+        print("  Remote last fetched: %s (ahead and behind compare with that copy)" % when)
+    tags = run_git(["tag", "--points-at", "HEAD"])[1].split()
+    if tags:
+        print("  Tags on HEAD: " + ", ".join(tags))
     print("  In-progress operations: " + (", ".join(git_blockers()) or "none"))
     _, log, _ = run_git(["log", "--oneline", "-n", "20", "HEAD", "--not", "--remotes"])
     print("  Unpushed commits (foldable, newest first):" + ("" if log else " none"))
@@ -8234,10 +8242,15 @@ def trust_run_text(t, for_user=False):
     if sb and for_user:
         return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, no network, the project folder only, with .git and the harness's state read-only; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
     if sb:
-        return "(@RUN runs any command inside the %s sandbox: Linux, no network, only the project folder, with .git and the harness's state read-only; Windows programs such as python.exe are not there, so use python3 and the like)" % sb["image"]
+        return "(@RUN runs any command inside the %s sandbox: Linux, no network, only the project folder, with .git and the harness's state read-only; Windows programs such as python.exe are not there, so use python3 and the like; with no network a dependency install fails there, so hand the user a harness script with that @RUN)" % sb["image"]
     if for_user:
         return "Its @RUN runs only your allowlist; an allowed program that runs project code (a test runner) runs code this chat can now edit, with your rights, so keep such programs off the allowlist while a chat is trusted, or use --sandbox."
     return "(@RUN runs only the allowlist)"
+
+
+def trust_offer(session):
+    """The ready command the user runs to trust this auto-shell chat, for refusals that would otherwise send its work to them."""
+    return "%s --workspace '%s' --trust %s (add --sandbox <docker image> so its @RUN can run any command inside a container)" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), session or "<session>")
 
 
 def trust_until_text(t):
@@ -10298,6 +10311,23 @@ def ensure_merge_drivers():
             run_git(["config", "--local", "merge.%s.driver" % name, want])
             run_git(["config", "--local", "merge.%s.name" % name, "llm_harness %s merge" % kind])
 
+def print_cli_help(shell, unknown=()):
+    """The user's terminal commands, printed for --help, -h or an option the harness does not know."""
+    bad = [a for a in unknown if a not in ("--help", "-h")]
+    if bad:
+        print("unknown option(s): %s" % " ".join(bad))
+    call, ws = harness_call(shell), arg_value("--workspace") or "<project folder>"
+    print("llm_harness v%s: the user's own terminal commands (a chat never runs these: it hands them to the user ready to paste):" % VERSION)
+    for line in ("--workspace '%s'   the start-up screen for that project" % ws,
+                 "--workspace '%s' --trust <session> [hours] [--sandbox <docker image>]   let that host chat apply its own edits and commits on a checkpoint branch; with --sandbox its @RUN runs any command inside a Docker container" % ws,
+                 "--workspace '%s' --trust off | show | review | keep | discard | rollback <commit>   end trust, or review, keep, discard or roll back its checkpoint" % ws,
+                 "--workspace '%s' --agent-allow <program> [<argument pattern>] | list | clear | defaults off|on   what an auto-shell chat's @RUN may run (a pattern is a * wildcard or a regular expression)" % ws,
+                 "--menu   the interactive menu (also a bare call at a terminal)",
+                 "--version"):
+        print("  %s %s" % (call, line))
+    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --auto, --compact")
+
+
 def arg_value(name):
     args = sys.argv[1:]
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
@@ -10346,6 +10376,10 @@ def main():
     # Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
     if "--menu" in sys.argv[1:] or (len(sys.argv) == 1 and sys.stdin.isatty()):
         return menu_cli()
+    # Comment (decision): every other option was dispatched above, so --help, -h or an option the harness does not know prints the user's terminal commands instead of the start-up screen, and a chat or user guessing a flag (such as --trusted) learns the real one
+    unknown = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--workspace", "--shell", "--menu")]
+    if unknown:
+        return print_cli_help(shell, unknown)
     if len(sys.argv) > 1 or sys.stdin.isatty():
         # Comment (order): offer_copy copies only what OutputTee captured, and the tee used to be installed after this branch returned, so the handshake output was never copied
         sys.stdout = OutputTee(sys.stdout)
@@ -10384,6 +10418,7 @@ def main():
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
+        print("  -> hand the user this script to paste in their terminal; or, so this chat applies its own edits and commits on a checkpoint branch they review later, hand them the ready command: %s" % trust_offer(P["session"]))
         return print_footer(state)
     name_session(P)
     if re.search(r"(?m)^@REDO\s+\d+\s*$", raw_txt):
@@ -10535,7 +10570,7 @@ def main():
         print("  -> resend the commit and the edits without those lines, and tell the user what waits for them.")
     elif (P["git"] or P["git_init"]) and agent_mode() and not trusted:
         print("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.")
-        print("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal.")
+        print("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal, or let this chat commit itself with the ready command: %s" % trust_offer(P["session"]))
     elif P["git"] and MODE != "git":
         print("  [REFUSED] git directives in a no-git workspace. No changes were made.")
         print("  -> drop the @GIT_* lines, or start the script with @GIT_INIT to make this folder a git repository, and resend.")
