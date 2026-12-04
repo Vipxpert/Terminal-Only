@@ -4,7 +4,7 @@
 # Stdlib only, OS-agnostic, pure-ASCII source. Reads one payload from stdin per run.
 # Install: save next to workflow_commands.txt in one folder (e.g. ~/.llm_harness), then run:
 #   python harness.py --workspace "<project folder>"
-import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit
+import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit, functools
 
 VERSION = "3.18"
 WORKSPACE_NOTES_DIR = ".llm_harness"
@@ -356,6 +356,8 @@ def brace_def(line):
         return name, None
     return None
 
+# Comment (decision): def_info depends only on the line's text (constant patterns, no state) and returns an immutable tuple, so caching it per line is safe; one script scanned a large file's lines two or three times (scope resolution, the inspection log, the TOC), which was most of a probe's run time
+@functools.lru_cache(maxsize=1 << 17)
 def def_info(line):
     """(defined_name, receiver_type) when the line opens a class/function/method/SFC block, else None."""
     m = SFC_BLOCK.match(line)
@@ -1895,6 +1897,20 @@ def git_init(ident):
     elif (name, email) == (run_git(["config", "--global", "user.name"])[1].strip(), run_git(["config", "--global", "user.email"])[1].strip()):
         print("  -> that is the global identity; if this repository needs another, use '@GIT_INIT Name <email>' or set it here with git config user.name / user.email (no --global) before committing.")
 
+UPSTREAM = "@{u}"
+_FOOTER_GIT = [None]
+
+def upstream_ref():
+    """This branch's upstream as run_git returns it for rev-parse --abbrev-ref --symbolic-full-name @{u}; while the footer prints it is looked up once."""
+    # Comment (invariant): the footer runs after every directive of the script and no footer step pushes, switches a branch or sets an upstream (a fetch only moves remote-tracking refs), so its several upstream lookups would all return the same answer; outside the footer every call asks git again
+    cache = _FOOTER_GIT[0]
+    if cache is not None and "up" in cache:
+        return cache["up"]
+    res = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", UPSTREAM])
+    if cache is not None:
+        cache["up"] = res
+    return res
+
 def git_status_report():
     print("\n=== GIT STATUS ===")
     if MODE != "git":
@@ -1903,7 +1919,7 @@ def git_status_report():
     _, branch, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
     if run_git(["rev-parse", "-q", "--verify", "HEAD"])[0] != 0:
         branch = (run_git(["symbolic-ref", "--short", "HEAD"])[1] or "main") + " (no commits yet)"
-    rc, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    rc, up, _ = upstream_ref()
     line = "  Branch: %s | Upstream: %s" % (branch or "(no commits yet)", up if rc == 0 else "none")
     if rc == 0:
         rc2, cnt, _ = run_git(["rev-list", "--left-right", "--count", "@{u}...HEAD"])
@@ -2014,7 +2030,7 @@ def parse_cmdkey_accounts(text, host):
 
 def remote_login_info():
     """The remote this branch pushes to (its upstream's, else origin) as {url, scheme, host}; scheme is None for SSH and other non-http remotes; None when there is no remote."""
-    rc, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    rc, up, _ = upstream_ref()
     rc2, url, _ = run_git(["remote", "get-url", up.split("/", 1)[0] if rc == 0 else "origin"])
     if rc2 != 0 or not url.strip():
         return None
@@ -2169,7 +2185,7 @@ def upstream_status():
     """Fetch the upstream at most every LLM_HARNESS_FETCH seconds (default 60; 'off' never; a failure or being offline is silent) and say what it has that this checkout lacks: {"up", "ahead", "behind", "files"}, or None when there is no upstream or nothing is missing. Fetching only moves the remote-tracking refs; no file in the checkout changes."""
     if MODE != "git":
         return None
-    rc_up, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    rc_up, up, _ = upstream_ref()
     if rc_up != 0:
         return None
     setting = os.environ.get("LLM_HARNESS_FETCH", "60").strip().lower()
@@ -2213,7 +2229,7 @@ def unpushed_age_line():
     """The footer's UNPUSHED line: commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit). It prints when the branch is only ahead too, which upstream_line does not, and it never fetches."""
     if MODE != "git":
         return
-    rc, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    rc, up, _ = upstream_ref()
     if rc != 0:
         return
     rc, out, _ = run_git(["log", "@{u}..HEAD", "--format=%ct"])
@@ -2355,7 +2371,7 @@ def run_repo_ops(ops):
         elif op["kind"] == "push":
             what = (op.get("what") or "").strip()
             _, branch, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
-            rc_up, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            rc_up, up, _ = upstream_ref()
             remotes = run_git(["remote"])[1].split()
             remote = up.split("/", 1)[0] if rc_up == 0 else ("origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else ""))
             tag = what[4:].strip() if what.lower().startswith("tag ") else ""
@@ -2456,7 +2472,7 @@ def run_repo_ops(ops):
                     return False
                 print("  [PULLED] merge commit completed on %s" % here)
                 continue
-            rc_up, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            rc_up, up, _ = upstream_ref()
             why = "this branch has no upstream to pull from (the first @GIT_PUSH sets one)" if rc_up != 0 else repo_guard("pulling")
             if why:
                 print("  [PULL REFUSED] %s. Nothing changed." % why)
@@ -2568,7 +2584,7 @@ def run_repo_ops(ops):
                 continue
             ref = arg
             if not ref:
-                rc_up, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+                rc_up, up, _ = upstream_ref()
                 if rc_up != 0:
                     print("  [MERGE REFUSED] no ref given and this branch has no upstream. Nothing changed.")
                     return False
@@ -4845,7 +4861,12 @@ def name_session(P):
 def print_footer(state):
     # Comment (decision): every early exit ends with print_footer, while a normal run prints the session state before it; the flag set by print_sessions keeps a normal run from printing it twice
     show_state_if_missing()
-    result = print_footer_body(state); print_wait_tail(); print_auto_line(state); return result
+    _FOOTER_GIT[0] = {}
+    try:
+        result = print_footer_body(state); print_wait_tail(); print_auto_line(state)
+    finally:
+        _FOOTER_GIT[0] = None
+    return result
 
 def events_path():
     return os.path.join(HARNESS_DIR, "scope_events.json")
@@ -11184,11 +11205,16 @@ def ensure_merge_drivers():
     except OSError:
         return
     here, py = SELF_PATH.replace("\\", "/"), sys.executable.replace("\\", "/")
+    # Comment (decision): one --get-regexp read gives every driver's current value, where one --get per driver started a git process each on every script (slow on Windows); the writes below stay per driver
+    have = {}
+    for ln in run_git(["config", "--local", "--get-regexp", r"^merge\..*\.driver$"])[1].splitlines():
+        k, _, v = ln.partition(" ")
+        have[k] = v.strip()
     for name, kind in MERGE_DRIVERS.items():
         if name not in attrs:
             continue
         want = '"%s" "%s" --merge-memory %s %%O %%A %%B' % (py, here, kind)
-        if run_git(["config", "--local", "--get", "merge.%s.driver" % name])[1].strip() != want:
+        if have.get("merge.%s.driver" % name.lower(), have.get("merge.%s.driver" % name, "")) != want:
             run_git(["config", "--local", "merge.%s.driver" % name, want])
             run_git(["config", "--local", "merge.%s.name" % name, "llm_harness %s merge" % kind])
 
