@@ -3,7 +3,8 @@
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
-os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-nogit-home-"))
+# Comment (constraint): trust.json lives in the harness home and each project locks only its own state, so this suite's --trust and a parallel suite's would overwrite each other's entry in the runner's shared home; it gets a home of its own
+os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-nogit-home-")
 DROP = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_NO_PROMPT", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
 USER = {k: v for k, v in os.environ.items() if k not in DROP}
 # Comment (decision): a home with no git config, so the test sees a machine where git has no name or email
