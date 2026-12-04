@@ -1,9 +1,9 @@
-# /llm_harness/tests/setup_version_test.py
-"""Setup-version test for llm_harness: setup.sh prints the available and the installed harness version before it replaces anything, and the version now installed at the end, for a first install and for an upgrade. It runs in a temporary HOME with fake curl and xclip first on PATH, so it neither downloads CBM nor installs packages."""
+# /llm_harness/tests/install_version_test.py
+"""Setup-version test for llm_harness: run.sh prints the available and the installed harness version before it replaces anything, and the version now installed at the end, for a first install and for an upgrade. It runs in a temporary HOME with fake curl and xclip first on PATH, so it neither downloads CBM nor installs packages."""
 import os, shutil, stat, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SETUP = os.path.join(os.path.dirname(HERE), "setup.sh")
+SETUP = os.path.join(os.path.dirname(HERE), "run.sh")
 RESULTS = []
 
 
@@ -17,7 +17,7 @@ def check(name, ok, out=""):
 def main():
     sh = shutil.which("sh")
     if not sh or not os.path.isfile(SETUP):
-        print("SKIP setup.sh needs a POSIX sh")
+        print("SKIP run.sh needs a POSIX sh")
         sys.exit(0)
     root = tempfile.mkdtemp(prefix="harness-setupver-")
     src, home, fake = (os.path.join(root, n) for n in ("src", "home", "fakebin"))
@@ -28,15 +28,15 @@ def main():
         with open(path, "w", newline="\n") as f:
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
-    shutil.copy(SETUP, os.path.join(src, "setup.sh"))
+    open(os.path.join(src, "run.sh"), "wb").write(open(SETUP, "rb").read().replace(b"\r\n", b"\n"))
     with open(os.path.join(src, "workflow_commands.txt"), "w") as f:
         f.write("rules\n")
 
     def run(version):
         with open(os.path.join(src, "harness.py"), "w") as f:
             f.write('"""stub"""\nVERSION = "%s"\n' % version)
-        env = dict(os.environ, HOME=home, NO_PAUSE="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
-        p = subprocess.run([sh, os.path.join(src, "setup.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
+        env = dict(os.environ, HOME=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
+        p = subprocess.run([sh, os.path.join(src, "run.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
         return p.stdout.decode("utf-8", "replace")
 
     first = run("9.9")

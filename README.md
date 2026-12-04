@@ -18,14 +18,14 @@ A chat orchestrator, a code implementation tool that is...
 
 ### Get started
 
-1.  You are likely a Windows user: just download and extract this whole repo folder, and trigger `setup.cmd` for both installation and updates (on Linux, run `setup.sh` instead).
+1.  You are likely a Windows user: just download and extract this whole repo folder, and double-click `run.cmd`: it installs the harness the first time, brings it up to date with this folder whenever its files change, and opens the menu (on Linux and macOS, run `sh run.sh`).
 2.  After that, from any PowerShell window (Windows Terminal, VS Code, Visual Studio's Developer PowerShell), paste this:
 
         python "$HOME\.llm_harness\harness.py" --workspace "path\to\your\project"
 
 3.  Bring the output to the AI with your needs laid out. Tada~ you can work on your project. Remember to read the Talk section of the AI.
 
-Prefer a menu to typing paths? Run `python "$HOME\.llm_harness\harness.py"` with nothing after it, or double-click `llm-harness.cmd` in your `.llm_harness` folder (setup installs it; on Linux and macOS run `~/.llm_harness/llm-harness.sh`). A numbered menu lists the projects the harness has seen, or takes a pasted folder path, and then offers: the chat handshake (with the clipboard copy), the sessions with their chat URLs (and a way to set a URL), the notes, the status, the programs auto-shell may run, trust for one chat while you are away (with the review of its checkpoint), and the compaction, AUTO-line and steward switches. Every flag and every piped script behaves exactly as before.
+Prefer a menu to typing paths? Run `python "$HOME\.llm_harness\harness.py"` with nothing after it, or double-click `run.cmd` in the harness folder or in your `.llm_harness` folder (the copy there updates from the folder it was installed from; on Linux and macOS run `sh run.sh` or `~/.llm_harness/run.sh`). It does not update while a chat is trusted in that folder or its trusted work waits for your review, since an install would run that work with your rights; it hands you the `--trust review` command instead. A numbered menu lists the projects the harness has seen, or takes a pasted folder path, and then offers: the chat handshake (with the clipboard copy), the sessions with their chat URLs (and a way to set a URL), the notes, the status, the programs auto-shell may run, trust for one chat while you are away (with the review of its checkpoint), and the compaction, AUTO-line and steward switches. Every flag and every piped script behaves exactly as before.
 
 Manual chat mode:
 The AI'll give you a script, you give the AI the output, and it'll give you another until everything is done.
@@ -132,13 +132,13 @@ The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` an
 
         Set-Location E:\Work\Me; git clone https://github.com/Vipxpert/Terminal-Only.git llm_harness
 
-3.  Run the setup from the clone (or double-click `setup.cmd` in Explorer):
+3.  Run the launcher from the clone (or double-click `run.cmd` in Explorer); it installs, then opens the menu:
 
-        Set-Location E:\Work\Me\llm_harness; .\setup.cmd
+        Set-Location E:\Work\Me\llm_harness; .\run.cmd
 
-4.  To update later, run the setup again; it pulls the latest changes first:
+4.  To update later, run the launcher again (or the copy in `.llm_harness`); it pulls the latest changes first and installs them when anything changed:
 
-        Set-Location E:\Work\Me\llm_harness; .\setup.cmd
+        Set-Location E:\Work\Me\llm_harness; .\run.cmd
 
 **Linux / macOS (terminal)**
 
@@ -150,13 +150,13 @@ The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` an
 
         git clone https://github.com/Vipxpert/Terminal-Only.git ~/llm_harness
 
-3.  Run the setup (it uses curl or wget for the optional CBM; `NO_PAUSE=1` skips the final pause):
+3.  Run the launcher (it installs, using curl or wget for the optional CBM, then opens the menu; `sh run.sh --install-only` installs without the menu):
 
-        sh ~/llm_harness/setup.sh
+        sh ~/llm_harness/run.sh
 
-4.  To update later, run the setup again; it pulls the latest changes first:
+4.  To update later, run the launcher again (or the copy in `.llm_harness`); it pulls the latest changes first and installs them when anything changed:
 
-        cd ~/llm_harness && sh setup.sh
+        cd ~/llm_harness && sh run.sh
 
 ## Start a session
 
@@ -240,7 +240,7 @@ AI clients that run commands themselves (Claude Code, OpenCode) can drive the ha
 - In a git project the harness commits its own project memory (`.llm_harness` goal, notes, verdicts, `tree_hashes.json` and `git.json`) after each script that changes it, except on a protected branch; if `.gitignore` hides those files, it says so. A file a script creates that `.gitignore` hides prints a `[WARN]` right away, and a script with several `@GIT_COMMIT` blocks checks every path before the first commit and is refused whole when one names an ignored, untracked file, so an earlier block is never committed before a later one fails.
 - `@GIT_PUSH` publishes the current branch's commits (it sets the upstream the first time) or, as `@GIT_PUSH tag <name>`, one tag. It is never forced and never takes a protected branch, a rejected push is reported and not overridden, and a raw `git push` through `@RUN` is still refused.
 - **Upstream:** at the end of each run (at most once a minute, quietly, and silently when offline) the harness fetches the branch's upstream. When the remote has commits this checkout lacks, the footer says `UPSTREAM` and sorts the incoming files into those inside your scope, project memory and other files; fetching changes no file and nothing is pulled by itself. `LLM_HARNESS_FETCH=off` stops the fetching, and a number sets the interval in seconds. The automatic fetch never opens a login window: it asks Git Credential Manager not to prompt and is simply skipped when it cannot sign in by itself.
-- **Pull:** `@GIT_PULL` fast-forwards a clean checkout and bookmarks where it was; when the branches have diverged it only says whether a merge would be clean or would conflict, and changes nothing. `@GIT_PULL` and `@GIT_PUSH` may still ask you to sign in. On a diverged branch `@GIT_PULL merge` or `@GIT_PULL rebase` applies your choice (with a backup bookmark), and `@GIT_MERGE --continue` finishes it only when no real conflict marker is left at the start of a line. While GitHub has newer changes to a file, an edit to that file is refused until you pull; other files stay editable. The footer also says `UNPUSHED` when commits exist only on this machine for over a day (`LLM_HARNESS_UNPUSHED_HOURS` changes the limit) and `INSTALL STALE` when the harness project's `harness.py` differs from the installed one. `setup.cmd` and `setup.sh` refuse to install a `harness.py` or rules file with real conflict markers (the `setup.sh` check has not been run yet), and a script that commits a file and also edits it prints `[COMMIT ORDER]`, because commits run first and the edit stays uncommitted.
+- **Pull:** `@GIT_PULL` fast-forwards a clean checkout and bookmarks where it was; when the branches have diverged it only says whether a merge would be clean or would conflict, and changes nothing. `@GIT_PULL` and `@GIT_PUSH` may still ask you to sign in. On a diverged branch `@GIT_PULL merge` or `@GIT_PULL rebase` applies your choice (with a backup bookmark), and `@GIT_MERGE --continue` finishes it only when no real conflict marker is left at the start of a line. While GitHub has newer changes to a file, an edit to that file is refused until you pull; other files stay editable. The footer also says `UNPUSHED` when commits exist only on this machine for over a day (`LLM_HARNESS_UNPUSHED_HOURS` changes the limit) and `INSTALL STALE` when the harness project's `harness.py` differs from the installed one. `run.cmd` and `run.sh` refuse to install a `harness.py` or rules file with real conflict markers, and a script that commits a file and also edits it prints `[COMMIT ORDER]`, because commits run first and the edit stays uncommitted.
 - **Accounts:** with several accounts signed in, `@GIT_ACCOUNT` lists them and lets you pin the one this project uses (a number at the terminal, or by name): it is kept in this clone's git config, so git passes that username to Git Credential Manager and stops showing the account chooser; `@GIT_ACCOUNT clear` removes it, and pressing A in the list signs another account in first (Git Credential Manager's own `github login`).
 - **First push or pull:** the first time a push or pull you asked for finds several accounts and none pinned, the harness asks once (one key) instead of letting the chooser appear, and the choice is kept for that project on that machine only (it lives in the clone's `.git/config`, which is not committed), so another project or another machine asks once for itself.
 
@@ -297,7 +297,7 @@ Install codebase-memory-mcp (github.com/DeusData/codebase-memory-mcp) to enable 
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`.
 - `playbooks/`: the planning, review and newcomer-introduction procedures printed by `@PLAYBOOK`.
-- `setup.cmd`, `setup.sh`: installers (they also install the menu launcher: `llm-harness.cmd` on Windows, `llm-harness.sh` on Linux and macOS).
+- `run.cmd`, `run.sh`: the launcher. It installs the harness, keeps it up to date with the folder it came from (not while a chat is trusted there or its trusted work waits for review) and opens the menu; `--install-only` stops before the menu. The install copies it into `.llm_harness`, and that copy does the same.
 - `adapters/claude-code/`: the auto-shell hooks, their installer (run by setup) and a guide for Claude Code.
 - `adapters/opencode/`: the agent-mode V2 plugin, config sample and setup guide for OpenCode (not yet tried).
 - `docs/trees/tree_master.txt`: this project's architecture tree.

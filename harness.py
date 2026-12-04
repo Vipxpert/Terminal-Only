@@ -2106,7 +2106,7 @@ def install_stale_line():
     except OSError:
         return
     if not same:
-        print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run setup.cmd (or setup.sh) ===" % SELF_PATH)
+        print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
 
 
 def unpushed_age_line():
@@ -9802,6 +9802,94 @@ def print_rules_file():
     print("\n=== WORKFLOW AND RULES (workflow_commands.txt, printed once per chat; the footers repeat the standing rules after every run) ===")
     print(text)
 
+INSTALL_FOLDERS = ("knowledge", "playbooks")
+
+
+def install_shipped(src):
+    """The files an install copies from the harness folder src, as (source path, path in the install folder): the harness, its rules, the launcher, the knowledge and playbooks folders and the Claude Code adapter's files."""
+    out = [(os.path.join(src, n), n) for n in ("harness.py", "workflow_commands.txt", "run.cmd" if os.name == "nt" else "run.sh")]
+    for folder in INSTALL_FOLDERS:
+        for d, _, files in os.walk(os.path.join(src, folder)):
+            out += [(os.path.join(d, f), os.path.relpath(os.path.join(d, f), src)) for f in sorted(files)]
+    ad = os.path.join(src, "adapters", "claude-code")
+    kinds = (".py", ".ps1", ".cmd") if os.name == "nt" else (".py",)
+    if os.path.isdir(ad):
+        out += [(os.path.join(ad, f), f) for f in sorted(os.listdir(ad)) if f.lower().endswith(kinds)]
+    return out
+
+
+def install_changes(src, target):
+    """What an install from the harness folder src would change in the install folder target: missing or different files, and knowledge or playbook files src no longer has; empty when it is up to date. The install folder's other files are this machine's state (trust, allowlist, sessions) and never count."""
+    def same(a, b):
+        try:
+            with open(a, "rb") as f, open(b, "rb") as g:
+                return f.read() == g.read()
+        except OSError:
+            return False
+    shipped = install_shipped(src)
+    out = [rel for p, rel in shipped if os.path.isfile(p) and not same(p, os.path.join(target, rel))]
+    have = set(os.path.normcase(rel) for _, rel in shipped)
+    for folder in INSTALL_FOLDERS:
+        if os.path.isdir(os.path.join(src, folder)):
+            for d, _, files in os.walk(os.path.join(target, folder)):
+                out += [r for r in (os.path.relpath(os.path.join(d, f), target) for f in files) if os.path.normcase(r) not in have]
+    return out
+
+
+def install_blocked(src):
+    """Why the harness folder src must not be installed now, or None: a chat is trusted there, its trusted work waits for the user's review, or a trust branch is checked out; installing that work would run it with the user's rights."""
+    t = (load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(src))) or {}
+    if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
+        return "a chat is trusted in %s right now" % os.path.normpath(src)
+    if t.get("checkpoint"):
+        return "the trusted work on branch %s in %s is not reviewed yet" % (t["checkpoint"].get("branch"), os.path.normpath(src))
+    try:
+        with open(os.path.join(src, ".git", "HEAD"), encoding="utf-8") as f:
+            head = f.read().strip()
+    except OSError:
+        head = ""
+    if head.startswith("ref: refs/heads/trust/"):
+        return "%s has the trust branch %s checked out" % (os.path.normpath(src), head[len("ref: refs/heads/"):])
+    return None
+
+
+def launch_cli():
+    """The launcher's entry (run.cmd, run.sh): brings this install up to date from the harness folder it came from, unless install_blocked says no, then opens the menu; --install-only stops before the menu. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
+    only = "--install-only" in sys.argv[1:]
+    rest = [a for a in sys.argv[1:] if a not in ("--launch", "--install-only")]
+    target = os.path.dirname(SELF_PATH)
+    src = os.environ.get("LLM_HARNESS_SOURCE", "").strip()
+    if not src:
+        try:
+            with open(os.path.join(target, "source_dir.txt"), encoding="utf-8") as f:
+                src = f.read().strip()
+        except OSError:
+            src = ""
+    script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
+    rc = 0
+    if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
+        print("  [NOT UPDATED] no harness folder to update from (%s): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once" % (src or "none recorded"))
+        rc = 1
+    else:
+        why = install_blocked(src)
+        if why:
+            print("  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness runs as it is. Review it first: %s --workspace '%s' --trust review (then keep or discard)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src)))
+            rc = 1
+        else:
+            env = dict(os.environ, LLM_HARNESS_INSTALLING="1", NO_PAUSE="1")
+            env.pop("LLM_SETUP_PULLED", None)
+            rc = subprocess.call(["cmd.exe", "/d", "/c", script] if os.name == "nt" else ["sh", script], env=env)
+    if only:
+        sys.exit(rc)
+    code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)
+    if os.environ.get("LLM_HARNESS_PAUSE") and sys.stdin.isatty():
+        try:
+            input("Press Enter to close...")
+        except EOFError:
+            pass
+    sys.exit(code)
+
+
 def home_dir():
     """The folder the harness keeps per-user data in (the project list); LLM_HARNESS_HOME moves it, which the tests use."""
     return os.environ.get("LLM_HARNESS_HOME") or os.path.join(os.path.expanduser("~"), ".llm_harness")
@@ -10440,6 +10528,8 @@ def main():
     if "--version" in sys.argv[1:]:
         print("llm_harness v%s" % VERSION)
         return
+    if "--launch" in sys.argv[1:]:
+        return launch_cli()
     if "--merge-memory" in sys.argv[1:]:
         return merge_memory_cli(sys.argv[sys.argv.index("--merge-memory") + 1:])
     if "--check" in sys.argv[1:]:

@@ -1,5 +1,5 @@
-# /llm_harness/tests/setup_pull_tokens_test.py
-"""Setup pull-tokens test for llm_harness: setup.cmd (Windows) and setup.sh (Linux/macOS) fast-forward cleanly when .llm_harness/tokens.json is locally modified and incoming commits also changed it, merging both machines' token counts."""
+# /llm_harness/tests/install_pull_tokens_test.py
+"""Setup pull-tokens test for llm_harness: run.cmd (Windows) and run.sh (Linux/macOS) fast-forward cleanly when .llm_harness/tokens.json is locally modified and incoming commits also changed it, merging both machines' token counts."""
 import json, os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,8 +37,11 @@ def main():
     git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
     git(seed, "init", "-q")
     git(seed, "checkout", "-q", "-b", "main")
-    for name in ("harness.py", "workflow_commands.txt", "setup.cmd", "setup.sh"):
-        shutil.copy(os.path.join(ROOT, name), os.path.join(seed, name))
+    for name in ("harness.py", "workflow_commands.txt", "run.cmd", "run.sh"):
+        with open(os.path.join(ROOT, name), "rb") as f:
+            data = f.read()
+        with open(os.path.join(seed, name), "wb") as f:
+            f.write(data.replace(b"\r\n", b"\n") if name.endswith(".sh") else data)
     write(os.path.join(seed, ".llm_harness", "tokens.json"), TOK(10))
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "init")
@@ -51,15 +54,15 @@ def main():
     git(seed, "commit", "-q", "-m", "incoming token counts")
     git(seed, "push", "-q", "origin", "main")
     write(os.path.join(clone, ".llm_harness", "tokens.json"), TOK(25))
-    env = dict(os.environ)
+    env = dict(os.environ, LLM_HARNESS_INSTALLING="1")
     if os.name == "nt":
         env["USERPROFILE"] = home
-        p = subprocess.run(["cmd", "/c", os.path.join(clone, "setup.cmd")], cwd=clone, env=env, input=b"\r\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        p = subprocess.run(["cmd", "/c", os.path.join(clone, "run.cmd")], cwd=clone, env=env, input=b"\r\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     else:
         env["HOME"] = home
         env["NO_PAUSE"] = "1"
         env.pop("LLM_SETUP_PULLED", None)
-        p = subprocess.run(["/bin/sh", os.path.join(clone, "setup.sh")], cwd=clone, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        p = subprocess.run(["/bin/sh", os.path.join(clone, "run.sh")], cwd=clone, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     out = p.stdout.decode("utf-8", "replace")
     check("setup fast-forwards over dirty .llm_harness/tokens.json", p.returncode == 0 and os.path.isfile(os.path.join(clone, "marker.txt")) and "git pull did not complete" not in out, out)
     try:

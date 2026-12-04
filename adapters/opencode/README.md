@@ -6,7 +6,7 @@ Written for OpenCode 2.4.1 (V2 plugin API). Not yet installed live and not secur
 
 ## Setup
 
-Run `setup.cmd` once. If OpenCode's config folder exists (`%USERPROFILE%\.config\opencode`, or `%XDG_CONFIG_HOME%\opencode`), setup copies the plugin to `plugins\terminal-only\` there, where OpenCode loads it automatically. Nothing per project or per session. If OpenCode is installed later, run `setup.cmd` again. Existing sessions keep their agent; start a new session.
+Run `run.cmd` once. If OpenCode's config folder exists (`%USERPROFILE%\.config\opencode`, or `%XDG_CONFIG_HOME%\opencode`), setup copies the plugin to `plugins\terminal-only\` there, where OpenCode loads it automatically. Nothing per project or per session. If OpenCode is installed later, run `run.cmd` again. Existing sessions keep their agent; start a new session.
 
 Optionally, allow at your own terminal each command the AI may run through `@RUN` (empty by default): `python harness.py --workspace <project> --agent-allow <program> [<argument pattern>]`, `list`, `clear`.
 
@@ -19,7 +19,7 @@ Optionally, allow at your own terminal each command the AI may run through `@RUN
 
 ## Emergency exit
 
-`%USERPROFILE%\.llm_harness\unblock_auto_shell.cmd` (no Python) also switches the plugin off by renaming its `index.ts` to `index.ts.disabled`; run `setup.cmd` again to switch it back on. Or toggle the plugin in OpenCode's plugin manager, or add `"-terminal-only"` to its plugin list.
+`%USERPROFILE%\.llm_harness\unblock_auto_shell.cmd` (no Python) also switches the plugin off by renaming its `index.ts` to `index.ts.disabled`; run `run.cmd` again to switch it back on. Or toggle the plugin in OpenCode's plugin manager, or add `"-terminal-only"` to its plugin list.
 
 ## Limits
 

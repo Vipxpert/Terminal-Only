@@ -1,12 +1,22 @@
-:: # /llm_harness/setup.cmd
+:: # /llm_harness/run.cmd
 @echo off
 setlocal EnableExtensions
 
-title llm_harness setup
-:: Comment (order): pull before anything is staged, then start this script again from the top, because the pull may replace this very file and cmd reads a batch file as it runs; the --pulled argument stops the second run from pulling again
-if /i "%~1"=="--pulled" goto :start
+title llm_harness
+:: Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which updates itself from the harness folder it came from (unless a chat is trusted there or trusted work waits for review) and opens the menu; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
+set "LLM_HARNESS_PAUSE="
+echo %cmdcmdline% | find /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
+if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
+:: Comment (constraint): an install replaces the copy in the install folder while it runs, and cmd reads a batch file as it runs, so each hand-over and its exit /b stay on one line
+if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* & exit /b
+if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* & exit /b
+:: Comment (order): pull before anything is staged, then start this script again from the top, because the pull may replace this very file and cmd reads a batch file as it runs; LLM_SETUP_PULLED stops the second run from pulling again
+if defined LLM_SETUP_PULLED goto :start
 if not exist "%~dp0.git" goto :start
 where git >nul 2>&1
+if errorlevel 1 goto :start
+:: Comment (decision): a branch with no upstream has nothing to pull, so it installs without a warning
+git -C "%~dp0." rev-parse --abbrev-ref --symbolic-full-name @{u} >nul 2>&1
 if errorlevel 1 goto :start
 if exist "%~dp0.git\MERGE_HEAD" (
     echo WARNING: a git merge is in progress in %~dp0. Skipping git pull; finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort.
@@ -45,7 +55,7 @@ if not "%PULL_RC%"=="0" (
     set "PULL_FAILED=1"
     goto :start
 )
-call "%~f0" --pulled & exit /b
+set "LLM_SETUP_PULLED=1" & call "%~f0" %* & exit /b
 :start
 set "SOURCE_DIR=%~dp0"
 set "TARGET_DIR=%USERPROFILE%\.llm_harness"
@@ -75,6 +85,10 @@ for %%F in (harness.py workflow_commands.txt) do (
 call :getver "%SOURCE_DIR%harness.py" AVAILABLE
 call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
 echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%
+if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && (
+    echo The installed harness is up to date with %SOURCE_DIR%
+    goto :end
+)
 for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%I"
 if not defined STAMP (
     echo ERROR: PowerShell could not be started to read the date.
@@ -163,7 +177,12 @@ if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\open
     if exist "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled" del /q "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled"
     echo OpenCode: the Terminal-Only plugin was installed in %OC_BASE%\opencode\plugins\terminal-only
 )
-rd /s /q "%TEMP_DIR%" 2>nul & if exist "%SOURCE_DIR%llm-harness.cmd" copy /y "%SOURCE_DIR%llm-harness.cmd" "%TARGET_DIR%\llm-harness.cmd" >nul && echo Start the menu with: %TARGET_DIR%\llm-harness.cmd
+rd /s /q "%TEMP_DIR%" 2>nul
+>"%TARGET_DIR%\source_dir.txt" echo %SOURCE_DIR%
+if exist "%TARGET_DIR%\llm-harness.cmd" del /q "%TARGET_DIR%\llm-harness.cmd"
+:: Comment (decision): keep the five newest backups, since every update after an edit makes one
+for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul') do rd /s /q "%TARGET_DIR%\.backups\%%B"
+copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (it keeps the harness up to date with %SOURCE_DIR%)
 
 echo.
 if defined PULL_FAILED (
@@ -176,7 +195,7 @@ call :getver "%TARGET_DIR%\harness.py" INSTALLED_NOW
 echo Installed version now: %INSTALLED_NOW%
 if "%EXISTING%"=="1" echo Harness backup at: %BACKUP_DIR%
 if defined PULL_FAILED (
-    echo To get the newest harness: in %SOURCE_DIR% run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run this setup again.
+    echo To get the newest harness: in %SOURCE_DIR% run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run run.cmd again.
 )
 goto :end
 
@@ -187,9 +206,16 @@ echo ERROR: Harness setup failed. Read the messages above.
 if defined TEMP_DIR if exist "%TEMP_DIR%" echo Temporary files may remain at: %TEMP_DIR%
 
 :end
+if defined LLM_HARNESS_INSTALLING exit /b %EXIT_CODE%
+if defined LLM_INSTALL_ONLY exit /b %EXIT_CODE%
+if not "%EXIT_CODE%"=="0" (
+    if defined LLM_HARNESS_PAUSE pause
+    exit /b %EXIT_CODE%
+)
 echo.
-pause
-exit /b %EXIT_CODE%
+python "%TARGET_DIR%\harness.py" --menu %*
+if defined LLM_HARNESS_PAUSE pause
+exit /b
 
 :: Comment (decision): the version is read as text from the VERSION line of a harness.py (a dot stands for each quote, so no quote has to be escaped); none means no file, unknown means no version line found
 :getver

@@ -6,7 +6,7 @@ Windows, PowerShell tool. Needs Claude Code 2.1.295 or later (for the hooks' `on
 
 ## Setup
 
-Run `setup.cmd` once. It copies this folder's hooks into `%USERPROFILE%\.llm_harness` and registers two hooks in your user Claude Code settings (`%USERPROFILE%\.claude\settings.json`), keeping every other setting and writing a backup first. Nothing is needed per project or per chat. If Claude Code is installed later, run `setup.cmd` again. `python %USERPROFILE%\.llm_harness\install_hooks.py --uninstall` removes the two hooks.
+Run `run.cmd` once. It copies this folder's hooks into `%USERPROFILE%\.llm_harness` and registers two hooks in your user Claude Code settings (`%USERPROFILE%\.claude\settings.json`), keeping every other setting and writing a backup first. Nothing is needed per project or per chat. If Claude Code is installed later, run `run.cmd` again. `python %USERPROFILE%\.llm_harness\install_hooks.py --uninstall` removes the two hooks.
 
 Optionally, allow at your own terminal each command the AI may run through `@RUN` (empty by default, so every `@RUN` is refused): `python harness.py --workspace <project> --agent-allow pytest -q tests` (program by name, then a pattern the whole argument string must match), `--agent-allow list`, `--agent-allow clear`.
 
@@ -20,7 +20,7 @@ In agent mode the harness itself also refuses: terminal questions (they get no a
 
 If Python breaks, only Terminal-Only projects are blocked (tools denied, prompts held back); other projects keep working, because the launcher recognises the project without Python. To switch auto-shell off completely:
 
-- Double-click `%USERPROFILE%\.llm_harness\unblock_auto_shell.cmd`. It needs no Python, backs up `%USERPROFILE%\.claude\settings.json`, removes only Terminal-Only's two hooks (every other hook and setting stays) and tells you to restart Claude Code. Run `setup.cmd` again to reinstall them.
+- Double-click `%USERPROFILE%\.llm_harness\unblock_auto_shell.cmd`. It needs no Python, backs up `%USERPROFILE%\.claude\settings.json`, removes only Terminal-Only's two hooks (every other hook and setting stays) and tells you to restart Claude Code. Run `run.cmd` again to reinstall them.
 - Claude Code's own switch, which turns off all hooks, not only these: `"disableAllHooks": true` in its settings (a project's settings can override it), or for one run `claude --settings '{"disableAllHooks": true}'`. `/hooks` only shows hooks; it does not switch them off.
 - OpenCode: toggle the terminal-only plugin in its plugin manager, or add `"-terminal-only"` to its plugin list.
 

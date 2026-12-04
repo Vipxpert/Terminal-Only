@@ -1,9 +1,9 @@
-# /llm_harness/tests/setup_cmd_getver_test.py
-"""setup.cmd version-reader test for llm_harness: the :getver subroutine, cut out of the real setup.cmd and run alone with cmd /c, reads the VERSION line of a harness.py, says none for a missing file and unknown for a file without a version line. Windows only."""
+# /llm_harness/tests/install_cmd_getver_test.py
+"""run.cmd version-reader test for llm_harness: the :getver subroutine, cut out of the real run.cmd and run alone with cmd /c, reads the VERSION line of a harness.py, says none for a missing file and unknown for a file without a version line. Windows only."""
 import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SETUP = os.path.join(os.path.dirname(HERE), "setup.cmd")
+SETUP = os.path.join(os.path.dirname(HERE), "run.cmd")
 RESULTS = []
 
 
@@ -16,12 +16,12 @@ def check(name, ok, out=""):
 
 def main():
     if os.name != "nt" or not os.path.isfile(SETUP):
-        print("SKIP setup.cmd needs Windows cmd")
+        print("SKIP run.cmd needs Windows cmd")
         sys.exit(0)
     with open(SETUP, "r", encoding="utf-8", errors="replace") as f:
         lines = f.read().replace("\r", "").split("\n")
     start = next((i for i, l in enumerate(lines) if l.strip().lower() == ":getver"), None)
-    check("setup.cmd has a :getver subroutine", start is not None, lines[-12:])
+    check("run.cmd has a :getver subroutine", start is not None, lines[-12:])
     if start is None:
         sys.exit(1)
     tmp = tempfile.mkdtemp(prefix="harness-getver-")

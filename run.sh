@@ -1,6 +1,19 @@
 #!/bin/sh
-# /llm_harness/setup.sh
+# /llm_harness/run.sh
+# Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which updates itself from the harness folder it came from (unless a chat is trusted there or trusted work waits for review) and opens the menu; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
 set -eu
+PY=$(command -v python3 || command -v python || echo python3)
+SELF_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
+INSTALLED_DIR=$(CDPATH= cd "$HOME/.llm_harness" 2>/dev/null && pwd || true)
+case "${1:-}" in --install-only) LLM_INSTALL_ONLY=1; export LLM_INSTALL_ONLY; shift ;; esac
+if [ "${LLM_INSTALL_ONLY:-0}" = "1" ]; then set -- --install-only "$@"; fi
+if [ -n "$INSTALLED_DIR" ] && [ "$SELF_DIR" = "$INSTALLED_DIR" ]; then
+    exec "$PY" "$SELF_DIR/harness.py" --launch "$@"
+fi
+if [ "${LLM_HARNESS_INSTALLING:-0}" != "1" ] && [ -f "$HOME/.llm_harness/run.sh" ] && [ -f "$HOME/.llm_harness/harness.py" ]; then
+    LLM_HARNESS_SOURCE="$SELF_DIR" exec "$PY" "$HOME/.llm_harness/harness.py" --launch "$@"
+fi
+if [ "${1:-}" = "--install-only" ]; then shift; fi
 
 TEMP_DIR=""
 
@@ -12,7 +25,7 @@ finish() {
         echo ""
         echo "ERROR: Harness setup stopped (exit code $status). Read the messages above."
     elif [ "${PULL_FAILED:-0}" = "1" ]; then
-        echo "To get the newest harness: in $SOURCE_DIR run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run this setup again."
+        echo "To get the newest harness: in $SOURCE_DIR run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run run.sh again."
     fi
     if [ -t 0 ] && [ -t 1 ] && [ "${NO_PAUSE:-0}" != "1" ]; then
         printf '\nPress Enter to close...'
@@ -21,10 +34,17 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 130' HUP INT TERM
+# Comment (decision): after an install, or when it is already up to date, the installed harness's own call and --install-only stop here; a run by hand opens the menu
+after_install() {
+    NO_PAUSE=1
+    if [ "${LLM_HARNESS_INSTALLING:-0}" = "1" ] || [ "${LLM_INSTALL_ONLY:-0}" = "1" ]; then exit 0; fi
+    "$PY" "$TARGET_DIR/harness.py" --menu "$@"
+    exit $?
+}
 
 SOURCE_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 # Comment (order): pull before anything is staged, then start this script again from the top, because the pull may have replaced this very file and a shell reads a script as it runs; LLM_SETUP_PULLED stops the second run from pulling again
-if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1 && git -C "$SOURCE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
     echo "Pulling the latest harness from its repository..."
     # Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before git pull --ff-only and 3-way merge it back afterward
     TOK_STATUS=$(git -C "$SOURCE_DIR" status --porcelain -- .llm_harness/tokens.json 2>/dev/null || true)
@@ -78,6 +98,10 @@ version_of() { sed -n 's/^VERSION = "\(.*\)".*/\1/p' "$1" 2>/dev/null | head -n 
 AVAILABLE=$(version_of "$SOURCE_DIR/harness.py")
 INSTALLED_BEFORE=$(version_of "$TARGET_DIR/harness.py")
 echo "Harness version: ${INSTALLED_BEFORE:-none} -> ${AVAILABLE:-unknown}"
+if [ -f "$TARGET_DIR/harness.py" ] && "$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "$SOURCE_DIR/harness.py" "$SOURCE_DIR" "$TARGET_DIR" 2>/dev/null; then
+    echo "The installed harness is up to date with $SOURCE_DIR"
+    after_install "$@"
+fi
 STAMP=$(date '+%Y%m%d-%H%M%S')
 TEMP_DIR="$TARGET_DIR/.setup-tmp-$STAMP"
 BACKUP_DIR="$TARGET_DIR/.backups/$STAMP"
@@ -217,7 +241,13 @@ if [ -d "$SOURCE_DIR/adapters/claude-code" ]; then
     cp "$SOURCE_DIR"/adapters/claude-code/*.py "$TARGET_DIR/"
     python3 "$TARGET_DIR/install_hooks.py" || python "$TARGET_DIR/install_hooks.py" || echo "WARNING: the Claude Code auto-shell hooks could not be installed."
 fi
-chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"; if [ -f "$SOURCE_DIR/llm-harness.sh" ]; then cp "$SOURCE_DIR/llm-harness.sh" "$TARGET_DIR/llm-harness.sh" && chmod 755 "$TARGET_DIR/llm-harness.sh" && echo "Start the menu with: $TARGET_DIR/llm-harness.sh"; fi
+chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"
+cp "$SOURCE_DIR/run.sh" "$TARGET_DIR/run.sh" && chmod 755 "$TARGET_DIR/run.sh"
+printf '%s\n' "$SOURCE_DIR" > "$TARGET_DIR/source_dir.txt"
+rm -f "$TARGET_DIR/llm-harness.sh"
+echo "Start the menu with: $TARGET_DIR/run.sh (it keeps the harness up to date with $SOURCE_DIR)"
+# Comment (decision): keep the five newest backups, since every update after an edit makes one
+if [ -d "$TARGET_DIR/.backups" ]; then ls -1 "$TARGET_DIR/.backups" | sort -r | tail -n +6 | while read -r old; do rm -rf "$TARGET_DIR/.backups/$old"; done; fi
 
 # Comment (workaround): Linux terminal output copy needs wl-copy, xclip, or xsel; install one best-effort without aborting setup under set -eu
 if [ "$(uname -s 2>/dev/null || true)" != "Darwin" ] && ! command -v pbcopy >/dev/null 2>&1 && ! command -v wl-copy >/dev/null 2>&1 && ! command -v xclip >/dev/null 2>&1 && ! command -v xsel >/dev/null 2>&1; then
@@ -246,3 +276,4 @@ if [ "${PULL_FAILED:-0}" = "1" ]; then echo "Setup finished, but the harness was
 echo "Harness installed at: $TARGET_DIR"
 echo "Installed version now: $(version_of "$TARGET_DIR/harness.py")"
 [ ! -d "$BACKUP_DIR" ] || echo "Harness backup at: $BACKUP_DIR"
+after_install "$@"

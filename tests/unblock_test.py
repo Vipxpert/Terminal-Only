@@ -40,7 +40,7 @@ def main():
     s = load(settings)
     kept = [h for g in s.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", [])]
     check("the emergency exit removes only Terminal-Only's hooks, keeps the other hook and settings, and writes a backup", before == 2 and ours(s) == 0 and any(h.get("command") == "other-tool" for h in kept) and s.get("model") == "x" and os.path.exists(settings + ".llm_harness-unblock-backup"), (out, s))
-    check("it says how to restart and reinstall", "Restart Claude Code" in out and "setup.cmd" in out, out)
+    check("it says how to restart and reinstall", "Restart Claude Code" in out and "run.cmd" in out, out)
     subprocess.run(install, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     s = load(settings)
     kept = [h for g in s.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", [])]

@@ -1,5 +1,5 @@
 # /llm_harness/adapters/claude-code/unblock_auto_shell.ps1
-# Terminal-Only emergency exit: removes only Terminal-Only's auto-shell hooks from Claude Code's user settings, with a backup, without needing Python. Run setup.cmd again to put them back.
+# Terminal-Only emergency exit: removes only Terminal-Only's auto-shell hooks from Claude Code's user settings, with a backup, without needing Python. Run run.cmd again to put them back.
 param([string]$Settings = (Join-Path $env:USERPROFILE '.claude\settings.json'))
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $marks = 'auto_shell_hook.cmd', 'auto_shell_hook.ps1', 'new_turn_hook.py', 'pretooluse_hook.py'
@@ -13,7 +13,7 @@ $ocBase = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $e
 $ocPlugin = Join-Path $ocBase 'opencode\plugins\terminal-only\index.ts'
 if (Test-Path -LiteralPath $ocPlugin) {
     Move-Item -LiteralPath $ocPlugin -Destination ($ocPlugin + '.disabled') -Force
-    Write-Output "OpenCode: the Terminal-Only plugin was switched off ($ocPlugin renamed to .disabled). Restart OpenCode. Run setup.cmd again to switch it back on."
+    Write-Output "OpenCode: the Terminal-Only plugin was switched off ($ocPlugin renamed to .disabled). Restart OpenCode. Run run.cmd again to switch it back on."
 }
 if (-not (Test-Path -LiteralPath $Settings)) {
     Write-Output "No Claude Code user settings at $Settings, so there was nothing to remove."
@@ -43,5 +43,5 @@ if (($s.PSObject.Properties.Name -contains 'hooks') -and $s.hooks) {
 }
 $json = ConvertTo-Json -InputObject $s -Depth 32
 [IO.File]::WriteAllText($Settings, $json, $utf8)
-Write-Output "Removed $removed Terminal-Only hook(s) from $Settings (backup: $Settings.llm_harness-unblock-backup). Restart Claude Code. Run setup.cmd again to reinstall them."
+Write-Output "Removed $removed Terminal-Only hook(s) from $Settings (backup: $Settings.llm_harness-unblock-backup). Restart Claude Code. Run run.cmd again to reinstall them."
 exit 0
