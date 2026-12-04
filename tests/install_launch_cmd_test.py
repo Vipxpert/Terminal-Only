@@ -31,7 +31,7 @@ def main():
     base = tempfile.mkdtemp(prefix="harness-launchcmd-")
     src, home = os.path.join(base, "src"), os.path.join(base, "home")
     target = os.path.join(home, ".llm_harness")
-    for name in ("harness.py", "workflow_commands.txt"):
+    for name in ("harness.py", "harness_launcher.py", "workflow_commands.txt"):
         put(os.path.join(src, name), get(os.path.join(ROOT, name)))
     put(os.path.join(src, "run.cmd"), get(os.path.join(ROOT, "run.cmd")).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     put(os.path.join(src, "knowledge", "a.txt"), b"knowledge v1\n")
@@ -50,7 +50,7 @@ def main():
     os.remove(os.path.join(target, "trust.json"))
     code, out = run(os.path.join(src, "run.cmd"))
     recorded = get(os.path.join(target, "source_dir.txt")).decode().strip() if os.path.isfile(os.path.join(target, "source_dir.txt")) else ""
-    check("with nothing installed, run.cmd installs the harness, the launcher and where it came from", code == 0 and get(os.path.join(target, "harness.py")) == get(os.path.join(src, "harness.py")) and os.path.isfile(os.path.join(target, "run.cmd")) and os.path.normcase(os.path.realpath(recorded)) == os.path.normcase(os.path.realpath(src)), out)
+    check("with nothing installed, run.cmd installs the harness, the launcher and where it came from", code == 0 and get(os.path.join(target, "harness.py")) == get(os.path.join(src, "harness_launcher.py")) and get(os.path.join(target, "harness_core.py")) == get(os.path.join(src, "harness.py")) and os.path.isfile(os.path.join(target, "run.cmd")) and os.path.normcase(os.path.realpath(recorded)) == os.path.normcase(os.path.realpath(src)), out)
     code, out = run(os.path.join(src, "run.cmd"))
     check("with nothing changed it says up to date and installs nothing", code == 0 and "up to date" in out and "Installed version now" not in out, out)
     put(os.path.join(src, "workflow_commands.txt"), get(os.path.join(src, "workflow_commands.txt")) + b"one more rule\n")

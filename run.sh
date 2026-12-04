@@ -84,7 +84,7 @@ if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -
     PULL_FAILED=1
 fi
 # Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
-for f in harness.py workflow_commands.txt; do
+for f in harness.py workflow_commands.txt harness_launcher.py; do
     if [ -f "$SOURCE_DIR/$f" ] && grep -Eq '^(<<<<<<<|>>>>>>>) ' "$SOURCE_DIR/$f"; then
         echo "ERROR: $f has unresolved merge conflict markers, so nothing was installed. Finish the merge first."
         exit 1
@@ -101,8 +101,10 @@ done
 
 # Comment (decision): the version is read as text from the VERSION line of harness.py, so it needs neither Python nor a working install, and the installed one is read before the files are replaced
 version_of() { sed -n 's/^VERSION = "\(.*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
+# Comment (decision): an install with the launcher keeps the version line in harness_core.py, and harness.py is the launcher
+installed_version() { v=$(version_of "$TARGET_DIR/harness_core.py"); [ -n "$v" ] || v=$(version_of "$TARGET_DIR/harness.py"); printf '%s' "$v"; }
 AVAILABLE=$(version_of "$SOURCE_DIR/harness.py")
-INSTALLED_BEFORE=$(version_of "$TARGET_DIR/harness.py")
+INSTALLED_BEFORE=$(installed_version)
 echo "Harness version: ${INSTALLED_BEFORE:-none} -> ${AVAILABLE:-unknown}"
 if [ -f "$TARGET_DIR/harness.py" ] && "$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "$SOURCE_DIR/harness.py" "$SOURCE_DIR" "$TARGET_DIR" 2>/dev/null; then
     echo "The installed harness is up to date with $SOURCE_DIR"
@@ -114,7 +116,15 @@ BACKUP_DIR="$TARGET_DIR/.backups/$STAMP"
 mkdir -p "$TARGET_DIR" "$TEMP_DIR"
 
 # Stage harness files before replacing the current installation.
-cp "$SOURCE_DIR/harness.py" "$TEMP_DIR/harness.py"
+# Comment (decision): with harness_launcher.py here, the harness goes in as harness_core.py and the launcher as harness.py, so each run loads the compiled harness from its cache instead of compiling it (harness_launcher.py says how)
+LAUNCHER=0
+if [ -f "$SOURCE_DIR/harness_launcher.py" ]; then
+    LAUNCHER=1
+    cp "$SOURCE_DIR/harness.py" "$TEMP_DIR/harness_core.py"
+    cp "$SOURCE_DIR/harness_launcher.py" "$TEMP_DIR/harness.py"
+else
+    cp "$SOURCE_DIR/harness.py" "$TEMP_DIR/harness.py"
+fi
 cp "$SOURCE_DIR/workflow_commands.txt" "$TEMP_DIR/workflow_commands.txt"
 if [ -d "$SOURCE_DIR/knowledge" ]; then
     cp -R "$SOURCE_DIR/knowledge" "$TEMP_DIR/knowledge"
@@ -228,7 +238,7 @@ fi
 # Back up existing files when upgrading.
 if [ -f "$TARGET_DIR/harness.py" ] || [ -f "$TARGET_DIR/workflow_commands.txt" ]; then
     mkdir -p "$BACKUP_DIR"
-    for file in harness.py workflow_commands.txt; do
+    for file in harness.py harness_core.py workflow_commands.txt; do
         if [ -f "$TARGET_DIR/$file" ]; then cp "$TARGET_DIR/$file" "$BACKUP_DIR/$file"; fi
     done
     echo "Existing harness installation detected. Upgrading..."
@@ -236,7 +246,10 @@ else
     echo "No existing harness installation detected. Installing..."
 fi
 
+# Comment (order): the harness goes in before the launcher, so a launcher never starts without it; an install without the launcher removes a harness_core.py left from before only once its own harness.py is in place
+if [ "$LAUNCHER" = "1" ]; then mv "$TEMP_DIR/harness_core.py" "$TARGET_DIR/harness_core.py"; fi
 mv "$TEMP_DIR/harness.py" "$TARGET_DIR/harness.py"
+if [ "$LAUNCHER" != "1" ]; then rm -f "$TARGET_DIR/harness_core.py"; fi
 mv "$TEMP_DIR/workflow_commands.txt" "$TARGET_DIR/workflow_commands.txt"
 if [ -d "$TEMP_DIR/knowledge" ]; then
     if [ -d "$TARGET_DIR/knowledge" ]; then
@@ -263,6 +276,7 @@ if [ -n "$CBM_PID" ]; then
     cat "$TEMP_DIR/cbm.log" 2>/dev/null || true
 fi
 chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"
+[ ! -f "$TARGET_DIR/harness_core.py" ] || chmod 644 "$TARGET_DIR/harness_core.py"
 cp "$SOURCE_DIR/run.sh" "$TARGET_DIR/run.sh" && chmod 755 "$TARGET_DIR/run.sh"
 printf '%s\n' "$SOURCE_DIR" > "$TARGET_DIR/source_dir.txt"
 rm -f "$TARGET_DIR/llm-harness.sh"
@@ -295,6 +309,6 @@ fi
 echo ""
 if [ "${PULL_FAILED:-0}" = "1" ]; then echo "Setup finished, but the harness was NOT updated: git pull failed, so the files already in this folder were installed."; else echo "Setup successful."; fi
 echo "Harness installed at: $TARGET_DIR"
-echo "Installed version now: $(version_of "$TARGET_DIR/harness.py")"
+echo "Installed version now: $(installed_version)"
 [ ! -d "$BACKUP_DIR" ] || echo "Harness backup at: $BACKUP_DIR"
 after_install "$@"

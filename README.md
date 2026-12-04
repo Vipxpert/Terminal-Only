@@ -120,7 +120,7 @@ Several chats can work in the same project at once, each with its own aim:
 
 ## Install (once per machine)
 
-The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` and `playbooks` folders, installed into `.llm_harness` in your home folder. The setup scripts first pull the latest changes when their folder is a git clone, then copy them there from the folder they sit in, keep a backup of the previous version, offer to install or update the optional code graph (CBM, which needs internet; checked in the background while the rest installs), install git when it is missing, and pause at the end so you can read the result.
+The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` and `playbooks` folders, installed into `.llm_harness` in your home folder. The setup scripts first pull the latest changes when their folder is a git clone, then copy them there from the folder they sit in, keep a backup of the previous version, offer to install or update the optional code graph (CBM, which needs internet; checked in the background while the rest installs), install git when it is missing, and pause at the end so you can read the result. The harness goes in as `harness_core.py`, beside a small launcher (`harness_launcher.py`) installed as `harness.py`, which keeps the harness compiled in `__pycache__` so a run does not recompile it each time; the command you run stays `harness.py`.
 
 **Windows (PowerShell)**
 
@@ -297,7 +297,7 @@ Install codebase-memory-mcp (github.com/DeusData/codebase-memory-mcp) to enable 
 
 ## Repository layout
 
-- `harness.py`: the harness.
+- `harness.py`: the harness. `harness_launcher.py`: the launcher installed as `harness.py`, with the harness beside it as `harness_core.py`, so each run loads the harness already compiled.
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`.
 - `playbooks/`: the planning, review and newcomer-introduction procedures printed by `@PLAYBOOK`.

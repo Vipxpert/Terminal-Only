@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(install): the installed `harness.py` is now a small launcher (`harness_launcher.py` in the repository) and the harness itself sits beside it as `harness_core.py`; the launcher keeps the harness compiled in `__pycache__`, keyed by a hash of its bytes and Python's bytecode version, so a run no longer recompiles about 11,000 lines first (an empty run went from 0.22s to 0.05s in the Linux sandbox, a short script saves about 0.11s); every edit is seen whatever its size or time, overlapping runs never read half a file, any cache trouble compiles instead, and the command, the hooks and `INSTALL STALE` work as before
+
 - perf: a script runs with fewer git processes and less rescanning: definition detection is cached per line (a Scope probe on a large file scanned it two or three times), the merge drivers are read with one `git config` call instead of one per driver, and the footer looks the upstream branch up once instead of three times; a read-only script went from 12 git processes to 7 and from 0.79s to about 0.5s in the Linux sandbox, with nothing else changed
 
 - fix(run): an `@RUN` that wraps `sh -c "..."` with a `$` inside the double quotes prints `[QUOTING]`: the command already runs through a shell, which expands `$?` and variables first, so `exit $e` exited with the wrong status and once let a failing test pass before its commit

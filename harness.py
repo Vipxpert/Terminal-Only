@@ -19,6 +19,8 @@ WORKSPACE_NOTES_PATH = os.path.join(WORKSPACE_NOTES_DIR, "notes.md")
 GOAL_PATH = os.path.join(WORKSPACE_NOTES_DIR, "goal.md")
 SELF_PATH = os.path.abspath(__file__)
 SELF_DIR = os.path.dirname(SELF_PATH)
+# Comment (decision): installed, harness.py is the launcher (harness_launcher.py), which runs this code from harness_core.py in its own globals and names that file in HARNESS_CODE; SELF_PATH stays the file every caller runs, and CODE_PATH is the file holding this code, which install comparisons and the self-edit backup read
+CODE_PATH = os.path.abspath(globals().get("HARNESS_CODE") or __file__)
 RULES_PATH = os.path.join(SELF_DIR, "workflow_commands.txt")
 TREE_MASTER = "docs/trees/tree_master.txt"
 MAX_HISTORY, PROBE_CAP, XREF_CAP, LIST_CAP = 50, 500, 80, 400
@@ -1574,9 +1576,9 @@ def execute_ops(ops):
             if (pre.get(rel) or {}).get("raw") is None and os.path.isfile(rel) and run_git(["check-ignore", "-q", "--", rel])[0] == 0:
                 print("  [WARN] /%s is ignored by .gitignore: a commit naming it will fail unless the ignore rule is changed" % rel)
     tree_sync_reminder(live, pre)
-    if any(os.path.abspath(rel) == SELF_PATH for rel in live) and pre.get(os.path.relpath(SELF_PATH, ".").replace("\\", "/"), {}).get("raw"):
-        write_bytes(os.path.join(SELF_DIR, "harness.prev.py"), pre[os.path.relpath(SELF_PATH, ".").replace("\\", "/")]["raw"])
-        print("\n  NOTE: harness.py patched itself; the previous version is saved as harness.prev.py. If the harness misbehaves, copy that file over harness.py.")
+    if any(os.path.abspath(rel) == CODE_PATH for rel in live) and pre.get(os.path.relpath(CODE_PATH, ".").replace("\\", "/"), {}).get("raw"):
+        write_bytes(os.path.join(SELF_DIR, "harness.prev.py"), pre[os.path.relpath(CODE_PATH, ".").replace("\\", "/")]["raw"])
+        print("\n  NOTE: %s patched itself; the previous version is saved as harness.prev.py. If the harness misbehaves, copy that file over %s." % ((os.path.basename(CODE_PATH),) * 2))
 
     files_log = {}
     for rel in changed:
@@ -2210,10 +2212,10 @@ def install_stale_line():
     if MODE != "git" or INSPECT_DIR:
         return
     ws = os.path.abspath("harness.py")
-    if not os.path.isfile(ws) or os.path.normcase(ws) == os.path.normcase(SELF_PATH):
+    if not os.path.isfile(ws) or os.path.normcase(ws) in (os.path.normcase(SELF_PATH), os.path.normcase(CODE_PATH)):
         return
     try:
-        with open(ws, "rb") as a, open(SELF_PATH, "rb") as b:
+        with open(ws, "rb") as a, open(CODE_PATH, "rb") as b:
             same = hashlib.sha256(a.read()).digest() == hashlib.sha256(b.read()).digest()
     except OSError:
         return
@@ -10488,8 +10490,12 @@ INSTALL_FOLDERS = ("knowledge", "playbooks")
 
 
 def install_shipped(src):
-    """The files an install copies from the harness folder src, as (source path, path in the install folder): the harness, its rules, the launcher, the knowledge and playbooks folders and the Claude Code adapter's files."""
-    out = [(os.path.join(src, n), n) for n in ("harness.py", "workflow_commands.txt", "run.cmd" if os.name == "nt" else "run.sh")]
+    """The files an install copies from the harness folder src, as (source path, path in the install folder): the harness, its rules, the launcher, the knowledge and playbooks folders and the Claude Code adapter's files. With harness_launcher.py in src, the harness is installed as harness_core.py and the launcher as harness.py, as run.cmd and run.sh do."""
+    if os.path.isfile(os.path.join(src, "harness_launcher.py")):
+        out = [(os.path.join(src, "harness.py"), "harness_core.py"), (os.path.join(src, "harness_launcher.py"), "harness.py")]
+    else:
+        out = [(os.path.join(src, "harness.py"), "harness.py")]
+    out += [(os.path.join(src, n), n) for n in ("workflow_commands.txt", "run.cmd" if os.name == "nt" else "run.sh")]
     for folder in INSTALL_FOLDERS:
         for d, _, files in os.walk(os.path.join(src, folder)):
             out += [(os.path.join(d, f), os.path.relpath(os.path.join(d, f), src)) for f in sorted(files)]

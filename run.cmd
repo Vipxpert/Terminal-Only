@@ -83,7 +83,7 @@ for %%F in (harness.py workflow_commands.txt) do (
 )
 
 :: Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
-for %%F in (harness.py workflow_commands.txt) do (
+for %%F in (harness.py workflow_commands.txt harness_launcher.py) do (
     findstr /b /r /c:"<<<<<<< " /c:">>>>>>> " "%SOURCE_DIR%%%F" >nul 2>&1
     if not errorlevel 1 (
         echo ERROR: %%F has unresolved merge conflict markers, so nothing was installed. Finish the merge first.
@@ -91,7 +91,7 @@ for %%F in (harness.py workflow_commands.txt) do (
     )
 )
 call :getver "%SOURCE_DIR%harness.py" AVAILABLE
-call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
+if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_BEFORE) else call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
 echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%
 if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && (
     echo The installed harness is up to date with %SOURCE_DIR%
@@ -116,8 +116,13 @@ if not exist "%TEMP_DIR%" (
     goto :failed
 )
 
-copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness.py" >nul
-if errorlevel 1 goto :failed
+:: Comment (decision): with harness_launcher.py here, the harness goes in as harness_core.py and the launcher as harness.py, so each run loads the compiled harness from its cache instead of compiling it (harness_launcher.py says how)
+if exist "%SOURCE_DIR%harness_launcher.py" (
+    copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness_core.py" >nul || goto :failed
+    copy /y "%SOURCE_DIR%harness_launcher.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
+) else (
+    copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
+)
 copy /y "%SOURCE_DIR%workflow_commands.txt" "%TEMP_DIR%\workflow_commands.txt" >nul
 if errorlevel 1 goto :failed
 if exist "%SOURCE_DIR%knowledge\" (
@@ -152,14 +157,20 @@ if "%EXISTING%"=="1" (
     if errorlevel 1 goto :failed
     if exist "%TARGET_DIR%\harness.py" copy /y "%TARGET_DIR%\harness.py" "%BACKUP_DIR%\harness.py" >nul
     if errorlevel 1 goto :failed
+    if exist "%TARGET_DIR%\harness_core.py" copy /y "%TARGET_DIR%\harness_core.py" "%BACKUP_DIR%\harness_core.py" >nul || goto :failed
     if exist "%TARGET_DIR%\workflow_commands.txt" copy /y "%TARGET_DIR%\workflow_commands.txt" "%BACKUP_DIR%\workflow_commands.txt" >nul
     if errorlevel 1 goto :failed
 ) else (
     echo No existing harness installation detected. Installing...
 )
 
+:: Comment (order): the harness goes in before the launcher, so a launcher never starts without it; an install without the launcher removes a harness_core.py left from before only once its own harness.py is in place
+if exist "%TEMP_DIR%\harness_core.py" (
+    move /y "%TEMP_DIR%\harness_core.py" "%TARGET_DIR%\harness_core.py" >nul || goto :failed
+)
 move /y "%TEMP_DIR%\harness.py" "%TARGET_DIR%\harness.py" >nul
 if errorlevel 1 goto :failed
+if not exist "%SOURCE_DIR%harness_launcher.py" if exist "%TARGET_DIR%\harness_core.py" del /q "%TARGET_DIR%\harness_core.py"
 move /y "%TEMP_DIR%\workflow_commands.txt" "%TARGET_DIR%\workflow_commands.txt" >nul
 if errorlevel 1 goto :failed
 if exist "%TEMP_DIR%\knowledge\" (
@@ -214,7 +225,7 @@ if defined PULL_FAILED (
     echo Setup successful.
 )
 echo Harness installed at: %TARGET_DIR%
-call :getver "%TARGET_DIR%\harness.py" INSTALLED_NOW
+if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_NOW) else call :getver "%TARGET_DIR%\harness.py" INSTALLED_NOW
 echo Installed version now: %INSTALLED_NOW%
 if "%EXISTING%"=="1" echo Harness backup at: %BACKUP_DIR%
 if defined PULL_FAILED (

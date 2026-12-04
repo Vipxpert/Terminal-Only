@@ -31,7 +31,7 @@ def main():
     base = tempfile.mkdtemp(prefix="harness-launch-")
     src, home, fake = (os.path.join(base, n) for n in ("src", "home", "fakebin"))
     target = os.path.join(home, ".llm_harness")
-    for name in ("harness.py", "workflow_commands.txt", "run.sh"):
+    for name in ("harness.py", "harness_launcher.py", "workflow_commands.txt", "run.sh"):
         put(os.path.join(src, name), get(os.path.join(ROOT, name)).replace(b"\r\n", b"\n"))
     put(os.path.join(src, "knowledge", "a.txt"), b"knowledge v1\n")
     os.makedirs(fake)
@@ -52,7 +52,7 @@ def main():
     os.remove(os.path.join(target, "trust.json"))
     code, out = run(os.path.join(src, "run.sh"))
     recorded = get(os.path.join(target, "source_dir.txt")).decode().strip() if os.path.isfile(os.path.join(target, "source_dir.txt")) else ""
-    check("with nothing installed, run.sh installs the harness, the launcher and where it came from", code == 0 and get(os.path.join(target, "harness.py")) == get(os.path.join(src, "harness.py")) and os.path.isfile(os.path.join(target, "run.sh")) and os.path.realpath(recorded) == os.path.realpath(src), out)
+    check("with nothing installed, run.sh installs the harness, the launcher and where it came from", code == 0 and get(os.path.join(target, "harness.py")) == get(os.path.join(src, "harness_launcher.py")) and get(os.path.join(target, "harness_core.py")) == get(os.path.join(src, "harness.py")) and os.path.isfile(os.path.join(target, "run.sh")) and os.path.realpath(recorded) == os.path.realpath(src), out)
     code, out = run(os.path.join(src, "run.sh"))
     check("with nothing changed it says up to date and installs nothing", code == 0 and "up to date" in out and "Installed version now" not in out, out)
     put(os.path.join(src, "workflow_commands.txt"), get(os.path.join(src, "workflow_commands.txt")) + b"one more rule\n")
