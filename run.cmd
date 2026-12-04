@@ -97,9 +97,9 @@ if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=impor
     echo The installed harness is up to date with %SOURCE_DIR%
     goto :end
 )
-for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%I"
+for /f %%I in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%I"
 if not defined STAMP (
-    echo ERROR: PowerShell could not be started to read the date.
+    echo ERROR: Python could not be started to read the date.
     goto :failed
 )
 set "TEMP_DIR=%TARGET_DIR%\.setup-tmp-%STAMP%"
@@ -138,13 +138,14 @@ if exist "%TARGET_DIR%\harness.py" set "EXISTING=1"
 if exist "%TARGET_DIR%\workflow_commands.txt" set "EXISTING=1"
 
 echo.
-:: Comment (decision): LLM_SKIP_CBM=1 skips the CBM release check and download, for tests and offline installs
-if defined LLM_SKIP_CBM goto :cbm_done
-echo Checking Codebase Memory (CBM)...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $cbm=(Get-Command 'codebase-memory-mcp.exe' -ErrorAction SilentlyContinue).Source; if(-not $cbm){$candidate=Join-Path $env:LOCALAPPDATA 'Programs\codebase-memory-mcp\codebase-memory-mcp.exe'; if(Test-Path $candidate){$cbm=$candidate}}; try{$release=Invoke-RestMethod -Uri 'https://api.github.com/repos/DeusData/codebase-memory-mcp/releases/latest' -TimeoutSec 8; $latest=([string]$release.tag_name -replace '^v','')}catch{if($cbm){Write-Host 'CBM: GitHub unavailable or offline. Keeping the installed version.'}else{Write-Host 'CBM: GitHub unavailable or offline. Skipping CBM installation.'}; exit 0}; if($latest -notmatch '^\d+\.\d+\.\d+$'){Write-Host 'CBM: Latest version could not be identified. Leaving CBM unchanged.'; exit 0}; if($cbm){$output=(& $cbm --version 2>&1 | Out-String); $match=[regex]::Match($output,'\d+\.\d+\.\d+'); if(-not $match.Success){Write-Host 'CBM: Installed version could not be read safely. Leaving it unchanged.'; exit 0}; $installed=$match.Value; if([version]$installed -ge [version]$latest){Write-Host ('CBM: Installed version '+$installed+' is already at least latest '+$latest+'. Skipping.'); exit 0}; Write-Host ('CBM: Updating '+$installed+' to latest release '+$latest+'...')}else{Write-Host ('CBM: Not installed. Installing latest release '+$latest+'...')}; try{$installer=Join-Path '%TEMP_DIR%' 'cbm-install.ps1'; Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.ps1' -OutFile $installer -TimeoutSec 60; & $installer --skip-config; if($LASTEXITCODE -ne 0){Write-Warning 'CBM installer returned a failure code. Continuing with the existing CBM state.'}}catch{Write-Warning ('CBM installation/update failed: '+$_+'. Continuing with harness setup.')}"
-
-
-:cbm_done
+:: Comment (decision): the CBM check talks to GitHub and may download an installer, the slowest step of setup, so install_cbm.ps1 runs it in the background while git is checked and the files are installed, and setup waits for it before cleaning up; LLM_SKIP_CBM=1 skips it, for tests and offline installs
+if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
+    echo Checking Codebase Memory ^(CBM^) in the background...
+    set "CBM_STARTED=1"
+    start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%SOURCE_DIR%install_cbm.ps1" "%TEMP_DIR%"
+)
+:: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
+python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul
@@ -188,7 +189,8 @@ if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\open
     if exist "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled" del /q "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled"
     echo OpenCode: the Terminal-Only plugin was installed in %OC_BASE%\opencode\plugins\terminal-only
 )
-rd /s /q "%TEMP_DIR%" 2>nul
+if defined CBM_STARTED call :waitcbm
+if not defined CBM_RUNNING rd /s /q "%TEMP_DIR%" 2>nul
 >"%TARGET_DIR%\source_dir.txt" echo %SOURCE_DIR%
 if exist "%TARGET_DIR%\llm-harness.cmd" del /q "%TARGET_DIR%\llm-harness.cmd"
 :: Comment (decision): keep the five newest backups, since every update after an edit makes one
@@ -233,5 +235,22 @@ exit /b
 set "%~2=none"
 if not exist "%~1" exit /b 0
 set "%~2=unknown"
-for /f "delims=" %%V in ('powershell -NoProfile -Command "$m=[regex]::Match([IO.File]::ReadAllText('%~1'),'VERSION = .([0-9.]+).'); if($m.Success){$m.Groups[1].Value}"') do set "%~2=%%V"
+for /f "delims=" %%V in ('python -c "import re,sys; t=open(sys.argv[1],encoding='utf-8',errors='replace').read(); m=re.search(r'^VERSION = .([0-9.]+).',t,re.M); print(m.group(1) if m else 'unknown')" "%~1"') do set "%~2=%%V"
+exit /b 0
+
+:: Comment (decision): CBM runs in the background (install_cbm.ps1); its messages are shown once it is done, and after four minutes setup goes on and leaves the temporary folder for it
+:waitcbm
+set /a CBM_WAIT=0
+:waitcbm_loop
+if exist "%TEMP_DIR%\cbm.done" goto :waitcbm_show
+if %CBM_WAIT% geq 240 (
+    echo CBM: still running after four minutes; setup finishes without waiting for it.
+    set "CBM_RUNNING=1"
+    exit /b 0
+)
+set /a CBM_WAIT+=1
+ping -n 2 127.0.0.1 >nul
+goto :waitcbm_loop
+:waitcbm_show
+type "%TEMP_DIR%\cbm.log" 2>nul
 exit /b 0
