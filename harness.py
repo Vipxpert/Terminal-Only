@@ -8146,7 +8146,7 @@ def rule_hash(body):
 
 def agent_mode():
     """True when a host app (Claude Code first) runs the harness as its tool and sets LLM_HARNESS_AGENT; unset, the chat-browser flow is exactly as before."""
-    return bool(os.environ.get("LLM_HARNESS_AGENT", "").strip() or os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip())
+    return bool(os.environ.get("LLM_HARNESS_AGENT", "").strip() or os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip() or os.environ.get("CODEX_SESSION_ID", "").strip() or os.environ.get("CODEX_THREAD_ID", "").strip())
 
 
 def agent_audience():
@@ -9032,13 +9032,24 @@ def allow_match(pattern, rest):
 
 def host_session_id():
     """The host app's own session id in agent mode: LLM_HARNESS_HOST_SESSION when a host adapter sets it, else Claude Code's CLAUDE_CODE_SESSION_ID (given to its shell tools and hooks, and new after /clear); empty outside agent mode."""
-    return (os.environ.get("LLM_HARNESS_HOST_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("OPENCODE_SESSION_ID") or "").strip() if agent_mode() else ""
+    # Comment (decision): Codex gives every command CODEX_SESSION_ID (the root conversation, the same id its hooks receive) and CODEX_THREAD_ID (the thread running it); the session id comes first so subagent threads share their chat's turn and trust
+    return (os.environ.get("LLM_HARNESS_HOST_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or os.environ.get("OPENCODE_SESSION_ID") or "").strip() if agent_mode() else ""
+
+def hooks_missing_line():
+    """Codex runs a new or changed hook only after the user approves it in /hooks; until then no prompt turn is recorded for the chat and nothing guards it, which the chat cannot see, so every footer says so."""
+    hid = host_session_id()
+    if not hid or host_name() != "codex":
+        return
+    t = ((load_json(agent_turn_path(), {}) or {}).get("hosts") or {}).get(hid) or {}
+    if not t.get("turn"):
+        print("=== CODEX HOOKS NOT RUNNING: no prompt of Codex session %s reached the harness's prompt hook, so the auto-shell guard is off in this chat. Tell the user to open /hooks in Codex, review and trust the llm_harness hooks (needed after setup and after any change to them), then send a new prompt; if they are trusted already, the id Codex gives commands differs from the one its hooks get, which the harness needs to know ===" % hid)
+
 
 def host_name():
     """The host app's name for the session list: the LLM_HARNESS_AGENT value, or claude-code when it is only switched on (1, true, on) inside Claude Code."""
     v = os.environ.get("LLM_HARNESS_HOST", "").strip() or os.environ.get("LLM_HARNESS_AGENT", "").strip()
     if not v or v.lower() in ("1", "true", "yes", "on"):
-        return "claude-code" if os.environ.get("CLAUDE_CODE_SESSION_ID") else "opencode" if os.environ.get("OPENCODE_SESSION_ID") else "agent"
+        return "claude-code" if os.environ.get("CLAUDE_CODE_SESSION_ID") else "codex" if (os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")) else "opencode" if os.environ.get("OPENCODE_SESSION_ID") else "agent"
     return v
 
 def record_host(P):
@@ -9233,6 +9244,7 @@ def print_footer_body(state):
         upstream_line(CURRENT_SESSION)
         install_stale_line()
         trust_line()
+        hooks_missing_line()
         unpushed_age_line()
         account_hint()
     if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:

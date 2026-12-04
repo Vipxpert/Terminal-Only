@@ -5,6 +5,8 @@ import json, os, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
 
+AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
+
 
 def main():
     try:
@@ -13,17 +15,17 @@ def main():
             data = {}
     except (ValueError, OSError):
         data = {}
-    root = harness_root(str(data.get("cwd") or os.getcwd()))
+    root = harness_root(str(data.get("cwd") or os.getcwd())) or harness_root(os.getcwd())
     if not root:
         return 0
     harness = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
     env = dict(os.environ)
-    env.setdefault("LLM_HARNESS_AGENT", "claude-code")
+    env.setdefault("LLM_HARNESS_AGENT", AGENT)
     sid = str(data.get("session_id") or env.get("CLAUDE_CODE_SESSION_ID") or "")
     if sid:
         env["LLM_HARNESS_HOST_SESSION"] = sid
     args = [sys.executable, harness, "--workspace", root, "--compacted"] + (["--host", sid] if sid else [])
-    args.append("Claude Code compacted this chat (SessionStart %s) | High" % (data.get("source") or "compact"))
+    args.append("%s compacted this chat (SessionStart %s) | High" % ("Codex" if AGENT == "codex" else "Claude Code", data.get("source") or "compact"))
     try:
         p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
         out = p.stdout.decode("utf-8", "replace").strip()

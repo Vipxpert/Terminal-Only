@@ -8,6 +8,8 @@ import json, os, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
 
+AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
+
 
 def main():
     try:
@@ -18,17 +20,18 @@ def main():
         data = {}
     harness = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
     env = dict(os.environ)
-    env.setdefault("LLM_HARNESS_AGENT", "claude-code")
+    env.setdefault("LLM_HARNESS_AGENT", AGENT)
     sid = str(data.get("session_id") or env.get("CLAUDE_CODE_SESSION_ID") or "")
     if sid:
         env["LLM_HARNESS_HOST_SESSION"] = sid
-    root = harness_root(str(data.get("cwd") or os.getcwd()))
+    root = harness_root(str(data.get("cwd") or os.getcwd())) or harness_root(os.getcwd())
     if not root:
         # Comment (decision): not a Terminal-Only project, so stay silent and leave Claude Code as it is there
         return 0
     args = [sys.executable, harness, "--workspace", root, "--new-turn"]
-    if data.get("prompt_id"):
-        args.append(str(data["prompt_id"]))
+    pid = data.get("prompt_id") or data.get("turn_id")
+    if pid:
+        args.append(str(pid))
     try:
         p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
         out = p.stdout.decode("utf-8", "replace").strip()

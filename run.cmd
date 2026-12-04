@@ -182,6 +182,11 @@ if exist "%SOURCE_DIR%adapters\claude-code\" (
     copy /y "%SOURCE_DIR%adapters\claude-code\*.py" "%TARGET_DIR%\" >nul & copy /y "%SOURCE_DIR%adapters\claude-code\*.ps1" "%TARGET_DIR%\" >nul & copy /y "%SOURCE_DIR%adapters\claude-code\*.cmd" "%TARGET_DIR%\" >nul
     python "%TARGET_DIR%\install_hooks.py"
 )
+rem Codex uses the same hook launcher (copied just above) with the agent name codex; its installer writes nothing when Codex is not installed
+if exist "%SOURCE_DIR%adapters\codex\" (
+    copy /y "%SOURCE_DIR%adapters\codex\*.py" "%TARGET_DIR%\" >nul
+    python "%TARGET_DIR%\install_codex_hooks.py"
+)
 set "OC_BASE=%XDG_CONFIG_HOME%"
 if not defined OC_BASE set "OC_BASE=%USERPROFILE%\.config"
 if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\opencode\" (

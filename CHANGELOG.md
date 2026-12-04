@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(codex): auto-shell for Codex: setup registers the Claude Code adapter's hooks in `~/.codex/hooks.json` with the agent name codex (prompt briefing on UserPromptSubmit with its turn_id, a tool guard on every tool that allows only the harness call as Codex's Bash call, the compaction note on SessionStart compact), writing the same bytes each run so Codex's `/hooks` trust holds; the harness knows a Codex chat by `CODEX_SESSION_ID` or `CODEX_THREAD_ID` and says `CODEX HOOKS NOT RUNNING` in every footer until a prompt hook has run for it; the tool guard also checks the hook's own folder, so a call naming another working folder is still guarded (not yet validated in Codex)
+
 - feat(trust): a trusted chat may not change `.codex` or `.agents` either (Codex's and Antigravity's project settings and hooks), and the sandbox mounts them read-only like `.claude` and `.opencode`
 
 - fix(card): the Bash syntax card no longer sets a 120-line cap per script or pads the script with `# ---` lines; it only says that HARNESS_EOF alone on the last line ends the script

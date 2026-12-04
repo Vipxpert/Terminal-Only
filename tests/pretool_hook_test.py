@@ -17,7 +17,7 @@ def check(name, ok, out=""):
 def hook(cwd, tool, command=None, file_path="x.txt"):
     env = dict(os.environ, LLM_HARNESS_PATH=HARNESS)
     payload = {"cwd": cwd, "tool_name": tool, "tool_input": {"command": command} if command is not None else {"file_path": file_path}, "hook_event_name": "PreToolUse"}
-    p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env)
+    p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env, cwd=payload["cwd"])
     out = p.stdout.decode("utf-8", "replace")
     try:
         decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
@@ -77,7 +77,7 @@ def outside(base):
     def ask(tool, tin):
         env = dict(os.environ, LLM_HARNESS_PATH=HARNESS, LLM_HARNESS_HOME=home_dir)
         payload = {"cwd": base, "tool_name": tool, "tool_input": tin, "hook_event_name": "PreToolUse"}
-        p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env)
+        p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env, cwd=payload["cwd"])
         out = p.stdout.decode("utf-8", "replace")
         try:
             return out, json.loads(out)["hookSpecificOutput"]["permissionDecision"]

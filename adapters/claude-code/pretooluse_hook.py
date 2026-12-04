@@ -7,6 +7,9 @@ from harness_project import harness_root
 
 HARNESS = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 CALL = "@'<script>'@ | python '%s'" % HARNESS.replace("\\", "/")
+AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
+# Comment (decision): Codex names every shell call Bash (its classic shell and unified exec alike), though on Windows it runs PowerShell, so the harness call arrives as a Bash call there
+SHELL_TOOL = {"codex": "Bash"}.get(AGENT, "PowerShell")
 
 
 def decide(kind, reason):
@@ -104,7 +107,7 @@ def main():
         except ValueError:
             data = {}
         cwd = str(data.get("cwd") or os.getcwd())
-        root = harness_root(cwd)
+        root = harness_root(cwd) or harness_root(os.getcwd())
         tool = str(data.get("tool_name") or "")
         if not root:
             # Comment (decision): a chat started in the home folder is outside every project, so the guard never applied and it could edit a Terminal-Only project by its path; such a call is denied, and everything else there stays normal Claude Code
@@ -112,10 +115,10 @@ def main():
             if hit:
                 return decide("deny", "Terminal-Only auto-shell: this chat runs in %s, outside the Terminal-Only project %s, so the project's guard does not cover it and the %s call into that project is refused. Open the chat in %s itself (start Claude Code in that folder), where it works through the harness." % (cwd, hit, tool or "requested", hit))
             return 0
-        if tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
+        if AGENT == "claude-code" and tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
             # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
             return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
-        if tool == "PowerShell":
+        if tool == SHELL_TOOL:
             why = allowed_command(str((data.get("tool_input") or {}).get("command") or ""))
             if not why:
                 return decide("allow", "Terminal-Only auto-shell: the harness call")

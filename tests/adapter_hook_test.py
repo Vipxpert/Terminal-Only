@@ -2,7 +2,7 @@
 """Adapter-hook test for llm_harness: the Claude Code UserPromptSubmit hook script, fed the hook's JSON, starts a harness turn for that host session, and the same prompt_id again does not start a second turn."""
 import json, os, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters", "claude-code", "new_turn_hook.py")
 RESULTS = []
 
@@ -17,7 +17,7 @@ def check(name, ok, out=""):
 def hook(payload, harness=None):
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "LLM_HARNESS_HOST_SESSION")}
     env["LLM_HARNESS_PATH"] = harness or HARNESS
-    p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90, env=env)
+    p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90, env=env, cwd=payload["cwd"])
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 

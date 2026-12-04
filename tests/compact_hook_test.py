@@ -25,7 +25,7 @@ def run(ws, session, host):
 
 def hook(cwd, sid):
     env = dict(os.environ, LLM_HARNESS_PATH=HARNESS)
-    p = subprocess.run([sys.executable, HOOK], input=json.dumps({"session_id": sid, "cwd": cwd, "source": "compact", "hook_event_name": "SessionStart"}).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env)
+    p = subprocess.run([sys.executable, HOOK], input=json.dumps({"session_id": sid, "cwd": cwd, "source": "compact", "hook_event_name": "SessionStart"}).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env, cwd=cwd)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 

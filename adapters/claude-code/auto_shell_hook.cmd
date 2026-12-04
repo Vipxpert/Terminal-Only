@@ -18,5 +18,5 @@ if /i "%PARENT%"=="%DIR%" exit /b 0
 set "DIR=%PARENT%"
 goto :walk
 :hand
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0auto_shell_hook.ps1" %MODE%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0auto_shell_hook.ps1" %MODE% %2
 exit /b %ERRORLEVEL%

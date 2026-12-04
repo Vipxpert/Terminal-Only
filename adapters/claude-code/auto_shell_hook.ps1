@@ -1,6 +1,7 @@
 # /llm_harness/adapters/claude-code/auto_shell_hook.ps1
 # Terminal-Only auto-shell hook launcher for Claude Code (both hooks run through it). It finds the Terminal-Only project from the hook's working folder without Python: outside such a project it exits at once and says nothing; inside one it hands the hook input to the Python hook, and when Python cannot be found, cannot start or fails, it blocks only that project.
-param([string]$Mode = 'pretool')
+param([string]$Mode = 'pretool', [string]$Agent = 'claude-code')
+if ($Agent -notmatch '^[a-z-]+$') { $Agent = 'claude-code' }
 $utf8 = New-Object System.Text.UTF8Encoding $false
 [Console]::InputEncoding = $utf8
 [Console]::OutputEncoding = $utf8
@@ -28,6 +29,8 @@ try {
     try { $cwd = ($raw | ConvertFrom-Json).cwd } catch { }
     if (-not $cwd) { $cwd = (Get-Location).Path }
     $root = Find-HarnessRoot $cwd
+    # Comment (invariant): Codex may report a tool call's own working folder as cwd, so a call aimed outside the project would look unguarded; the hook runs in the chat's folder, which is checked too
+    if (-not $root) { $root = Find-HarnessRoot (Get-Location).Path }
 } catch { exit 0 }
 # Comment (decision): the home and temp folders are outside every project, but a chat started there can still name a project's files, so their tool calls go to the Python check, which refuses only calls into a Terminal-Only project; when that check cannot run, nothing is blocked there
 $outside = $false
@@ -65,7 +68,7 @@ if (-not (Test-Path -LiteralPath $hook)) { Block "the hook script $hook is missi
 try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $py.Source
-    $psi.Arguments = '"' + $hook + '"'
+    $psi.Arguments = '"' + $hook + '" ' + $Agent
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
