@@ -10993,6 +10993,31 @@ def arg_value(name):
     args = sys.argv[1:]
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
 
+def bash_like_shell():
+    """True when python was started from Git Bash (MSYS) or another POSIX shell."""
+    if os.environ.get("MSYSTEM"):
+        return True
+    return os.path.basename(os.environ.get("SHELL") or "").lower() in ("bash", "zsh", "sh", "bash.exe", "sh.exe")
+
+
+def empty_script_help():
+    me = os.path.abspath(__file__)
+    print("=== llm_harness v%s | EMPTY SCRIPT: nothing reached the harness, so nothing was run ===" % VERSION)
+    if bash_like_shell():
+        print("  This terminal is %s, where a PowerShell here-string (@'...'@ | python ...) never reaches python. Paste the script in this form instead:" % ("Git Bash (%s)" % os.environ["MSYSTEM"] if os.environ.get("MSYSTEM") else "a POSIX shell"))
+        print("    python '%s' <<'EOF'" % me)
+        print("    @SCRIPT [...]")
+        print("    ...the script's lines...")
+        print("    EOF")
+        print("  -> for the AI: this user's terminal is Bash; hand them every script in that heredoc form (the line EOF alone ends it).")
+    else:
+        print("  Paste the whole script piped into the harness, its first line @SCRIPT and its second @WORKSPACE:")
+        print("    @'")
+        print("    @SCRIPT [...]")
+        print("    ...the script's lines...")
+        print("    '@ | python '%s'" % me)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -11050,6 +11075,9 @@ def main():
         handshake(arg_value("--workspace"), shell)
         return
     raw_txt = decode_payload(sys.stdin.buffer.read())
+    # Comment (decision): a PowerShell here-string pasted into Git Bash never reaches python, so the harness got nothing and ran in whatever folder the terminal was in; an empty script now stops at once and shows the form that works in the user's shell
+    if not raw_txt.strip():
+        return empty_script_help()
     start_tty_focus()
     P = parse_payload(raw_txt)
     if agent_mode():

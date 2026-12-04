@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(cli): an empty script (a PowerShell here-string pasted into Git Bash, which never reaches python) stops at once instead of running in the terminal's folder, and shows the form that works there: the `<<'EOF'` heredoc in Git Bash or another POSIX shell, the here-string in PowerShell
+
 - feat(trust): switching trust on in a folder without git, or in a repository with no commit, makes a local repository on main with one snapshot commit (node_modules, .venv, venv and __pycache__ left out; your git identity or this machine's user; signing off there), so trusted work always has a checkpoint and nothing asks for a sign-in; git is installed first when missing (winget on Windows, Homebrew on macOS)
 
 - perf(install): run.cmd and run.sh run the CBM check in the background while git is checked and the files are installed, and run.cmd reads the version and date with Python instead of starting PowerShell for each
