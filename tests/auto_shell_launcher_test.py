@@ -19,7 +19,19 @@ def main():
     if os.name != "nt" or not shutil.which("powershell"):
         print("SKIP the hook launcher needs Windows cmd and PowerShell")
         return
-    home = tempfile.mkdtemp(prefix="harness-launch-home-")
+    # Comment (workaround): the temp folder sits under the real home, which the hooks stop treating as home once USERPROFILE points at the fake one; a real home holding harness state then looked like the project, so the fake home goes where no folder above it has harness state
+    home = None
+    for parent in (os.path.splitdrive(ROOT)[0] + os.sep, tempfile.gettempdir()):
+        if not clean_above(parent):
+            continue
+        try:
+            home = tempfile.mkdtemp(prefix="harness-launch-home-", dir=parent)
+            break
+        except OSError:
+            continue
+    if not home:
+        print("SKIP every place for a fake home has harness state in a folder above it")
+        return
     hh = os.path.join(home, ".llm_harness-data")
     proj = os.path.join(home, "work", "app")
     os.makedirs(os.path.join(proj, ".llm_harness"))
@@ -47,7 +59,21 @@ def main():
     check("in a project the compaction mode returns the auto-shell context", code == 0 and "MODE: auto-shell" in out, (code, out, err))
     code, out, err = run("compact", comp, proj, py="no-such-python-here")
     check("the compaction mode never blocks, even with a broken Python", code == 0 and "deny" not in out and "not recorded" in err, (code, out, err))
+    shutil.rmtree(home, ignore_errors=True)
     sys.exit(0 if all(RESULTS) else 1)
+
+
+def clean_above(folder):
+    """True when neither folder nor any folder above it has harness state (.llm_harness/ without harness.py, or .git/llm_harness/)."""
+    cur = os.path.abspath(folder)
+    while True:
+        mem = os.path.join(cur, ".llm_harness")
+        if (os.path.isdir(mem) and not os.path.isfile(os.path.join(mem, "harness.py"))) or os.path.isdir(os.path.join(cur, ".git", "llm_harness")):
+            return False
+        up = os.path.dirname(cur)
+        if up == cur:
+            return True
+        cur = up
 
 
 if __name__ == "__main__":
