@@ -10,6 +10,14 @@ if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
 :: Comment (constraint): an install replaces the copy in the install folder while it runs, and cmd reads a batch file as it runs, so each hand-over and its exit /b stay on one line
 if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* & exit /b
 if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* & exit /b
+:: Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
+if not defined LLM_HARNESS_INSTALLING (
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0." 2>nul
+    if errorlevel 3 (
+        if defined LLM_HARNESS_PAUSE pause
+        exit /b 1
+    )
+)
 :: Comment (order): pull before anything is staged, then start this script again from the top, because the pull may replace this very file and cmd reads a batch file as it runs; LLM_SETUP_PULLED stops the second run from pulling again
 if defined LLM_SETUP_PULLED goto :start
 if not exist "%~dp0.git" goto :start

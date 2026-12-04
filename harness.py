@@ -2106,7 +2106,11 @@ def install_stale_line():
     except OSError:
         return
     if not same:
-        print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
+        held = install_blocked(".")
+        if held:
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the launcher installs it after the user's --trust review and keep ===" % (SELF_PATH, held))
+        else:
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
 
 
 def unpushed_age_line():
@@ -8311,7 +8315,7 @@ def trust_run_text(t, for_user=False):
     """What a trusted chat's @RUN may run, for the user's trust line or the AI's footer."""
     sb = t.get("sandbox")
     if sb and for_user:
-        return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, the project folder only, with .git and the harness's state read-only, and no network except for a dependency install or uninstall (npm ci, pip install, dotnet restore and the like), which gets it for that one command, so its install scripts could send the project's files out; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
+        return "Its @RUN runs any command, only inside the sandbox container %s (image %s): Linux, the project folder only, with .git and the harness's state read-only, and no network except for a dependency install or uninstall (npm ci, pip install, dotnet restore and the like), which gets it for that one command: then the container reaches the internet and this machine's local network, as does anything an earlier @RUN left running in it, so install scripts could send the project's files out; the package cache volume is shared with your other projects' sandboxes; if Docker stops, @RUN waits for you." % (sb["container"], sb["image"])
     if sb:
         return "(@RUN runs any command inside the %s sandbox: Linux, only the project folder, with .git and the harness's state read-only, and no network except a dependency install or uninstall given as the whole @RUN (npm ci or install, pip install -r, dotnet restore or add package, cargo fetch, go mod download, bundle install, composer install, flutter pub get and the like), which gets the network for that command; Windows programs such as python.exe are not there, so use python3 and the like)" % sb["image"]
     if for_user:
@@ -9915,6 +9919,14 @@ def install_blocked(src):
     return None
 
 
+def install_refusal(src):
+    """The launcher's refusal line when install_blocked(src) says no, else None; run.cmd and run.sh also ask it before a first install, which runs the folder's own files."""
+    why = install_blocked(src)
+    if not why:
+        return None
+    return "  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness stays as it is. Review it first: %s --workspace '%s' --trust review (then keep or discard)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
+
+
 def launch_cli():
     """The launcher's entry (run.cmd, run.sh): brings this install up to date from the harness folder it came from, unless install_blocked says no, then opens the menu; --install-only stops before the menu. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
     only = "--install-only" in sys.argv[1:]
@@ -9933,9 +9945,9 @@ def launch_cli():
         print("  [NOT UPDATED] no harness folder to update from (%s): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once" % (src or "none recorded"))
         rc = 1
     else:
-        why = install_blocked(src)
-        if why:
-            print("  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness runs as it is. Review it first: %s --workspace '%s' --trust review (then keep or discard)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src)))
+        refusal = install_refusal(src)
+        if refusal:
+            print(refusal)
             rc = 1
         else:
             env = dict(os.environ, LLM_HARNESS_INSTALLING="1", NO_PAUSE="1")

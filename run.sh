@@ -14,6 +14,12 @@ if [ "${LLM_HARNESS_INSTALLING:-0}" != "1" ] && [ -f "$HOME/.llm_harness/run.sh"
     LLM_HARNESS_SOURCE="$SELF_DIR" exec "$PY" "$HOME/.llm_harness/harness.py" --launch "$@"
 fi
 if [ "${1:-}" = "--install-only" ]; then shift; fi
+# Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
+if [ "${LLM_HARNESS_INSTALLING:-0}" != "1" ]; then
+    GATE=0
+    "$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "$SELF_DIR/harness.py" "$SELF_DIR" 2>/dev/null || GATE=$?
+    if [ "$GATE" = "3" ]; then exit 1; fi
+fi
 
 TEMP_DIR=""
 

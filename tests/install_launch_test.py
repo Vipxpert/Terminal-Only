@@ -46,6 +46,10 @@ def main():
         p = subprocess.run(["sh", script, "--install-only"], cwd=base, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
         return p.returncode, p.stdout.decode("utf-8", "replace")
 
+    put(os.path.join(target, "trust.json"), json.dumps({os.path.normcase(os.path.realpath(src)): {"checkpoint": {"branch": "trust/s-0"}}}).encode())
+    code, out = run(os.path.join(src, "run.sh"))
+    check("a first install is refused too while trusted work waits for review, and installs nothing", code != 0 and "[NOT UPDATED]" in out and not os.path.exists(os.path.join(target, "harness.py")), out)
+    os.remove(os.path.join(target, "trust.json"))
     code, out = run(os.path.join(src, "run.sh"))
     recorded = get(os.path.join(target, "source_dir.txt")).decode().strip() if os.path.isfile(os.path.join(target, "source_dir.txt")) else ""
     check("with nothing installed, run.sh installs the harness, the launcher and where it came from", code == 0 and get(os.path.join(target, "harness.py")) == get(os.path.join(src, "harness.py")) and os.path.isfile(os.path.join(target, "run.sh")) and os.path.realpath(recorded) == os.path.realpath(src), out)
