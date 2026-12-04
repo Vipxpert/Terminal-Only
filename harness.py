@@ -8407,8 +8407,8 @@ def trust_for(session):
     return t
 
 
-def trusted_pull(t):
-    """A trusted chat's plain @GIT_PULL: fast-forward its checkpoint branch, and the user's branch it started from, to that branch's upstream, while the checkpoint holds no commits of its own. -> True when pulled or already up to date."""
+def trusted_pull(t, mode=""):
+    """A trusted chat's @GIT_PULL: while the checkpoint holds no commits of its own, fast-forward it, and the user's branch it started from, to that branch's upstream; with 'merge' and a branch that diverged, a merge commit only when git previews it clean. -> True when pulled or already up to date."""
     cp = t.get("checkpoint") or {}
     base = cp.get("base_branch")
     if not base or MODE != "git":
@@ -8428,13 +8428,25 @@ def trusted_pull(t):
         print("  [PULL] already up to date with %s" % up)
         return True
     own = len(run_git(["log", "--format=%h", "%s..HEAD" % cp["base_sha"]])[1].split())
-    # Comment (invariant): the review lists base_sha..checkpoint as the chat's work, so a trusted pull only fast-forwards and then moves base_sha with it; a merge or rebase would mix the user's commits into what they review, so it waits for the user
-    if own or ahead:
-        print("  [PULL REFUSED] %s, so a fast-forward to %s is impossible. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls." % ("this checkpoint already holds %d commit(s) of its own" % own if own else "%s has %d commit(s) %s lacks" % (base, ahead, up), up))
+    # Comment (invariant): the review lists base_sha..checkpoint as the chat's work, so a trusted pull runs only while that range is empty and then moves base_sha to the new head; pulling onto the chat's own commits would mix the user's commits into what they review, so it waits for the user
+    if own:
+        print("  [PULL REFUSED] this checkpoint already holds %d commit(s) of its own, so pulling now would mix the user's commits into what they review. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls." % own)
         return False
+    if ahead:
+        rc, out, _ = run_git(["merge-tree", "--write-tree", "--name-only", "HEAD", up])
+        clash = []
+        # Comment (constraint): with --name-only, merge-tree prints the tree id, the conflicted paths, a blank line, then its informational messages; only the paths belong in the refusal
+        for line in (out.splitlines()[1:] if rc == 1 else []):
+            if not line.strip():
+                break
+            clash.append(line.strip())
+        # Comment (decision): the user's branch holding unpushed commits while GitHub has the user's own web edits is the usual case (seen 2026-12-05), so a clean merge is allowed; a rebase would rewrite the user's commits and a conflicting merge needs the user's judgment, so both wait
+        if mode != "merge" or rc != 0:
+            print("  [PULL REFUSED] %s has %d commit(s) %s lacks and %s has %d new one(s), so a fast-forward is impossible (%s). Nothing changed: %s" % (base, ahead, up, up, behind, "merging them would be clean" if rc == 0 else "merging them would conflict in: %s" % ", ".join(clash[:8]) if rc == 1 else "this git cannot preview the merge", "send '@GIT_PULL merge' to merge them on the checkpoint" if rc == 0 else "tell the user, who merges at their terminal"))
+            return False
     files = run_git(["diff", "--name-only", "HEAD...%s" % up])[1].splitlines()
     parked = park_tokens(files)
-    rc, out, err = run_git(["merge", "--ff-only", up])
+    rc, out, err = run_git(["merge", "--no-edit", up] if ahead else ["merge", "--ff-only", up])
     tokens_note = unpark_tokens(parked, rc == 0) if parked else ""
     if rc:
         print("  [PULL FAILED] %s. Nothing changed." % ((err or out).splitlines()[-1] if (err or out) else "exit code %d" % rc))
@@ -8445,7 +8457,7 @@ def trusted_pull(t):
     cp["base_sha"] = head
     t["checkpoint"] = cp
     save_trust(trust_key(), t)
-    print("  [PULLED] fast-forwarded %d commit(s) from %s into the checkpoint %s%s; the review still lists only this chat's own commits" % (behind, up, cp["branch"], " and the user's %s" % base if moved else ""))
+    print("  [PULLED] %s %d commit(s) from %s into the checkpoint %s%s; the review still lists only this chat's own commits" % ("merged" if ahead else "fast-forwarded", behind, up, cp["branch"], " and the user's %s" % base if moved else ""))
     if tokens_note:
         print("  -> .llm_harness/tokens.json: the local token counts were set aside for the pull and %s (still uncommitted)" % tokens_note)
     return True
@@ -9037,7 +9049,7 @@ def trust_line():
     if t and t.get("checkpoint"):
         print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s; the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"]))
     if t:
-        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a pull that is not a plain fast-forward (@GIT_PULL brings in the user's own upstream commits), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
+        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
 
 
 def trust_cli():
@@ -9132,7 +9144,7 @@ def trust_cli():
                 print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: %s" % trust_offer(word))
     t = data.get(key)
     if t and (t.get("until") is None or float(t["until"]) > time.time()):
-        print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, any pull but a plain fast-forward, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
+        print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, a rebase or conflicting pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
     else:
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))
     cp = (data.get(key) or {}).get("checkpoint")
@@ -11555,8 +11567,8 @@ def main():
         print("  [REFUSED] @UNDO must be in its own script (probes, searches, notes and @RUN may ride along). No changes were made.")
         print("  -> resend the undo and the other changes as separate scripts with consecutive numbers.")
     # Comment (decision): a trusted chat sat on a checkpoint branch with no upstream and could not bring in the user's own GitHub edits, so the user had to switch trust off, pull and trust again; a plain @GIT_PULL is a fast-forward of the user's own upstream, which trusted_pull allows
-    elif (P["git"] or P["git_init"]) and agent_mode() and trusted and (P["git_init"] or any(op["kind"] not in TRUST_GIT_KINDS and not (op["kind"] == "pull" and not op.get("arg")) for op in P["git"])):
-        print("  [REFUSED] trusted auto-shell: only commits, folds and a plain fast-forward @GIT_PULL run from this chat; push, a merge or rebase pull, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.")
+    elif (P["git"] or P["git_init"]) and agent_mode() and trusted and (P["git_init"] or any(op["kind"] not in TRUST_GIT_KINDS and not (op["kind"] == "pull" and (op.get("arg") or "").lower() in ("", "merge")) for op in P["git"])):
+        print("  [REFUSED] trusted auto-shell: only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat; push, a rebase pull, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.")
         print("  -> resend the commit and the edits without those lines, and tell the user what waits for them.")
     elif (P["git"] or P["git_init"]) and agent_mode() and not trusted:
         print("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.")
@@ -11575,7 +11587,7 @@ def main():
             if git_ok and git_rest:
                 state["committed_through"] = P["num"] - 1 if P["ops"] else P["num"]
             if git_ok and repo_ops:
-                git_ok = trusted_pull(trusted) if trusted and agent_mode() else run_repo_ops(repo_ops)
+                git_ok = trusted_pull(trusted, (repo_ops[0].get("arg") or "").lower()) if trusted and agent_mode() else run_repo_ops(repo_ops)
         if P["undo"]:
             for spec in P["undo"]:
                 undo_attached(spec, state)

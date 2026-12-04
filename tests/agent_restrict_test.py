@@ -91,7 +91,7 @@ def main():
     check("a new prompt lists the unreviewed trusted commits, new ones marked", "UNREVIEWED TRUSTED WORK" in o1 and "  NEW " in o1 and "fix: trusted change" in o1, o1)
     check("the next prompt no longer marks them new", "UNREVIEWED TRUSTED WORK" in o2 and "  NEW " not in o2, o2)
     out = run(tw, AGENT, "@GIT_PUSH")
-    check("push still waits for the user", "only commits, folds and a plain fast-forward @GIT_PULL run from this chat" in out, out)
+    check("push still waits for the user", "only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat" in out, out)
     out = run(tw, AGENT, "@NEW_FILE /.llm_harness/x.txt", "x", "@END_NEW_FILE")
     check("a trusted chat cannot change the harness's own files", "may not change /.llm_harness/x.txt" in out and not os.path.exists(os.path.join(tw, ".llm_harness", "x.txt")), out)
     out = run(tw, AGENT, "@TAKEOVER beta")
