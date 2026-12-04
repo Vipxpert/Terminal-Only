@@ -247,6 +247,7 @@
     ├── concurrency_test.py (Starts many harness processes at once against a temporary workspace and checks that every script got a unique number, the state stayed consistent and every change landed)
     ├── depth_test.py (One glob rule for @FIND, @GREP, @LIST_RECURSIVE and @TEXT_REPLACE, and '| depth N' on each)
     ├── handoff_test.py (Session aims, release and commit guards for uncommitted work, hand-over, shared-file warning, messages, scope requests, the brake and the user's --release / --unbrake, in a git workspace)
+    ├── install_cbm_test.py (Windows: install_cbm.ps1, as run.cmd starts it in the background, always leaves cbm.done and logs what it did with CBM)
     ├── line_edits_test.py (+++ [LINE EDITS] +++: replace, delete and insert by line number inside the matched OLD CODE; refusals for out-of-range, double edits and non-matching blocks; undo)
     ├── matcher_test.py (OLD CODE found anywhere beats NEW CODE in the scope, whitespace inside lines is tolerated, malformed hints fit the problem, # Stage changes remind only where the trees track them)
     ├── notes_scope_test.py (Notes for every chat or aimed at chosen chats and name patterns: footers, listings with audiences, edits that keep or change the audience)
