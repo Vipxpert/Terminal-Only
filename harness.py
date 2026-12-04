@@ -9122,7 +9122,9 @@ def new_turn_cli():
     with state_lock():
         data = load_json(agent_turn_path(), {}) or {}
         t = data.setdefault("hosts", {}).setdefault(hid, {"turn": 0, "events": []})
-        if event and event in t.get("events", []):
+        # Comment (decision): --last-only compares with the previous event alone, for a host whose prompt key repeats when the user repeats a prompt (Antigravity keys a prompt by the user's input, so a second "yes" later in the chat must still brief)
+        seen = t.get("events", [])[-1:] if "--last-only" in args else t.get("events", [])
+        if event and event in seen:
             print("AGENT TURN %d continues (event %s was already counted)" % (t.get("turn", 0), event))
             return
         t["turn"] = t.get("turn", 0) + 1

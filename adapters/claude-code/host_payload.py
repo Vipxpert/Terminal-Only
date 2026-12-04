@@ -18,7 +18,7 @@ def fields(agent, data):
     # Comment (decision): PreInvocation runs before every model invocation of a prompt, not once per prompt, so the turn key is the conversation plus the user's input: the model's further steps on one prompt reuse its turn; the same text sent again right after counts as the same prompt and is not briefed twice
     pid = "%s:%s" % (sid, hashlib.sha1(str(text).encode("utf-8", "replace")).hexdigest()[:16]) if sid and text is not None else None
     # Comment (invariant): run_command's own Cwd is where that command runs, not the chat's folder, so it never decides which project guards the call
-    return {"session_id": sid, "prompt_id": pid, "cwd": data.get("cwd") or (paths[0] if paths else None), "tool_name": call.get("name"), "tool_input": args, "command": args.get("CommandLine")}
+    return {"session_id": sid, "prompt_id": pid, "cwd": data.get("cwd") or (paths[0] if paths else None), "tool_name": call.get("name"), "tool_input": args, "command": args.get("CommandLine"), "last_only": True}
 
 
 def tool_decision(agent, kind, reason):

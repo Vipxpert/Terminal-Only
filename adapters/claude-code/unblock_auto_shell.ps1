@@ -9,6 +9,51 @@ function Test-Ours($hook) {
     foreach ($m in $marks) { if ($text -like "*$m*") { return $true } }
     return $false
 }
+function Remove-OursFrom($s) {
+    $n = 0
+    if (($s.PSObject.Properties.Name -contains 'hooks') -and $s.hooks) {
+        foreach ($ev in @($s.hooks.PSObject.Properties.Name)) {
+            $kept = @()
+            foreach ($g in @($s.hooks.$ev)) {
+                if ($g.PSObject.Properties.Name -contains 'hooks') {
+                    $hs = @()
+                    foreach ($h in @($g.hooks)) { if (Test-Ours $h) { $n++ } else { $hs += $h } }
+                    if ($hs.Count -eq 0) { continue }
+                    $g.hooks = $hs
+                }
+                $kept += $g
+            }
+            if ($kept.Count -eq 0) { $s.hooks.PSObject.Properties.Remove($ev) } else { $s.hooks.$ev = $kept }
+        }
+    }
+    return $n
+}
+# Comment (decision): Codex and Antigravity start the same launcher from their own hook files, so the emergency exit clears those too; a file that cannot be read is left as it is
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+$codexHooks = Join-Path $codexHome 'hooks.json'
+if (Test-Path -LiteralPath $codexHooks) {
+    try {
+        $c = [IO.File]::ReadAllText($codexHooks, $utf8) | ConvertFrom-Json
+        $n = Remove-OursFrom $c
+        if ($n -gt 0) {
+            Copy-Item -LiteralPath $codexHooks -Destination ($codexHooks + '.llm_harness-unblock-backup') -Force
+            [IO.File]::WriteAllText($codexHooks, (ConvertTo-Json -InputObject $c -Depth 32), $utf8)
+            Write-Output "Codex: removed $n Terminal-Only hook(s) from $codexHooks. Restart Codex. Run run.cmd again to reinstall them."
+        }
+    } catch { Write-Output "Codex: $codexHooks could not be read, so it was left untouched." }
+}
+$agHooks = Join-Path $env:USERPROFILE '.gemini\config\hooks.json'
+if (Test-Path -LiteralPath $agHooks) {
+    try {
+        $a = [IO.File]::ReadAllText($agHooks, $utf8) | ConvertFrom-Json
+        if ($a.PSObject.Properties.Name -contains 'llm-harness') {
+            Copy-Item -LiteralPath $agHooks -Destination ($agHooks + '.llm_harness-unblock-backup') -Force
+            $a.PSObject.Properties.Remove('llm-harness')
+            [IO.File]::WriteAllText($agHooks, (ConvertTo-Json -InputObject $a -Depth 32), $utf8)
+            Write-Output "Antigravity: removed the llm-harness hooks from $agHooks. Restart Antigravity. Run run.cmd again to reinstall them."
+        }
+    } catch { Write-Output "Antigravity: $agHooks could not be read, so it was left untouched." }
+}
 $ocBase = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }
 $ocPlugin = Join-Path $ocBase 'opencode\plugins\terminal-only\index.ts'
 if (Test-Path -LiteralPath $ocPlugin) {
@@ -25,22 +70,7 @@ catch {
     exit 1
 }
 Copy-Item -LiteralPath $Settings -Destination ($Settings + '.llm_harness-unblock-backup') -Force
-$removed = 0
-if (($s.PSObject.Properties.Name -contains 'hooks') -and $s.hooks) {
-    foreach ($ev in @($s.hooks.PSObject.Properties.Name)) {
-        $kept = @()
-        foreach ($g in @($s.hooks.$ev)) {
-            if ($g.PSObject.Properties.Name -contains 'hooks') {
-                $hs = @()
-                foreach ($h in @($g.hooks)) { if (Test-Ours $h) { $removed++ } else { $hs += $h } }
-                if ($hs.Count -eq 0) { continue }
-                $g.hooks = $hs
-            }
-            $kept += $g
-        }
-        if ($kept.Count -eq 0) { $s.hooks.PSObject.Properties.Remove($ev) } else { $s.hooks.$ev = $kept }
-    }
-}
+$removed = Remove-OursFrom $s
 $json = ConvertTo-Json -InputObject $s -Depth 32
 [IO.File]::WriteAllText($Settings, $json, $utf8)
 Write-Output "Removed $removed Terminal-Only hook(s) from $Settings (backup: $Settings.llm_harness-unblock-backup). Restart Claude Code. Run run.cmd again to reinstall them."

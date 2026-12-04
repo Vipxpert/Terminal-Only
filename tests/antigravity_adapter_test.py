@@ -35,7 +35,7 @@ def hook(name, payload, cwd):
 
 def installer(base):
     gemini = os.path.join(base, ".gemini")
-    os.makedirs(gemini)
+    os.makedirs(os.path.join(gemini, "antigravity"))
     hf = os.path.join(gemini, "config", "hooks.json")
     hd = os.path.join(base, "x y", "hooks")
     run = lambda *a: subprocess.run([sys.executable, INSTALLER, "--any-os", "--hooks-file", hf, "--hooks-dir", hd] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
@@ -59,6 +59,11 @@ def installer(base):
     gone = os.path.join(base, "nowhere", ".gemini", "config", "hooks.json")
     out = subprocess.run([sys.executable, INSTALLER, "--any-os", "--hooks-file", gone], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     check("without Antigravity's folder nothing is written", not os.path.exists(gone) and "nothing was installed" in out, out)
+    cli = os.path.join(base, "cli", ".gemini")
+    os.makedirs(cli)
+    hf2 = os.path.join(cli, "config", "hooks.json")
+    out = subprocess.run([sys.executable, INSTALLER, "--any-os", "--hooks-file", hf2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    check("a ~/.gemini with neither Antigravity folder (Gemini CLI alone) gets nothing", not os.path.exists(hf2) and "nothing was installed" in out, out)
 
 
 def main():
@@ -92,6 +97,8 @@ def main():
     check("a further model step on the same prompt starts no new turn", "AGENT TURN 2" not in out, out)
     out, a3 = prompt("next task", 3)
     check("a new prompt starts the next turn", "AGENT TURN 2" in out, out)
+    out, a4 = prompt("hello", 4)
+    check("a prompt that repeats an earlier one later in the chat still starts a turn", "AGENT TURN 3" in out, out)
     text = "@SCRIPT [P: ag]\n@WORKSPACE %s\n@SESSION ag | antigravity adapter test\n@LIST_DIR /\n" % proj
     run = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=clean_env(LLM_HARNESS_AGENT="antigravity", LLM_HARNESS_HOST_SESSION="ag1"), timeout=120).stdout.decode("utf-8", "replace")
     check("a harness run with the opening's variables is that Antigravity session", "host: antigravity session ag1" in run, run)

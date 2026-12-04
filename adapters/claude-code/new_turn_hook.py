@@ -34,6 +34,8 @@ def main():
     pid = f["prompt_id"]
     if pid:
         args.append(str(pid))
+        if f.get("last_only"):
+            args.append("--last-only")
     try:
         p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
         out = p.stdout.decode("utf-8", "replace").strip()

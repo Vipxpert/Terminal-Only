@@ -27,8 +27,9 @@ def main(argv):
         print("Antigravity auto-shell: Windows only for now (its tool guard allows the PowerShell harness call); skipped.")
         return 0
     gemini = os.path.dirname(os.path.dirname(target))
-    if not os.path.isdir(gemini):
-        print("Antigravity auto-shell: Antigravity's folder %s was not found, so nothing was installed; run setup again after installing Antigravity." % gemini)
+    # Comment (decision): ~/.gemini alone is also Gemini CLI's folder, and Antigravity has no hook trust step that would hold a wrong guard back, so the hooks go in only where Antigravity's own folders are (its config folder or ~/.gemini/antigravity)
+    if not (os.path.isdir(os.path.dirname(target)) or os.path.isdir(os.path.join(gemini, "antigravity"))):
+        print("Antigravity auto-shell: Antigravity's folders (%s or %s) were not found, so nothing was installed; run setup again after installing Antigravity." % (os.path.dirname(target), os.path.join(gemini, "antigravity")))
         return 0
     data = {}
     if os.path.exists(target):
