@@ -154,6 +154,7 @@ install_cbm() {
     rm -f "$INSTALLER"
 }
 
+cbm_step() {
 # Find CBM without assuming the current shell's PATH has been refreshed.
 CBM_BIN=""
 if command -v codebase-memory-mcp >/dev/null 2>&1; then
@@ -212,7 +213,17 @@ else
         install_cbm
     fi
 fi
+}
 
+# Comment (decision): the CBM check talks to GitHub and may download an installer, the slowest step of setup, so it runs in the background while git is checked and the files are installed, and setup shows its messages once it is done; LLM_SKIP_CBM=1 skips it, for tests and offline installs
+CBM_PID=""
+if [ -z "${LLM_SKIP_CBM:-}" ]; then
+    echo "Checking Codebase Memory (CBM) in the background..."
+    cbm_step > "$TEMP_DIR/cbm.log" 2>&1 &
+    CBM_PID=$!
+fi
+# Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (Homebrew on macOS; elsewhere it says how); a failure is only a warning, since the harness itself runs without git
+"$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "$SOURCE_DIR/harness.py" 2>/dev/null || true
 
 # Back up existing files when upgrading.
 if [ -f "$TARGET_DIR/harness.py" ] || [ -f "$TARGET_DIR/workflow_commands.txt" ]; then
@@ -246,6 +257,10 @@ fi
 if [ -d "$SOURCE_DIR/adapters/claude-code" ]; then
     cp "$SOURCE_DIR"/adapters/claude-code/*.py "$TARGET_DIR/"
     python3 "$TARGET_DIR/install_hooks.py" || python "$TARGET_DIR/install_hooks.py" || echo "WARNING: the Claude Code auto-shell hooks could not be installed."
+fi
+if [ -n "$CBM_PID" ]; then
+    wait "$CBM_PID" || true
+    cat "$TEMP_DIR/cbm.log" 2>/dev/null || true
 fi
 chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"
 cp "$SOURCE_DIR/run.sh" "$TARGET_DIR/run.sh" && chmod 755 "$TARGET_DIR/run.sh"

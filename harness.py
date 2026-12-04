@@ -8186,6 +8186,72 @@ def git_dirty():
     return [l for l in out.splitlines() if l.strip() and not l[3:].strip().strip('"').replace("\\", "/").startswith(WORKSPACE_NOTES_DIR + "/")]
 
 
+def ensure_git():
+    """Git on PATH, installed when missing (winget on Windows, Homebrew on macOS) -> None, or why it is still missing."""
+    if shutil.which("git"):
+        return None
+    # Comment (decision): trust keeps its checkpoints in git, so a machine without git gets it installed when the user switches trust on or runs the installer, instead of a refusal they must act on; Linux package managers need root, so there it only says how
+    if os.name == "nt" and shutil.which("winget"):
+        print("  git is not installed: installing it with winget (Git.Git)...")
+        subprocess.run(["winget", "install", "--id", "Git.Git", "-e", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+        for d in (os.path.join(os.environ.get("ProgramFiles") or r"C:\Program Files", "Git", "cmd"), os.path.join(os.environ.get("LOCALAPPDATA") or "", "Programs", "Git", "cmd")):
+            if os.path.isfile(os.path.join(d, "git.exe")):
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+                break
+    elif sys.platform == "darwin" and shutil.which("brew"):
+        print("  git is not installed: installing it with Homebrew...")
+        subprocess.run(["brew", "install", "git"])
+    if shutil.which("git"):
+        print("  git installed: %s" % shutil.which("git"))
+        return None
+    return "git is not installed and could not be installed automatically: %s" % ("install it from https://git-scm.com/download/win" if os.name == "nt" else "install it with the system's package manager (sudo apt install git, sudo dnf install git) or from https://git-scm.com")
+
+
+TRUST_SNAPSHOT_IGNORES = ["node_modules/", ".venv/", "venv/", "__pycache__/"]
+
+
+def trust_git_setup():
+    """Before trust starts in a folder without git, or in a repository with no commit yet: a local repository on main and one snapshot commit, so the checkpoint has a start to return to; it has no remote and needs no sign-in. -> None, or why it could not be made."""
+    import getpass, socket, collections
+    err = ensure_git()
+    if err:
+        return err
+    created = MODE != "git"
+    # Comment (decision): commits here are local, so the only thing git needs is a name and email; the user's own identity is used when git has one, else this machine's user name, set in this repository alone, so nothing ever asks for credentials
+    ident = None
+    if not run_git(["config", "user.name"])[1].strip() or not run_git(["config", "user.email"])[1].strip():
+        who = re.sub(r"[^\w.-]+", "-", getpass.getuser() or "llm-harness")
+        ident = "%s <%s@%s.local>" % (who, who, re.sub(r"[^\w.-]+", "-", socket.gethostname() or "localhost"))
+    if not created and ident:
+        m = re.match(r"^(.+?) <(.+)>$", ident)
+        run_git(["config", "user.name", m.group(1)])
+        run_git(["config", "user.email", m.group(2)])
+    if created:
+        git_init(ident)
+        if MODE != "git":
+            return "git init failed in this folder"
+        # Comment (decision): the repository was made by the harness for its checkpoints, so commit signing is off in it alone: a signing key prompt would stop the trusted chat's commits
+        run_git(["config", "commit.gpgsign", "false"])
+        have = set(l.strip() for l in (read_text(".gitignore") if os.path.isfile(".gitignore") else "").split("\n"))
+        add = [p for p in TRUST_SNAPSHOT_IGNORES if p not in have]
+        if add:
+            with open(".gitignore", "a", encoding="utf-8", newline="\n") as f:
+                f.write("\n# Installed or generated folders the trust snapshot leaves out\n" + "\n".join(add) + "\n")
+    if run_git(["rev-parse", "--verify", "--quiet", "HEAD"])[0] == 0:
+        return None
+    loose = [p for p in run_git(["ls-files", "--others", "--exclude-standard"])[1].splitlines() if p.strip()]
+    size = sum(os.path.getsize(p) for p in loose if os.path.isfile(p))
+    if len(loose) > 20000 or size > (1 << 30):
+        tops = collections.Counter(p.split("/")[0] for p in loose).most_common(5)
+        return "the snapshot would hold %d files (%d MB), mostly in %s: add the generated or downloaded folders among them to .gitignore, then switch trust on again" % (len(loose), size >> 20, ", ".join("%s (%d)" % t for t in tops))
+    run_git(["add", "-A"])
+    code, out, err = run_git(["commit", "-q", "-m", "chore: snapshot of the project before trust"])
+    if code != 0:
+        return "the snapshot commit failed: " + (err or out)[-300:]
+    print("  [GIT] %s with one snapshot commit of %d file(s), so the trusted work has a checkpoint to start from and to return to; it is local only, with no remote and no sign-in" % ("made this folder a git repository on main" if created else "gave this repository its first commit", len(loose)))
+    return None
+
+
 def checkpoint_start(session, old):
     """Move the project onto a branch of its own for a trusted chat, carrying uncommitted changes along, so the user's branch stays as it was until they keep the work. -> (checkpoint or None, error or None)."""
     if MODE != "git":
@@ -8760,6 +8826,11 @@ def trust_cli():
         if not rec.get("host_session_id"):
             print("  [REFUSED] session %s has no host chat (Claude Code, OpenCode): only a chat a host app runs can be trusted, since a pasted chat already runs every script at your terminal. Nothing changed." % word)
             return
+        if MODE != "git" or run_git(["rev-parse", "--verify", "--quiet", "HEAD"])[0] != 0:
+            err = trust_git_setup()
+            if err:
+                print("  [REFUSED] trust keeps the chat's work on a git checkpoint, and %s. Trust was not switched on." % err)
+                return
         cp, err = checkpoint_start(word, (data.get(key) or {}).get("checkpoint"))
         if err:
             print("  [REFUSED] %s. Trust was not switched on and nothing changed." % err)
