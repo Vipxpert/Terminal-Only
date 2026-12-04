@@ -138,6 +138,9 @@ def main():
         return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s" % (tool or "requested", root, call))
     except Exception as e:
         if root:
+            # Comment (decision): Antigravity ignores a failing hook exit (it fails open), so there a failed check answers deny
+            if AGENT == "antigravity":
+                return decide("deny", "llm_harness: the tool check failed in a Terminal-Only project, so the call is blocked: %s" % e)
             sys.stderr.write("llm_harness: the tool check failed in a Terminal-Only project, so the call is blocked: %s\n" % e)
             return 2
         return 0

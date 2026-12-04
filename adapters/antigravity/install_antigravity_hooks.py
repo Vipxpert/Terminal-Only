@@ -14,7 +14,8 @@ def command(launcher, mode):
 def entry(hooks_dir):
     launcher = os.path.join(hooks_dir, MARK)
     hook = lambda mode: {"type": "command", "command": command(launcher, mode)}
-    return {"PreInvocation": [{"hooks": [hook("prompt")]}], "PreToolUse": [{"matcher": "*", "hooks": [hook("pretool")]}]}
+    # Comment (decision): Antigravity's hook docs give PreInvocation a flat list of handlers and PreToolUse matcher groups that each hold a hooks list
+    return {"PreInvocation": [hook("prompt")], "PreToolUse": [{"matcher": "*", "hooks": [hook("pretool")]}]}
 
 
 def main(argv):
@@ -27,9 +28,10 @@ def main(argv):
         print("Antigravity auto-shell: Windows only for now (its tool guard allows the PowerShell harness call); skipped.")
         return 0
     gemini = os.path.dirname(os.path.dirname(target))
-    # Comment (decision): ~/.gemini alone is also Gemini CLI's folder, and Antigravity has no hook trust step that would hold a wrong guard back, so the hooks go in only where Antigravity's own folders are (its config folder or ~/.gemini/antigravity)
-    if not (os.path.isdir(os.path.dirname(target)) or os.path.isdir(os.path.join(gemini, "antigravity"))):
-        print("Antigravity auto-shell: Antigravity's folders (%s or %s) were not found, so nothing was installed; run setup again after installing Antigravity." % (os.path.dirname(target), os.path.join(gemini, "antigravity")))
+    # Comment (decision): ~/.gemini alone is also Gemini CLI's folder, and Antigravity has no hook trust step that would hold a wrong guard back, so the hooks go in only where an Antigravity folder is: the shared config folder or the app, CLI or IDE data folder
+    own = [os.path.dirname(target)] + [os.path.join(gemini, n) for n in ("antigravity", "antigravity-cli", "antigravity-ide")]
+    if not any(os.path.isdir(p) for p in own):
+        print("Antigravity auto-shell: none of Antigravity's folders (%s) was found, so nothing was installed; run setup again after installing Antigravity." % ", ".join(own))
         return 0
     data = {}
     if os.path.exists(target):

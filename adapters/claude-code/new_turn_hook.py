@@ -7,7 +7,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
-from host_payload import call_form, fields, prompt_context
+from host_payload import call_form, fields, prompt_block, prompt_context
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -44,7 +44,12 @@ def main():
         out, ok = str(e), False
     if not ok:
         # Comment (decision): fail closed: exit 2 holds this prompt back (the settings add onFailure block for crashes and timeouts), so the agent never works a prompt without the harness rules
-        sys.stderr.write("llm_harness: the prompt turn could not start, so this prompt is held back rather than run without the harness rules: %s\n" % out[-500:])
+        why = "llm_harness: the prompt turn could not start, so this prompt is held back rather than run without the harness rules: %s" % out[-500:]
+        blocked = prompt_block(AGENT, why)
+        if blocked:
+            json.dump(blocked, sys.stdout)
+            return 0
+        sys.stderr.write(why + "\n")
         return 2
     context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
     json.dump(prompt_context(AGENT, context), sys.stdout)

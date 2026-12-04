@@ -23,8 +23,12 @@ def clean_env(**extra):
     return env
 
 
-def hook(name, payload, cwd):
-    p = subprocess.run([sys.executable, os.path.join(HOOKS, name), "antigravity"], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=clean_env(), timeout=90)
+LAST_CODE = [0]
+
+
+def hook(name, payload, cwd, **env):
+    p = subprocess.run([sys.executable, os.path.join(HOOKS, name), "antigravity"], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=clean_env(**env), timeout=90)
+    LAST_CODE[0] = p.returncode
     out = p.stdout.decode("utf-8", "replace")
     try:
         answer = json.loads(out)
@@ -47,7 +51,8 @@ def installer(base):
         json.dump(dict(s, other={"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "other-tool"}]}]}), f)
     run()
     s = json.load(open(hf, encoding="utf-8"))
-    cmds = [g["hooks"][0]["command"] for v in s["llm-harness"].values() for g in v]
+    check("PreInvocation is a flat list of handlers", "command" in s["llm-harness"]["PreInvocation"][0], s)
+    cmds = [h["command"] for h in s["llm-harness"]["PreInvocation"]] + [g["hooks"][0]["command"] for g in s["llm-harness"]["PreToolUse"]]
     check("each hook is one cmd line that keeps a hooks folder with spaces quoted and names the agent antigravity", len(cmds) == 2 and all(c.startswith('cmd /d /q /c ""') and '\\x y\\hooks' in c.replace("/", "\\") and c.endswith(' antigravity"') for c in cmds), cmds)
     check("another entry is kept", "other" in s, s)
     first = open(hf, "rb").read()
@@ -63,7 +68,10 @@ def installer(base):
     os.makedirs(cli)
     hf2 = os.path.join(cli, "config", "hooks.json")
     out = subprocess.run([sys.executable, INSTALLER, "--any-os", "--hooks-file", hf2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
-    check("a ~/.gemini with neither Antigravity folder (Gemini CLI alone) gets nothing", not os.path.exists(hf2) and "nothing was installed" in out, out)
+    check("a ~/.gemini with no Antigravity folder (Gemini CLI alone) gets nothing", not os.path.exists(hf2) and "nothing was installed" in out, out)
+    os.makedirs(os.path.join(cli, "antigravity-cli"))
+    out = subprocess.run([sys.executable, INSTALLER, "--any-os", "--hooks-file", hf2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    check("the Antigravity CLI's data folder is enough to install", os.path.exists(hf2), out)
 
 
 def main():
@@ -81,16 +89,18 @@ def main():
     check("the bare harness call without the opening is denied, and the reason shows the opening", tool("run_command", {"CommandLine": body}).get("decision") == "deny" and "LLM_HARNESS_HOST_SESSION='ag1'" in tool("run_command", {"CommandLine": body}).get("reason", ""))
     check("an opening that names another conversation is denied", tool("run_command", {"CommandLine": opening % "other" + body}).get("decision") == "deny")
     check("another command is denied", tool("run_command", {"CommandLine": "Get-ChildItem"}).get("decision") == "deny")
-    check("a file tool is denied", tool("write_to_file", {"TargetFile": os.path.join(proj, "a.txt"), "CodeContent": "x"}).get("decision") == "deny")
+    check("a file tool is denied", tool("write_file", {"TargetFile": os.path.join(proj, "a.txt"), "CodeContent": "x"}).get("decision") == "deny")
     check("without a conversation id the harness call is denied", tool("run_command", {"CommandLine": opening % "" + body}, sid="").get("decision") == "deny")
     no_cwd = hook("pretooluse_hook.py", {"conversationId": "ag1", "workspacePaths": [proj], "toolCall": {"name": "run_command", "args": {"CommandLine": "Get-ChildItem"}}}, plain)[1]
     check("a hook input with only workspacePaths is still guarded", no_cwd.get("decision") == "deny", no_cwd)
-    outside = tool("write_to_file", {"TargetFile": os.path.join(proj, "a.txt")}, payload_cwd=plain, where=plain)
+    outside = tool("write_file", {"TargetFile": os.path.join(proj, "a.txt")}, payload_cwd=plain, where=plain)
     check("from outside every project a file tool aimed into one is denied", outside.get("decision") == "deny", outside)
-    check("from outside every project other calls are left alone", tool("write_to_file", {"TargetFile": os.path.join(plain, "a.txt")}, payload_cwd=plain, where=plain) == {})
+    check("from outside every project other calls are left alone", tool("write_file", {"TargetFile": os.path.join(plain, "a.txt")}, payload_cwd=plain, where=plain) == {})
     prompt = lambda text, n: hook("new_turn_hook.py", {"conversationId": "ag1", "lastUserInput": text, "invocationNum": n, "cwd": proj, "workspacePaths": [proj]}, proj)
     out, a1 = prompt("hello", 1)
-    msg = ((a1.get("injectSteps") or [{}])[0] or {}).get("systemMessage", "")
+    msg = (((a1.get("injectSteps") or [{}])[0] or {}).get("systemMessage") or {}).get("systemMessage", "")
+    out, stop = hook("new_turn_hook.py", {"conversationId": "ag1", "lastUserInput": "broken", "cwd": proj}, proj, LLM_HARNESS_PATH=os.path.join(base, "missing", "harness.py"))
+    check("a prompt the harness cannot brief is stopped by a terminate answer with exit 0, since Antigravity ignores failing exits", stop.get("terminationBehavior") == "terminate" and "userMessage" in str(stop) and LAST_CODE[0] == 0, out)
     check("the prompt hook starts a turn for the conversation and injects the briefing as a system message", "AGENT TURN 1 starts for host session ag1" in msg and "MODE: auto-shell" in msg, out)
     check("the briefing spells out the call with this conversation's opening", (opening % "ag1") in msg, msg[-600:])
     out, a2 = prompt("hello", 2)

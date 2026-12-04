@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity): the adapter follows Antigravity's hook docs as relayed: the briefing is a nested system message, PreInvocation is a flat list of handlers, a prompt the harness cannot brief is stopped with a terminate answer and a failed tool check answers deny (Antigravity ignores failing exit codes), and setup installs where any Antigravity client folder is (app, CLI, IDE or the shared config)
+
 - fix(antigravity): a prompt that repeats an earlier one later in the chat (a second "yes") still briefs, since `--new-turn ... --last-only` compares with the previous prompt alone; setup installs only where Antigravity's own folders are, not where `~/.gemini` is only Gemini CLI's; `unblock_auto_shell.cmd` also removes the Codex hooks and Antigravity's entry; the clone playbook tells a worker to read the reference it is given whole
 
 - feat(antigravity): auto-shell for Antigravity: setup adds one `llm-harness` entry to `~/.gemini/config/hooks.json` with the Claude Code adapter's hooks under the agent name antigravity (the prompt briefing on PreInvocation, once per prompt by conversation and user input, injected as a system message; a tool guard on every tool that allows only `run_command` carrying the harness call); since no Antigravity variable is known to name the chat inside a command, that call opens with `$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='<conversation id>';`, which the guard checks against the hook's own id; each host's hook schema now lives in `host_payload.py` (not yet validated in Antigravity)

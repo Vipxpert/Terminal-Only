@@ -53,7 +53,13 @@ function Block([string]$why) {
         exit 0
     }
     if ($Mode -eq 'prompt') {
-        [Console]::Error.WriteLine("llm_harness: $why, so this prompt is held back in the Terminal-Only project $root; other projects are not affected.")
+        $msg = "llm_harness: $why, so this prompt is held back in the Terminal-Only project $root; other projects are not affected."
+        # Comment (decision): Antigravity ignores a failing hook exit (it fails open), so there the prompt is stopped by its terminate answer
+        if ($Agent -eq 'antigravity') {
+            [Console]::Out.Write((ConvertTo-Json -Compress -Depth 6 -InputObject @{ injectSteps = @(@{ errorMessage = @{ userMessage = $msg } }); terminationBehavior = 'terminate' }))
+            exit 0
+        }
+        [Console]::Error.WriteLine($msg)
         exit 2
     }
     $reason = "Terminal-Only auto-shell: $why, so tools are blocked in this project ($root) until that is fixed; other projects are not affected. Emergency exit: unblock_auto_shell.cmd in the harness folder."

@@ -29,8 +29,16 @@ def tool_decision(agent, kind, reason):
 
 def prompt_context(agent, context):
     if agent == "antigravity":
-        return {"injectSteps": [{"systemMessage": context}]}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": context, "metadata": {"source": "llm-harness"}}}]}
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
+def prompt_block(agent, reason):
+    """How a prompt hook stops the prompt, when the host stops it by an answer rather than by exit code; None for hosts that hold a prompt on exit 2."""
+    # Comment (decision): Antigravity logs any failing hook exit and goes on (it fails open), so a prompt the harness cannot brief is stopped by its terminate answer with exit 0
+    if agent == "antigravity":
+        return {"injectSteps": [{"errorMessage": {"userMessage": reason}}], "terminationBehavior": "terminate"}
+    return None
 
 
 def call_form(agent, sid, harness):
