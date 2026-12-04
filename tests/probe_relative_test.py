@@ -40,6 +40,10 @@ def main():
         check("bottom-up -2 prints x_9..x_10", "Scope: demo (-2)" in out and "x_9 = 9" in out and "x_10 = 10" in out, out)
         check("relative range 4-6 prints x_2..x_4", "Scope: demo (4-6)" in out and "x_2 = 2" in out and "x_4 = 4" in out, out)
         check("single relative line 5 prints x_3", "Scope: demo (5)" in out and "x_3 = 3" in out, out)
+        out = run_script(ws, "@PROBE /sample.py | Scope | 4 | +2\n@PROBE /sample.py | Lines | 6 | -2\n@PROBE /sample.py | Lines | 11")
+        check("Scope | 4 | +2 reads lines 4-5 by number", "Lines 4-5 of 12 | from line 4 (+2)" in out and "x_2 = 2" in out, out)
+        check("Lines | 6 | -2 reads lines 5-6", "Lines 5-6 of 12 | from line 6 (-2)" in out and "x_4 = 4" in out, out)
+        check("Lines | 11 reads from line 11 to the end", "Lines 11-12 of 12 | from line 11]" in out and "x_10 = 10" in out, out)
 
 
 if __name__ == "__main__":

@@ -4212,6 +4212,19 @@ def run_probe(spec):
         print("--- [On-Disk Lines %d-%d of %d] ---" % (a, b, tot))
         print("\n".join(lines[a - 1:b]))
         note_inspection(rel, lines, a - 1, b)
+    elif mode in ("scope", "lines") and re.fullmatch(r"\d+", target or ""):
+        # Comment (decision): a chat that knows a line number (from @GREP or an error) wrote Scope | 160 | +20 and got the signature list instead; a bare number is read as a line here, while @HUNK scopes still treat a number as anchor text
+        a0 = max(1, min(tot, int(target)))
+        rel_spec = parts[3].strip() if len(parts) > 3 else ""
+        m_top, m_bot = re.match(r"^\+(\d+)$", rel_spec), re.match(r"^-(\d+)$", rel_spec)
+        if m_bot:
+            a, b = max(1, a0 - int(m_bot.group(1)) + 1), a0
+        else:
+            a, b = a0, min(tot, a0 + (int(m_top.group(1)) if m_top else 40) - 1)
+        b = min(b, a + PROBE_CAP - 1)
+        print("--- [On-Disk Lines %d-%d of %d | from line %d%s] ---" % (a, b, tot, a0, " (%s)" % rel_spec if rel_spec else ""))
+        print("\n".join(lines[a - 1:b]))
+        note_inspection(rel, lines, a - 1, b)
     else:
         lo, hi, note = resolve_scope(rel, lines, target)
         if note:
@@ -9333,7 +9346,7 @@ def print_footer_body(state):
                     print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
-            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
+            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
     if quiet_turn:
         return
     if state is not None:
