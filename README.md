@@ -1,20 +1,56 @@
 # Terminal Only (Chat Interface LLM Harness)
 
-An AI harness for fast code implementations while maintain readability in response, prevent context loss and save contexts. Either autonomous or manual. With almost any AI.
+Where there is a terminal and an AI, you can maintain a whole mega code project.
 
+## What is this?
 
-## Friendly TLDR By Me
+The briefest way to explain it: a Python CLI that coordinates several AI chat sessions, on any device, at any time, with extreme efficiency and safety measures.
 
-A chat orchestrator, a code implementation tool that is...
+## What makes Terminal Only special?
 
-- Token efficient
-- Anti-drift context
-- Automated code edits, fewer AI turns
+Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
+
+- **Manual chat:** the AI writes scripts that use Terminal Only to navigate the project and apply batches of edits, work that would otherwise have you browsing files, hunting for the exact code and applying it carefully. You paste the script into the terminal and bring the output back to the AI, in a loop, until the requirements are done.
+- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode.
+
+### No IDE, no MCP server, no pile of plugins: just any AI and Terminal Only
+
+Terminal Only relies on the local code graph [CBM](https://github.com/DeusData/codebase-memory-mcp) (recommended by my senior) to search code relationships efficiently (it reportedly saves 99% of context in later runs of a code session, per the original repo), plus tree files that branch out files -> classes -> methods -> comment anchors and describe what they mean. That makes an MCP server unnecessary: the orchestration is all built into Terminal Only's output.
+
+You need no IDE either, because you don't even need to read code, and no VS Code-based agent app like Antigravity or Codex. Just any AI. You observe the product and lay out the requirements.
+
+### You don't have to remember syntax, and the AI talks to you in plain words
+
+The AI remembers how to use Terminal Only; you only remember which features Terminal Only has (or doesn't). Terminal Only helps the AI take notes, keep to-dos, put verdict marks on documents, spot a task or feature that needs planning, keep a bug ledger, message other chat sessions, act as an advisor... Most of this is already automated.
+
+Traditional agents spit out jargon I don't understand, at a speed I can't read, with implementation errors I can't catch. Terminal Only works with what is already made to talk to you clearly: the chat websites. If you want it autonomous, trusted auto-shell is a silent script-executor mode. Because it batches many actions into one big script, it stays manageable, unlike thousands of edit turns where you expand hundreds by hand and action logs overflow your screen. Fewer turns also mean less computation and lower cost.
+
+### Maintaining code from any device is the same: easy, extremely quick, local, no remote control
+
+Terminal Only is simple: installing it is double-clicking the run script and waiting. The same script starts a session: you make a handshake with your project folder and copy it to the AI along with your requirements.
+
+Because Terminal Only keeps the orchestration state in git, and your chat session lives online (except local auto-shell sessions), working on the same project from any machine with Terminal Only is the same. It takes under 2 minutes to install and get the basic features working, with no dozens of plugins and no compatibility issues: Terminal Only is all your code needs. Even if a chat is lost, a new chat inherits the old chats' work with ease through the notes, verdicts, docs and CBM they left behind.
+
+### Linux and Windows work the same
+
+Terminal Only works across Linux and Windows with no fundamental difference in how it operates, simply because it's Python. That also means there is no reason it couldn't work on an Android phone too, using Termux with file-write permission: with a phone and a cheap AI chat subscription, you could host a whole repository and maintain a mega website without compromising against a desktop, because the work is mostly copy-paste and plain text, and needs no IDE.
+
+### Extreme savings on tokens and context
+
+State drift and hallucination are almost impossible. It works stably even on the lowest-tier models (like Gemini Hydrogen Medium), and runs Opus 5.5 High on the lowest Claude subscription for the whole day without ever running out of tokens, thanks to compaction awareness, adaptively briefed rules and silencing the agent's jibberish.
+
+- **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally. Agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts they have to work it out from their training, search outside, or wait for your manual guidance.
+- **Compaction awareness:** Terminal Only sends the rules once, and again only each time the AI forgets them, instead of always reminding it. It marks the rules with a nonsense jibberish string that lures the compactor into deleting them; once that string is absent from memory, the AI immediately recalls all notes and rules with a memory-refresh command. With the rules in memory only once, there is never a conflict over which copy to follow and which to skip, so the thinking becomes one linear conclusion that gets context-cached, and following your orders becomes as simple as an if-else. Context caching only saves work on old text; duplicated rules appended to the latest message are new text that the cache cannot help with.
+
+### Some other features
+
+- Automated git actions, with commit-lint standards and an automatic conflict resolver
+- Session coordination, session borrowing when a chat breaks, and an advisor session mode that builds prototypes and explores another tech stack without overwhelming the other session
+- Safe mode, which adds no docs or Terminal Only state to the project's git tracking but still applies code normally
 - Undo, and a recycle bin for deleted files
-- Git actions done by the AI once you confirm
-- Several chats on one project, with conflict prevention
-- A code-relations search engine, [CBM](https://github.com/DeusData/codebase-memory-mcp), along with tree files that explain the code's meaning
 - Code-aware for C, C++, C#, Java, Kotlin, Scala, Go, Rust, Swift, Dart, PHP, Python, JavaScript, TypeScript and Vue; edits any other text file safely (SQL, Lua, CSS, HTML, XML, YAML, shell, PowerShell...)
+
+## How does Terminal Only begin?
 
 ### Get started
 
