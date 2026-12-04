@@ -3141,7 +3141,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     start = time.time()
     try:
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=run_env(),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
         print("  [FAILED] could not start the shell: %s" % e)
@@ -3175,6 +3175,15 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  -> the command hit auto-shell's default %ds limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last." % timeout)
     elif code != 0:
         print("  -> exited with code %s: judge it from the output above (some tools use non-zero codes for 'nothing found')." % code)
+
+
+def run_env():
+    """The environment of an @RUN: this one, with Python children told to write UTF-8, and on Windows Git Bash told to pass arguments as written."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    # Comment (constraint): Git Bash rewrites arguments that look like Unix paths for Windows programs, so 'cmd.exe /c setup.cmd' started an interactive cmd in C:\ and 'dotnet build /p:X' got a path; chats write Windows-style arguments, so they go through unchanged
+    if os.name == "nt":
+        env.update(MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*")
+    return env
 
 
 def wsl_launcher(path):

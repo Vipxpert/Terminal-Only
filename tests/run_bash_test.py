@@ -1,6 +1,6 @@
 # /llm_harness/tests/run_bash_test.py
 """Run bash test: on Windows a bash-shell @RUN never lands in WSL's bash launcher (System32 or WindowsApps), where the machine's Windows programs answer only to their .exe names; it uses Git Bash, or PowerShell when there is none. The launcher check runs everywhere, the pick itself only on Windows. Imports the given harness."""
-import importlib.util, os, sys
+import importlib.util, os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -25,6 +25,14 @@ def main():
     else:
         b = h.run_bash()
         check("on Windows a bash @RUN uses Git Bash or PowerShell, never WSL's launcher", b is None or not h.wsl_launcher(b), b)
+        if b:
+            ws = tempfile.mkdtemp(prefix="harness-bash-")
+            env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
+            env["LLM_HARNESS_FETCH"] = "off"
+            subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--shell", "bash"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env)
+            script = "@SCRIPT [R: pathconv]\n@WORKSPACE %s\n@SESSION a | pathconv\n@RUN cmd.exe /c echo pathconv-ok\n" % ws
+            out = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env).stdout.decode("utf-8", "replace")
+            check("Git Bash passes 'cmd.exe /c' through as written", "pathconv-ok" in out, out[-1500:])
     sys.exit(0 if all(RESULTS) else 1)
 
 
