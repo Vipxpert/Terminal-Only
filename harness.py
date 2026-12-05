@@ -4571,6 +4571,15 @@ def touch_session(P):
         if claimed:
             rec["link_asked"] = False
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
+            h = rec.pop("handoff", None)
+            if h:
+                print("=== HANDOFF FACTS (seen by the harness when %s handed it over): %s ===" % (h.get("by", "?"), h.get("text", "")))
+                # Comment (decision): the brief describes the checkout at the handoff, so commits made since are named, and the claiming chat checks them before trusting the brief
+                now, br = run_git(["rev-parse", "HEAD"]), run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
+                if h.get("head") and now[0] == 0 and now[1] != h["head"]:
+                    rc, n, _ = run_git(["rev-list", "--count", "%s..HEAD" % h["head"]])
+                    moved = "%s new commit(s) on %s" % (n, br) if rc == 0 and br == h.get("branch") else "the checkout moved from %s at %s to %s at %s" % (h.get("branch"), h["head"][:7], br, now[1][:7])
+                    print("=== SINCE THE HANDOFF: %s; check them before trusting the brief ===" % moved)
         rec["last_active"], rec["last_script"] = time.time(), P["id"]
         rec["runs"] = rec.get("runs", 0) + 1
         rec["idle_runs"] = rec.get("idle_runs", 0) + 1 if idle_script(P) else 0
@@ -5110,6 +5119,8 @@ def apply_scope_change(P):
                 print("  [SCOPE REFUSED] this scope overlaps another session's; scopes are unchanged:")
                 for name, x, y in clashes[:6]:
                     print("    %s  overlaps  %s's  %s%s" % (x, name, y, chat_link(name)))
+                for name in sorted({c[0] for c in clashes}):
+                    print("    %s is working on: %s (last active %s)" % (name, reg[name]["scope"].get("aim") or reg[name].get("aim", "?"), ago_text(reg[name].get("last_active"))))
                 print("  -> narrow the scope, or tell the user: they can have that session release its scope, or grant this session the overlap with their own --grant command.")
                 # Comment (decision): the claim stays all-or-nothing, so half of a cross-file change cannot land while its other half waits; the count and the free list only make the next step obvious
                 busy = {x for name, x, y in clashes}
@@ -5537,7 +5548,29 @@ def create_session(reg, me, kind, arg):
         if moving:
             mine["waiting"] = [w for w in mine["waiting"] if w not in moving]
             reg[name]["waiting"] = moving
+    reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
     print("  [SESSION CREATED] %s (UNCLAIMED): %s%s -> to take it, open a new chat whose first script says @SESSION %s | <aim>; its footer then prints the brief once" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else "", name))
+
+
+def handoff_facts(rec, src, paths):
+    """What the harness itself can see at a handoff (@UNCLAIM, @SPLIT): the branch and commit, uncommitted files in the handed-over paths, the waits and the last check. Stored with the brief, so the claiming chat reads facts beside the AI's own account, and the brief only has to carry decisions, reasons and what is left."""
+    facts, out = [], {"by": src}
+    rc, branch, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    if rc == 0:
+        out["branch"], out["head"] = branch, run_git(["rev-parse", "HEAD"])[1]
+        facts.append("branch %s at %s" % (branch, run_git(["log", "-1", "--format=%h %s"])[1]))
+        st = run_git(["status", "--porcelain", "--untracked-files=all"])[1]
+        dirty = [l[3:].split(" -> ")[-1].strip('"') for l in st.split("\n") if len(l) > 3]
+        dirty = [p for p in dirty if not p.startswith(".llm_harness/") and (not paths or any(p == x or p.startswith(x.rstrip("/") + "/") or scope_path_covers(p, x) for x in paths))]
+        more = " and %d more" % (len(dirty) - 10) if len(dirty) > 10 else ""
+        facts.append("uncommitted%s: %s" % (" in its paths" if paths else "", (", ".join(dirty[:10]) + more) if dirty else "none"))
+    facts.append("paths: %s" % (", ".join(paths) if paths else "none"))
+    waits = ["%s held by %s" % (w["path"], w["owner"]) for w in rec.get("waiting", [])]
+    facts.append("waiting on: %s" % (", ".join(waits[:6]) if waits else "nothing"))
+    ev = evidence_text(check_evidence(src)).strip()
+    facts.append("last check by %s: %s" % (src, ev[1:-1] if ev.startswith("[") else (ev or "none")))
+    out["text"] = " | ".join(facts)
+    return out
 
 def release_unfinished(reg, me):
     """A session that ends with delegated work still in hand gives it back unfinished: the delegating chats are told, and the files are free. Call inside state_lock."""
@@ -7315,6 +7348,7 @@ def unclaim_directive(P):
         # Comment (decision): the address is cleared but marked as asked, so the chat that unclaims is not asked again in this run; the claim step clears the mark, so the next chat records its own address
         rec["unclaimed"], rec["brief"], rec["created_by"] = True, brief, me
         rec["link"], rec["link_asked"] = None, True
+        rec["handoff"] = handoff_facts(rec, me, (rec.get("scope") or {}).get("paths", []))
         save_json(sessions_path(), reg)
     P["unclaimed_now"] = True
     print("  [UNCLAIMED] session %s waits for the next chat, with its files, uncommitted work, notes and messages; this chat must send nothing more under that name. A new chat takes it by starting with @SESSION %s | <aim>, and gets the brief once." % (me, me))
