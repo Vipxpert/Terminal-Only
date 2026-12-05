@@ -41,7 +41,7 @@ def main():
     git(ws, "commit", "-q", "-m", "start")
     run(ws, "alpha", "@SCOPE alpha aim | a.txt")
     write(ws, "a.txt", "changed\n")
-    out = run(ws, "alpha", "@UNCLAIM BRIEF-NEXT finish a.txt")
+    out = run(ws, "alpha", "@UNCLAIM BRIEF-NEXT Decisions: none. Left: finish a.txt")
     check("@UNCLAIM still hands the session on", "[UNCLAIMED] session alpha" in out, out)
     write(ws, "c.txt", "y\n")
     git(ws, "add", "c.txt")

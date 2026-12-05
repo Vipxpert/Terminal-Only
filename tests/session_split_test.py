@@ -2,7 +2,7 @@
 """Session-split test for llm_harness: @SPLIT sets up an UNCLAIMED session and hands it files the way @DELEGATE does, @NEW_SESSION sets one up with no files, both show as UNCLAIMED in the session list, the first chat that names one claims it and gets its brief and files, and a split whose files cannot move creates nothing."""
 import importlib.util, os, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
 COUNT = [0]
 
@@ -26,6 +26,7 @@ def main():
     run(ws, "alpha", "@SCOPE alpha work | a.py, b.py", "@NEW_FILE /a.py", "x = 1", "@END_NEW_FILE", "@NEW_FILE /b.py", "y = 1", "@END_NEW_FILE")
     out = run(ws, "alpha", "@SPLIT beta | beta work | b.py | BRIEF-TEXT finish b.py")
     check("@SPLIT creates an unclaimed session and hands it the file", "[SESSION CREATED] beta (UNCLAIMED)" in out and "[DELEGATED] /b.py -> beta" in out, out)
+    check("a split brief without decisions is flagged, with the message that adds them", "[BRIEF THIN] the brief names no decisions" in out and "@MESSAGE beta | Decisions:" in out, out)
     run(ws, "alpha", "@SPLIT gamma | gamma work |  | GAMMA-BRIEF")
     out = run(ws, "alpha", "@SESSIONS")
     check("both show as UNCLAIMED in the session list", out.count("UNCLAIMED, set up by alpha") >= 2 and "GAMMA-BRIEF" in out, out)

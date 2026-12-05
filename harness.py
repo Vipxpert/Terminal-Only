@@ -5630,6 +5630,10 @@ def create_session(reg, me, kind, arg):
             reg[name]["waiting"] = moving
     reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
     print("  [SESSION CREATED] %s (UNCLAIMED): %s%s -> to take it, open a new chat whose first script says @SESSION %s | <aim>; its footer then prints the brief once" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else "", name))
+    # Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
+    gaps = brief_gaps(brief) if paths else []
+    if gaps:
+        print("  [BRIEF THIN] the brief names no %s; the new chat sees nothing else: send @MESSAGE %s | Decisions: ... Left: ... | wait none" % (" and no ".join(gaps), name))
 
 
 def handoff_facts(rec, src, paths):
@@ -7411,6 +7415,16 @@ def borrow_directive(P):
         save_json(sessions_path(), reg)
     print("  [BORROWED] %s now holds %s's work (%s); it stays %s's: @RETURN %s | <what was done> gives it back" % (me, src, files, src, src))
 
+def brief_gaps(brief):
+    """What a handover brief leaves out of the two parts a new chat cannot rediscover from the code: the decisions taken and what is left."""
+    gaps = []
+    if not re.search(r"decid|decision|chose|choice", brief, re.I):
+        gaps.append("decisions")
+    if not re.search(r"\b(left|todo|to do|remaining|remains|next|open)\b", brief, re.I):
+        gaps.append("what is left")
+    return gaps
+
+
 def unclaim_directive(P):
     """@UNCLAIM <brief>: this chat hands its own session to whichever chat comes next. The session becomes UNCLAIMED with the brief and keeps its files, uncommitted work, notes, messages and queues; this chat's address is cleared (the claiming chat is asked for its own), and this chat sends nothing more under that name."""
     me, brief = P.get("session"), (P.get("unclaim") or "").strip()
@@ -7419,6 +7433,11 @@ def unclaim_directive(P):
         return
     if not brief:
         print("  [UNCLAIM REFUSED] say what the next chat needs: @UNCLAIM <brief> (the goal, the decisions, what is done, the code locations and what is left). Nothing changed.")
+        return
+    # Comment (decision): refused rather than warned, because after @UNCLAIM this chat sends nothing more under the name, so a warning would come too late to act on; refusing changes nothing and the chat resends
+    gaps = brief_gaps(brief)
+    if gaps:
+        print("  [UNCLAIM REFUSED] the brief names no %s, and the next chat sees nothing else: add 'Decisions: ...' and 'Left: ...' (write 'Decisions: none' when there were none). Nothing changed." % " and no ".join(gaps))
         return
     with state_lock():
         reg = load_json(sessions_path(), {})

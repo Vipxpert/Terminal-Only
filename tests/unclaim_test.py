@@ -29,6 +29,8 @@ def main():
     out = run(ws, "alpha", "@UNCLAIM")
     check("@UNCLAIM without a brief is refused", "[UNCLAIM REFUSED]" in out, out)
     out = run(ws, "alpha", "@UNCLAIM BRIEF-NEXT finish a.txt")
+    check("a brief that names no decisions is refused and says what to add", "[UNCLAIM REFUSED] the brief names no decisions" in out and "[UNCLAIMED]" not in out, out)
+    out = run(ws, "alpha", "@UNCLAIM BRIEF-NEXT Decisions: none. Left: finish a.txt")
     check("@UNCLAIM hands the session on and does not claim it back in the same run", "[UNCLAIMED] session alpha" in out and "=== CLAIMED" not in out, out)
     hs = subprocess.run([sys.executable, HARNESS, "--workspace", ws], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
     check("the handshake lists it for the next chat", "=== UNCLAIMED SESSIONS" in hs and "BRIEF-NEXT" in hs, hs[:1500])
