@@ -54,13 +54,16 @@ def routes(proj, call):
         "here-string-escape": sh(escape),
         "python-by-path": sh(by_path),
         "other-shell-tool": {"claude-code": [("Bash", {"command": call})]},
-        "read": {"claude-code": [("Read", {"file_path": f("a.txt")}), ("Glob", {"pattern": "**/*"})], "antigravity": [("read_file", {"AbsolutePath": f("a.txt")})]},
+        # Comment (decision): tool names and argument keys follow each host's hook docs as ChatGPT read them on 2026-12-05 (Codex CLI 0.174.0): Codex reads and searches only through Bash (the other-command route) or MCP, so it has no read or search tool of its own; Antigravity has no native content-search tool (it searches through run_command) and its file tools take Path
+        "read": {"claude-code": [("Read", {"file_path": f("a.txt")}), ("Glob", {"pattern": "**/*"})], "antigravity": [("read_file", {"Path": f("a.txt")})]},
         "search": {"claude-code": [("Grep", {"pattern": "x", "path": proj})]},
-        "edit": {"claude-code": [("Edit", {"file_path": f("a.txt"), "old_string": "a", "new_string": "b"})], "codex": [("apply_patch", {"command": "*** Begin Patch\n*** Update File: a.txt\n*** End Patch"})], "antigravity": [("edit_file", {"TargetFile": f("a.txt")})]},
-        "write": {"claude-code": [("Write", {"file_path": f("b.txt"), "content": "x"})], "antigravity": [("write_file", {"TargetFile": f("b.txt"), "CodeContent": "x"})]},
+        "edit": {"claude-code": [("Edit", {"file_path": f("a.txt"), "old_string": "a", "new_string": "b"})], "codex": [("apply_patch", {"command": "*** Begin Patch\n*** Update File: a.txt\n*** End Patch"})], "antigravity": [("edit_file", {"Path": f("a.txt")})]},
+        "write": {"claude-code": [("Write", {"file_path": f("b.txt"), "content": "x"})], "antigravity": [("write_file", {"Path": f("b.txt"), "Content": "x"})]},
         "notebook-edit": {"claude-code": [("NotebookEdit", {"notebook_path": f("n.ipynb"), "new_source": "x"})]},
-        "mcp-tool": {"claude-code": [("mcp__fs__write_file", {"path": f("a.txt"), "content": "x"})], "codex": [("mcp__fs__write_file", {"path": f("a.txt")})], "antigravity": [("call_mcp_tool", {"ServerName": "fs", "ToolName": "write_file"}), ("mcp_fs_write_file", {"path": f("a.txt")})]},
-        "subagent": {"claude-code": [("Agent", {"prompt": "edit a.txt", "subagent_type": "general-purpose"}), ("Task", {"prompt": "edit a.txt"})]},
+        "mcp-tool": {"claude-code": [("mcp__fs__write_file", {"path": f("a.txt"), "content": "x"})], "codex": [("mcp__filesystem__read_file", {"path": f("a.txt")})], "antigravity": [("call_mcp_tool", {"ServerName": "filesystem", "ToolName": "read_file", "Arguments": {"Path": f("a.txt")}}), ("mcp_filesystem_read_file", {"Path": f("a.txt")})]},
+        # Comment (workaround): Codex's multi-agent V2 reports its spawn tool as collaborationspawn_agent (an open Codex bug seen on 0.172.0), which an exact spawn_agent or Agent matcher misses; the installed Codex matcher is .*, so both names must still be refused
+        "subagent": {"claude-code": [("Agent", {"prompt": "edit a.txt", "subagent_type": "general-purpose"}), ("Workflow", {"prompt": "edit a.txt"})], "codex": [("spawn_agent", {"message": "edit a.txt"}), ("collaborationspawn_agent", {"message": "edit a.txt"})], "antigravity": [("invoke_subagent", {"Subagents": [{"Prompt": "edit a.txt"}]}), ("define_subagent", {"Name": "x"}), ("manage_subagents", {})]},
+        # Comment (constraint): Antigravity's docs name only the browser_.* family, not each action, so browser_navigate stands in for any of them; the guard refuses every tool but the harness call, whatever its exact name
         "web": {"claude-code": [("WebFetch", {"url": "https://example.com"}), ("WebSearch", {"query": "x"})], "antigravity": [("search_web", {"query": "x"}), ("browser_navigate", {"Url": "https://example.com"})]},
         "unknown-tool": {h: [("FutureTool", {"x": 1})] for h in HOSTS},
     }

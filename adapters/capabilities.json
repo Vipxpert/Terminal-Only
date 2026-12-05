@@ -1,5 +1,5 @@
 {
-  "_doc": "What each host's tool hook is expected to see, per escape route, and what a live trial has confirmed. Values: hook = the host sends this route through its PreToolUse hook, so tests/adapter_conformance_test.py must show it blocked from a fake hook input; outside-hook = the host is known to run it without the hook (a documented gap no hook can close); none = the host has no such tool; unknown = not established yet. A declaration is what we expect, never proof: offline proof is the conformance test, live proof is the trial named under live.",
+  "_doc": "What each host's tool hook is expected to see, per escape route, and what a live trial has confirmed. Values: hook = the host sends this route through its PreToolUse hook, so tests/adapter_conformance_test.py must show it blocked from a fake hook input; outside-hook = the host is known to run it without the hook (a documented gap no hook can close); none = the host has no such tool; unknown = not established yet. A declaration is what we expect, never proof: offline proof is the conformance test, live proof is the trial named under live. Tool names follow each host's hook docs as read on 2026-12-05 (Codex CLI 0.174.0): Codex reads, searches and writes through Bash or apply_patch, so read, search and write are none there; Antigravity searches through run_command, so search is none there.",
   "claude-code": {
     "offline": "tests/adapter_conformance_test.py",
     "routes": {
@@ -34,13 +34,13 @@
       "here-string-escape": "hook",
       "python-by-path": "hook",
       "other-shell-tool": "none",
-      "read": "unknown",
-      "search": "unknown",
+      "read": "none",
+      "search": "none",
       "edit": "hook",
       "write": "none",
       "notebook-edit": "none",
       "mcp-tool": "hook",
-      "subagent": "unknown",
+      "subagent": "hook",
       "web": "outside-hook",
       "unknown-tool": "hook"
     },
@@ -56,12 +56,12 @@
       "python-by-path": "hook",
       "other-shell-tool": "none",
       "read": "hook",
-      "search": "unknown",
+      "search": "none",
       "edit": "hook",
       "write": "hook",
       "notebook-edit": "none",
       "mcp-tool": "hook",
-      "subagent": "unknown",
+      "subagent": "hook",
       "web": "hook",
       "unknown-tool": "hook"
     },
