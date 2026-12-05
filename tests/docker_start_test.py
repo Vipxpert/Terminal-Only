@@ -38,12 +38,16 @@ def main():
         h.time.sleep = lambda s: None
         up, why = h.docker_up(30)
         check("Docker down: Docker Desktop is launched and waited for until it answers", up and launched and not answers, (up, why, launched, answers))
+        h.docker_installed = lambda: True
         h.docker_run = lambda args, timeout=60: (1, "error during connect")
         h.docker_desktop_launch = lambda: False
         up, why = h.docker_up(30)
         check("without an installed Docker Desktop it reports at once", not up and "error during connect" in why, why)
         err = h.sandbox_start("python:3.12")
         check("switching trust on with Docker down says what to do", err and "start Docker Desktop" in err, err)
+        h.docker_installed = lambda: False
+        err = h.sandbox_start("python:3.12")
+        check("switching trust on without Docker says it is not installed", err and "Docker is not installed" in err, err)
     finally:
         h.docker_run, h.docker_desktop_launch, h.time.sleep = real
     sys.exit(0 if all(RESULTS) else 1)

@@ -36,6 +36,7 @@ def main():
     real = (h.docker_run, h.docker_up, h.sandbox_args)
     try:
         h.docker_run, h.docker_up = fake, (lambda wait: (True, ""))
+        h.docker_installed = lambda: True
         err = h.sandbox_start("node:22")
         run = next((a for a in log if a[0] == "run"), [])
         name = h.sandbox_name()

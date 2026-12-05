@@ -8968,9 +8968,14 @@ def docker_run(args, timeout=60):
         return None, str(e)
 
 
+def docker_installed():
+    """Whether a docker command is on PATH; its own function so tests that fake docker_run and docker_up can fake this too."""
+    return bool(shutil.which("docker"))
+
+
 def sandbox_start(image):
     """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
-    if not shutil.which("docker"):
+    if not docker_installed():
         return "Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or trust without --sandbox"
     up, why = docker_up(180)
     if not up:
