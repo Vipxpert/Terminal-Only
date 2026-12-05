@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(verdicts): a verdict now says where it comes from: it is marked as the AI's reading, with the check the harness saw in that session when it was recorded (command and exit code, OUTDATED once the files changed) or UNVERIFIED when none ran, on reads under it and in `@VERDICTS`; milestones already carried this, and notes already say whether they are the user's or a chat's own
+
 - feat(sessions): `@UNCLAIM` and `@SPLIT` store what the harness itself sees at the handoff (branch and commit, uncommitted files in the handed-over paths, waits, the last check and its exit code) beside the brief, and the claiming chat gets them once with the commits made since, so a brief no longer has to restate facts the harness can check; a refused `@SCOPE` names what each holder is working on and when it was last active
 
 - fix(trust): a trusted auto-shell chat can bring in the user's own pushed commits with a plain `@GIT_PULL`: it fast-forwards the empty checkpoint branch and the user's branch it started from to that branch's upstream, and moves the checkpoint's start with them, so `--trust review` still lists only the chat's work; when the user's branch has unpushed commits too, `@GIT_PULL merge` merges on the checkpoint only when git previews the merge clean; a rebase, a conflicting merge, or a pull once the checkpoint holds commits still waits for the user (before, the user had to switch trust off, pull and trust again)

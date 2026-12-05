@@ -4108,7 +4108,9 @@ def record_verdicts(P):
             camps = [c for c, cv in data.get("campaigns", {}).items() if word in cv.get("legend", {})]
             if data.get("campaigns") and not camps:
                 print("  -> '%s' is not a word of any active campaign's legend (%s); recorded as an ordinary verdict" % (word, "; ".join("%s: %s" % (c, ", ".join(cv.get("legend", {}))) for c, cv in data["campaigns"].items())))
-            data["verdicts"][key] = {"path": target, "verdict": word, "note": " | ".join(parts[2:]), "session": CURRENT_SESSION, "script": CURRENT_SCRIPT, "time": time.time(), "inventory": inv, "campaign": camps[0] if camps else None}
+            # Comment (decision): a verdict is the AI's own reading; the session's latest check is kept beside it, so a later chat can tell a claim from a checked conclusion
+            ev = check_evidence(CURRENT_SESSION) if CURRENT_SESSION else None
+            data["verdicts"][key] = {"path": target, "verdict": word, "note": " | ".join(parts[2:]), "session": CURRENT_SESSION, "script": CURRENT_SCRIPT, "time": time.time(), "inventory": inv, "campaign": camps[0] if camps else None, "by": "ai", "evidence": ev}
             others = sorted("%s (%s)" % (v["verdict"], v.get("session") or "none") for k, p, v in verdict_items(data["verdicts"]) if p == target and k != key)
             print("  [VERDICT] /%s: %s%s (%d fingerprint(s) kept)%s" % (target, word, (" - " + " | ".join(parts[2:])) if parts[2:] else "", len(inv), ("; other chats' verdicts here: " + ", ".join(others)) if others else ""))
         os.makedirs(WORKSPACE_NOTES_DIR, exist_ok=True)
@@ -4129,8 +4131,13 @@ def show_verdicts_for(rel, scoped):
         _VERDICT_SHOWN.add(key)
         new, changed, gone = verdict_changes(v, target)
         stale = " [STALE VERDICT: %d new, %d changed, %d deleted since]" % (len(new), len(changed), len(gone)) if new or changed or gone else ""
-        print("  [VERDICT] /%s: %s%s (session %s)%s" % (target, v["verdict"], (" - " + v["note"]) if v.get("note") else "", v.get("session") or "none", stale))
+        print("  [VERDICT] /%s: %s%s (session %s)%s%s" % (target, v["verdict"], (" - " + v["note"]) if v.get("note") else "", v.get("session") or "none", verdict_provenance(v), stale))
     return found
+
+
+def verdict_provenance(v):
+    """Where a verdict comes from: the AI's reading, with the check the harness saw in that session when it was recorded (or UNVERIFIED); verdicts from before provenance existed show nothing."""
+    return " [AI's reading]" + evidence_text(v.get("evidence")) if v.get("by") == "ai" else ""
 
 def list_verdicts(arg):
     """@VERDICTS [all | stale | session <name>]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same."""
@@ -4163,7 +4170,7 @@ def list_verdicts(arg):
         when = "%dm" % (age // 60) if age < 7200 else ("%dh" % (age // 3600) if age < 172800 else "%dd" % (age // 86400))
         desc = tree_description(p)
         print("  /%s%s [%s]%s" % (p, "/" if "#" not in p and os.path.isdir(base or ".") else "", v["verdict"], (" " + v["note"]) if v.get("note") else ""))
-        print("      session %s, %s ago (%s)%s" % (v.get("session") or "none", when, v.get("script") or "?", (" | tree: " + desc) if desc else ""))
+        print("      session %s, %s ago (%s)%s%s" % (v.get("session") or "none", when, v.get("script") or "?", verdict_provenance(v), (" | tree: " + desc) if desc else ""))
         if new or changed or gone:
             print("      [STALE VERDICT] %d new, %d changed, %d deleted since: %s" % (len(new), len(changed), len(gone), ", ".join("/" + f for f in (new + changed + gone)[:6])))
         shown += 1
