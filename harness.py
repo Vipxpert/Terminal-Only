@@ -8383,7 +8383,7 @@ def print_footer_notes(hide_pinned=False):
                 ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
             elif hide_pinned:
                 hidden_pinned.append(note["id"])
-                ctx("note", note["id"], "held back", "compact L1 keeps pinned notes out until @L1_REFRESH")
+                ctx("note", note["id"], "held back", "compact L1 keeps the user's notes out until @L1_REFRESH")
             else:
                 print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", brief_text(note)))
                 ctx("note", note["id"], "shown", "the user's, " + how)
@@ -8399,7 +8399,7 @@ def print_footer_notes(hide_pinned=False):
             else:
                 print("=== NOTE %s (the user's, pinned to every chat on this machine%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", brief_text(note)))
     if hidden_pinned:
-        print("=== PINNED NOTES: %d omitted during compact L1 (%s; @NOTE_LIST to view, restored on @L1_REFRESH) ===" % (len(hidden_pinned), ", ".join(hidden_pinned)))
+        print("=== USER NOTES: %d omitted during compact L1 (%s; @NOTE_LIST to view, restored on @L1_REFRESH) ===" % (len(hidden_pinned), ", ".join(hidden_pinned)))
 
 def rule_hash(body):
     return hashlib.sha1(body.strip().strip("`").strip().encode("utf-8")).hexdigest()[:12]

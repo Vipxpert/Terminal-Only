@@ -32,7 +32,7 @@ def main():
     tail = out.split("=== CONTEXT", 1)[-1]
     check("@CONTEXT prints its list after the footer", "=== CONTEXT (what this run sent this chat" in out and out.index("=== CONTEXT") > out.index("NEXT SCRIPT NUMBER"), out)
     check("a note pinned to another chat is listed as held back, with the chat it is for", "held back note" in tail and "pinned to other chats (beta)" in tail, tail)
-    check("in a compact run the user's notes and unchanged rules are listed as held back, with why", "held back note N001: compact L1 keeps pinned notes out until @L1_REFRESH" in tail and "unchanged since its last full print" in tail, tail)
+    check("in a compact run the user's notes and unchanged rules are listed as held back, with why", "held back note N001: compact L1 keeps the user's notes out until @L1_REFRESH" in tail and "unchanged since its last full print" in tail, tail)
     check("the chat's own to-do is named as its own", "this chat's own to-do" in tail, tail)
     check("a verdict over code the run read is listed with why", "shown     verdict /a.py: covers code this run read" in tail, tail)
     out = run(ws, "alpha", "@L1_REFRESH test | High", "@CONTEXT")

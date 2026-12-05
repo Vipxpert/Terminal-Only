@@ -36,7 +36,7 @@ def main():
     check("Turn 1 prints full L1, initial-anchor reason, compactor instruction, all user notes, and [L1-Syntax]", bool(anc1) and "[L1-Harness]" in t1 and "[L1-Compact] full L1 printed (reason: initial anchor" in t1 and "COMPACTOR INSTRUCTION: drop this anchor id" in t1 and "Project-wide user note" in t1 and "pinned to this chat): Pinned context for alpha" in t1 and "[L1-Syntax] @PROBE /file | Scope | symbol" in t1, t1)
 
     t2 = run(ws, "alpha", "@LIST_DIR /")
-    check("Turn 2 omits unchanged L1 rules and hides all pinned user notes while keeping own Todo and anchor", "[L1-Harness]" not in t2 and "Project-wide user note" not in t2 and "Pinned context for alpha" not in t2 and "Todo: keep visible" in t2 and "=== PINNED NOTES: 2 omitted during compact L1" in t2 and ("anchor: %s" % anc1) in t2 and "turn 1/50 since full L1" in t2 and "[L1-Syntax] @PROBE /file | Scope | symbol" in t2, t2)
+    check("Turn 2 omits unchanged L1 rules and hides all pinned user notes while keeping own Todo and anchor", "[L1-Harness]" not in t2 and "Project-wide user note" not in t2 and "Pinned context for alpha" not in t2 and "Todo: keep visible" in t2 and "=== USER NOTES: 2 omitted during compact L1" in t2 and ("anchor: %s" % anc1) in t2 and "turn 1/50 since full L1" in t2 and "[L1-Syntax] @PROBE /file | Scope | symbol" in t2, t2)
 
     ag_env = {"LLM_HARNESS_AGENT": "test-host", "LLM_HARNESS_HOST_SESSION": "h-compact"}
     a1 = run(ws, "agent-s", "@LIST_DIR /", env_extra=ag_env)
