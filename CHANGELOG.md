@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(context): `@CONTEXT` also lists the chat's own session line, the other sessions (in full or names only, and why), milestones shown and held back, and each delivered message with how long it repeats
+
 - feat(sessions): `@UNCLAIM` refuses a brief that names no decisions or nothing left to do (after it the chat sends nothing more, so a warning would come too late), and `@SPLIT` with files flags such a brief with `[BRIEF THIN]` and the `@MESSAGE` that adds the missing parts
 
 - feat(scopes): `[SCOPE REFUSED]` names each held file's last commit (hash, age, subject) and whether it has uncommitted changes now, so the user can tell whether the holder is still changing it before asking for a release

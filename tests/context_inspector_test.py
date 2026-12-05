@@ -35,6 +35,7 @@ def main():
     check("in a compact run the user's notes and unchanged rules are listed as held back, with why", "held back note N001: compact L1 keeps the user's notes out until @L1_REFRESH" in tail and "unchanged since its last full print" in tail, tail)
     check("the chat's own to-do is named as its own", "this chat's own to-do" in tail, tail)
     check("a verdict over code the run read is listed with why", "shown     verdict /a.py: covers code this run read" in tail, tail)
+    check("the chat's own session line is listed", "shown     session alpha: this chat's own session line" in tail, tail)
     out = run(ws, "alpha", "@L1_REFRESH test | High", "@CONTEXT")
     tail = out.split("=== CONTEXT", 1)[-1]
     check("after a refresh a note with a brief says only the brief was sent", "shown     note N001: the user's, brief, the rest via @NOTE_LIST N001" in tail, tail)
