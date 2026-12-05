@@ -10757,6 +10757,20 @@ def install_run(src):
     return subprocess.call(["cmd.exe", "/d", "/c", script] if os.name == "nt" else ["sh", script], env=env)
 
 
+def update_install():
+    """Pull the harness folder this install came from and install from it (its launcher pulls with --ff-only), unless install_refusal says no; used at start-up and by the menu's u. Returns 0 on success."""
+    src = install_source()
+    script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
+    if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
+        print("  [NOT UPDATED] no harness folder to update from (%s): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once" % (src or "none recorded"))
+        return 1
+    refusal = install_refusal(src)
+    if refusal:
+        print(refusal)
+        return 1
+    return install_run(src)
+
+
 def install_after_keep():
     """After the user keeps trusted work in the folder the installed harness comes from (the harness project itself), install what they just kept; silent in every other project and when the install is already up to date."""
     src = install_source()
@@ -10776,19 +10790,7 @@ def launch_cli():
     only = "--install-only" in sys.argv[1:]
     rest = [a for a in sys.argv[1:] if a not in ("--launch", "--install-only")]
     target = os.path.dirname(SELF_PATH)
-    src = install_source()
-    script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
-    rc = 0
-    if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
-        print("  [NOT UPDATED] no harness folder to update from (%s): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once" % (src or "none recorded"))
-        rc = 1
-    else:
-        refusal = install_refusal(src)
-        if refusal:
-            print(refusal)
-            rc = 1
-        else:
-            rc = install_run(src)
+    rc = update_install()
     if only:
         sys.exit(rc)
     code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)
@@ -10856,10 +10858,15 @@ def menu_projects():
                 print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
         else:
             print("  no project used yet: paste a project folder path to start")
-        print("  p) paste a project folder path     q) quit")
+        print("  p) paste a project folder path     u) pull and update the harness     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None
+        if ans.lower() == "u":
+            if update_install() == 0:
+                # Comment (constraint): this menu is the code loaded before the update; chats load harness.py afresh on every call, so only the menu needs a restart
+                print("  UPDATED: chats run the new harness from their next call; restart run.cmd (run.sh) for the new menu")
+            continue
         if ans.isdigit() and 1 <= int(ans) <= len(known):
             return known[int(ans) - 1][0]
         path = ans
