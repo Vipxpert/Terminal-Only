@@ -80,7 +80,23 @@ def main(argv):
         print("Codex auto-shell: hooks removed from %s." % target)
     else:
         print("Codex auto-shell: hooks registered in %s. Codex runs them only once you trust them: open /hooks in Codex and trust the three llm_harness hooks (once, and again only if setup changes them)." % target)
+        risk = python_risk()
+        if risk:
+            print("WARNING: Codex auto-shell: " + risk)
     return 0
+
+
+def python_risk():
+    # Comment (order): setup copies the Claude Code adapter's files (python_check.py among them) into the install folder before this runs there; from the repository it is found in ../claude-code
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d in (here, os.path.join(os.path.dirname(here), "claude-code")):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    try:
+        from python_check import sandbox_python_risk
+    except ImportError:
+        return ""
+    return sandbox_python_risk()
 
 
 if __name__ == "__main__":

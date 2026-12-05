@@ -52,6 +52,11 @@ def main():
         sys.stderr.write(why + "\n")
         return 2
     context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
+    if AGENT == "codex":
+        from python_check import sandbox_python_risk
+        risk = sandbox_python_risk()
+        if risk:
+            context += "\nPYTHON CHECK: " + risk + " If a harness call fails to start Python, tell the user this fix in plain words; do not suggest other commands, a different per-user Python or turning the sandbox off."
     json.dump(prompt_context(AGENT, context), sys.stdout)
     return 0
 
