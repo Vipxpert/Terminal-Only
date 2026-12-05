@@ -7,9 +7,18 @@ title llm_harness
 set "LLM_HARNESS_PAUSE="
 echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
 if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
+:: Comment (constraint): every step below runs python, and a double-clicked window closes the moment cmd exits, so a missing python, or the Store stub that answers to the name while no real Python is installed, must stop here with a message and a pause; without it the window vanished at once (seen 2026-12-05 on a PC part-way through moving to a machine-wide Python)
+python -c "import sys" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Python could not be started: python is missing from PATH, or it is the Microsoft Store stub.
+    echo Install Python from python.org with the classic Windows installer 64-bit, ticking Install for all users and Add Python to environment variables, turn off the python.exe and python3.exe App execution aliases, then run this again.
+    if defined LLM_HARNESS_PAUSE pause
+    exit /b 1
+)
 :: Comment (constraint): an install replaces the copy in the install folder while it runs, and cmd reads a batch file as it runs, so each hand-over and its exit /b stay on one line
-if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* && exit /b 0 || exit /b 1
-if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || exit /b 1
+:: Comment (constraint): a hand-over that fails (a traceback in the installed harness) must also wait for a key in a double-clicked window, or its message vanishes with the window
+if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
+if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
 :: Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
 if not defined LLM_HARNESS_INSTALLING (
     python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0." 2>nul

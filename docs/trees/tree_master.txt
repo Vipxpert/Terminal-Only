@@ -283,6 +283,7 @@
     ├── note_machine_test.py (a G### machine note in every project's footers, 'machine current' hiding it from later chats and 'machine' showing it again, switched live, and @NOTE_LIST listing it)
     ├── link_test.py (a project-shared link to a function in an attached git checkout: NEEDS REVIEW only for chats whose scope covers its downstream paths and only when that function changes, https and ssh remotes matching, needs change keeping the notice, confirmed clearing it, @VERDICTS links)
     ├── python_check_test.py (the Codex sandbox Python check: WindowsApps alias and per-user install named with the all-users fix; machine-wide, none and other systems silent)
+    ├── run_cmd_python_test.py (run.cmd with no working python stops at once with a message naming the fix and exit code 1, before any install step; Windows only)
     ├── session_end_audience_test.py (a host-registered session ended by a script run by hand keeps the auto-shell rules in that run's footer)
     ├── scopes_test.py (Two sessions with write scopes: overlap refusal, one-time announcements, refused edits into another scope, @RUN alerts, the user's grant, session-limited undo, scope release)
     ├── session_merge_test.py (--merge <from> <into> absorbs a dead or released session's scope, grants, uncommitted history ownership, pinned notes, verdicts, and delegations into an active session)

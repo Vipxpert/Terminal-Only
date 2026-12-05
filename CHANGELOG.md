@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(setup): `run.cmd` checks first that python starts, and otherwise stops with a message naming the fix and waits for a key, instead of a window that closed at once (python missing, or only the Store stub left after turning the aliases off)
+
 - fix(codex): the Python warning names python.org's classic "Windows installer (64-bit)" and warns off the Python install manager (per-user, started through the very aliases Codex's sandbox cannot run, and its helper asks to turn them on), and gives the administrator-run `py install --target` route for Python 3.16 and later, which have no classic installer
 
 - fix(git): a `@GIT_COMMIT` placed before a script's edits whose paths hold no change yet runs after the edits (`[COMMIT MOVED]`), instead of failing with "no changes added" and skipping the edits; a commit whose paths already hold changes keeps its place and still closes the earlier slice
