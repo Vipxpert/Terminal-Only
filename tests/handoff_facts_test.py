@@ -1,5 +1,5 @@
 # /llm_harness/tests/handoff_facts_test.py
-"""Handoff facts test for llm_harness: @UNCLAIM and @SPLIT store what the harness itself can see (branch and commit, uncommitted files in the handed-over paths, waits, the last check), the claiming chat gets them once with the commits made since, and a refused scope names what the holder is working on and when it was last active."""
+"""Handoff facts test for llm_harness: @UNCLAIM, @SPLIT and --merge (the work of @TAKEOVER) store what the harness itself can see (branch and commit, uncommitted files in the handed-over paths, waits, the last check), the claiming chat gets them once with the commits made since, and a refused scope names what the holder is working on and when it was last active."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -59,7 +59,15 @@ def main():
     out = run(ws, "beta", "@SPLIT delta | delta aim | b.txt | BRIEF-D")
     check("@SPLIT still creates the session", "[SESSION CREATED] delta" in out, out)
     out = run(ws, "delta", "@LIST_DIR /")
-    check("the chat that takes a split gets its facts too", "=== HANDOFF FACTS (seen by the harness when beta handed it over)" in out and "uncommitted in its paths: b.txt" in out, out)
+    check("the chat that takes a split gets its facts too", "=== HANDOFF FACTS (seen by the harness when beta's work came to this chat)" in out and "uncommitted in its paths: b.txt" in out, out)
+    run(ws, "epsilon", "@SCOPE epsilon aim | c.txt")
+    write(ws, "c.txt", "dirty\n")
+    merged = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--merge", "epsilon", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
+    check("the user's --merge still merges", "SESSION MERGED BY THE USER: epsilon -> alpha" in merged, merged)
+    out = run(ws, "alpha", "@LIST_DIR /")
+    check("the chat that receives merged work (--merge, @TAKEOVER) gets the merged session's facts once", "=== HANDOFF FACTS (seen by the harness when epsilon's work came to this chat)" in out and "uncommitted in its paths: c.txt" in out, out)
+    out = run(ws, "alpha", "@LIST_DIR /")
+    check("and only once", "=== HANDOFF FACTS" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

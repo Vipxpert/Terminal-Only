@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): `@BORROW`, `@TAKEOVER` and the user's `--merge` now hand over the same harness-seen facts as `@UNCLAIM` and `@SPLIT` (branch and commit, uncommitted files in the moved paths, waits, the last check), printed once in the receiving chat's next run
+
 - feat(verdicts): a verdict now says where it comes from: it is marked as the AI's reading, with the check the harness saw in that session when it was recorded (command and exit code, OUTDATED once the files changed) or UNVERIFIED when none ran, on reads under it and in `@VERDICTS`; milestones already carried this, and notes already say whether they are the user's or a chat's own
 
 - feat(sessions): `@UNCLAIM` and `@SPLIT` store what the harness itself sees at the handoff (branch and commit, uncommitted files in the handed-over paths, waits, the last check and its exit code) beside the brief, and the claiming chat gets them once with the commits made since, so a brief no longer has to restate facts the harness can check; a refused `@SCOPE` names what each holder is working on and when it was last active

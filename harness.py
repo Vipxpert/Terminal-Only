@@ -4578,9 +4578,11 @@ def touch_session(P):
         if claimed:
             rec["link_asked"] = False
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
+        # Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)
+        if not rec.get("unclaimed"):
             h = rec.pop("handoff", None)
             if h:
-                print("=== HANDOFF FACTS (seen by the harness when %s handed it over): %s ===" % (h.get("by", "?"), h.get("text", "")))
+                print("=== HANDOFF FACTS (seen by the harness when %s's work came to this chat): %s ===" % (h.get("by", "?"), h.get("text", "")))
                 # Comment (decision): the brief describes the checkout at the handoff, so commits made since are named, and the claiming chat checks them before trusting the brief
                 now, br = run_git(["rev-parse", "HEAD"]), run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
                 if h.get("head") and now[0] == 0 and now[1] != h["head"]:
@@ -7333,6 +7335,7 @@ def borrow_directive(P):
             shift_paths(reg, src, me, paths)
             reg[src]["lent"] = {"to": me, "paths": paths, "since": CURRENT_SCRIPT, "time": time.time(), "aim": aim, "holders": []}
         reg[me].setdefault("borrowed", []).append({"from": src, "paths": paths, "since": CURRENT_SCRIPT})
+        reg[me]["handoff"] = handoff_facts(reg.get(src) or {}, src, paths)
         log_event({"session": me, "kind": "loan", "to": src, "paths": paths, "text": "holds your work now (%s) by the user's answer at the terminal; it stays yours: when you are back, do not change those files, and @RECLAIM asks for them" % files})
         save_json(sessions_path(), reg)
     print("  [BORROWED] %s now holds %s's work (%s); it stays %s's: @RETURN %s | <what was done> gives it back" % (me, src, files, src, src))
@@ -7460,6 +7463,8 @@ def merge_sessions(src, dst):
             print("no target session named %s; sessions: %s" % (dst, ", ".join(sorted(reg)) or "none"))
             return
         src_rec = reg.pop(src, None)
+        # Comment (order): taken before the history records are renamed to dst below, so the last check is judged against src's own last edit
+        src_facts = handoff_facts(src_rec, src, (src_rec.get("scope") or {}).get("paths", [])) if src_rec and dst in reg else None
         grants = load_json(grants_path(), {})
         src_grants = grants.pop(src, [])
         hist_paths = []
@@ -7508,6 +7513,8 @@ def merge_sessions(src, dst):
             print("nothing found for session %s; sessions: %s" % (src, ", ".join(sorted(reg)) or "none"))
             return
         drec = reg[dst]
+        if src_facts:
+            drec["handoff"] = src_facts
         drec["merged_from"] = sorted(set(drec.get("merged_from", [])) | {src})
         if (src_rec or {}).get("milestones"):
             drec["milestones"] = (drec.get("milestones", []) + src_rec["milestones"])[-20:]
