@@ -27,7 +27,7 @@ def main():
     first = run(ws, *alpha)
     with open(os.path.join(ws, "b2.txt"), "w", newline="\n") as f:
         f.write("y\n")
-    run(ws, "@SESSION beta | beta work", "@SCOPE beta aim | b.txt", "@GOAL The latest goal", "@NOTE_ADD A fresh note made after the first run", "@MESSAGE alpha | hello from beta after the first run")
+    run(ws, "@SESSION beta | beta work", "@SCOPE beta aim | b.txt", "@GOAL The latest goal", "@NOTE_ADD A fresh note made after the first run", "@MESSAGE alpha | hello from beta after the first run | wait none")
     again = run(ws, *alpha)
     check("the first run lists a.txt and knows nothing of what came later", "a.txt" in first and "The latest goal" not in first and "fresh note" not in first, first)
     check("the replay keeps the saved execution output (the folder as it was, without b2.txt)", "a.txt" in again and "b2.txt" not in again, again)

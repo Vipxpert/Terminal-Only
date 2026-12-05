@@ -20,7 +20,8 @@ def launch(mode, cwd, tool="Read", command=None, extra=None):
     env.update(extra or {})
     payload = {"cwd": cwd, "tool_name": tool, "tool_input": {"command": command} if command else {"file_path": "x.txt"}, "session_id": "s1", "prompt_id": "p1"}
     t = time.time()
-    p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", LAUNCHER, mode], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=env)
+    # Comment (constraint): the launcher also checks its own working folder (Codex may report a tool call's folder as cwd), so a hook started from inside this repository always finds a project; it runs from the folder under test, as Claude Code starts it from the chat's folder
+    p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", LAUNCHER, mode], input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=env, cwd=cwd)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"), time.time() - t
 
 
