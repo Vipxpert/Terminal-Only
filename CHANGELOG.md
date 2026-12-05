@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(adapters): the README's escape-route table per host is built from `adapters/capabilities.json`, and `tests/adapter_table_test.py` fails when the two disagree (`--write` rewrites the table); Claude Code's known gaps now name MCP tools and web too, which the file lists as not yet tried live
+
 - feat(verdicts): `--confirm-verdict <path> [<session>]`, typed at the user's terminal, marks a verdict as confirmed by the user; listings and reads then show `[confirmed by the user <date>]` instead of the AI's reading, a host chat and `@RUN` are refused, and a new `@VERDICT` on the path drops the mark
 - test: launcher_test runs the hook from the folder under test (the launcher also checks its own working folder, so a run from inside this repository always found a project), and replay_footer_test's message waits for no reply (run alone, without the suite's short wait, it hung for 120 seconds)
 

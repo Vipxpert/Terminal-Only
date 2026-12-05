@@ -73,6 +73,7 @@
         ├── README.md (OpenCode adapter guide: setup, what the plugin does, the emergency exit, limits and the trial with its results)
 ├── /tests (Harness self-tests, run through @RUN)
     ├── adapter_conformance_test.py (one list of escape routes written in each host's own hook input (Claude Code, Codex, Antigravity) and fed to the real tool guard: every route blocked, the harness call allowed, declarations in adapters/capabilities.json matched; prints the route-by-host table with live-trial status)
+    ├── adapter_table_test.py (the README's escape-route table between the capabilities markers equals the one built from adapters/capabilities.json; --write rewrites it)
     ├── brief_rules_test.py (A rule with a brief prints the brief normally and its full text when its condition holds (failed, ledger, sessions, dirty); @HELP L1-<name> prints any rule in full)
     ├── campaign_test.py (A campaign's legend tags verdicts, its footer line and [L1-Campaign] rule show only while it runs, Tree probes overlay verdicts and stale marks, side scripts are refused, and ending it removes only its verdicts)
     ├── chat_link_test.py (A session's chat address (never asked for a chat a host app runs, which has no web page), set with --link or @CHAT_LINK (a wrong one is replaced), required at a terminal without skipping, shows in the session list and in refusals involving that session; no question without a terminal)
