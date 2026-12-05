@@ -1,5 +1,5 @@
 # /llm_harness/tests/commit_order_test.py
-"""Commit-order test: a script that commits a path and also creates or edits it prints [COMMIT ORDER] naming the file, and a script that commits one file while editing another prints no warning. Runs in a temp git folder against the given harness."""
+"""Commit-order test: a script that commits a path it also creates moves that commit after the edit ([COMMIT MOVED]; commit_moved_test covers a path that already holds a change, which keeps [COMMIT ORDER]), and a script that commits one file while editing another prints no warning. Runs in a temp git folder against the given harness."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -23,7 +23,7 @@ def main():
     ws = tempfile.mkdtemp(prefix="harness-order-")
     subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
     out = run(ws, 1, "b.txt", "b.txt")
-    check("committing a path the same script creates prints [COMMIT ORDER] naming it", "[COMMIT ORDER]" in out and "/b.txt" in out, out)
+    check("committing a path the same script creates moves the commit after the edit, since it holds nothing yet", "[COMMIT MOVED]" in out and "[COMMIT ORDER]" not in out, out)
     out = run(ws, 2, "b.txt", "c.txt")
     check("committing one file while creating another prints no warning", "[COMMIT ORDER]" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)

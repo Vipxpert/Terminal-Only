@@ -5282,6 +5282,12 @@ def commit_order_warning(P):
     edited = {norm(p) for op in P["ops"] for p in (op.get("file"), op.get("to")) if norm(p)}
     if not edited:
         return
+    # Comment (decision): a commit before the edits whose paths hold no change yet can only fail with "no changes" and take the script's edits down with it; the chat meant the edits, so it runs after them, under the same rule as a commit after @RUN (only when every edit applied and every run passed); a commit that has changes now keeps its place, since it may close the previous, verified slice
+    for op in P["git"]:
+        ps = [norm(p) for p in (op.get("paths") or []) if norm(p)]
+        if op.get("kind") == "commit" and not op.get("after_run") and MODE == "git" and ps and any(p in edited for p in ps) and not run_git(["status", "--porcelain", "--"] + ps)[1].strip():
+            op["after_run"] = True
+            print("  [COMMIT MOVED] '%s' had nothing to commit before this script's edits, so it runs after them (only when every edit applies and every run passes)" % op.get("msg", "")[:80])
     hit = sorted({norm(p) for op in P["git"] if not op.get("after_run") for p in (op.get("paths") or []) if norm(p) in edited})
     if hit:
         print("  [COMMIT ORDER] this script commits and also edits: %s. A @GIT_COMMIT before the @RUN lines runs first, so those edits land after the commit and stay uncommitted; to commit them in this script, put the @GIT_COMMIT after the @RUN that checks them (it then runs last, only when every edit applied and every run passed)." % ", ".join("/" + h for h in hit))

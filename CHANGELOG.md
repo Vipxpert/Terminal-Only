@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): a `@GIT_COMMIT` placed before a script's edits whose paths hold no change yet runs after the edits (`[COMMIT MOVED]`), instead of failing with "no changes added" and skipping the edits; a commit whose paths already hold changes keeps its place and still closes the earlier slice
+
 - feat(context): `@CONTEXT` also lists the chat's own session line, the other sessions (in full or names only, and why), milestones shown and held back, and each delivered message with how long it repeats
 
 - feat(sessions): `@UNCLAIM` refuses a brief that names no decisions or nothing left to do (after it the chat sends nothing more, so a warning would come too late), and `@SPLIT` with files flags such a brief with `[BRIEF THIN]` and the `@MESSAGE` that adds the missing parts
