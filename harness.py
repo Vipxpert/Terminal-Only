@@ -844,7 +844,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1108,6 +1108,8 @@ def parse_payload(txt):
             P["helps"].append("HISTORY " + arg)
         elif d == "L1_REFRESH":
             P["l1_refresh"] = arg.strip() or True
+        elif d == "CONTEXT":
+            P["context"] = True
         elif d == "MSG_ACK":
             P["msg_acks"].append(arg)
         elif d == "WAIT_MSG":
@@ -4019,6 +4021,35 @@ def warn_stale_reads(rel, text, raw, edited=()):
             print("  [STALE READ] /%s %s changed outside the harness since this session read it (%s), but this script edits other code in the file; the edit still applies" % (rel, name, v.get("script") or "?"))
 
 _VERDICT_SHOWN = set()
+# Comment (decision): filled by the same code that picks or skips each note, rule and verdict, so @CONTEXT can never disagree with what the chat was actually sent
+CONTEXT_LEDGER = []
+CONTEXT_WANTED = [False]
+
+
+def ctx(kind, item, status, reason=""):
+    """Record one thing this run sent the chat or held back, for @CONTEXT."""
+    CONTEXT_LEDGER.append((kind, item, status, reason))
+
+
+def print_context_ledger():
+    """@CONTEXT: after the footer, list what this run sent this chat (notes, standing rules, verdicts) and what it held back, each with its reason."""
+    if not CONTEXT_WANTED[0]:
+        return
+    print("\n=== CONTEXT (what this run sent this chat, and what it held back) ===")
+    for kind in ("goal", "note", "rule", "verdict"):
+        rows = [r for r in CONTEXT_LEDGER if r[0] == kind]
+        for _, item, status, reason in rows:
+            print("  %-9s %s %s%s" % (status, kind, item, (": " + reason) if reason else ""))
+    try:
+        total = len(verdict_items(load_json(verdicts_path(), {"verdicts": {}}).get("verdicts", {})))
+    except (OSError, ValueError, AttributeError):
+        total = 0
+    rest = total - len(_VERDICT_SHOWN)
+    if rest > 0:
+        print("  held back %d other verdict(s): they cover nothing this run read (@VERDICTS all lists them)" % rest)
+    if not CONTEXT_LEDGER:
+        print("  (this run printed no goal, notes or rules: a @PING alone or an early @PART)")
+
 
 def verdicts_path():
     return os.path.join(WORKSPACE_NOTES_DIR, "verdicts.json")
@@ -4129,6 +4160,7 @@ def show_verdicts_for(rel, scoped):
         if not covers or key in _VERDICT_SHOWN:
             continue
         _VERDICT_SHOWN.add(key)
+        ctx("verdict", "/" + target, "shown", "covers code this run read")
         new, changed, gone = verdict_changes(v, target)
         stale = " [STALE VERDICT: %d new, %d changed, %d deleted since]" % (len(new), len(changed), len(gone)) if new or changed or gone else ""
         print("  [VERDICT] /%s: %s%s (session %s)%s%s" % (target, v["verdict"], (" - " + v["note"]) if v.get("note") else "", v.get("session") or "none", verdict_provenance(v), stale))
@@ -4883,7 +4915,7 @@ def print_footer(state):
     show_state_if_missing()
     _FOOTER_GIT[0] = {}
     try:
-        result = print_footer_body(state); print_wait_tail(); print_auto_line(state)
+        result = print_footer_body(state); print_wait_tail(); print_auto_line(state); print_context_ledger()
     finally:
         _FOOTER_GIT[0] = None
     return result
@@ -8341,20 +8373,27 @@ def print_footer_notes(hide_pinned=False):
         return
     hidden_pinned = []
     for note in notes:
-        if note_for(note, CURRENT_SESSION):
+        how = "brief, the rest via @NOTE_LIST %s" % note["id"] if " || " in note.get("text", "") else "in full"
+        if not note_for(note, CURRENT_SESSION):
+            ctx("note", note["id"], "held back", "pinned to other chats (%s)" % ", ".join(note.get("for") or []))
+        else:
             # Comment (decision): the AI writes every note, so only the [own] mark it sets on its own to-do says who it belongs to; without it a chat that takes this one over would read the AI's plan as the owner's instruction
             if note.get("own"):
                 print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's): %s ===" % (note["id"], brief_text(note)))
+                ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
             elif hide_pinned:
                 hidden_pinned.append(note["id"])
+                ctx("note", note["id"], "held back", "compact L1 keeps pinned notes out until @L1_REFRESH")
             else:
                 print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", brief_text(note)))
+                ctx("note", note["id"], "shown", "the user's, " + how)
     try:
         machine, _ = load_workspace_notes(machine_notes_path())
     except (OSError, ValueError):
         machine = []
     for note in machine:
         if machine_note_for(note, CURRENT_SESSION):
+            ctx("note", note["id"], "held back" if hide_pinned else "shown", "machine note, compact L1 keeps it out until @L1_REFRESH" if hide_pinned else "machine note pinned to this chat")
             if hide_pinned:
                 hidden_pinned.append(note["id"])
             else:
@@ -9528,6 +9567,9 @@ def print_footer_body(state):
         repeat = footer_repeat() and not hooked
         if not repeat:
             print_goal(state)
+            ctx("goal", "", "shown")
+        else:
+            ctx("goal", "and notes", "held back", "unchanged since this prompt's first run (@L1_REFRESH prints them again)")
         compact_hide_pinned = False
         if bool(CURRENT_SESSION) and compact_on():
             _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
@@ -9571,6 +9613,7 @@ def print_footer_body(state):
         quiet_turn = not (L1_REFRESH or brief_reason(["failed"]) or any(seen.get(tag) != rule_hash(body) for tag, body in rules))
     if quiet_turn:
         print("=== goal, notes and standing rules: unchanged since this prompt's first run, so not repeated (@L1_REFRESH prints them again) ===")
+        ctx("rule", "(all %d)" % len(rules), "held back", "unchanged since this prompt's first run")
     if rules and not quiet_turn:
         print("=== L1 CONTRACT (standing rules; apply, never echo) ===")
         before, before_mode = rules_seen(rules)
@@ -9633,19 +9676,24 @@ def print_footer_body(state):
             mark = "[CHANGED] " if tag in changed else ("[NEW] " if tag in new else "")
             if tag in quiet and not mark:
                 hidden += 1
+                ctx("rule", tag, "held back", "already in this prompt's briefing and unchanged")
                 continue
             if tag in compact_skip and not mark:
                 compact_hidden += 1
+                ctx("rule", tag, "held back", "unchanged since its last full print (compact L1, turn %d/%d)" % (cur_turns + 1, max_turns))
                 continue
             if tag in briefs:
                 why = brief_reason(briefs[tag][0])
                 if not why:
                     print("%s%s (brief; full rule: @HELP %s) %s" % (mark, tag, tag.strip("[]"), briefs[tag][1].strip().strip("`").strip()))
+                    ctx("rule", tag, "brief", "none of its triggers (%s) holds now" % ", ".join(briefs[tag][0]))
                     continue
                 print("%s%s (expanded: %s) %s%s" % (mark, tag, why, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
+                ctx("rule", tag, "shown", "expanded: " + why)
                 now_shown_full.add(tag)
                 continue
             print("%s%s %s%s" % (mark, tag, body.strip().strip("`").strip(), (" {%s}" % ptokens[tag]) if tag in ptokens else ""))
+            ctx("rule", tag, "shown", (mark.strip() + " ") if mark else "in full")
             now_shown_full.add(tag)
         if hidden:
             print("  (auto-shell turn: %d standing rule%s already in this prompt's briefing and unchanged, not repeated; @HELP L1-<name> prints one)" % (hidden, "" if hidden == 1 else "s"))
@@ -10513,6 +10561,7 @@ def print_card(shell, workspace):
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
+  @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
@@ -11569,7 +11618,7 @@ def main():
     globals()["CURRENT_SESSION"] = P["session"]
     globals()["CURRENT_SCRIPT"], globals()["CURRENT_RUN"] = P["id"], "%s@%.6f" % (P["id"], time.time())
     globals()["CURRENT_PART"] = P.get("part")
-    globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""
+    globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""; CONTEXT_WANTED[0] = bool(P.get("context"))
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
     enforce_session_wait(P)
     enforce_brake(P)
