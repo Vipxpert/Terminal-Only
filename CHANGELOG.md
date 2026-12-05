@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(verdicts): `--confirm-verdict <path> [<session>]`, typed at the user's terminal, marks a verdict as confirmed by the user; listings and reads then show `[confirmed by the user <date>]` instead of the AI's reading, a host chat and `@RUN` are refused, and a new `@VERDICT` on the path drops the mark
+- test: launcher_test runs the hook from the folder under test (the launcher also checks its own working folder, so a run from inside this repository always found a project), and replay_footer_test's message waits for no reply (run alone, without the suite's short wait, it hung for 120 seconds)
+
 - fix(trust): `--trust off` no longer ends in a KeyError after switching trust off (the entry keeps only its checkpoint, which the status line read as trust still on); `--trust <session> --sandbox <image>` on a machine without Docker now says Docker is not installed and how to get it, instead of "[WinError 2]"
 - test(adapters): unblock_test runs the emergency exit against a temporary home, so it no longer switches off the real OpenCode plugin or touches the real Codex and Antigravity hooks, and it counts the hooks the installer adds instead of expecting two
 

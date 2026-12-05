@@ -1,5 +1,5 @@
 # /llm_harness/tests/verdict_provenance_test.py
-"""Verdict provenance test for llm_harness: a verdict is marked as the AI's reading, with UNVERIFIED when its session ran no check, or with the check the harness saw (command and exit code) when one ran, both on reads under it and in @VERDICTS."""
+"""Verdict provenance test for llm_harness: a verdict is marked as the AI's reading, with UNVERIFIED when its session ran no check, or with the check the harness saw (command and exit code) when one ran, both on reads under it and in @VERDICTS; only the user's --confirm-verdict at the terminal marks it confirmed, and a new @VERDICT clears that."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -36,6 +36,17 @@ def main():
     check("a verdict after a passing check names the check and its exit code", "[AI's reading] [checked: python --version -> exit 0" in out, out)
     out = run(ws, "gamma", "@PROBE /a.py | Scope | work")
     check("a read under a verdict shows its provenance", "[VERDICT] /a.py: clean - nothing to change (session alpha) [AI's reading] [UNVERIFIED:" in out, out)
+    user = lambda env, *a: subprocess.run([sys.executable, HARNESS, "--workspace", ws] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=env).stdout.decode("utf-8", "replace")
+    plain = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS_AGENT")}
+    out = user(dict(plain, LLM_HARNESS_AGENT="claude-code"), "--confirm-verdict", "a.py")
+    check("a host chat cannot confirm a verdict", "[REFUSED]" in out and "CONFIRMED" not in out, out)
+    out = user(plain, "--confirm-verdict", "a.py")
+    check("the user's --confirm-verdict marks it", "CONFIRMED: /a.py [clean] by session alpha" in out, out)
+    out = run(ws, "gamma", "@VERDICTS all")
+    check("the listing then says confirmed by the user instead of the AI's reading", "[confirmed by the user " in out and "/a.py" in out, out)
+    run(ws, "alpha", "@VERDICT /a.py | clean | read again")
+    out = run(ws, "alpha", "@VERDICTS")
+    check("a new @VERDICT on the path is a fresh reading without the mark", "[confirmed by the user" not in out and "[AI's reading]" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

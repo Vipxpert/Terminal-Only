@@ -3249,8 +3249,8 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect and --trust are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|confirm-verdict)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect, --trust and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
     sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
@@ -4169,7 +4169,39 @@ def show_verdicts_for(rel, scoped):
 
 def verdict_provenance(v):
     """Where a verdict comes from: the AI's reading, with the check the harness saw in that session when it was recorded (or UNVERIFIED); verdicts from before provenance existed show nothing."""
+    if v.get("confirmed"):
+        return " [confirmed by the user %s]" % time.strftime("%Y-%m-%d", time.localtime(float(v["confirmed"])))
     return " [AI's reading]" + evidence_text(v.get("evidence")) if v.get("by") == "ai" else ""
+
+
+def confirm_verdict_cli():
+    """User-only command: harness.py --workspace <folder> --confirm-verdict <path> [<session>]: marks that verdict as confirmed by the user, the one mark a script cannot set; a new @VERDICT on the path records a fresh reading without it."""
+    # Comment (invariant): the AI writes every script, so only a command typed at the user's terminal can say the user confirmed something; a host chat (agent mode) is refused here and @RUN refuses the flag
+    if agent_mode():
+        print("  [REFUSED] --confirm-verdict is the user's own mark, typed at their terminal; a chat cannot set it. Nothing changed.")
+        return
+    args = sys.argv[1:]
+    i = args.index("--confirm-verdict")
+    target = (args[i + 1] if len(args) > i + 1 else "").replace("\\", "/").strip("/")
+    who = args[i + 2] if len(args) > i + 2 and not args[i + 2].startswith("--") else ""
+    err = enter_workspace(arg_value("--workspace"))
+    if err or not target or target.startswith("--"):
+        print("usage: harness.py --workspace <project folder> --confirm-verdict <path> [<session>]" + ((" | " + err) if err else ""))
+        return
+    with state_lock():
+        data = load_json(verdicts_path(), {"verdicts": {}})
+        hits = [(k, v) for k, p, v in verdict_items(data.get("verdicts", {})) if p == target and (not who or v.get("session") == who)]
+        if not hits:
+            print("  [REFUSED] no verdict on /%s%s; @VERDICTS all lists them. Nothing changed." % (target, (" by session " + who) if who else ""))
+            return
+        if len(hits) > 1:
+            print("  [REFUSED] several chats' verdicts on /%s (%s): name one, --confirm-verdict %s <session>. Nothing changed." % (target, ", ".join(sorted(v.get("session") or "none" for _, v in hits)), target))
+            return
+        k, v = hits[0]
+        v["confirmed"] = time.time()
+        data["verdicts"][k] = v
+        save_json(verdicts_path(), data)
+    print("CONFIRMED: /%s [%s] by session %s now shows as confirmed by you; a new @VERDICT on it records a fresh reading without the mark" % (target, v.get("verdict"), v.get("session") or "none"))
 
 def list_verdicts(arg):
     """@VERDICTS [all | stale | session <name>]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same."""
@@ -11394,7 +11426,7 @@ def print_cli_help(shell, unknown=()):
                  "--menu   the interactive menu (also a bare call at a terminal)",
                  "--version"):
         print("  %s %s" % (call, line))
-    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --auto, --compact")
+    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --auto, --compact, --confirm-verdict <path> [<session>]")
 
 
 def arg_value(name):
@@ -11472,6 +11504,8 @@ def main():
             return session_cli(flag)
     if "--grant" in sys.argv[1:] or "--revoke" in sys.argv[1:]:
         return grant_cli()
+    if "--confirm-verdict" in sys.argv[1:]:
+        return confirm_verdict_cli()
     # Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
     if "--menu" in sys.argv[1:] or (len(sys.argv) == 1 and sys.stdin.isatty()):
         return menu_cli()
