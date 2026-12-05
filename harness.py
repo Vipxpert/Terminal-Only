@@ -8904,6 +8904,8 @@ def docker_run(args, timeout=60):
 
 def sandbox_start(image):
     """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
+    if not shutil.which("docker"):
+        return "Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or trust without --sandbox"
     up, why = docker_up(180)
     if not up:
         return "Docker is not running and could not be started here (%s): start Docker Desktop, wait until it is up, then switch trust on again" % why
@@ -9230,7 +9232,8 @@ def trust_cli():
             elif fit:
                 print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: %s" % trust_offer(word))
     t = data.get(key)
-    if t and (t.get("until") is None or float(t["until"]) > time.time()):
+    # Comment (invariant): --trust off keeps the checkpoint alone in the entry (no session), so an entry without a session is trust switched off, not trust with no end time
+    if t and t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
         print("TRUST for %s: session %s (%s session %s) applies its own edits and commits %s. The harness still refuses its push, a rebase or conflicting pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. %s Switch off: --trust off" % (os.path.abspath("."), t["session"], t.get("host"), t["host_session_id"], trust_until_text(t), trust_run_text(t, True)))
     else:
         print("TRUST for %s: off (auto-shell chats hand you their edit and commit scripts)" % os.path.abspath("."))

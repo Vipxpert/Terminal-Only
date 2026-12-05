@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): `--trust off` no longer ends in a KeyError after switching trust off (the entry keeps only its checkpoint, which the status line read as trust still on); `--trust <session> --sandbox <image>` on a machine without Docker now says Docker is not installed and how to get it, instead of "[WinError 2]"
+- test(adapters): unblock_test runs the emergency exit against a temporary home, so it no longer switches off the real OpenCode plugin or touches the real Codex and Antigravity hooks, and it counts the hooks the installer adds instead of expecting two
+
 - fix(notes): the footer line for notes that compact L1 leaves out now reads `USER NOTES: n omitted`, since it counts every note of the user's, not only pinned ones (it said `PINNED NOTES`)
 
 - feat(context): `@CONTEXT` lists, after the footer, what the run sent the chat and what it held back, each with its reason: every note (shown in full, as a brief, held back as another chat's or by compact L1), every standing rule (in full, expanded and why, a brief, or omitted as unchanged) and the verdicts over code the run read; the list comes from the same code that makes those choices, so it cannot disagree with what the chat saw
