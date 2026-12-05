@@ -22,6 +22,7 @@ def risk(path, os_name="nt"):
 
 r = risk("C:\\Users\\Lenovo\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe")
 check("the WindowsApps alias is named as an App Execution Alias, with the all-users fix", "App Execution Alias" in r and "Install for all users" in r, r)
+check("the fix names the classic installer, warns off the install manager and gives the 3.16+ route", "classic 'Windows installer (64-bit)'" in r and "not the Python install manager" in r and "py install --target=" in r, r)
 r = risk("C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python312\\python.exe")
 check("a per-user install under the profile is named, with the all-users fix", "per-user install" in r and "Install for all users" in r, r)
 check("a machine-wide Python says nothing", risk("C:\\Program Files\\Python313\\python.exe") == "")
