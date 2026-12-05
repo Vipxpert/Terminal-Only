@@ -26,6 +26,18 @@ def main():
     check("a copied bash heredoc gives the script inside it", h.clipboard_script(sh) == body, h.clipboard_script(sh))
     check("a bare script is taken as it is", h.clipboard_script(body) == body)
     check("text with no @WORKSPACE line is refused", h.clipboard_script("hello\nworld") == "" and h.clipboard_script(None) == "")
+    import contextlib, io
+    answers, runs, real_run = iter(["", "", "r", "q"]), [], h.subprocess.run
+    h.ask_line, h.clipboard_text = (lambda prompt: next(answers)), (lambda: ps)
+    h.subprocess.run = lambda args, **kw: runs.append(kw.get("input"))
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            h.run_clipboard_script()
+    finally:
+        h.subprocess.run = real_run
+    out = buf.getvalue()
+    check("paste mode runs the copied script on Enter, skips a second Enter on the same script, runs it again on r and ends on q", len(runs) == 2 and runs[0].decode("utf-8").replace("\r", "") == body and "still holds the script that just ran" in out, out + repr(runs))
     with tempfile.TemporaryDirectory() as ws:
         script = "@SESSION fb | test help\n@WORKSPACE %s\n@HELP\n" % ws
         p = subprocess.run([sys.executable, HARNESS], input=script, text=True, capture_output=True, encoding="utf-8")

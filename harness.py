@@ -10919,18 +10919,29 @@ def clipboard_script(text):
     return body if re.search(r"(?m)^\s*@WORKSPACE\b", body) else ""
 
 def run_clipboard_script():
-    """Menu s: run the harness script on the clipboard with this harness."""
-    text = clipboard_text()
-    if text is None:
-        print("  the clipboard could not be read here")
-        return
-    script = clipboard_script(text)
-    if not script:
-        print("  the clipboard holds no harness script (no @WORKSPACE line): copy the whole script the chat gave you, then choose s again")
-        return
-    print("  running the harness script from the clipboard...\n")
-    # Comment (decision): seen 2026-12-05: Command Prompt cannot read the PowerShell here-string at all, and the old Windows PowerShell window only added lines on Enter while Windows Terminal ran the same paste, so the menu runs a copied script itself, the same from every terminal
-    subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    """Menu s, paste mode: each Enter runs the harness script on the clipboard with this harness, until q."""
+    print("\n  PASTE MODE: copy a harness script from the chat, then press Enter here to run it; q goes back")
+    last = None
+    while True:
+        ans = ask_line("  Enter = run the copied script, r = run the last one again, q = back: ")
+        if ans is None or ans.strip().lower() in ("q", "quit", "b", "back", "exit"):
+            return
+        text = clipboard_text()
+        if text is None:
+            print("  the clipboard could not be read here")
+            continue
+        script = clipboard_script(text)
+        if not script:
+            print("  the clipboard holds no harness script (no @WORKSPACE line): copy the whole script the chat gave you, then press Enter")
+            continue
+        # Comment (decision): Enter runs only what was copied since the last run, so a second Enter by habit does not run the same script twice; r runs it again on purpose
+        if script == last and ans.strip().lower() != "r":
+            print("  the clipboard still holds the script that just ran: copy the next one, or type r to run it again")
+            continue
+        print("  running the harness script from the clipboard...\n")
+        # Comment (decision): seen 2026-12-05: Command Prompt cannot read the PowerShell here-string at all, and right-click paste in the old Windows PowerShell window reverses the lines (openai/codex#49567), so the menu runs a copied script itself, the same from every terminal
+        subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        last = script
 
 def menu_projects():
     """The project list: -> the folder the user chose or pasted, or None to quit."""
@@ -10942,7 +10953,7 @@ def menu_projects():
                 print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
         else:
             print("  no project used yet: paste a project folder path to start")
-        print("  p) paste a project folder path     s) run a harness script you copied     u) pull and update the harness     q) quit")
+        print("  p) paste a project folder path     s) paste mode: run the harness scripts you copy     u) pull and update the harness     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None

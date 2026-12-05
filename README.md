@@ -195,6 +195,8 @@ On Windows with Git Bash or WSL, add `--shell bash` so the syntax card shows the
 
 Then open a new chat and paste two things: the initialize-project output and your task. Initialize project prints the syntax card (every directive and the exact fence wrapper for your shell), the project's goal, its notes and the whole `workflow_commands.txt` (the workflow and every rule), so nothing else needs pasting; after that, the footer of every run repeats the standing rules. Projects with a git repository (a `.git` folder with a HEAD inside it, or a `.git` file for a worktree) run in git mode; any other folder runs in no-git mode, which keeps undo but has no git directives until `@GIT_INIT [Name <email>]` turns it into a repository, carrying its numbering and undo history over.
 
+Pasting a script on Windows: paste into PowerShell with Ctrl+V, then press Enter. In the old Windows PowerShell window (the console host, not Windows Terminal), right-click paste sends each line break as Ctrl+Enter, which PSReadLine binds to InsertLineAbove, so the lines arrive reversed and PowerShell waits at `>>` for a here-string that never closes (openai/codex#49567); press Ctrl+C to cancel, then paste with Ctrl+V. To make right-click paste safe for good, put `Set-PSReadLineKeyHandler -Chord Ctrl+Enter -Function AddLine` in your PowerShell profile. Command Prompt cannot run these scripts at all. From any window, the menu's `s` (paste mode) runs each script you copy when you press Enter.
+
 ## Moving to another computer
 
 1.  Install the harness on the new computer (the steps above), then clone or pull your project there.

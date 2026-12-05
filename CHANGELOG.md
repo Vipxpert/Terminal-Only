@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(menu): `s` is now a paste mode: each Enter runs the harness script on the clipboard, a second Enter on the same script asks for the next one (r runs it again), q goes back; the rules and the README tell Windows users to paste with Ctrl+V, since right-click paste in the old PowerShell window reverses the lines and leaves `>>` (openai/codex#49567), with the PSReadLine setting that fixes it for good
+
 - fix(codex): the Python warning matches the 3.15 standalone installer as it shows: uninstall earlier Python copies and the install manager first (a leftover per-user copy greys out Install for all users), tick py launcher for all users, and quit Codex fully (tray too) so it reads the new PATH; the hook names exit 9009 as Python not found with that fix, and other failures show the error's last line
 - feat(menu): `s` on the project list runs a harness script copied to the clipboard (the whole PowerShell or bash command, or the bare script), for terminals that cannot run the paste (Command Prompt, the old Windows PowerShell window); the rules tell the AI to say where to paste and to press Enter
 - fix(help): a bare `@HELP` lists what help covers instead of "no directive named @"
