@@ -26,8 +26,8 @@ def main():
     with tempfile.TemporaryDirectory() as ws:
         t1 = run_script(ws, "fresh-chat", "turn 1", "@LIST_DIR /")
         check(
-            "fresh chat prints @KB handshake cue on Turn 1",
-            "[KNOWLEDGE] pitfalls on file" in t1 and "fresh-chat handshake: search relevant @KB" in t1 and "pin key findings to this session" in t1,
+            "fresh chat prints the @KB initialize-project cue on Turn 1",
+            "[KNOWLEDGE] pitfalls on file" in t1 and "new chat (initialize project): search relevant @KB" in t1 and "pin key findings to this session" in t1,
             t1,
         )
         t2 = run_script(ws, "fresh-chat", "turn 2", "@LIST_DIR /")

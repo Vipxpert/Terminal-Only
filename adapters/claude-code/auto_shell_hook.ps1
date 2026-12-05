@@ -93,7 +93,12 @@ try {
     $p.WaitForExit()
 } catch { Block ("Python could not start: " + $_.Exception.Message) }
 # Comment (workaround): Windows may answer 'python' with a Store shortcut that exits with an error instead of running Python; any exit other than 0 or 2 counts as Python failing
-if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { Block ("the Python hook failed (exit " + $p.ExitCode + ")") }
+# Comment (constraint): 9009 is cmd's 'not found'; seen 2026-12-05 when Codex kept the PATH it started with after a machine-wide Python was installed, so the message names the full quit first and run.cmd (which says what is missing) second
+if ($p.ExitCode -eq 9009) { Block "Python was not found (exit 9009). If Python was just installed or its PATH changed, quit this app completely, its tray icon too, and open it again so it reads the new PATH; otherwise double-click run.cmd in the harness folder, which says what is missing" }
+if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) {
+    $last = (($stderr -split "`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
+    Block ("the Python hook failed (exit " + $p.ExitCode + ")" + $(if ($last) { ": " + $last.Trim() } else { "" }))
+}
 if ($Mode -eq 'pretool' -and -not $outside -and $p.ExitCode -eq 0 -and -not $stdout.Trim()) { Block "the Python hook gave no decision" }
 [Console]::Out.Write($stdout)
 if ($stderr) { [Console]::Error.Write($stderr) }

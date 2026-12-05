@@ -21,11 +21,12 @@ def risk(path, os_name="nt"):
 
 
 r = risk("C:\\Users\\Lenovo\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe")
-check("the WindowsApps alias is named as an App Execution Alias, with the all-users fix", "App Execution Alias" in r and "Install for all users" in r, r)
-check("the fix names the classic installer, warns off the install manager and gives the 3.16+ route", "classic 'Windows installer (64-bit)'" in r and "not the Python install manager" in r and "py install --target=" in r, r)
+check("the WindowsApps alias is named as an App Execution Alias, with the all-users fix", "App Execution Alias" in r and "for all users" in r, r)
+check("the fix names the standalone installer, warns off the install manager and gives the 3.16+ route", "standalone 'Windows installer (64-bit)' .exe" in r and "not the Python install manager .msix" in r and "py install --target=" in r, r)
+check("it uninstalls the earlier copies first, names the py launcher option and asks for a full Codex quit", "first uninstall every Python 3.x entry" in r and "greys out" in r and "tick 'py launcher' and its 'for all users'" in r and "quit Codex completely, its tray icon too" in r, r)
 check("it turns off only the python and python3 aliases and keeps py", "python.exe and python3.exe entries" in r and "keep py" in r and "py.exe" not in r, r)
 r = risk("C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python312\\python.exe")
-check("a per-user install under the profile is named, with the all-users fix", "per-user install" in r and "Install for all users" in r, r)
+check("a per-user install under the profile is named, with the all-users fix", "per-user install" in r and "for all users" in r, r)
 check("a machine-wide Python says nothing", risk("C:\\Program Files\\Python313\\python.exe") == "")
 check("a folder that only starts like the profile's name says nothing", risk("C:\\Users\\Lenovo2\\python.exe") == "")
 check("no Python on PATH says nothing (the hook's own refusal covers it)", risk(None) == "")

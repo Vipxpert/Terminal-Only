@@ -1,0 +1,39 @@
+# /llm_harness/tests/menu_fallbacks_test.py
+"""The fallbacks for a paste that a terminal cannot run and for a bare @HELP: the menu's s takes the harness script out of a copied PowerShell or bash command (or a bare script), refuses text with no @WORKSPACE line, and a bare @HELP lists what help covers."""
+import importlib.util, os, subprocess, sys, tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HARNESS = os.path.join(REPO, "harness.py")
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok:
+        print("    " + repr(out)[-700:])
+
+
+def main():
+    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+    body = "@SESSION a | b\n@WORKSPACE D:\\x\n@PROBE /a.py | Lines | 1-2\n"
+    ps = "@'\r\n" + body.replace("\n", "\r\n") + "'@ | python 'C:\\h\\harness.py'\r\n"
+    got = h.clipboard_script(ps)
+    check("a copied PowerShell command gives the script between the here-string marks", got.replace("\r", "") == body, got)
+    sh = "python3 ~/.llm_harness/harness.py <<'EOF'\n" + body + "EOF\n"
+    check("a copied bash heredoc gives the script inside it", h.clipboard_script(sh) == body, h.clipboard_script(sh))
+    check("a bare script is taken as it is", h.clipboard_script(body) == body)
+    check("text with no @WORKSPACE line is refused", h.clipboard_script("hello\nworld") == "" and h.clipboard_script(None) == "")
+    with tempfile.TemporaryDirectory() as ws:
+        script = "@SESSION fb | test help\n@WORKSPACE %s\n@HELP\n" % ws
+        p = subprocess.run([sys.executable, HARNESS], input=script, text=True, capture_output=True, encoding="utf-8")
+        out = p.stdout + p.stderr
+    check("a bare @HELP lists what help covers instead of 'no directive named @'", "=== HELP: what it covers ===" in out and "@HELP COMMANDS" in out and "no directive named @ " not in out, out[-1500:])
+    print("menu fallbacks: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+    return 0 if all(RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

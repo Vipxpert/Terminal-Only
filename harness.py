@@ -10363,7 +10363,7 @@ def kb_hint():
         return
     seen[key] = active
     save_json(path, seen)
-    print("[KNOWLEDGE] pitfalls on file for what this project uses: %s | fresh-chat handshake: search relevant @KB <technology or symptom words> and pin key findings to this session" % ", ".join(active))
+    print("[KNOWLEDGE] pitfalls on file for what this project uses: %s | new chat (initialize project): search relevant @KB <technology or symptom words> and pin key findings to this session" % ", ".join(active))
 
 def kb_stems(word):
     """The word and what it may be the plural of (freezes -> freeze, freez), so a plural finds its singular."""
@@ -10559,6 +10559,9 @@ def print_help(name, shell):
     with contextlib.redirect_stdout(buf):
         print_card(shell, os.path.abspath("."))
     key = "@" + name.strip().lstrip("@").upper()
+    if key == "@":
+        print("\n=== HELP: what it covers ===\n  @HELP COMMANDS (every directive) | @HELP <directive> (its syntax, e.g. @HELP PROBE) | @HELP SCRIPT (the script format) | @HELP L1-<rule> (one standing rule in full, e.g. @HELP L1-Debug) | @HELP LANGUAGES | @HELP KB <words> | @HELP PLAYBOOK [name] | @HELP SESSIONS | @HELP HISTORY [session]")
+        return
     kb = re.match(r"(?is)^@?kb(?:\s+(.*))?$", name.strip())
     if kb:
         print_kb(kb.group(1) or "")
@@ -10893,6 +10896,42 @@ def ago_text(ts):
         return "%dm ago" % (age // 60)
     return "%dh ago" % (age // 3600) if age < 172800 else "%dd ago" % (age // 86400)
 
+def clipboard_text():
+    """The system clipboard's text, or None when no tool here can read it."""
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"], capture_output=True, timeout=30)
+            return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+        for cmd in (["pbpaste"], ["wl-paste", "--no-newline"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "--clipboard", "--output"]):
+            if shutil.which(cmd[0]):
+                r = subprocess.run(cmd, capture_output=True, timeout=30)
+                if r.returncode == 0:
+                    return r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+def clipboard_script(text):
+    """The harness script inside copied text: the lines between the PowerShell here-string marks (or a bash heredoc) when the whole command was copied, else the text itself. -> the script, or '' when it has no @WORKSPACE line."""
+    text = (text or "").replace("\r\n", "\n")
+    m = re.search(r"(?ms)^\s*@'[ \t]*\n(.*?)^\s*'@", text) or re.search(r"(?ms)<<\s*'?EOF'?[ \t]*\n(.*?)^EOF[ \t]*$", text)
+    body = m.group(1) if m else text
+    return body if re.search(r"(?m)^\s*@WORKSPACE\b", body) else ""
+
+def run_clipboard_script():
+    """Menu s: run the harness script on the clipboard with this harness."""
+    text = clipboard_text()
+    if text is None:
+        print("  the clipboard could not be read here")
+        return
+    script = clipboard_script(text)
+    if not script:
+        print("  the clipboard holds no harness script (no @WORKSPACE line): copy the whole script the chat gave you, then choose s again")
+        return
+    print("  running the harness script from the clipboard...\n")
+    # Comment (decision): seen 2026-12-05: Command Prompt cannot read the PowerShell here-string at all, and the old Windows PowerShell window only added lines on Enter while Windows Terminal ran the same paste, so the menu runs a copied script itself, the same from every terminal
+    subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+
 def menu_projects():
     """The project list: -> the folder the user chose or pasted, or None to quit."""
     while True:
@@ -10903,10 +10942,13 @@ def menu_projects():
                 print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
         else:
             print("  no project used yet: paste a project folder path to start")
-        print("  p) paste a project folder path     u) pull and update the harness     q) quit")
+        print("  p) paste a project folder path     s) run a harness script you copied     u) pull and update the harness     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None
+        if ans.lower() == "s":
+            run_clipboard_script()
+            continue
         if ans.lower() == "u":
             if update_install() == 0:
                 # Comment (constraint): this menu is the code loaded before the update; chats load harness.py afresh on every call, so only the menu needs a restart
@@ -11056,7 +11098,7 @@ def menu_project(path, shell):
     while True:
         st = load_state()
         print("\n%s | %s | last script: %s | sessions: %d" % (os.path.abspath("."), mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {}))))
-        print("  1) print the chat handshake (paste it into a new chat)")
+        print("  1) initialize project: print what a new chat needs (paste it into the chat with your task)")
         print("  2) sessions: aim, write scope and chat URL")
         print("  3) set a session's chat URL")
         print("  4) notes")

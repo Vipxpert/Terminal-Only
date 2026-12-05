@@ -2,11 +2,13 @@
 """Says when the Python that a bare `python` finds is one Codex's Windows sandbox is known not to start: an App Execution Alias in WindowsApps, or a per-user install under the user's profile. Codex setup prints it as a warning and the Codex prompt briefing carries it, so the chat names the real fix when its first harness call fails, instead of guessing."""
 import os, shutil
 
-# Comment (constraint): python.org's default download is now the Python install manager, which installs per user and starts python through App Execution Aliases (its helper even asks to turn them on), so the fix must name the classic full installer; that one ends with Python 3.16, after which the manager's administrator-run 'py install --target' is the documented machine-wide route (ChatGPT, 2026-12-05, from docs.python.org)
-FIX = ("use python.org's classic 'Windows installer (64-bit)' (python.org/downloads/windows), not the Python install manager, whose helper asks to turn the aliases on (answer N): "
-       "Customize installation, leave 'Python install manager' unchecked, tick 'Install for all users' (it goes to C:\\Program Files\\Python3XX) and 'Add Python to environment variables'; "
-       "then turn off the python.exe and python3.exe entries in Settings > Apps > Advanced app settings > App execution aliases (keep py, the install manager's own command), check that 'where python' lists C:\\Program Files\\Python3XX first, and restart Codex. "
-       "Python 3.16 and later have no classic installer: as administrator, py install --target=\"C:\\Program Files\\Python3XX\" <version>, then add that folder to the system PATH")
+# Comment (constraint): python.org's default download is now the Python install manager (an .msix), which installs per user and starts python through App Execution Aliases, so the fix must name the standalone .exe installer; that one ends with Python 3.16, after which the manager's administrator-run 'py install --target' is the documented machine-wide route (ChatGPT, 2026-12-05, from docs.python.org)
+# Comment (constraint): seen on the 3.15.2 standalone installer (2026-12-05): an earlier per-user install of the same version greys out 'Install for all users' and the install location even when run as administrator, so the uninstall comes first; its option is named 'py launcher', and Codex keeps the PATH it started with, so only a full quit (tray icon too) makes it see the new Python
+FIX = ("first uninstall every Python 3.x entry and the Python install manager in Settings > Apps > Installed apps (a leftover per-user copy greys out 'Install for all users'); "
+       "then run python.org's standalone 'Windows installer (64-bit)' .exe (python.org/downloads/windows), not the Python install manager .msix: choose Customize installation, tick 'py launcher' and its 'for all users', "
+       "and on Advanced Options tick 'Install Python 3.XX for all users' (the location becomes C:\\Program Files\\Python3XX) and 'Add Python to environment variables'; "
+       "turn off the python.exe and python3.exe entries in Settings > Apps > Advanced app settings > App execution aliases (keep py); then quit Codex completely, its tray icon too, and open it again so it reads the new PATH. "
+       "Python 3.16 and later have no standalone installer: as administrator, py install --target=\"C:\\Program Files\\Python3XX\" <version>, then add that folder to the system PATH")
 
 
 def sandbox_python_risk(which=shutil.which, env=os.environ, os_name=os.name):

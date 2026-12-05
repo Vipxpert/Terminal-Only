@@ -53,7 +53,7 @@ Terminal Only works with what is already made to talk to you clearly: the chat w
 
 ### Maintaining code from any device is the same: easy, extremely quick, local, no remote control
 
-Terminal Only is simple: installing it is double-clicking the run script and waiting. The same script starts a session: you make a handshake with your project folder and copy it to the AI along with your requirements.
+Terminal Only is simple: installing it is double-clicking the run script and waiting. The same script starts a session: you initialize your project folder and copy what it prints to the AI along with your requirements.
 
 Because Terminal Only keeps the orchestration state in git, and your chat session lives online (except local auto-shell sessions), working on the same project from any machine with Terminal Only is the same. It takes under 2 minutes to install and get the basic features working, with no dozens of plugins and no compatibility issues: Terminal Only is all your code needs. Even if a chat is lost, a new chat inherits the old chats' work with ease through the notes, verdicts, docs and CBM they left behind.
 
@@ -181,7 +181,7 @@ The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` an
 
 ## Start a session
 
-Run the handshake for the project folder you want to work on (or pick the project in the menu that a bare `harness.py` call opens: see Get started).
+Initialize the project folder you want to work on (or pick the project in the menu that a bare `harness.py` call opens: see Get started).
 
 Windows (PowerShell):
 
@@ -193,12 +193,12 @@ Linux / macOS:
 
 On Windows with Git Bash or WSL, add `--shell bash` so the syntax card shows the bash wrapper. In Bash a script is pasted as a heredoc, `python '<path to harness.py>' <<'EOF'`, the script's lines, then `EOF` alone on the last line; a PowerShell here-string (`@'...'@ | python ...`) never reaches python there, so the harness gets an empty script: it runs nothing and prints the form that works in the shell it was started from.
 
-Then open a new chat and paste two things: the handshake output and your task. The handshake prints the syntax card (every directive and the exact fence wrapper for your shell), the project's goal, its notes and the whole `workflow_commands.txt` (the workflow and every rule), so nothing else needs pasting; after that, the footer of every run repeats the standing rules. Projects with a git repository (a `.git` folder with a HEAD inside it, or a `.git` file for a worktree) run in git mode; any other folder runs in no-git mode, which keeps undo but has no git directives until `@GIT_INIT [Name <email>]` turns it into a repository, carrying its numbering and undo history over.
+Then open a new chat and paste two things: the initialize-project output and your task. Initialize project prints the syntax card (every directive and the exact fence wrapper for your shell), the project's goal, its notes and the whole `workflow_commands.txt` (the workflow and every rule), so nothing else needs pasting; after that, the footer of every run repeats the standing rules. Projects with a git repository (a `.git` folder with a HEAD inside it, or a `.git` file for a worktree) run in git mode; any other folder runs in no-git mode, which keeps undo but has no git directives until `@GIT_INIT [Name <email>]` turns it into a repository, carrying its numbering and undo history over.
 
 ## Moving to another computer
 
 1.  Install the harness on the new computer (the steps above), then clone or pull your project there.
-2.  Run the handshake for the project. Your goal, notes, verdicts and campaigns come with the project, because they are committed in `.llm_harness/`.
+2.  Initialize the project. Your goal, notes, verdicts and campaigns come with the project, because they are committed in `.llm_harness/`.
 3.  If the project uses its own commit identity, set it again: repository-local git settings do not travel with a clone.
 
         git config user.name "Your Name"; git config user.email "you@example.com"
@@ -220,7 +220,7 @@ Script numbering, undo history, saved run outputs, the session list and the rere
 | History                | `@HISTORY <session> [\| files] [\| n]` (recent journaled scripts, the `@RUN` checks each one ran, and undo status; the sessions list marks a session with no script for 3 days IDLE), `@UNDO` (whole scripts, or only some files with `\| /path, /other, /ye\*`; `/old -> /new` recovers a file to another path), `@GIT_INIT`, `@GIT_STATUS`, `@GIT_COMMIT` (message checked; written after an `@RUN`, it runs last and only when every edit applied and every run passed), `@GIT_FOLD`, `@GIT_BRANCH`, `@GIT_WORKTREE`, `@GIT_TAG`, `@GIT_PUSH`, `@GIT_PULL`, `@GIT_ACCOUNT`, `@GIT_REMOTE` (add a remote or change its address: https or ssh, no password or token inside, never removed) |
 | Knowledge and planning | `@KB <words>` (pitfalls for the technologies the project uses), `@PLAYBOOK [name]` (`plan-first`, `plan-project`, `review`)                                                                                                                                                                                                                                                                              |
 
-The syntax card printed by the handshake is the authoritative reference.
+The syntax card printed by initialize project is the authoritative reference.
 
 ## Auto-shell (Claude Code and OpenCode tested on one desktop; OpenCode not yet validated)
 
@@ -295,7 +295,7 @@ Escape routes per host, built from `adapters/capabilities.json` (`python tests/a
 ### The paste loop and several chats
 
 - After three scripts in a row that did nothing, the footer says `LOOP CHECK`: the AI then drops its manifest and script and replies in one or two short lines. The same short, discardable reply is asked for an accidental paste (an output the chat already answered, or one with no new information and no words from you): it says so and reminds what is pending.
-- At a terminal the harness waits for a key after a run: C or Enter copies the whole output to the clipboard (the Windows clipboard, with PowerShell as a fallback; `pbcopy`, `wl-copy`, `xclip` or `xsel` elsewhere); X skips it (other keys are ignored; after a replay, or on Windows while the terminal is still in front, it copies at once without asking; `LLM_HARNESS_COPY=ask` always asks), and `LLM_HARNESS_NO_COPY=1` turns the prompt off. The handshake output and the output of your own commands (`--trust`, `--agent-allow`) are copied the same way, and what you type at a question (the review's `choose:`, a y/n) is copied right after it. Every question the harness asks at your terminal (attach, inspect, peer, agent allow, take over, borrow, reclaim, stewardship, undo) first says what the feature is and what your answer changes. The chat URL question explains that the URL is only text kept on this machine so you can find the page again (a chat a host app runs, such as Claude Code or OpenCode, has no web page and is never asked), and you can skip it with `n`. A script refused because its `@WORKSPACE` line is missing prints the refusal and one pointer line, not every standing rule. An identical script pasted again while the first copy is still running (in another window or terminal) is halted with `DUPLICATE PASTE: STILL RUNNING` instead of running twice; once the first run has finished, the same paste replays its output.
+- At a terminal the harness waits for a key after a run: C or Enter copies the whole output to the clipboard (the Windows clipboard, with PowerShell as a fallback; `pbcopy`, `wl-copy`, `xclip` or `xsel` elsewhere); X skips it (other keys are ignored; after a replay, or on Windows while the terminal is still in front, it copies at once without asking; `LLM_HARNESS_COPY=ask` always asks), and `LLM_HARNESS_NO_COPY=1` turns the prompt off. The initialize-project output and the output of your own commands (`--trust`, `--agent-allow`) are copied the same way, and what you type at a question (the review's `choose:`, a y/n) is copied right after it. Every question the harness asks at your terminal (attach, inspect, peer, agent allow, take over, borrow, reclaim, stewardship, undo) first says what the feature is and what your answer changes. The chat URL question explains that the URL is only text kept on this machine so you can find the page again (a chat a host app runs, such as Claude Code or OpenCode, has no web page and is never asked), and you can skip it with `n`. A script refused because its `@WORKSPACE` line is missing prints the refusal and one pointer line, not every standing rule. An identical script pasted again while the first copy is still running (in another window or terminal) is halted with `DUPLICATE PASTE: STILL RUNNING` instead of running twice; once the first run has finished, the same paste replays its output.
 
 ### Commits, branches and worktrees
 

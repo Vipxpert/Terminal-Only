@@ -4,6 +4,11 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(codex): the Python warning matches the 3.15 standalone installer as it shows: uninstall earlier Python copies and the install manager first (a leftover per-user copy greys out Install for all users), tick py launcher for all users, and quit Codex fully (tray too) so it reads the new PATH; the hook names exit 9009 as Python not found with that fix, and other failures show the error's last line
+- feat(menu): `s` on the project list runs a harness script copied to the clipboard (the whole PowerShell or bash command, or the bare script), for terminals that cannot run the paste (Command Prompt, the old Windows PowerShell window); the rules tell the AI to say where to paste and to press Enter
+- fix(help): a bare `@HELP` lists what help covers instead of "no directive named @"
+- docs: the handshake is now called initialize project (menu option 1, README, workflow_commands.txt, host-boundaries playbook, the fresh-chat knowledge cue)
+
 - fix(setup): `run.cmd` checks first that python starts, and otherwise stops with a message naming the fix and waits for a key, instead of a window that closed at once (python missing, or only the Store stub left after turning the aliases off)
 
 - fix(codex): the Python warning names python.org's classic "Windows installer (64-bit)" and warns off the Python install manager (per-user, started through the very aliases Codex's sandbox cannot run, and its helper asks to turn them on), and gives the administrator-run `py install --target` route for Python 3.16 and later, which have no classic installer
