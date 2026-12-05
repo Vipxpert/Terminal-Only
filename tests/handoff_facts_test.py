@@ -55,6 +55,7 @@ def main():
     run(ws, "beta", "@SCOPE beta aim | b.txt")
     out = run(ws, "gamma", "@SCOPE gamma aim | b.txt")
     check("a refused scope names what the holder is working on and when it was last active", "[SCOPE REFUSED]" in out and "beta is working on: beta aim (last active 0m ago)" in out, out)
+    check("it names the held file's last commit and that nothing is uncommitted in it", "b.txt: last commit " in out and ": start; nothing uncommitted in it" in out, out)
     write(ws, "b.txt", "z\n")
     out = run(ws, "beta", "@SPLIT delta | delta aim | b.txt | BRIEF-D")
     check("@SPLIT still creates the session", "[SESSION CREATED] delta" in out, out)

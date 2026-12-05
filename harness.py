@@ -5194,6 +5194,13 @@ def apply_scope_change(P):
                     print("    %s  overlaps  %s's  %s%s" % (x, name, y, chat_link(name)))
                 for name in sorted({c[0] for c in clashes}):
                     print("    %s is working on: %s (last active %s)" % (name, reg[name]["scope"].get("aim") or reg[name].get("aim", "?"), ago_text(reg[name].get("last_active"))))
+                # Comment (decision): the holder's aim alone does not say whether the file is being changed right now; its last commit and any uncommitted change tell the user whether asking for a release is reasonable
+                if MODE == "git":
+                    for f in sorted({literal_base(scope_item(y)[0]).lstrip("/") for name, x, y in clashes[:6]}):
+                        if os.path.isfile(f):
+                            log = run_git(["log", "-1", "--format=%h %ar: %s", "--", f])[1]
+                            dirty = run_git(["status", "--porcelain", "--", f])[1].strip()
+                            print("    %s: last commit %s%s" % (f, log or "none", "; uncommitted changes in it now" if dirty else "; nothing uncommitted in it"))
                 print("  -> narrow the scope, or tell the user: they can have that session release its scope, or grant this session the overlap with their own --grant command.")
                 # Comment (decision): the claim stays all-or-nothing, so half of a cross-file change cannot land while its other half waits; the count and the free list only make the next step obvious
                 busy = {x for name, x, y in clashes}
