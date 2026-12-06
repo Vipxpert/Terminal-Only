@@ -7,7 +7,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - 2026-12-07: json_atomic_test failed once in the full Windows suite run before the expandable-rules push (which check is unknown: the run's output was cut); it passes in the Linux sandbox, and save_json and load_json were not changed in that work, and it passed alone on Windows (5/5, R-670), so it is a race that shows only under the suite's parallel load: either the reader or the replace is refused by Windows file locking more often than save_json and load_json retry; find which check fails before changing their retries.
 
 
-- 2026-12-07: expandable rules: whether chats really send @RULE_EXPAND when they see a trigger is untried in a live chat. Seen once while writing expandable_rules_test: @L1_REFRESH sent as a new session's second script in a git workspace printed the compact rules, not the full ones (the same pair in a no-git workspace prints them in full); not investigated.
+- 2026-12-07: expandable rules: whether chats really send @RULE_EXPAND when they see a trigger is untried in a live chat. Seen once while writing expandable_rules_test: @L1_REFRESH sent as a new session's second script in a git workspace printed the compact rules, not the full ones; not investigated.
 
 - 2026-12-06: trust's default sandbox is tested only with Docker faked; a real switch-on here (Docker up, python:3.12 for llm_harness) is untried, and so is a project whose only match is a stray .py tool file (a Unity project with a helper script would get a Linux container where it may want its Windows allowlist; --no-sandbox is the way out).
 
