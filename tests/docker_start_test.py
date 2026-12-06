@@ -34,6 +34,8 @@ def main():
     real = (h.docker_run, h.docker_desktop_launch, h.time.sleep, h.docker_installed, h.docker_up, h.shutil.which, h.subprocess.run)
     saved_env = {k: os.environ.pop(k, None) for k in ("LLM_SKIP_DOCKER", "LLM_HARNESS_INSTALLING", "LLM_HARNESS_HOME")}
     os.environ["LLM_HARNESS_HOME"] = root
+    h.setup_interactive = lambda: True
+    h.docker_disk_free = lambda: 100 * 2**30
     try:
         h.docker_run = lambda args, timeout=60: answers.pop(0) if answers else (0, "27.0")
         h.docker_desktop_launch = lambda: launched.append(1) or True
@@ -75,6 +77,15 @@ def main():
             tool = "winget" if os.name == "nt" else "brew"
             h.shutil.which = lambda n: ("/fake/" + n) if n == tool else None
             h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or type("P", (), {"returncode": 8})()
+            h.setup_interactive = lambda: False
+            w = h.ensure_docker()
+            check("setup: with no one at the terminal (--install-only, a chat's install) Docker is left alone", w is None and not ran, (w, ran))
+            h.setup_interactive = lambda: True
+            if os.name == "nt":
+                h.docker_disk_free = lambda: 1 * 2**30
+                w = h.ensure_docker()
+                check("setup: too little disk space is said before the download, which is skipped", w and "GB free" in w and not ran, (w, ran))
+                h.docker_disk_free = lambda: 100 * 2**30
             w = h.ensure_docker()
             check("setup: a failed install says the installer's exit code", w and "exit code 8" in w and len(ran) == 1, (w, ran))
             w = h.ensure_docker()

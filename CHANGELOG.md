@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(setup): run.cmd and run.sh install Docker Desktop when Docker is missing (winget on Windows, Homebrew on macOS; on Linux a warning says how) and start it when it is installed but stopped, waiting up to three minutes, so --sandbox and its tests (agent_restrict_test) run instead of skipping; a failure is only a warning, and LLM_SKIP_DOCKER=1 skips the step (setup tests and the test runner set it); on Windows Docker's own setup window opens (winget --interactive), and a failed install names the installer's exit code and is retried only after 7 days
+- feat(setup): run.cmd and run.sh install Docker Desktop when Docker is missing (winget on Windows, Homebrew on macOS; on Linux a warning says how) and start it when it is installed but stopped, waiting up to three minutes, so --sandbox and its tests (agent_restrict_test) run instead of skipping; a failure is only a warning, and LLM_SKIP_DOCKER=1 skips the step (setup tests and the test runner set it); on Windows Docker's own setup window opens (winget --interactive), and a failed install names the installer's exit code and is retried only after 7 days; only a person running setup at the terminal gets the install or the start (never --install-only, how chats install), and too little disk space is said before the download
 
 - fix(trust): keep and discard in --trust review failed with "local changes would be overwritten" when this checkout's .llm_harness/tokens.json was modified and the trusted commits changed it too; the local counts are now set aside for the switch and merged back by the tokens rule, as a pull does (kept in .llm_harness/tokens.local.json if the merge conflicts)
 

@@ -9264,11 +9264,27 @@ def docker_desktop_launch():
         return False
 
 
+def setup_interactive():
+    """Whether a person runs this setup at a terminal: not --install-only (how chats install after a commit) and stdin is a console."""
+    return os.environ.get("LLM_INSTALL_ONLY") != "1" and sys.stdin is not None and sys.stdin.isatty()
+
+
+def docker_disk_free():
+    """Free bytes on the system drive, where Docker Desktop installs and its installer unpacks; None when it cannot be read."""
+    try:
+        return shutil.disk_usage((os.environ.get("SystemDrive") or "C:") + os.sep if os.name == "nt" else "/").free
+    except OSError:
+        return None
+
+
 def ensure_docker(wait=180):
     """Docker for --sandbox and its tests, at setup: Docker Desktop installed when docker is missing (winget on Windows, Homebrew on macOS) and started when it does not answer -> None, or why Docker is still not usable."""
     # Comment (decision): the owner wants setup to install Docker Desktop and start it, so --sandbox and the sandbox tests (agent_restrict_test) run instead of skipping; only those need Docker, so every failure is a warning, never a failed setup; LLM_SKIP_DOCKER=1 skips it, so tests that run setup (and the test runner) never download or start Docker
     # Comment (constraint): never skipped for LLM_HARNESS_INSTALLING: on an installed machine run.cmd and run.sh always go through the installed harness, which runs setup with that flag, so skipping it skipped Docker on every run but the very first install (seen at CRG-569)
     if os.environ.get("LLM_SKIP_DOCKER") == "1":
+        return None
+    # Comment (decision): only a person at a terminal (run.cmd or run.sh by hand, the menu's update) gets the install and the start: --install-only is how chats install after a commit, and an installer window or a three-minute wait there interrupts the user's auto-shell work (owner, 2026-12-06)
+    if not setup_interactive():
         return None
     if not docker_installed():
         how = "install Docker Desktop from https://www.docker.com/products/docker-desktop/" if os.name == "nt" or sys.platform == "darwin" else "install Docker Engine with the system's package manager (https://docs.docker.com/engine/install/)"
@@ -9283,6 +9299,10 @@ def ensure_docker(wait=180):
             return "Docker is not installed: setup's last try to install Docker Desktop failed on %s (exit code %s), so it tries again only after %s; to install it now, %s" % (time.strftime("%Y-%m-%d", time.localtime(last.get("at", 0))), last.get("code"), time.strftime("%Y-%m-%d", time.localtime(last.get("at", 0) + 7 * 86400)), how)
         code = None
         if os.name == "nt" and shutil.which("winget"):
+            free = docker_disk_free()
+            # Comment (constraint): Docker Desktop's installer needs about 3.3 GB free on the system drive plus room to unpack, checks only after the 4-minute download, then exits with code 8 (seen 2026-12-06 with 1 GB free, in AppData\Local\Docker\log\host\Docker%20Desktop%20Installer.exe.log), so setup checks first
+            if free is not None and free < 5 * 2**30:
+                return "Docker is not installed: Docker Desktop needs about 5 GB free on %s (its installer needs 3.3 GB plus room to unpack and the download) and only %.1f GB is free; free some space and run setup again" % (os.environ.get("SystemDrive") or "C:", free / 2**30)
             print("  Docker is not installed: installing Docker Desktop with winget (Docker.DockerDesktop). After a large download Docker's own setup window opens: follow it, and say Yes when Windows asks for administrator rights...")
             sys.stdout.flush()
             # Comment (decision): --interactive, not --silent: the silent install failed with exit code 8, no Windows prompt and no Docker log (CRG-573), saying nothing about why, and it accepted Docker's terms unseen; Docker's own window shows its steps, terms and errors
@@ -9306,7 +9326,7 @@ def ensure_docker(wait=180):
                     json.dump({"at": time.time(), "code": code}, f)
             except OSError:
                 pass
-            return "Docker is not installed: the Docker Desktop installer ended with exit code %s, so setup tries again only in 7 days; to install it now, %s" % (code, how)
+            return "Docker is not installed: the Docker Desktop installer ended with exit code %s, so setup tries again only in 7 days; to install it now, %s" % (code if 0 <= code < 65536 else "0x%X (winget's code for a failed installer)" % (code & 0xFFFFFFFF), how)
         try:
             os.remove(mark)
         except OSError:
