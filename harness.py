@@ -9298,7 +9298,10 @@ def ensure_docker(wait=180):
         if last:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last.get("at", 0)))
             try:
-                again = input("  Setup's last try to install Docker Desktop failed (%s, exit code %s). Try again now? [y/N] " % (when, last.get("code"))).strip().lower() == "y"
+                # Comment (workaround): at a console input() writes its prompt to stderr, and run.cmd and run.sh send setup's stderr to nul, so the question was invisible and setup seemed to hang (seen 2026-12-06); the prompt goes to stdout
+                sys.stdout.write("  Setup's last try to install Docker Desktop failed (%s, exit code %s). Try again now? [y/N] " % (when, last.get("code")))
+                sys.stdout.flush()
+                again = input().strip().lower() == "y"
             except EOFError:
                 again = False
             if not again:

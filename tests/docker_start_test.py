@@ -88,10 +88,10 @@ def main():
                 h.docker_disk_free = lambda: 100 * 2**30
             w = h.ensure_docker()
             check("setup: a failed install says the installer's exit code", w and "exit code 8" in w and len(ran) == 1, (w, ran))
-            h.input = lambda prompt: "n"
+            h.input = lambda *a: "n"
             w = h.ensure_docker()
             check("setup: after a failed install the next run asks first, and a no leaves Docker alone", w and "last install failed" in w and len(ran) == 1, (w, ran))
-            h.input = lambda prompt: "y"
+            h.input = lambda *a: "y"
             h.ensure_docker()
             check("setup: and a yes tries the install again", len(ran) == 2, ran)
             os.remove(os.path.join(root, "docker_install_failed.json"))
