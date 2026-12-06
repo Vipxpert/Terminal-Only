@@ -100,11 +100,14 @@ def main():
             left = touch(os.path.join(root, "WinGet", "Docker.DockerDesktop.4.101.0", "installer.exe"))
             old_temp = os.environ.get("TEMP")
             os.environ["TEMP"] = root
-            w = h.ensure_docker()
+            out, n_waits = __import__("io").StringIO(), len(waits)
+            with __import__("contextlib").redirect_stdout(out):
+                w = h.ensure_docker()
             os.environ["TEMP"] = old_temp or ""
             if os.name == "nt":
                 check("setup: winget's downloaded Docker installer is deleted afterwards", not os.path.exists(os.path.dirname(left)), left)
-            check("setup: missing Docker is installed with %s, then started" % tool, w is None and ran and ran[0][0] == tool and ("Docker.DockerDesktop" in ran[0] or "docker" in ran[0]), (w, ran))
+                check("setup: on Windows it says first to close the installer's restart offer, then asks for the restart and does not start Docker before it", "choose Close" in out.getvalue() and "RESTART NEEDED" in out.getvalue() and len(waits) == n_waits, (out.getvalue(), waits))
+            check("setup: missing Docker is installed with %s (and started where no restart is needed)" % tool, w is None and ran and ran[0][0] == tool and ("Docker.DockerDesktop" in ran[0] or "docker" in ran[0]), (w, ran))
             if os.name == "nt":
                 check("setup: winget opens Docker's own setup window, never a silent install", "--interactive" in ran[0] and "--silent" not in ran[0], ran)
     finally:

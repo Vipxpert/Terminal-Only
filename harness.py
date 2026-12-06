@@ -8171,7 +8171,7 @@ def offer_copy(paste_to=None):
             len(text), format(tok, ","), format(sess_tok, ","), sess, scope_part, pastes, "" if pastes == 1 else "s", how, " (without asking: %s)" % why if why else ""))
         # Comment (decision): the owner wants the last line to say where the paste goes: the session's chat URL when one is on file; this line and [COPIED] print after the copy, so neither is in the pasted text
         rec = (load_json(sessions_path(), {}).get(sess) or {}) if sess else {}
-        print("\n=== PASTE IT INTO: %s ===" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")))
+        print("\nPASTE IT INTO: %s" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")))
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
 
@@ -9335,6 +9335,9 @@ def ensure_docker(wait=180):
             print("  Docker is not installed: installing Docker Desktop with winget (Docker.DockerDesktop). After a large download Docker's own setup window opens: follow it, and say Yes when Windows asks for administrator rights...")
             sys.stdout.flush()
             # Comment (decision): --interactive, not --silent: the silent install failed with exit code 8, no Windows prompt and no Docker log (CRG-573), saying nothing about why, and it accepted Docker's terms unseen; Docker's own window shows its steps, terms and errors
+            # Comment (constraint): Docker's installer ends by offering to restart Windows; a restart then cuts setup off before it installs the harness (the owner, 2026-12-07), so setup says first to close the installer and restart afterwards
+            print("  When Docker's installer finishes it offers to restart Windows: choose Close, let this setup finish, then restart Windows. (If Windows restarts anyway, run run.cmd again afterwards to finish the setup.)")
+            sys.stdout.flush()
             code = subprocess.run(["winget", "install", "--id", "Docker.DockerDesktop", "-e", "--source", "winget", "--interactive", "--accept-package-agreements", "--accept-source-agreements"]).returncode
             # Comment (decision): winget keeps Docker Desktop's installer (about 600 MB) in %TEMP%\WinGet after the install, and Docker Desktop is short of disk space exactly there; the owner wants installation files deleted afterwards, success or not
             wg = os.path.join(os.environ.get("TEMP") or "", "WinGet")
@@ -9364,6 +9367,10 @@ def ensure_docker(wait=180):
         except OSError:
             pass
         print("  Docker installed: %s" % shutil.which("docker"))
+        # Comment (workaround): starting Docker Desktop before the restart its installer asks for left its storage read-only, and the first sandbox failed with "read-only file system" until Windows restarted (seen 2026-12-07); after the restart, switching trust on starts Docker Desktop by itself
+        if os.name == "nt":
+            print("  RESTART NEEDED: restart Windows before using Docker: its setup finishes at the restart, and starting it earlier leaves Docker's storage read-only. After the restart, switching trust on starts Docker Desktop by itself.")
+            return None
     up, why = docker_up(wait)
     if up:
         return None
