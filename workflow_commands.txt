@@ -9,14 +9,14 @@
    - What the harness can teach through its own output is not written here at all: the payload grammar arrives once in the SYNTAX CARD that initialize project prints, and recovery instructions arrive as `->` lines at the moment a hunk fails, a tree update is missed, a command fails or a paste is stale.
 
 [Setup Checklist]:
-1. Once per machine: create the folder `~/.llm_harness` (`mkdir $HOME\.llm_harness` on Windows, `mkdir -p ~/.llm_harness` on Linux) and save `harness.py` and `workflow_commands.txt` into it.
+1. Once per machine: get the harness folder (clone the repository, or download and unpack it) and run `run.cmd` from it on Windows (double-click) or `sh run.sh` on Linux and macOS: it installs the harness, its launcher, the knowledge library, the playbooks and the agent hooks into `~/.llm_harness`, and sets up Git, Docker Desktop and CBM where it can.
 2. Once per chat session: initialize the project folder (menu option 1 of run.cmd or run.sh, or the command below). Git is optional: a folder without `.git` runs in no-git mode, which keeps undo but has no git directives until a script starts with `@GIT_INIT [Name <email>]`, which makes it a repository and keeps its numbering and undo history.
    Windows: `python $HOME\.llm_harness\harness.py --workspace "D:\path\to\project"`
    Linux: `python3 ~/.llm_harness/harness.py --workspace ~/path/to/project`
    (Git Bash or WSL on Windows: add `--shell bash`.)
 3. First message of the chat: this file, the initialize-project output, and the task.
-4. Optional, for call-graph searches: install codebase-memory-mcp. The harness finds it on its own and falls back to text search without it.
-To have the AI change `harness.py` or this file, use `~/.llm_harness` itself as the workspace.
+4. Call-graph searches use codebase-memory-mcp, which setup installs or updates; the harness falls back to text search without it.
+To have the AI change `harness.py` or this file, use the harness folder you installed from as the workspace; its footer's INSTALL STALE line says when the installed copy lags behind.
 
 [Session Start — Read Once, Do Not Echo]:
 Before the first script fence of a session, the initialize-project output (a line containing `llm_harness v3` with `workspace:` and the SYNTAX CARD) must be visible in the conversation. Take the fence wrapper, the `@WORKSPACE` line and the mode from it, and choose a short `@SESSION` name for this chat's task; the harness numbers the scripts. If it is missing, or pasted output shows that `harness.py` cannot be opened, reply with the Setup Checklist only and stop. The mode is never guessed from your own tools: auto-shell is on only when your prompt opens with a MODE: auto-shell briefing; having a shell tool (a sandbox, Cowork) does not make it so. Without that briefing you are in manual chat: never run harness.py or any raw command yourself, write the script for the user to paste, and open @PLAYBOOK host-boundaries if unsure.
