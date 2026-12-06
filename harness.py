@@ -11335,7 +11335,7 @@ def menu_projects():
                 print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
         else:
             print("  no project used yet: paste a project folder path to start")
-        print("  p) paste a project folder path     s) paste mode: run the harness scripts you copy     u) pull and update the harness     q) quit")
+        print("  p) paste a project folder path     s) paste mode, for windows that cannot paste a script     u) pull and update the harness     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None
