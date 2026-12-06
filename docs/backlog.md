@@ -6,7 +6,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 - 2026-12-07: json_atomic_test failed once in the full Windows suite run before the expandable-rules push (which check is unknown: the run's output was cut); it passes in the Linux sandbox, and save_json and load_json were not changed in that work, and it passed alone on Windows (5/5, R-670), so it is a race that shows only under the suite's parallel load: either the reader or the replace is refused by Windows file locking more often than save_json and load_json retry; find which check fails before changing their retries.
 
-- 2026-12-07: python_check_test fails 5 of 9 checks in the Linux sandbox (its Windows Store alias and profile-path checks expect Windows paths) and passes on Windows, so a trusted chat's full suite in the sandbox always reports it; the test should skip those checks off Windows.
 
 - 2026-12-07: expandable rules: the install-stale signal has no test (it needs a workspace whose harness.py differs from the running one), and whether chats really send @RULE_EXPAND when they see a trigger is untried in a live chat; the Windows-only check of docker_start_test (the restart notice after Docker's install) has not run yet, since this chat's tests run in the Linux sandbox.
 
