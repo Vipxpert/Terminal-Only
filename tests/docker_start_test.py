@@ -88,12 +88,22 @@ def main():
                 h.docker_disk_free = lambda: 100 * 2**30
             w = h.ensure_docker()
             check("setup: a failed install says the installer's exit code", w and "exit code 8" in w and len(ran) == 1, (w, ran))
+            h.input = lambda prompt: "n"
             w = h.ensure_docker()
-            check("setup: a failed install is not retried on the next run, and the warning says when it is", w and "tries again only after" in w and len(ran) == 1, (w, ran))
+            check("setup: after a failed install the next run asks first, and a no leaves Docker alone", w and "last install failed" in w and len(ran) == 1, (w, ran))
+            h.input = lambda prompt: "y"
+            h.ensure_docker()
+            check("setup: and a yes tries the install again", len(ran) == 2, ran)
             os.remove(os.path.join(root, "docker_install_failed.json"))
             del ran[:]
             h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or state.update(installed=True) or type("P", (), {"returncode": 0})()
+            left = touch(os.path.join(root, "WinGet", "Docker.DockerDesktop.4.101.0", "installer.exe"))
+            old_temp = os.environ.get("TEMP")
+            os.environ["TEMP"] = root
             w = h.ensure_docker()
+            os.environ["TEMP"] = old_temp or ""
+            if os.name == "nt":
+                check("setup: winget's downloaded Docker installer is deleted afterwards", not os.path.exists(os.path.dirname(left)), left)
             check("setup: missing Docker is installed with %s, then started" % tool, w is None and ran and ran[0][0] == tool and ("Docker.DockerDesktop" in ran[0] or "docker" in ran[0]), (w, ran))
             if os.name == "nt":
                 check("setup: winget opens Docker's own setup window, never a silent install", "--interactive" in ran[0] and "--silent" not in ran[0], ran)

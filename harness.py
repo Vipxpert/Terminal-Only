@@ -9288,15 +9288,21 @@ def ensure_docker(wait=180):
         return None
     if not docker_installed():
         how = "install Docker Desktop from https://www.docker.com/products/docker-desktop/" if os.name == "nt" or sys.platform == "darwin" else "install Docker Engine with the system's package manager (https://docs.docker.com/engine/install/)"
-        # Comment (decision): a failed install is remembered for 7 days, since every setup run (the installed harness's updates too) would otherwise download Docker Desktop again (about 4 minutes) and fail the same way
+        # Comment (decision): a failed install is remembered and the next setup run asks before trying again, since each try downloads Docker Desktop again (about 4 minutes); setup gets here only with a person at the terminal (setup_interactive), who can answer, so a fixed 7-day wait only blocked an owner who had freed the disk space (2026-12-06)
         mark = os.path.join(home_dir(), "docker_install_failed.json")
         try:
             with open(mark) as f:
                 last = json.load(f)
         except (OSError, ValueError):
             last = None
-        if last and time.time() - last.get("at", 0) < 7 * 86400:
-            return "Docker is not installed: setup's last try to install Docker Desktop failed on %s (exit code %s), so it tries again only after %s; to install it now, %s" % (time.strftime("%Y-%m-%d", time.localtime(last.get("at", 0))), last.get("code"), time.strftime("%Y-%m-%d", time.localtime(last.get("at", 0) + 7 * 86400)), how)
+        if last:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last.get("at", 0)))
+            try:
+                again = input("  Setup's last try to install Docker Desktop failed (%s, exit code %s). Try again now? [y/N] " % (when, last.get("code"))).strip().lower() == "y"
+            except EOFError:
+                again = False
+            if not again:
+                return "Docker is not installed: the last install failed (%s, exit code %s); answer y when setup asks, or %s" % (when, last.get("code"), how)
         code = None
         if os.name == "nt" and shutil.which("winget"):
             free = docker_disk_free()
@@ -9307,6 +9313,11 @@ def ensure_docker(wait=180):
             sys.stdout.flush()
             # Comment (decision): --interactive, not --silent: the silent install failed with exit code 8, no Windows prompt and no Docker log (CRG-573), saying nothing about why, and it accepted Docker's terms unseen; Docker's own window shows its steps, terms and errors
             code = subprocess.run(["winget", "install", "--id", "Docker.DockerDesktop", "-e", "--source", "winget", "--interactive", "--accept-package-agreements", "--accept-source-agreements"]).returncode
+            # Comment (decision): winget keeps Docker Desktop's installer (about 600 MB) in %TEMP%\WinGet after the install, and Docker Desktop is short of disk space exactly there; the owner wants installation files deleted afterwards, success or not
+            wg = os.path.join(os.environ.get("TEMP") or "", "WinGet")
+            for n in (os.listdir(wg) if os.path.isdir(wg) else []):
+                if n.startswith("Docker.DockerDesktop"):
+                    shutil.rmtree(os.path.join(wg, n), ignore_errors=True)
             # Comment (workaround): the installer adds Docker's folder to the system PATH, which this process does not see, so it is added here for the start below
             for v in ("ProgramFiles", "ProgramW6432"):
                 d = os.path.join(os.environ.get(v) or r"C:\Program Files", "Docker", "Docker", "resources", "bin")
@@ -9326,7 +9337,7 @@ def ensure_docker(wait=180):
                     json.dump({"at": time.time(), "code": code}, f)
             except OSError:
                 pass
-            return "Docker is not installed: the Docker Desktop installer ended with exit code %s, so setup tries again only in 7 days; to install it now, %s" % (code if 0 <= code < 65536 else "0x%X (winget's code for a failed installer)" % (code & 0xFFFFFFFF), how)
+            return "Docker is not installed: the Docker Desktop installer ended with exit code %s, and the next setup run asks before trying again; or %s" % (code if 0 <= code < 65536 else "0x%X (winget's code for a failed installer)" % (code & 0xFFFFFFFF), how)
         try:
             os.remove(mark)
         except OSError:
