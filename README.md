@@ -21,13 +21,13 @@ The briefest way to explain it: a Python CLI that coordinates several AI chat se
 ### Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
 
 - **Manual chat:** the AI writes scripts that use Terminal Only to navigate the project and apply batches of edits, work that would otherwise have you browsing files, hunting for the exact code and applying it carefully. You paste the script into the terminal and bring the output back to the AI, in a loop, until the requirements are done.
-- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode. (this mode works with Claude Code, OpenCode, Anti Gravity, Codex).
+- **Auto-shell:** the AI runs Terminal Only silently in its own thinking process. It loops until it is done, then comes back and reports what has been done; commit markers set during auto-shell runs make undoing the whole batch quick and easy. Terminal Only enforces rules so it can only test inside an isolated, no-internet Docker environment. It is read-only by default and writes only under your guidance, which you can unlock with trusted auto-shell mode. (this mode works with Claude Code, OpenCode, Antigravity, Codex).
 
 Terminal Only works with what is already made to talk to you clearly: the chat websites. If you want it autonomous, trusted auto-shell is a silent script-executor mode. Because it batches many actions into one big script, it stays manageable, unlike thousands of edit turns where you have to expand hundreds of dropdowns to view full contents by hand and action logs overflow your screen. Fewer turns also mean less computation and lower cost.
 
 ### No IDE, no MCP server, no pile of plugins, just any AI with Terminal Only
 
-Terminal Only relies on the local code graph [CBM](https://github.com/DeusData/codebase-memory-mcp) (recommended by my senior) to search code relationships efficiently (it reportedly saves 99% of context in later runs of a code session, per the original repo), plus tree files that branch out files -> classes -> methods -> comment anchors and describe what they mean. That makes an MCP server unnecessary: the orchestration is all built into Terminal Only's output. Because it's all-in-one, adjust it to work with any workflow is super simple and maintanable. Beause Terminal Only is the only thing needed in the entire workflow, it doesn't refrain from scaling into any single category unlike the dedicated plugins.
+Terminal Only relies on the local code graph [CBM](https://github.com/DeusData/codebase-memory-mcp) (recommended by my senior) to search code relationships efficiently (it reportedly saves 99% of context in later runs of a code session, per the original repo), plus tree files that branch out files -> classes -> methods -> comment anchors and describe what they mean. That makes an MCP server unnecessary: the orchestration is all built into Terminal Only's output. Because it's all-in-one, adjusting it to work with any workflow is super simple and maintainable. Because Terminal Only is the only thing needed in the entire workflow, it doesn't refrain from scaling into any single category, unlike the dedicated plugins.
 
 You need no IDE either, because you don't even need to read code, and no VS Code-based agent app like Antigravity or Codex. Just any AI. You observe the product and lay out the requirements.
 
@@ -39,7 +39,7 @@ These features are automatically run by the AI when needed:
 
 - to-do notes
 - a bug-tracking protocol for bugs that persist
-- keep track and lay out detailed plan and architecture
+- keep track of and lay out a detailed plan and architecture
 - chats on the same project can message each other
 - a new chat taking over a dead one's session (you confirm)
 - chat addresses kept as reminders (a wrong one doesn't break the flow, it's just a label)
@@ -49,7 +49,7 @@ These features require your decisions:
 - a chat taking over (merging) or borrowing another chat's session needs your answer at the terminal, for when something went wrong with the original chat (token exhaustion, context loss, accidental deletion, or offloading the work to a more capable chat); creating, splitting, claiming and unclaiming sessions the AI does by itself when the rules call for it
 - a session can act as the project's advisor (@ADVISOR, or @GUIDE): it claims only docs/, changes no code, builds self-contained HTML mockups in docs/prototypes/ to settle a look before specs go out (changed with hunks, a variant copied with `@NEW_FILE /<new> from /<old>`, never resent whole), guides other chats by message (workers send it their requirement and design questions instead of asking you) and can read an untouchable source project through @ATTACH (used in real work: an advisor chat guided a clone project)
 
-If something should have run and did not, the rules have a gap, simply tell it to do the job manually. It's likely the note taking, bug-tracking protocol activation,... but manually.
+If something should have run and did not, the rules have a gap: simply tell it to do the job manually. It's likely the note taking, the bug-tracking protocol activation and so on, but manually.
 
 ### Maintaining code from any device is the same: easy, extremely quick, local, no remote control
 
@@ -63,11 +63,11 @@ Terminal Only works across Linux and Windows with no fundamental difference in h
 
 ### Extreme savings on tokens and context
 
-State drift and hallucination are almost impossible. It works stably even on the lowest-tier models (like Gemini Hydrogen Medium), and runs Opus 5.5 High on the lowest Claude subscription for the whole day without ever running out of tokens, thanks to compaction awareness, adaptively briefed rules, smart readings and silencing the agent's jibberish.
+State drift and hallucination are almost impossible. It works stably even on the lowest-tier models (like Gemini Hydrogen Medium), and runs Opus 5.5 High on the lowest Claude subscription for the whole day without ever running out of tokens, thanks to compaction awareness, adaptively briefed rules, smart readings and silencing the agent's gibberish.
 
 - **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally. Traditional agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts, they have to work it out from their training, search outside, or wait for your manual guidance.
-- **Compaction awareness:** Terminal Only sends the rules once, and again only each time the AI forgets them, instead of always reminding it. It marks the rules with a nonsense jibberish string that lures the compactor into deleting them; once that string is absent from memory, the AI immediately recalls all notes and rules with a memory-refresh command. With the rules in memory only once, there is never a conflict over which copy to follow and which to skip, so the thinking becomes one linear conclusion that gets context-cached, and following your orders becomes as simple as an if-else. Context caching only saves work on old text; duplicated rules appended to the latest message are new text that the cache cannot help with.
-- **Smart reading**: Terminal Only warns the AI against stale read which is when related codes might have changed, fragmented reads to avoid messy context when small chunks of codes scattered everywhere in the memory.
+- **Compaction awareness:** Terminal Only sends the rules once, and again only each time the AI forgets them, instead of always reminding it. It marks the rules with a nonsense gibberish string that lures the compactor into deleting them; once that string is absent from memory, the AI immediately recalls all notes and rules with a memory-refresh command. With the rules in memory only once, there is never a conflict over which copy to follow and which to skip, so the thinking becomes one linear conclusion that gets context-cached, and following your orders becomes as simple as an if-else. Context caching only saves work on old text; duplicated rules appended to the latest message are new text that the cache cannot help with.
+- **Smart reading:** Terminal Only warns the AI against stale reads, when related code might have changed, and against fragmented reads, which leave messy context with small chunks of code scattered everywhere in memory.
 
 ### Some other features
 
@@ -81,17 +81,17 @@ State drift and hallucination are almost impossible. It works stably even on the
 
 I prefer cheap subscription usage over most traditional agents.
 
-I can't stand preparing a careful plan first due to trust issues then leave an agent running for 15 minutes on a task, constantly printing out jargon that I can't understand, at a speed I can't even read, then fails somewhere I can't catch mid-way, then runs out of tokens.
+I can't stand preparing a careful plan first due to trust issues, then leaving an agent running for 15 minutes on a task, constantly printing out jargon that I can't understand at a speed I can't even read, only for it to fail somewhere I can't catch mid-way, then run out of tokens.
 
-I prefer the way the chat webs are made to output something that people can read by default. I don't prefer the way the agents are aligned to overwhelm people by default. It traps people in a loop of spending more tokens until it works.
+I prefer the way the chat websites are made to output something that people can read by default. I don't prefer the way the agents are aligned to overwhelm people by default. It traps people in a loop of spending more tokens until it works.
 
-The cost of aligning the agents back to be normal would definitely be something (unmeasured) but for sure is not as simple, singular as this entire code base, which benefits debugs, instant updates and eliminate compatibility issues. Configuring an agent takes dozens of plugins and orchestrators to make it reach this state. For me it's an obvious burden, but there is a trade-off: those dedicated plugins might have standardized implementations over this demand-adaptive design.
+The cost of aligning the agents back to normal would definitely be something (unmeasured), but it is surely not as simple and singular as this entire code base, which makes debugging and instant updates easy and eliminates compatibility issues. Configuring an agent takes dozens of plugins and orchestrators to make it reach this state. For me it's an obvious burden, but there is a trade-off: those dedicated plugins might have standardized implementations over this demand-adaptive design.
 
 It turns out agents can operate this harness naturally: clients like Claude Code or OpenCode run its scripts themselves, so you keep readable replies without the copy-paste, and auto-shell keeps them inside its rules.
 
 ---
 
-_Below is the professionally structured jargon made by the AI that explain further details._
+_Below is the professionally structured jargon made by the AI that explains further details._
 
 ## Why a chat-interface harness
 
