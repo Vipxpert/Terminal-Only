@@ -1,6 +1,6 @@
 # /llm_harness/tests/adapter_table_test.py
 """README drift test for llm_harness: the escape-route table in README.md (between the capabilities:begin and capabilities:end markers) must equal the one built from adapters/capabilities.json, so a change to the declarations cannot leave the README claiming other coverage. Run with --write to rewrite the README's table from the file."""
-import json, os, sys
+import json, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAPS = os.path.join(REPO, "adapters", "capabilities.json")
@@ -37,6 +37,18 @@ def table():
     return "\n".join(lines)
 
 
+def cells(block):
+    """The table rows as lists of cell texts, separator cells as '---', blank lines dropped."""
+    rows = []
+    for line in block.replace("\r\n", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        parts = [c.strip() for c in line.strip("|").split("|")] if line.startswith("|") else [line]
+        rows.append(["---" if re.match(r"^:?-+:?$", c) else c for c in parts])
+    return rows
+
+
 def main():
     with open(README, encoding="utf-8") as f:
         text = f.read()
@@ -51,7 +63,8 @@ def main():
             f.write(head + BEGIN + new + END + tail)
         print("WROTE the README's escape-route table from adapters/capabilities.json")
         return 0
-    ok = old.replace("\r\n", "\n") == new
+    # Comment (constraint): the owner's editor pads Markdown table columns (seen 2026-12-06), so the check compares each cell's text and the shape of the separator row, not the spaces between the bars
+    ok = cells(old) == cells(new)
     print("%s the README's escape-route table matches adapters/capabilities.json" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    expected:\n    " + new.strip().replace("\n", "\n    "))

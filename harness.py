@@ -9666,6 +9666,9 @@ def print_footer_body(state):
         briefs = {tag: ([c.strip().lower() for c in conds.split(",")], brief) for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
         modes = {"git": "git", "nogit": "nogit", "no-git": "nogit"}
         rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
+        index = case_index(l1_cases(rules_text))
+        if index:
+            rules.append(("[L1-Cases]", index))
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)
         return
@@ -10359,11 +10362,29 @@ def kb_hint():
         return
     path = os.path.join(SHARED_DIR, "kb_hint.json")
     seen, key = load_json(path, {}) or {}, CURRENT_SESSION or "-"
-    if seen.get(key) == active:
+    prev = seen.get(key)
+    if isinstance(prev, list):
+        prev = {"active": prev}
+    ids = sorted(e["id"] for e in entries if e["tech"] in active)
+    # Comment (decision): the owner asked (2026-12-06) that entries added to the library are announced with their tags, so the AI judges for itself whether they touch its work; entries are compared per chat, and a chat that has not seen the library before gets the usual hint instead
+    new = [e for e in entries if e["tech"] in active and prev and prev.get("ids") is not None and e["id"] not in prev["ids"]]
+    if prev and prev.get("active") == active and not new:
+        if prev.get("ids") is None:
+            seen[key] = {"active": active, "ids": ids}
+            save_json(path, seen)
         return
-    seen[key] = active
+    seen[key] = {"active": active, "ids": ids}
     save_json(path, seen)
-    print("[KNOWLEDGE] pitfalls on file for what this project uses: %s | new chat (initialize project): search relevant @KB <technology or symptom words> and pin key findings to this session" % ", ".join(active))
+    if new:
+        tags = []
+        for e in new:
+            for t in (e.get("tags") or "").split(","):
+                t = t.strip()
+                if t and "confidence" not in t and t not in tags:
+                    tags.append(t)
+        print("[KNOWLEDGE NEW] %d entr%s added since this chat last looked (%s; tags: %s): if your work touches these, read them with @KB <tag>, otherwise ignore them" % (len(new), "y" if len(new) == 1 else "ies", ", ".join(sorted({e["tech"] for e in new})), ", ".join(tags[:14]) + (", ..." if len(tags) > 14 else "")))
+    if not prev or prev.get("active") != active:
+        print("[KNOWLEDGE] pitfalls on file for what this project uses: %s | new chat (initialize project): search relevant @KB <technology or symptom words> and pin key findings to this session%s" % (", ".join(active), " | starting a project or preparing it to scale: @KB starter <topic words>" if "starter" in active else ""))
 
 def kb_stems(word):
     """The word and what it may be the plural of (freezes -> freeze, freez), so a plural finds its singular."""
@@ -10552,6 +10573,37 @@ def history_listing(arg):
     if not shown:
         print("  no journaled scripts for session '%s' (pure reads are not journaled)" % session)
 
+def l1_cases(rules_text=None):
+    """[(name, parent, trigger, body)] from the '- **L1 Case - `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt; parent 'top' marks a case listed in the footer's [L1-Cases] index, any other parent a sub-case that only its parent's @HELP CASE lists."""
+    if rules_text is None:
+        try:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
+                rules_text = f.read()
+        except OSError:
+            return []
+    return [(n.lower(), p.lower(), t.strip(), b.strip()) for n, p, t, b in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)\)\s+when (.+?):\*\*\s*`(.*)`\s*$", rules_text)]
+
+def case_index(cases):
+    """The one footer line that names every top-level case by its trigger, so a rule's detail costs nothing until its case comes up."""
+    # Comment (decision): the owner's design (2026-12-06): rules that matter only in some situations are listed as 'when <trigger>' with a name, and the body (with its own sub-cases, so expansion can go in stages) prints only on @HELP CASE <name>; a long rule whose clauses are hidden by a brief or by compact L1 was the reason features like @UNCLAIM and the review playbook went unused
+    top = ["%s: %s" % (n, t) for n, p, t, b in cases if p == "top"]
+    return ("when one of these holds, first send @HELP CASE <name> and follow what it prints (a case may list sub-cases the same way): " + " | ".join(top)) if top else ""
+
+def print_case(name):
+    """@HELP CASE [name]: one case's full text and the triggers of its sub-cases, or the list of top-level cases."""
+    cases = l1_cases()
+    if not name:
+        print("\n=== CASES ===\n  " + (case_index(cases) or "no cases in workflow_commands.txt"))
+        return
+    hit = next((c for c in cases if c[0] == name.lower()), None)
+    if not hit:
+        print("\n=== CASE %s ===\n  no such case; cases: %s" % (name, ", ".join(c[0] for c in cases) or "none"))
+        return
+    print("\n=== CASE %s: when %s ===\n  %s" % (hit[0], hit[2], hit[3]))
+    kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0]]
+    if kids:
+        print("  sub-cases (when one holds, send @HELP CASE <name>): " + " | ".join(kids))
+
 def print_help(name, shell):
     """@HELP <directive>: the syntax-card lines for one directive, taken from the card itself so the two never disagree."""
     import io, contextlib
@@ -10560,7 +10612,7 @@ def print_help(name, shell):
         print_card(shell, os.path.abspath("."))
     key = "@" + name.strip().lstrip("@").upper()
     if key == "@":
-        print("\n=== HELP: what it covers ===\n  @HELP COMMANDS (every directive) | @HELP <directive> (its syntax, e.g. @HELP PROBE) | @HELP SCRIPT (the script format) | @HELP L1-<rule> (one standing rule in full, e.g. @HELP L1-Debug) | @HELP LANGUAGES | @HELP KB <words> | @HELP PLAYBOOK [name] | @HELP SESSIONS | @HELP HISTORY [session]")
+        print("\n=== HELP: what it covers ===\n  @HELP COMMANDS (every directive) | @HELP <directive> (its syntax, e.g. @HELP PROBE) | @HELP SCRIPT (the script format) | @HELP L1-<rule> (one standing rule in full, e.g. @HELP L1-Debug) | @HELP CASE [name] (a situational rule and its sub-cases) | @HELP LANGUAGES | @HELP KB <words> | @HELP PLAYBOOK [name] | @HELP SESSIONS | @HELP HISTORY [session]")
         return
     kb = re.match(r"(?is)^@?kb(?:\s+(.*))?$", name.strip())
     if kb:
@@ -10569,6 +10621,10 @@ def print_help(name, shell):
     pb = re.match(r"(?is)^@?playbook(?:\s+(.*))?$", name.strip())
     if pb:
         print_playbook(pb.group(1) or "")
+        return
+    cs = re.match(r"(?is)^@?case(?:\s+([\w-]+))?\s*$", name.strip())
+    if cs:
+        print_case(cs.group(1) or "")
         return
     if re.match(r"(?is)^@?sessions\s*$", name.strip()):
         sessions_listing()

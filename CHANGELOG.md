@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): cases: rules for one situation are `L1 Case` lines in workflow_commands.txt; the footer's one-line [L1-Cases] index names each top-level case by its trigger, and `@HELP CASE <name>` prints the case and the triggers of its sub-cases, so detail unfolds in stages; first cases: advisor (a vague look-and-feel complaint or a new design goes to an advisor session that prototypes under docs/, with advisor-start), knowledge (search before a task, read [KNOWLEDGE NEW], pin what applies, with knowledge-add), handover (@UNCLAIM or @SPLIT with a full brief) and done (the review playbook before calling work complete)
+- feat(knowledge): a starter set (knowledge/starter.txt, `@KB starter <topic>`): one workspace repository, extract on the third copy, pragmatic SOLID, CI before scaling, a Docker runtime, preview hosting and object storage for files; the footer announces entries added to the library since the chat last looked as [KNOWLEDGE NEW] with their technologies and tags
+
 - feat(menu): `s` is now a paste mode: each Enter runs the harness script on the clipboard, a second Enter on the same script asks for the next one (r runs it again), q goes back; the rules and the README tell Windows users to paste with Ctrl+V, since right-click paste in the old PowerShell window reverses the lines and leaves `>>` (openai/codex#49567), with the PSReadLine setting that fixes it for good
 
 - fix(codex): the Python warning matches the 3.15 standalone installer as it shows: uninstall earlier Python copies and the install manager first (a leftover per-user copy greys out Install for all users), tick py launcher for all users, and quit Codex fully (tray too) so it reads the new PATH; the hook names exit 9009 as Python not found with that fix, and other failures show the error's last line

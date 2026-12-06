@@ -1,0 +1,60 @@
+# /llm_harness/knowledge/starter.txt
+# tech: starter
+# detect: *
+# Starter practices for a new project or one about to scale: recommended defaults, not fixes proven by a failure, so 'verified' says where each comes from. Search with @KB starter <topic words>. One entry per practice.
+
+## starter-mono-package
+tags: starter, monorepo, workspace, packages, structure, medium-confidence
+symptom: A project grows a second app or service (a web front end beside an API, a worker, shared types).
+trap: Separate repositories or folders with their own lockfiles that copy shared code between them, so types and versions drift and one fix has to be made several times.
+fix: One repository with a workspace (pnpm or npm workspaces, uv or Poetry for Python, a Go workspace): apps/<name> and packages/<name>, one lockfile, shared code as an internal package imported by name, one place for lint, format and test settings; split repositories only when teams or release cycles really differ.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-dry-rule-of-three
+tags: starter, dry, duplication, abstraction, medium-confidence
+symptom: The same few lines appear in a second place.
+trap: Abstracting on the second copy: a shared helper with a flag for every caller couples code that only looked alike and is harder to change than the copies were.
+fix: Duplicate once and extract on the third copy, when what varies is clear; but keep one source of truth from the start for facts (configuration values, schemas, constants, business rules), since copies of those drift silently.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-solid-pragmatic
+tags: starter, solid, design, interfaces, dependency-injection, medium-confidence
+symptom: Designing the modules, classes or services of a new feature.
+trap: Every SOLID principle applied up front: interfaces with one implementation, factories and layers nobody needs, which an AI then reads through on every change.
+fix: Keep single responsibility and the direction of dependencies (core logic never imports the web framework, the database client or the UI); pass dependencies in where a test needs a fake; add an interface once a second implementation exists or a test needs one.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-ci-before-scale
+tags: starter, ci, cd, pipeline, deploy, github-actions, medium-confidence
+symptom: A project moves from one developer's machine to other people, a second environment or real users.
+trap: Deploying by hand from a laptop: builds differ by machine, tests get skipped under pressure, and nobody can tell which commit is live.
+fix: A CI workflow on every push that installs from the lockfile, lints, tests and builds; deploy only from CI on the main branch or a tag; secrets in the platform's secret store, never in the repository; the commit hash shown by a version or health endpoint.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-docker-runtime
+tags: starter, docker, container, environment, reproducible, medium-confidence
+symptom: A service has to run the same on a laptop, in CI and on the server.
+trap: Works-on-my-machine differences in runtime versions, system libraries and environment variables.
+fix: One Dockerfile per service with a pinned base image and a multi-stage build (build tools in one stage, a slim runtime stage), a .dockerignore, configuration only from environment variables, and a compose file for local dependencies (database, cache); deploy the same image CI built and tested.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-frontend-hosting
+tags: starter, vercel, frontend, hosting, preview, medium-confidence
+symptom: A web front end needs hosting, and each change should be viewable before it goes live.
+trap: One shared staging server that every branch overwrites, and environment values typed into the build by hand.
+fix: A host with a preview deployment per branch (Vercel, Netlify or Cloudflare Pages) connected to the repository; build-time variables set per environment in the host; the API address from configuration, never hard-coded.
+verified: recommended practice (recalled), not a tested fix
+versions: all
+
+## starter-object-storage
+tags: starter, r2, s3, object-storage, uploads, files, medium-confidence
+symptom: The app stores user uploads, generated files or backups.
+trap: Files on the app server's own disk: they vanish on a redeploy, cannot be shared by a second server and fill the disk.
+fix: S3-compatible object storage from the start (Cloudflare R2, which charges no egress fees, or S3 or Google Cloud Storage) behind one small storage module; clients upload with presigned URLs; the database keeps only keys and metadata.
+verified: recommended practice (recalled; R2's pricing as Cloudflare advertises it), not a tested fix
+versions: all
