@@ -1,6 +1,6 @@
 # /llm_harness/tests/expandable_rules_test.py
 """Expandable rules test: @RULE_EXPAND keeps an advisory catalog rule in the rules print with its reason, also after a full reprint (as after a compaction); @RULE_DISCARD drops it with its reason; @RULES lists both; a standing rule cannot be discarded, and an unknown rule or a missing reason is said. Runs the given harness."""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-xrules-home-"))
@@ -67,6 +67,16 @@ def main():
     beta("@RULE_DISCARD R-output-limit | this chat keeps its probes small")
     out = beta("@L1_REFRESH test reprint | High")
     check("and a discard drops it even though the signal still holds", "[R-output-limit]" not in out, out)
+    tg = tempfile.mkdtemp(prefix="harness-xrules-git-")
+    subprocess.run(["git", "init", "-q", tg], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    stale = lambda name: subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [N: stale]\n@WORKSPACE %s\n@SESSION %s | stale test\n" % (tg, name)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=USER).stdout.decode("utf-8", "replace").replace("\r", "")
+    with open(os.path.join(tg, "harness.py"), "w") as f:
+        f.write("# an edited copy\n")
+    out = stale("gamma")
+    check("a git workspace whose harness.py differs from the running one gets the install-stale rule from the harness", "[R-install-stale] (expanded by the harness: this workspace's harness.py differs from the installed one)" in out, out)
+    shutil.copyfile(HARNESS, os.path.join(tg, "harness.py"))
+    out = stale("delta")
+    check("an identical copy does not", "[R-install-stale]" not in out and "[L1-Scope]" in out, out)
     print("RESULT: %d passed, %d failed" % (RESULTS.count(True), RESULTS.count(False)))
     sys.exit(0 if all(RESULTS) else 1)
 
