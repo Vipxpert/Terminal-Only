@@ -24,7 +24,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - The planning trigger and the three playbooks have never met a real request; the first big task is the trial. (2026-11-22)
 - The Unity sql false positive fix (a .csproj counts only PackageReference lines) is proven only on a Unity-like sample; run @KB in Big&Small to confirm. (2026-11-22)
 - macOS has never been tested, and CI on GitHub is off (Actions disabled until billing is sorted). (2026-11-22)
-- 2026-12-06: setup's Docker step (ensure_docker) is tested with fakes only: the real winget install of Docker Desktop, its WSL, administrator and restart prompts on Windows Home, the terms window of its first start and the three-minute wait are unverified until setup runs on a machine without Docker; the Homebrew cask path on macOS is untested too.
+- 2026-12-06: setup's Docker step (ensure_docker) is tested with fakes only: the real winget install of Docker Desktop, its WSL, administrator and restart prompts on Windows Home, the terms window of its first start and the three-minute wait are unverified until setup runs on a machine without Docker; the Homebrew cask path on macOS is untested too. First real run (2026-12-06, CRG-573): winget's silent install ended with exit code 8 right after the 4-minute download, no Windows prompt appeared (one administrator account), Docker wrote no install log, 3 of 15 GB memory free; cause unknown, so setup now opens Docker's own window (--interactive). Also unverified: whether winget still passes the manifest's --accept-license in interactive mode.
 
 ## Questions
 
@@ -49,6 +49,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - [L1-Notes] is printed in full on every footer and keeps growing; give it a short form once the planning and backlog clauses have proven themselves. (2026-11-22)
 
 ## Friction
+
+- 2026-12-06: @RUN dropped every $name word from a powershell -Command argument ($_ and $i came through empty, R-575), so a PowerShell one-liner cannot run through @RUN; worked around with python -c. Find where the harness expands $names in @RUN arguments and stop it there.
 
 - 2026-12-06: Claude Code saves a tool output over about 30 KB to a file and the auto-shell hook forbids reading it, so a full rules print after compaction that rides with a large probe never reaches the chat (seen at P-498); send a refresh alone, or let the hook allow reading the host's own saved outputs (an adapter and guard change: the owner's decision).
 

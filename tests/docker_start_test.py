@@ -32,7 +32,8 @@ def main():
     answers = [(1, "error during connect"), (1, "starting"), (0, "27.0")]
     launched = []
     real = (h.docker_run, h.docker_desktop_launch, h.time.sleep, h.docker_installed, h.docker_up, h.shutil.which, h.subprocess.run)
-    saved_env = {k: os.environ.pop(k, None) for k in ("LLM_SKIP_DOCKER", "LLM_HARNESS_INSTALLING")}
+    saved_env = {k: os.environ.pop(k, None) for k in ("LLM_SKIP_DOCKER", "LLM_HARNESS_INSTALLING", "LLM_HARNESS_HOME")}
+    os.environ["LLM_HARNESS_HOME"] = root
     try:
         h.docker_run = lambda args, timeout=60: answers.pop(0) if answers else (0, "27.0")
         h.docker_desktop_launch = lambda: launched.append(1) or True
@@ -73,9 +74,18 @@ def main():
         if os.name == "nt" or sys.platform == "darwin":
             tool = "winget" if os.name == "nt" else "brew"
             h.shutil.which = lambda n: ("/fake/" + n) if n == tool else None
-            h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or state.update(installed=True)
+            h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or type("P", (), {"returncode": 8})()
+            w = h.ensure_docker()
+            check("setup: a failed install says the installer's exit code", w and "exit code 8" in w and len(ran) == 1, (w, ran))
+            w = h.ensure_docker()
+            check("setup: a failed install is not retried on the next run, and the warning says when it is", w and "tries again only after" in w and len(ran) == 1, (w, ran))
+            os.remove(os.path.join(root, "docker_install_failed.json"))
+            del ran[:]
+            h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or state.update(installed=True) or type("P", (), {"returncode": 0})()
             w = h.ensure_docker()
             check("setup: missing Docker is installed with %s, then started" % tool, w is None and ran and ran[0][0] == tool and ("Docker.DockerDesktop" in ran[0] or "docker" in ran[0]), (w, ran))
+            if os.name == "nt":
+                check("setup: winget opens Docker's own setup window, never a silent install", "--interactive" in ran[0] and "--silent" not in ran[0], ran)
     finally:
         h.docker_run, h.docker_desktop_launch, h.time.sleep, h.docker_installed, h.docker_up, h.shutil.which, h.subprocess.run = real
         for k, v in saved_env.items():
