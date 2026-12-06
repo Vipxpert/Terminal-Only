@@ -9044,10 +9044,15 @@ def checkpoint_act(data, key, word, args):
         if dirty:
             run_git(["add", "-A", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR])
             run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
+        parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
         code, out, err = run_git(["switch", base])
         if code != 0:
+            if parked:
+                unpark_tokens(parked, False)
             print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
             return
+        if parked:
+            print("  (this checkout's token counts were set aside for the switch and %s)" % unpark_tokens(parked, True))
         data.pop(key, None)
         save_trust(key, data.get(key))
         print("DISCARDED: back on %s as it was; the trusted work stays on branch %s (delete that branch with git once you are sure)" % (base, br))
@@ -9065,14 +9070,25 @@ def checkpoint_act(data, key, word, args):
     if loose:
         print("  (left in place, untracked and not part of the keep: %s)" % ", ".join(loose[:8]))
     trust_off()
+    # Comment (decision): the harness's memory commits change .llm_harness/tokens.json on the trust branch while this checkout's own copy keeps counting, so git refused the switch back ('local changes would be overwritten', 2026-12-06); the local counts are set aside for the switch and merged back by the tokens rule, as a pull does
+    parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
     code, out, err = run_git(["switch", base])
     if code != 0:
+        if parked:
+            unpark_tokens(parked, False)
         print("  [FAILED] could not switch back to %s: %s" % (base, (err or out)[-300:]))
         return
     code, out, err = run_git(["merge", "--no-edit", br])
     if code != 0:
+        if parked:
+            side = WORKSPACE_NOTES_DIR + "/tokens.local.json"
+            with open(side, "w", encoding="utf-8", newline="\n") as f:
+                f.write(parked[0])
+            print("  (this checkout's token counts are saved in %s; put them back once the merge is settled)" % side)
         print("  [MERGE CONFLICT] %s did not merge cleanly into %s: resolve it, or run git merge --abort; the branch %s is untouched. %s" % (br, base, br, (err or out)[-300:]))
         return
+    if parked:
+        print("  (this checkout's token counts were set aside for the switch and %s)" % unpark_tokens(parked, True))
     run_git(["branch", "-d", br])
     data.pop(key, None)
     save_trust(key, data.get(key))

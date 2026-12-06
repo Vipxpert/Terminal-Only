@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): keep and discard in --trust review failed with "local changes would be overwritten" when this checkout's .llm_harness/tokens.json was modified and the trusted commits changed it too; the local counts are now set aside for the switch and merged back by the tokens rule, as a pull does (kept in .llm_harness/tokens.local.json if the merge conflicts)
+
 - fix(compact): a new host chat (another window, a rewind or /clear) on a session briefed in an earlier chat gets the full rules, notes and footer explanations; it got "11 unchanged standing rules omitted" with no rules in its own context
 - feat(footer): repeat less: the CHECKPOINT, TRUSTED BY THE USER, INSTALL STALE and TRUST NOT CARRIED OVER lines, the session-list hint, this chat's own scope paths and the [REVISIT] reread hint explain themselves once per rules window, then print their tag and specifics; a full print explains them again and adds [L1-Restore] (the meaning of event tags such as [REVISIT] the previous run showed, the cases opened and knowledge entries read since the last full print, after which the list starts over so unused ones drop off); `@HELP TAG [name]`; the [L1-Cases] index stays on compact turns; design and refused or deferred ideas in docs/repeat-less.md
 - feat(knowledge): `@KB <id>` prints that entry; a script that changes a knowledge file gets [KB FORMAT] for the entries it touched (an unknown or misspelt field, an unindented continuation, a missing field, a confidence tag missing, repeated or unknown), since the parser drops such lines silently; the library lint flags repeated or unknown confidence tags
