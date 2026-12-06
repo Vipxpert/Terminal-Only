@@ -3,7 +3,7 @@
 setlocal EnableExtensions
 
 title llm_harness
-:: Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which updates itself from the harness folder it came from (unless a chat is trusted there or trusted work waits for review) and opens the menu; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
+:: Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which opens the menu (its u pulls and installs from the harness folder it came from, unless a chat is trusted there or trusted work waits for review) or, with --install-only, installs from that folder; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
 set "LLM_HARNESS_PAUSE="
 echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
 if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
@@ -20,9 +20,11 @@ if errorlevel 1 (
 if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
 if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
 :: Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
+:: Comment (invariant): the check fails closed: any other non-zero exit (a traceback in this folder's harness.py) stops the install too, and its error stays visible; it used to be hidden and only exit code 3 or more stopped, so a crashing check installed anyway
 if not defined LLM_HARNESS_INSTALLING (
-    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0." 2>nul
-    if errorlevel 3 (
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0."
+    if errorlevel 1 (
+        if not errorlevel 3 echo ERROR: the check whether a chat is trusted here failed ^(its error is above^), so nothing was installed.
         if defined LLM_HARNESS_PAUSE pause
         exit /b 1
     )
@@ -55,24 +57,24 @@ if defined TOK_STATUS (
         git -C "%~dp0." checkout -- .llm_harness/tokens.json >nul 2>&1
     )
 )
-git -C "%~dp0." pull --ff-only
-set "PULL_RC=%errorlevel%"
-if defined TOK_STATUS (
-    set "TOK_MERGED=0"
-    if "%PULL_RC%"=="0" if exist "%~dp0.llm_harness\tokens.json" (
-        python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+:: Comment (constraint): the pull may replace this very file, and cmd reads a batch file by byte offset as it runs, so everything from the pull to the restart is one parenthesized block that cmd reads whole before the pull; inside it only runtime tests work (if errorlevel, if defined), since %VAR% is expanded when the block is read
+(
+    git -C "%~dp0." pull --ff-only
+    if errorlevel 1 (set "PULL_FAILED=1") else (set "LLM_SETUP_PULLED=1")
+    if defined TOK_STATUS (
+        set "TOK_MERGED="
+        if defined LLM_SETUP_PULLED if exist "%~dp0.llm_harness\tokens.json" (
+            python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+        )
+        if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1
+        del /q "%TOK_LOCAL%" "%TOK_BASE%" >nul 2>&1
     )
+    if defined PULL_FAILED (
+        echo WARNING: git pull did not complete. Installing the files that are already here.
+        goto :start
+    )
+    call "%~f0" %* & exit /b
 )
-if defined TOK_STATUS (
-    if not "%TOK_MERGED%"=="1" copy /y "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1
-    del /q "%TOK_LOCAL%" "%TOK_BASE%" >nul 2>&1
-)
-if not "%PULL_RC%"=="0" (
-    echo WARNING: git pull did not complete. Installing the files that are already here.
-    set "PULL_FAILED=1"
-    goto :start
-)
-set "LLM_SETUP_PULLED=1" & call "%~f0" %* & exit /b
 :start
 set "SOURCE_DIR=%~dp0"
 set "TARGET_DIR=%USERPROFILE%\.llm_harness"
@@ -158,7 +160,8 @@ echo.
 if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
     echo Checking Codebase Memory ^(CBM^) in the background...
     set "CBM_STARTED=1"
-    start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%SOURCE_DIR%install_cbm.ps1" "%TEMP_DIR%"
+    rem Comment (constraint): install_cbm.ps1 writes everything to cbm.log, and a background process holding setup's own output keeps a reader of setup's pipe waiting until it exits, even after setup gave up on it after four minutes
+    start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%SOURCE_DIR%install_cbm.ps1" "%TEMP_DIR%" >nul 2>&1 <nul
 )
 :: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
 python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
@@ -173,9 +176,13 @@ if "%EXISTING%"=="1" (
     if exist "%TARGET_DIR%\harness_core.py" copy /y "%TARGET_DIR%\harness_core.py" "%BACKUP_DIR%\harness_core.py" >nul || goto :failed
     if exist "%TARGET_DIR%\workflow_commands.txt" copy /y "%TARGET_DIR%\workflow_commands.txt" "%BACKUP_DIR%\workflow_commands.txt" >nul
     if errorlevel 1 goto :failed
+    if exist "%TARGET_DIR%\knowledge\" xcopy "%TARGET_DIR%\knowledge" "%BACKUP_DIR%\knowledge\" /e /i /y /q >nul || goto :failed
+    if exist "%TARGET_DIR%\playbooks\" xcopy "%TARGET_DIR%\playbooks" "%BACKUP_DIR%\playbooks\" /e /i /y /q >nul || goto :failed
 ) else (
     echo No existing harness installation detected. Installing...
 )
+:: Comment (invariant): from here until the hooks, a failure puts the backed-up harness back (see :failed), so a half-moved install never stays; the backup above is complete before this is set
+set "INSTALL_STARTED=1"
 
 :: Comment (order): the harness goes in before the launcher, so a launcher never starts without it; an install without the launcher removes a harness_core.py left from before only once its own harness.py is in place
 if exist "%TEMP_DIR%\harness_core.py" (
@@ -187,34 +194,32 @@ if not exist "%SOURCE_DIR%harness_launcher.py" if exist "%TARGET_DIR%\harness_co
 move /y "%TEMP_DIR%\workflow_commands.txt" "%TARGET_DIR%\workflow_commands.txt" >nul
 if errorlevel 1 goto :failed
 if exist "%TEMP_DIR%\knowledge\" (
-    if exist "%TARGET_DIR%\knowledge\" (
-        xcopy "%TARGET_DIR%\knowledge" "%BACKUP_DIR%\knowledge\" /e /i /y /q >nul
-        rd /s /q "%TARGET_DIR%\knowledge"
-    )
+    if exist "%TARGET_DIR%\knowledge\" rd /s /q "%TARGET_DIR%\knowledge"
     xcopy "%TEMP_DIR%\knowledge" "%TARGET_DIR%\knowledge\" /e /i /y /q >nul
     if errorlevel 1 goto :failed
 )
 if exist "%TEMP_DIR%\playbooks\" (
-    if exist "%TARGET_DIR%\playbooks\" (
-        xcopy "%TARGET_DIR%\playbooks" "%BACKUP_DIR%\playbooks\" /e /i /y /q >nul
-        rd /s /q "%TARGET_DIR%\playbooks"
-    )
+    if exist "%TARGET_DIR%\playbooks\" rd /s /q "%TARGET_DIR%\playbooks"
     xcopy "%TEMP_DIR%\playbooks" "%TARGET_DIR%\playbooks\" /e /i /y /q >nul
     if errorlevel 1 goto :failed
 )
+set "INSTALL_STARTED="
+:: Comment (invariant): auto-shell relies on these hooks to keep a chat to harness scripts, so a failed copy or installer fails setup (the installers return 0 when their agent is missing) instead of ending in Setup successful with stale or missing hooks
 if exist "%SOURCE_DIR%adapters\claude-code\" (
-    copy /y "%SOURCE_DIR%adapters\claude-code\*.py" "%TARGET_DIR%\" >nul & copy /y "%SOURCE_DIR%adapters\claude-code\*.ps1" "%TARGET_DIR%\" >nul & copy /y "%SOURCE_DIR%adapters\claude-code\*.cmd" "%TARGET_DIR%\" >nul
-    python "%TARGET_DIR%\install_hooks.py"
+    copy /y "%SOURCE_DIR%adapters\claude-code\*.py" "%TARGET_DIR%\" >nul || goto :hooksfailed
+    copy /y "%SOURCE_DIR%adapters\claude-code\*.ps1" "%TARGET_DIR%\" >nul || goto :hooksfailed
+    copy /y "%SOURCE_DIR%adapters\claude-code\*.cmd" "%TARGET_DIR%\" >nul || goto :hooksfailed
+    python "%TARGET_DIR%\install_hooks.py" || goto :hooksfailed
 )
 rem Codex uses the same hook launcher (copied just above) with the agent name codex; its installer writes nothing when Codex is not installed
 if exist "%SOURCE_DIR%adapters\codex\" (
-    copy /y "%SOURCE_DIR%adapters\codex\*.py" "%TARGET_DIR%\" >nul
-    python "%TARGET_DIR%\install_codex_hooks.py"
+    copy /y "%SOURCE_DIR%adapters\codex\*.py" "%TARGET_DIR%\" >nul || goto :hooksfailed
+    python "%TARGET_DIR%\install_codex_hooks.py" || goto :hooksfailed
 )
 rem Antigravity uses the same hook launcher with the agent name antigravity; its installer writes nothing when Antigravity's folder is missing
 if exist "%SOURCE_DIR%adapters\antigravity\" (
-    copy /y "%SOURCE_DIR%adapters\antigravity\*.py" "%TARGET_DIR%\" >nul
-    python "%TARGET_DIR%\install_antigravity_hooks.py"
+    copy /y "%SOURCE_DIR%adapters\antigravity\*.py" "%TARGET_DIR%\" >nul || goto :hooksfailed
+    python "%TARGET_DIR%\install_antigravity_hooks.py" || goto :hooksfailed
 )
 set "OC_BASE=%XDG_CONFIG_HOME%"
 if not defined OC_BASE set "OC_BASE=%USERPROFILE%\.config"
@@ -229,7 +234,9 @@ if not defined CBM_RUNNING rd /s /q "%TEMP_DIR%" 2>nul
 if exist "%TARGET_DIR%\llm-harness.cmd" del /q "%TARGET_DIR%\llm-harness.cmd"
 :: Comment (decision): keep the five newest backups, since every update after an edit makes one
 for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul') do rd /s /q "%TARGET_DIR%\.backups\%%B"
-copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (it keeps the harness up to date with %SOURCE_DIR%)
+:: Comment (decision): a temporary folder stays behind when CBM outlives its four-minute wait or setup failed; keep the two newest (this run's, and one a CBM check may still be writing to) and remove the rest
+for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>nul') do rd /s /q "%TARGET_DIR%\%%B"
+copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
 
 echo.
 if defined PULL_FAILED (
@@ -246,9 +253,21 @@ if defined PULL_FAILED (
 )
 goto :end
 
+:hooksfailed
+echo ERROR: an agent's hooks could not be copied or installed ^(the message above says which^), so auto-shell may not restrict that agent's chats. Run run.cmd again once it is fixed.
+goto :failed
+
 :failed
 set "EXIT_CODE=1"
 echo.
+if defined INSTALL_STARTED if "%EXISTING%"=="1" (
+    echo Putting back the harness that was installed before, from %BACKUP_DIR%
+    for %%F in (harness.py harness_core.py workflow_commands.txt) do if exist "%BACKUP_DIR%\%%F" copy /y "%BACKUP_DIR%\%%F" "%TARGET_DIR%\%%F" >nul
+    for %%D in (knowledge playbooks) do if exist "%BACKUP_DIR%\%%D\" (
+        if exist "%TARGET_DIR%\%%D\" rd /s /q "%TARGET_DIR%\%%D"
+        xcopy "%BACKUP_DIR%\%%D" "%TARGET_DIR%\%%D\" /e /i /y /q >nul
+    )
+)
 echo ERROR: Harness setup failed. Read the messages above.
 if defined TEMP_DIR if exist "%TEMP_DIR%" echo Temporary files may remain at: %TEMP_DIR%
 
