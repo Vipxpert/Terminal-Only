@@ -1,5 +1,5 @@
 # /llm_harness/tests/case_index_test.py
-"""Situational rules as cases: the footer's [L1-Cases] line names each top-level case by its trigger, @HELP CASE <name> prints one case with the triggers of its sub-cases (expansion in stages), @HELP CASE lists them, and an unknown name says so."""
+"""Situational rules as cases: the footer's [L1-Cases] line names each top-level case by its trigger, @HELP CASE <name> prints one case with the triggers of its sub-cases (expansion in stages), @HELP CASE lists them, and an unknown name says so; the rare session situations live in the coordination case, not in [L1-Sessions]."""
 import importlib.util, os, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +36,10 @@ def main():
         check("@HELP CASE advisor prints the case and its sub-case triggers", "=== CASE advisor: when" in out and "@SPLIT advisor" in out and "sub-cases" in out and "advisor-start:" in out, out[:2500])
         out = run(ws, "@HELP CASE advisor-start")
         check("a sub-case expands the same way", "=== CASE advisor-start: when" in out and "@ADVISOR" in out, out[:2500])
+        out = run(ws, "@HELP CASE coordination")
+        check("the rare session situations moved out of [L1-Sessions] into the coordination case, with borrow and peer as sub-cases", "=== CASE coordination: when" in out and "UNSETTLED CLASH" in out and "@DELEGATE" in out and "coordination-borrow:" in out and "coordination-peer:" in out, out[:2500])
+        out = run(ws, "@HELP L1-Sessions")
+        check("[L1-Sessions] keeps the everyday rules and no longer carries @BORROW or @PEER", "@SCOPE <aim>" in out and "@SCOPE_REQUEST" in out and "@BORROW <session>" not in out and "@PEER <alias>" not in out, out[:3000])
         out = run(ws, "@HELP CASE")
         check("@HELP CASE alone lists the top-level cases", "=== CASES ===" in out and "knowledge:" in out, out[:2500])
         out = run(ws, "@HELP CASE nope")
