@@ -36,7 +36,7 @@ def main():
     put(os.path.join(src, "run.cmd"), get(os.path.join(ROOT, "run.cmd")).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     put(os.path.join(src, "knowledge", "a.txt"), b"knowledge v1\n")
     os.makedirs(home)
-    env = dict(os.environ, USERPROFILE=home, LLM_HARNESS_HOME=target, LLM_SKIP_CBM="1")
+    env = dict(os.environ, USERPROFILE=home, LLM_HARNESS_HOME=target, LLM_SKIP_CBM="1", LLM_SKIP_DOCKER="1")
     for k in ("LLM_HARNESS_INSTALLING", "LLM_SETUP_PULLED", "LLM_INSTALL_ONLY", "LLM_HARNESS_SOURCE", "LLM_HARNESS_PAUSE"):
         env.pop(k, None)
 

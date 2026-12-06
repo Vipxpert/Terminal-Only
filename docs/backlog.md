@@ -24,10 +24,10 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - The planning trigger and the three playbooks have never met a real request; the first big task is the trial. (2026-11-22)
 - The Unity sql false positive fix (a .csproj counts only PackageReference lines) is proven only on a Unity-like sample; run @KB in Big&Small to confirm. (2026-11-22)
 - macOS has never been tested, and CI on GitHub is off (Actions disabled until billing is sorted). (2026-11-22)
+- 2026-12-06: setup's Docker step (ensure_docker) is tested with fakes only: the real winget install of Docker Desktop, its WSL, administrator and restart prompts on Windows Home, the terms window of its first start and the three-minute wait are unverified until setup runs on a machine without Docker; the Homebrew cask path on macOS is untested too.
 
 ## Questions
 
-- 2026-12-06: setup never mentions Docker, which only --sandbox and its tests need (agent_restrict_test skips them without it); should setup check for it, offer to install Docker Desktop (winget) on the user's yes and start it when installed but stopped? Waits on the owner.
 
 - ChatGPT shortlist, still open: fencing epochs for ownership transfer (low value so far: all session state goes through one lock and handovers are explicit; revisit if a race is ever seen); risk-based review (vague, kept). Built: the stale-read warning, the README adapter table, the per-script checks in @HISTORY and the IDLE mark on sessions with no script for 3 days. Removed as already covered: cross-machine coordination, continuation capsules, investigation campaigns, atomic messages, event history. Not wanted: a mandatory task lifecycle, a supervisor hierarchy, a background daemon, automatic scope release on timeout. (2026-12-02)
 

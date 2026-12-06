@@ -1,5 +1,5 @@
 # /llm_harness/tests/docker_start_test.py
-"""Docker start test: Docker Desktop's program is found three folders above docker.exe or under Program Files; when Docker does not answer, docker_up launches Docker Desktop and waits until it answers, and without an installed Docker Desktop it reports at once; switching trust on with Docker down says what to do. Docker itself is faked; the real launch is for the user to see on Windows. Imports the given harness."""
+"""Docker start test: Docker Desktop's program is found three folders above docker.exe or under Program Files; when Docker does not answer, docker_up launches Docker Desktop and waits until it answers, and without an installed Docker Desktop it reports at once; switching trust on with Docker down says what to do. Setup's ensure_docker installs Docker Desktop when docker is missing (winget on Windows, Homebrew on macOS) and starts it when it does not answer, and LLM_SKIP_DOCKER=1 or the harness's own reinstall skip it. Docker itself is faked; the real launch is for the user to see on Windows. Imports the given harness."""
 import importlib.util, os, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -31,7 +31,8 @@ def main():
     check("and None when it is not installed", h.docker_desktop_exe(lambda n: None, {}) is None)
     answers = [(1, "error during connect"), (1, "starting"), (0, "27.0")]
     launched = []
-    real = (h.docker_run, h.docker_desktop_launch, h.time.sleep)
+    real = (h.docker_run, h.docker_desktop_launch, h.time.sleep, h.docker_installed, h.docker_up, h.shutil.which, h.subprocess.run)
+    saved_env = {k: os.environ.pop(k, None) for k in ("LLM_SKIP_DOCKER", "LLM_HARNESS_INSTALLING")}
     try:
         h.docker_run = lambda args, timeout=60: answers.pop(0) if answers else (0, "27.0")
         h.docker_desktop_launch = lambda: launched.append(1) or True
@@ -48,8 +49,38 @@ def main():
         h.docker_installed = lambda: False
         err = h.sandbox_start("python:3.12")
         check("switching trust on without Docker says it is not installed", err and "Docker is not installed" in err, err)
+        h.docker_installed = lambda: True
+        h.docker_up = lambda wait: (True, "")
+        check("setup: Docker installed and running needs nothing", h.ensure_docker() is None)
+        waits = []
+        h.docker_up = lambda wait: waits.append(wait) or (False, "did not come up")
+        w = h.ensure_docker()
+        check("setup: Docker installed but stopped is started and waited for, else a warning says how", waits and waits[0] > 0 and w and "not running" in w and "did not come up" in w, (waits, w))
+        waits[:] = []
+        os.environ["LLM_SKIP_DOCKER"] = "1"
+        check("setup: LLM_SKIP_DOCKER=1 skips Docker", h.ensure_docker() is None and not waits, waits)
+        del os.environ["LLM_SKIP_DOCKER"]
+        os.environ["LLM_HARNESS_INSTALLING"] = "1"
+        check("setup: the harness's own reinstall skips Docker", h.ensure_docker() is None and not waits, waits)
+        del os.environ["LLM_HARNESS_INSTALLING"]
+        state, ran = {"installed": False}, []
+        h.docker_installed = lambda: state["installed"]
+        h.docker_up = lambda wait: (True, "")
+        h.shutil.which = lambda n: None
+        w = h.ensure_docker()
+        check("setup: no Docker and no installer gives a warning that says how", w and "Docker is not installed" in w and not ran, w)
+        if os.name == "nt" or sys.platform == "darwin":
+            tool = "winget" if os.name == "nt" else "brew"
+            h.shutil.which = lambda n: ("/fake/" + n) if n == tool else None
+            h.subprocess.run = lambda cmd, *a, **k: ran.append(cmd) or state.update(installed=True)
+            w = h.ensure_docker()
+            check("setup: missing Docker is installed with %s, then started" % tool, w is None and ran and ran[0][0] == tool and ("Docker.DockerDesktop" in ran[0] or "docker" in ran[0]), (w, ran))
     finally:
-        h.docker_run, h.docker_desktop_launch, h.time.sleep = real
+        h.docker_run, h.docker_desktop_launch, h.time.sleep, h.docker_installed, h.docker_up, h.shutil.which, h.subprocess.run = real
+        for k, v in saved_env.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
     sys.exit(0 if all(RESULTS) else 1)
 
 

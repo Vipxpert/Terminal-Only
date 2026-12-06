@@ -38,7 +38,7 @@ def main():
     for name, code in (("curl", 1), ("wget", 1), ("xclip", 0)):
         put(os.path.join(fake, name), b"#!/bin/sh\nexit %d\n" % code)
         os.chmod(os.path.join(fake, name), 0o755)
-    env = dict(os.environ, HOME=home, LLM_HARNESS_HOME=target, NO_PAUSE="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
+    env = dict(os.environ, HOME=home, LLM_HARNESS_HOME=target, NO_PAUSE="1", LLM_SKIP_DOCKER="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
     for k in ("LLM_HARNESS_INSTALLING", "LLM_SETUP_PULLED", "LLM_INSTALL_ONLY", "LLM_HARNESS_SOURCE"):
         env.pop(k, None)
 

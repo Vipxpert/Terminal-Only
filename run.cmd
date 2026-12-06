@@ -160,6 +160,8 @@ if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
 )
 :: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
 python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
+:: Comment (decision): the owner wants setup to install Docker Desktop when Docker is missing and start it when it is stopped, so --sandbox and its tests work with no step by hand; only they need Docker, so a failure is only a warning; ensure_docker skips the harness's own reinstall and LLM_SKIP_DOCKER=1
+python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_docker(); w and print('WARNING: '+w+' (the --sandbox option and its tests need Docker)')" "%SOURCE_DIR%harness.py" 2>nul
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul

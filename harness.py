@@ -9264,6 +9264,35 @@ def docker_desktop_launch():
         return False
 
 
+def ensure_docker(wait=180):
+    """Docker for --sandbox and its tests, at setup: Docker Desktop installed when docker is missing (winget on Windows, Homebrew on macOS) and started when it does not answer -> None, or why Docker is still not usable."""
+    # Comment (decision): the owner wants setup to install Docker Desktop and start it, so --sandbox and the sandbox tests (agent_restrict_test) run instead of skipping; only those need Docker, so every failure is a warning, never a failed setup; the harness's own reinstall (LLM_HARNESS_INSTALLING) and LLM_SKIP_DOCKER=1 skip it, so tests that run setup never download or start Docker
+    if os.environ.get("LLM_SKIP_DOCKER") == "1" or os.environ.get("LLM_HARNESS_INSTALLING") == "1":
+        return None
+    if not docker_installed():
+        if os.name == "nt" and shutil.which("winget"):
+            print("  Docker is not installed: installing Docker Desktop with winget (Docker.DockerDesktop), a large download that may ask for administrator rights...")
+            sys.stdout.flush()
+            subprocess.run(["winget", "install", "--id", "Docker.DockerDesktop", "-e", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+            # Comment (workaround): the installer adds Docker's folder to the system PATH, which this process does not see, so it is added here for the start below
+            for v in ("ProgramFiles", "ProgramW6432"):
+                d = os.path.join(os.environ.get(v) or r"C:\Program Files", "Docker", "Docker", "resources", "bin")
+                if os.path.isfile(os.path.join(d, "docker.exe")):
+                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+                    break
+        elif sys.platform == "darwin" and shutil.which("brew"):
+            print("  Docker is not installed: installing Docker Desktop with Homebrew (brew install --cask docker)...")
+            sys.stdout.flush()
+            subprocess.run(["brew", "install", "--cask", "docker"])
+        if not docker_installed():
+            return "Docker is not installed and could not be installed automatically: %s" % ("install Docker Desktop from https://www.docker.com/products/docker-desktop/" if os.name == "nt" or sys.platform == "darwin" else "install Docker Engine with the system's package manager (https://docs.docker.com/engine/install/)")
+        print("  Docker installed: %s" % shutil.which("docker"))
+    up, why = docker_up(wait)
+    if up:
+        return None
+    return "Docker is installed but not running (%s): %s" % (why, "start Docker Desktop; its first start may ask you to accept its terms, install WSL or restart Windows" if os.name == "nt" else ("start Docker Desktop" if sys.platform == "darwin" else "start it with sudo systemctl start docker"))
+
+
 def trust_run_text(t, for_user=False):
     """What a trusted chat's @RUN may run, for the user's trust line or the AI's footer."""
     sb = t.get("sandbox")
