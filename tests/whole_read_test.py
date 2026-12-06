@@ -39,7 +39,8 @@ def main():
         check("two partial reads are silent", "[FRAGMENTED]" not in parts[0] + parts[1], parts[0] + parts[1])
         check("a third partial read in another script hints the whole read", "[FRAGMENTED] /page.html" in parts[2] and "Lines | all" in parts[2], parts[2])
         check("the hint comes once per file per session", "[FRAGMENTED]" not in parts[3], parts[3])
-        check("[REVISIT] on a small file names the whole read", "[REVISIT] /page.html" in parts[1] and "reread it whole in one probe" in parts[1], parts[1])
+        # Comment (decision): the reread hint after [REVISIT] explains itself once per rules window (docs/repeat-less.md), so it shows on the session's first revisit, which is parts[0] when another session read the file before
+        check("[REVISIT] on a small file names the whole read, once per rules window", "[REVISIT] /page.html" in parts[1] and "reread it whole in one probe" in parts[0] + parts[1] and "reread it whole in one probe" not in parts[3], parts[0] + parts[1])
         after_whole = [run(ws, "alpha", "@PROBE /page.html | Lines | %d-%d" % (s, s + 49)) for s in (1, 51, 101)]
         check("a session that read the file whole gets no hint", "[FRAGMENTED]" not in "".join(after_whole), after_whole[-1])
         large = [run(ws, "gamma", "@PROBE /big.py | Lines | %d-%d" % (s, s + 49)) for s in (1, 51, 101)]

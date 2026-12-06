@@ -62,6 +62,15 @@ def main():
     real = hh.kb_entries(LIB)
     check("the shipped library has entries", len(real) >= 10, "%d entries in %s" % (len(real), LIB))
     check("the shipped library has no malformed, repeated or contradicted entries", not hh.kb_lint(real), hh.kb_lint(real))
+    texts = {}
+    for n in sorted(os.listdir(LIB)):
+        if n.endswith(".txt"):
+            with open(os.path.join(LIB, n), encoding="utf-8") as f:
+                texts[n] = f.read()
+    plain = [p for n in texts for p in hh.kb_format_problems(texts[n], strict=False)]
+    check("no shipped entry has a line the library would drop, or a confidence tag repeated or unknown", not plain, plain)
+    strict = hh.kb_format_problems(texts.get("starter.txt", ""))
+    check("the starter entries have every field and one confidence tag", "starter.txt" in texts and not strict, strict)
     sys.exit(0 if all(RESULTS) else 1)
 
 

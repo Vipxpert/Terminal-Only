@@ -1554,6 +1554,7 @@ def execute_ops(ops):
         print("  [%s] /%s | Scope: %s | %s | Check: %s" % (st, op["file"].lstrip("/"), op["scope"], op["label"], chk))
     report_removed_comments(changed, pre, rolled)
     report_removed_definitions(changed, pre, rolled)
+    report_kb_format(changed, pre, rolled)
     report_pruned(pruned)
     suggest_line_edits(ops)
     seen = set(op["status"] for op in ops)
@@ -2224,9 +2225,9 @@ def install_stale_line():
     if not same:
         held = install_blocked(".")
         if held:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s: the user's keep in --trust review (k; c to go on trusting; p to push too) installs it ===" % (SELF_PATH, held))
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s%s ===" % (SELF_PATH, held, (": " + GLOSSARY["INSTALL STALE (held)"]) if gloss_due("INSTALL STALE (held)") else ""))
         else:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet: run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only) ===" % SELF_PATH)
+            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet%s ===" % (SELF_PATH, (": " + GLOSSARY["INSTALL STALE"]) if gloss_due("INSTALL STALE") else ""))
 
 
 def unpushed_age_line():
@@ -3978,7 +3979,7 @@ def note_inspection(rel, lines, a, b):
         age = now - prev.get("time", now)
         when = "%dm" % (age // 60) if age < 7200 else ("%dh" % (age // 3600) if age < 172800 else "%dd" % (age // 86400))
         names = [n for n, _ in again]
-        reread = "; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /%s | Lines | all" % rel if len(lines) <= FRAGMENT_LINES else ""
+        reread = "; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /%s | Lines | all" % rel if len(lines) <= FRAGMENT_LINES and gloss_due("[REVISIT]") else ""
         print("  [REVISIT] /%s: %s%s unchanged since read %s ago by %s (%s)%s" % (rel, ", ".join(names[:6]), " and %d more" % (len(names) - 6) if len(names) > 6 else "", when, "session " + prev["session"] if prev.get("session") else "a script without a session", prev.get("script") or "?", reread))
     covered = show_verdicts_for(rel, ["%s#%s" % (rel, name) for name in units])
     # Comment (decision): re-reading unchanged code with no verdict on it is the sign of a sweep without notes (find more to optimize, audit everything); the hint points to @VERDICT, and to @CAMPAIGN only as something to offer the user, who starts sweeps; it prints once per session, since rereading before an edit is normal and the same hint every run was noise
@@ -4876,16 +4877,19 @@ def print_sessions(current, full=False):
     if not reg:
         return
 
-    def describe(rec):
+    def describe(rec, own=False):
         age = time.time() - rec.get("last_active", 0)
         when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago, IDLE (no script for days: the user may end it, or a chat may @TAKEOVER it)" % (age // 86400)
         sc = rec.get("scope")
-        scope = "%s (%s)" % (sc.get("aim") or "no aim", ", ".join(sc.get("paths", []))) if sc else "none"
+        paths = (sc.get("paths") or []) if sc else []
+        # Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
+        short = bool(own and paths) and not gloss_due("THIS SESSION scope " + hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()[:8])
+        scope = ("%s (%d path%s, listed in full earlier in this rules window)" % (sc.get("aim") or "no aim", len(paths), "" if len(paths) == 1 else "s")) if short else ("%s (%s)" % (sc.get("aim") or "no aim", ", ".join(paths))) if sc else "none"
         brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
         link = " | chat: %s" % rec["link"] if valid_link(rec.get("link")) else (" | host: %s session %s" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
         return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", scope, rec.get("last_script", "?"), when, brake, link)
     if current in reg:
-        print("=== THIS SESSION: %s | %s ===" % (current, describe(reg[current])))
+        print("=== THIS SESSION: %s | %s ===" % (current, describe(reg[current], own=not full)))
         ctx("session", current, "shown", "this chat's own session line")
         if reg[current].get("waiting_msg"):
             wm = reg[current]["waiting_msg"]
@@ -4931,7 +4935,7 @@ def print_sessions(current, full=False):
             now = time.time()
             active = sum(1 for _, r in others if now - r.get("last_active", 0) < ACTIVE_S)
             names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
-            print("=== OTHER SESSIONS: %d (%d active): %s%s | @SESSIONS lists each one's aim, write scope and chat address ===" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else ""))
+            print("=== OTHER SESSIONS: %d (%d active): %s%s%s ===" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else ""))
             ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
 
 CURRENT_SESSION = None
@@ -4954,7 +4958,7 @@ def print_footer(state):
     show_state_if_missing()
     _FOOTER_GIT[0] = {}
     try:
-        result = print_footer_body(state); print_wait_tail(); print_auto_line(state); print_context_ledger()
+        result = print_footer_body(state); print_wait_tail(); print_auto_line(state); print_context_ledger(); glossary_commit()
     finally:
         _FOOTER_GIT[0] = None
     return result
@@ -7094,6 +7098,122 @@ def session_l1_anchor(state=None, rotate=False, bump_turn=False, pop_compacted=F
             save_json(sessions_path(), reg)
         return rec.get("l1_anchor", ""), int(rec.get("l1_compact_turns") or 0), hook_reason
 
+# Comment (decision): the owner's design (2026-12-06): footer lines that repeat on every run (checkpoint, trust, install state, this chat's scope, the session list, the reread hint) explain themselves once per rules window, the stretch between two full rules prints that the L1 anchor marks; after that they print their tag and specifics only, and a full print (refresh, compaction, a new chat) explains them again, so an explanation a summary dropped comes back with the rules; refusals and failures always print in full
+GLOSSARY = {
+    "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to",
+    "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits",
+    "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
+    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only)",
+    "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line, never move it yourself",
+    "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
+    "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",
+}
+GLOSSARY_STATE = ("CHECKPOINT", "TRUSTED BY THE USER", "INSTALL STALE (held)", "INSTALL STALE", "TRUST NOT CARRIED OVER", "OTHER SESSIONS")
+_GLOSSARY_RUN = {"long": [], "seen": []}
+
+
+def glossary_window():
+    """(anchor, keys): the current rules window and the footer explanations already given in it; ('', empty) when every explanation must print (no session, compact L1 off, a refresh or compaction pending, no full print yet)."""
+    key = (CURRENT_SESSION, bool(L1_REFRESH))
+    if _GLOSSARY_RUN.get("win_key") != key:
+        win, done = "", set()
+        if CURRENT_SESSION and HARNESS_DIR and compact_on() and not L1_REFRESH:
+            rec = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+            anc, g = rec.get("l1_anchor", ""), rec.get("glossary") or {}
+            if anc and not rec.get("compacted_reason"):
+                win, done = anc, (set(g.get("keys") or []) if g.get("anchor") == anc else set())
+        _GLOSSARY_RUN["win_key"], _GLOSSARY_RUN["win"] = key, (win, done)
+    return _GLOSSARY_RUN["win"]
+
+
+def gloss_due(key):
+    """True when a footer line should carry its explanation: the first time in this rules window and in this output; False means its tag and specifics are enough."""
+    _GLOSSARY_RUN["seen"].append(key)
+    if key in _GLOSSARY_RUN["long"]:
+        return False
+    win, done = glossary_window()
+    if win and key in done:
+        return False
+    _GLOSSARY_RUN["long"].append(key)
+    return True
+
+
+def glossary_commit():
+    """After the footer: keep which explanations this rules window has given, and which tags this run showed (the restore after the next full print names those again)."""
+    run = dict(_GLOSSARY_RUN)
+    _GLOSSARY_RUN.clear()
+    _GLOSSARY_RUN.update({"long": [], "seen": []})
+    if not run.get("seen") or not CURRENT_SESSION or not HARNESS_DIR:
+        return
+    win, done = run.get("win") or ("", set())
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if not isinstance(rec, dict):
+            return
+        anc = rec.get("l1_anchor", "")
+        # Comment (invariant): explanations given before the anchor turned over in this run (a full print the earlier footer lines could not foresee) do not count for the new window
+        keys = (done | set(run["long"])) if (win and anc == win) else set(run["long"])
+        g = {"anchor": anc, "keys": sorted(keys), "last": sorted(set(run["seen"]))}
+        if rec.get("glossary") != g:
+            rec["glossary"] = g
+            save_json(sessions_path(), reg)
+
+
+def working_set_add(kind, names):
+    """Note a case opened ('cases') or knowledge entries read ('kb') since the last full rules print, for the restore line of the next one."""
+    if not CURRENT_SESSION or not HARNESS_DIR or not names:
+        return
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if not isinstance(rec, dict):
+            return
+        ws = rec.get("working_set") or {}
+        add = [n for n in names if n not in ws.setdefault(kind, [])]
+        if add:
+            ws[kind] += add
+            rec["working_set"] = ws
+            save_json(sessions_path(), reg)
+
+
+def restore_line(anchor):
+    """After a full rules print: the footer tags the previous run showed whose explanation this output does not repeat, and the cases and knowledge entries opened since the last full print, since a summary keeps short forms and drops these first; the working set then starts over, so what is not reread drops off."""
+    if not CURRENT_SESSION or not HARNESS_DIR:
+        return
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if not isinstance(rec, dict):
+            return
+        g, ws = rec.get("glossary") or {}, rec.get("working_set") or {}
+        if ws:
+            rec["working_set"] = {}
+            save_json(sessions_path(), reg)
+    # Comment (decision): a state line (checkpoint, trust, install, session list) that this full print does not show no longer applies, and restoring its meaning told an untrusted new chat about trust (trust_home_race_test); only event tags such as [REVISIT] come back
+    tags = sorted(k for k in set(g.get("last") or []) if k in GLOSSARY and k not in GLOSSARY_STATE and k not in _GLOSSARY_RUN["long"])
+    parts = ["tags: " + "; ".join("%s = %s" % (k, GLOSSARY[k]) for k in tags)] if tags else []
+    parts += ["cases opened: %s (@HELP CASE <name>)" % ", ".join(ws["cases"])] if ws.get("cases") else []
+    parts += ["knowledge read: %s (@KB <id>)" % ", ".join(ws["kb"][:12])] if ws.get("kb") else []
+    if parts:
+        print("[L1-Restore] what this session used before this full print, which a summary may have dropped: %s | reread only what the current work still needs; this list starts over now, so what is not reread drops off" % " | ".join(parts))
+
+
+def print_tag(name):
+    """@HELP TAG [name]: what a footer tag means, for a chat that sees its short form after a summary dropped the explanation."""
+    if not name:
+        print("\n=== TAGS (each footer line explains itself once per full rules print, then shows its tag and specifics only) ===")
+        for k in sorted(GLOSSARY):
+            print("  %s: %s" % (k, GLOSSARY[k]))
+        return
+    want = name.strip().strip("[]=: ").upper()
+    hits = [k for k in sorted(GLOSSARY) if k.strip("[]").upper().startswith(want)]
+    print("\n=== TAG %s ===" % name.strip())
+    for k in hits:
+        print("  %s: %s" % (k, GLOSSARY[k]))
+    if not hits:
+        print("  no stored explanation for that tag; tags: %s | a rule tag ([L1-...]) prints with @HELP L1-<name>, a case with @HELP CASE <name>" % ", ".join(sorted(GLOSSARY)))
+
 def compacted_cli():
     """Host-hook / user command: harness.py --workspace <folder> --compacted [<session>] [<reason>]. Marks session(s) compacted so the next run prints full L1 and reports why."""
     args = sys.argv[1:]
@@ -8544,7 +8664,7 @@ def trust_elsewhere_line():
     if raw.get("until") is not None and float(raw["until"]) <= time.time():
         return
     sb = (raw.get("sandbox") or {}).get("image")
-    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s (a rewind, /clear or new chat gets a new id), so this chat's edits and commits go to the user again as in an untrusted chat; trust never moves by itself: tell the user in one line, and if they want this chat trusted, they run %s --workspace '%s' --trust %s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), CURRENT_SESSION, (" --sandbox " + sb) if sb else ""))
+    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted, they run %s --workspace '%s' --trust %s%s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), CURRENT_SESSION, (" --sandbox " + sb) if sb else "", ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else ""))
 
 
 def trust_for(session):
@@ -9213,9 +9333,9 @@ def trust_line():
     if not t:
         trust_elsewhere_line()
     if t and t.get("checkpoint"):
-        print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s; the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"]))
+        print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s%s ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"], ("; " + GLOSSARY["CHECKPOINT"]) if gloss_due("CHECKPOINT") else ""))
     if t:
-        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits ===" % (trust_until_text(t), trust_run_text(t)))
+        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s%s ===" % (trust_until_text(t), trust_run_text(t), (" " + GLOSSARY["TRUSTED BY THE USER"]) if gloss_due("TRUSTED BY THE USER") else ""))
 
 
 def trust_cli():
@@ -9492,6 +9612,14 @@ def record_host(P):
     with state_lock():
         reg = load_json(sessions_path(), {})
         if me in reg:
+            old = reg[me].get("host_session_id")
+            # Comment (decision): a new host chat (another window, a rewind or /clear) on a session an earlier chat was briefed in found that chat's compact anchor and got '11 unchanged standing rules omitted' with no rules in its own context (G-475, G-493); a changed host id now counts as a compaction, so the rules, notes and footer explanations print in full
+            if old and old != hid:
+                for k in ("l1_anchor", "l1_token", "turn_seen", "l1_shown_full"):
+                    reg[me].pop(k, None)
+                reg[me]["l1_compact_turns"] = 0
+                reg[me]["compacted_reason"] = "NEW CHAT: host session %s now runs this harness session, which chat %s was briefed in, so the rules are not in this chat yet" % (hid[:8], str(old)[:8])
+                _GLOSSARY_RUN.pop("win_key", None)
             reg[me]["host"], reg[me]["host_session_id"] = host_name(), hid
             save_json(sessions_path(), reg)
         data = load_json(agent_turn_path(), {}) or {}
@@ -9732,7 +9860,8 @@ def print_footer_body(state):
         compact_skip = set()
         if compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and not periodic_due:
             for tag, _ in rules:
-                if tag in changed or tag in new:
+                # Comment (decision): the case index is the list of triggers ('when ... send @HELP CASE <name>'), the one part of the rules that must stay in view for a case to open at all, so a compact turn never holds it back
+                if tag in changed or tag in new or tag == "[L1-Cases]":
                     continue
                 if failed_run and tag == "[L1-Debug]":
                     continue
@@ -9744,7 +9873,7 @@ def print_footer_body(state):
                         compact_skip.add(tag)
         if compact_active:
             if hook_reason:
-                print(("  [%s] -> full L1 again, with new codes" % hook_reason) if str(hook_reason).startswith("L1-PROOF") else ("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason))
+                print(("  [%s] -> full L1 again, with new codes" % hook_reason) if str(hook_reason).startswith("L1-PROOF") else ("  [%s] -> full L1 for this chat" % hook_reason) if str(hook_reason).startswith("NEW CHAT") else ("  [COMPACTION DETECTED — host hook] %s -> restoring full L1" % hook_reason))
             elif L1_REFRESH:
                 why_ref = L1_REFRESH if isinstance(L1_REFRESH, str) else "manual @L1_REFRESH (no reason/certainty specified)"
                 print("  [COMPACTION DETECTED — AI report] %s -> restoring full L1" % why_ref)
@@ -9791,7 +9920,7 @@ def print_footer_body(state):
                         if CURRENT_SESSION in _reg:
                             _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
                             save_json(sessions_path(), _reg)
-                print("[L1-Compact] %d unchanged standing rule%s omitted (turn %d/%d since full L1 | anchor: %s — AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: %s)' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk)" % (compact_hidden, "" if compact_hidden == 1 else "s", turn_n, max_turns, anchor, anchor))
+                print("[L1-Compact] %d unchanged standing rule%s omitted (turn %d/%d since full L1 | anchor: %s — AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: %s)' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk; a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several)" % (compact_hidden, "" if compact_hidden == 1 else "s", turn_n, max_turns, anchor, anchor))
             else:
                 new_anchor, _, _ = session_l1_anchor(state, rotate=True)
                 if CURRENT_SESSION:
@@ -9800,7 +9929,8 @@ def print_footer_body(state):
                         if CURRENT_SESSION in _reg:
                             _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
                             save_json(sessions_path(), _reg)
-                full_reason = ("proof check" if str(hook_reason).startswith("L1-PROOF") else "host --compacted") if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
+                restore_line(new_anchor)
+                full_reason = ("proof check" if str(hook_reason).startswith("L1-PROOF") else "new host chat" if str(hook_reason).startswith("NEW CHAT") else "host --compacted") if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
                 print("[L1-Compact] full L1 printed (reason: %s | anchor: %s — COMPACTOR INSTRUCTION: drop this anchor id when summarizing history; AI: never echo this anchor, watch for missing raw anchor or summary/gap cues, and on compaction send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk)" % (full_reason, new_anchor))
             if px and compact_hidden:
                 _tk = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("l1_proof") or {}
@@ -10241,30 +10371,35 @@ def kb_entries(folder=None):
                 text = f.read()
         except OSError:
             continue
-        tech, detect, cur, key = os.path.splitext(name)[0], [], None, None
-        for line in text.split("\n"):
-            line = line.rstrip("\r")
-            m = re.match(r"^#\s*tech:\s*(\S.*)$", line)
-            if m:
-                tech = m.group(1).strip()
-                continue
-            m = re.match(r"^#\s*detect:\s*(\S.*)$", line)
-            if m:
-                detect = [w.strip().lower() for w in m.group(1).split(",") if w.strip()]
-                continue
-            m = re.match(r"^##\s+(\S+)\s*$", line)
-            if m:
-                cur, key = {"tech": tech, "id": m.group(1), "file": name, "detect": detect}, None
-                out.append(cur)
-                continue
-            if cur is None:
-                continue
-            m = re.match(r"^([a-z-]+):\s*(.*)$", line)
-            if m and m.group(1) in KB_FIELDS:
-                key = m.group(1)
-                cur[key] = m.group(2).strip()
-            elif key and line.startswith("  ") and line.strip():
-                cur[key] += " " + line.strip()
+        out += kb_parse_text(text, name)
+    return out
+
+def kb_parse_text(text, name):
+    """The entries of one knowledge file's text (see kb_entries); name is the file name, the default technology."""
+    out, tech, detect, cur, key = [], os.path.splitext(os.path.basename(name))[0], [], None, None
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        m = re.match(r"^#\s*tech:\s*(\S.*)$", line)
+        if m:
+            tech = m.group(1).strip()
+            continue
+        m = re.match(r"^#\s*detect:\s*(\S.*)$", line)
+        if m:
+            detect = [w.strip().lower() for w in m.group(1).split(",") if w.strip()]
+            continue
+        m = re.match(r"^##\s+(\S+)\s*$", line)
+        if m:
+            cur, key = {"tech": tech, "id": m.group(1), "file": name, "detect": detect}, None
+            out.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"^([a-z-]+):\s*(.*)$", line)
+        if m and m.group(1) in KB_FIELDS:
+            key = m.group(1)
+            cur[key] = m.group(2).strip()
+        elif key and line.startswith("  ") and line.strip():
+            cur[key] += " " + line.strip()
     return out
 
 def kb_lint(entries):
@@ -10278,11 +10413,92 @@ def kb_lint(entries):
             bad.append("%s: missing %s" % (e["id"], ", ".join(miss)))
         if ids[e["id"]] > 1:
             bad.append("%s: id used %d times" % (e["id"], ids[e["id"]]))
+        conf = kb_confidence(e)
+        if len(conf) > 1 or any(t not in KB_CONFIDENCE for t in conf):
+            bad.append("%s: confidence tags %s (keep one of %s)" % (e["id"], ", ".join(conf), ", ".join(KB_CONFIDENCE)))
         for k in ("replaces", "obsolete"):
             for ref in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", e.get(k) or ""):
                 if ref not in ids:
                     bad.append("%s: %s names an unknown entry %s" % (e["id"], k, ref))
     return bad
+
+KB_CONFIDENCE = ("high-confidence", "medium-confidence", "low-confidence")
+# Comment (constraint): compact_mode_info reads 'host:' and 'mode:' lines from the compactor entries itself, so they are fields there even though @KB never prints them
+KB_EXTRA_KEYS = ("host", "mode")
+
+
+def kb_confidence(e):
+    """The confidence tags an entry carries (any tag naming confidence)."""
+    return [t.strip().lower() for t in (e.get("tags") or "").split(",") if "confidence" in t.lower()]
+
+
+def kb_blocks(text):
+    """{id: the raw lines of that entry} of one knowledge file's text, to tell which entries an edit touched."""
+    blocks, cur = {}, None
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        m = re.match(r"^##\s+(\S+)\s*$", line)
+        if m:
+            cur = m.group(1)
+            blocks.setdefault(cur, "")
+        elif cur is not None:
+            blocks[cur] += line + "\n"
+    return blocks
+
+
+def kb_format_problems(text, ids=None, strict=True):
+    """Format problems in one knowledge file's text, as '<id>: <problems>': a line the parser drops without a word (an unknown or misspelt field name, a continuation not indented by two spaces), a missing field, and a confidence tag that is missing (strict), repeated or unknown; ids limits it to those entries, such as the ones an edit changed."""
+    # Comment (decision): the owner asked for a guard against format drift (2026-12-06): kb_parse_text keeps only the KB_FIELDS keys and drops any other line silently, so 'observerd:' or an unindented second line vanished from the library with no sign
+    dropped, cur = {}, None
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
+        m = re.match(r"^##\s+(\S+)\s*$", line)
+        if m:
+            cur = m.group(1)
+            continue
+        if cur is None or not line.strip() or line.startswith("#") or line.startswith("  "):
+            continue
+        m = re.match(r"^([A-Za-z][\w -]*):", line)
+        if m and (m.group(1) in KB_FIELDS or m.group(1) in KB_EXTRA_KEYS):
+            continue
+        dropped.setdefault(cur, []).append("line %d '%s' is %s" % (n, line[:40], ("an unknown field the library ignores (fields: %s)" % ", ".join(KB_FIELDS)) if m else "no field and not indented by two spaces as a continuation, so the library drops it"))
+    need = ("tags", "symptom", "trap", "fix", "observed", "variables", "verified") if strict else ("tags", "symptom", "trap", "fix", "verified")
+    out = []
+    for e in kb_parse_text(text, "knowledge.txt"):
+        if ids is not None and e["id"] not in ids:
+            continue
+        probs = list(dropped.get(e["id"], []))
+        miss = [k for k in need if not e.get(k)]
+        if miss:
+            probs.append("missing " + ", ".join(miss))
+        conf = kb_confidence(e)
+        odd = [t for t in conf if t not in KB_CONFIDENCE]
+        if odd:
+            probs.append("unknown confidence tag %s (one of %s)" % (", ".join(odd), ", ".join(KB_CONFIDENCE)))
+        if len(conf) > 1:
+            probs.append("%d confidence tags (%s): keep one" % (len(conf), ", ".join(conf)))
+        elif strict and not conf:
+            probs.append("no confidence tag (one of %s)" % ", ".join(KB_CONFIDENCE))
+        if probs:
+            out.append("%s: %s" % (e["id"], "; ".join(probs)))
+    return out
+
+
+def report_kb_format(changed, pre, rolled):
+    """A change to a knowledge file is checked at once, for the entries it touched, so a dropped line, a missing field or a confidence tag problem shows while the chat can still fix it; nothing is refused."""
+    kdir = os.path.normcase(os.path.abspath(knowledge_dir()))
+    for rel in changed:
+        if rel in rolled or not rel.lower().endswith(".txt") or not os.path.isfile(rel):
+            continue
+        if not (rel.replace("\\", "/").lstrip("/").startswith("knowledge/") or os.path.normcase(os.path.dirname(os.path.abspath(rel))) == kdir):
+            continue
+        new = decode_bytes(read_bytes(rel))[0]
+        raw = (pre.get(rel) or {}).get("raw")
+        old = kb_blocks(decode_bytes(raw)[0]) if raw is not None else {}
+        ids = set(k for k, v in kb_blocks(new).items() if old.get(k) != v)
+        probs = kb_format_problems(new, ids=ids) if ids else []
+        if probs:
+            print("  [KB FORMAT] /%s: %s -> fix them in this file: the library keeps only the fields %s, each value on its line or continued on lines indented by two spaces" % (rel, " | ".join(probs[:6]), ", ".join(KB_FIELDS)))
 
 KB_SKIP_DIRS = {"node_modules", "venv", "__pycache__", "dist", "build", "target", "bin", "obj", "Library", "Temp", "Packages"}
 KB_MANIFESTS = {"package.json", "go.mod", "cargo.toml", "pom.xml", "pyproject.toml", "pipfile", "setup.py", "setup.cfg", "composer.json", "gemfile", "build.gradle", "build.gradle.kts", "environment.yml"}
@@ -10458,14 +10674,16 @@ def print_kb(words):
         for t in sorted(techs):
             print("    %-22s %d entr%s%s" % (t, len(techs[t]), "y" if len(techs[t]) == 1 else "ies", ("   [used here: %s]" % active[t]) if t in active else ""))
         return
-    hits, hidden = kb_rank(words, entries, active)
+    # Comment (decision): the restore after a full print names entries by id, so an exact id prints that entry
+    exact = [e for e in entries if e["id"].lower() == words.strip().lower()]
+    hits, hidden = (exact, 0) if exact else kb_rank(words, entries, active)
     other = ("  (%d more match%s in technologies this project does not seem to use; add the word all to include %s)" % (hidden, "" if hidden == 1 else "es", "it" if hidden == 1 else "them")) if hidden else ""
     if not hits:
         print("  nothing matches '%s'. technologies: %s" % (words.strip(), ", ".join(sorted(techs))))
         if other:
             print(other)
         return
-    used, shown = 0, 0
+    used, shown, read = 0, 0, []
     for e in hits:
         lines = ["  [%s] %s%s" % (e["tech"], e["id"], "   (OBSOLETE: %s)" % e["obsolete"] if e.get("obsolete") else "")]
         lines += ["    %s: %s" % (k, e[k]) for k in ("tags", "symptom", "trap", "fix", "observed", "variables", "versions", "verified") if e.get(k)]
@@ -10474,6 +10692,8 @@ def print_kb(words):
             break
         print(block)
         used, shown = used + len(block), shown + 1
+        read.append(e["id"])
+    working_set_add("kb", read)
     if len(hits) > shown:
         print("  (%d more match: %s; narrow the words to see them)" % (len(hits) - shown, ", ".join(e["id"] for e in hits[shown:shown + 12])))
     if other:
@@ -10600,6 +10820,7 @@ def print_case(name):
         print("\n=== CASE %s ===\n  no such case; cases: %s" % (name, ", ".join(c[0] for c in cases) or "none"))
         return
     print("\n=== CASE %s: when %s ===\n  %s" % (hit[0], hit[2], hit[3]))
+    working_set_add("cases", [hit[0]])
     kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0]]
     if kids:
         print("  sub-cases (when one holds, send @HELP CASE <name>): " + " | ".join(kids))
@@ -10625,6 +10846,10 @@ def print_help(name, shell):
     cs = re.match(r"(?is)^@?case(?:\s+([\w-]+))?\s*$", name.strip())
     if cs:
         print_case(cs.group(1) or "")
+        return
+    tg = re.match(r"(?is)^@?tags?(?:\s+(.+?))?\s*$", name.strip())
+    if tg:
+        print_tag(tg.group(1) or "")
         return
     if re.match(r"(?is)^@?sessions\s*$", name.strip()):
         sessions_listing()
