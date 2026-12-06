@@ -8171,7 +8171,7 @@ def offer_copy(paste_to=None):
             len(text), format(tok, ","), format(sess_tok, ","), sess, scope_part, pastes, "" if pastes == 1 else "s", how, " (without asking: %s)" % why if why else ""))
         # Comment (decision): the owner wants the last line to say where the paste goes: the session's chat URL when one is on file; this line and [COPIED] print after the copy, so neither is in the pasted text
         rec = (load_json(sessions_path(), {}).get(sess) or {}) if sess else {}
-        print("\n=== PASTE IT INTO: %s ===" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with, or the one you are about to work with")))
+        print("\n=== PASTE IT INTO: %s ===" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")))
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
 
@@ -9113,9 +9113,26 @@ def docker_run(args, timeout=60):
         return None, str(e)
 
 
+def docker_bin_dir(env=None):
+    """Docker Desktop's command folder on Windows (Docker\\Docker\\resources\\bin under Program Files) when docker.exe is there. -> its path, or None."""
+    env = os.environ if env is None else env
+    for base in [env.get(v) for v in ("ProgramFiles", "ProgramW6432") if env.get(v)] or [r"C:\Program Files"]:
+        d = os.path.join(base, "Docker", "Docker", "resources", "bin")
+        if os.path.isfile(os.path.join(d, "docker.exe")):
+            return d
+    return None
+
+
 def docker_installed():
-    """Whether a docker command is on PATH; its own function so tests that fake docker_run and docker_up can fake this too."""
-    return bool(shutil.which("docker"))
+    """Whether a docker command is on PATH, or on Windows in Docker Desktop's own folder, which is then added to this process's PATH; its own function so tests that fake docker_run and docker_up can fake this too."""
+    if shutil.which("docker"):
+        return True
+    # Comment (workaround): owner 2026-12-06: trust said "Docker is not installed" right after setup installed it, because the terminal was opened before the install and does not see the PATH the installer set
+    d = docker_bin_dir() if os.name == "nt" else None
+    if d:
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+        return True
+    return False
 
 
 def sandbox_start(image):
@@ -9325,11 +9342,9 @@ def ensure_docker(wait=180):
                 if n.startswith("Docker.DockerDesktop"):
                     shutil.rmtree(os.path.join(wg, n), ignore_errors=True)
             # Comment (workaround): the installer adds Docker's folder to the system PATH, which this process does not see, so it is added here for the start below
-            for v in ("ProgramFiles", "ProgramW6432"):
-                d = os.path.join(os.environ.get(v) or r"C:\Program Files", "Docker", "Docker", "resources", "bin")
-                if os.path.isfile(os.path.join(d, "docker.exe")):
-                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
-                    break
+            d = docker_bin_dir()
+            if d:
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
         elif sys.platform == "darwin" and shutil.which("brew"):
             print("  Docker is not installed: installing Docker Desktop with Homebrew (brew install --cask docker)...")
             sys.stdout.flush()
@@ -11431,7 +11446,7 @@ def menu_handshake(shell):
     sys.stdout = OutputTee(real)
     try:
         handshake(os.path.abspath("."), shell)
-        offer_copy("a fresh new chat, to start a new Terminal-Only session on this project")
+        offer_copy("a new chat session")
     finally:
         sys.stdout = real
 
@@ -11531,7 +11546,7 @@ def menu_project(path, shell):
     while True:
         st = load_state()
         print("\n%s | %s | last script: %s | sessions: %d" % (os.path.abspath("."), mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {}))))
-        print("  1) initialize project: print what a new chat needs; paste it into a fresh new chat to start a Terminal-Only session on this project")
+        print("  1) initialize project: print what a new chat needs; paste it into a new chat session")
         print("  2) sessions: aim, write scope and chat URL")
         print("  3) set a session's chat URL")
         print("  4) notes")

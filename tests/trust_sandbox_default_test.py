@@ -23,6 +23,20 @@ def main():
     tw = tempfile.mkdtemp(prefix="harness-sbdef-")
     with open(os.path.join(tw, "app.py"), "w", encoding="utf-8") as f:
         f.write("print(1)\n")
+    fake_pf = tempfile.mkdtemp(prefix="harness-sbdef-pf-")
+    bin_dir = os.path.join(fake_pf, "Docker", "Docker", "resources", "bin")
+    os.makedirs(bin_dir)
+    open(os.path.join(bin_dir, "docker.exe"), "w").close()
+    check("Docker Desktop's own folder is found under Program Files, and only there", h.docker_bin_dir({"ProgramFiles": fake_pf}) == bin_dir and h.docker_bin_dir({"ProgramFiles": tw}) is None, h.docker_bin_dir({"ProgramFiles": fake_pf}))
+    if os.name == "nt":
+        saved_which, saved_bin, saved_path = h.shutil.which, h.docker_bin_dir, os.environ.get("PATH", "")
+        try:
+            h.shutil.which = lambda *a, **k: None
+            h.docker_bin_dir = lambda env=None: bin_dir
+            check("a terminal opened before Docker's install still finds docker and puts its folder on PATH", h.docker_installed() and os.environ["PATH"].startswith(bin_dir + os.pathsep), os.environ["PATH"][:200])
+        finally:
+            h.shutil.which, h.docker_bin_dir = saved_which, saved_bin
+            os.environ["PATH"] = saved_path
     calls, state = {"up": 0, "start": []}, {"up": True, "err": None}
 
     def fake_up(wait):
