@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-06: trust's default sandbox is tested only with Docker faked; a real switch-on here (Docker up, python:3.12 for llm_harness) is untried, and so is a project whose only match is a stray .py tool file (a Unity project with a helper script would get a Linux container where it may want its Windows allowlist; --no-sandbox is the way out).
+
 - 2026-12-06: the advisor case end to end (a vague look-and-feel complaint, the proposed @SPLIT, a new chat claiming the UNCLAIMED session, a prototype under docs/) is untried in a live chat; so is whether AIs send @HELP CASE when a trigger fits.
 - The menu's u (pull and update without leaving the menu) has no test, since one would run a real install from the harness folder; try it once at the menu. @CONTEXT's message entries are untested too: no test sends a message between two sessions of one project with @CONTEXT on. (2026-12-05)
 - Making a project note machine-wide (@NOTE_PIN N### machine) asks at the terminal, which subprocess tests cannot answer; the move from notes.md to ~/.llm_harness/machine_notes.md is untested. Try it once with N015. (2026-12-03)

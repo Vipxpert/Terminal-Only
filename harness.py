@@ -8171,7 +8171,7 @@ def offer_copy(paste_to=None):
             len(text), format(tok, ","), format(sess_tok, ","), sess, scope_part, pastes, "" if pastes == 1 else "s", how, " (without asking: %s)" % why if why else ""))
         # Comment (decision): the owner wants the last line to say where the paste goes: the session's chat URL when one is on file; this line and [COPIED] print after the copy, so neither is in the pasted text
         rec = (load_json(sessions_path(), {}).get(sess) or {}) if sess else {}
-        print("  -> Paste it into %s." % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with, or the one you are about to work with")))
+        print("\n=== PASTE IT INTO: %s ===" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with, or the one you are about to work with")))
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
 
@@ -9121,7 +9121,7 @@ def docker_installed():
 def sandbox_start(image):
     """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
     if not docker_installed():
-        return "Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or trust without --sandbox"
+        return "Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or switch it on with --no-sandbox"
     up, why = docker_up(180)
     if not up:
         return "Docker is not running and could not be started here (%s): start Docker Desktop, wait until it is up, then switch trust on again" % why
@@ -9373,7 +9373,7 @@ def trust_offer(session):
     if why:
         tail = " (no --sandbox for this project: %s; trusted without one, its @RUN runs only what you allow with --agent-allow, on this machine)" % why
     elif image:
-        tail = " --sandbox %s (its @RUN then runs any command inside that container; leave --sandbox out to keep its @RUN to your --agent-allow list on this machine)" % image
+        tail = " --sandbox %s (its @RUN then runs any command inside that container; --no-sandbox instead keeps its @RUN to your --agent-allow list on this machine)" % image
     else:
         tail = " (add --sandbox <docker image> so its @RUN can run any command inside a container)"
     return "%s --workspace '%s' --trust %s%s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), session or "<session>", tail)
@@ -9391,7 +9391,7 @@ SANDBOX_IMAGES = [
     (("composer.json",), "composer:2"),
     (("Package.swift",), "swift:6"),
     (("package.json", "deno.json", "bun.lockb"), "node:22"),
-    (("pyproject.toml", "requirements.txt", "setup.py", "Pipfile"), "python:3.12"),
+    (("pyproject.toml", "requirements.txt", "setup.py", "Pipfile", "*.py"), "python:3.12"),
 ]
 
 def sandbox_hint(root="."):
@@ -9446,7 +9446,7 @@ def trust_line():
 
 
 def trust_cli():
-    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; kept outside the project, and refused when a chat or a script runs it."""
+    """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image> | --no-sandbox] | off | show | review. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; its @RUN gets a sandbox by default when the project has an image that fits it and Docker answers; kept outside the project, and refused when a chat or a script runs it."""
     args = sys.argv[1:]
     i = args.index("--trust")
     rest, j = [], i + 1
@@ -9461,6 +9461,8 @@ def trust_cli():
         print("  [REFUSED] --trust is the user's own switch, typed at their terminal or picked in the menu; a chat cannot set it. Nothing changed.")
         return
     image = None
+    no_sb = "--no-sandbox" in rest
+    rest = [a for a in rest if a != "--no-sandbox"]
     if "--sandbox" in rest:
         k = rest.index("--sandbox")
         image = (rest[k + 1] if k + 1 < len(rest) else "").strip()
@@ -9513,23 +9515,39 @@ def trust_cli():
             return
         if (data.get(key) or {}).get("sandbox"):
             sandbox_stop()
-        sb = None
+        sb, auto, told = None, False, False
+        # Comment (decision): owner 2026-12-06: trust gets a sandbox by default when the project has an image that fits it and Docker answers, so the trusted chat can run its own tests in the container; --no-sandbox keeps @RUN to the allowlist, Docker missing or down only warns and trust goes on without one, and LLM_SKIP_DOCKER=1 (the test runner) keeps tests off Docker
+        if not image and not no_sb and os.environ.get("LLM_SKIP_DOCKER") != "1":
+            fit = sandbox_hint()[0]
+            if fit:
+                up, down = docker_up(180) if docker_installed() else (False, "Docker is not installed")
+                if up:
+                    image, auto = fit, True
+                    print("  Docker answers, so the chat gets a sandbox with %s, the image that fits this project (--no-sandbox keeps its @RUN to your allowlist on this machine instead)" % fit)
+                else:
+                    told = True
+                    print("  [NO SANDBOX] %s, so trust goes on without the %s sandbox: its @RUN runs only what you allow with --agent-allow, on this machine; once Docker runs, switch trust on again to get the sandbox" % (" ".join((down or "Docker did not answer").split()), fit))
         if image:
             print("  starting the sandbox (Docker image %s; the first start may pull the image)..." % image)
             err = sandbox_start(image)
-            if err:
+            if err and auto:
+                told = True
+                print("  [NO SANDBOX] the %s sandbox did not start (%s), so trust goes on without it: its @RUN runs only what you allow with --agent-allow, on this machine" % (image, err))
+                image = None
+            elif err:
                 if cp:
                     data[key] = {"checkpoint": cp}
                     os.makedirs(home_dir(), exist_ok=True)
                     save_trust(key, data.get(key))
                 print("  [REFUSED] %s. Trust was not switched on%s." % (err, (" (the project stays on its checkpoint branch %s)" % cp["branch"]) if cp else ""))
                 return
-            sb = {"image": image, "container": sandbox_name()}
+            else:
+                sb = {"image": image, "container": sandbox_name()}
         now = time.time()
         data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
         os.makedirs(home_dir(), exist_ok=True)
         save_trust(key, data.get(key))
-        if not image:
+        if not image and not told:
             fit, why = sandbox_hint()
             if why:
                 print("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine (%s)" % why)
@@ -11491,9 +11509,18 @@ def menu_trust():
         run_cli_as(trust_cli, "--trust", "off")
     elif ans.isdigit() and 1 <= int(ans) <= len(hosted):
         hours = ask_line("for how many hours (Enter = no end time, until you switch it off): ")
-        image = ask_line("Docker image of a sandbox for its @RUN, for example python:3.12-slim (Enter = no sandbox: @RUN keeps to the allowlist): ") if hours is not None else None
+        fit = sandbox_hint()[0]
+        # Comment (decision): owner 2026-12-06: Enter takes the image that fits the project, so trust gets a sandbox by default (the trust command checks Docker and goes on without one when it is down)
+        if hours is None:
+            image = None
+        elif fit:
+            image = ask_line("sandbox for its @RUN (Enter = Docker image %s, which fits this project, used when Docker is running; n = no sandbox: @RUN keeps to the allowlist; or type another image): " % fit)
+        else:
+            image = ask_line("Docker image of a sandbox for its @RUN, for example python:3.12-slim (Enter = no sandbox: @RUN keeps to the allowlist): ")
         if image is not None:
-            run_cli_as(trust_cli, "--trust", hosted[int(ans) - 1], *([hours.strip()] if hours.strip() else []), *(["--sandbox", image.strip()] if image.strip() else []))
+            img = image.strip()
+            sb_args = ["--no-sandbox"] if img.lower() in ("n", "no") or not (img or fit) else (["--sandbox", img] if img else [])
+            run_cli_as(trust_cli, "--trust", hosted[int(ans) - 1], *([hours.strip()] if hours.strip() else []), *sb_args)
 
 def menu_project(path, shell):
     """One project's screen. -> 'back' or 'quit'."""
