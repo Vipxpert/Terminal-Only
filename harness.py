@@ -8143,7 +8143,7 @@ def ask_key(prompt, keys, aliases=None):
     except Exception:
         return None
 
-def offer_copy():
+def offer_copy(paste_to=None):
     """At a real terminal, copy the whole output of this run to the clipboard so it can be pasted straight into the chat. After a replay, with LLM_HARNESS_COPY=auto, and on Windows while this terminal is still the window in front, it copies at once; otherwise it waits for one key: C (or Enter) copies, X (or Esc) skips, other keys are ignored. LLM_HARNESS_COPY=ask always asks. Nothing happens when the output is captured, no console is attached, or LLM_HARNESS_NO_COPY is set."""
     if os.environ.get("LLM_HARNESS_NO_COPY") or os.environ.get("LLM_HARNESS_NO_PROMPT") or not os.isatty(1):
         return
@@ -8167,8 +8167,11 @@ def offer_copy():
     if ok:
         tok, sess_tok, bucket_tok, proj_tok, pastes, bkey, sess = record_copied_tokens(text, replay=bool(AUTO_COPY))
         scope_part = "~%s tok %s, ~%s tok project total" % (format(bucket_tok, ","), bkey, format(proj_tok, ",")) if bucket_tok != proj_tok else "~%s tok project total [%s]" % (format(proj_tok, ","), bkey)
-        print("  [COPIED] %d characters (~%s tok this paste, ~%s tok session %s, %s across %d paste%s) via %s%s. Paste them into the chat." % (
+        print("  [COPIED] %d characters (~%s tok this paste, ~%s tok session %s, %s across %d paste%s) via %s%s." % (
             len(text), format(tok, ","), format(sess_tok, ","), sess, scope_part, pastes, "" if pastes == 1 else "s", how, " (without asking: %s)" % why if why else ""))
+        # Comment (decision): the owner wants the last line to say where the paste goes: the session's chat URL when one is on file; this line and [COPIED] print after the copy, so neither is in the pasted text
+        rec = (load_json(sessions_path(), {}).get(sess) or {}) if sess else {}
+        print("  -> Paste it into %s." % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with, or the one you are about to work with")))
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
 
@@ -11191,7 +11194,7 @@ def install_run(src):
 
 
 def update_install():
-    """Pull the harness folder this install came from and install from it (its launcher pulls with --ff-only), unless install_refusal says no; used at start-up and by the menu's u. Returns 0 on success."""
+    """Pull the harness folder this install came from and install from it (its launcher pulls with --ff-only), unless install_refusal says no; used by --install-only and by the menu's u. Returns 0 on success."""
     src = install_source()
     script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
     if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
@@ -11219,13 +11222,20 @@ def install_after_keep():
 
 
 def launch_cli():
-    """The launcher's entry (run.cmd, run.sh): brings this install up to date from the harness folder it came from, unless install_blocked says no, then opens the menu; --install-only stops before the menu. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
+    """The launcher's entry (run.cmd, run.sh): opens the menu (whose u updates), and with --install-only instead brings this install up to date from the harness folder it came from, unless install_blocked says no. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
     only = "--install-only" in sys.argv[1:]
     rest = [a for a in sys.argv[1:] if a not in ("--launch", "--install-only")]
     target = os.path.dirname(SELF_PATH)
-    rc = update_install()
     if only:
-        sys.exit(rc)
+        sys.exit(update_install())
+    # Comment (decision): the owner wants updates on request only: a first install from the harness folder installs by itself (run.cmd and run.sh do that before any harness is installed), --install-only (how chats install after a commit) installs, and a run by hand opens the menu, whose u pulls and installs; here it only says when the harness folder holds changes not installed yet (2026-12-06)
+    src = install_source()
+    try:
+        waiting = bool(src) and bool(install_changes(src, target))
+    except (OSError, ValueError):
+        waiting = False
+    if waiting:
+        print("  The harness folder %s has changes that are not installed: press u in the menu to install them (u also pulls the latest from its repository)." % src)
     code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)
     if os.environ.get("LLM_HARNESS_PAUSE") and sys.stdin.isatty():
         try:
@@ -11403,7 +11413,7 @@ def menu_handshake(shell):
     sys.stdout = OutputTee(real)
     try:
         handshake(os.path.abspath("."), shell)
-        offer_copy()
+        offer_copy("a fresh new chat, to start a new Terminal-Only session on this project")
     finally:
         sys.stdout = real
 
@@ -11494,7 +11504,7 @@ def menu_project(path, shell):
     while True:
         st = load_state()
         print("\n%s | %s | last script: %s | sessions: %d" % (os.path.abspath("."), mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {}))))
-        print("  1) initialize project: print what a new chat needs (paste it into the chat with your task)")
+        print("  1) initialize project: print what a new chat needs; paste it into a fresh new chat to start a Terminal-Only session on this project")
         print("  2) sessions: aim, write scope and chat URL")
         print("  3) set a session's chat URL")
         print("  4) notes")
