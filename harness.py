@@ -845,7 +845,7 @@ def check_files(changed, pre):
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @CONTEXT @SIDE "
-              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
+              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -1068,6 +1068,15 @@ def parse_payload(txt):
             else:
                 who, text, own = note_audience(arg)
                 P["notes"].append({"action": "add", "text": text, "for": who, "own": own})
+        elif d in ("RULE_EXPAND", "RULE_DISCARD"):
+            rid, _sep, why = arg.partition("|")
+            rid, why = rid.strip().strip("[]`").strip(), why.strip()
+            if not rid or not why:
+                P["warnings"].append("expected '@%s <rule id> | <why>': the reason is required, since the rule print shows it" % d)
+            else:
+                P["notes"].append({"action": "rule_" + d.split("_")[1].lower(), "id": rid, "why": why})
+        elif d == "RULES":
+            P["notes"].append({"action": "rules"})
         elif d == "NOTE_EDIT":
             nm = re.match(r"^([NG]\d+)\s+(.+)$", arg)
             if not nm:
@@ -9907,6 +9916,63 @@ def brief_reason(conds):
             return "unpushed commits on branch"
     return ""
 
+def rule_catalog(rules_text=None):
+    """The advisory rules a chat may expand or discard, from the L1 Expandable lines of workflow_commands.txt: {id: (signals, text)}."""
+    if rules_text is None:
+        try:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
+                rules_text = f.read()
+        except OSError:
+            return {}
+    return {rid.strip(): ([c.strip().lower() for c in conds.split(",") if c.strip()], text.strip().strip("`").strip()) for rid, conds, text in re.findall(r"(?m)^- \*\*L1 Expandable\W*\[([^\]]+)\]`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
+
+
+def rule_states():
+    """This session's expanded and discarded catalog rules: {id: {state, why, at, by}}."""
+    if not CURRENT_SESSION:
+        return {}
+    return (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("rule_states") or {}
+
+
+def expanded_rules(rules_text):
+    """The catalog rules this session keeps expanded, as (tag, body) for the rules print, each with the reason it was expanded."""
+    # Comment (decision): owner 2026-12-07: an expanded rule has no collapse condition; it stays in the rules print (printed like a standing rule: in full on each rules print, restored after a compaction) until a chat or the user discards it with a reason
+    cat = rule_catalog(rules_text)
+    return [("[%s]" % rid, "(expanded: %s) %s" % (st.get("why"), cat[rid][1])) for rid, st in sorted(rule_states().items()) if st.get("state") == "expanded" and rid in cat]
+
+
+def execute_rule_op(op):
+    """@RULE_EXPAND, @RULE_DISCARD and @RULES: this session's expandable rules, each change with its reason."""
+    cat = rule_catalog()
+    if op["action"] == "rules":
+        states = rule_states()
+        print("=== EXPANDABLE RULES (advisory; @RULE_EXPAND <id> | <why> keeps one in the rules print, @RULE_DISCARD <id> | <why> drops it) ===")
+        for rid, (signals, text) in sorted(cat.items()):
+            st = states.get(rid) or {}
+            print("  [%s] %s | %s" % (rid, ("%s: %s" % (st["state"], st.get("why"))) if st.get("state") else "not expanded (expands on: %s)" % ", ".join(signals or ["chat"]), text[:120] + ("..." if len(text) > 120 else "")))
+        if not cat:
+            print("  none: workflow_commands.txt has no L1 Expandable lines")
+        return
+    want = op["id"]
+    rid = next((r for r in cat if r.lower() == want.lower()), None)
+    if rid is None:
+        # Comment (invariant): owner 2026-12-07: only the advisory catalog can be expanded or discarded; a standing rule (scope, push limits, trust, the command guard) never, so a chat cannot talk itself out of its limits
+        if want.upper().startswith("L1-") or want.lower() in [c.lower() for c in ("advisor", "knowledge", "handover", "done")]:
+            print("  [REFUSED] %s is a standing rule, and standing rules can never be discarded or expanded by a chat; only the advisory rules @RULES lists can. Nothing changed." % want)
+        else:
+            print("  [RULE ERROR] there is no expandable rule named %s: @RULES lists them. Nothing changed." % want)
+        return
+    if not CURRENT_SESSION:
+        print("  [RULE ERROR] @RULE_EXPAND and @RULE_DISCARD need the script's @SESSION line: the rule state belongs to that chat's session. Nothing changed.")
+        return
+    reg = load_json(sessions_path(), {})
+    rec = reg.setdefault(CURRENT_SESSION, {})
+    state = "expanded" if op["action"] == "rule_expand" else "discarded"
+    rec.setdefault("rule_states", {})[rid] = {"state": state, "why": op["why"], "at": time.time(), "by": "chat"}
+    save_json(sessions_path(), reg)
+    print("  [RULE %s] %s: %s (%s)" % (state.upper(), rid, op["why"], "the rules print carries it from now on, until it is discarded" if state == "expanded" else "the rules print leaves it out from now on; @RULE_EXPAND brings it back"))
+
+
 def print_footer_body(state):
     """Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode."""
     repeat = False
@@ -9944,6 +10010,7 @@ def print_footer_body(state):
         index = case_index(l1_cases(rules_text))
         if index:
             rules.append(("[L1-Cases]", index))
+        rules += expanded_rules(rules_text)
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)
         return
@@ -10367,6 +10434,9 @@ def execute_note_ops(ops):
             npath = machine_notes_path() if str(op.get("id") or "").upper().startswith("G") else None
             notes, next_id = load_workspace_notes(npath)
             action = op["action"]
+            if action.startswith("rule"):
+                execute_rule_op(op)
+                continue
 
             if action == "list":
                 print_workspace_notes(op.get("query"))
@@ -11087,6 +11157,9 @@ def print_card(shell, workspace):
   @GUIDE [off]                                    makes this session the project's guide (one at a time, optional): it claims only docs/ (plans, the tree, HTML prototypes), never code, and every other chat's footer names it for cross-worker, architecture, data-ownership and direction questions; @GUIDE off ends the role
   @NOTE_ADD <text>                                adds a persistent workspace note; '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
+  @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded
+  @RULE_DISCARD <id> | <why>                      drops an advisory rule from this session's rules print, with the reason (standing rules are refused)
+  @RULES                                          lists the advisory rules with their state and reasons
   @NOTE_BRIEF <note-id> | <short text>            puts a short version before a note's existing text (footers print only that, with a pointer to @NOTE_LIST <note-id>); a note's old short part is replaced, its audience stays
   @NOTE_PIN <note-id> <*|names|all|own>           changes only who sees a note, never its text: * every chat with a session (new ones too), current = only the chats that exist now (not later ones), names or patterns, all = a plain note (also for runs without a session), own = this chat's own to-do, machine = every chat in every project on this machine (new ones too), machine current = only the chats on this machine that exist now (switch between the two at any time); making a project note machine-wide asks the user at the terminal and moves it to a G### note in ~/.llm_harness/machine_notes.md, and pinning a G### note to *, names, all or own moves it back to this project; a note's text before ' || ' is all footers print, '@NOTE_LIST <note-id>' prints it whole
   @NOTE_REMOVE <note-id>                          removes an existing note
