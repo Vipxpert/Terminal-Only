@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): a manual chat that only needs to ask the user something (an open decision, a goal that does not fit, a missing fact) sends a question turn: 'Question for you:' with options and a recommendation, and no manifest, empty script or checklist; never two in a row, and any probe, edit or run keeps the full format; the no-output clause of `[L1-Script]` no longer reads the user's worded answer as a script that was not run
+
 - feat(launcher): starting run.cmd or run.sh no longer pulls and installs: a first install still installs by itself, chats' --install-only still installs, and otherwise the menu's u updates; the launcher says when the harness folder holds changes not installed yet
 - feat(menu): the copy ends with a line of its own, PASTE IT INTO: ..., saying where to paste it (the session's chat URL when one is on file, else the chat you are working with), and initialize project (menu 1) says to paste it into a new chat session
 - fix(trust): a terminal opened before setup installed Docker Desktop no longer gets "Docker is not installed" from --trust: Docker's own folder under Program Files counts and is added to the run's PATH

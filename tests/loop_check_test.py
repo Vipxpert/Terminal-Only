@@ -28,6 +28,7 @@ def main():
         f.write("something\n")
     out1, out2 = run("alpha"), run("alpha")
     check("one or two footer-only scripts give no loop check", "=== LOOP CHECK:" not in out1 and "=== LOOP CHECK:" not in out2, out2)
+    check("the chat rule allows a question turn, with its limits", "'Question for you:'" in out1 and "never two question turns in a row" in out1 and "unless your last reply was a question turn" in out1, out1)
     out3 = run("alpha")
     check("the third footer-only script in a row says LOOP CHECK", "=== LOOP CHECK:" in out3, out3)
     check("the standing rule tells the AI what to do then", out3.count("LOOP CHECK") >= 2, out3)
