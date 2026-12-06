@@ -3231,8 +3231,8 @@ def run_grep(arg):
 
 # ---------------------------------------------------------------- Stage: Running commands
 
-# Comment (decision): 'git tag' alone, 'git tag --list' and the other listing forms, and 'git stash list' or 'show' only read; the same words with a name, -d, -a or -f still write, so they stay refused
-GIT_WRITE_RE = re.compile(r"(^|[;&|(]\s*)git(\.exe)?\s+(commit|push|pull|reset|rebase|merge|cherry-pick|revert|checkout|switch|stash(?!\s+(?:list|show)\b)|clean|restore|am|apply|tag(?!\s*(?:$|[;&|)]|-l\b|--list\b|-n\d*\b|--contains\b|--points-at\b|--merged\b|--no-merged\b|--sort\b))|branch\s+-[dDmM]|worktree(?!\s+list\b)|update-ref|symbolic-ref(?=\s+\S+\s+\S)|filter-branch)\b", re.I)
+# Comment (decision): 'git tag' alone, 'git tag --list' and the other listing forms, and 'git stash list' or 'show' only read; the same words with a name, -d, -a or -f still write, so they stay refused; git's global options (-C <path>, -c <key=value>, --git-dir, --work-tree, --no-pager and the like) and a path to git itself are skipped before the subcommand, since 'git -C . reset --hard' or '/usr/bin/git push' slipped past the guard when it expected the subcommand right after 'git'
+GIT_WRITE_RE = re.compile(r"(^|[;&|(]\s*)(?:\"[^\"]*[/\\]|[^\s\"';&|()]*[/\\])?git(\.exe)?\"?(?:\s+(?:-c\s+(?:\"[^\"]*\"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\S+)|--?[a-z][\w-]*))*\s+(commit|push|pull|reset|rebase|merge|cherry-pick|revert|checkout|switch|stash(?!\s+(?:list|show)\b)|clean|restore|am|apply|tag(?!\s*(?:$|[;&|)]|-l\b|--list\b|-n\d*\b|--contains\b|--points-at\b|--merged\b|--no-merged\b|--sort\b))|branch\s+-[dDmM]|worktree(?!\s+list\b)|update-ref|symbolic-ref(?=\s+\S+\s+\S)|filter-branch)\b", re.I)
 
 def kill_tree(proc):
     """Stop a command and every process it started."""
