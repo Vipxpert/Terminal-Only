@@ -4,6 +4,10 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-07: python_check_test fails 5 of 9 checks in the Linux sandbox (its Windows Store alias and profile-path checks expect Windows paths) and passes on Windows, so a trusted chat's full suite in the sandbox always reports it; the test should skip those checks off Windows.
+
+- 2026-12-07: expandable rules: the install-stale signal has no test (it needs a workspace whose harness.py differs from the running one), and whether chats really send @RULE_EXPAND when they see a trigger is untried in a live chat; the Windows-only check of docker_start_test (the restart notice after Docker's install) has not run yet, since this chat's tests run in the Linux sandbox.
+
 - 2026-12-06: trust's default sandbox is tested only with Docker faked; a real switch-on here (Docker up, python:3.12 for llm_harness) is untried, and so is a project whose only match is a stray .py tool file (a Unity project with a helper script would get a Linux container where it may want its Windows allowlist; --no-sandbox is the way out).
 
 - 2026-12-06: the advisor case end to end (a vague look-and-feel complaint, the proposed @SPLIT, a new chat claiming the UNCLAIMED session, a prototype under docs/) is untried in a live chat; so is whether AIs send @HELP CASE when a trigger fits.

@@ -163,7 +163,7 @@ Advisory rules a chat keeps in its rules print once it has a reason: @RULE_EXPAN
 - **L1 Expandable - `[R-trust-review]` (chat):** `the user is unsure what to do with trusted work: --trust review (menu 8, then r) lists the checkpoint's commits and asks keep (k), keep and go on trusting (c), keep and push (p), discard (d) or roll back (r <n>); only the user runs it, at their terminal`
 - **L1 Expandable - `[R-install-stale]` (install-stale):** `INSTALL STALE: the harness folder's harness.py differs from the installed copy; end the script that commits or pushes with the install @RUN it names, and while a chat is trusted only the user's keep in --trust review installs it`
 - **L1 Expandable - `[R-output-limit]` (claude-code):** `Claude Code saves a tool output over about 30 KB to a file its hooks keep you from reading: keep each script's probes and greps small, and send a full rules print (@L1_REFRESH, a new chat's first script) with no other reads`
-- **L1 Expandable - `[R-run-dollar]` (chat):** `@RUN drops arguments that start with $ (shell variables): write the value out, or use python -c with no $ words`
+- **L1 Expandable - `[R-run-dollar]` (chat):** `an @RUN argument starts with $ (a shell variable): @RUN drops such words, so write the value out, or use python -c with no $ words`
 - **L1 Expandable - `[R-docker-restart]` (chat):** `Docker Desktop was just installed, or a sandbox start failed with "read-only file system": Windows must restart before Docker works; tell the user to restart, then switch trust on again`
 
 ## Collapsed rules

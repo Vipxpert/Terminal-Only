@@ -3259,8 +3259,8 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|confirm-verdict)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect, --trust and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
     sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
@@ -9594,6 +9594,53 @@ def trust_cli():
     if cp:
         print("CHECKPOINT: trusted work goes to branch %s, started from %s at %s; --trust review shows it and asks: keep it (merge into %s), keep it and go on trusting, discard it (back to %s, the work stays on its branch) or roll it back to one of its commits" % (cp["branch"], cp["base_branch"], cp["base_sha"][:7], cp["base_branch"], cp["base_branch"]))
 
+def rules_cli():
+    """User-only command: harness.py --workspace <folder> --rules [list] | discard <id> project|machine [reason] | restore <id> project|machine. Keeps an advisory rule out of every chat's rules print in this project or on this machine, kept in the harness home; a chat or a script can never run it."""
+    args = sys.argv[1:]
+    i = args.index("--rules")
+    rest, j = [], i + 1
+    while j < len(args):
+        if args[j] == "--workspace":
+            j += 2
+            continue
+        rest.append(args[j])
+        j += 1
+    if agent_mode():
+        print("  [REFUSED] --rules is the user's own command, typed at their terminal; a chat discards a rule for its own session with @RULE_DISCARD. Nothing changed.")
+        return
+    err = enter_workspace(arg_value("--workspace"))
+    if err:
+        print("usage: harness.py --workspace <project folder> --rules [list] | discard <id> project|machine [reason] | restore <id> project|machine | " + err)
+        return
+    cat, path = rule_catalog(), os.path.join(home_dir(), "rules_discarded.json")
+    word = rest[0].lower() if rest else "list"
+    if word in ("discard", "restore"):
+        if len(rest) < 3 or rest[2].lower() not in ("project", "machine"):
+            print("usage: --rules discard <id> project|machine [reason] | --rules restore <id> project|machine. Nothing changed.")
+            return
+        rid = next((r for r in cat if r.lower() == rest[1].lower()), None)
+        if rid is None:
+            print("  [REFUSED] there is no advisory rule named %s (standing rules can never be discarded); --rules lists them. Nothing changed." % rest[1])
+            return
+        where, data = rest[2].lower(), load_json(path, {}) or {}
+        box = data.setdefault("machine", {}) if where == "machine" else data.setdefault("projects", {}).setdefault(os.path.normcase(os.path.abspath(".")), {})
+        if word == "discard":
+            box[rid] = {"why": " ".join(rest[3:]) or "the user discarded it", "at": time.time()}
+        else:
+            box.pop(rid, None)
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(path, data)
+        print("  [RULE %s] %s for %s" % ("DISCARDED" if word == "discard" else "RESTORED", rid, "this machine (every project)" if where == "machine" else "this project (%s)" % os.path.abspath(".")))
+    elif word != "list":
+        print("usage: --rules [list] | discard <id> project|machine [reason] | restore <id> project|machine. Nothing changed.")
+        return
+    mach, proj = rule_wide()
+    print("ADVISORY RULES (a chat keeps one in its rules print with @RULE_EXPAND and drops it for its session with @RULE_DISCARD; --rules discard <id> project|machine [reason] keeps one out of every chat here or on this machine, --rules restore <id> project|machine brings it back):")
+    for rid, (signals, text) in sorted(cat.items()):
+        st = ("discarded for this machine: %s" % mach[rid].get("why")) if rid in mach else ("discarded for this project: %s" % proj[rid].get("why")) if rid in proj else "on"
+        print("  [%s] %s | %s" % (rid, st, text[:100] + ("..." if len(text) > 100 else "")))
+
+
 def agent_allow_cli():
     """User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear. Keeps this project's agent-mode @RUN allowlist on this machine, outside the project; a script can never run it."""
     args = sys.argv[1:]
@@ -9927,18 +9974,65 @@ def rule_catalog(rules_text=None):
     return {rid.strip(): ([c.strip().lower() for c in conds.split(",") if c.strip()], text.strip().strip("`").strip()) for rid, conds, text in re.findall(r"(?m)^- \*\*L1 Expandable\W*\[([^\]]+)\]`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
 
 
+def rule_wide():
+    """The advisory rules the user discarded beyond one session, kept in the harness home: (for this machine, for this project)."""
+    data = load_json(os.path.join(home_dir(), "rules_discarded.json"), {}) or {}
+    return data.get("machine") or {}, (data.get("projects") or {}).get(os.path.normcase(os.path.abspath("."))) or {}
+
+
 def rule_states():
-    """This session's expanded and discarded catalog rules: {id: {state, why, at, by}}."""
-    if not CURRENT_SESSION:
-        return {}
-    return (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("rule_states") or {}
+    """This session's expanded and discarded catalog rules: {id: {state, why, at, by}}, with the user's project and machine discards over them."""
+    states = dict((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("rule_states") or {}) if CURRENT_SESSION else {}
+    # Comment (decision): owner 2026-12-07: a chat's discard lasts its session; only the user widens one to the project or the machine (--rules), and a chat cannot expand what the user discarded that way
+    mach, proj = rule_wide()
+    for where, box in (("this project", proj), ("this machine", mach)):
+        for rid, st in box.items():
+            states[rid] = {"state": "discarded", "why": st.get("why"), "at": st.get("at"), "by": "the user, for " + where}
+    return states
+
+
+def install_stale():
+    """Whether this workspace holds its own harness.py and it differs from the installed one (what the footer's INSTALL STALE line reports)."""
+    if MODE != "git" or INSPECT_DIR:
+        return False
+    ws = os.path.abspath("harness.py")
+    if not os.path.isfile(ws) or os.path.normcase(ws) in (os.path.normcase(SELF_PATH), os.path.normcase(CODE_PATH)):
+        return False
+    try:
+        with open(ws, "rb") as a, open(CODE_PATH, "rb") as b:
+            return hashlib.sha256(a.read()).digest() != hashlib.sha256(b.read()).digest()
+    except OSError:
+        return False
+
+
+def rule_signal(signals):
+    """Why the harness itself expands a catalog rule now, from the signals it can detect ('' when none holds)."""
+    if "install-stale" in signals and install_stale():
+        return "this workspace's harness.py differs from the installed one"
+    if "claude-code" in signals and CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("host") == "claude-code":
+        return "this chat runs in Claude Code"
+    return ""
 
 
 def expanded_rules(rules_text):
-    """The catalog rules this session keeps expanded, as (tag, body) for the rules print, each with the reason it was expanded."""
-    # Comment (decision): owner 2026-12-07: an expanded rule has no collapse condition; it stays in the rules print (printed like a standing rule: in full on each rules print, restored after a compaction) until a chat or the user discards it with a reason
-    cat = rule_catalog(rules_text)
-    return [("[%s]" % rid, "(expanded: %s) %s" % (st.get("why"), cat[rid][1])) for rid, st in sorted(rule_states().items()) if st.get("state") == "expanded" and rid in cat]
+    """The catalog rules this session keeps expanded, as (tag, body) for the rules print, each with the reason it was expanded, led by one index line naming the triggers of the rules a chat may still expand."""
+    # Comment (decision): owner 2026-12-07: an expanded rule has no collapse condition; it stays in the rules print (printed like a standing rule: in full on each rules print, restored after a compaction) until a chat or the user discards it with a reason; the harness may expand one on a signal it detects, but only a discard removes it
+    cat, states, out, waiting = rule_catalog(rules_text), rule_states(), [], []
+    for rid, (signals, text) in sorted(cat.items()):
+        st = states.get(rid) or {}
+        if st.get("state") == "discarded":
+            continue
+        if st.get("state") == "expanded":
+            out.append(("[%s]" % rid, "(expanded: %s) %s" % (st.get("why"), text)))
+            continue
+        why = rule_signal(signals)
+        if why:
+            out.append(("[%s]" % rid, "(expanded by the harness: %s) %s" % (why, text)))
+        elif "chat" in signals:
+            waiting.append("%s: %s" % (rid, text.split(": ", 1)[0]))
+    if waiting:
+        out.insert(0, ("[L1-Expandable]", "when one of these holds, send @RULE_EXPAND <id> | <why> and the rule stays in your rules print with that reason; once it no longer helps, @RULE_DISCARD <id> | <why> drops it (@RULES lists them): " + " | ".join(waiting)))
+    return out
 
 
 def execute_rule_op(op):
@@ -9949,7 +10043,7 @@ def execute_rule_op(op):
         print("=== EXPANDABLE RULES (advisory; @RULE_EXPAND <id> | <why> keeps one in the rules print, @RULE_DISCARD <id> | <why> drops it) ===")
         for rid, (signals, text) in sorted(cat.items()):
             st = states.get(rid) or {}
-            print("  [%s] %s | %s" % (rid, ("%s: %s" % (st["state"], st.get("why"))) if st.get("state") else "not expanded (expands on: %s)" % ", ".join(signals or ["chat"]), text[:120] + ("..." if len(text) > 120 else "")))
+            print("  [%s] %s | %s" % (rid, ("%s%s: %s" % (st["state"], (" by " + st["by"]) if str(st.get("by", "")).startswith("the user") else "", st.get("why"))) if st.get("state") else "not expanded (expands on: %s)" % ", ".join(signals or ["chat"]), text[:120] + ("..." if len(text) > 120 else "")))
         if not cat:
             print("  none: workflow_commands.txt has no L1 Expandable lines")
         return
@@ -9964,6 +10058,10 @@ def execute_rule_op(op):
         return
     if not CURRENT_SESSION:
         print("  [RULE ERROR] @RULE_EXPAND and @RULE_DISCARD need the script's @SESSION line: the rule state belongs to that chat's session. Nothing changed.")
+        return
+    by = str((rule_states().get(rid) or {}).get("by", ""))
+    if op["action"] == "rule_expand" and by.startswith("the user"):
+        print("  [REFUSED] %s was discarded by %s; only the user brings it back (--rules restore %s at their terminal). Nothing changed." % (rid, by, rid))
         return
     reg = load_json(sessions_path(), {})
     rec = reg.setdefault(CURRENT_SESSION, {})
@@ -12111,6 +12209,8 @@ def main():
         return new_turn_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
+    if "--rules" in sys.argv[1:]:
+        return rules_cli()
     if "--trust" in sys.argv[1:]:
         return trust_cli()
     if "--inspect" in sys.argv[1:]:
