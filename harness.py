@@ -9266,8 +9266,9 @@ def docker_desktop_launch():
 
 def ensure_docker(wait=180):
     """Docker for --sandbox and its tests, at setup: Docker Desktop installed when docker is missing (winget on Windows, Homebrew on macOS) and started when it does not answer -> None, or why Docker is still not usable."""
-    # Comment (decision): the owner wants setup to install Docker Desktop and start it, so --sandbox and the sandbox tests (agent_restrict_test) run instead of skipping; only those need Docker, so every failure is a warning, never a failed setup; the harness's own reinstall (LLM_HARNESS_INSTALLING) and LLM_SKIP_DOCKER=1 skip it, so tests that run setup never download or start Docker
-    if os.environ.get("LLM_SKIP_DOCKER") == "1" or os.environ.get("LLM_HARNESS_INSTALLING") == "1":
+    # Comment (decision): the owner wants setup to install Docker Desktop and start it, so --sandbox and the sandbox tests (agent_restrict_test) run instead of skipping; only those need Docker, so every failure is a warning, never a failed setup; LLM_SKIP_DOCKER=1 skips it, so tests that run setup (and the test runner) never download or start Docker
+    # Comment (constraint): never skipped for LLM_HARNESS_INSTALLING: on an installed machine run.cmd and run.sh always go through the installed harness, which runs setup with that flag, so skipping it skipped Docker on every run but the very first install (seen at CRG-569)
+    if os.environ.get("LLM_SKIP_DOCKER") == "1":
         return None
     if not docker_installed():
         if os.name == "nt" and shutil.which("winget"):

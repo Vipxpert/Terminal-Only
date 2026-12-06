@@ -35,7 +35,7 @@ def setup(folder, home):
     for tool in ("curl", "wget"):
         put(os.path.join(bin_dir, tool), "#!/bin/sh\nexit 22\n")
         os.chmod(os.path.join(bin_dir, tool), 0o755)
-    env = dict(os.environ, HOME=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+    env = dict(os.environ, HOME=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1", PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
     env.pop("LLM_SETUP_PULLED", None)
     p = subprocess.run(["/bin/sh", os.path.join(folder, "run.sh")], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, stdin=subprocess.DEVNULL)
     return p.returncode, p.stdout.decode("utf-8", "replace")
@@ -99,7 +99,7 @@ def main():
         put(os.path.join(clip_bin, "apt-get"), '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' % clip_log)
         os.chmod(os.path.join(clip_bin, "sudo"), 0o755)
         os.chmod(os.path.join(clip_bin, "apt-get"), 0o755)
-        env5 = dict(os.environ, HOME=home5, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", PATH=os.pathsep.join([clip_bin, os.path.join(BASE, "nobin"), "/usr/bin", "/bin"]), XDG_SESSION_TYPE="x11", WAYLAND_DISPLAY="")
+        env5 = dict(os.environ, HOME=home5, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1", PATH=os.pathsep.join([clip_bin, os.path.join(BASE, "nobin"), "/usr/bin", "/bin"]), XDG_SESSION_TYPE="x11", WAYLAND_DISPLAY="")
         env5.pop("LLM_SETUP_PULLED", None)
         p5 = subprocess.run(["/bin/sh", os.path.join(plain, "run.sh")], cwd=plain, env=env5, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, stdin=subprocess.DEVNULL)
         logged = get(clip_log) if os.path.exists(clip_log) else ""

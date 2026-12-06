@@ -234,7 +234,7 @@ if [ -z "${LLM_SKIP_CBM:-}" ]; then
 fi
 # Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (Homebrew on macOS; elsewhere it says how); a failure is only a warning, since the harness itself runs without git
 "$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "$SOURCE_DIR/harness.py" 2>/dev/null || true
-# Comment (decision): the owner wants setup to install Docker Desktop when Docker is missing (Homebrew on macOS; on Linux it says how) and start it when it is stopped, so --sandbox and its tests work; only they need Docker, so a failure is only a warning; ensure_docker skips the harness's own reinstall and LLM_SKIP_DOCKER=1
+# Comment (decision): the owner wants setup to install Docker Desktop when Docker is missing (Homebrew on macOS; on Linux it says how) and start it when it is stopped, so --sandbox and its tests work; only they need Docker, so a failure is only a warning; LLM_SKIP_DOCKER=1 skips it, for tests and offline installs
 "$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_docker(); w and print('WARNING: '+w+' (the --sandbox option and its tests need Docker)')" "$SOURCE_DIR/harness.py" 2>/dev/null || true
 
 # Back up existing files when upgrading.

@@ -54,7 +54,7 @@ def main():
     git(seed, "commit", "-q", "-m", "incoming token counts")
     git(seed, "push", "-q", "origin", "main")
     write(os.path.join(clone, ".llm_harness", "tokens.json"), TOK(25))
-    env = dict(os.environ, LLM_HARNESS_INSTALLING="1")
+    env = dict(os.environ, LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1")
     if os.name == "nt":
         env["USERPROFILE"] = home
         p = subprocess.run(["cmd", "/c", os.path.join(clone, "run.cmd")], cwd=clone, env=env, input=b"\r\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)

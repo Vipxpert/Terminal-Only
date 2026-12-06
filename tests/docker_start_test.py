@@ -1,5 +1,5 @@
 # /llm_harness/tests/docker_start_test.py
-"""Docker start test: Docker Desktop's program is found three folders above docker.exe or under Program Files; when Docker does not answer, docker_up launches Docker Desktop and waits until it answers, and without an installed Docker Desktop it reports at once; switching trust on with Docker down says what to do. Setup's ensure_docker installs Docker Desktop when docker is missing (winget on Windows, Homebrew on macOS) and starts it when it does not answer, and LLM_SKIP_DOCKER=1 or the harness's own reinstall skip it. Docker itself is faked; the real launch is for the user to see on Windows. Imports the given harness."""
+"""Docker start test: Docker Desktop's program is found three folders above docker.exe or under Program Files; when Docker does not answer, docker_up launches Docker Desktop and waits until it answers, and without an installed Docker Desktop it reports at once; switching trust on with Docker down says what to do. Setup's ensure_docker installs Docker Desktop when docker is missing (winget on Windows, Homebrew on macOS) and starts it when it does not answer, and LLM_SKIP_DOCKER=1 skips it, while the installed harness's own setup call does not. Docker itself is faked; the real launch is for the user to see on Windows. Imports the given harness."""
 import importlib.util, os, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -61,7 +61,8 @@ def main():
         check("setup: LLM_SKIP_DOCKER=1 skips Docker", h.ensure_docker() is None and not waits, waits)
         del os.environ["LLM_SKIP_DOCKER"]
         os.environ["LLM_HARNESS_INSTALLING"] = "1"
-        check("setup: the harness's own reinstall skips Docker", h.ensure_docker() is None and not waits, waits)
+        h.ensure_docker()
+        check("setup: the installed harness's own setup call (how run.cmd runs on an installed machine) still starts Docker", waits, waits)
         del os.environ["LLM_HARNESS_INSTALLING"]
         state, ran = {"installed": False}, []
         h.docker_installed = lambda: state["installed"]

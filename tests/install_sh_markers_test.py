@@ -17,7 +17,7 @@ def main():
         f.write("# x\n<<<<<<< HEAD\nx = 1\n=======\nx = 2\n>>>>>>> origin/main\n")
     with open(os.path.join(src, "workflow_commands.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("rules\n")
-    env = dict(os.environ, HOME=home, USERPROFILE=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1")
+    env = dict(os.environ, HOME=home, USERPROFILE=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1")
     p = subprocess.run([sh, os.path.join(src, "run.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=env, cwd=src)
     out = p.stdout.decode("utf-8", "replace")
     ok = "unresolved merge conflict markers" in out and not os.path.exists(os.path.join(home, ".llm_harness", "harness.py"))

@@ -35,7 +35,7 @@ def main():
     def run(version):
         with open(os.path.join(src, "harness.py"), "w") as f:
             f.write('"""stub"""\nVERSION = "%s"\n' % version)
-        env = dict(os.environ, HOME=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
+        env = dict(os.environ, HOME=home, NO_PAUSE="1", LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1", PATH=fake + os.pathsep + os.environ.get("PATH", ""))
         p = subprocess.run([sh, os.path.join(src, "run.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
         return p.stdout.decode("utf-8", "replace")
 
