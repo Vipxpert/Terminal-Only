@@ -12,22 +12,9 @@
 
 Where there is a terminal and an AI, you can maintain a whole mega code project.
 
-## What is this?
+## What is this? A friendly TLDR By Me (not AI)
 
 The briefest way to explain it: a Python CLI that coordinates several AI chat sessions, on any device, at any time, with extreme efficiency and safety measures.
-
-## Friendly TLDR By Me
-
-A chat orchestrator, a code implementation tool that is...
-
-- Token efficient
-- Anti-drift context
-- Automated code edits, fewer AI turns
-- Undo, and a recycle bin for deleted files
-- Git actions done by the AI once you confirm
-- Several chats on one project, with conflict prevention
-- A code-relations search engine, [CBM](https://github.com/DeusData/codebase-memory-mcp), along with tree files that explain the code's meaning
-- Code-aware for C, C++, C#, Java, Kotlin, Scala, Go, Rust, Swift, Dart, PHP, Python, JavaScript, TypeScript and Vue; edits any other text file safely (SQL, Lua, CSS, HTML, XML, YAML, shell, PowerShell...)
 
 ## What makes Terminal Only special?
 
