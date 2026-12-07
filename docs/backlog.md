@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-07: the keep check (k/c/p in --trust review) and the @GIT_MERGE check are tested only in the Linux sandbox, where checks run through bash; on Windows they run through powershell on the host, untried. This project has no .py check set yet: the per-extension command also runs after every edit, so the whole suite (57 s in the sandbox, not timed on Windows) there would slow every script that touches a .py file; a narrower check is the owner's call. A worktree branch lands only through @GIT_MERGE (@GIT_WORKTREE has add, list and remove), so it is covered; a merge the owner runs by hand with git is not checked.
+
 - 2026-12-07: json_atomic_test failed once in the full Windows suite run before the expandable-rules push (which check is unknown: the run's output was cut); it passes in the Linux sandbox, and save_json and load_json were not changed in that work, and it passed alone on Windows (5/5, R-670), so it is a race that shows only under the suite's parallel load: either the reader or the replace is refused by Windows file locking more often than save_json and load_json retry; find which check fails before changing their retries.
 
 
