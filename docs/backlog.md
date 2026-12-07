@@ -64,7 +64,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Friction
 
-- 2026-12-06: @RUN dropped every $name word from a powershell -Command argument ($_ and $i came through empty, R-575), so a PowerShell one-liner cannot run through @RUN; worked around with python -c. Find where the harness expands $names in @RUN arguments and stop it there.
+- 2026-12-06: @RUN dropped every $name word from a powershell -Command argument ($_ and $i came through empty, R-575). Cause (read in the code, 2026-12-07): a user-run @RUN on Windows already runs in PowerShell, whose double quotes emptied the words before the nested powershell saw them; such a wrapper now runs its text directly (unwrap_powershell, tested on the shapes only, not yet at a real Windows terminal). In the trusted sandbox @RUN goes through sh -c, where $ words are expanded as in any sh.
 
 - 2026-12-06: Claude Code saves a tool output over about 30 KB to a file and the auto-shell hook forbids reading it, so a full rules print after compaction that rides with a large probe never reaches the chat (seen at P-498); send a refresh alone, or let the hook allow reading the host's own saved outputs (an adapter and guard change: the owner's decision).
 

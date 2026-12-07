@@ -3423,6 +3423,11 @@ def run_command(cmd, timeout, shell, explicit=True):
         if shell != "powershell":
             print("  (no Git Bash on this machine, and WSL's bash would not find its Windows programs by their usual names: this runs in PowerShell)")
         prefix = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        # Comment (decision): this @RUN already runs in PowerShell, so a nested 'powershell -Command "..."' had its $_ and $i filled in (empty) by the outer PowerShell's double quotes before the inner one saw them (R-575, 2026-12-06); the quoted text runs directly instead
+        inner = unwrap_powershell(cmd)
+        if inner is not None:
+            print("  (ran the -Command text directly: this @RUN already runs in PowerShell, whose double quotes would have emptied its $ words)")
+            cmd = inner
         args = [shutil.which("powershell") or shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command", prefix + cmd]
     start = time.time()
     try:
@@ -9940,6 +9945,14 @@ def agent_allow_cli():
             print("  %s  %s" % (exe, p))
     else:
         print("BUILT-IN DEFAULTS: off for this project (--agent-allow defaults on brings them back)")
+
+def unwrap_powershell(cmd):
+    """The text of a 'powershell -Command "<text>"' line (pwsh too, with -NoProfile, -NonInteractive or -ExecutionPolicy <x> before it), for an @RUN that already runs in PowerShell; else None."""
+    m = re.match(r'(?is)^\s*(?:powershell|pwsh)(?:\.exe)?((?:\s+-(?:NoProfile|NonInteractive|NoLogo|ExecutionPolicy\s+\S+))*)\s+-(?:Command|c)\s+"(.*)"\s*$', cmd)
+    if not m or re.search(r'(?<!`)"', m.group(2)):
+        return None
+    return m.group(2).replace('`"', '"')
+
 
 def agent_run_args(cmd):
     """Agent mode: the program and arguments to run directly (no shell) when the command has no shell operators, names its program without a path, and matches an allowlist entry in full; else None and the reason."""

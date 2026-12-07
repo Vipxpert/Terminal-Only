@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): on Windows a user-run `@RUN powershell -Command "<text>"` no longer loses its `$_` and `$i`: the @RUN already runs in PowerShell, whose double quotes emptied them before the nested PowerShell started, so the quoted text now runs directly (with a note saying so).
+
 - fix(messages): a session that ends (@SESSION_END) with a message it never saw no longer loses it: its last run shows each one as UNREAD AT END and tells the chat to pass its ask on to the user, and the sender's receipt moves from queued to delivered.
 
 - feat(trust): an untrusted auto-shell chat's footer carries the ready `--trust <session>` command once per rules window (NOT TRUSTED), so a chat whose user asks to go trusted hands it over before any edit instead of after a refused one.
