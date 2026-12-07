@@ -12559,7 +12559,16 @@ def main():
     sys.stdout = tee
     t_start = time.time()
     print("=== llm_harness v%s | EXECUTING [%s: %s] ===" % (VERSION, P["id"] or "UNKNOWN", P["title"]))
-    err = enter_workspace(P["workspace"])
+    where = P["workspace"]
+    # Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git, while a run at the user's terminal still needs the line
+    if not where and agent_mode() and host_session_id():
+        d = os.path.abspath(".")
+        while d and not (os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git"))):
+            d = os.path.dirname(d) if os.path.dirname(d) != d else ""
+        if d:
+            where = d
+            print("  (no @WORKSPACE line: using the project this chat runs in)")
+    err = enter_workspace(where)
     if err:
         print("  [REFUSED] %s Nothing was run." % err)
         # Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual

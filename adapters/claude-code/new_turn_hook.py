@@ -51,7 +51,7 @@ def main():
             return 0
         sys.stderr.write(why + "\n")
         return 2
-    context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
+    context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one: the harness script does that work, and @WORKSPACE may be left out, since the harness takes the project this chat runs in. Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
     if AGENT == "codex":
         from python_check import sandbox_python_risk
         risk = sandbox_python_risk()

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a chat's script with no @WORKSPACE line is no longer refused: an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git (a run at the user's terminal still needs the line), and the prompt and compaction briefings say up front that every host tool but the harness call (file reads, searches, edits, task lists, plan and wrap-up tools, subagents) is refused, so a new chat no longer spends turns finding that out.
+
 - feat(chat): the user can tell one session's chat something without waiting for it to stop: the project menu's 9 or `harness.py --workspace <folder> --tell <session> "<message>"` keeps it outside the project (user_messages.json in the harness folder), and that session's next harness run shows it once as THE USER SAYS; other sessions never see it, and messages older than a day are not shown.
 - feat(menu): the project menu's 10 (or `--unfinished`) lists the sessions in the middle of something (holding files, changes not committed, waiting on another chat or a reply, trusted commits not reviewed) with the chat to continue each in, and the commits this checkout has not pushed.
 
