@@ -4164,12 +4164,17 @@ def warn_stale_reads(rel, text, raw, edited=()):
         if span and hashlib.sha1("\n".join(lines[span[0]:span[1]]).encode("utf-8", "surrogateescape")).hexdigest() != v.get("fp"):
             stale.append((name, v))
     scopes = [s.replace("TEXT", "", 1).strip() for s in edited if s and s not in ("TOP", "TEXT")]
-    for name, v in stale[:6]:
+    hit, other = [], []
+    for name, v in stale:
         base = name[:-2]
-        if any(base == s or base.endswith("." + s) or s.endswith("." + base) for s in scopes):
-            print("  [STALE READ] /%s %s, which this script edits, changed outside the harness since this session read it (%s): reread it before trusting what you remember; the edit still applies" % (rel, name, v.get("script") or "?"))
-        else:
-            print("  [STALE READ] /%s %s changed outside the harness since this session read it (%s), but this script edits other code in the file; the edit still applies" % (rel, name, v.get("script") or "?"))
+        here = any(base == s or base.endswith("." + s) or s.endswith("." + base) for s in scopes)
+        (hit if here else other).append("%s (%s)" % (name, v.get("script") or "?"))
+    # Comment (decision): one line per definition repeated the same sentence for every stale function of a file (four lines for one Go file, 2026-12-07); the names join into one line per file, the edited ones on their own line since they need a reread, and the long reason for the others prints once per rules window like other footer tags
+    listed = lambda xs: ", ".join(xs[:8]) + (" and %d more" % (len(xs) - 8) if len(xs) > 8 else "")
+    if hit:
+        print("  [STALE READ] /%s %s, which this script edits, changed outside the harness since this session read it: reread before trusting what you remember; the edit still applies" % (rel, listed(hit)))
+    if other:
+        print("  [STALE READ] /%s %s%s" % (rel, listed(other), " changed outside the harness since this session read it, but this script edits other code in the file; the edit still applies" if gloss_due("[STALE READ]") else " changed outside the harness; this script edits other code"))
 
 _VERDICT_SHOWN = set()
 # Comment (decision): filled by the same code that picks or skips each note, rule and verdict, so @CONTEXT can never disagree with what the chat was actually sent

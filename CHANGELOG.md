@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(footer): `[STALE READ]` prints one line per file naming every stale function with the script that read it, instead of one line per function repeating the same sentence; the long reason for functions the script does not edit prints once per rules window, while the line for functions it edits always says to reread them.
+
 - fix(parse): code piped into the harness instead of a script (no line starting with a directive) now stops at once with `NOT A HARNESS SCRIPT` and the script form, instead of running as a nameless numbered script with only a stray-lines warning; a low-tier model in Antigravity sent raw Python this way.
 
 - fix(antigravity): the auto-shell hooks now reach the project in Antigravity, which runs its hooks in `~\.gemini\config` and names the chat's folder only in the hook input; the launcher used to look for a project from that folder, find none and exit, so no Antigravity hook ever ran.
