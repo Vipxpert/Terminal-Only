@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(parse): code piped into the harness instead of a script (no line starting with a directive) now stops at once with `NOT A HARNESS SCRIPT` and the script form, instead of running as a nameless numbered script with only a stray-lines warning; a low-tier model in Antigravity sent raw Python this way.
+
 - fix(antigravity): the auto-shell hooks now reach the project in Antigravity, which runs its hooks in `~\.gemini\config` and names the chat's folder only in the hook input; the launcher used to look for a project from that folder, find none and exit, so no Antigravity hook ever ran.
 
 - fix(messages): a chat that another chat waits on for a reply now sees `WAITING ON YOU` in every run until it replies, even after `@MSG_ACK`; such an ack says the sender is still blocked, and a circle that runs through a reply wait and a file wait counts as a DEADLOCK. Before, an ack alone hid the message while its sender waited for good.

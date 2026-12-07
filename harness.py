@@ -12541,6 +12541,18 @@ def empty_script_help():
         print("    '@ | python '%s'" % me)
 
 
+def not_a_script_help(txt):
+    """Input with no directive line is not a harness script (code or prose piped in by mistake): nothing runs, nothing is numbered, and the reply shows the form."""
+    first = next((l.strip() for l in txt.splitlines() if l.strip()), "")
+    print("=== llm_harness v%s | NOT A HARNESS SCRIPT: no line starts with a directive such as @SCRIPT, so nothing was run ===" % VERSION)
+    print("  It began: %s" % first[:120])
+    print("  The harness does not run Python, shell or other code piped into it. Pipe in a script of directives instead, for example:")
+    print("    @SCRIPT [P: look around]")
+    print("    @SESSION <name> | <this chat's aim>")
+    print("    @LIST_DIR /")
+    print("  Read files with @PROBE, @GREP, @FIND or @LIST_DIR; run a program with @RUN <command>; @HELP COMMANDS lists every directive.")
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -12609,6 +12621,9 @@ def main():
     # Comment (decision): a PowerShell here-string pasted into Git Bash never reaches python, so the harness got nothing and ran in whatever folder the terminal was in; an empty script now stops at once and shows the form that works in the user's shell
     if not raw_txt.strip():
         return empty_script_help()
+    # Comment (decision): a low-tier model in Antigravity piped raw Python into the harness (2026-12-07), which ran as a nameless numbered script with only a stray-lines warning; input with no directive line is never a script, so it stops here and says what to send
+    if not any(l.lstrip().startswith("@") for l in raw_txt.splitlines()):
+        return not_a_script_help(raw_txt)
     start_tty_focus()
     P = parse_payload(raw_txt)
     if agent_mode():
