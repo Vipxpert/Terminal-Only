@@ -7123,7 +7123,7 @@ GLOSSARY = {
     "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to",
     "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits",
     "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
-    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only)",
+    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c .\run.cmd --install-only (sh run.sh --install-only)",
     "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line, never move it yourself",
     "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
     "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",
