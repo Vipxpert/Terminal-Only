@@ -26,7 +26,7 @@ def check(name, ok, out=""):
 def main():
     with tempfile.TemporaryDirectory() as ws:
         run_script(ws, "receiver", "init receiver", "@LIST_DIR /")
-        send_out = run_script(ws, "sender", "send msg", "@MESSAGE receiver | Please keep this visible")
+        send_out = run_script(ws, "sender", "send msg", "@MESSAGE receiver | Please keep this visible | wait none")
         m = re.search(r"\b(M-\d+)\b", send_out)
         mid = m.group(1) if m else ""
         check("message id assigned", bool(mid), send_out)

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): a chat that another chat waits on for a reply now sees `WAITING ON YOU` in every run until it replies, even after `@MSG_ACK`; such an ack says the sender is still blocked, and a circle that runs through a reply wait and a file wait counts as a DEADLOCK. Before, an ack alone hid the message while its sender waited for good.
+
 - fix(run): on Windows a user-run `@RUN powershell -Command "<text>"` no longer loses its `$_` and `$i`: the @RUN already runs in PowerShell, whose double quotes emptied them before the nested PowerShell started, so the quoted text now runs directly (with a note saying so).
 
 - fix(messages): a session that ends (@SESSION_END) with a message it never saw no longer loses it: its last run shows each one as UNREAD AT END and tells the chat to pass its ask on to the user, and the sender's receipt moves from queued to delivered.

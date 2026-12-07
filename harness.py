@@ -4999,8 +4999,33 @@ def link_cli():
         save_json(sessions_path(), reg)
     print("LINKED: session %s -> %s" % (sess, link))
 
+def unanswered_reply_waits(reg):
+    """(waiter, recipient, message) for each message a session still waits on for a reply the recipient has not sent, judged as _wait_status judges a reply."""
+    # Comment (decision): @MSG_ACK hides a message from its recipient while a sender that waits for a reply stays blocked, so the recipient saw nothing and the sender waited for good (halagames-tools M-025, 2026-12-07); the recipient's footer, its acks and the deadlock check read this
+    store = load_json(messages_path(), {"seq": 0, "msgs": []})
+    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
+    out = []
+    for waiter, rec in sorted(reg.items()):
+        w = rec.get("waiting_msg") or {}
+        if w.get("peer"):
+            continue
+        mids, rules, correlated = w.get("mids") or [], w.get("rules") or {}, set(w.get("correlated") or [])
+        open_to = {}
+        for m2 in mids:
+            for t2 in ((by_id.get(m2.upper()) or {}).get("receipts") or {}):
+                open_to[t2] = open_to.get(t2, 0) + 1
+        for mid in mids:
+            m = by_id.get(mid.upper())
+            if not m or mid not in correlated or rules.get(mid, "ack") not in ("reply", "both"):
+                continue
+            since = float(m.get("time") or w.get("started_at") or 0)
+            for to in sorted(m.get("receipts") or {}):
+                if to != waiter and to in reg and not _new_replies_since(waiter, [to], since, mid if open_to.get(to, 0) > 1 else None):
+                    out.append((waiter, to, m))
+    return out
+
 def find_deadlocks(reg):
-    """Circles in who-waits-on-whom, as [(names, details)]: each chat waits on a file the next one still holds, so none of them can finish. Waits whose holder let go do not count. Each circle is listed once, from its alphabetically first chat; details is [(waiter, holder, [paths])] around it."""
+    """Circles in who-waits-on-whom, as [(names, details)]: each chat waits on a file the next one still holds, or on its reply to a message, so none of them can finish. Waits whose holder let go do not count, and a circle of message waits alone is none. Each circle is listed once, from its alphabetically first chat; details is [(waiter, holder, [paths])] around it, a reply wait as msg:M-###."""
     edges = {}
     for me, rec in reg.items():
         for w in rec.get("waiting", []):
@@ -5008,6 +5033,8 @@ def find_deadlocks(reg):
             held = ((reg.get(owner) or {}).get("scope") or {}).get("paths", [])
             if owner and owner != me and owner in reg and held and scope_overlap([w["path"]], held):
                 edges.setdefault(me, {}).setdefault(owner, []).append(w["path"])
+    for waiter, to, m in unanswered_reply_waits(reg):
+        edges.setdefault(waiter, {}).setdefault(to, []).append("msg:" + m["id"])
     found = []
 
     def walk(start, node, trail):
@@ -5019,7 +5046,9 @@ def find_deadlocks(reg):
 
     for start in sorted(edges):
         walk(start, start, [start])
-    return [(names, [(a, names[(i + 1) % len(names)], edges[a][names[(i + 1) % len(names)]]) for i, a in enumerate(names)]) for names in found]
+    circles = [(names, [(a, names[(i + 1) % len(names)], edges[a][names[(i + 1) % len(names)]]) for i, a in enumerate(names)]) for names in found]
+    # Comment (decision): a circle of message waits alone is no deadlock: a script that only sends messages or acks skips the wait lock (enforce_session_wait), so each chat can still answer
+    return [c for c in circles if any(not p.startswith("msg:") for _, _, paths in c[1] for p in paths)]
 
 def print_sessions(current, full=False):
     SESSIONS_SHOWN[0] = True
@@ -5046,9 +5075,13 @@ def print_sessions(current, full=False):
             print("=== WAITING_MSG (session-level wait; Ctrl+C does not clear — break requires typing 'BREAK %s'): %s ===" % ((wm.get("mids") or ["WAIT"])[0], _format_wait_requirements(wm)))
         if reg[current].get("waiting"):
             print("=== WAITING ON (blocked work to resume, never to drop silently): %s ===" % "; ".join("/%s held by %s%s since %s" % (w["path"], w["owner"], chat_link(w["owner"]), w.get("script") or "?") for w in reg[current]["waiting"]))
+        for waiter, to, m in unanswered_reply_waits(reg):
+            if to == current:
+                mins = int(max(0, time.time() - float(m.get("time") or time.time())) // 60)
+                print("=== WAITING ON YOU: %s%s is blocked until you reply to %s (\"%s\"), sent %s ago; an @MSG_ACK, even with a note or accepted, does not end its wait: answer with @MESSAGE %s | re %s <your answer> (a reply creates no wait of yours) ===" % (waiter, chat_link(waiter), m["id"], (m.get("text") or "")[:100], "%dm" % mins if mins < 120 else "%dh" % (mins // 60), waiter, m["id"]))
         for names, details in find_deadlocks(reg):
             if current in names:
-                print("=== DEADLOCK (chats waiting on each other's files, so none can finish): %s | chats: %s | tell the user; the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED] ===" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join("/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != current)))
+                print("=== DEADLOCK (chats waiting on each other's files or replies, so none can finish): %s | chats: %s | tell the user; a chat that owes a reply sends it (@MESSAGE <chat> | re M-### <answer>); the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED] ===" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join(("a reply to " + p[4:]) if p.startswith("msg:") else "/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != current)))
     if current in reg:
         unsettled_clash_lines(reg, current)
     mine = reg.get(current) or {}
@@ -6308,6 +6341,7 @@ def apply_msg_acks(P):
         store = load_json(messages_path(), {"seq": 0, "msgs": []})
         by_id = {m["id"].upper(): m for m in store.get("msgs", []) if m.get("id")}
         changed = False
+        acked = set()
         here_norm = _norm_ws(os.getcwd())
         for arg in P["msg_acks"]:
             parts = [x.strip() for x in arg.split("|")]
@@ -6355,9 +6389,14 @@ def apply_msg_acks(P):
             if note:
                 r["note"] = note
             changed = True
+            acked.add(mid)
             print("  [MSG_ACK] %s -> %s (by %s)%s" % (mid, st, me, (": " + note) if note else ""))
         if changed:
             save_json(messages_path(), store)
+        # Comment (decision): the ack is where a reply gets forgotten, so it says so there; send_messages runs first, so a reply in the same script already counts and gets no warning
+        for waiter, to, m in unanswered_reply_waits(load_json(sessions_path(), {})):
+            if to == me and m["id"].upper() in acked:
+                print("  [MSG_ACK] %s is still blocked: it waits for your reply to %s, and an ack (even with a note, accepted or completed) does not end that wait; answer with @MESSAGE %s | re %s <your answer>" % (waiter, m["id"], waiter, m["id"]))
 
 def _set_session_wait(me, wait_info, clear_mids=None):
     """A new wait joins the session's open one (each message keeps its own rule); clear_mids drops only those messages; neither drops the whole wait."""

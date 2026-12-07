@@ -32,7 +32,8 @@ def about(out):
 def main():
     ws = tempfile.mkdtemp(prefix="harness-msgflow-")
     run(ws, "alpha one", "@SESSION alpha | alpha work", "@LIST_DIR /")
-    run(ws, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG)
+    # Comment (decision): a notice ('| wait none'): an ack ends its repeats, while a message its sender waits a reply for stays on WAITING ON YOU after the ack (reply_wait_visible_test)
+    run(ws, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG + " | wait none")
     delivered = run(ws, "alpha two", "@SESSION alpha | alpha work", "@LIST_DIR /")
     check("control: a message reaches the recipient's next run", MSG in delivered, about(delivered))
     again = run(ws, "alpha two", "@SESSION alpha | alpha work", "@LIST_DIR /")
