@@ -299,6 +299,7 @@
     ├── trust_keep_tokens_test.py (a keep or a discard in --trust review switches back to the user's branch while .llm_harness/tokens.json is modified and the trusted commits changed it too, and the checkout's own counts survive)
     ├── session_end_audience_test.py (a host-registered session ended by a script run by hand keeps the auto-shell rules in that run's footer)
     ├── scopes_test.py (Two sessions with write scopes: overlap refusal, one-time announcements, refused edits into another scope, @RUN alerts, the user's grant, session-limited undo, scope release)
+    ├── session_end_unread_test.py (a session that ends with a message it never saw shows it in its last run as UNREAD AT END, and the sender's receipt leaves queued; temp folder)
     ├── session_merge_test.py (--merge <from> <into> absorbs a dead or released session's scope, grants, uncommitted history ownership, pinned notes, verdicts, and delegations into an active session)
     ├── symbol_scope_test.py (Scopes on single methods, # Stage anchors and tree node paths: sibling nodes stay free, edits inside an owned node are refused, enclosing parents overlap; folder scopes with a depth)
     ├── text_replace_test.py (Count-locked @TEXT_REPLACE: edits inside a long line, insert and trim, folder-wide import paths, refusals for wrong counts, ambiguity, short or multi-line text, #Class.method scopes, undo and session scopes)

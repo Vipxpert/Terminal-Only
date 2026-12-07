@@ -5316,6 +5316,15 @@ def apply_scope_change(P):
             if P["session_end"]:
                 # Comment (decision): this run's footer still speaks to the chat that sent the script, so a session a host registered keeps the auto-shell audience after its record is removed
                 globals()["ENDED_HOST"] = bool((reg.get(me) or {}).get("host"))
+                # Comment (invariant): a message reaches a session only through its own footers, which stop once it leaves the registry, so one still queued here was lost without a word (backlog, 2026-11-22); the last run shows it and marks it delivered, so the sender's receipt moves on
+                store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+                unread = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
+                for m in unread:
+                    print("  [UNREAD AT END] %s from %s: %s" % (m.get("id"), m.get("from"), " ".join(str(m.get("text") or "").split())[:600]))
+                    m["receipts"][me].update(state="delivered", time=time.time(), note="shown as the session ended")
+                if unread:
+                    save_json(messages_path(), store)
+                    print("  -> this session ended with %d message(s) it had not seen yet: tell the user what they ask, since nobody answers them as this session any more" % len(unread))
                 reg.pop(me, None)
         else:
             aim, _, raw = P["scope"].partition("|")

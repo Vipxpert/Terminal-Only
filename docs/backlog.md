@@ -33,7 +33,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - The @TAKEOVER question has not been seen at a real terminal (the test replaced the console with a fake one, as the @STEWARD test did before the owner pressed Enter); try it once when a second chat exists. (2026-11-22)
 - The accidental-paste wording ("one or two short lines, no manifest, remind what is pending") has not been seen working in a real chat: the owner reported that the old sample reply ("beep boop") was not followed. The harness cannot see a paste into the chat, so only the wording can help; check on the next accidental paste, and shorten [L1-Harness], the longest rule, if it still fails. Seen once (2026-11-22): the rule counted "[REPLAY] in it" as already answered, though a replay can be the first sight of an output that never reached the chat; that clause is reworded. (2026-11-22)
 
-- A session that ends (@SESSION_END) or is released while messages for it are unread may lose them silently, because a message can only be sent to a session still in the registry; not tested. (2026-11-22)
 
 - setup.cmd copying knowledge/ and playbooks/ has never run on Windows; they were copied by hand. Run setup.cmd once and look in ~/.llm_harness. (2026-11-22)
 - The planning trigger and the three playbooks have never met a real request; the first big task is the trial. (2026-11-22)

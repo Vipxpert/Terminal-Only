@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): a session that ends (@SESSION_END) with a message it never saw no longer loses it: its last run shows each one as UNREAD AT END and tells the chat to pass its ask on to the user, and the sender's receipt moves from queued to delivered.
+
 - feat(trust): an untrusted auto-shell chat's footer carries the ready `--trust <session>` command once per rules window (NOT TRUSTED), so a chat whose user asks to go trusted hands it over before any edit instead of after a refused one.
 
 - fix(auto-shell): a chat's script with no @WORKSPACE line is no longer refused: an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git (a run at the user's terminal still needs the line), and the prompt and compaction briefings say up front that every host tool but the harness call (file reads, searches, edits, task lists, plan and wrap-up tools, subagents) is refused, so a new chat no longer spends turns finding that out.
