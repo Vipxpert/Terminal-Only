@@ -12490,6 +12490,11 @@ def main():
             P["finish_git"] = [op for op in repo_ops if op["kind"] in ("pull", "merge") and (op.get("arg") or "").strip().lower() == "--continue"] if P["ops"] else []
             repo_ops = [op for op in repo_ops if op not in P["finish_git"]]
             # Comment (decision): a commit always ran before the script's edits, so a chat needed one script for the edits and checks and another just to commit; a @GIT_COMMIT written after an @RUN now waits for the edits and the runs and commits only when all of them passed
+            # Comment (order): a @GIT_FOLD ran at once while the @GIT_COMMIT blocks re-slicing it waited for the runs, so the fold found its paths missing and was undone (2026-12-07); when any commit waits, the fold and every commit wait with it, in script order
+            if any(op["kind"] == "fold" for op in P["git"]) and any(op.get("after_run") for op in P["git"]):
+                for op in P["git"]:
+                    if op["kind"] in ("fold", "commit"):
+                        op["after_run"] = True
             P["deferred_git"] = [op for op in P["git"] if op.get("after_run")]
             git_rest = [op for op in P["git"] if op["kind"] not in REPO_KINDS and op["kind"] != "remote" and not op.get("after_run")]
             git_ok = run_git_ops(git_rest) if git_rest else True

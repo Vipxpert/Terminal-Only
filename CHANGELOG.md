@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): a @GIT_FOLD in a script whose @GIT_COMMIT blocks come after an @RUN now waits with them, so a fix is applied, checked and folded into its commit in one script; before, the fold ran at once, found its paths missing from the waiting commits and was undone.
+
 - fix(install): the INSTALL STALE hint and the standing rule now name @RUN cmd.exe /c .\run.cmd --install-only. The bare run.cmd failed with "'run.cmd' is not recognized" in a terminal opened from the Claude desktop app (2026-12-07), likely because that terminal keeps cmd from running programs out of the current folder (NoDefaultCurrentDirectoryInExePath; not yet confirmed).
 
 - fix(trust): the user's own @GIT_PULL on a trust checkpoint branch no longer stops at "no upstream": it pulls the user's branch's upstream into an empty checkpoint, the way a trusted chat's pull does, and otherwise says that keeping or discarding the checkpoint in --trust review returns to the user's branch, where the pull belongs.
