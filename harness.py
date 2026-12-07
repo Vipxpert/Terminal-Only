@@ -12660,6 +12660,13 @@ def main():
         return
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
     globals()["RUN_WORKSPACE"] = os.path.abspath(".")
+    # Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
+    if agent_mode() and not P.get("session") and not P.get("side"):
+        hid = host_session_id()
+        known = (((load_json(agent_turn_path(), {}) or {}).get("hosts") or {}).get(hid) or {}).get("session") if hid else None
+        if known and (load_json(sessions_path(), {}).get(known) or {}).get("host_session_id") == hid:
+            P["session"] = known
+            print("  (no @SESSION line: continuing this chat's session %s)" % known)
     if INSPECT_DIR:
         print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
         blocked = [k for k in ("ops", "runs", "git", "undo", "git_init") if P.get(k)]

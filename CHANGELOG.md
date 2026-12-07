@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(session): an auto-shell script with no `@SESSION` line continues the session its own host chat used last (while that session is still bound to the chat), so a model that drops the line after its first script no longer gets every standing rule printed again; a script from another chat still takes no session.
+
 - docs(opencode): the OpenCode adapter is marked validated on Windows after a second live trial (OpenCode 2.4.0): direct read, edit, other command, web search and subagent were refused, harness scripts ran with the rules printed once, and a prompt the harness could not brief was not admitted; 2.4.3 and later are untried.
 
 - docs(antigravity): the Antigravity adapter is marked validated on Windows after a live chat in the default permission mode: harness calls ran without an approval prompt and the hook refused a direct read, a direct write, another command, a web search and a browser request; `adapters/capabilities.json` and the README table list the live-proven routes and those still unconfirmed.
