@@ -2635,6 +2635,10 @@ def run_repo_ops(ops):
             if why:
                 print("  [MERGE REFUSED] %s. Nothing changed." % why)
                 return False
+            # Comment (decision): a script's stdin is the script itself, so there is no terminal to ask "merge anyway?"; a merge the user wants despite a failing check goes through once the check is cleared with --check .<ext> --clear
+            if run_git(["merge-base", "--is-ancestor", ref, "HEAD"])[0] != 0 and not merge_check(ref):
+                print("  [MERGE REFUSED] the merged result fails the project's check, so %s stays as it was: fix it on one side and merge again. Nothing changed." % here)
+                return False
             bookmark = "refs/llm_harness/backup/" + time.strftime("%Y%m%d-%H%M%S")
             run_git(["update-ref", bookmark, "HEAD"])
             files = run_git(["diff", "--name-only", "HEAD..." + ref])[1].splitlines()
@@ -9082,22 +9086,32 @@ def checkpoint_cli(data, key, word, args):
 
 
 def keep_check(br, base):
-    """Integration proof for a keep: run the user's check commands (--check) for the file types the trusted work changed, on what the base branch would hold after the merge, while the project is still on the checkpoint branch. A failure refuses the keep unless the user answers that they keep it anyway; a check that times out or cannot start only reports. -> True when the keep may go on."""
+    """Integration proof for a keep, run while the project is still on the checkpoint branch: a failing merged result refuses the keep unless the user answers that they keep it anyway. -> True when the keep may go on."""
+    if merge_check(base, "  the merged result fails the check: keep it anyway? (y/N): "):
+        return True
+    print("  [REFUSED] the merged result fails the project's check, so %s stays as it was and trust stays on: have the chat fix it on %s, then keep again. Nothing changed." % (base, br))
+    return False
+
+
+def merge_check(other, ask=None):
+    """Run the user's check commands (--check) for the file types either side changed on what the current branch would hold after merging other, and leave the branch as it was. A failure answers False unless ask is given and the user answers y to it at the terminal; a check that times out or cannot start only reports. -> True when the merge may go on."""
     checks = project_checks()
     cmds = []
-    for rel in run_git(["diff", "--name-only", base + "..." + br])[1].splitlines():
+    changed = run_git(["diff", "--name-only", other + "...HEAD"])[1].splitlines() + run_git(["diff", "--name-only", "HEAD..." + other])[1].splitlines()
+    for rel in changed:
         cmd = checks.get(os.path.splitext(rel)[1].lower())
         if cmd and cmd not in cmds:
             cmds.append(cmd)
     if not cmds:
-        print("  (no check command is set for the file types this work changed, so the merged result was not tested: --check .<ext> <command> sets one)")
+        print("  (no check command is set for the file types this merge changes, so the merged result was not tested: --check .<ext> <command> sets one)")
         return True
-    # Comment (decision): each side can pass its checks alone while the merge breaks (the base renamed what the branch calls), so when the base moved on the checks run on a trial merge, which is undone afterwards; a trial that conflicts is undone too and left to the keep's own MERGE CONFLICT report
-    trial = run_git(["merge-base", "--is-ancestor", base, br])[0] != 0
+    here = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
+    # Comment (decision): each side can pass its checks alone while the merge breaks (one side renamed what the other calls), so when other has commits this branch lacks the checks run on a trial merge, which is undone afterwards; a trial that conflicts is undone too and left to the merge's own conflict report
+    trial = run_git(["merge-base", "--is-ancestor", other, "HEAD"])[0] != 0
     parked = None
     if trial:
-        parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
-        if run_git(["merge", "--no-commit", "--no-ff", base])[0] != 0:
+        parked = park_tokens(run_git(["diff", "--name-only", "HEAD", other])[1].splitlines())
+        if run_git(["merge", "--no-commit", "--no-ff", other])[0] != 0:
             run_git(["merge", "--abort"])
             if parked:
                 unpark_tokens(parked, False)
@@ -9107,7 +9121,7 @@ def keep_check(br, base):
         run_git(["merge", "--abort"])
         if parked:
             unpark_tokens(parked, False)
-    what = "%s merged with %s" % (br, base) if trial else br
+    what = "%s merged with %s" % (here, other) if trial else here
     failed = False
     for cmd, rc, out in results:
         if rc == 0:
@@ -9118,14 +9132,13 @@ def keep_check(br, base):
             print("  [CHECK UNCHECKED] %s could not start (%s); it does not hold up the keep" % (cmd, out[:100]))
         else:
             failed = True
-            print("\n=== KEEP CHECK FAILED: %s (exit %s) on %s ===\n%s\n" % (cmd, rc, what, "\n".join(out.splitlines()[-40:])))
+            print("\n=== MERGED RESULT FAILS THE CHECK: %s (exit %s) on %s ===\n%s\n" % (cmd, rc, what, "\n".join(out.splitlines()[-40:])))
     if not failed:
         return True
-    if not os.environ.get("LLM_HARNESS_NO_PROMPT"):
-        ans = ask_line("  the merged result fails the check: keep it anyway? (y/N): ")
+    if ask and not os.environ.get("LLM_HARNESS_NO_PROMPT"):
+        ans = ask_line(ask)
         if ans and ans.lower() in ("y", "yes"):
             return True
-    print("  [REFUSED] the merged result fails the project's check, so %s stays as it was and trust stays on: have the chat fix it on %s, then keep again. Nothing changed." % (base, br))
     return False
 
 

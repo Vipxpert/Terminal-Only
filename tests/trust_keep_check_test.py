@@ -34,8 +34,9 @@ def main():
     git("add", "-A")
     git("commit", "-qm", "init")
     base = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    # Comment (workaround): mod.py and use.py change to text of the same size within the same second, so a cached .pyc from an earlier run can look current; -B writes no cache
     with open(USER["LLM_HARNESS_CHECKS"], "w") as f:
-        json.dump({os.path.normcase(os.path.realpath(tw)): {".py": "%s check.py" % sys.executable}}, f)
+        json.dump({os.path.normcase(os.path.realpath(tw)): {".py": "%s -B check.py" % sys.executable}}, f)
 
     def run(script):
         p = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=AGENT)
@@ -65,7 +66,7 @@ def main():
     moved = git("rev-parse", base).strip()
 
     out = trust("k\n\nq\n", "review")
-    check("the keep is refused because the merged result fails the check", "KEEP CHECK FAILED" in out and "[REFUSED] the merged result fails" in out and "KEPT" not in out, out)
+    check("the keep is refused because the merged result fails the check", "MERGED RESULT FAILS THE CHECK" in out and "[REFUSED] the merged result fails" in out and "KEPT" not in out, out)
     check("the base branch did not move and the project is still on the checkpoint branch", git("rev-parse", base).strip() == moved and git("rev-parse", "--abbrev-ref", "HEAD").strip() == br, out)
     check("the trial merge is undone and the tree is clean", git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() == "" and git("status", "--porcelain", "--", "mod.py", "use.py") == "" and "def old" in open(os.path.join(tw, "mod.py")).read(), git("status"))
     out = trust("q\n", "review")
