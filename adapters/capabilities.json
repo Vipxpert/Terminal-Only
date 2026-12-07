@@ -44,7 +44,11 @@
       "web": "outside-hook",
       "unknown-tool": "hook"
     },
-    "live": null
+    "live": {
+      "source": "README.md, Codex section, live result (Codex on Windows, 2026-12-07)",
+      "routes": ["harness-call", "other-command", "python-by-path", "edit", "subagent"],
+      "not_yet": ["chained-command", "here-string-escape", "mcp-tool", "unknown-tool"]
+    }
   },
   "antigravity": {
     "offline": "tests/adapter_conformance_test.py",

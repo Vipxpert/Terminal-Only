@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(codex): the Codex adapter is marked validated on Windows after a live trial (2026-12-07): Get-ChildItem, a direct apply_patch edit, a direct python -c and a subagent were refused by the tool hook, harness scripts ran, and an @RUN outside the allowlist passed the hook and was refused by the harness; chained commands, here-string escapes, MCP tools and unknown tools are not confirmed live
+
 - fix(session): an auto-shell script with no `@SESSION` line continues the session its own host chat used last (while that session is still bound to the chat), so a model that drops the line after its first script no longer gets every standing rule printed again; a script from another chat still takes no session.
 
 - docs(opencode): the OpenCode adapter is marked validated on Windows after a second live trial (OpenCode 2.4.0): direct read, edit, other command, web search and subagent were refused, harness scripts ran with the rules printed once, and a prompt the harness could not brief was not admitted; 2.4.3 and later are untried.
