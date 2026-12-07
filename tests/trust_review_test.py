@@ -88,6 +88,16 @@ def main():
     out = trust("p\nq\n", "review")
     pushed = subprocess.run(["git", "--git-dir", remote, "log", "--format=%s", base], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
     check("p keeps the work, pushes it and trusts the chat again", "KEPT:" in out and "[PUSHED]" in out and "fix: pushed 1" in pushed and "TRUST for" in out and out.count("choose:") == 1, out)
+    other = tempfile.mkdtemp(prefix="harness-review-other-")
+    subprocess.run(["git", "clone", "-q", "--branch", base, remote, other], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with open(os.path.join(other, "b.txt"), "w") as f:
+        f.write("pushed from elsewhere\n")
+    for a in (["add", "b.txt"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "remote work"], ["push", "-q", "origin", base]):
+        subprocess.run(["git"] + a, cwd=other, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    work(1, "rejected")
+    out = trust("p\nq\n", "review")
+    check("p whose push is rejected keeps the work but leaves trust off on the user's branch", "KEPT:" in out and "[PUSH REJECTED]" in out and "[TRUST LEFT OFF]" in out and "TRUST for" not in out and git("rev-parse", "--abbrev-ref", "HEAD").strip() == base, out)
+    trust("", "alpha")
     git("remote", "remove", "origin")
     trust("", "off")
     out = trust("", "show")

@@ -9031,8 +9031,11 @@ def keep_and_trust(data, key, push=False, trust_again=True):
     checkpoint_act(data, key, "keep", [])
     if ((load_json(trust_path(), {}) or {}).get(key) or {}).get("checkpoint"):
         return
-    if push:
-        run_repo_ops([{"kind": "push", "what": ""}])
+    # Comment (decision): p trusted the chat again on a new checkpoint after GitHub rejected the push, so the user's pull then ran on the checkpoint branch, which has no upstream, and failed (2026-12-07); a push that did not go through leaves trust off on the user's branch, where the pull belongs
+    if push and not run_repo_ops([{"kind": "push", "what": ""}]):
+        if trust_again:
+            print("  [TRUST LEFT OFF] the push did not go through, so %s stays untrusted and the project stays on %s with the kept work: bring in what the remote has with a script holding @GIT_PULL (@GIT_PULL rebase or @GIT_PULL merge when it says the branch diverged) and @GIT_PUSH, then switch trust on again with --trust %s" % (t["session"], run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip(), t["session"]))
+        return
     if not trust_again:
         return
     args = [t["session"]]

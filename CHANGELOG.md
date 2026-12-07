@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): p in --trust review no longer trusts the chat again when its push is rejected: the work stays kept on the user's branch with trust off, and the review says to bring in the remote's commits with @GIT_PULL and push before trusting again. Before, the new checkpoint branch had no upstream, so the pull that followed failed.
+
 - fix(sessions): a script with no @SESSION line run at the user's own terminal is no longer refused because a chat claimed the file: it applies with a [USER EDIT] note naming that chat's session. Other sessions, and session-less scripts from a chat, are still refused.
 
 - fix(git): a @GIT_PULL --continue or @GIT_MERGE --continue now runs after the script's own edits, so a conflict is resolved with @HUNK and continued in one script; before, the continue ran first, was refused for the markers those hunks were about to remove, and took the hunks down with it. When an edit does not apply, the continue is skipped and the rebase or merge stays paused.
