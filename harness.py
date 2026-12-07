@@ -2265,13 +2265,41 @@ def user_runs_path():
     """Outputs of the runs the user made at their own terminal, per project, kept outside every project like trust.json."""
     return os.path.join(home_dir(), "user_runs.json")
 
+def user_messages_path():
+    """Messages the user typed at their own terminal for the chats working in a project, per project, kept outside every project like user_runs.json."""
+    return os.path.join(home_dir(), "user_messages.json")
+
+def tell_chat(text):
+    """Keep a message the user typed at their terminal for the chats working in the current project; each sees it once, at its next harness run. -> True when kept."""
+    text = " ".join((text or "").split())
+    if not text:
+        return False
+    with home_lock():
+        data = load_json(user_messages_path(), {}) or {}
+        key = trust_key()
+        msgs = [m for m in data.get(key, []) if isinstance(m, dict)][-9:]
+        msgs.append({"at": time.time(), "text": text[:2000], "seen": []})
+        data[key] = msgs
+        save_json(user_messages_path(), data)
+    return True
+
+def tell_cli():
+    """User-only command: harness.py --workspace <folder> --tell "<message>"."""
+    err = enter_workspace(arg_value("--workspace"))
+    text = arg_value("--tell")
+    if err or not text or text.startswith("--"):
+        print('usage: harness.py --workspace <project folder> --tell "<message for the chats working there>"' + ((" | " + err) if err else ""))
+        return
+    tell_chat(text)
+    print("TOLD: each chat working in %s sees it at its next step (its next harness run), so it need not stop first" % os.path.abspath("."))
+
 
 def record_user_run():
     """Keep the output of a run the user made at their own terminal (--trust review, their own script and the like) for this project, so the chat's next footer shows it and the user need not paste it; only the part before the footer, last 40 lines, newest 3 runs."""
     text = getattr(sys.stdout, "text", None)
     # Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
     where = globals().get("RUN_WORKSPACE") or arg_value("--workspace")
-    if agent_mode() or not callable(text) or not where or not os.path.isdir(where):
+    if agent_mode() or not callable(text) or not where or not os.path.isdir(where) or "--tell" in sys.argv[1:]:
         return
     key = os.path.normcase(os.path.realpath(where))
     lines = []
@@ -2283,11 +2311,13 @@ def record_user_run():
     if not lines:
         return
     what = " ".join(a for i, a in enumerate(sys.argv[1:]) if a != "--workspace" and (i == 0 or sys.argv[i] != "--workspace")) or "a script"
-    data = load_json(user_runs_path(), {}) or {}
-    runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
-    runs.append({"at": time.time(), "what": what, "lines": lines[-40:], "seen": []})
-    data[key] = runs
-    save_json(user_runs_path(), data)
+    # Comment (invariant): user_runs.json is shared by every project and every chat on the machine, so it is re-read and saved under the home lock like trust.json (two test suites at once lost a run without it)
+    with home_lock():
+        data = load_json(user_runs_path(), {}) or {}
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
+        runs.append({"at": time.time(), "what": what, "lines": lines[-40:], "seen": []})
+        data[key] = runs
+        save_json(user_runs_path(), data)
 
 
 def user_runs_line():
@@ -2295,18 +2325,32 @@ def user_runs_line():
     host = host_session_id()
     if not agent_mode() or not host:
         return
-    data = load_json(user_runs_path(), {}) or {}
-    runs = data.get(trust_key()) or []
-    fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400]
-    if not fresh:
-        return
+    # Comment (decision): the owner wanted to reach a chat while it works without waiting for it to stop (2026-12-07); a chat in auto-shell runs a harness script every few steps, so its next footer is the earliest point a terminal can reach it
+    with home_lock():
+        msgs = load_json(user_messages_path(), {}) or {}
+        mine = [m for m in msgs.get(trust_key()) or [] if isinstance(m, dict) and host not in (m.get("seen") or []) and time.time() - float(m.get("at") or 0) < 86400]
+        for m in mine:
+            mins = int((time.time() - float(m["at"])) // 60)
+            print("=== THE USER SAYS, from their terminal %s: %s === (their words to you while you work: answer them in your reply, and change course now if they ask you to)" % ("%d min ago" % mins if mins else "just now", m.get("text")))
+            m["seen"] = (m.get("seen") or []) + [host]
+        if mine:
+            save_json(user_messages_path(), msgs)
+        data = load_json(user_runs_path(), {}) or {}
+        runs = data.get(trust_key()) or []
+        fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400]
+        if fresh:
+            show_user_runs(fresh, host)
+            save_json(user_runs_path(), data)
+
+
+def show_user_runs(fresh, host):
+    """Print the user's terminal runs a chat has not seen yet, and mark them seen by it."""
     # Comment (decision): the owner pasted every --trust review and own script back into the chat by hand, and the chat's own tools cannot read their terminal (2026-12-07); the output is kept at the end of each user run and shown here once per chat
     for r in fresh:
         mins = int((time.time() - float(r["at"])) // 60)
         print("=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what")))
         print("\n".join("  | " + l for l in r.get("lines") or []))
         r["seen"] = (r.get("seen") or []) + [host]
-    save_json(user_runs_path(), data)
 
 
 def parked_branches_line():
@@ -11921,6 +11965,7 @@ def menu_project(path, shell):
         print("  6) auto-shell: the programs it may run")
         print("  7) settings: compaction, auto line, steward")
         print("  8) trust: let one chat apply its own edits and commits while you are away")
+        print("  9) tell the chat: a message the chats working here see at their next step, without waiting for them to stop")
         print("  b) back to the projects     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
@@ -11943,6 +11988,10 @@ def menu_project(path, shell):
             menu_settings()
         elif ans == "8":
             menu_trust()
+        elif ans == "9":
+            text = ask_line("message for the chat (Enter cancels): ")
+            if text and tell_chat(text):
+                print("  TOLD: each chat working here sees it at its next step")
 
 def menu_cli():
     """The interactive menu: pick or paste a project, then work with it by number."""
@@ -12406,6 +12455,8 @@ def main():
         return inspect_cli()
     if "--link" in sys.argv[1:]:
         return link_cli()
+    if "--tell" in sys.argv[1:]:
+        return tell_cli()
     if "--peer" in sys.argv[1:]:
         return peer_cli()
     if "--merge" in sys.argv[1:]:

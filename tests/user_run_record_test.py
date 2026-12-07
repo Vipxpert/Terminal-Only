@@ -49,6 +49,12 @@ def main():
     run(USER, "@GREP zzz_user_marker", session="alpha")
     out = run(AGENT, "@GREP line")
     check("the user's own script shows too, without its footer", MARK in out and "zzz_user_marker" in out and out.count("=== THIS SESSION") == 1, out)
+    p = subprocess.run([sys.executable, HARNESS, "--workspace", tw, "--tell", "zzz please use tabs"], input=b"", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=USER)
+    told = p.stdout.decode("utf-8", "replace")
+    out = run(AGENT, "@GREP line")
+    check("a message the user tells from the terminal shows in the chat's next footer, not as a run", "=== THE USER SAYS" in out and "zzz please use tabs" in out and MARK not in out, told + "\n----\n" + out)
+    out = run(AGENT, "@GREP line")
+    check("the message is shown only once to that chat", "zzz please use tabs" not in out, out)
     print("\n%d passed, %d failed" % (RESULTS.count(True), RESULTS.count(False)))
     sys.exit(0 if all(RESULTS) else 1)
 

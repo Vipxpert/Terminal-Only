@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(chat): the user can tell the chats working in a project something without waiting for them to stop: the project menu's 9 or `harness.py --workspace <folder> --tell "<message>"` keeps it outside the project (user_messages.json in the harness folder), and each auto-shell chat's next harness run shows it once as THE USER SAYS; messages older than a day are not shown.
+
 - feat(chat): what the user runs at their own terminal for a project (--trust review, --trust, their own script) is kept outside the project (user_runs.json in the harness folder, the newest 3 runs, the part before the footer), and the next footer of each auto-shell chat in that project shows it once as THE USER RAN AT THEIR TERMINAL, so the user no longer pastes it back; runs older than a day are not shown.
 
 - fix(git): the PARKED line no longer names the upstream of a local branch (origin/main while the project is on a trust checkpoint branch): new commits there are that branch's news, not work parked from another machine.
