@@ -2487,6 +2487,13 @@ def run_repo_ops(ops):
                 print("  [PULLED] merge commit completed on %s" % here)
                 continue
             rc_up, up, _ = upstream_ref()
+            # Comment (decision): the user's own pull on a trust checkpoint branch was refused with a bare "no upstream" (2026-12-07), since a checkpoint never has one; it now pulls the way a trusted chat's pull does (the user's branch's upstream, into an empty checkpoint) and otherwise says the review returns to the user's branch
+            tr = ((load_json(trust_path(), {}) or {}).get(trust_key()) or {}) if rc_up != 0 else {}
+            if (tr.get("checkpoint") or {}).get("branch") == here:
+                if trusted_pull(tr, mode):
+                    continue
+                print("  -> %s is the trust checkpoint branch, which never has an upstream of its own: GitHub's commits belong on %s, so keep or discard the checkpoint in --trust review (either returns to %s), then pull there" % (here, tr["checkpoint"]["base_branch"], tr["checkpoint"]["base_branch"]))
+                return False
             why = "this branch has no upstream to pull from (the first @GIT_PUSH sets one)" if rc_up != 0 else repo_guard("pulling")
             if why:
                 print("  [PULL REFUSED] %s. Nothing changed." % why)

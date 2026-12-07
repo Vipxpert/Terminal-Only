@@ -34,6 +34,13 @@ def run(ws, *lines):
     return p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== L1 CONTRACT")[0]
 
 
+def run_user(ws, *lines):
+    COUNT[0] += 1
+    text = "\n".join(["@SCRIPT [G: tpull %d]" % COUNT[0], "@WORKSPACE " + ws] + list(lines)) + "\n"
+    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=USER)
+    return p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== L1 CONTRACT")[0]
+
+
 def trust(ws, answers, *a):
     p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--trust"] + list(a), input=answers.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=USER)
     return p.stdout.decode("utf-8", "replace")
@@ -72,6 +79,12 @@ def main():
     check("a second pull is already up to date", "already up to date" in out, out)
     out = run(tw, "@GIT_PULL rebase")
     check("a rebase pull still waits for the user", "only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat" in out, out)
+    put(os.path.join(other, "d.txt"), "user pull\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "docs: pulled by the user")
+    git(other, "push", "-q")
+    out = run_user(tw, "@GIT_PULL")
+    check("the user's own @GIT_PULL on the empty checkpoint branch pulls the user's branch's upstream", "[PULLED]" in out and os.path.exists(os.path.join(tw, "d.txt")) and "docs: pulled by the user" in git(tw, "log", base, "--format=%s"), out)
     run(tw, "@SCOPE w | a.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", "first line here", "=== NEW ===", "changed line", "=== END ===")
     out = run(tw, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT")
     check("the trusted chat commits on its checkpoint", git(tw, "log", "-1", "--format=%s").strip() == "fix: trusted change", out)
@@ -98,6 +111,8 @@ def main():
     out = run(tw, "@GIT_PULL merge")
     said = lambda text: "\n".join(l for l in text.splitlines() if any(k in l for k in ("PULL", "REFUSED", "COMMIT", "KEPT", "[OK", "FAIL", "HELD")))
     check("a merge that would conflict is refused and names the file", "[PULL REFUSED]" in out and "conflict in: a.txt" in out and open(os.path.join(tw, "a.txt")).read().endswith("local side\n"), "\n--\n".join([said(s) for s in steps] + [said(out), repr(open(os.path.join(tw, "a.txt")).read()), git(tw, "log", "--all", "--oneline", "--graph")]))
+    out = run_user(tw, "@GIT_PULL")
+    check("the user's refused pull on a checkpoint branch says why and that the review returns to the user's branch", "[PULL REFUSED]" in out and "is the trust checkpoint branch" in out and "--trust review" in out and "no upstream to pull from (the first" not in out, out)
     trust(tw, "", "off")
     print("trusted pull: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

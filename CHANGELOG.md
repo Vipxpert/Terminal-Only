@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): the user's own @GIT_PULL on a trust checkpoint branch no longer stops at "no upstream": it pulls the user's branch's upstream into an empty checkpoint, the way a trusted chat's pull does, and otherwise says that keeping or discarding the checkpoint in --trust review returns to the user's branch, where the pull belongs.
+
 - fix(trust): p in --trust review no longer trusts the chat again when its push is rejected: the work stays kept on the user's branch with trust off, and the review says to bring in the remote's commits with @GIT_PULL and push before trusting again. Before, the new checkpoint branch had no upstream, so the pull that followed failed.
 
 - fix(sessions): a script with no @SESSION line run at the user's own terminal is no longer refused because a chat claimed the file: it applies with a [USER EDIT] note naming that chat's session. Other sessions, and session-less scripts from a chat, are still refused.
