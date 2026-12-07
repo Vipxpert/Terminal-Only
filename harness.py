@@ -8760,6 +8760,36 @@ def git_dirty():
     return [l for l in out.splitlines() if l.strip() and not l[3:].strip().strip('"').replace("\\", "/").startswith(WORKSPACE_NOTES_DIR + "/")]
 
 
+def dirty_snapshot():
+    """Every changed or new file now, by its path from the repository root -> a hash of its content ('' when deleted), leaving out the harness's own memory files."""
+    _, out, _ = run_git(["status", "--porcelain", "-uall"])
+    top = run_git(["rev-parse", "--show-toplevel"])[1].strip()
+    snap = {}
+    for l in out.splitlines():
+        p = l[3:].strip().strip('"').split(" -> ")[-1].replace("\\", "/")
+        if not p or p.startswith(WORKSPACE_NOTES_DIR + "/"):
+            continue
+        full = os.path.join(top, p)
+        try:
+            with open(full, "rb") as f:
+                snap[p] = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            snap[p] = ""
+    return snap
+
+
+def checkpoint_leftovers(cp):
+    """Uncommitted files on the checkpoint branch that are the user's, not the chat's: changed or new before trust began, unchanged since and untouched by the branch's commits -> sorted paths from the repository root."""
+    now = dirty_snapshot()
+    touched = set(run_git(["diff", "--name-only", cp["base_sha"], "HEAD"])[1].splitlines())
+    start = cp.get("dirty")
+    if start is None:
+        # Comment (decision): a checkpoint from before 3.20 kept no record of what was uncommitted when trust began, so its untracked files that no commit touched are taken as the user's: leaving the chat's stray file in place is visible in git status, while sweeping the user's files into the discarded branch hid them (docs/assets, 2026-12-07)
+        untracked = set(p.replace("\\", "/").rstrip("/") for p in (l[3:].strip().strip('"') for l in run_git(["status", "--porcelain", "-uall"])[1].splitlines() if l.startswith("??")))
+        return sorted(p for p in now if p in untracked and p not in touched)
+    return sorted(p for p, h in now.items() if start.get(p) == h and p in start and p not in touched)
+
+
 def ensure_git():
     """Git on PATH, installed when missing (winget on Windows, Homebrew on macOS) -> None, or why it is still missing."""
     if shutil.which("git"):
@@ -8845,10 +8875,12 @@ def checkpoint_start(session, old):
     n = 2
     while run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + name])[0] == 0:
         name, n = "%s-%d" % (base, n), n + 1
+    # Comment (invariant): what was already uncommitted when trust began is the user's, and a discard leaves it in place instead of parking it on the discarded branch
+    dirty = dirty_snapshot()
     code, out, err = run_git(["switch", "-c", name])
     if code != 0:
         return None, "the checkpoint branch could not start: " + (err or out)[-300:]
-    return {"branch": name, "base_branch": br, "base_sha": sha, "since": time.time()}, None
+    return {"branch": name, "base_branch": br, "base_sha": sha, "since": time.time(), "dirty": dirty}, None
 
 
 def checkpoint_highlight():
@@ -9053,9 +9085,13 @@ def checkpoint_act(data, key, word, args):
         return
     if word == "discard":
         trust_off()
+        left = checkpoint_leftovers(cp) if dirty else []
         if dirty:
-            run_git(["add", "-A", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR])
-            run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
+            run_git(["add", "-A", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR] + [":(top,exclude)" + p for p in left])
+            if run_git(["diff", "--cached", "--quiet"])[0] != 0:
+                run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
+        if left:
+            print("  (left in place, the user's own and not part of the discarded work: %s%s)" % (", ".join(left[:8]), " and %d more" % (len(left) - 8) if len(left) > 8 else ""))
         parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
         code, out, err = run_git(["switch", base])
         if code != 0:

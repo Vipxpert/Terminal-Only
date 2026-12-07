@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): discarding a checkpoint no longer sweeps the user's own files into the discarded branch: what was already uncommitted when trust began (untracked files, changes to tracked ones) and that the chat left alone stays in place, and the discard names it; only the chat's uncommitted work is parked on the branch.
+
 ## 3.19 (2026-12-07)
 
 - feat(rules): a manual chat that only needs to ask the user something (an open decision, a goal that does not fit, a missing fact) sends a question turn: 'Question for you:' with options and a recommendation, and no manifest, empty script or checklist; never two in a row, and any probe, edit or run keeps the full format; the no-output clause of `[L1-Script]` no longer reads the user's worded answer as a script that was not run
