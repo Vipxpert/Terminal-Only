@@ -2,7 +2,7 @@
 
 OpenCode can do everything Claude Code does here; this adapter gives it the same auto-shell experience. In a Terminal-Only project (a folder with `.llm_harness/`) OpenCode pipes harness scripts through its shell tool, gets `MODE: auto-shell` and a briefing on each prompt, and may use only the harness; in every other project OpenCode works as usual. The chat-browser flow is unchanged.
 
-Written for OpenCode 2.4.1 (V2 plugin API). Not yet installed live and not security-validated: until the trial below passes on your version, treat OpenCode as unguarded.
+Written for OpenCode 2.4.1 (V2 plugin API) and validated live on Windows with OpenCode 2.4.0 and 2.4.1 (trials below); on a later version, run the trial once before relying on it.
 
 ## Setup
 
@@ -33,7 +33,7 @@ Harness project:
 - subagent: the same attempts are rejected, and the plugin sees the child session id
 - Code Mode: nested tool calls are rejected (the event carries a `codemode` flag)
 - Batch: V2 has no Batch tool (the old one existed only in V1 behind experimental.batch_tool; OpenCode itself reported none), so nothing can run nested tools around the guard that way
-- Trial on this desktop (OpenCode 2.4.1, 2026-11-30): passed: direct Read, plain PowerShell `ls`, the subagent tool and Code Mode `execute` were each rejected by the tool hook; a named session ran harness scripts and `python -V` ran through the allowlist; `@FILE` and `@TEXT_REPLACE` were refused. The hook denies every tool except `shell`, so Code Mode's inner calls, `full_codemode`, the browser namespace and directly exposed MCP tools never run. Also passed: `python -c print(1)` was refused by the allowlist, `@GIT_COMMIT` was refused, and `python -V` ran; in an ordinary folder with no `.llm_harness` OpenCode ran `dir` and other commands freely and received no auto-shell briefing. Not testable: the child session id, because the subagent tool is refused before a child session starts. Still untried: a failed briefing keeping the prompt out (rename the installed harness.py briefly), and OpenCode 2.4.3. The adapter is therefore not yet marked validated.
+- Trial on this desktop (OpenCode 2.4.1, 2026-11-30): passed: direct Read, plain PowerShell `ls`, the subagent tool and Code Mode `execute` were each rejected by the tool hook; a named session ran harness scripts and `python -V` ran through the allowlist; `@FILE` and `@TEXT_REPLACE` were refused. The hook denies every tool except `shell`, so Code Mode's inner calls, `full_codemode`, the browser namespace and directly exposed MCP tools never run. Also passed: `python -c print(1)` was refused by the allowlist, `@GIT_COMMIT` was refused, and `python -V` ran; in an ordinary folder with no `.llm_harness` OpenCode ran `dir` and other commands freely and received no auto-shell briefing. Not testable: the child session id, because the subagent tool is refused before a child session starts. Second trial (OpenCode 2.4.0, 2026-12-07): a direct read, a direct edit, `Get-ChildItem`, a web search and the subagent tool were each refused; three harness scripts ran with the full rules printed only once; with the installed harness.py renamed, the prompt was not admitted (OpenCode showed "Failed to send prompt: UnexpectedStatus: 500"). The adapter is marked validated on Windows; not yet tried: OpenCode 2.4.3 or later.
 - a failed briefing (temporarily rename harness.py) keeps the prompt from being admitted
 - a harness script with `@RUN` not on the allowlist, or `@GIT_COMMIT` / `@GIT_PUSH`, is refused
 
