@@ -2265,12 +2265,12 @@ def parked_branches_line():
     """The footer's PARKED line: branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch; it never fetches, switches or pulls."""
     if MODE != "git":
         return
-    up = upstream_ref()
-    mine = up[1].strip() if up[0] == 0 else ""
+    # Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
+    tracked = set(l.strip() for l in run_git(["for-each-ref", "--format=%(upstream:short)", "refs/heads"])[1].splitlines() if l.strip())
     rows = []
     for line in run_git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(authorname)", "refs/remotes"])[1].splitlines()[:20]:
         parts = line.split("\t")
-        if len(parts) != 3 or parts[0] == mine or parts[0].endswith("/HEAD") or "/" not in parts[0]:
+        if len(parts) != 3 or parts[0] in tracked or parts[0].endswith("/HEAD") or "/" not in parts[0]:
             continue
         n = run_git(["rev-list", "--count", parts[0], "--not", "--branches"])[1].strip()
         if n.isdigit() and int(n):

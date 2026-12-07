@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): the PARKED line no longer names the upstream of a local branch (origin/main while the project is on a trust checkpoint branch): new commits there are that branch's news, not work parked from another machine.
+
 - fix(rules): chats ask the user only what turns on something only the user knows; a question with one sensible answer ("start with P1?", "save this as a Todo note?") is no longer asked but taken, said in one line, and the work goes on. The review playbook ends its report with the next step instead of asking which item to start, a question that left a chat stalled after a review (2026-12-07).
 
 - feat(git): @GIT_MERGE <ref> runs the project's check commands (--check) on a trial merge first and refuses the merge, with the branch left as it was, when the merged result fails; @GIT_MERGE --continue checks a hand-resolved merge before its commit and leaves it in progress when it fails; a check that times out or cannot start only reports, and a merge wanted despite a failing check goes through once that check is cleared with --check .<ext> --clear.

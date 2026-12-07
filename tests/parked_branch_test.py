@@ -47,6 +47,15 @@ def main():
     git(here, "branch", "-q", "wip/feature", "origin/wip/feature")
     out = footer(here)
     check("once a local branch holds those commits the PARKED line is gone", "=== PARKED" not in out, out)
+    git(here, "switch", "-q", "-c", "side")
+    git(other, "switch", "-q", "main")
+    open(os.path.join(other, "c.txt"), "w").write("on main")
+    git(other, "add", "c.txt")
+    git(other, "commit", "-q", "-m", "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(here, "fetch", "-q", "origin")
+    out = footer(here)
+    check("on a branch with no upstream, new commits on another local branch's upstream are not PARKED", "=== PARKED" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 
