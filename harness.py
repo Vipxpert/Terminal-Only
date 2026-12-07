@@ -12472,6 +12472,9 @@ def main():
         git_ok = True
         if P["git"]:
             repo_ops = [op for op in P["git"] if op["kind"] in REPO_KINDS or op["kind"] == "remote"]
+            # Comment (order): repository actions ran before the script's edits, so a conflict could not be resolved with @HUNK and continued in one script: the continue was refused for the markers the same script's hunks were about to remove, and the hunks were skipped with it (2026-12-07); a --continue now waits for the edits
+            P["finish_git"] = [op for op in repo_ops if op["kind"] in ("pull", "merge") and (op.get("arg") or "").strip().lower() == "--continue"] if P["ops"] else []
+            repo_ops = [op for op in repo_ops if op not in P["finish_git"]]
             # Comment (decision): a commit always ran before the script's edits, so a chat needed one script for the edits and checks and another just to commit; a @GIT_COMMIT written after an @RUN now waits for the edits and the runs and commits only when all of them passed
             P["deferred_git"] = [op for op in P["git"] if op.get("after_run")]
             git_rest = [op for op in P["git"] if op["kind"] not in REPO_KINDS and op["kind"] != "remote" and not op.get("after_run")]
@@ -12489,6 +12492,11 @@ def main():
             hunk_log, files_log = execute_ops(P["ops"])
             if files_log:
                 save_history(P, raw_txt, hunk_log, files_log)
+            if P.get("finish_git") and RUN_FAILED:
+                print("\n  [SKIPPED] the --continue in this script, because an edit before it did not apply, so the conflict may still be there -> fix the edit, then send it with the --continue again.")
+                git_ok = False
+            elif P.get("finish_git"):
+                git_ok = run_repo_ops(P["finish_git"])
     if P.get("attached_ops") and git_ok and not P["undo"] and not agent_mode():
         run_attached_edits(P, raw_txt)
     if P["scope_end"] or P["session_end"]:

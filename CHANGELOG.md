@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): a @GIT_PULL --continue or @GIT_MERGE --continue now runs after the script's own edits, so a conflict is resolved with @HUNK and continued in one script; before, the continue ran first, was refused for the markers those hunks were about to remove, and took the hunks down with it. When an edit does not apply, the continue is skipped and the rebase or merge stays paused.
+
 - fix(trust): discarding a checkpoint no longer sweeps the user's own files into the discarded branch: what was already uncommitted when trust began (untracked files, changes to tracked ones) and that the chat left alone stays in place, and the discard names it; only the chat's uncommitted work is parked on the branch.
 
 ## 3.19 (2026-12-07)
