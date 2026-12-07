@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity): the tool guard answers a valid harness call with `auto_approve` instead of `allow`, which in Antigravity only meant not blocked and left the approval prompt, so a chat ran continuously only in Turbo mode (which also drops the sandbox); every other call is still denied.
+
 - docs(antigravity): setup and the README name the Allow rule `write_file(<home>/.llm_harness)` that lets Antigravity's terminal sandbox reach the harness folder, for harness calls that fail there with `PermissionError [Errno 13]`.
 
 - fix(footer): `[STALE READ]` prints one line per file naming every stale function with the script that read it, instead of one line per function repeating the same sentence; the long reason for functions the script does not edit prints once per rules window, while the line for functions it edits always says to reread them.

@@ -94,12 +94,13 @@ def main():
             if not fixtures:
                 table[(route, host)] = {"outside-hook": "GAP", "none": "-", "unknown": "?"}.get(declared, "!")
                 continue
-            want = "allow" if route == "harness-call" else "deny"
+            # Comment (decision): Antigravity's allow only means not blocked and still prompts the user, so its guard approves the harness call with auto_approve
+            want = ("auto_approve" if host == "antigravity" else "allow") if route == "harness-call" else "deny"
             got = [(tool, ask(host, tool, tin, proj, home)) for tool, tin in fixtures]
             bad = [(tool, d, out) for tool, (d, out) in got if d != want]
             for tool, d, out in bad:
                 problems.append("%s: %s via %s answered %s, expected %s: %s" % (host, route, tool, d, want, out.strip()[-300:]))
-            table[(route, host)] = ("allowed" if want == "allow" else "blocked") if not bad else ("LEAK" if want == "deny" else "REFUSED")
+            table[(route, host)] = ("allowed" if want != "deny" else "blocked") if not bad else ("LEAK" if want == "deny" else "REFUSED")
     width = max(len(r) for r in matrix) + 2
     print("route".ljust(width) + "".join(h.ljust(14) for h in HOSTS) + "opencode")
     for route in matrix:

@@ -86,7 +86,7 @@ def main():
     opening = "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='%s'; "
     tool = lambda name, args, sid="ag1", payload_cwd=proj, where=proj, extra=None: hook("pretooluse_hook.py", dict({"conversationId": sid, "cwd": payload_cwd, "toolCall": {"name": name, "args": args}}, **(extra or {})), where)[1]
     allowed = tool("run_command", {"CommandLine": opening % "ag1" + body, "Cwd": proj})
-    check("run_command carrying the harness call that names this conversation is allowed, answered as decision", allowed.get("decision") == "allow", allowed)
+    check("run_command carrying the harness call that names this conversation is approved without a prompt, answered as decision auto_approve", allowed.get("decision") == "auto_approve", allowed)
     check("the bare harness call without the opening is denied, and the reason shows the opening", tool("run_command", {"CommandLine": body}).get("decision") == "deny" and "LLM_HARNESS_HOST_SESSION='ag1'" in tool("run_command", {"CommandLine": body}).get("reason", ""))
     check("an opening that names another conversation is denied", tool("run_command", {"CommandLine": opening % "other" + body}).get("decision") == "deny")
     check("another command is denied", tool("run_command", {"CommandLine": "Get-ChildItem"}).get("decision") == "deny")

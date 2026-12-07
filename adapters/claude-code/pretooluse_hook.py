@@ -133,7 +133,8 @@ def main():
                 prefix = call.split("@'", 1)[0]
             why = allowed_command(str(f["command"] or ""), prefix)
             if not why:
-                return decide("allow", "Terminal-Only auto-shell: the harness call")
+                # Comment (decision): in Antigravity's hook docs (relayed 2026-12-07) allow only means not blocked and still leaves the approval prompt of the default mode, so every harness call waited for a click unless the user ran Turbo, which also drops the sandbox; auto_approve skips that prompt and still honours the user's own Ask and Deny rules, and only a call that passed every check above gets it
+                return decide("auto_approve" if AGENT == "antigravity" else "allow", "Terminal-Only auto-shell: the harness call")
             return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, call))
         return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s" % (tool or "requested", root, call))
     except Exception as e:
