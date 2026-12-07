@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(edit): a long block moves or goes without being retyped: a hunk's OLD may elide its middle with a line `=== ... ===` (its first lines, that line, its last lines; the span from the one match of the first lines through the next match of the last lines is replaced), and `@NEW_FILE /<new> from /<old> | <first line start> | <stop line start>` copies one stretch of lines; no new directive
+
 - docs(codex): the Codex adapter is marked validated on Windows after a live trial (2026-12-07): Get-ChildItem, a direct apply_patch edit, a direct python -c and a subagent were refused by the tool hook, harness scripts ran, and an @RUN outside the allowlist passed the hook and was refused by the harness; chained commands, here-string escapes, MCP tools and unknown tools are not confirmed live
 
 - fix(session): an auto-shell script with no `@SESSION` line continues the session its own host chat used last (while that session is still bound to the chat), so a model that drops the line after its first script no longer gets every standing rule printed again; a script from another chat still takes no session.

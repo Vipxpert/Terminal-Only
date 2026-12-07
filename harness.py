@@ -34,6 +34,8 @@ T_BAR = chr(0x2502)
 OLD_M, NEW_M, END_M = "=== OLD ===", "=== NEW ===", "=== END ==="
 TXT_OLD, TXT_NEW, TXT_END = "=== OLD ===", "=== NEW ===", "=== END ==="
 LINE_M = "=== LINE EDITS ==="
+# Comment (decision): a line of its own inside OLD that stands for every line between the ones around it, so a long block is deleted or moved without reciting it; a bare '...' would clash with Python's ellipsis lines in stubs
+ELIDE_M = "=== ... ==="
 # Comment (decision): uniform === markers avoid ---/+++ left-right typos; keep legacy markers and +++ ... --- typos accepted so existing sessions never break mid-flight
 OLD_MS = {OLD_M, "--- [OLD CODE] ---", "=== [OLD CODE] ==="}
 NEW_MS = {NEW_M, "+++ [NEW CODE] +++", "+++ [NEW CODE] ---", "=== [NEW CODE] ==="}
@@ -723,6 +725,38 @@ def apply_match(rel, content, scope, find_s, repl_s):
             return content, "MISMATCH", "OLD CODE is only part of line %d; hunks match whole lines, so copy that full line into OLD CODE" % (part[0] + 1)
     return content, "MISMATCH", note
 
+def apply_elided(content, find_s, repl_s):
+    """Elided match (an OLD of first lines, one ELIDE_M line, last lines): replaces the span from the one match of the first lines through the next match of the last lines. -> (new_content, status, detail)"""
+    lines, needle = content.split("\n"), find_s.split("\n")
+    cut = [i for i, x in enumerate(needle) if x.strip() == ELIDE_M]
+    head, tail = (needle[:cut[0]], needle[cut[0] + 1:]) if len(cut) == 1 else ([], [])
+    if not "".join(head).strip() or not "".join(tail).strip():
+        return content, "MISMATCH", "an elided OLD is its first line(s), one '%s' line, then its last line(s)" % ELIDE_M
+    hits = find_exact(lines, head, 0, len(lines))
+    if len(hits) != 1:
+        return content, "AMBIGUOUS" if hits else "MISMATCH", "the lines before '%s' match %d places; they must match exactly once" % (ELIDE_M, len(hits))
+    s = hits[0][0]
+    ends = find_exact(lines, tail, hits[0][1], len(lines))
+    if not ends:
+        return content, "MISMATCH", "the lines after '%s' do not appear after line %d" % (ELIDE_M, s + 1)
+    e = ends[0][1]
+    repl = repl_s.split("\n") if repl_s else []
+    return "\n".join(lines[:s] + repl + lines[e:]), "OK", "replaced lines %d-%d (%d lines) through the elided OLD" % (s + 1, e, e - s)
+
+def copy_range(text, first, stop):
+    """Range copy: the lines from the one line that starts with first up to, not including, the next line that starts with stop (to the end when stop is None). -> (text, span, error)"""
+    lines = text.split("\n")
+    at = [i for i, l in enumerate(lines) if l.strip().startswith(first)]
+    if len(at) != 1:
+        return None, None, "%d lines start with '%s'; it must be exactly one" % (len(at), first)
+    s, e = at[0], len(lines)
+    if stop:
+        nxt = [i for i in range(s + 1, len(lines)) if lines[i].strip().startswith(stop)]
+        if not nxt:
+            return None, None, "no line after line %d starts with '%s'" % (s + 1, stop)
+        e = nxt[0]
+    return "\n".join(lines[s:e]).rstrip("\n") + "\n", "lines %d-%d" % (s + 1, e), None
+
 def print_diagnostics(rel, content, scope, find_s, status, detail):
     """On-disk excerpt for a failed hunk: Stage A best window, Stage B scope head, Stage C signature TOC."""
     lines = content.split("\n")
@@ -975,10 +1009,12 @@ def parse_payload(txt):
                 P["probes"].append("/%s | Lines | 1-200" % path)
         elif d == "FILE":
             cur_file = arg
-        elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*$", arg):
-            # Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again
-            dst, src = re.match(r"^(\S+)\s+from\s+(\S+)\s*$", arg).groups()
-            P["ops"].append({"type": "new_file", "file": dst, "scope": "TOP", "label": "Copy of " + src, "copy_from": src})
+        elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*(\|.*)?$", arg):
+            # Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again; '| <first> | <stop>' copies one stretch of lines, so a long section moves to another file without being retyped
+            dst, src, rng = re.match(r"^(\S+)\s+from\s+(\S+)\s*(?:\|(.*))?$", arg).groups()
+            first, _, stop = (rng or "").partition("|")
+            P["ops"].append({"type": "new_file", "file": dst, "scope": "TOP", "label": "Copy of " + src + (" from '%s'" % first.strip() if first.strip() else ""), "copy_from": src,
+                             "copy_first": first.strip() or None, "copy_stop": stop.strip() or None})
         elif d == "NEW_FILE":
             j = i + 1
             while j < n and lines[j].rstrip() != "@END_NEW_FILE":
@@ -1006,7 +1042,10 @@ def parse_payload(txt):
                 old, new = lines[j + 1:k], lines[k + 1:e]
                 edit_err = None
                 if k < n and e < n and lines[k].rstrip() in LINE_MS:
-                    new, edit_err = apply_line_edits("\n".join(old).strip("\n").split("\n"), new)
+                    if any(x.strip() == ELIDE_M for x in old):
+                        new, edit_err = [], "%s cannot number the lines of an OLD that elides some with '%s'; use %s" % (LINE_M, ELIDE_M, NEW_M)
+                    else:
+                        new, edit_err = apply_line_edits("\n".join(old).strip("\n").split("\n"), new)
                 if k >= n:
                     bad("hunk", cur_file, label, "missing '%s' (or '%s')" % (NEW_M, LINE_M), i)
                 elif e >= n:
@@ -1436,7 +1475,10 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "MISMATCH", "file does not exist (use @NEW_FILE)"
                 continue
             op["find"], op["replace"] = sanitize_tree(rel, op["find"]), sanitize_tree(rel, op["replace"])
-            new, st, detail = apply_match(rel, text, op["scope"], op["find"], op["replace"])
+            if any(x.strip() == ELIDE_M for x in op["find"].split("\n")):
+                new, st, detail = apply_elided(text, op["find"], op["replace"])
+            else:
+                new, st, detail = apply_match(rel, text, op["scope"], op["find"], op["replace"])
             op["status"], op["detail"] = st, detail
             if st == "OK":
                 cur[rel] = new
@@ -1477,6 +1519,14 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "MISMATCH", "file exists: use @FILE hunks"
             elif stext is None:
                 op["status"], op["detail"] = "MISMATCH", "copy source /%s does not exist" % (src or op["copy_from"])
+            elif op.get("copy_first"):
+                part, span, err = copy_range(stext, op["copy_first"], op.get("copy_stop"))
+                if err:
+                    op["status"], op["detail"] = "MISMATCH", "copy source /%s: %s" % (src, err)
+                else:
+                    cur[rel], meta[rel] = part, default_meta(rel)
+                    op["status"], op["detail"] = "OK", "copied %s of /%s" % (span, src)
+                    touch(rel)
             else:
                 cur[rel], meta[rel] = stext, meta[src]
                 op["status"], op["detail"] = "OK", "copied from /%s" % src
@@ -11580,8 +11630,8 @@ def print_card(shell, workspace):
   <replacement lines; leave empty to delete the old lines>
   === END ===
   (or, in place of === NEW === and its lines: === LINE EDITS === then one edit per line: 'N: new text' replaces line N,
-   'N-' deletes it, 'N+ text' inserts after it (0 = before line 1); N counts the recited OLD lines from 1, not counting blank lines before the first or after the last, so it is always verified)
-  @NEW_FILE /<path>  <content>  @END_NEW_FILE     each on its own line; rejected if the file exists; '@NEW_FILE /<new> from /<old>' (one line, no @END_NEW_FILE) copies a file, and later hunks in the script change the copy
+   'N-' deletes it, 'N+ text' inserts after it (0 = before line 1); N counts the recited OLD lines from 1, not counting blank lines before the first or after the last, so it is always verified; a long OLD can be elided: its first line(s), a line === ... ===, then its last line(s), and the span from the one match of the first lines through the next match of the last lines is replaced, so a block is deleted or moved without reciting it)
+  @NEW_FILE /<path>  <content>  @END_NEW_FILE     each on its own line; rejected if the file exists; '@NEW_FILE /<new> from /<old>' (one line, no @END_NEW_FILE) copies a file ('... from /<old> | <first line start> | <stop line start>' copies only the lines from the one line that starts with the first text up to, not including, the next line that starts with the stop text, or to the end without one), and later hunks in the script change the copy
   @DELETE_FILE /<path, folder or glob>             each file goes into the script's journal first: recoverable with @UNDO <n> (or @UNDO <n> | /path); emptied folders are removed
   @RENAME /<old> -> /<new>                        later hunks and @TEXT_REPLACE in the same script use the new path; a folder moves file by file through the journal (each file recoverable with @UNDO, refused whole if the destination exists); the line-1 path header is rewritten to the new path, so later OLD shows the new header
   @TEXT_REPLACE <file, file#Class.method, folder or glob> | expect <N> | <label>   then these marker lines (one line of text each; legacy markers also accepted):
