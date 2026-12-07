@@ -47,6 +47,7 @@ def installer(base):
     s = json.load(open(hf, encoding="utf-8"))
     mine = s.get("llm-harness") or {}
     check("the installer creates the config folder and one llm-harness entry with a prompt hook and a tool hook on every tool", len(mine.get("PreInvocation", [])) == 1 and len(mine.get("PreToolUse", [])) == 1 and mine["PreToolUse"][0].get("matcher") == "*", (out, s))
+    check("the installer names the sandbox Allow rule for the harness folder, with forward slashes", "write_file(" in out and "/.llm_harness)" in out and "\\.llm_harness" not in out, out)
     with open(hf, "w", encoding="utf-8") as f:
         json.dump(dict(s, other={"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "other-tool"}]}]}), f)
     run()

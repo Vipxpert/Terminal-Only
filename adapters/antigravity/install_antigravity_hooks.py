@@ -60,6 +60,9 @@ def main(argv):
         print("Antigravity auto-shell: hooks removed from %s." % target)
     else:
         print("Antigravity auto-shell (not yet validated in Antigravity): hooks registered in %s. In a Terminal-Only project the first reply should mention MODE: auto-shell; if it does not, the hooks are not running." % target)
+        # Comment (constraint): Antigravity's Windows terminal sandbox may refuse folders outside the workspace, so harness.py under the user profile failed with Errno 13 (seen 2026-12-07); its docs (relayed) give a write_file(<folder>) Allow rule, set in the app's project or global permissions or in the CLI's settings.json permissions.allow, and the hooks cannot set it themselves
+        rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
+        print("  If harness calls fail in Antigravity with PermissionError [Errno 13], let its terminal sandbox reach the harness folder: add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions); for the Antigravity CLI add it to permissions.allow in ~/.gemini/antigravity-cli/settings.json. Keep the sandbox on." % rule)
     return 0
 
 

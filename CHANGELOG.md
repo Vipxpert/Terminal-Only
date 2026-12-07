@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(antigravity): setup and the README name the Allow rule `write_file(<home>/.llm_harness)` that lets Antigravity's terminal sandbox reach the harness folder, for harness calls that fail there with `PermissionError [Errno 13]`.
+
 - fix(footer): `[STALE READ]` prints one line per file naming every stale function with the script that read it, instead of one line per function repeating the same sentence; the long reason for functions the script does not edit prints once per rules window, while the line for functions it edits always says to reread them.
 
 - fix(parse): code piped into the harness instead of a script (no line starting with a directive) now stops at once with `NOT A HARNESS SCRIPT` and the script form, instead of running as a nameless numbered script with only a stray-lines warning; a low-tier model in Antigravity sent raw Python this way.
