@@ -6,6 +6,9 @@ set "MODE=%~1"
 if /i "%CD%"=="%USERPROFILE%" goto :hand
 if /i "%CD%"=="%TEMP%" goto :hand
 if /i "%CD%"=="%TMP%" goto :hand
+rem Comment (decision): Antigravity runs its hooks in the folder that holds hooks.json (~\.gemini\config, per its hook docs as relayed) and names the chat's folder only in the input, so the walk from there never met a project and every Antigravity hook exited silently; from that folder the input goes to auto_shell_hook.ps1, which reads cwd or workspacePaths
+if /i "%~2"=="antigravity" if /i "%CD%"=="%USERPROFILE%\.gemini\config" goto :hand
+if /i "%~2"=="antigravity" if /i "%CD%"=="%USERPROFILE%\.gemini" goto :hand
 set "DIR=%CD%"
 :walk
 if exist "%DIR%\.llm_harness\harness.py" goto :up
