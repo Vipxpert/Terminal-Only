@@ -5354,6 +5354,10 @@ def guard_ops(P):
         for path in (op.get("file"), op.get("to")):
             rel = path.strip().replace("\\", "/").lstrip("/") if path else ""
             owner, sc = scope_owner(rel, P["session"], op) if rel else (None, None)
+            # Comment (decision): a script with no @SESSION run at the user's own terminal is the user's (a script a chat handed them to finish a merge), and a chat's claim refused it, so the user's merge waited on the chat releasing its scope (2026-12-07); scopes keep chats apart, never the user out, so it applies with a note and the chat sees the change as an outside edit
+            if owner and not P["session"] and not agent_mode():
+                print("  [USER EDIT] /%s is inside session %s's scope (%s); applied, because this script has no @SESSION line and runs at the user's own terminal%s" % (rel, owner, sc.get("owned"), chat_link(owner)))
+                owner = None
             if owner:
                 op["blocked"] = "inside session %s's scope (%s): %s%s; tell the user, who can coordinate or --grant it" % (owner, sc.get("owned"), sc.get("aim") or "no aim", chat_link(owner))
                 blocked.append((rel, owner))
