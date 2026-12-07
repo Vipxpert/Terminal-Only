@@ -79,8 +79,9 @@ def main():
     out = run(tw, AGENT, *edit("first line here", "changed line"))
     check("the trusted chat applies its own edit", "changed line" in read_a(), out)
     check("its footer says it is trusted and for how long", "TRUSTED BY THE USER with no end time" in out, out)
-    out = run(tw, AGENT, "@RUN " + PY + " -c \"print(41+1)\"")
-    check("a trusted chat's @RUN still keeps to the allowlist", "runs only commands on this project's allowlist" in out and "42" not in out, out)
+    # Comment (workaround): the check looked for a bare "42", which run timings and the RUN TIME line can contain under a loaded full-suite run ("0.42s"), so it failed now and then with nothing run (inferred, 2026-12-07); the marker is a word no timing prints
+    out = run(tw, AGENT, "@RUN " + PY + " -c \"print('ran-' + str(41+1))\"")
+    check("a trusted chat's @RUN still keeps to the allowlist", "runs only commands on this project's allowlist" in out and "ran-42" not in out, out)
     out = run(tw, AGENT, "@RUN git push")
     check("git publishing through @RUN stays refused", "[REFUSED] git commands" in out, out)
     out = run(tw, AGENT, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT")
