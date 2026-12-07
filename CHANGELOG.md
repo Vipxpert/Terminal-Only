@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): a PARKED footer line names remote branches whose commits no branch in this checkout has (as of the last fetch), such as unfinished work pushed from another machine, with their commit count, age and author; it only reports, never fetches or switches, and what to do with the branch stays the user's call.
+
 - fix(git): a @GIT_FOLD in a script whose @GIT_COMMIT blocks come after an @RUN now waits with them, so a fix is applied, checked and folded into its commit in one script; before, the fold ran at once, found its paths missing from the waiting commits and was undone.
 
 - fix(install): the INSTALL STALE hint and the standing rule now name @RUN cmd.exe /c .\run.cmd --install-only. The bare run.cmd failed with "'run.cmd' is not recognized" in a terminal opened from the Claude desktop app (2026-12-07), likely because that terminal keeps cmd from running programs out of the current folder (NoDefaultCurrentDirectoryInExePath; not yet confirmed).

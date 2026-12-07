@@ -2261,6 +2261,27 @@ def unpushed_age_line():
     print("=== UNPUSHED: this checkout has %d commit(s) that %s lacks, the oldest %s old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead) ===" % (len(stamps), up.strip(), age))
 
 
+def parked_branches_line():
+    """The footer's PARKED line: branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch; it never fetches, switches or pulls."""
+    if MODE != "git":
+        return
+    up = upstream_ref()
+    mine = up[1].strip() if up[0] == 0 else ""
+    rows = []
+    for line in run_git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(authorname)", "refs/remotes"])[1].splitlines()[:20]:
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[0] == mine or parts[0].endswith("/HEAD") or "/" not in parts[0]:
+            continue
+        n = run_git(["rev-list", "--count", parts[0], "--not", "--branches"])[1].strip()
+        if n.isdigit() and int(n):
+            hours = max(0.0, (time.time() - int(parts[1] or 0)) / 3600.0)
+            age = "%d day(s)" % int(hours // 24) if hours >= 48 else "%d hour(s)" % int(hours) if hours >= 1 else "under an hour"
+            rows.append("%s (%s commit(s), last %s ago by %s)" % (parts[0], n, age, parts[2]))
+    # Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
+    if rows:
+        print("=== PARKED: %s %s commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up ===" % ("; ".join(rows[:4]) + (" +%d more" % (len(rows) - 4) if len(rows) > 4 else ""), "holds" if len(rows) == 1 else "hold"))
+
+
 def upstream_line(me):
     """The footer's UPSTREAM line: the incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled."""
     st = upstream_status()
@@ -10172,6 +10193,7 @@ def print_footer_body(state):
             print("=== GIT POLICY: on branch %s%s | protected: %s%s ===" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else ""))
     if rules:
         upstream_line(CURRENT_SESSION)
+        parked_branches_line()
         install_stale_line()
         trust_line()
         hooks_missing_line()
