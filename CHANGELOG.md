@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(antigravity): the Antigravity adapter is marked validated on Windows after a live chat in the default permission mode: harness calls ran without an approval prompt and the hook refused a direct read, a direct write, another command, a web search and a browser request; `adapters/capabilities.json` and the README table list the live-proven routes and those still unconfirmed.
+
 - fix(antigravity): the tool guard answers a valid harness call with `auto_approve` instead of `allow`, which in Antigravity only meant not blocked and left the approval prompt, so a chat ran continuously only in Turbo mode (which also drops the sandbox); every other call is still denied.
 
 - docs(antigravity): setup and the README name the Allow rule `write_file(<home>/.llm_harness)` that lets Antigravity's terminal sandbox reach the harness folder, for harness calls that fail there with `PermissionError [Errno 13]`.

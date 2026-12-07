@@ -1,5 +1,5 @@
 # /llm_harness/adapters/claude-code/host_payload.py
-"""The one place that knows each host's hook schema: fields() reads a hook's input into the names the shared hooks use, tool_decision() and prompt_context() write their answer in the host's shape, and call_form() gives the exact harness call the host's shell tool must send. Claude Code and Codex share one schema; Antigravity's (PreInvocation with conversationId, lastUserInput, cwd and workspacePaths; PreToolUse with toolCall.name and toolCall.args; answers as injectSteps and decision/reason) follows its hook docs as relayed and is not yet validated in Antigravity."""
+"""The one place that knows each host's hook schema: fields() reads a hook's input into the names the shared hooks use, tool_decision() and prompt_context() write their answer in the host's shape, and call_form() gives the exact harness call the host's shell tool must send. Claude Code and Codex share one schema; Antigravity's (PreInvocation with conversationId, lastUserInput, cwd and workspacePaths; PreToolUse with toolCall.name and toolCall.args; answers as injectSteps and decision/reason) follows its hook docs as relayed and worked in a live Antigravity chat on Windows (2026-12-07)."""
 import hashlib
 
 ANTIGRAVITY_SHELL = "run_command"

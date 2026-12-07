@@ -9,7 +9,7 @@ from host_payload import ANTIGRAVITY_SHELL, call_form, fields, tool_decision
 HARNESS = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 # Comment (decision): Codex names every shell call Bash (its classic shell and unified exec alike), though on Windows it runs PowerShell, so the harness call arrives as a Bash call there
-# Comment (decision): Antigravity's shell tool is run_command with the command in CommandLine (from its hook docs; not yet validated in Antigravity)
+# Comment (decision): Antigravity's shell tool is run_command with the command in CommandLine (from its hook docs; seen in a live Antigravity chat on Windows)
 SHELL_TOOL = {"codex": "Bash", "antigravity": ANTIGRAVITY_SHELL}.get(AGENT, "PowerShell")
 
 

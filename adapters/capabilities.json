@@ -65,7 +65,11 @@
       "web": "hook",
       "unknown-tool": "hook"
     },
-    "live": null
+    "live": {
+      "source": "README.md, Antigravity section, live result (Antigravity on Windows, 2026-12-07)",
+      "routes": ["harness-call", "other-command", "read", "write", "web", "subagent"],
+      "not_yet": ["edit", "chained-command", "here-string-escape", "python-by-path", "mcp-tool", "unknown-tool"]
+    }
   },
   "opencode": {
     "offline": null,
