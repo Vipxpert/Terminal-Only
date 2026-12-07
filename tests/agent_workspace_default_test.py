@@ -30,6 +30,7 @@ def main():
 
     out = run(AGENT, tw)
     check("a chat's script with no @WORKSPACE runs in the project it runs in", "[REFUSED]" not in out and "/a.txt" in out, out)
+    check("an untrusted chat gets the ready --trust command for its session up front", "=== NOT TRUSTED" in out and "--trust alpha" in out, out)
     out = run(AGENT, os.path.join(tw, "sub"))
     check("from a subfolder it finds the project above", "[REFUSED]" not in out and "/a.txt" in out, out)
     out = run(USER, tw)

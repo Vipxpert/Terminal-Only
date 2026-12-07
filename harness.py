@@ -9709,6 +9709,9 @@ def trust_line():
     t = trust_for(CURRENT_SESSION)
     if not t:
         trust_elsewhere_line()
+    # Comment (decision): the owner said "go trusted" before any edit, but the chat learned the --trust command only from a refused edit (backlog, 2026-12-04); an untrusted auto-shell chat now gets the ready command once per rules window, and the line explains itself only then
+    if not t and agent_mode() and CURRENT_SESSION and ((load_json(trust_path(), {}) or {}).get(trust_key()) or {}).get("session") != CURRENT_SESSION and gloss_due("NOT TRUSTED"):
+        print("=== NOT TRUSTED: this chat's edits, commits and git changes go to the user as a script to run; when the user wants this chat to apply its own (they say so, or ask to go trusted), hand them this ready command before any edit, rather than after a refusal: %s ===" % trust_offer(CURRENT_SESSION))
     if t and t.get("checkpoint"):
         print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s%s ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"], ("; " + GLOSSARY["CHECKPOINT"]) if gloss_due("CHECKPOINT") else ""))
     if t:
