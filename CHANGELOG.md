@@ -4,7 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(chat): the user can tell the chats working in a project something without waiting for them to stop: the project menu's 9 or `harness.py --workspace <folder> --tell "<message>"` keeps it outside the project (user_messages.json in the harness folder), and each auto-shell chat's next harness run shows it once as THE USER SAYS; messages older than a day are not shown.
+- feat(chat): the user can tell one session's chat something without waiting for it to stop: the project menu's 9 or `harness.py --workspace <folder> --tell <session> "<message>"` keeps it outside the project (user_messages.json in the harness folder), and that session's next harness run shows it once as THE USER SAYS; other sessions never see it, and messages older than a day are not shown.
+- feat(menu): the project menu's 10 (or `--unfinished`) lists the sessions in the middle of something (holding files, changes not committed, waiting on another chat or a reply, trusted commits not reviewed) with the chat to continue each in, and the commits this checkout has not pushed.
 
 - feat(chat): what the user runs at their own terminal for a project (--trust review, --trust, their own script) is kept outside the project (user_runs.json in the harness folder, the newest 3 runs, the part before the footer), and the next footer of each auto-shell chat in that project shows it once as THE USER RAN AT THEIR TERMINAL, so the user no longer pastes it back; runs older than a day are not shown.
 

@@ -2269,29 +2269,36 @@ def user_messages_path():
     """Messages the user typed at their own terminal for the chats working in a project, per project, kept outside every project like user_runs.json."""
     return os.path.join(home_dir(), "user_messages.json")
 
-def tell_chat(text):
-    """Keep a message the user typed at their terminal for the chats working in the current project; each sees it once, at its next harness run. -> True when kept."""
+def tell_chat(session, text):
+    """Keep a message the user typed at their terminal for the chat working as session in the current project; it sees it once, at its next harness run. -> True when kept."""
     text = " ".join((text or "").split())
-    if not text:
+    if not text or not session:
         return False
     with home_lock():
         data = load_json(user_messages_path(), {}) or {}
         key = trust_key()
         msgs = [m for m in data.get(key, []) if isinstance(m, dict)][-9:]
-        msgs.append({"at": time.time(), "text": text[:2000], "seen": []})
+        msgs.append({"at": time.time(), "session": session, "text": text[:2000], "seen": []})
         data[key] = msgs
         save_json(user_messages_path(), data)
     return True
 
 def tell_cli():
-    """User-only command: harness.py --workspace <folder> --tell "<message>"."""
+    """User-only command: harness.py --workspace <folder> --tell <session> "<message>"."""
+    args = sys.argv[1:]
+    i = args.index("--tell")
+    sess = args[i + 1] if len(args) > i + 1 else ""
+    text = args[i + 2] if len(args) > i + 2 else ""
     err = enter_workspace(arg_value("--workspace"))
-    text = arg_value("--tell")
-    if err or not text or text.startswith("--"):
-        print('usage: harness.py --workspace <project folder> --tell "<message for the chats working there>"' + ((" | " + err) if err else ""))
+    if err or not sess or not text or sess.startswith("--") or text.startswith("--"):
+        print('usage: harness.py --workspace <project folder> --tell <session> "<message for the chat working as that session>"' + ((" | " + err) if err else ""))
         return
-    tell_chat(text)
-    print("TOLD: each chat working in %s sees it at its next step (its next harness run), so it need not stop first" % os.path.abspath("."))
+    reg = load_json(sessions_path(), {})
+    if sess not in reg:
+        print("no session named %s in this project; sessions: %s" % (sess, ", ".join(sorted(reg)) or "none"))
+        return
+    tell_chat(sess, text)
+    print("TOLD: the chat working as %s sees it at its next step (its next harness run), so it need not stop first" % sess)
 
 
 def record_user_run():
@@ -2328,7 +2335,8 @@ def user_runs_line():
     # Comment (decision): the owner wanted to reach a chat while it works without waiting for it to stop (2026-12-07); a chat in auto-shell runs a harness script every few steps, so its next footer is the earliest point a terminal can reach it
     with home_lock():
         msgs = load_json(user_messages_path(), {}) or {}
-        mine = [m for m in msgs.get(trust_key()) or [] if isinstance(m, dict) and host not in (m.get("seen") or []) and time.time() - float(m.get("at") or 0) < 86400]
+        # Comment (decision): a message goes to the one session the user named, never to every chat in the project (the owner, 2026-12-07)
+        mine = [m for m in msgs.get(trust_key()) or [] if isinstance(m, dict) and m.get("session") == CURRENT_SESSION and host not in (m.get("seen") or []) and time.time() - float(m.get("at") or 0) < 86400]
         for m in mine:
             mins = int((time.time() - float(m["at"])) // 60)
             print("=== THE USER SAYS, from their terminal %s: %s === (their words to you while you work: answer them in your reply, and change course now if they ask you to)" % ("%d min ago" % mins if mins else "just now", m.get("text")))
@@ -11837,6 +11845,53 @@ def menu_sessions():
             print("       chat URL: none")
     return names
 
+
+def menu_unfinished():
+    """Sessions of this project in the middle of something (holding files, changes not committed, waiting on another chat or a reply, trusted commits not reviewed), with where to continue each, and the commits this checkout has not pushed. -> how many sessions it listed."""
+    reg = load_json(sessions_path(), {})
+    t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    cp = t.get("checkpoint") or {}
+    shown = 0
+    for n in sorted(reg, key=lambda n: -float(reg[n].get("last_active") or 0)):
+        r = reg[n]
+        why = []
+        if r.get("scope"):
+            why.append("holds files (%s)" % (r["scope"].get("aim") or "write scope"))
+        pend = own_uncommitted(n) if MODE == "git" else []
+        if pend:
+            why.append("%d file(s) changed but not committed: %s" % (len(pend), ", ".join("/" + p for p in pend[:5])))
+        if r.get("waiting"):
+            why.append("waits on files another chat holds")
+        if r.get("waiting_msg"):
+            why.append("waits for a reply")
+        if MODE == "git" and t.get("session") == n and cp.get("branch"):
+            rc, out, _ = run_git(["rev-list", "--count", "%s..%s" % (cp.get("base_branch") or "HEAD", cp["branch"])])
+            if rc == 0 and out.strip() not in ("", "0"):
+                why.append("%s trusted commit(s) on %s not reviewed yet (--trust review)" % (out.strip(), cp["branch"]))
+        if not why:
+            continue
+        shown += 1
+        print("  %s | aim: %s | last %s" % (n, r.get("aim") or "not set", ago_text(r.get("last_active"))))
+        print("       " + "; ".join(why))
+        link = r.get("link")
+        print("       continue it in: %s" % (link.strip() if valid_link(link) else ("%s session %s" % (r.get("host") or "agent", r["host_session_id"]) if r.get("host_session_id") else "its chat (no URL on file)")))
+    if not shown:
+        print("  no session is in the middle of something")
+    if MODE == "git" and upstream_ref()[0] == 0:
+        rc, out, _ = run_git(["rev-list", "--count", "@{u}..HEAD"])
+        if rc == 0 and out.strip() not in ("", "0"):
+            print("  not pushed: this checkout's branch has %s commit(s) its upstream lacks" % out.strip())
+    return shown
+
+
+def unfinished_cli():
+    """User-only command: harness.py --workspace <folder> --unfinished."""
+    err = enter_workspace(arg_value("--workspace"))
+    if err:
+        print("usage: harness.py --workspace <project folder> --unfinished | " + err)
+        return
+    menu_unfinished()
+
 def menu_set_link():
     names = menu_sessions()
     if not names:
@@ -11965,7 +12020,8 @@ def menu_project(path, shell):
         print("  6) auto-shell: the programs it may run")
         print("  7) settings: compaction, auto line, steward")
         print("  8) trust: let one chat apply its own edits and commits while you are away")
-        print("  9) tell the chat: a message the chats working here see at their next step, without waiting for them to stop")
+        print("  9) tell a session's chat: a message it sees at its next step, without waiting for it to stop")
+        print("  10) unfinished: sessions holding files or with work not committed, reviewed or pushed, and where to continue each")
         print("  b) back to the projects     q) quit")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
@@ -11989,9 +12045,14 @@ def menu_project(path, shell):
         elif ans == "8":
             menu_trust()
         elif ans == "9":
-            text = ask_line("message for the chat (Enter cancels): ")
-            if text and tell_chat(text):
-                print("  TOLD: each chat working here sees it at its next step")
+            names = menu_sessions()
+            pick = ask_line("which session (number or name, Enter cancels): ") if names else None
+            sess = names[int(pick) - 1] if pick and pick.isdigit() and 0 < int(pick) <= len(names) else (pick if pick in names else None)
+            text = ask_line("message for %s (Enter cancels): " % sess) if sess else None
+            if text and tell_chat(sess, text):
+                print("  TOLD: the chat working as %s sees it at its next step" % sess)
+        elif ans == "10":
+            menu_unfinished()
 
 def menu_cli():
     """The interactive menu: pick or paste a project, then work with it by number."""
@@ -12457,6 +12518,8 @@ def main():
         return link_cli()
     if "--tell" in sys.argv[1:]:
         return tell_cli()
+    if "--unfinished" in sys.argv[1:]:
+        return unfinished_cli()
     if "--peer" in sys.argv[1:]:
         return peer_cli()
     if "--merge" in sys.argv[1:]:
