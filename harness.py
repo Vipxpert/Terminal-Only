@@ -9081,6 +9081,54 @@ def checkpoint_cli(data, key, word, args):
     return checkpoint_act(data, key, word, args)
 
 
+def keep_check(br, base):
+    """Integration proof for a keep: run the user's check commands (--check) for the file types the trusted work changed, on what the base branch would hold after the merge, while the project is still on the checkpoint branch. A failure refuses the keep unless the user answers that they keep it anyway; a check that times out or cannot start only reports. -> True when the keep may go on."""
+    checks = project_checks()
+    cmds = []
+    for rel in run_git(["diff", "--name-only", base + "..." + br])[1].splitlines():
+        cmd = checks.get(os.path.splitext(rel)[1].lower())
+        if cmd and cmd not in cmds:
+            cmds.append(cmd)
+    if not cmds:
+        print("  (no check command is set for the file types this work changed, so the merged result was not tested: --check .<ext> <command> sets one)")
+        return True
+    # Comment (decision): each side can pass its checks alone while the merge breaks (the base renamed what the branch calls), so when the base moved on the checks run on a trial merge, which is undone afterwards; a trial that conflicts is undone too and left to the keep's own MERGE CONFLICT report
+    trial = run_git(["merge-base", "--is-ancestor", base, br])[0] != 0
+    parked = None
+    if trial:
+        parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
+        if run_git(["merge", "--no-commit", "--no-ff", base])[0] != 0:
+            run_git(["merge", "--abort"])
+            if parked:
+                unpark_tokens(parked, False)
+            return True
+    results = [(cmd,) + tuple(run_check_command(cmd)) for cmd in cmds]
+    if trial:
+        run_git(["merge", "--abort"])
+        if parked:
+            unpark_tokens(parked, False)
+    what = "%s merged with %s" % (br, base) if trial else br
+    failed = False
+    for cmd, rc, out in results:
+        if rc == 0:
+            print("  [CHECK PASSED] %s on %s" % (cmd, what))
+        elif rc == "timeout":
+            print("  [CHECK TIMED OUT] %s ran past 300 s on %s; it does not hold up the keep" % (cmd, what))
+        elif rc is None:
+            print("  [CHECK UNCHECKED] %s could not start (%s); it does not hold up the keep" % (cmd, out[:100]))
+        else:
+            failed = True
+            print("\n=== KEEP CHECK FAILED: %s (exit %s) on %s ===\n%s\n" % (cmd, rc, what, "\n".join(out.splitlines()[-40:])))
+    if not failed:
+        return True
+    if not os.environ.get("LLM_HARNESS_NO_PROMPT"):
+        ans = ask_line("  the merged result fails the check: keep it anyway? (y/N): ")
+        if ans and ans.lower() in ("y", "yes"):
+            return True
+    print("  [REFUSED] the merged result fails the project's check, so %s stays as it was and trust stays on: have the chat fix it on %s, then keep again. Nothing changed." % (base, br))
+    return False
+
+
 def checkpoint_act(data, key, word, args):
     """The user's verdict on a trusted chat's work: keep merges it into the branch it started from, discard goes back there and leaves the work on its branch, rollback <commit> drops the commits after one onto a backup branch."""
     t = data.get(key) or {}
@@ -9152,6 +9200,9 @@ def checkpoint_act(data, key, word, args):
         return
     if loose:
         print("  (left in place, untracked and not part of the keep: %s)" % ", ".join(loose[:8]))
+    # Comment (order): the check runs while still on the checkpoint branch and before trust_off, so a failing merged result leaves the base branch where it was and the chat still trusted to fix it
+    if not keep_check(br, base):
+        return
     trust_off()
     # Comment (decision): the harness's memory commits change .llm_harness/tokens.json on the trust branch while this checkout's own copy keeps counting, so git refused the switch back ('local changes would be overwritten', 2026-12-06); the local counts are set aside for the switch and merged back by the tokens rule, as a pull does
     parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())

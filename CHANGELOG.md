@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): keeping trusted work (k, c or p in --trust review) first runs the project's check commands (--check) for the file types it changed on what the base branch would hold after the merge: a trial merge when the base moved on, undone afterwards. A failing check refuses the keep with the base untouched and trust still on, unless the user answers that they keep it anyway; a check that times out or cannot start only reports. The checks run on this machine, as they already do after each edit.
+
 - feat(git): a PARKED footer line names remote branches whose commits no branch in this checkout has (as of the last fetch), such as unfinished work pushed from another machine, with their commit count, age and author; it only reports, never fetches or switches, and what to do with the branch stays the user's call.
 
 - fix(git): a @GIT_FOLD in a script whose @GIT_COMMIT blocks come after an @RUN now waits with them, so a fix is applied, checked and folded into its commit in one script; before, the fold ran at once, found its paths missing from the waiting commits and was undone.
