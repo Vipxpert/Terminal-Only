@@ -4,7 +4,7 @@ import json, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAPS = os.path.join(REPO, "adapters", "capabilities.json")
-README = os.path.join(REPO, "README.md")
+README = os.path.join(REPO, "docs", "auto-shell.md")
 BEGIN, END = "<!-- capabilities:begin -->", "<!-- capabilities:end -->"
 NAMES = {"claude-code": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"}
 
@@ -68,7 +68,7 @@ def main():
     print("%s the README's escape-route table matches adapters/capabilities.json" % ("PASS" if ok else "FAIL"))
     if not ok:
         print("    expected:\n    " + new.strip().replace("\n", "\n    "))
-        print("    rerun with --write to update README.md")
+        print("    rerun with --write to update docs/auto-shell.md")
     return 0 if ok else 1
 
 

@@ -20,7 +20,7 @@
       "unknown-tool": "hook"
     },
     "live": {
-      "source": "README.md, Live result (Claude Code on Windows)",
+      "source": "docs/auto-shell.md, Live result (Claude Code on Windows)",
       "routes": ["other-command", "other-shell-tool", "read", "search", "write", "chained-command", "python-by-path", "subagent"],
       "not_yet": ["edit", "notebook-edit", "mcp-tool", "web"]
     }
@@ -45,7 +45,7 @@
       "unknown-tool": "hook"
     },
     "live": {
-      "source": "README.md, Codex section, live result (Codex on Windows, 2026-12-07)",
+      "source": "docs/auto-shell.md, Codex section, live result (Codex on Windows, 2026-12-07)",
       "routes": ["harness-call", "other-command", "python-by-path", "edit", "subagent"],
       "not_yet": ["chained-command", "here-string-escape", "mcp-tool", "unknown-tool"]
     }
@@ -70,7 +70,7 @@
       "unknown-tool": "hook"
     },
     "live": {
-      "source": "README.md, Antigravity section, live result (Antigravity on Windows, 2026-12-07)",
+      "source": "docs/auto-shell.md, Antigravity section, live result (Antigravity on Windows, 2026-12-07)",
       "routes": ["harness-call", "other-command", "read", "write", "web", "subagent"],
       "not_yet": ["edit", "chained-command", "here-string-escape", "python-by-path", "mcp-tool", "unknown-tool"]
     }
