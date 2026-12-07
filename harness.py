@@ -2261,6 +2261,54 @@ def unpushed_age_line():
     print("=== UNPUSHED: this checkout has %d commit(s) that %s lacks, the oldest %s old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead) ===" % (len(stamps), up.strip(), age))
 
 
+def user_runs_path():
+    """Outputs of the runs the user made at their own terminal, per project, kept outside every project like trust.json."""
+    return os.path.join(home_dir(), "user_runs.json")
+
+
+def record_user_run():
+    """Keep the output of a run the user made at their own terminal (--trust review, their own script and the like) for this project, so the chat's next footer shows it and the user need not paste it; only the part before the footer, last 40 lines, newest 3 runs."""
+    text = getattr(sys.stdout, "text", None)
+    # Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
+    where = globals().get("RUN_WORKSPACE") or arg_value("--workspace")
+    if agent_mode() or not callable(text) or not where or not os.path.isdir(where):
+        return
+    key = os.path.normcase(os.path.realpath(where))
+    lines = []
+    for line in text().replace("\r", "").splitlines():
+        if line.startswith(("=== THIS SESSION", "=== L1 CONTRACT", "=== RUN TIME", "=== NEXT SCRIPT NUMBER")):
+            break
+        if line.strip():
+            lines.append(line[:300])
+    if not lines:
+        return
+    what = " ".join(a for i, a in enumerate(sys.argv[1:]) if a != "--workspace" and (i == 0 or sys.argv[i] != "--workspace")) or "a script"
+    data = load_json(user_runs_path(), {}) or {}
+    runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
+    runs.append({"at": time.time(), "what": what, "lines": lines[-40:], "seen": []})
+    data[key] = runs
+    save_json(user_runs_path(), data)
+
+
+def user_runs_line():
+    """In a chat's footer: each run the user made at their terminal in the last day that this chat has not been shown yet, printed once."""
+    host = host_session_id()
+    if not agent_mode() or not host:
+        return
+    data = load_json(user_runs_path(), {}) or {}
+    runs = data.get(trust_key()) or []
+    fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400]
+    if not fresh:
+        return
+    # Comment (decision): the owner pasted every --trust review and own script back into the chat by hand, and the chat's own tools cannot read their terminal (2026-12-07); the output is kept at the end of each user run and shown here once per chat
+    for r in fresh:
+        mins = int((time.time() - float(r["at"])) // 60)
+        print("=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what")))
+        print("\n".join("  | " + l for l in r.get("lines") or []))
+        r["seen"] = (r.get("seen") or []) + [host]
+    save_json(user_runs_path(), data)
+
+
 def parked_branches_line():
     """The footer's PARKED line: branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch; it never fetches, switches or pulls."""
     if MODE != "git":
@@ -10260,6 +10308,7 @@ def print_footer_body(state):
             prot = pol.get("protected") or []
             print("=== GIT POLICY: on branch %s%s | protected: %s%s ===" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else ""))
     if rules:
+        user_runs_line()
         upstream_line(CURRENT_SESSION)
         parked_branches_line()
         install_stale_line()
@@ -12403,6 +12452,7 @@ def main():
         print("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP SCRIPT); the standing rules print on the next run that has one.")
         return
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
+    globals()["RUN_WORKSPACE"] = os.path.abspath(".")
     if INSPECT_DIR:
         print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
         blocked = [k for k in ("ops", "runs", "git", "undo", "git_init") if P.get(k)]
@@ -12676,6 +12726,10 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+        try:
+            record_user_run()
+        except Exception:
+            pass
         offer_copy()
     finally:
         stop_tty_focus()

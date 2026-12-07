@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(chat): what the user runs at their own terminal for a project (--trust review, --trust, their own script) is kept outside the project (user_runs.json in the harness folder, the newest 3 runs, the part before the footer), and the next footer of each auto-shell chat in that project shows it once as THE USER RAN AT THEIR TERMINAL, so the user no longer pastes it back; runs older than a day are not shown.
+
 - fix(git): the PARKED line no longer names the upstream of a local branch (origin/main while the project is on a trust checkpoint branch): new commits there are that branch's news, not work parked from another machine.
 
 - fix(rules): chats ask the user only what turns on something only the user knows; a question with one sensible answer ("start with P1?", "save this as a Todo note?") is no longer asked but taken, said in one line, and the work goes on. The review playbook ends its report with the next step instead of asking which item to start, a question that left a chat stalled after a review (2026-12-07).
