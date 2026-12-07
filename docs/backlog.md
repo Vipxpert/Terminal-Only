@@ -56,7 +56,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 - 2026-12-06: situational clauses still live inside long rules, read once and then held back by compact L1 (up to 80 turns) or by a brief: the playbook triggers and goal fit in L1-Notes (intro, resume, plan-first, plan-project), @VERDICT and @CAMPAIGN in L1-No-Guess, @BRAKE, @DELEGATE, @BORROW and deadlocks in L1-Sessions (whose brief drops them while a project has one session), the review step in L1-Steward (printed only with steward on); candidates to move into cases (advisor, knowledge, handover and done are cases now).
 - 2026-12-06: a case opens only when the AI asks with @HELP CASE; the harness opens none by itself yet, even where it could tell (the knowledge case on a chat's first script, the done case when a Todo note's last step is marked done).
-- docs/reference.md (moved from the README): several Safety-model bullets pack six to eight mechanics into one paragraph (upstream fetching with accounts, the paste loop with clipboard and loop detection); split them under short sub-headings. Raised by Gemini, confirmed by reading. (2026-11-23)
 
 - The other "once only" marks may share the weakness (code unread; the README says once): [CHANGED] and [NEW] on rules, the knowledge hint, the git greeting, the first look at other sessions' scopes and [WAKE]. (2026-11-22)
 
