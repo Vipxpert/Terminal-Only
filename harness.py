@@ -2618,6 +2618,10 @@ def run_repo_ops(ops):
                     return False
                 if unmerged:
                     run_git(["add", "--"] + unmerged)
+                # Comment (decision): a conflicting trial is left to the merge's own conflict report, so a hand-resolved merge is checked here, on the tree as it stands, before its commit
+                if not merge_check("MERGE_HEAD", as_is=True):
+                    print("  [MERGE REFUSED] the resolved merge fails the project's check, so it is not committed and stays in progress: fix it with hunks and send '@GIT_MERGE --continue' again, or '@GIT_MERGE --abort'.")
+                    return False
                 rc, out, err = run_git(["commit", "--no-edit"])
                 if rc:
                     print("  [MERGE FAILED] %s" % ((err or out).splitlines()[-1] if (err or out) else "exit code %d" % rc))
@@ -9093,7 +9097,7 @@ def keep_check(br, base):
     return False
 
 
-def merge_check(other, ask=None):
+def merge_check(other, ask=None, as_is=False):
     """Run the user's check commands (--check) for the file types either side changed on what the current branch would hold after merging other, and leave the branch as it was. A failure answers False unless ask is given and the user answers y to it at the terminal; a check that times out or cannot start only reports. -> True when the merge may go on."""
     checks = project_checks()
     cmds = []
@@ -9107,7 +9111,7 @@ def merge_check(other, ask=None):
         return True
     here = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
     # Comment (decision): each side can pass its checks alone while the merge breaks (one side renamed what the other calls), so when other has commits this branch lacks the checks run on a trial merge, which is undone afterwards; a trial that conflicts is undone too and left to the merge's own conflict report
-    trial = run_git(["merge-base", "--is-ancestor", other, "HEAD"])[0] != 0
+    trial = not as_is and run_git(["merge-base", "--is-ancestor", other, "HEAD"])[0] != 0
     parked = None
     if trial:
         parked = park_tokens(run_git(["diff", "--name-only", "HEAD", other])[1].splitlines())

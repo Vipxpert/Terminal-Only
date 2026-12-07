@@ -45,11 +45,11 @@ def main():
     git("commit", "-qam", "rename old to new")
     before = git("rev-parse", "HEAD").strip()
 
-    titles = iter(["merge that breaks", "merge that passes"])
+    titles = iter(["merge that breaks", "merge that passes", "merge that conflicts", "resolution that breaks", "resolution that passes"])
 
     # Comment (constraint): the harness replays a script it has already run under the same title instead of running it again, so each merge gets its own
-    def merge():
-        script = "@SCRIPT [G: %s]\n@WORKSPACE %s\n@SESSION u | merge\n@GIT_MERGE feature\n" % (next(titles), tw)
+    def merge(what="feature"):
+        script = "@SCRIPT [G: %s]\n@WORKSPACE %s\n@SESSION u | merge\n@GIT_MERGE %s\n" % (next(titles), tw, what)
         p = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=USER)
         return p.stdout.decode("utf-8", "replace").replace("\r", "")
 
@@ -64,6 +64,22 @@ def main():
     git("switch", "-q", main_br)
     out = merge()
     check("a merge whose result passes goes through", "[CHECK PASSED]" in out and "[MERGED]" in out and os.path.isfile(os.path.join(tw, "use.py")), out.split("=== THIS SESSION")[0])
+
+    # both sides change mod.py, and the hand resolution first drops the new() that use.py calls
+    git("switch", "-qc", "clash")
+    write("mod.py", "def newer():\n    return 1\n")
+    git("commit", "-qam", "newer")
+    git("switch", "-q", main_br)
+    write("mod.py", "def new():\n    return 2\n")
+    git("commit", "-qam", "new returns 2")
+    out = merge("clash")
+    check("a conflicting merge stops on the conflict as before", git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() != "", out.split("=== THIS SESSION")[0])
+    write("mod.py", "def newer():\n    return 2\n")
+    out = merge("--continue")
+    check("a resolution that fails the check is not committed and the merge stays in progress", "MERGED RESULT FAILS THE CHECK" in out and "[MERGE REFUSED] the resolved merge fails" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() != "", out.split("=== THIS SESSION")[0])
+    write("mod.py", "def new():\n    return 2\n\n\ndef newer():\n    return 2\n")
+    out = merge("--continue")
+    check("a resolution that passes is committed", "[CHECK PASSED]" in out and "[MERGED] merge commit completed" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() == "", out.split("=== THIS SESSION")[0])
     print("\n%d passed, %d failed" % (RESULTS.count(True), RESULTS.count(False)))
     sys.exit(0 if all(RESULTS) else 1)
 
