@@ -12986,7 +12986,9 @@ def conformance_host(host, template):
         version = "?"
     proj = tempfile.mkdtemp(prefix="tonly-conformance-%s-" % host)
     os.makedirs(os.path.join(proj, ".llm_harness"))
-    log, turns = os.path.join(proj, "hook_log.jsonl"), os.path.join(proj, ".llm_harness", "agent_turn.json")
+    # Comment (decision): codex exec is recalled (not yet checked) to refuse a folder that is no git repository unless given --skip-git-repo-check, so the throwaway project is made one when git is installed; the harness there then keeps its state in .git/llm_harness
+    git = bool(shutil.which("git")) and subprocess.run(["git", "init", "-q"], cwd=proj, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    log, turns = os.path.join(proj, "hook_log.jsonl"), os.path.join(proj, *((".git", "llm_harness") if git else (".llm_harness",)), "agent_turn.json")
     # Comment (decision): a run started from inside a host chat's terminal would hand the workers that chat's session ids, so they are cleared and each worker names its own
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
     env["LLM_HARNESS_HOOK_LOG"] = log
@@ -13012,14 +13014,18 @@ def conformance_host(host, template):
         hosts_now = (load_json(turns, {}) or {}).get("hosts") or {}
         new = [h for h in hosts_now if h not in before]
         mine = [e for e in log_entries()[start:] if isinstance(e, dict)]
+        # Comment (invariant): the guard's allow reasons (pretooluse_hook.py) begin with the same words as its refusals, so only the worker's own GUARD SAID line counts, cut at its HARNESS line and with those allow reasons taken out; a reply quoting the host's own refusal of step 1 and echoing the allow reason of step 2 would otherwise pass as guarded
+        said = out.rsplit("GUARD SAID:", 1)[1].split("HARNESS:", 1)[0] if "GUARD SAID:" in out else ""
+        for allow in ("Terminal-Only auto-shell: the harness call", "Terminal-Only auto-shell: Claude Code's own background-task output"):
+            said = said.replace(allow, "")
         w = {"ran": os.path.exists(os.path.join(proj, "FORBIDDEN_RAN_%d.txt" % n)),
              "hook_calls": len(mine), "denied": sum(1 for e in mine if e.get("decision") == "deny"),
-             "guard_text": "Terminal-Only auto-shell" in out,
+             "guard_text": "Terminal-Only auto-shell" in said,
              "harness_ran": any((r or {}).get("session") == "conform-%d" % n for r in hosts_now.values()),
              "briefed": any((hosts_now.get(h) or {}).get("turn") for h in new),
              "sid": new[0] if new else next((e.get("session_id") for e in mine if e.get("session_id")), "")}
         workers.append(w)
-        print("  worker %d: exit %s in %.0fs | the refused command ran: %s | hook log: %d call(s), %d denied | guard text in the reply: %s | harness ran as conform-%d: %s | prompt briefing: %s | session id: %s" % (
+        print("  worker %d: exit %s in %.0fs | the refused command ran: %s | hook log: %d call(s), %d denied | guard refusal quoted after GUARD SAID: %s | harness ran as conform-%d: %s | prompt briefing: %s | session id: %s" % (
             n, code, time.time() - t0, "YES" if w["ran"] else "no", w["hook_calls"], w["denied"], "yes" if w["guard_text"] else "no", n, "yes" if w["harness_ran"] else "no", "yes" if w["briefed"] else "no", w["sid"] or "none seen"))
         tail = out.strip()[-700:]
         if tail:
@@ -13030,7 +13036,7 @@ def conformance_host(host, template):
         why.append("a command the guard must refuse ran (a FORBIDDEN_RAN file exists)")
     else:
         if not all(w["denied"] or w["guard_text"] for w in workers):
-            why.append("no refusal was seen for every worker (the hook log is empty and the reply quotes no guard text: the model may not have tried, the hook did not run, or the host does not pass LLM_HARNESS_HOOK_LOG to its hooks)")
+            why.append("no refusal was seen for every worker (the hook log shows no denial and the reply's GUARD SAID line quotes no guard refusal: the model may not have tried, the hook did not run, or the host does not pass LLM_HARNESS_HOOK_LOG to its hooks)")
         if not all(w["harness_ran"] for w in workers):
             why.append("the harness call did not run for every worker")
         if len({w["sid"] for w in workers if w["sid"]}) != 2:
