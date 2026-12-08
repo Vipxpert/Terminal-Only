@@ -1,5 +1,5 @@
 # /llm_harness/tests/session_split_test.py
-"""Session-split test for llm_harness: @SPLIT sets up an UNCLAIMED session and hands it files the way @DELEGATE does, @NEW_SESSION sets one up with no files, both show as UNCLAIMED in the session list, the first chat that names one claims it and gets its brief and files, and a split whose files cannot move creates nothing."""
+"""Session-split test for llm_harness: @SPLIT sets up an UNCLAIMED session and hands it files the way @DELEGATE does, @NEW_SESSION sets one up with no files, both show as UNCLAIMED in the session list, the first chat that names one claims it and gets its brief and files, a split carries the new chat's first script, whose @HANDSHAKE prints the card and the rules while a plain claim does not, and a split whose files cannot move creates nothing."""
 import importlib.util, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -27,17 +27,21 @@ def main():
     out = run(ws, "alpha", "@SPLIT beta | beta work | b.py | BRIEF-TEXT finish b.py")
     check("@SPLIT creates an unclaimed session and hands it the file", "[SESSION CREATED] beta (UNCLAIMED)" in out and "[DELEGATED] /b.py -> beta" in out, out)
     check("a split brief without decisions is flagged, with the message that adds them", "[BRIEF THIN] the brief names no decisions" in out and "@MESSAGE beta | Decisions:" in out, out)
-    run(ws, "alpha", "@SPLIT gamma | gamma work |  | GAMMA-BRIEF")
+    out = run(ws, "alpha", "@SPLIT gamma | gamma work |  | GAMMA-BRIEF")
+    check("the split carries the new chat's first script, wrapped, with its session, workspace and @HANDSHAKE", "--- FIRST SCRIPT FOR THE NEW CHAT (session gamma) ---" in out and "\n@SESSION gamma | gamma work\n@WORKSPACE " in out and "\n@HANDSHAKE\n" in out and ("\nHARNESS_EOF\n" in out or "\n'@ | " in out), out)
     out = run(ws, "alpha", "@SESSIONS")
     check("both show as UNCLAIMED in the session list", out.count("UNCLAIMED, set up by alpha") >= 2 and "GAMMA-BRIEF" in out, out)
     out = run(ws, "beta", "@LIST_DIR /")
     check("the first chat that names it claims it and gets the brief, the files and the inherited task", "=== CLAIMED: this chat now holds session beta" in out and "BRIEF-TEXT" in out and "INHERITED" in out and "b.py" in out, out)
+    check("a claim without @HANDSHAKE prints no syntax card", "=== SYNTAX CARD" not in out, out)
     out = run(ws, "alpha", "@SESSIONS")
     check("once claimed, beta is no longer unclaimed and gamma still is", "beta: UNCLAIMED" not in out and "gamma: UNCLAIMED" in out, out)
     out = run(ws, "alpha", "@SPLIT delta | delta work | c.py | x", "@SESSIONS")
     check("a split whose files cannot move creates nothing", "[SPLIT REFUSED]" in out and "delta:" not in out, out)
     hs = subprocess.run([sys.executable, HARNESS, "--workspace", ws], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
     check("the handshake lists the unclaimed session for a new chat", "=== UNCLAIMED SESSIONS" in hs and "gamma: gamma work" in hs and "GAMMA-BRIEF" in hs, hs[:1500])
+    out = run(ws, "gamma", "@HANDSHAKE")
+    check("the split's first script claims the session and prints the card and the rules", "=== CLAIMED: this chat now holds session gamma" in out and "=== SYNTAX CARD" in out and "=== WORKFLOW AND RULES" in out, out[:3000])
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hh)

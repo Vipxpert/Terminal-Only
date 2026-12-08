@@ -878,7 +878,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1156,6 +1156,8 @@ def parse_payload(txt):
             P["helps"].append("HISTORY " + arg)
         elif d == "L1_REFRESH":
             P["l1_refresh"] = arg.strip() or True
+        elif d == "HANDSHAKE":
+            P["handshake"] = True
         elif d == "CONTEXT":
             P["context"] = True
         elif d == "MSG_ACK":
@@ -6006,6 +6008,19 @@ def take_back_work(reg, me, arg):
         log_event({"session": me, "kind": "delegation returned", "to": to, "paths": paths, "text": "finished %s: %s. The files are free now; claim them again with @SCOPE to continue" % (", ".join("/" + p for p in paths), result)})
     print("  [RETURNED] %s -> %s: %s%s" % (", ".join("/" + p for p in paths), to, result, "" if to in reg else " (that session has ended; the files are simply free)"))
 
+NEW_UNCLAIMED = []
+
+
+def first_script(shell, session, aim, workspace):
+    """The first script a new chat sends to take an UNCLAIMED session, wrapped the way the syntax card wraps one for this shell; its @HANDSHAKE prints the card and the rules, so a split's output alone starts the chat."""
+    shell = (shell or ("powershell" if os.name == "nt" else "bash")).lower()
+    body = ["@SCRIPT [P: take session %s]" % session, "@SESSION %s | %s" % (session, aim), "@WORKSPACE %s" % workspace, "@HANDSHAKE"]
+    call = harness_call(shell)
+    if shell == "powershell":
+        return "\n".join(["$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'"] + body + ["'@ | %s" % call])
+    return "\n".join(["%s << 'HARNESS_EOF'" % call] + body + ["HARNESS_EOF"])
+
+
 def create_session(reg, me, kind, arg):
     """@SPLIT <name> | <aim> | <paths, or nothing> | <brief>: set up a session no chat holds yet (UNCLAIMED) with an aim and a brief for the chat that will take it; a split also hands it some of this chat's files, with their uncommitted work and the waits on them, the way @DELEGATE does. Call inside state_lock."""
     parts = [x.strip() for x in arg.split("|")]
@@ -6034,7 +6049,12 @@ def create_session(reg, me, kind, arg):
             mine["waiting"] = [w for w in mine["waiting"] if w not in moving]
             reg[name]["waiting"] = moving
     reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
-    print("  [SESSION CREATED] %s (UNCLAIMED): %s%s -> to take it, open a new chat whose first script says @SESSION %s | <aim>; its footer then prints the brief once" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else "", name))
+    # Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat
+    NEW_UNCLAIMED.append(name)
+    print("  [SESSION CREATED] %s (UNCLAIMED): %s%s -> a new chat takes it: the user pastes this output into a new chat too, and that chat sends exactly the first script below, which prints the syntax card, the workflow and rules and the brief, so it needs no separate handshake; this chat never sends that script. A chat that reads this with no harness rules in its context is that new chat: send exactly that script and nothing else" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else ""))
+    print("  --- FIRST SCRIPT FOR THE NEW CHAT (session %s) ---" % name)
+    print(first_script((load_json(STATE_PATH, {}) or {}).get("shell"), name, aim, os.path.abspath(".")))
+    print("  --- END OF FIRST SCRIPT ---")
     # Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
     gaps = brief_gaps(brief) if paths else []
     if gaps:
@@ -8578,7 +8598,11 @@ def offer_copy(paste_to=None):
             len(text), format(tok, ","), format(sess_tok, ","), sess, scope_part, pastes, "" if pastes == 1 else "s", how, " (without asking: %s)" % why if why else ""))
         # Comment (decision): the owner wants the last line to say where the paste goes: the session's chat URL when one is on file; this line and [COPIED] print after the copy, so neither is in the pasted text
         rec = (load_json(sessions_path(), {}).get(sess) or {}) if sess else {}
-        print("\nPASTE IT INTO: %s" % (paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")))
+        target = paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")
+        # Comment (decision): the owner asked that a split's output name both places it goes: the chat that split, and the new chat that sends the first script it carries
+        if NEW_UNCLAIMED and not paste_to:
+            target += ", and a new chat for session %s, which sends the first script above" % ", ".join(NEW_UNCLAIMED)
+        print("\nPASTE IT INTO: %s" % target)
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
 
@@ -11950,6 +11974,7 @@ def print_card(shell, workspace):
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
+  @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
   @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
@@ -13350,6 +13375,11 @@ def main():
     announce_scope_changes(P["session"], not (P["side"] or P["repeatable"]))
     print_sessions(P["session"])
     auto_verdict(P, tee.text()[start:])
+    # Comment (decision): @HANDSHAKE is the first script of a chat started from a split's output, which never saw the handshake: this run prints what the handshake would have (the card for this machine's shell and the whole workflow and rules); a chat that began from the handshake never sends it, so nothing prints twice
+    if P.get("handshake"):
+        print()
+        print_card((state or {}).get("shell") or ("powershell" if os.name == "nt" else "bash"), os.path.abspath("."))
+        print_rules_file()
     print("\n=== RUN TIME: %.1fs ===" % (time.time() - t_start))
     print_footer(state)
 
