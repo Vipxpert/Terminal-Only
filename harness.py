@@ -3301,6 +3301,98 @@ def split_depth(arg):
     m = re.search(r"\s*\|\s*depth\s+(\d+)\s*$", arg)
     return (arg[:m.start()], int(m.group(1))) if m else (arg, None)
 
+VERDICT_FILTER_RE = re.compile(r"\s*\|\s*(skip|only)\s+([^|]+?)\s*$", re.I)
+
+def split_verdict_filter(arg):
+    """'<anything> | skip <words>' or '| only <words>' -> (<anything>, (mode, {words})); (arg, None) without it. Words are verdict words separated by commas, 'all' (any verdict) or 'none' (no verdict)."""
+    m = VERDICT_FILTER_RE.search(arg)
+    if not m:
+        return arg, None
+    return arg[:m.start()], (m.group(1).lower(), {w.strip().lower() for w in m.group(2).split(",") if w.strip()})
+
+def split_search_modifiers(arg):
+    """A last '| depth N' and '| skip/only <words>' in either order: (<anything>, depth, verdict filter)."""
+    arg, vf = split_verdict_filter(arg)
+    arg, depth = split_depth(arg)
+    if vf is None:
+        arg, vf = split_verdict_filter(arg)
+    return arg, depth, vf
+
+def vf_label(vf):
+    return " | %s %s" % (vf[0], ",".join(sorted(vf[1]))) if vf else ""
+
+def verdict_governor():
+    """A function (path, line index or None) -> (area, word, stale) of the most specific verdict covering that spot (file#scope, then file, then the deepest folder), or None. It goes by the running campaigns' verdicts and this session's own (this session's wins on the same path), never an attached folder's."""
+    data = load_json(verdicts_path(), {"verdicts": {}}) or {}
+    camps = set(data.get("campaigns") or {})
+    mine = lambda v: bool(CURRENT_SESSION) and v.get("session") == CURRENT_SESSION
+    picked = {}
+    for _, p, v in sorted(verdict_items(data.get("verdicts") or {}), key=lambda t: (mine(t[2]), t[2].get("time") or 0)):
+        if "::" not in p and (mine(v) or v.get("campaign") in camps):
+            picked[p.strip("/")] = v
+    counted = []
+    for p, v in picked.items():
+        f, _, sc = p.partition("#")
+        rng = None
+        if sc:
+            try:
+                lo, hi, note = resolve_scope(f, read_text(f).split("\n"), sc)
+                rng = None if note else (lo, hi)
+            except OSError:
+                pass
+            if rng is None:
+                continue
+        new, changed, gone = verdict_changes(v, p)
+        counted.append((p, "" if f == "." else f, rng, v["verdict"], bool(new or changed or gone)))
+
+    def govern(rel, line=None):
+        best, rank = None, None
+        for p, f, rng, word, stale in counted:
+            if rng:
+                if f != rel or line is None or not rng[0] <= line < rng[1]:
+                    continue
+                key = (2, rng[0] - rng[1])
+            elif f == rel:
+                key = (1, 0)
+            elif not f or rel.startswith(f + "/"):
+                key = (0, len(f))
+            else:
+                continue
+            if rank is None or key > rank:
+                best, rank = (p, word, stale), key
+        return best
+    return govern
+
+def verdict_passes(vf, g):
+    """Whether a spot whose covering verdict is g stays in the output of '| skip <words>' or '| only <words>'."""
+    # Comment (decision): a STALE verdict never hides anything: the code changed after the conclusion, so the area needs a fresh look whatever the filter says
+    if g and g[2]:
+        return True
+    mode, words = vf
+    named = ("none" in words) if not g else ("all" in words or g[1].lower() in words)
+    return named != (mode == "skip")
+
+def apply_verdict_filter(vf, items, where):
+    """Splits items by '| skip' / '| only': ([(item, verdict mark)], {(area, word): hidden count}); where(item) gives (path, line index or None)."""
+    govern, kept, hidden = verdict_governor(), [], {}
+    for it in items:
+        g = govern(*where(it))
+        if verdict_passes(vf, g):
+            kept.append((it, "  <<verdict: %s%s>>" % (g[1], ", STALE" if g[2] else "") if g else ""))
+        else:
+            k = (g[0], g[1]) if g else ("", "")
+            hidden[k] = hidden.get(k, 0) + 1
+    return kept, hidden
+
+def print_verdict_hidden(vf, hidden, unit):
+    """What '| skip' or '| only' left out, counted by area."""
+    # Comment (decision): a filter never drops hits silently: on a scattered bug a wrong 'fixed' verdict would otherwise hide the very case still left
+    if not hidden:
+        return
+    rows = sorted(hidden.items(), key=lambda kv: (-kv[1], kv[0]))
+    shown = ", ".join(("/%s (%s): %d" % (a, w, n)) if a else "no verdict: %d" % n for (a, w), n in rows[:8])
+    print("  (+%d %s hidden by '|%s': %s%s; a STALE verdict never hides anything; drop the filter to see them)" % (sum(hidden.values()), unit, vf_label(vf)[2:], shown, " and %d more area(s)" % (len(rows) - 8) if len(rows) > 8 else ""))
+
 def within_depth(rel, base, depth):
     """True when rel sits at most depth folder levels below base ('' = the workspace root; 1 = directly inside)."""
     if depth is None:
@@ -3335,19 +3427,22 @@ def path_filter(pattern):
 
 def run_find(pattern):
     """Files whose path or name matches a glob or substring."""
-    pattern, depth = split_depth(pattern)
-    print("\n=== FIND: %s%s ===" % (pattern.strip(), " | depth %d" % depth if depth else ""))
+    pattern, depth, vf = split_search_modifiers(pattern)
+    print("\n=== FIND: %s%s%s ===" % (pattern.strip(), " | depth %d" % depth if depth else "", vf_label(vf)))
     if not pattern.strip():
         print("  [WARNING] @FIND needs a name, path fragment or glob, e.g. '@FIND lease' or '@FIND *.vue'")
         return
     keep = path_filter(pattern)
     base = "" if pattern.strip().lower().startswith("re:") else (literal_base(pattern) if any(c in pattern for c in "*?[") else "")
     rows = [rel for rel in repo_files(".") if keep(rel) and within_depth(rel, base, depth)]
-    for rel in rows[:LIST_CAP]:
-        print("  /" + rel)
-    if len(rows) > LIST_CAP:
-        print("  ... +%d more (narrow the pattern)" % (len(rows) - LIST_CAP))
-    print("  (%d file(s))" % len(rows))
+    kept, hidden = apply_verdict_filter(vf, rows, lambda rel: (rel, None)) if vf else ([(r, "") for r in rows], {})
+    for rel, mark in kept[:LIST_CAP]:
+        print("  /" + rel + mark)
+    if len(kept) > LIST_CAP:
+        print("  ... +%d more (narrow the pattern)" % (len(kept) - LIST_CAP))
+    print("  (%d file(s))" % len(kept))
+    if vf:
+        print_verdict_hidden(vf, hidden, "file(s)")
 
 GREP_WIDTH = 160
 
@@ -3362,12 +3457,12 @@ def grep_window(line, rx):
 
 def run_grep(arg):
     """Lines containing a text (case-insensitive) or matching a /regex/, optionally limited to paths after '| in'."""
-    arg, depth = split_depth(arg)
+    arg, depth, vf = split_search_modifiers(arg)
     text, sep, flt = arg.rpartition(" | in ")
     if not sep:
         text, flt = arg, ""
     text = text.strip()
-    print("\n=== GREP: %s%s%s ===" % (text, (" | in " + flt.strip()) if flt.strip() else "", " | depth %d" % depth if depth else ""))
+    print("\n=== GREP: %s%s%s%s ===" % (text, (" | in " + flt.strip()) if flt.strip() else "", " | depth %d" % depth if depth else "", vf_label(vf)))
     if not text:
         print("  [WARNING] @GREP needs a text or /regex/")
         return
@@ -3397,7 +3492,7 @@ def run_grep(arg):
             for i, l in enumerate(norm_nl(raw.decode("utf-8", "replace")).split("\n")):
                 if rx.search(l):
                     files.add(rel)
-                    hits.append("  /%s:%d: %s" % (rel, i + 1, grep_window(l.strip(), rx)))
+                    hits.append((rel, i, grep_window(l.strip(), rx)))
         return hits, files
 
     hits, files = scan(rx)
@@ -3409,11 +3504,14 @@ def run_grep(arg):
             print("  (no line holds that text as written, so it was read as a regular expression; write /<regex>/ to say so)")
         except re.error:
             pass
-    for row in hits[:GREP_CAP]:
-        print(row)
-    if len(hits) > GREP_CAP:
-        print("  ... +%d more (narrow the text or add '| in <path>')" % (len(hits) - GREP_CAP))
-    print("  (%d match(es) in %d file(s))" % (len(hits), len(files)))
+    kept, hidden = apply_verdict_filter(vf, hits, lambda h: (h[0], h[1])) if vf else ([(h, "") for h in hits], {})
+    for (rel, i, s), mark in kept[:GREP_CAP]:
+        print("  /%s:%d: %s%s" % (rel, i + 1, s, mark))
+    if len(kept) > GREP_CAP:
+        print("  ... +%d more (narrow the text or add '| in <path>')" % (len(kept) - GREP_CAP))
+    print("  (%d match(es) in %d file(s))" % (len(kept), len({h[0] for h, _ in kept})))
+    if vf:
+        print_verdict_hidden(vf, hidden, "match(es)")
 
 # ---------------------------------------------------------------- Stage: Running commands
 
@@ -3686,8 +3784,8 @@ def print_footer_campaigns():
         n = sum(1 for v in verdicts.values() if v.get("campaign") == name)
         print("=== CAMPAIGN %s (%d area(s) with a verdict): %s ===" % (name, n, "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())))
 
-def probe_tree(lines, target, depth):
-    """Print a tree node and its descendants down to a relative depth; deeper levels collapse to a count."""
+def probe_tree(lines, target, depth, vf=None):
+    """Print a tree node and its descendants down to a relative depth; deeper levels collapse to a count. With '| skip' or '| only <verdict words>' a node is left out when its covering verdict filters it and no node shown below it is kept."""
     if target.strip().upper() in ("", "TOP"):
         nodes = tree_nodes(lines)
         first, stop, limit, path = 0, len(nodes), depth, "TOP"
@@ -3698,18 +3796,42 @@ def probe_tree(lines, target, depth):
             return
         nodes, first, stop = pos
         limit, path = nodes[first][1] + depth, tree_path(nodes, first)
-    rows, paths, verdicts = [], tree_node_paths(lines), load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
+    entries, stack, paths, verdicts = [], [], tree_node_paths(lines), load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
     for j in range(first, stop):
         i, d, _ = nodes[j]
+        while stack and stack[-1][0] >= d:
+            stack.pop()
+        npath = paths.get(i, stack[-1][1] if stack else None)
+        stack.append((d, npath))
         if d > limit:
             continue
         e = j + 1
         while e < stop and nodes[e][1] > d:
             e += 1
         hidden = e - j - 1 if d == limit else 0
-        rows.append(lines[i] + ("  <<+%d hidden>>" % hidden if hidden else "") + tree_verdict_mark(verdicts, paths.get(i)))
-    print("--- [Tree: %s | depth %d | %d of %d nodes shown | <<+N hidden>> and <<verdict: ...>> are added by the harness and are not on disk] ---" % (path, depth, len(rows), stop - first))
+        entries.append((d, lines[i] + ("  <<+%d hidden>>" % hidden if hidden else "") + tree_verdict_mark(verdicts, paths.get(i)), npath))
+    rows, cut = [t for _, t, _ in entries], {}
+    if vf:
+        govern = verdict_governor()
+        flags = []
+        for _, _, npath in entries:
+            g = govern(npath) if npath is not None else None
+            flags.append((verdict_passes(vf, g), g))
+        rows = []
+        for k, (d, text, _) in enumerate(entries):
+            ok, e = flags[k][0], k + 1
+            while not ok and e < len(entries) and entries[e][0] > d:
+                ok, e = flags[e][0], e + 1
+            if ok:
+                rows.append(text)
+            else:
+                g = flags[k][1]
+                key = (g[0], g[1]) if g else ("", "")
+                cut[key] = cut.get(key, 0) + 1
+    print("--- [Tree: %s | depth %d%s | %d of %d nodes shown | <<+N hidden>> and <<verdict: ...>> are added by the harness and are not on disk] ---" % (path, depth, vf_label(vf), len(rows), stop - first))
     print("\n".join(rows))
+    if vf:
+        print_verdict_hidden(vf, cut, "node(s)")
     if len(rows) < stop - first:
         print("  -> expand one node with: @PROBE /<this file> | Tree | <node path> | <depth>")
 
@@ -4594,8 +4716,10 @@ def run_probe(spec):
         print("--- [On-Disk Lines 1-%d of %d | Signature TOC] ---" % (tot, tot))
         print_toc(lines, rel)
     elif mode == "tree":
-        depth = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 2
-        probe_tree(lines, target, depth)
+        extra = parts[3:]
+        depth = next((int(x) for x in extra if x.isdigit()), 2)
+        vf = next((f for f in (split_verdict_filter("| " + x)[1] for x in extra) if f), None)
+        probe_tree(lines, target, depth, vf)
     elif mode == "check":
         check_tree(rel, lines, target)
     elif mode == "unused":
@@ -4622,7 +4746,7 @@ def run_probe(spec):
         if m_bot:
             a, b = max(1, a0 - int(m_bot.group(1)) + 1), a0
         else:
-            a, b = a0, min(tot, a0 + (int(m_top.group(1)) if m_top else 40) - 1)
+            a, b = a0, min(tot, a0 + (max(1, int(m_top.group(1))) if m_top else 40) - 1)
         b = min(b, a + PROBE_CAP - 1)
         print("--- [On-Disk Lines %d-%d of %d | from line %d%s] ---" % (a, b, tot, a0, " (%s)" % rel_spec if rel_spec else ""))
         print("\n".join(lines[a - 1:b]))
@@ -4642,7 +4766,7 @@ def run_probe(spec):
             m_rng = re.match(r"^(\d+)\s*-\s*(\d+)$", rel_spec)
             m_one = re.match(r"^(\d+)$", rel_spec)
             if m_top:
-                s_hi = min(hi, lo + int(m_top.group(1)))
+                s_hi = min(hi, lo + max(1, int(m_top.group(1))))
                 applied_rel = rel_spec
             elif m_bot:
                 s_lo = max(lo, hi - int(m_bot.group(1)))
@@ -11587,7 +11711,7 @@ def print_card(shell, workspace):
   @PART <i>/<n>                                   one of n scripts sent in the same reply (e.g. a long @RUN kept apart from many probes); only part n prints the goal, notes and standing rules
   @VERDICT <folder, file or file#Class.method> | <verdict> | <note>   a conclusion about that area, kept in .llm_harness/verdicts.json (travels with git); later changes there mark it STALE; each chat keeps its own verdict on a path; '| clear' removes this chat's; 'link:<name>' verdicts are project-shared links to a contract in an attached project: '@VERDICT link:<name> | declare | <attached name>::<file or file#symbol> -> <paths here> [| remote <name>]', then '| confirmed | <note>', '| needs change | <note>' or '| clear'; chats whose scope covers those paths see NEEDS REVIEW when the contract changes; '@VERDICTS links' lists them; this chat's
   @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description; a folder verdict hides children that say the same (default: this session's)
-  @CAMPAIGN <name> | <word> = <meaning>; ...      starts a sweep (only when the user asks): its verdict words, a footer line and the [L1-Campaign] rule while it runs; Tree probes show <<verdict: ...>> on marked nodes
+  @CAMPAIGN <name> | <word> = <meaning>; ...      starts a sweep (only when the user asks): its verdict words, a footer line and the [L1-Campaign] rule while it runs; Tree probes show <<verdict: ...>> on marked nodes, and '| skip <done words>' on @GREP, @FIND and Tree probes leaves finished areas out
   @CAMPAIGN_END <name>                            ends the sweep and removes every verdict it recorded
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
@@ -11644,14 +11768,14 @@ def print_card(shell, workspace):
   @PROBE /<path> | Scope | <scope>                prints that scope (500-line cap)
   @PROBE /<path> | Lines | <start>-<end>
   @PROBE /<path> | TOC                            signatures and # Stage anchors
-  @PROBE /<tree file> | Tree | <node path or TOP> | <depth>
+  @PROBE /<tree file> | Tree | <node path or TOP> | <depth> [| skip|only <verdict words>]
   @PROBE /<tree file> | Check                     drift check: tree nodes whose file, name() or # Stage anchor no longer exists in the code
   @PROBE /<file> | Unused                         deletion candidates: definitions that nothing calls (call graph) and nothing else mentions (text)
   @PROBE /<file> | Refs | <scope>                 what a scope uses: each project name with its use lines and definition site, plus external calls
   @XREF <symbol>                                  whole-word references across the repo, definitions first
   @XREF <symbol> | callers|callees|impact         call graph via codebase-memory-mcp when installed (impact = callers up to 5 levels; callers also list each call line); qualify shared names as <package or Type>.<name>
   @FIND <name, path fragment or glob>             files by name or path, e.g. @FIND lease or @FIND *.vue; re:<regex> filters by a regex on the path, e.g. @FIND re:^api/.*_test[.]py$
-  @GREP <text>  or  @GREP /<regex>/[i]            matching lines; add ' | in <path fragment, glob or re:<regex>>' to limit where it looks
+  @GREP <text>  or  @GREP /<regex>/[i]            matching lines; add ' | in <path fragment, glob or re:<regex>>' to limit where it looks; a last '| skip <verdict words>' or '| only <verdict words>' (also on @FIND and Tree probes; all = any verdict, none = no verdict) filters by the most specific verdict covering each hit (file#scope, file, folder) among the running campaigns' and this session's own; a STALE verdict never hides anything, and what was hidden is counted by area
   @LIST_DIR /<path>    @LIST_RECURSIVE /<path>
   (@FIND, @GREP, @LIST_RECURSIVE and @TEXT_REPLACE take a last '| depth N': at most N folder levels below the fixed part of the path, 1 = directly inside. @LIST_DIR and @LIST_RECURSIVE count instead of list what .gitignore excludes and binary or media files; add '| all' to list them (a recursive listing in a git project never shows ignored files: use @LIST_DIR <folder> | all).
    Globs: with a '/' they start at the workspace root and * stays in one folder, ** crosses folders; without a '/' they match file names at any depth.)

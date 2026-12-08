@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(search): `@GREP`, `@FIND` and Tree probes take a last `| skip <verdict words>` or `| only <verdict words>` (`all` = any verdict, `none` = no verdict), so a sweep searches only what is left: each hit goes by the most specific verdict covering it (file#scope, then file, then folder) among the running campaigns' verdicts and the session's own, a STALE verdict never hides anything, and the output counts what was hidden by area; the scope rule now says that the same cause found in a second place calls for one sweep over every instance, with a proposed `@CAMPAIGN` when it spans several areas
+
+- fix(probe): `@PROBE <file> | Lines | N | +0` (and `Scope | <name> | +0`) reads that one line instead of an empty range
+
 - docs(readme): the README keeps the overview, install and start; the auto-shell details move to docs/auto-shell.md (with the escape-route table, which adapter_table_test now checks there) and the safety model, memory, languages, knowledge, planning, code graph and rules to docs/reference.md; the stale OpenCode sentence there now says it is validated
 
 - feat(edit): a long block moves or goes without being retyped: a hunk's OLD may elide its middle with a line `=== ... ===` (its first lines, that line, its last lines; the span from the one match of the first lines through the next match of the last lines is replaced), and `@NEW_FILE /<new> from /<old> | <first line start> | <stop line start>` copies one stretch of lines; no new directive
