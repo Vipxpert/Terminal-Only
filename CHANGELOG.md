@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): `[validated]` covers only what the check itself showed, and a conclusion drawn past it (a library that "ran" because its endpoint returned 200, a likely cause) is `[optimal]`; a live Gemini chat tagged both as validated
+
 - fix(workspace): a script with no `@WORKSPACE` line pasted at the user's terminal runs in the project it was pasted in when that project's session registry already holds its `@SESSION` (a script for another project still stops, and the home folder, whose `.llm_harness` is the installed harness, is never taken as a project, for this fallback or an auto-shell chat's); an untrusted auto-shell chat's edit refusal names the `@WORKSPACE` line for the script it hands over, and when the user trusted the session in an earlier chat it leads with the `--trust` command for this chat, which the Harness rule now asks for before any edit is written
 
 - docs(readme): the README, docs/reference.md and docs/repeat-less.md describe the `[validated]` / `[optimal]` claim tags and searching without permission, knowledge brought back by the files a script touches (`[KB HELD]`, `[KB UNREAD]`, the restore line), `[TODO BEHIND]` and the no-needless-questions scope rule, brief rules expanding by failure kind, and compact turns that repeat only `[L1-Compact]`
