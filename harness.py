@@ -8967,6 +8967,34 @@ def print_goal(state):
     else:
         print("=== GOAL: not set -> pin the user's long-term goal with @GOAL <text> in the next script ===")
 
+def todo_aim_mark(note_id):
+    """Remember the session aim an own to-do was last written under (sessions.json, not notes.md, which is committed project memory)."""
+    if not CURRENT_SESSION or not HARNESS_DIR:
+        return
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if isinstance(rec, dict):
+            rec.setdefault("todo_aim", {})[note_id] = rec.get("aim") or ""
+            save_json(sessions_path(), reg)
+
+
+def todo_behind(note):
+    """'[TODO BEHIND] ...' while this chat's own 'Todo:' note was last written under another session aim, '' otherwise."""
+    if not re.match(r"(?i)\s*todo\b", note.get("text") or "") or not CURRENT_SESSION or not HARNESS_DIR:
+        return ""
+    rec = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+    aim, marks = rec.get("aim") or "", rec.get("todo_aim") or {}
+    # Comment (decision): a note written before this check existed has no mark; it takes the current aim silently, so old to-dos do not all start warning at once
+    if note["id"] not in marks:
+        todo_aim_mark(note["id"])
+        return ""
+    # Comment (decision): the owner (2026-12-08) saw a chat pivot (Vercel to another host) and leave its to-do on the old plan for several turns, skimming the note line it sees every run; a separate line that stays until the note is edited is harder to skim past than a mark on that line
+    if aim and marks[note["id"]] != aim:
+        return "[TODO BEHIND] %s was last written under the aim '%s'; this session's aim is now '%s' -> bring it in step in your next script with @NOTE_EDIT %s <text> (resend it unchanged if it already fits)" % (note["id"], marks[note["id"]][:120], aim[:120], note["id"])
+    return ""
+
+
 def print_footer_notes(hide_pinned=False):
     """The user's notes ride in every footer, so a chat keeps them in view without asking for @NOTE_LIST."""
     try:
@@ -8982,6 +9010,9 @@ def print_footer_notes(hide_pinned=False):
             # Comment (decision): the AI writes every note, so only the [own] mark it sets on its own to-do says who it belongs to; without it a chat that takes this one over would read the AI's plan as the owner's instruction
             if note.get("own"):
                 print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's): %s ===" % (note["id"], brief_text(note)))
+                behind = todo_behind(note)
+                if behind:
+                    print(behind)
                 ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
             elif hide_pinned:
                 hidden_pinned.append(note["id"])
@@ -11062,6 +11093,8 @@ def execute_note_ops(ops):
                 notes.append({"id": note_id, "text": op["text"], "for": who, "own": bool(op.get("own"))})
                 write_workspace_notes(notes, next_id + 1)
                 print("  [NOTE ADDED] %s" % note_id)
+                if op.get("own"):
+                    todo_aim_mark(note_id)
 
             elif action == "edit":
                 found = next((n for n in notes if n["id"] == op["id"]), None)
@@ -11078,6 +11111,8 @@ def execute_note_ops(ops):
                     found["for"], found["own"] = op["for"], False
                 write_workspace_notes(notes, next_id, npath)
                 print("  [NOTE EDITED] %s" % op["id"])
+                if found.get("own"):
+                    todo_aim_mark(op["id"])
 
             elif action == "pin":
                 aud = re.sub(r"(?i)^(pin|for)\s+", "", op["aud"].strip())
@@ -11740,7 +11775,7 @@ def card_entries(shell):
         s = ln.strip()
         names = set(re.findall(r"@[A-Z][A-Z_0-9]*", s)) if s.startswith("(") else set()
         if s.startswith("@") or names:
-            head = s if names else re.split(r"\s{2,}(?![\s@])", s, 1)[0]
+            head = s if names else re.split(r"\s{2,}(?![\s@])", s, maxsplit=1)[0]
             entries.append((set(re.findall(r"@[A-Z][A-Z_0-9]*", head)), [ln]))
         elif ln.startswith("  ") and entries:
             entries[-1][1].append(ln)
