@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): a chat with a search tool searches on its own, and a search never needs the user's permission or becomes a question; a turn with no search tool says so in one line and goes on with the claim `[optimal]` (no edit rests on it), naming the one fact for the user to look up only when the decision cannot wait, where the rules used to say HALT and ask the user
+
 - feat(rules): every decision-relevant claim is tagged `[validated]` (checked in this chat: a file or output read, a test run, a live search or doc, a source the user gave) or `[optimal]` (used as it stands: training, a repo comment about something outside it, an inference, an earlier chat's note), with its source in a few words; a comment in the repo proves only what the repo says, never that an outside platform still behaves so; this replaces the five tags seen / tested / recalled / inferred / reported and `[recalled, unsearched]`
 
 - fix(rules): a compact turn repeats no unchanged line of the standing rules: the case index (`[L1-Cases]`) and the syntax line (`[L1-Syntax]`) print with the full rules and when they change, like every other rule, since a full print stays in the chat's context until a compaction, which the anchor catches and answers with a full print
