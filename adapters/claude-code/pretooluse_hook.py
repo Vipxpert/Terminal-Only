@@ -1,6 +1,6 @@
 # /llm_harness/adapters/claude-code/pretooluse_hook.py
 """Claude Code PreToolUse hook (matcher *) for Terminal-Only auto-shell. In a Terminal-Only project it allows only the harness call through the PowerShell tool (one single-quoted here-string piped into python and the installed harness.py) and denies every other tool call with the reason and the way to do it through the harness; in any other project it says nothing, so Claude Code behaves as usual. Inside a project, anything unexpected blocks (exit 2) rather than letting a tool through."""
-import json, os, re, sys, tempfile
+import json, os, re, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
@@ -13,7 +13,18 @@ AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 SHELL_TOOL = {"codex": "Bash", "antigravity": ANTIGRAVITY_SHELL}.get(AGENT, "PowerShell")
 
 
+LAST = {}
+
+
 def decide(kind, reason):
+    # Comment (decision): the swarm's conformance check (harness.py --conformance) needs proof that this hook itself ran, beyond what the model chooses to repeat; with LLM_HARNESS_HOOK_LOG set by that check each decision is appended there, and without it nothing is written
+    log = os.environ.get("LLM_HARNESS_HOOK_LOG")
+    if log:
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"time": time.time(), "host": AGENT, "decision": kind, "tool": LAST.get("tool", ""), "session_id": LAST.get("session_id", "")}) + "\n")
+        except OSError:
+            pass
     json.dump(tool_decision(AGENT, kind, reason), sys.stdout)
     return 0
 
@@ -115,6 +126,7 @@ def main():
         root = harness_root(cwd) or harness_root(os.getcwd())
         tool = str(f["tool_name"] or "")
         sid = str(f["session_id"] or "")
+        LAST.update(tool=tool, session_id=sid)
         call = call_form(AGENT, sid, HARNESS.replace("\\", "/"))
         if not root:
             # Comment (decision): a chat started in the home folder is outside every project, so the guard never applied and it could edit a Terminal-Only project by its path; such a call is denied, and everything else there stays normal Claude Code

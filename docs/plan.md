@@ -45,6 +45,7 @@ Non-goals:
 ## Progress
 
 - 2026-12-08: plan written; the owner accepted decisions 2 to 7 as recommended and decision 1 from the research. A split's output now starts a new chat by itself (c7524b9), which is the manual fallback for opening a session.
+- 2026-12-08: milestone 1's tool is built and tested with a fake host: `harness.py --conformance <host> [--host-cmd "..."]` runs two headless workers in a throwaway project, the PreToolUse hook logs each decision to `LLM_HARNESS_HOOK_LOG` when set, and the verdict (PASS, FAIL, INCONCLUSIVE, NOT INSTALLED) per host and version goes to `~/.llm_harness/conformance.json`. Not yet run against a real host; Codex's fail-open cases and OpenCode's plugin (which does not write the hook log) are not covered.
 
 ## Open questions
 
