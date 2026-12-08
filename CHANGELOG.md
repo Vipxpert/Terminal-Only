@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(sessions): a split's first script, the card @HANDSHAKE prints and @HELP follow the shell of the machine running the harness, so a project set up on Linux and opened from Windows through a share no longer hands the new chat a bash heredoc
+
 - feat(knowledge): `@KB add <technology>`, an entry and `@END_KB` add a pitfall to the shared library from any project (checked for every field and a new id, kept in the harness home's `kb_inbox/` and searchable at once until the harness repository folds it in); `@HELP KB` and `@HELP @KB` print the command's syntax before the catalog, and the knowledge rules name one library and how to add to it
 
 - fix(sessions): a split's output speaks to each of the two chats it is pasted into by role (the chat that sent the @SPLIT goes on and never sends the first script; a new chat takes the session and sends exactly that script), where one sentence about 'this chat' could be read by the new chat as about itself

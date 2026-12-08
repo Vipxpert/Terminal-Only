@@ -1,5 +1,5 @@
 # /llm_harness/tests/session_split_test.py
-"""Session-split test for llm_harness: @SPLIT sets up an UNCLAIMED session and hands it files the way @DELEGATE does, @NEW_SESSION sets one up with no files, both show as UNCLAIMED in the session list, the first chat that names one claims it and gets its brief and files, a split carries the new chat's first script, whose @HANDSHAKE prints the card and the rules while a plain claim does not, and a split whose files cannot move creates nothing."""
+"""Session-split test for llm_harness: @SPLIT sets up an UNCLAIMED session and hands it files the way @DELEGATE does, @NEW_SESSION sets one up with no files, both show as UNCLAIMED in the session list, the first chat that names one claims it and gets its brief and files, a split carries the new chat's first script, whose @HANDSHAKE prints the card and the rules while a plain claim does not, and a split whose files cannot move creates nothing; the first script and the handshake's card follow the shell of the machine running the harness, not a saved shell of another kind."""
 import importlib.util, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -49,6 +49,15 @@ def main():
     hh.merge_sessions("alpha", "beta")
     out = run(ws, "alpha", "@LIST_DIR /")
     check("a chat that comes back after its session was merged away is told where its work went", "=== MERGED: session alpha was taken over by beta" in out, out)
+    real = os.name
+    try:
+        os.name = "posix"
+        linux = (hh.machine_shell("powershell"), hh.machine_shell("zsh"), hh.machine_shell(""))
+        os.name = "nt"
+        windows = (hh.machine_shell("bash"), hh.machine_shell("cmd"), hh.machine_shell(""))
+    finally:
+        os.name = real
+    check("a saved shell counts only on a machine of its kind: a bash project opened from Windows gets PowerShell, and the reverse gets bash", linux == ("bash", "zsh", "bash") and windows == ("powershell", "cmd", "powershell"), str((linux, windows)))
     sys.exit(0 if all(RESULTS) else 1)
 
 

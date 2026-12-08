@@ -6018,6 +6018,16 @@ def take_back_work(reg, me, arg):
 NEW_UNCLAIMED = []
 
 
+def machine_shell(saved):
+    """The shell a script printed now should be written for: the project's saved shell when it fits the machine running this harness, else this machine's default (PowerShell on Windows, bash elsewhere)."""
+    # Comment (decision): a project set up on Linux and opened from Windows through a share (X:\vipxpert_minimal_os, 2026-12-08) kept bash as its saved shell, so a split run from Windows handed the new chat a bash heredoc PowerShell cannot run; the saved shell only counts on a machine of its own kind
+    saved = (saved or "").lower()
+    windows = saved in ("powershell", "pwsh", "cmd")
+    if os.name == "nt":
+        return saved if windows else "powershell"
+    return saved if saved and not windows else "bash"
+
+
 def first_script(shell, session, aim, workspace):
     """The first script a new chat sends to take an UNCLAIMED session, wrapped the way the syntax card wraps one for this shell; its @HANDSHAKE prints the card and the rules, so a split's output alone starts the chat."""
     shell = (shell or ("powershell" if os.name == "nt" else "bash")).lower()
@@ -6062,7 +6072,7 @@ def create_session(reg, me, kind, arg):
     print("  -> IF YOU ARE THE CHAT THAT SENT THE @SPLIT: go on with your own session and never send the script below")
     print("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session %s; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake" % name)
     print("  --- FIRST SCRIPT FOR THE NEW CHAT (session %s) ---" % name)
-    print(first_script((load_json(STATE_PATH, {}) or {}).get("shell"), name, aim, os.path.abspath(".")))
+    print(first_script(machine_shell((load_json(STATE_PATH, {}) or {}).get("shell")), name, aim, os.path.abspath(".")))
     print("  --- END OF FIRST SCRIPT ---")
     # Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
     gaps = brief_gaps(brief) if paths else []
@@ -13538,7 +13548,7 @@ def main():
     for a in P.get("kb_adds") or []:
         kb_add(a["tech"], a["text"])
     for h in P["helps"]:
-        print_help(h, state.get("shell") or shell)
+        print_help(h, machine_shell(state.get("shell") or shell))
     for arg in P["verdict_lists"]:
         list_verdicts(arg)
     ensure_merge_drivers()
@@ -13554,7 +13564,7 @@ def main():
     # Comment (decision): @HANDSHAKE is the first script of a chat started from a split's output, which never saw the handshake: this run prints what the handshake would have (the card for this machine's shell and the whole workflow and rules); a chat that began from the handshake never sends it, so nothing prints twice
     if P.get("handshake"):
         print()
-        print_card((state or {}).get("shell") or ("powershell" if os.name == "nt" else "bash"), os.path.abspath("."))
+        print_card(machine_shell((state or {}).get("shell")), os.path.abspath("."))
         print_rules_file()
     print("\n=== RUN TIME: %.1fs ===" % (time.time() - t_start))
     print_footer(state)
