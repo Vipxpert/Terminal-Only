@@ -10811,10 +10811,19 @@ def print_footer_body(state):
             pass
     # Comment (decision): the [L1-Commands] list of every unused command went (2026-12-08): names with no 'when' never led a chat to a tool; a case or a full rule now prints the syntax of the commands it names (print_named_syntax)
 
+def is_install_home(d):
+    """The user's home folder, or the folder that holds the installed harness: the .llm_harness there is the harness's own install and per-user data, never a project's state."""
+    n = os.path.normcase(os.path.abspath(d))
+    return n in (os.path.normcase(os.path.abspath(os.path.expanduser("~"))), os.path.normcase(os.path.dirname(os.path.abspath(home_dir()))))
+
+
 def registered_project(start, session):
-    """The nearest folder up from start that holds harness state, when its session registry names this session; None otherwise (no project, or a project that does not know the session)."""
+    """The nearest folder up from start that holds harness state, when its session registry names this session; None otherwise (no project, a project that does not know the session, or the home folder)."""
     d = start
     while d:
+        # Comment (invariant): the walk up from a folder that is no project reaches the home folder, whose .llm_harness is the installed harness; it is never taken as a project, so a script pasted outside every project stops instead of running against the install
+        if is_install_home(d):
+            return None
         if os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git")):
             for reg in (os.path.join(d, ".git", "llm_harness", "sessions.json"), os.path.join(d, ".llm_harness", "sessions.json")):
                 if session in (load_json(reg, {}) or {}):
@@ -13040,7 +13049,7 @@ def main():
         d = os.path.abspath(".")
         while d and not (os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git"))):
             d = os.path.dirname(d) if os.path.dirname(d) != d else ""
-        if d:
+        if d and not is_install_home(d):
             where = d
             print("  (no @WORKSPACE line: using the project this chat runs in)")
     # Comment (decision): the user pasted a script a chat handed them, inside the project, and it was refused for the missing @WORKSPACE line (2026-12-08); at the user's terminal the same folder is taken only when its session registry already holds the script's @SESSION, so a script pasted into another project still stops
