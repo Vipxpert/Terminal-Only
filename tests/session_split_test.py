@@ -28,7 +28,7 @@ def main():
     check("@SPLIT creates an unclaimed session and hands it the file", "[SESSION CREATED] beta (UNCLAIMED)" in out and "[DELEGATED] /b.py -> beta" in out, out)
     check("a split brief without decisions is flagged, with the message that adds them", "[BRIEF THIN] the brief names no decisions" in out and "@MESSAGE beta | Decisions:" in out, out)
     out = run(ws, "alpha", "@SPLIT gamma | gamma work |  | GAMMA-BRIEF")
-    check("the split carries the new chat's first script, wrapped, with its session, workspace and @HANDSHAKE", "--- FIRST SCRIPT FOR THE NEW CHAT (session gamma) ---" in out and "\n@SESSION gamma | gamma work\n@WORKSPACE " in out and "\n@HANDSHAKE\n" in out and ("\nHARNESS_EOF\n" in out or "\n'@ | " in out), out)
+    check("the split carries the new chat's first script, wrapped, with its session, workspace and @HANDSHAKE", "--- FIRST SCRIPT FOR THE NEW CHAT (session gamma) ---" in out and "IF YOU ARE THE CHAT THAT SENT THE @SPLIT" in out and "IF YOU ARE A NEW CHAT" in out and "\n@SESSION gamma | gamma work\n@WORKSPACE " in out and "\n@HANDSHAKE\n" in out and ("\nHARNESS_EOF\n" in out or "\n'@ | " in out), out)
     out = run(ws, "alpha", "@SESSIONS")
     check("both show as UNCLAIMED in the session list", out.count("UNCLAIMED, set up by alpha") >= 2 and "GAMMA-BRIEF" in out, out)
     out = run(ws, "beta", "@LIST_DIR /")

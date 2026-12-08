@@ -6049,9 +6049,11 @@ def create_session(reg, me, kind, arg):
             mine["waiting"] = [w for w in mine["waiting"] if w not in moving]
             reg[name]["waiting"] = moving
     reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
-    # Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat
+    # Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat; it speaks to each of the two chats it is pasted into by role, since a bare 'this chat' read in the new chat named the wrong one (user, 2026-12-08)
     NEW_UNCLAIMED.append(name)
-    print("  [SESSION CREATED] %s (UNCLAIMED): %s%s -> a new chat takes it: the user pastes this output into a new chat too, and that chat sends exactly the first script below, which prints the syntax card, the workflow and rules and the brief, so it needs no separate handshake; this chat never sends that script. A chat that reads this with no harness rules in its context is that new chat: send exactly that script and nothing else" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else ""))
+    print("  [SESSION CREATED] %s (UNCLAIMED): %s%s. The user pastes this output into two chats, and each does only its own part:" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else ""))
+    print("  -> IF YOU ARE THE CHAT THAT SENT THE @SPLIT: go on with your own session and never send the script below")
+    print("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session %s; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake" % name)
     print("  --- FIRST SCRIPT FOR THE NEW CHAT (session %s) ---" % name)
     print(first_script((load_json(STATE_PATH, {}) or {}).get("shell"), name, aim, os.path.abspath(".")))
     print("  --- END OF FIRST SCRIPT ---")
