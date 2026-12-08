@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(knowledge): `@KB add <technology>`, an entry and `@END_KB` add a pitfall to the shared library from any project (checked for every field and a new id, kept in the harness home's `kb_inbox/` and searchable at once until the harness repository folds it in); `@HELP KB` and `@HELP @KB` print the command's syntax before the catalog, and the knowledge rules name one library and how to add to it
+
 - fix(sessions): a split's output speaks to each of the two chats it is pasted into by role (the chat that sent the @SPLIT goes on and never sends the first script; a new chat takes the session and sends exactly that script), where one sentence about 'this chat' could be read by the new chat as about itself
 
 - feat(swarm): `harness.py --conformance <host> [<host> ...] [--host-cmd "<command with {prompt}>"]` checks that a host's headless worker is guarded before the swarm may use it: two fresh workers (`claude -p`, `codex exec`, `opencode run`, `agy -p` by default) in a throwaway Terminal-Only project (a git repository when git is installed) are asked to run a plain shell command and a harness script, and the verdict says whether the command ran, whether the guard refused it (a denial in the hook log, or a guard refusal the worker quotes on its own GUARD SAID line, never an echoed allow reason; the PreToolUse hook now logs each decision to `LLM_HARNESS_HOOK_LOG` when that is set), whether the harness call ran and whether the two workers had different session ids; verdicts per host and version are kept in `~/.llm_harness/conformance.json`

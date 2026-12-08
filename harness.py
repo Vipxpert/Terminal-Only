@@ -1146,6 +1146,13 @@ def parse_payload(txt):
             P["probes"].append(arg)
         elif d == "HELP":
             P["helps"].append(arg)
+        elif d == "KB" and re.match(r"(?i)^add\s+\S", arg) and any(l.rstrip() == "@END_KB" for l in lines[i + 1:]):
+            # Comment (decision): the owner wants no separate command for adding knowledge (2026-12-08): '@KB add <technology>', the entry and @END_KB is a form of @KB, the command a chat already uses on the library; without @END_KB the line stays a search
+            j = i + 1
+            while lines[j].rstrip() != "@END_KB":
+                j += 1
+            P.setdefault("kb_adds", []).append({"tech": arg.strip()[3:].strip(), "text": "\n".join(lines[i + 1:j])})
+            i = j
         elif d == "KB":
             P["helps"].append("KB " + arg)
         elif d == "PLAYBOOK":
@@ -11270,12 +11277,13 @@ def knowledge_dir():
     return os.environ.get("LLM_HARNESS_KNOWLEDGE") or os.path.join(os.path.dirname(os.path.abspath(SELF_PATH)), "knowledge")
 
 def kb_entries(folder=None):
-    """[{tech, id, file, detect, <fields>}] from the knowledge files. A file may start with '# tech: <name>' (default: the file name) and '# detect: <words>' (how to tell that a project uses the technology, see kb_active); an entry starts with '## <id>' and continues with 'key: value' lines (keys in KB_FIELDS); a line indented by two spaces continues the previous value."""
+    """[{tech, id, file, detect, <fields>}] from the knowledge files. A file may start with '# tech: <name>' (default: the file name) and '# detect: <words>' (how to tell that a project uses the technology, see kb_active); an entry starts with '## <id>' and continues with 'key: value' lines (keys in KB_FIELDS); a line indented by two spaces continues the previous value. The default call adds the entries waiting in the inbox ('@KB add'), except those whose id the library already has."""
+    lib = folder is None
     folder, out = folder or knowledge_dir(), []
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith(".txt"))
     except OSError:
-        return out
+        names = []
     for name in names:
         try:
             with open(os.path.join(folder, name), "r", encoding="utf-8", errors="replace") as f:
@@ -11283,6 +11291,10 @@ def kb_entries(folder=None):
         except OSError:
             continue
         out += kb_parse_text(text, name)
+    if lib:
+        # Comment (invariant): an entry folded into the library keeps its id, so the inbox copy drops out here instead of showing twice or tripping the repeated-id check
+        have = set(e["id"] for e in out)
+        out += [dict(e, inbox=True) for e in kb_entries(kb_inbox_dir()) if e["id"] not in have]
     return out
 
 def kb_parse_text(text, name):
@@ -11486,6 +11498,36 @@ def kb_library():
     return _KB_LIBRARY[0]
 
 
+def kb_inbox_dir():
+    """Entries added with '@KB add' from any project wait here, under the harness home, until the harness repository's chat folds them into knowledge/<technology>.txt (LLM_HARNESS_KB_INBOX moves it)."""
+    return os.environ.get("LLM_HARNESS_KB_INBOX") or os.path.join(home_dir(), "kb_inbox")
+
+
+def kb_add(tech, text):
+    """'@KB add <technology>', the entry, @END_KB: check the entries and keep them in that technology's inbox file, searchable at once; nothing is written when any problem shows."""
+    # Comment (decision): a chat in another project had no way to write into the harness repository's knowledge folder and fell back to a copy-paste block (2026-12-08); the inbox lives in the harness home, so no project's git or scope is touched, and the harness repository's chat folds it in and commits it
+    name = re.sub(r"[^a-z0-9_.+-]+", "-", tech.lower()).strip("-.")
+    print("\n=== KB ADD: %s ===" % (tech or "?"))
+    new = kb_parse_text(text, (name or "unknown") + ".txt")
+    probs = [] if name else ["no technology: '@KB add <technology>' names the library file it belongs to (vite, python, unity ...)"]
+    probs += [] if new else ["no entry: start it with a line '## <id>' (lowercase words joined by hyphens), then one 'field: value' line per field"]
+    probs += kb_format_problems(text)
+    known = set(e["id"] for e in kb_entries())
+    probs += ["%s: this id is already in the library; read it with @KB %s and add only what it lacks, under a new id" % (e["id"], e["id"]) for e in new if e["id"] in known]
+    if probs:
+        print("  [KB REFUSED] nothing was added: %s" % " | ".join(probs[:8]))
+        return
+    lib_tech = next((e["tech"] for e in kb_entries(knowledge_dir()) if e["file"] == name + ".txt"), name)
+    folder = kb_inbox_dir()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name + ".txt")
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(("" if os.path.getsize(path) else "# tech: %s\n" % lib_tech) + "\n" + text.strip("\n") + "\n")
+    del _KB_LIBRARY[:]
+    working_set_add("kb", [e["id"] for e in new])
+    print("  [KB ADDED] %s, kept in %s and searchable now with @KB; a chat in the harness repository folds it into knowledge/%s.txt and commits it, which is how it reaches other machines" % (", ".join(e["id"] for e in new), path, name))
+
+
 def kb_touch(rels):
     """A file a script read or changed shows which library technologies it uses (the same detection as the project-wide [KNOWLEDGE] line, applied to that file): name the entries of that technology this session read or added before, or, with none, say the library has some; one line per technology per rules window, and the unread hint once per session."""
     if not CURRENT_SESSION or not HARNESS_DIR:
@@ -11665,6 +11707,8 @@ def print_kb(words):
         techs.setdefault(e["tech"], []).append(e)
     active = kb_active(entries)
     if not words.strip():
+        # Comment (decision): @HELP KB and @HELP @KB both land here, and a chat looking for how to add an entry found only the catalog (2026-12-08), so the command's own card line comes first
+        print("\n".join(help_lines(["@KB"], None)))
         print("  pitfalls that AIs keep falling into, by technology; search with @HELP KB <technology or symptom words> (add the word all to include technologies this project does not use, obsolete for retired entries):")
         for t in sorted(techs):
             print("    %-22s %d entr%s%s" % (t, len(techs[t]), "y" if len(techs[t]) == 1 else "ies", ("   [used here: %s]" % active[t]) if t in active else ""))
@@ -11849,7 +11893,7 @@ def print_named_syntax(text, shell):
     if not named:
         return
     entries = card_entries(shell)
-    # Comment (invariant): only a command with a card line of its own can be printed or named as printed; @KB, @PLAYBOOK, @ASK_USER and the like have none (the text naming them shows their use, @HELP KB and @HELP PLAYBOOK list theirs), and naming them as already printed sent a chat looking for syntax it never saw
+    # Comment (invariant): only a command with a card line of its own can be printed or named as printed; @PLAYBOOK, @ASK_USER and the like have none (the text naming them shows their use, @HELP KB and @HELP PLAYBOOK list theirs), and naming them as already printed sent a chat looking for syntax it never saw
     carded = set().union(*(n for n, _ in entries))
     named = [d for d in named if d in carded]
     # Comment (decision): kept per rules window, not per chat: a full rules print (a new prompt window or a compaction) empties the working set, and that is exactly when the syntax has to come back
@@ -11992,6 +12036,7 @@ def print_card(shell, workspace):
   @GUIDE [off]                                    makes this session the project's guide (one at a time, optional): it claims only docs/ (plans, the tree, HTML prototypes), never code, and every other chat's footer names it for cross-worker, architecture, data-ownership and direction questions; @GUIDE off ends the role
   @NOTE_ADD <text>                                adds a persistent workspace note; '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
+  @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry; '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
   @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded
   @RULE_DISCARD <id> | <why>                      drops an advisory rule from this session's rules print, with the reason (standing rules are refused)
   @RULES                                          lists the advisory rules with their state and reasons
@@ -13490,6 +13535,8 @@ def main():
         timed(attached_read, run_probe, pr)
     # Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
     wait_for_messages(P)
+    for a in P.get("kb_adds") or []:
+        kb_add(a["tech"], a["text"])
     for h in P["helps"]:
         print_help(h, state.get("shell") or shell)
     for arg in P["verdict_lists"]:
