@@ -1,0 +1,54 @@
+# Plan: the auto-shell swarm
+
+A living decision record (from `@PLAYBOOK plan-project`). It holds decisions, milestones and open questions, not every requirement: those go in the milestone's Todo notes.
+
+## Vision
+
+The user hands one request to a leader chat. The leader decides the topology itself (how many workers and advisors, their roles, how they are grouped and who talks to whom), opens a worker session for each piece, lets them run in parallel in auto-shell, and closes them when done. The user reviews one checkpoint at the end. The owner's bar: a leader that can open and close sessions is enough for the swarm to be real; everything else builds on that.
+
+Non-goals:
+- workers that spawn workers (depth stays 1);
+- any push from the swarm, or any permission-bypass mode (`--dangerously-skip-permissions`, `opencode --auto`);
+- host-native subagents as workers;
+- a worker trusted only because its CLI started.
+
+## Decisions
+
+1. **A worker is a separate headless host process**, launched by the harness: `claude -p`, `codex exec`, `opencode run` (with `--standalone`), `agy -p`. Rejected: the host's own subagents (auto-shell refuses them, they get no host session id of their own to brief, scope or trust, and Codex subagent hooks report the parent's session id); chats the user opens by hand (kept as the fallback through a split's output, which now starts a chat by itself). Revisit when a host's headless path fails the conformance test.
+2. **Trust is granted once for the swarm.** The user's one grant at the terminal covers the leader and every worker it opens, with the same sandbox; only the leader opens workers. Rejected: a grant per worker (one terminal question per worker defeats the swarm). Revisit if a worker host cannot run inside the sandbox.
+3. **The leader decides the topology alone, within the user's caps**: the most workers at a time and a total budget (scripts or tokens). Rejected: the user approving each topology. Revisit if leaders over-split work in practice.
+4. **Isolation**: each worker gets its own git worktree and branch and an exclusive scope; the leader merges a worker's branch with `@GIT_MERGE` once its checks pass, and the user reviews one checkpoint. Rejected: workers sharing the leader's checkout (scopes alone do not stop a `@RUN` from writing elsewhere).
+5. **Who talks to whom**: a worker messages only its group's leader or advisor (`@MESSAGE`); the leader can message anyone. Rejected: all-to-all.
+6. **Host and model per role**, chosen by the leader among the hosts that passed conformance (a cheap model for sweeps, a strong one for design and review).
+7. **Failure**: a worker that meets a refusal it cannot settle, or runs out of budget, stops and reports to the leader, which reassigns or reopens the work.
+
+## Evidence (relayed by the user from ChatGPT's search, 2026-12-08)
+
+- Headless modes and guard hooks: Claude Code `claude -p` (PreToolUse; a Windows denial test passed on 2.1.336, an older Windows release had a reported regression); Codex `codex exec` (PreToolUse on local shell, exec, apply_patch and MCP paths; hooks must be trusted, and a hook timeout, error or malformed answer can let the tool run); OpenCode `opencode run` (V2 `execute.before`, expected but not documented for every headless setup); Antigravity `agy -p` (PreToolUse documented for the CLI, not promised for every headless run).
+- Worker identity: `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` (root `CODEX_SESSION_ID`), `OPENCODE_SESSION_ID`, and for Antigravity the hook input's `conversationId` (`ANTIGRAVITY_CONVERSATION_ID` is reported but not in the official docs).
+- None of this is checked on this machine yet: milestone 1 does that.
+
+## Milestones
+
+1. **Host conformance** (the riskiest unknown first). Done when:
+   - a conformance run launches a fresh headless process per installed host in a disposable project, and the guard hook denies a harmless command before it runs, with no side effect;
+   - two workers launched one after the other report different session ids, also after the host restarts;
+   - Codex's hook timeout and malformed answer are shown to fail closed, or Codex is marked not eligible;
+   - the result is recorded per host and version in `adapters/capabilities.json`, and only passing hosts are eligible as workers.
+2. **Open and close one worker** (depends on 1). Done when:
+   - the leader opens a Claude Code worker on a new session in its own worktree, with the swarm's trust, and the worker works, commits on its branch and messages the leader;
+   - the leader closes it: the process stops, its scope is freed and its branch stays for the merge.
+3. **Topology and caps** (depends on 2). Done when the leader opens several workers in groups with roles, the user's caps are enforced (a worker over budget stops), and one status view lists every worker with its state, budget used and last message.
+4. **Merge and one review** (depends on 3). Done when the leader merges passing worker branches and `--trust review` shows one checkpoint with each worker's commits.
+5. **More hosts** (depends on 1 per host). Done when a Codex, OpenCode or Antigravity worker passes milestone 2's test.
+
+## Progress
+
+- 2026-12-08: plan written; the owner accepted decisions 2 to 7 as recommended and decision 1 from the research. A split's output now starts a new chat by itself (c7524b9), which is the manual fallback for opening a session.
+
+## Open questions
+
+- A headless run answers one prompt and exits: does a worker run its whole task in one prompt, or does the leader resume it (`claude -p --resume`, `codex exec resume`) for each message?
+- On Windows, how the harness starts, watches and stops a detached worker process, and where its output goes (a log file the leader probes).
+- How a worker's token use is counted when no paste happens (the host's own usage output, or the harness output it received).
+- The directive names: `@SESSION_OPEN` / `@SESSION_CLOSE` (or an extension of `@SPLIT` and `@SESSION_END`) are proposals until milestone 2.

@@ -49,6 +49,7 @@
     ├── clone-project.txt (an advisor cloning a project: claim only docs/, attach the source read-only with @ATTACH, write requirements into the clone folder, builders ask the advisor by message)
     ├── resume.txt (continue another chat's work that ran out of room: find its session, read its whole state in one script, report before acting, continue only after the owner agrees, return or message when stopping)
 ├── docs/backlog.md (What is known to be missing, deferred, unverified or worth doing so nothing lives only in a chat; the AI adds a line in the script that leaves something undone, the review playbook reads it before work is called complete, and the owner reorders or deletes lines freely)
+├── docs/plan.md (The auto-shell swarm plan as a decision record: a leader opens and closes headless worker sessions; decisions with rejected alternatives, host evidence, milestones starting with host hook conformance, open questions)
 ├── docs/repeat-less.md (What the harness says once per rules window, what a full print brings back after compaction, and each refused or deferred idea with its reason)
 ├── docs/auto-shell.md (Auto-shell in detail: compaction-aware rules, host identity, trust with its sandbox and checkpoint, refusals, each adapter, the escape-route table adapter_table_test checks, live trials)
 ├── docs/reference.md (Reference moved out of the README: safety model, project memory and machine state, languages, knowledge library, planning and backlog, code graph, rules)
