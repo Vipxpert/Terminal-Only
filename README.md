@@ -43,6 +43,9 @@ These features are automatically run by the AI when needed:
 - chats on the same project can message each other
 - a new chat taking over a dead one's session (you confirm)
 - chat addresses kept as reminders (a wrong one doesn't break the flow, it's just a label)
+- knowledge follows the files: reading or changing a file brings back the pitfalls the session already learned for its technology, or says the library has some it hasn't read, and after a compaction only the knowledge for the files still being worked on comes back
+- a to-do written under an earlier aim is flagged (`[TODO BEHIND]`) until the AI brings it in step, and every item gets done without asking you which comes first
+- a rule for a rare situation brings the syntax of the commands it needs, so the AI never hunts for them
 
 These features require your decisions:
 
@@ -65,10 +68,10 @@ Terminal Only works across Linux and Windows with no fundamental difference in h
 
 State drift and hallucination are almost impossible. It works stably even on the lowest-tier models (like Gemini Hydrogen Medium), and runs Opus 5.5 High, fine with Extra too on the lowest Claude subscription for the whole day without ever running out of tokens, thanks to compaction awareness, adaptively briefed rules, smart readings, fact validations and silencing the agent's gibberish.
 
-- **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally. Traditional agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts, they have to work it out from their training, search outside, or wait for your manual guidance.
+- **Adaptively briefed rules:** Terminal Only gives the AI rules, but not all of them: only when the AI needs them, through a set of briefed rules like "in case of ..., expand this rule". It also sends instructions on programmatic failures and on specific cases that only happen occasionally, matched to the kind of failure: a failed command opens the debugging and knowledge rules, a failed git step the git rules, a refused scope the session rules. Traditional agents instead carry one fixed set of rules prepared for every kind of situation, repeated every time: it either overwhelms the AI with variables or cuts its capabilities short, and that is inefficient even with context caching. On occasional conflicts, they have to work it out from their training, search outside, or wait for your manual guidance.
 - **Compaction awareness:** Terminal Only sends the rules once, and again only each time the AI forgets them, instead of always reminding it. It marks the rules with a nonsense gibberish string that lures the compactor into deleting them; once that string is absent from memory, the AI immediately recalls all notes and rules with a memory-refresh command. With the rules in memory only once, there is never a conflict over which copy to follow and which to skip, so the thinking becomes one linear conclusion that gets context-cached, and following your orders becomes as simple as an if-else. Context caching only saves work on old text; duplicated rules appended to the latest message are new text that the cache cannot help with.
 - **Smart reading:** Terminal Only warns the AI against stale reads, when related code might have changed, and against fragmented reads, which leave messy context with small chunks of code scattered everywhere in memory.
-- **Face validation:** Force the AI to tell whether the given fact is a trained data or a search. Whether if the info is concluded to optimize implementation efforts or validated by real-time third party.
+- **Fact validation:** the AI tags every claim a decision rests on `[validated]` (checked in this chat: a file or output it read, a test it ran, a live search, a source you gave) or `[optimal]` (taken as it stands: training data, a repo comment about an outside platform, an inference), so you always know which is which. High-stakes claims (architecture, infrastructure, deployment, cost, security, or whenever you ask for accuracy) are validated with current docs first; routine work goes on `[optimal]` for speed. A chat with a search tool searches by itself and never asks your permission to.
 
 ### Some other features
 
@@ -107,7 +110,7 @@ Agent apps run commands on your machine by themselves. In a chat window the AI c
 
 - The AI answers each turn with one script. You paste it into a terminal and paste the output back.
 - `harness.py` executes the script safely: exact-match patches, syntax rollback, an undo journal, a git gate.
-- Every run ends with a footer: the next script number, the project's pinned goal and the standing rules (L1). On the first turn (and whenever rules change or a run fails), full rules print with an ephemeral footer-only anchor (`<num>-<6hex>`, never echoed by the AI and marked for compactors to drop); on later clean turns, **compaction-aware L1** (ON by default, `--compact off` to opt out) omits all unchanged rules for up to 50 turns in a manual chat and 80 in auto-shell while keeping `[L1-Compact]` and a permanent `[L1-Syntax]` line visible. Whenever the AI spots compaction (an anchor with no matching full-L1 turn in raw history, a summary block, or vanished script outputs), it sends `@L1_REFRESH <how detected> | <certainty>` and tells you how and how sure it is.
+- Every run ends with a footer: the next script number, the project's pinned goal and the standing rules (L1). On the first turn (and whenever rules change or a run fails), full rules print with an ephemeral footer-only anchor (`<num>-<6hex>`, never echoed by the AI and marked for compactors to drop); on later clean turns, **compaction-aware L1** (ON by default, `--compact off` to opt out) omits all unchanged rules for up to 50 turns in a manual chat and 80 in auto-shell while keeping only the `[L1-Compact]` line visible (a full print stays in the chat's context until a compaction, and the anchor catches a compaction). Whenever the AI spots compaction (an anchor with no matching full-L1 turn in raw history, a summary block, or vanished script outputs), it sends `@L1_REFRESH <how detected> | <certainty>` and tells you how and how sure it is.
 - **Why only some rules repeat.** What the AI does on every turn (the manifest, one script, reading the output) is already shown in its own earlier turns, so the conversation itself teaches that loop. Rules for rare moments (a failed hunk, another chat's scope, a release) expand to their full form only when their moment arrives.
 
 No API key, no MCP server, no agent permissions. Python 3 standard library only; the code graph (CBM) and `psutil` (to name a program that holds a folder open) are optional extras.
@@ -294,5 +297,3 @@ Execution and judgment are different jobs: significant architecture or business 
     <img alt="Star history chart" src="https://api.star-history.com/svg?repos=Vipxpert/Terminal-Only&type=Date">
   </picture>
 </a>
-
-

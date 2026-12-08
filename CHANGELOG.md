@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(readme): the README, docs/reference.md and docs/repeat-less.md describe the `[validated]` / `[optimal]` claim tags and searching without permission, knowledge brought back by the files a script touches (`[KB HELD]`, `[KB UNREAD]`, the restore line), `[TODO BEHIND]` and the no-needless-questions scope rule, brief rules expanding by failure kind, and compact turns that repeat only `[L1-Compact]`
+
 - fix(rules): a chat with a search tool searches on its own, and a search never needs the user's permission or becomes a question; a turn with no search tool says so in one line and goes on with the claim `[optimal]` (no edit rests on it), naming the one fact for the user to look up only when the decision cannot wait, where the rules used to say HALT and ask the user
 
 - feat(rules): every decision-relevant claim is tagged `[validated]` (checked in this chat: a file or output read, a test run, a live search or doc, a source the user gave) or `[optimal]` (used as it stands: training, a repo comment about something outside it, an inference, an earlier chat's note), with its source in a few words; a comment in the repo proves only what the repo says, never that an outside platform still behaves so; this replaces the five tags seen / tested / recalled / inferred / reported and `[recalled, unsearched]`

@@ -18,7 +18,7 @@ Inside a window, anything that was explained is not explained again. A full prin
 ## Built
 
 1. **A new host chat gets the full rules.** A session briefed in one host chat kept that chat's anchor. A second chat on the same session (another window, a rewind, `/clear`) was told "11 unchanged standing rules omitted" with no rules in its own context. This was seen at G-475 and G-493. A changed host session id now counts as a compaction. The run prints `[NEW CHAT: ...] -> full L1 for this chat`, with the rules, the notes and the footer explanations.
-2. **The case index stays in view.** `[L1-Cases]` lists the triggers ("when ... send @HELP CASE <name>"). It is the only part of the rules that must stay visible for a case to open at all, so compact turns no longer hold it back.
+2. **The case index prints with the rules.** `[L1-Cases]` lists the triggers ("when ... send @HELP CASE <name>"). Compact turns once kept it (and the `[L1-Syntax]` line) in view. A full print stays in the chat's context until a compaction, and the anchor catches a compaction, so both now print with the full rules and when they change, like every other rule; only `[L1-Compact]` repeats.
 3. **Footer lines explain themselves once per window.** Each line prints its explanation the first time in a window. After that it prints only its tag and its specifics:
    - CHECKPOINT;
    - TRUSTED BY THE USER;
@@ -32,7 +32,7 @@ Inside a window, anything that was explained is not explained again. A full prin
 4. **A full print restores what the chat was using.** Before `[L1-Compact] full L1 printed`, the `[L1-Restore]` line gives back:
    - the explanation of an event tag the previous run showed, such as `[REVISIT]`, if this output does not explain it already. State lines (checkpoint, trust, install, session list) are not restored: one this print does not show no longer applies;
    - the cases opened since the last full print (`@HELP CASE <name>`);
-   - the knowledge entries read since then (`@KB <id>`).
+   - the knowledge entries read (`@KB <id>`) or added since then, and entries held from an earlier window when a file of their technology was touched since (the rest are counted).
 
    The list then starts over. Whatever is not reopened or reread drops off at the next full print, so unused knowledge stops following the chat around.
 5. **`@HELP TAG [name]`** explains one footer tag, or lists them all. The compact line now ends with "a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several".
