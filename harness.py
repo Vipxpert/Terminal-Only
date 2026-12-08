@@ -5522,6 +5522,12 @@ def apply_scope_change(P):
         return
     with state_lock():
         reg = load_json(sessions_path(), {})
+        # Comment (decision): closing a worker reuses @SESSION_END (decision 8 of docs/plan.md, no new command); it is decided here against the roster, never at parse time, so '@SESSION_END done' and the like still end the sender's own session as before
+        word = P["session_end"].strip() if isinstance(P["session_end"], str) else ""
+        worker = (load_json(swarm_path(), {}) or {}).get(word) if word else None
+        if worker and worker.get("leader") == me and worker.get("state") == "running":
+            swarm_close(reg, me, word)
+            P["session_end"] = None
         rec = reg.setdefault(me, {})
         if (P["session_end"] or P["scope_end"]) and rec.get("inherited") and not re.search(r"\b(drop|handover)\b", str(P["session_end"] or P["scope_end"]).lower()):
             print("  [RELEASE REFUSED] this session still holds work other chats delegated to it: %s" % "; ".join("%s (from %s)" % (i["task"], i["from"]) for i in rec["inherited"][:4]))
@@ -6038,9 +6044,170 @@ def first_script(shell, session, aim, workspace):
     return "\n".join(["%s << 'HARNESS_EOF'" % call] + body + ["HARNESS_EOF"])
 
 
+SWARM_CAP = 2
+# Comment (decision): a worker gets the leader's task through this prompt and starts by claiming its session with the same first script a split prints, so it is briefed by the harness like any new chat; it reports back to the leader with @MESSAGE (decision 8 of docs/plan.md)
+SWARM_PROMPT = ("You are swarm worker {name}, opened by the leader session {leader} of a Terminal-Only project. Your folder is its own git worktree on branch {branch}. "
+                "Your task: {aim}. Brief from the leader: {brief}\n"
+                "Work only through the harness, as its rules say. First send exactly this script with your shell tool, and nothing before it:\n{script}\n"
+                "Then do the task, committing verified work with @GIT_COMMIT on your branch. When the task is done or you are blocked, send @MESSAGE {leader} | <what you did and what is left> | wait none, and end your reply.")
+
+
+def swarm_path():
+    """The swarm roster, in the repository's shared git folder, so the leader's checkout and every worker's worktree read the same one."""
+    return os.path.join(SHARED_DIR, "swarm.json")
+
+
+def pid_alive(pid):
+    """Whether a process id still runs (a zombie, which a container's first process may never reap, counts as ended)."""
+    if not pid:
+        return False
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % int(pid), "/NH"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return re.search(r"\b%d\b" % int(pid), out) is not None
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open("/proc/%d/stat" % int(pid)) as f:
+            return f.read().rsplit(")", 1)[-1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def pid_stop(pid):
+    """Stop a worker's run with the processes it started: taskkill /T on Windows, its process group elsewhere."""
+    # Comment (constraint): a host CLI starts its own children (a shell per tool call), so stopping only the top process would leave them running; on Windows taskkill /T takes the tree, elsewhere the worker was started in its own session, so its process group is the tree
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        return
+    import signal
+    try:
+        os.killpg(int(pid), signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def swarm_gate(reg, me, host, paths):
+    """Why this chat may not open a worker now, or None: depth 1, the user's trust, a host that passed conformance, the cap, and no uncommitted work in the files the worker takes."""
+    if os.environ.get("LLM_HARNESS_SWARM_WORKER"):
+        return "a swarm worker cannot open workers (the swarm is one level deep)"
+    if MODE != "git":
+        return "workers need git, since each gets its own worktree and branch"
+    if not trust_for(me):
+        return "only a chat the user trusted at the terminal (--trust) opens workers, since a worker works under that trust"
+    if host not in CONFORMANCE_HOSTS:
+        return "no host named %s (hosts: %s)" % (host, ", ".join(sorted(CONFORMANCE_HOSTS)))
+    verdict = ((load_json(os.path.join(home_dir(), "conformance.json"), {}) or {}).get(host) or {}).get("verdict")
+    if verdict != "PASS":
+        return "%s has not passed the conformance check on this machine (verdict: %s): the user runs --conformance %s first" % (host, verdict or "never run", host)
+    roster = load_json(swarm_path(), {}) or {}
+    live = [n for n, w in roster.items() if w.get("leader") == me and w.get("state") == "running" and pid_alive(w.get("pid"))]
+    if len(live) >= SWARM_CAP:
+        return "this leader already runs %d workers (%s), the most at a time for now; close one with @SESSION_END <worker> first" % (len(live), ", ".join(live))
+    # Comment (invariant): the worker's worktree starts from the last commit, so uncommitted changes in the files it takes would stay behind in the leader's checkout, unseen by the worker
+    # Comment (decision): git status, not the harness's own edit record, since a change made by any means (a tool, the user's editor) stays behind just the same
+    dirty = [l[3:].strip().strip('"') for l in run_git(["status", "--porcelain", "--"] + paths)[1].splitlines() if l.strip()] if paths else []
+    if dirty:
+        return "uncommitted changes in files the worker would take (%s): the worker starts from the last commit, so commit them first" % ", ".join("/" + d for d in dirty[:6])
+    return None
+
+
+def swarm_worktree(me, name):
+    """A new worktree for a worker, next to the project in <project>.swarm/<name>, on branch swarm/<leader>/<name> from this checkout's HEAD (the trust checkpoint), so the leader merges it into the checkpoint the user reviews. -> its record, or why not."""
+    # Comment (decision): the harness makes the branch and worktree itself, though a trusted chat's own @GIT_BRANCH and @GIT_WORKTREE are refused: the user's one trust grant covers the workers the leader opens (decision 2 of docs/plan.md), and the names are fixed here, never the chat's
+    root = os.path.abspath(".")
+    path = os.path.join(os.path.dirname(root), os.path.basename(root) + ".swarm", name)
+    branch = "swarm/%s/%s" % (me, name)
+    if os.path.exists(path):
+        return "the folder %s already exists (an earlier worker's worktree): pick another name" % path
+    if run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + branch])[0] == 0:
+        return "the branch %s already exists: pick another name" % branch
+    rc, out = run_git(["worktree", "add", "-q", "-b", branch, path, "HEAD"])[:2]
+    if rc != 0 or not os.path.isdir(path):
+        return "git worktree add failed: %s" % (str(out).strip() or rc)
+    gd = subprocess.run(["git", "-C", path, "rev-parse", "--absolute-git-dir"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode("utf-8", "replace").strip()
+    return {"path": path, "branch": branch, "git_dir": gd}
+
+
+def swarm_worktree_remove(wt):
+    run_git(["worktree", "remove", "--force", wt["path"]])
+    run_git(["branch", "-D", wt["branch"]])
+
+
+def swarm_launch(reg, me, name, aim, brief, host, wt):
+    """Start a worker: its session seeded UNCLAIMED in the worktree's own registry (sessions stay per worktree), the host CLI started detached in the worktree with the leader's task, its output in a log, and the worker added to the roster. Call inside state_lock, after create_session set up the session here."""
+    import shlex
+    wreg_path = os.path.join(wt["git_dir"], "llm_harness", "sessions.json")
+    os.makedirs(os.path.dirname(wreg_path), exist_ok=True)
+    wreg = load_json(wreg_path, {}) or {}
+    wreg[name] = {k: reg[name][k] for k in ("aim", "brief", "created_by", "last_active", "last_script", "scope", "handoff") if k in reg[name]}
+    wreg[name].update(unclaimed=True, swarm={"leader": me, "host": host})
+    save_json(wreg_path, wreg)
+    script = first_script(machine_shell((load_json(STATE_PATH, {}) or {}).get("shell")), name, aim, wt["path"])
+    prompt = SWARM_PROMPT.format(name=name, leader=me, branch=wt["branch"], aim=aim, brief=brief, script=script)
+    # Comment (decision): LLM_HARNESS_SWARM_HOST_CMD replaces the host's command line, as --host-cmd does for --conformance, so tests run a fake host
+    override = os.environ.get("LLM_HARNESS_SWARM_HOST_CMD")
+    template = shlex.split(override) if override else list(CONFORMANCE_HOSTS[host])
+    exe = host_cli_path(template[0]) or template[0]
+    cmd = [exe] + [prompt if a == "{prompt}" else a for a in template[1:]]
+    env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
+    env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
+    log = os.path.join(SHARED_DIR, "swarm", name + ".log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (recalled Windows behaviour, not yet seen with a real worker); elsewhere a new session makes the worker its own process group for pid_stop
+    detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+    roster = load_json(swarm_path(), {}) or {}
+    entry = {"leader": me, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(),
+             "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
+    try:
+        with open(log, "ab") as lf:
+            p = subprocess.Popen(cmd, cwd=wt["path"], env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach)
+        entry.update(pid=p.pid, state="running")
+    except OSError as e:
+        entry.update(pid=None, state="failed", error=str(e))
+    roster[name] = entry
+    save_json(swarm_path(), roster)
+    reg[name]["swarm"] = {"host": host, "branch": wt["branch"], "worktree": wt["path"]}
+    if entry["state"] != "running":
+        print("  [WORKER NOT STARTED] %s: %s could not start (%s); its session, worktree and branch are set up: close it with @SESSION_END %s" % (name, exe, entry.get("error"), name))
+        return
+    print("  [WORKER OPENED] %s on %s (process %d) in %s, branch %s: it claims session %s itself and reports to you with @MESSAGE; its output goes to %s; close it with @SESSION_END %s" % (name, host, entry["pid"], wt["path"], wt["branch"], name, log, name))
+
+
+def swarm_close(reg, me, name):
+    """@SESSION_END <worker> from its leader: stop the worker's run, free its scope and end its session here; its branch and worktree stay for the merge. Call inside state_lock."""
+    roster = load_json(swarm_path(), {}) or {}
+    w = roster[name]
+    was = pid_alive(w.get("pid"))
+    if was:
+        pid_stop(w["pid"])
+    w.update(state="closed", closed=time.time())
+    save_json(swarm_path(), roster)
+    freed = ((reg.get(name) or {}).get("scope") or {}).get("paths", [])
+    reg.pop(name, None)
+    if me in reg:
+        reg[me]["delegated"] = [d for d in reg[me].get("delegated", []) if d.get("to") != name]
+    wake_waiters(reg, name, freed)
+    save_json(sessions_path(), reg)
+    print("  [WORKER CLOSED] %s: %s; its scope (%s) is free; its branch %s and worktree %s stay for the merge" % (name, "its run was stopped" if was else "its run had already ended", ", ".join("/" + p for p in freed) or "none", w.get("branch"), w.get("worktree")))
+
+
 def create_session(reg, me, kind, arg):
     """@SPLIT <name> | <aim> | <paths, or nothing> | <brief>: set up a session no chat holds yet (UNCLAIMED) with an aim and a brief for the chat that will take it; a split also hands it some of this chat's files, with their uncommitted work and the waits on them, the way @DELEGATE does. Call inside state_lock."""
     parts = [x.strip() for x in arg.split("|")]
+    # Comment (decision): '| run <host>' as the last part opens the session as a swarm worker that host runs (decision 8 of docs/plan.md); it is taken off before the brief is joined, so it never reaches the worker's brief
+    run_host = None
+    if len(parts) > 4 and re.fullmatch(r"(?i)run\s+\S+", parts[-1]):
+        run_host = parts.pop().split(None, 1)[1].lower()
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -6052,11 +6219,20 @@ def create_session(reg, me, kind, arg):
         return
     aim, brief = parts[1], " | ".join(parts[need - 1:])
     paths = [x.strip().replace("\\", "/").lstrip("/") for x in parts[2].split(",") if x.strip()]
+    wt = None
+    if run_host:
+        problem = swarm_gate(reg, me, run_host, paths)
+        wt = None if problem else swarm_worktree(me, name)
+        if problem or isinstance(wt, str):
+            print("  [WORKER REFUSED] %s was not opened: %s. Nothing changed." % (name, problem or wt))
+            return
     reg[name] = {"aim": aim, "unclaimed": True, "brief": brief, "created_by": me, "last_active": time.time(), "last_script": CURRENT_SCRIPT}
     if paths:
         hand_over_work(reg, me, "%s | %s | %s" % (name, ", ".join(paths), aim))
         if not reg[name].get("inherited"):
             reg.pop(name, None)
+            if wt:
+                swarm_worktree_remove(wt)
             print("  [SPLIT REFUSED] %s was not created, since the files could not move (see the line above)" % name)
             return
         # Comment (decision): only the waits on the moved files follow the split; waits that belong to the tasks this chat keeps stay here
@@ -6066,6 +6242,9 @@ def create_session(reg, me, kind, arg):
             mine["waiting"] = [w for w in mine["waiting"] if w not in moving]
             reg[name]["waiting"] = moving
     reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
+    if wt:
+        swarm_launch(reg, me, name, aim, brief, run_host, wt)
+        return
     # Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat; it speaks to each of the two chats it is pasted into by role, since a bare 'this chat' read in the new chat named the wrong one (user, 2026-12-08)
     NEW_UNCLAIMED.append(name)
     print("  [SESSION CREATED] %s (UNCLAIMED): %s%s. The user pastes this output into two chats, and each does only its own part:" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else ""))
@@ -12151,7 +12330,7 @@ def print_card(shell, workspace):
   @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
-  @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
+  @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
   @RETURN <session> | <result>                    hands back what that session delegated to you: the files are released, the result goes to it as a note
   @BRAKE <session> | <reason>    @BRAKE_ACK       pause another session's changes until it acknowledges / acknowledge a brake on this session
   @CHAT_LINK [<address>]                          asks the user at the terminal for this chat's address (or sets it when given), replacing any old address on file; at a terminal a new session is asked once and cannot skip it
@@ -13365,6 +13544,9 @@ def main():
     if agent_mode():
         _blocked_session_ops = {"@SESSIONS", "@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@GUIDE", "@ADVISOR", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"}
         _hit = (P.get("seen") or set()) & _blocked_session_ops
+        # Comment (decision): the user asked that auto-shell chats never manage sessions (N011, S-431), and the swarm needs a leader that opens workers (decision 8 of docs/plan.md), so only '@SPLIT ... | run <host>' passes here; create_session's swarm_gate then refuses it unless this chat is trusted, is no worker itself, the host passed conformance and the cap allows
+        if "@SPLIT" in _hit and all(re.search(r"\|\s*run\s+\S+\s*$", ln) for ln in raw_txt.splitlines() if ln.strip().startswith("@SPLIT")):
+            _hit = _hit - {"@SPLIT"}
         if _hit:
             print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
             _hand = [ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in _hit]

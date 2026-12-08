@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): a trusted auto-shell leader opens a worker with `@SPLIT <name> | <aim> | <paths> | <brief> | run <host>` (its own worktree and branch, a detached host run that claims the session) and closes it with `@SESSION_END <name>`; refused for an untrusted chat, a host without a conformance PASS, a worker, past 2 at a time, or files with uncommitted changes
+
 - fix(adapters): the Claude Code hooks and the OpenCode plugin treat a git worktree of a Terminal-Only project as one (its .git is a file), so a chat or swarm worker in a worktree is guarded
 
 - fix(conformance): a host program that replies it is not signed in gets the verdict NOT SIGNED IN and the step to sign in, instead of INCONCLUSIVE

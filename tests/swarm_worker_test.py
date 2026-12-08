@@ -1,0 +1,130 @@
+# /llm_harness/tests/swarm_worker_test.py
+"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. The host is a fake. Runs the given harness."""
+import json, os, subprocess, sys, tempfile, time
+
+HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
+RESULTS = []
+SID = "11111111-2222-3333-4444-555555555555"
+IDS = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_WORKER")
+
+FAKE = r'''
+import json, os, sys, time
+name = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "none").replace("/", "_")
+with open(os.path.join(os.environ["FAKE_OUT"], name + ".json"), "w") as f:
+    json.dump({"prompt": sys.argv[-1], "cwd": os.getcwd(), "worker": os.environ.get("LLM_HARNESS_SWARM_WORKER")}, f)
+time.sleep(300)
+'''
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(ok)
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and detail:
+        print("    ..." + str(detail)[-1500:].replace("\n", "\n    "))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[-1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def main():
+    if os.name == "nt":
+        print("SKIP the swarm worker test runs on Linux or macOS (it stops fake workers by process group)")
+        return 0
+    home = tempfile.mkdtemp(prefix="harness-swarm-home-")
+    base = os.path.realpath(tempfile.mkdtemp(prefix="harness-swarm-"))
+    proj = os.path.join(base, "proj")
+    outdir = os.path.join(base, "out")
+    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(outdir)
+    fake = os.path.join(base, "fakehost.py")
+    with open(fake, "w") as f:
+        f.write(FAKE)
+    with open(os.path.join(proj, "a.txt"), "w") as f:
+        f.write("one\n")
+    for c in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@t"], ["config", "commit.gpgsign", "false"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+        subprocess.run(["git"] + c, cwd=proj, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    step = [0]
+
+    def run(lines, extra=None):
+        env = {k: v for k, v in os.environ.items() if k not in IDS}
+        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), FAKE_OUT=outdir, LLM_SKIP_DOCKER="1")
+        env.update(extra or {})
+        # Comment (constraint): the harness replays an identical script instead of running it again, so each run carries its own title
+        step[0] += 1
+        script = "@SCRIPT [P: step %d]\n@SESSION lead | lead the swarm\n@WORKSPACE %s\n%s\n" % (step[0], proj, "\n".join(lines))
+        p = subprocess.run([sys.executable, HARNESS], input=script.encode(), cwd=proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+        return p.stdout.decode("utf-8", "replace")
+
+    state = os.path.join(proj, ".git", "llm_harness")
+    roster = lambda: json.load(open(os.path.join(state, "swarm.json")))
+    reg = lambda: json.load(open(os.path.join(state, "sessions.json")))
+    run(["@LIST_DIR /"])
+    out = run(["@SPLIT w1 | write the docs | | do the docs"])
+    check("a plain @SPLIT stays refused in auto-shell", "[REFUSED] session operation @SPLIT" in out, out)
+    out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
+    check("an untrusted chat cannot open a worker", "[WORKER REFUSED] w1" in out and "trusted" in out, out)
+    with open(os.path.join(home, "trust.json"), "w") as f:
+        json.dump({os.path.normcase(os.path.realpath(proj)): {"session": "lead", "host_session_id": SID, "host": "claude-code", "since": time.time() + 3600, "until": None}}, f)
+    out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
+    check("a host with no conformance PASS cannot run a worker", "[WORKER REFUSED] w1" in out and "conformance" in out, out)
+    with open(os.path.join(home, "conformance.json"), "w") as f:
+        json.dump({"claude-code": {"verdict": "PASS"}}, f)
+    out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"], {"LLM_HARNESS_SWARM_WORKER": "x/y"})
+    check("a worker cannot open a worker (depth 1)", "[WORKER REFUSED] w1" in out and "one level deep" in out, out)
+    out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
+    check("a trusted leader opens a worker", "[WORKER OPENED] w1" in out, out)
+    wt = os.path.join(base, "proj.swarm", "w1")
+    br = subprocess.run(["git", "branch", "--list", "swarm/lead/w1"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()
+    check("it gets its own worktree and branch swarm/lead/w1", os.path.isfile(os.path.join(wt, ".git")) and "swarm/lead/w1" in br, (wt, br))
+    got = None
+    for _ in range(50):
+        if os.path.exists(os.path.join(outdir, "lead_w1.json")):
+            try:
+                got = json.load(open(os.path.join(outdir, "lead_w1.json")))
+                break
+            except ValueError:
+                pass
+        time.sleep(0.2)
+    check("the host runs in the worktree, marked as lead's worker, with the first script in its prompt", got and os.path.realpath(got["cwd"]) == os.path.realpath(wt) and got["worker"] == "lead/w1" and "@SESSION w1 | write the docs" in got["prompt"] and "@HANDSHAKE" in got["prompt"], got)
+    wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "llm_harness", "sessions.json")))
+    check("the worktree's own registry holds w1 UNCLAIMED for the worker to claim", (wreg.get("w1") or {}).get("unclaimed") is True, wreg)
+    check("the brief does not carry the run part", "run claude-code" not in (reg().get("w1") or {}).get("brief", "x"), reg().get("w1"))
+    pid1 = roster()["w1"]["pid"]
+    check("the roster records it running", roster()["w1"]["state"] == "running" and alive(pid1), roster())
+    out = run(["@SPLIT w2 | second | | do more | run claude-code"])
+    out3 = run(["@SPLIT w3 | third | | do more | run claude-code"])
+    check("a second worker opens and a third is refused (cap 2)", "[WORKER OPENED] w2" in out and "[WORKER REFUSED] w3" in out3 and "already runs 2" in out3, out + out3)
+    out = run(["@SESSION_END w1"])
+    time.sleep(0.5)
+    check("@SESSION_END <worker> closes it: run stopped, roster closed", "[WORKER CLOSED] w1" in out and not alive(pid1) and roster()["w1"]["state"] == "closed", out)
+    check("closing frees the worker's session and keeps the leader's own", "w1" not in reg() and "lead" in reg(), list(reg()))
+    br = subprocess.run(["git", "branch", "--list", "swarm/lead/w1"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()
+    check("its branch stays for the merge", "swarm/lead/w1" in br, br)
+    run(["@SCOPE edit a | a.txt"])
+    with open(os.path.join(proj, "a.txt"), "a") as f:
+        f.write("two\n")
+    out = run(["@SPLIT w4 | take a | a.txt | edit a | run claude-code"])
+    check("files with uncommitted changes cannot go to a worker", "[WORKER REFUSED] w4" in out and "commit them first" in out, out)
+    run(["@SESSION_END w2"])
+    for w in roster().values():
+        if w.get("pid") and alive(w["pid"]):
+            try:
+                os.killpg(w["pid"], 15)
+            except OSError:
+                pass
+    print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
+    return 0 if all(RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
