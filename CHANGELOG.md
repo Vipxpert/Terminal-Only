@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(sessions): a split's output alone starts the new chat: `[SESSION CREATED]` carries the new chat's first script, wrapped for this machine's shell with its `@SESSION`, `@WORKSPACE` and a new `@HANDSHAKE` line that prints the syntax card and the whole workflow and rules with the claim and the brief, so no separate handshake is needed; a chat that reads it with no rules in context is told to send exactly that script, the chat that split never sends it, and the copy line says to paste the output into both chats
+- feat(sessions): a split's output alone starts the new chat: `[SESSION CREATED]` carries the new chat's first script, wrapped for this machine's shell with its `@SESSION`, `@WORKSPACE` and a new `@HANDSHAKE` line that prints the syntax card and the whole workflow and rules with the claim and the brief, so no separate handshake is needed; a chat that reads it with no rules in context is told to send exactly that script, the chat that split never sends it, and the copy line says to paste the output into both chats ("PASTE IT INTO: the chat at ..., and a new chat to claim the split session (<name>)")
 
 - fix(rules): `[validated]` covers only what the check itself showed, and a conclusion drawn past it (a library that "ran" because its endpoint returned 200, a likely cause) is `[optimal]`; a live Gemini chat tagged both as validated
 

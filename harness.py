@@ -8601,7 +8601,7 @@ def offer_copy(paste_to=None):
         target = paste_to or ("the chat at %s" % rec["link"].strip() if valid_link(rec.get("link")) else "the chat you are working with")
         # Comment (decision): the owner asked that a split's output name both places it goes: the chat that split, and the new chat that sends the first script it carries
         if NEW_UNCLAIMED and not paste_to:
-            target += ", and a new chat for session %s, which sends the first script above" % ", ".join(NEW_UNCLAIMED)
+            target += ", and a new chat to claim the split session%s (%s)" % ("s" if len(NEW_UNCLAIMED) > 1 else "", ", ".join(NEW_UNCLAIMED))
         print("\nPASTE IT INTO: %s" % target)
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
