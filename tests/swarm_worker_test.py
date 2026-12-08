@@ -153,6 +153,8 @@ def main():
     out = run_w(wsid, None, "w1 leader off")
     check("once the leader's trust is off, the worker is not trusted", "TRUSTED BY THE USER" not in out, out)
     json.dump(saved, open(os.path.join(home, "trust.json"), "w"))
+    out = run(["@LIST_DIR /"])
+    check("the leader's footer does not list its worker as UNCLAIMED", "waiting for a new chat: w1" not in out, out)
     pid1 = roster()["w1"]["pid"]
     check("the roster records it running", roster()["w1"]["state"] == "running" and alive(pid1), roster())
     out = run(["@SPLIT w2 | second | | do more | run claude-code"])
@@ -160,7 +162,7 @@ def main():
     check("a second worker opens and a third is refused (cap 2)", "[WORKER OPENED] w2" in out and "[WORKER REFUSED] w3" in out3 and "already runs 2" in out3, out + out3)
     out = run(["@SESSION_END w1"])
     time.sleep(0.5)
-    check("@SESSION_END <worker> closes it: run stopped, roster closed", "[WORKER CLOSED] w1" in out and not alive(pid1) and roster()["w1"]["state"] == "closed", out)
+    check("@SESSION_END <worker> closes it: run stopped, roster closed, no crash after", "[WORKER CLOSED] w1" in out and "Traceback" not in out and not alive(pid1) and roster()["w1"]["state"] == "closed", out)
     check("closing frees the worker's session and keeps the leader's own", "w1" not in reg() and "lead" in reg(), list(reg()))
     check("closing drops the worker's trust entry", wkey not in trust(), list(trust()))
     br = subprocess.run(["git", "branch", "--list", "swarm/lead/w1"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()

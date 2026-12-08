@@ -5528,6 +5528,9 @@ def apply_scope_change(P):
         if worker and worker.get("leader") == me and worker.get("state") == "running":
             swarm_close(reg, me, word)
             P["session_end"] = None
+            # Comment (invariant): with no @SCOPE or @SCOPE_END in the script there is nothing more to do here; going on reached the @SCOPE branch with no scope and crashed (the owner's first real close, 2026-12-08)
+            if not P["scope_end"] and not P.get("scope"):
+                return
         rec = reg.setdefault(me, {})
         if (P["session_end"] or P["scope_end"]) and rec.get("inherited") and not re.search(r"\b(drop|handover)\b", str(P["session_end"] or P["scope_end"]).lower()):
             print("  [RELEASE REFUSED] this session still holds work other chats delegated to it: %s" % "; ".join("%s (from %s)" % (i["task"], i["from"]) for i in rec["inherited"][:4]))
@@ -6163,7 +6166,19 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     import hashlib, uuid
     token = uuid.uuid4().hex + uuid.uuid4().hex
     lead = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
-    save_trust(os.path.normcase(os.path.realpath(wt["path"])), {"session": name, "host": host, "host_session_id": None, "since": time.time(), "until": lead.get("until"), "sandbox": lead.get("sandbox"),
+    # Comment (invariant): a sandbox record names its container, and the leader's container mounts the leader's checkout, so a worker given the leader's record ran its @RUN on the wrong folder (the owner's first real worker, 2026-12-08); the worker gets its own container, rooted at its worktree, with the leader's image
+    wsb = None
+    if (lead.get("sandbox") or {}).get("image"):
+        here = os.getcwd()
+        try:
+            os.chdir(wt["path"])
+            err = sandbox_start(lead["sandbox"]["image"])
+            wsb = {"image": lead["sandbox"]["image"], "container": sandbox_name()}
+        finally:
+            os.chdir(here)
+        if err:
+            print("  [WORKER SANDBOX NOT STARTED] %s: %s; its @RUN fails until its container runs" % (name, err))
+    save_trust(os.path.normcase(os.path.realpath(wt["path"])), {"session": name, "host": host, "host_session_id": None, "since": time.time(), "until": lead.get("until"), "sandbox": wsb,
                                                                 "worker_of": {"key": trust_key(), "session": me}, "branch": wt["branch"], "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest()})
     env["LLM_HARNESS_SWARM_TOKEN"] = token
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
@@ -6176,6 +6191,8 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     roster[name] = entry
     save_json(swarm_path(), roster)
     reg[name]["swarm"] = {"host": host, "branch": wt["branch"], "worktree": wt["path"]}
+    # Comment (decision): the worker claims its session in its own worktree's registry, so here it would stay UNCLAIMED and the footer asked for a new chat to take it (seen with the first real worker)
+    reg[name]["unclaimed"] = False
     if entry["state"] != "running":
         print("  [WORKER NOT STARTED] %s: %s could not start (%s); its session, worktree and branch are set up: close it with @SESSION_END %s" % (name, exe, entry.get("error"), name))
         return
@@ -6191,7 +6208,12 @@ def swarm_close(reg, me, name):
         pid_stop(w["pid"])
     w.update(state="closed", closed=time.time())
     if w.get("worktree"):
-        save_trust(os.path.normcase(os.path.realpath(w["worktree"])), None)
+        wkey = os.path.normcase(os.path.realpath(w["worktree"]))
+        c = (((load_json(trust_path(), {}) or {}).get(wkey) or {}).get("sandbox") or {}).get("container")
+        save_trust(wkey, None)
+        if c and c != sandbox_name() and docker_installed():
+            docker_run(["rm", "-f", c], 60)
+            docker_run(["network", "rm", c + "-net"], 60)
     save_json(swarm_path(), roster)
     freed = ((reg.get(name) or {}).get("scope") or {}).get("paths", [])
     reg.pop(name, None)
