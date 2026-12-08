@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): a case opened with `@HELP CASE <name>`, or a rule printed in full with `@HELP L1-<name>`, now ends with the syntax of the commands it names (all but the `[L1-Syntax]` ones), each printed once per rules window and named instead on a later opening, so the situation and the command for it arrive together; the footer's `[L1-Commands]` list of every unused command is gone (`@HELP COMMANDS` still gives the full list)
+
+- fix(help): `@HELP <name>` prints only that command's own lines and the notes that name it, not every line that mentions it (`@HELP LIST_RECURSIVE` printed `@ATTACH`'s line and missed its own)
+
 - feat(search): `@GREP`, `@FIND` and Tree probes take a last `| skip <verdict words>` or `| only <verdict words>` (`all` = any verdict, `none` = no verdict), so a sweep searches only what is left: each hit goes by the most specific verdict covering it (file#scope, then file, then folder) among the running campaigns' verdicts and the session's own, a STALE verdict never hides anything, and the output counts what was hidden by area; the scope rule now says that the same cause found in a second place calls for one sweep over every instance, with a proposed `@CAMPAIGN` when it spans several areas
 
 - fix(probe): `@PROBE <file> | Lines | N | +0` (and `Scope | <name> | +0`) reads that one line instead of an empty range

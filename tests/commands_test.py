@@ -1,5 +1,5 @@
 # /llm_harness/tests/commands_test.py
-"""Command-list test for llm_harness: the footer lists the commands this chat has not used yet, every chat keeps its own record, and @HELP COMMANDS still gives the full list."""
+"""Command-list test for llm_harness: the footer prints no list of commands, only a pointer to @HELP COMMANDS, which gives the full list; @HELP <name> prints the lines of that command only, not every line that mentions it."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -30,24 +30,19 @@ def main():
     with open(os.path.join(WS, "a.txt"), "w") as f:
         f.write("some text here\n")
     out = run(None, "@GREP some text")
-    line = commands_line(out)
-    check("without a session the footer lists every command", line.startswith("[L1-Commands] @SCRIPT @WORKSPACE") and "@GREP" in line, line)
+    check("without a session the footer lists no commands", commands_line(out) == "" and "@SCRIPT @WORKSPACE" not in out, out[-1500:])
     out = run("alpha | look around", "@GREP some text")
-    line = commands_line(out)
-    check("a chat's footer lists only the commands it has not used yet", "not used yet in this chat:" in line and " @GREP " not in line + " " and "@SCRIPT" not in line and "@VERDICT" in line, line)
-    out = run("alpha | look around", "@FIND a.txt")
-    line = commands_line(out)
-    check("each script's commands drop out of that chat's list", "@FIND" not in line and " @GREP " not in line + " ", line)
-    out = run("beta | other work", "@LIST_DIR /")
-    line = commands_line(out)
-    check("another chat keeps its own record", "@GREP" in line and "@FIND" in line and "@LIST_DIR" not in line, line)
-    with open(os.path.join(WS, "b.txt"), "w") as f:
-        f.write("@VERDICT appears in this text line\n")
-    out = run("alpha | look around", "@TEXT_REPLACE /b.txt | expect 1 | edit", "--- [OLD TEXT] ---", "@VERDICT appears in this text line", "+++ [NEW TEXT] +++", "@VERDICT appeared in this text line", "=== [END TEXT] ===")
-    line = commands_line(out)
-    check("text inside a replacement is not counted as a used command", " @VERDICT " in line + " " and "@TEXT_REPLACE" not in line, line)
+    check("a chat's footer lists no commands either", commands_line(out) == "" and "every command: @HELP COMMANDS" in out, out[-1500:])
     out = run("alpha | look around", "@HELP COMMANDS")
     check("@HELP COMMANDS prints the full list", "=== HELP: all commands ===" in out and "@CAMPAIGN_END" in out.split("=== HELP: all commands ===")[1].split("===")[0], out)
+    out = run("alpha | look around", "@HELP LIST_RECURSIVE")
+    body = out.split("=== HELP: @LIST_RECURSIVE ===")[1].split("===")[0]
+    check("@HELP prints the lines of that command, not every line that mentions it", "@LIST_RECURSIVE /<path>" in body and "@ATTACH" not in body and "| depth N" in body, body)
+    out = run("alpha | look around", "@HELP GREP")
+    body = out.split("=== HELP: @GREP ===")[1].split("===")[0]
+    check("@HELP GREP keeps its notes and leaves out other commands' lines", "@GREP <text>" in body and "@ATTACH" not in body and "| depth N" in body, body)
+    out = run("alpha | look around", "@HELP NO_SUCH_THING")
+    check("an unknown name points to @HELP COMMANDS", "no directive named @NO_SUCH_THING" in out and "@HELP COMMANDS lists every directive" in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 

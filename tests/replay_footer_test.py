@@ -35,9 +35,9 @@ def main():
     # Comment (decision): a chat that has seen the standing rules gets the user's notes as a count ("USER NOTES: n omitted during compact L1") until @L1_REFRESH, so a note added since the original run counts as shown when its text or that count is there
     check("the replay's footer shows a note added since the original run", "A fresh note made after the first run" in again or "USER NOTES: 1 omitted during compact L1" in again, again)
     check("the replay's footer lists another session's scope set since", "beta" in again and "b.txt" in again, [l[:200] for l in again.split("\n") if "SESSION" in l or "beta" in l or "[REPLAY]" in l or l.startswith("[L1-Commands]")])
-    check("control: a normal run's footer names the session and lists the chat's own unused commands", "=== THIS SESSION: alpha" in first and "not used yet in this chat" in first, [l[:200] for l in first.split("\n") if "SESSION" in l or l.startswith("[L1-Commands]")])
+    check("control: a normal run's footer names the session and lists no commands", "=== THIS SESSION: alpha" in first and "[L1-Commands]" not in first, [l[:200] for l in first.split("\n") if "SESSION" in l or l.startswith("[L1-Commands]")])
     check("the replay's footer names this chat's own session", "=== THIS SESSION: alpha" in again, [l[:200] for l in again.split("\n") if "SESSION" in l])
-    check("the replay's command list is this chat's own, not the full list", "not used yet in this chat" in again, [l[:160] for l in again.split("\n") if l.startswith("[L1-Commands]")])
+    check("the replay's footer lists no commands either", "[L1-Commands]" not in again, [l[:160] for l in again.split("\n") if l.startswith("[L1-Commands]")])
     third = run(ws, *alpha)
     check("the replay delivers a message sent since the original run", "hello from beta after the first run" in again, [l[:200] for l in again.split("\n") if "MESSAGE" in l or "hello" in l])
     check("a second replay still shows it, since nothing has confirmed it was read", "hello from beta after the first run" in third, [l[:200] for l in third.split("\n") if "MESSAGE" in l or "hello" in l])

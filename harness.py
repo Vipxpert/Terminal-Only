@@ -10737,7 +10737,7 @@ def print_footer_body(state):
                     print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
-            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob")
+            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
     if quiet_turn:
         return
     if state is not None:
@@ -10745,12 +10745,7 @@ def print_footer_body(state):
             kb_hint()
         except Exception:
             pass
-    used = set((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("used", [])) if CURRENT_SESSION and state is not None else set()
-    if used:
-        rest = [d for d in DIRECTIVES.split() if d not in used and (d != "@ASK_USER" or auto_on()) and (d != "@MILESTONE" or is_borrower())]
-        print("[L1-Commands] not used yet in this chat: %s | %d already used | full list: @HELP COMMANDS | syntax of any one: @HELP <name>" % (" ".join(rest) or "(none: every command has been used)", len(used)))
-    else:
-        print("[L1-Commands] " + " ".join(d for d in DIRECTIVES.split() if (d != "@ASK_USER" or auto_on()) and (d != "@MILESTONE" or is_borrower())) + " | syntax of any one: @HELP <name>")
+    # Comment (decision): the [L1-Commands] list of every unused command went (2026-12-08): names with no 'when' never led a chat to a tool; a case or a full rule now prints the syntax of the commands it names (print_named_syntax)
 
 def enter_workspace(path):
     """chdir into the project a script names. Returns an error message, or None on success."""
@@ -11608,8 +11603,63 @@ def case_index(cases):
     top = ["%s: %s" % (n, t) for n, p, t, b in cases if p == "top"]
     return ("when one of these holds, first send @HELP CASE <name> and follow what it prints (a case may list sub-cases the same way): " + " | ".join(top)) if top else ""
 
-def print_case(name):
-    """@HELP CASE [name]: one case's full text and the triggers of its sub-cases, or the list of top-level cases."""
+SYNTAX_LINE_DIRECTIVES = ("@PROBE", "@XREF", "@GREP", "@HELP", "@SCRIPT", "@SESSION", "@WORKSPACE")
+
+def working_set_get(kind):
+    """What the working set holds of one kind since the last full rules print ([] without a session)."""
+    if not CURRENT_SESSION or not HARNESS_DIR:
+        return []
+    rec = load_json(sessions_path(), {}).get(CURRENT_SESSION)
+    return list(((rec or {}).get("working_set") or {}).get(kind) or []) if isinstance(rec, dict) else []
+
+def card_entries(shell):
+    """The syntax card cut into entries [(directives, lines)]: a command line belongs to the directives in its command part (before the gap that starts its description), and a '(...)' note line to the directives it names; lines indented under either continue it."""
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        print_card(shell, os.path.abspath("."))
+    entries = []
+    for ln in buf.getvalue().split("\n"):
+        s = ln.strip()
+        names = set(re.findall(r"@[A-Z][A-Z_0-9]*", s)) if s.startswith("(") else set()
+        if s.startswith("@") or names:
+            head = s if names else re.split(r"\s{2,}(?![\s@])", s, 1)[0]
+            entries.append((set(re.findall(r"@[A-Z][A-Z_0-9]*", head)), [ln]))
+        elif ln.startswith("  ") and entries:
+            entries[-1][1].append(ln)
+        else:
+            entries.append((set(), []))
+    return entries
+
+def help_lines(keys, shell):
+    """The syntax-card lines for these directives, each entry once and in card order."""
+    keys = set(keys)
+    out = []
+    for names, lines in card_entries(shell):
+        if names & keys:
+            out += lines
+    return out
+
+def print_named_syntax(text, shell):
+    """After a case or a rule printed in full: the syntax of the commands it names, each once per rules window, so the 'when' and the 'how' arrive together."""
+    # Comment (decision): the owner's design (2026-12-08): a chat should meet a command where a situation calls for it, not in a list of every command; the [L1-Syntax] commands and the script frame are always in view, so they are left out
+    named = [d for d in dict.fromkeys(re.findall(r"@[A-Z][A-Z_0-9]*", text)) if d in DIRECTIVES.split() and d not in SYNTAX_LINE_DIRECTIVES]
+    if not named:
+        return
+    # Comment (decision): kept per rules window, not per chat: a full rules print (a new prompt window or a compaction) empties the working set, and that is exactly when the syntax has to come back
+    shown = set(working_set_get("syntax"))
+    new = [d for d in named if d not in shown]
+    lines = help_lines(new, shell) if new else []
+    if lines:
+        print("  syntax of the commands named above (printed once per rules window):")
+        print("\n".join(lines))
+        working_set_add("syntax", new)
+    seen = [d for d in named if d in shown]
+    if seen:
+        print("  syntax already printed in this rules window: %s (@HELP <name> prints one again)" % " ".join(seen))
+
+def print_case(name, shell=None):
+    """@HELP CASE [name]: one case's full text, the syntax of the commands it names and the triggers of its sub-cases, or the list of top-level cases."""
     cases = l1_cases()
     if not name:
         print("\n=== CASES ===\n  " + (case_index(cases) or "no cases in workflow_commands.txt"))
@@ -11620,6 +11670,7 @@ def print_case(name):
         return
     print("\n=== CASE %s: when %s ===\n  %s" % (hit[0], hit[2], hit[3]))
     working_set_add("cases", [hit[0]])
+    print_named_syntax(hit[3], shell)
     kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0]]
     if kids:
         print("  sub-cases (when one holds, send @HELP CASE <name>): " + " | ".join(kids))
@@ -11644,7 +11695,7 @@ def print_help(name, shell):
         return
     cs = re.match(r"(?is)^@?case(?:\s+([\w-]+))?\s*$", name.strip())
     if cs:
-        print_case(cs.group(1) or "")
+        print_case(cs.group(1) or "", shell)
         return
     tg = re.match(r"(?is)^@?tags?(?:\s+(.+?))?\s*$", name.strip())
     if tg:
@@ -11665,6 +11716,8 @@ def print_help(name, shell):
             hits = []
         print("\n=== HELP: %s (full rule) ===" % key[1:])
         print("  " + (hits[0][1].strip().strip("`").strip() if hits else "no such rule in workflow_commands.txt"))
+        if hits:
+            print_named_syntax(hits[0][1], shell)
         return
     if key == "@LANGUAGES":
         print_languages()
@@ -11672,17 +11725,10 @@ def print_help(name, shell):
     if key == "@COMMANDS":
         print("\n=== HELP: all commands ===\n  " + " ".join(DIRECTIVES.split()) + "\n  syntax of any one: @HELP <name>")
         return
-    out, keep = [], False
-    for ln in buf.getvalue().split("\n"):
-        s = ln.strip()
-        if s.startswith("@"):
-            keep = re.search(r"(?<![\w@])" + re.escape(key) + r"(?!\w)", ln) is not None
-        elif not ln.startswith("  "):
-            keep = False
-        if keep:
-            out.append(ln)
+    # Comment (decision): a line used to match when it merely mentioned the directive, so @HELP LIST_RECURSIVE printed @ATTACH's line; a line now belongs to the directives in its command part (card_entries)
+    out = help_lines([key], shell)
     print("\n=== HELP: %s ===" % key)
-    print("\n".join(out) if out else "  no directive named %s in this workspace's mode -> see [L1-Commands] in the footer" % key)
+    print("\n".join(out) if out else "  no directive named %s in this workspace's mode -> @HELP COMMANDS lists every directive" % key)
 
 def print_card(shell, workspace):
     """The whole payload grammar, printed once per session by the handshake."""
