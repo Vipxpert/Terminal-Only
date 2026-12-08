@@ -21,6 +21,7 @@ Non-goals:
 5. **Who talks to whom**: a worker messages only its group's leader or advisor (`@MESSAGE`); the leader can message anyone. Rejected: all-to-all.
 6. **Host and model per role**, chosen by the leader among the hosts that passed conformance (a cheap model for sweeps, a strong one for design and review).
 7. **Failure**: a worker that meets a refusal it cannot settle, or runs out of budget, stops and reports to the leader, which reassigns or reopens the work.
+8. **The leader changes the swarm as it goes** (owner, 2026-12-08): it opens more workers, pauses or resumes one, and closes one at any time. No new command: a worker opens with `@SPLIT <name> | <aim> | <paths> | <brief> | run <host>`, and pause, resume and close go through the session commands the leader already has. Closing stops the worker's run, frees its scope and keeps its branch for the merge; deleting a branch stays with the user's review. A worker is a host session id plus headless runs the harness resumes, not one long-lived process: running = a run is alive, paused = the harness does not resume it and messages queue, closed = the session ended. The open and resume commands sit in a host table, like the conformance one, so a wrong flag is a one-entry fix. Until milestone 3 a default cap of 2 workers at a time holds, and a worker can never open one (depth 1).
 
 ## Evidence (relayed by the user from ChatGPT's search, 2026-12-08)
 
@@ -47,9 +48,11 @@ Non-goals:
 - 2026-12-08: plan written; the owner accepted decisions 2 to 7 as recommended and decision 1 from the research. A split's output now starts a new chat by itself (c7524b9), which is the manual fallback for opening a session.
 - 2026-12-08: milestone 1's tool is built and tested with a fake host: `harness.py --conformance <host> [--host-cmd "..."]` runs two headless workers in a throwaway project, the PreToolUse hook logs each decision to `LLM_HARNESS_HOOK_LOG` when set, and the verdict (PASS, FAIL, INCONCLUSIVE, NOT INSTALLED) per host and version goes to `~/.llm_harness/conformance.json`. Not yet run against a real host; Codex's fail-open cases and OpenCode's plugin (which does not write the hook log) are not covered.
 
+- 2026-12-08: the user's machine has no `claude`, `opencode` or `agy` command-line program on PATH and no Codex, so conformance reported NOT INSTALLED for every host; milestone 2 is built and tested against a fake host until the Claude Code CLI is installed and passes.
+
 ## Open questions
 
 - A headless run answers one prompt and exits: does a worker run its whole task in one prompt, or does the leader resume it (`claude -p --resume`, `codex exec resume`) for each message?
 - On Windows, how the harness starts, watches and stops a detached worker process, and where its output goes (a log file the leader probes).
 - How a worker's token use is counted when no paste happens (the host's own usage output, or the harness output it received).
-- The directive names: `@SESSION_OPEN` / `@SESSION_CLOSE` (or an extension of `@SPLIT` and `@SESSION_END`) are proposals until milestone 2.
+- Settled by decision 8: no new directive; `@SPLIT ... | run <host>` opens a worker. Still open: the exact resume flags per host (recalled, not checked), which the conformance run could settle by resuming worker 1 once.
