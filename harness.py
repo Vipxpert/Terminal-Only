@@ -7155,6 +7155,16 @@ def replay_wait_note(me):
         print("  the rule is met: the next script clears the wait (%s)" % _format_wait_requirements(w))
     else:
         print("  still waiting: the lock holds on the next script until it is met or the user types BREAK (%s)" % _format_wait_requirements(w))
+        print("  -> " + reply_rerun_hint(me))
+
+
+def reply_rerun_hint(me):
+    """The hint for a script whose message still waits on its answer: paste the same script again later and its replay brings the reply in; '' when nothing waits."""
+    # Comment (decision): the owner (2026-12-08): a script that sent a message ends before the other chat answers, so both the replay and the paste guide say how to bring the reply in without a new script
+    w = (load_json(sessions_path(), {}).get(me) or {}).get("waiting_msg") if me else None
+    if not w or _wait_status(w, me)[0]:
+        return ""
+    return "once the messaged chat answers, paste this same script into the terminal again: its replay adds the reply, so this chat gets it with no new script"
 
 
 _TYPED_KEYS = []
@@ -8621,6 +8631,9 @@ def offer_copy(paste_to=None):
         # Comment (decision): the owner asked that a split's output name both places it goes: the chat that split, and the new chat that sends the first script it carries
         if NEW_UNCLAIMED and not paste_to:
             target += ", and a new chat to claim the split session%s (%s)" % ("s" if len(NEW_UNCLAIMED) > 1 else "", ", ".join(NEW_UNCLAIMED))
+        hint = reply_rerun_hint(sess)
+        if hint:
+            target += "; " + hint
         print("\nPASTE IT INTO: %s" % target)
     else:
         print("  [NOT COPIED] %s. Select the output by hand." % how)
