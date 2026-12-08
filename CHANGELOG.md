@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): every decision-relevant claim is tagged `[validated]` (checked in this chat: a file or output read, a test run, a live search or doc, a source the user gave) or `[optimal]` (used as it stands: training, a repo comment about something outside it, an inference, an earlier chat's note), with its source in a few words; a comment in the repo proves only what the repo says, never that an outside platform still behaves so; this replaces the five tags seen / tested / recalled / inferred / reported and `[recalled, unsearched]`
+
 - fix(rules): a compact turn repeats no unchanged line of the standing rules: the case index (`[L1-Cases]`) and the syntax line (`[L1-Syntax]`) print with the full rules and when they change, like every other rule, since a full print stays in the chat's context until a compaction, which the anchor catches and answers with a full print
 
 - feat(notes): a chat's own `Todo:` note remembers the session aim it was last written under, and while the aim differs every footer adds `[TODO BEHIND]` naming the note and both aims until the chat edits it; the scope rule now says every to-do item gets done (take the top one, never ask which first), a reply never ends offering a next step that has one sensible answer, and a choice only the user can make names a default, does the shared work first and is asked once
