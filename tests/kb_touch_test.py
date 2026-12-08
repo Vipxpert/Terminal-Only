@@ -20,6 +20,10 @@ def kb_lines(out):
     return [l for l in out.split("\n") if l.startswith("  [KB HELD]") or l.startswith("  [KB UNREAD]")]
 
 
+def restore(out):
+    return next((l for l in out.split("\n") if l.startswith("[L1-Restore]")), "")
+
+
 def main():
     ws = tempfile.mkdtemp(prefix="harness-kb-touch-")
     lib = tempfile.mkdtemp(prefix="harness-kb-touch-lib-")
@@ -56,10 +60,14 @@ def main():
     o2 = run("@PROBE /app.py | Lines | all")
     o3 = run(*new("app5.py", "import demolib"))
     check("it is said once per rules window, for changes and reads alike", not kb_lines(o1) and not kb_lines(o2) and not kb_lines(o3), kb_lines(o1) + kb_lines(o2) + kb_lines(o3))
-    run("@L1_REFRESH second refresh | High", "@LIST_DIR /")
+    r2 = run("@L1_REFRESH second refresh | High", "@LIST_DIR /")
+    check("a full print brings back held knowledge whose technology a file touched since the last one", "knowledge held from earlier for what the files worked on use: demo-one" in restore(r2), restore(r2))
     o = run("@PROBE /app.py | Lines | all")
     k = kb_lines(o)
     check("a read is enough to bring it back in the next rules window", len(k) == 1 and "[KB HELD] /app.py uses demo" in k[0], o)
+    run("@L1_REFRESH third refresh | High", "@LIST_DIR /")
+    r4 = run("@L1_REFRESH fourth refresh | High", "@LIST_DIR /")
+    check("with no file of its technology touched, held knowledge is only counted", "demo-one" not in restore(r4) and "1 more entry held from earlier" in restore(r4), restore(r4))
     print("test workspace: " + ws)
     sys.exit(0 if all(RESULTS) else 1)
 

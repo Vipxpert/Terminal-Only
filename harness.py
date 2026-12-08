@@ -7574,7 +7574,7 @@ def restore_line(anchor):
         rec = reg.get(CURRENT_SESSION)
         if not isinstance(rec, dict):
             return
-        g, ws = rec.get("glossary") or {}, rec.get("working_set") or {}
+        g, ws, held = rec.get("glossary") or {}, rec.get("working_set") or {}, list(rec.get("kb_held") or [])
         if ws:
             rec["working_set"] = {}
             save_json(sessions_path(), reg)
@@ -7583,6 +7583,15 @@ def restore_line(anchor):
     parts = ["tags: " + "; ".join("%s = %s" % (k, GLOSSARY[k]) for k in tags)] if tags else []
     parts += ["cases opened: %s (@HELP CASE <name>)" % ", ".join(ws["cases"])] if ws.get("cases") else []
     parts += ["knowledge read or added: %s (@KB <id>)" % ", ".join(ws["kb"][:12])] if ws.get("kb") else []
+    earlier = [i for i in held if i not in (ws.get("kb") or [])]
+    if earlier:
+        # Comment (decision): the owner (2026-12-08) wants knowledge back by relevance: an entry held from an earlier window returns only when a file of its technology was read or changed since the last full print; the rest is a count, and kb_touch names them again once a file of theirs is touched
+        tech = {e["id"]: e["tech"] for e in kb_library()}
+        touched = set(ws.get("kb_touched") or [])
+        back = [i for i in earlier if tech.get(i) in touched]
+        rest = len(earlier) - len(back)
+        parts += ["knowledge held from earlier for what the files worked on use: %s (@KB <id>)" % ", ".join(back[:12])] if back else []
+        parts += ["%d more entr%s held from earlier, for technologies no file touched since the last full print (named again when one is)" % (rest, "y" if rest == 1 else "ies")] if rest else []
     if parts:
         print("[L1-Restore] what this session used before this full print, which a summary may have dropped: %s | reread only what the current work still needs; this list starts over now, so what is not reread drops off" % " | ".join(parts))
 
@@ -11372,6 +11381,13 @@ def kb_file_facts(rel):
 _KB_LIBRARY = []
 
 
+def kb_library():
+    """The library's entries, parsed once per run."""
+    if not _KB_LIBRARY:
+        _KB_LIBRARY.append(kb_entries())
+    return _KB_LIBRARY[0]
+
+
 def kb_touch(rels):
     """A file a script read or changed shows which library technologies it uses (the same detection as the project-wide [KNOWLEDGE] line, applied to that file): name the entries of that technology this session read or added before, or, with none, say the library has some; one line per technology per rules window, and the unread hint once per session."""
     if not CURRENT_SESSION or not HARNESS_DIR:
@@ -11379,9 +11395,7 @@ def kb_touch(rels):
     rels = [r for r in dict.fromkeys(rels) if os.path.isfile(r) and not r.replace("\\", "/").lstrip("/").startswith("knowledge/")]
     if not rels:
         return
-    if not _KB_LIBRARY:
-        _KB_LIBRARY.append(kb_entries())
-    entries = [e for e in _KB_LIBRARY[0] if not e.get("obsolete")]
+    entries = [e for e in kb_library() if not e.get("obsolete")]
     techs = {}
     for rel in rels:
         for tech, why in kb_active(entries, kb_file_facts(rel)).items():

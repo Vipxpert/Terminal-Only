@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(rules): a file a script reads or changes brings back the knowledge its technology needs (detected from its imports, extension or name, like the project-wide `[KNOWLEDGE]` line): `[KB HELD]` names the entries this session read or added before, once per rules window, and `[KB UNREAD]` says once per session that the library has entries this session has not read
+- feat(rules): a file a script reads or changes brings back the knowledge its technology needs (detected from its imports, extension or name, like the project-wide `[KNOWLEDGE]` line): `[KB HELD]` names the entries this session read or added before, once per rules window, and `[KB UNREAD]` says once per session that the library has entries this session has not read; at a full rules print (a refresh or a compaction) the `[L1-Restore]` line brings back an entry held from an earlier window only when a file of its technology was touched since, and counts the rest
 
 - fix(rules): a knowledge entry a session adds or changes is named in the `[L1-Restore]` line of its next full rules print (a refresh or a compaction), like an entry it read with `@KB`, so a summary cannot drop what the session itself learned; it drops off at the print after unless reread
 
