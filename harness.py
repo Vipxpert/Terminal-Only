@@ -1614,6 +1614,7 @@ def execute_ops(ops):
     report_removed_comments(changed, pre, rolled)
     report_removed_definitions(changed, pre, rolled)
     report_kb_format(changed, pre, rolled)
+    kb_touch([rel for rel in changed if rel not in rolled])
     report_pruned(pruned)
     suggest_line_edits(ops)
     seen = set(op["status"] for op in ops)
@@ -4280,6 +4281,7 @@ def note_inspection(rel, lines, a, b):
     """Record what a read covered; say when the same definition was read before and has not changed since (context was lost, or it is still in context)."""
     units, outside = read_units(lines, a, b)
     note_fragments(rel, lines, a, b)
+    kb_touch([rel])
     seen = [(name + "()", hashlib.sha1("\n".join(lines[s:e]).encode("utf-8", "surrogateescape")).hexdigest()) for name, (s, e) in units.items()]
     if outside:
         seen.append(("(code outside definitions)", hashlib.sha1("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()))
@@ -7552,9 +7554,14 @@ def working_set_add(kind, names):
             return
         ws = rec.get("working_set") or {}
         add = [n for n in names if n not in ws.setdefault(kind, [])]
-        if add:
+        # Comment (invariant): the working set empties at every full rules print, while kb_held keeps every entry this session read or added, so kb_touch can name them again in a later rules window
+        held = rec.get("kb_held") or []
+        keep = [n for n in names if n not in held] if kind == "kb" else []
+        if add or keep:
             ws[kind] += add
             rec["working_set"] = ws
+            if keep:
+                rec["kb_held"] = (held + keep)[-200:]
             save_json(sessions_path(), reg)
 
 
@@ -11332,13 +11339,90 @@ def kb_project_facts(root="."):
                     with open(path, "r", encoding="utf-8", errors="replace") as f:
                         for _, line in zip(range(120), f):
                             s = line.strip().lower()
-                            if s.startswith(("import ", "from ", "using ", "use ", "#include", "require", "const ", "package ", "@import")) or "require(" in s:
+                            if kb_import_line(s):
                                 imports.append((shown, s))
             except OSError:
                 continue
         if seen > 3000:
             break
     return exts, names, manifests, imports
+
+def kb_import_line(s):
+    """A stripped, lower-case source line that imports something, in the languages the library covers."""
+    return s.startswith(("import ", "from ", "using ", "use ", "#include", "require", "const ", "package ", "@import")) or "require(" in s
+
+
+def kb_file_facts(rel):
+    """kb_project_facts for one file: its extension, its name and, in a code file, its import lines among the first 120; a manifest's dependency list is left out, since it names every technology of the project and the project-wide [KNOWLEDGE] line covers those."""
+    low = os.path.basename(rel).lower()
+    ext = os.path.splitext(low)[1]
+    imports = []
+    if ext in KB_CODE_EXTS:
+        try:
+            with open(rel, "r", encoding="utf-8", errors="replace") as f:
+                for _, line in zip(range(120), f):
+                    s = line.strip().lower()
+                    if kb_import_line(s):
+                        imports.append((rel.replace("\\", "/").lstrip("/"), s))
+        except OSError:
+            pass
+    return ({ext} if ext else set()), {low}, [], imports
+
+
+_KB_LIBRARY = []
+
+
+def kb_touch(rels):
+    """A file a script read or changed shows which library technologies it uses (the same detection as the project-wide [KNOWLEDGE] line, applied to that file): name the entries of that technology this session read or added before, or, with none, say the library has some; one line per technology per rules window, and the unread hint once per session."""
+    if not CURRENT_SESSION or not HARNESS_DIR:
+        return
+    rels = [r for r in dict.fromkeys(rels) if os.path.isfile(r) and not r.replace("\\", "/").lstrip("/").startswith("knowledge/")]
+    if not rels:
+        return
+    if not _KB_LIBRARY:
+        _KB_LIBRARY.append(kb_entries())
+    entries = [e for e in _KB_LIBRARY[0] if not e.get("obsolete")]
+    techs = {}
+    for rel in rels:
+        for tech, why in kb_active(entries, kb_file_facts(rel)).items():
+            # Comment (decision): a '*' technology (chat interfaces, the compactor, starter) matches every file and would speak on every edit; the project-wide [KNOWLEDGE] line already names it
+            if why != "every project":
+                techs.setdefault(tech, rel)
+    if not techs:
+        return
+    out = []
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if not isinstance(rec, dict):
+            return
+        ws = rec.get("working_set") or {}
+        held, told = rec.get("kb_held") or [], rec.get("kb_told") or []
+        said, seen = ws.get("kb_said") or [], ws.get("kb_touched") or []
+        before = (len(said), len(seen))
+        for tech, rel in sorted(techs.items()):
+            if tech not in seen:
+                seen.append(tech)
+            if tech in said:
+                continue
+            ids = [e["id"] for e in entries if e["tech"] == tech]
+            mine = [i for i in ids if i in held]
+            # Comment (decision): the owner (2026-12-08) wants knowledge to come back when the work makes it relevant, not on every turn: an entry this session holds is named again the first time a file of its technology is touched in a rules window (a summary may have dropped it); a technology never searched gets one hint per session, so a chat meets the library where it is about to use one
+            if mine:
+                out.append("  [KB HELD] /%s uses %s: this session read or added %s before; reread one only if this work needs it (@KB <id>)" % (rel, tech, ", ".join(mine[:8])))
+            elif tech not in told:
+                out.append("  [KB UNREAD] /%s uses %s: the library has %d entr%s on it that this session has not read -> @KB %s <symptom words> before relying on it" % (rel, tech, len(ids), "y" if len(ids) == 1 else "ies", tech))
+                told.append(tech)
+            else:
+                continue
+            said.append(tech)
+        if (len(said), len(seen)) != before:
+            ws["kb_said"], ws["kb_touched"] = said, seen
+            rec["working_set"], rec["kb_told"] = ws, told
+            save_json(sessions_path(), reg)
+    for line in out:
+        print(line)
+
 
 def kb_active(entries, facts=None):
     """{technology: why} for the technologies this project seems to use. The words of a file's '# detect:' line mean: '*' always; '*.ext' a file with that extension; a file name, that file is present; any other word, a dependency name found in a manifest or an import line (the reason names that file)."""
