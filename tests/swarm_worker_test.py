@@ -11,7 +11,7 @@ FAKE = r'''
 import json, os, sys, time
 name = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "none").replace("/", "_")
 with open(os.path.join(os.environ["FAKE_OUT"], name + ".json"), "w") as f:
-    json.dump({"prompt": sys.argv[-1], "cwd": os.getcwd(), "worker": os.environ.get("LLM_HARNESS_SWARM_WORKER")}, f)
+    json.dump({"prompt": sys.argv[-1], "cwd": os.getcwd(), "worker": os.environ.get("LLM_HARNESS_SWARM_WORKER"), "token": os.environ.get("LLM_HARNESS_SWARM_TOKEN")}, f)
 time.sleep(300)
 '''
 
@@ -99,6 +99,33 @@ def main():
     wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "llm_harness", "sessions.json")))
     check("the worktree's own registry holds w1 UNCLAIMED for the worker to claim", (wreg.get("w1") or {}).get("unclaimed") is True, wreg)
     check("the brief does not carry the run part", "run claude-code" not in (reg().get("w1") or {}).get("brief", "x"), reg().get("w1"))
+    trust = lambda: json.load(open(os.path.join(home, "trust.json")))
+    wkey = os.path.normcase(os.path.realpath(wt))
+    ent = trust().get(wkey) or {}
+    check("the worker gets a trust entry under its worktree, unbound, holding only the token's hash", ent.get("session") == "w1" and ent.get("host_session_id") is None and ent.get("token_hash") and got.get("token") and got["token"] not in json.dumps(trust()), ent)
+
+    def run_w(sid, token, title):
+        env = {k: v for k, v in os.environ.items() if k not in IDS}
+        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=sid, LLM_SKIP_DOCKER="1", LLM_HARNESS_SWARM_WORKER="lead/w1")
+        if token:
+            env["LLM_HARNESS_SWARM_TOKEN"] = token
+        script = "@SCRIPT [P: %s]\n@SESSION w1 | write the docs\n@WORKSPACE %s\n@LIST_DIR /\n" % (title, wt)
+        p = subprocess.run([sys.executable, HARNESS], input=script.encode(), cwd=wt, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+        return p.stdout.decode("utf-8", "replace")
+    out = run_w("99999999-0000-0000-0000-000000000000", "wrong", "w1 wrong token")
+    check("a wrong token gets no trust and binds nothing", "TRUSTED BY THE USER" not in out and trust()[wkey].get("host_session_id") is None, out)
+    wsid = "22222222-0000-0000-0000-000000000000"
+    out = run_w(wsid, got["token"], "w1 first")
+    check("the worker's first run with its token is trusted and binds its host session id", "TRUSTED BY THE USER" in out and trust()[wkey].get("host_session_id") == wsid, out)
+    out = run_w(wsid, None, "w1 second")
+    check("later runs of the same worker chat stay trusted", "TRUSTED BY THE USER" in out, out)
+    saved = trust()
+    data = dict(saved)
+    data[os.path.normcase(os.path.realpath(proj))] = {}
+    json.dump(data, open(os.path.join(home, "trust.json"), "w"))
+    out = run_w(wsid, None, "w1 leader off")
+    check("once the leader's trust is off, the worker is not trusted", "TRUSTED BY THE USER" not in out, out)
+    json.dump(saved, open(os.path.join(home, "trust.json"), "w"))
     pid1 = roster()["w1"]["pid"]
     check("the roster records it running", roster()["w1"]["state"] == "running" and alive(pid1), roster())
     out = run(["@SPLIT w2 | second | | do more | run claude-code"])
@@ -108,6 +135,7 @@ def main():
     time.sleep(0.5)
     check("@SESSION_END <worker> closes it: run stopped, roster closed", "[WORKER CLOSED] w1" in out and not alive(pid1) and roster()["w1"]["state"] == "closed", out)
     check("closing frees the worker's session and keeps the leader's own", "w1" not in reg() and "lead" in reg(), list(reg()))
+    check("closing drops the worker's trust entry", wkey not in trust(), list(trust()))
     br = subprocess.run(["git", "branch", "--list", "swarm/lead/w1"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()
     check("its branch stays for the merge", "swarm/lead/w1" in br, br)
     run(["@SCOPE edit a | a.txt"])

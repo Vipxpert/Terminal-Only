@@ -6161,6 +6161,12 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     cmd = [exe] + [prompt if a == "{prompt}" else a for a in template[1:]]
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
     env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
+    import hashlib, uuid
+    token = uuid.uuid4().hex + uuid.uuid4().hex
+    lead = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    save_trust(os.path.normcase(os.path.realpath(wt["path"])), {"session": name, "host": host, "host_session_id": None, "since": time.time(), "until": lead.get("until"), "sandbox": lead.get("sandbox"),
+                                                                "worker_of": {"key": trust_key(), "session": me}, "branch": wt["branch"], "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest()})
+    env["LLM_HARNESS_SWARM_TOKEN"] = token
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
     # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (recalled Windows behaviour, not yet seen with a real worker); elsewhere a new session makes the worker its own process group for pid_stop
@@ -6191,6 +6197,8 @@ def swarm_close(reg, me, name):
     if was:
         pid_stop(w["pid"])
     w.update(state="closed", closed=time.time())
+    if w.get("worktree"):
+        save_trust(os.path.normcase(os.path.realpath(w["worktree"])), None)
     save_json(swarm_path(), roster)
     freed = ((reg.get(name) or {}).get("scope") or {}).get("paths", [])
     reg.pop(name, None)
@@ -9343,12 +9351,33 @@ def trust_elsewhere_line():
     print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted, they run %s --workspace '%s' --trust %s%s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), CURRENT_SESSION, (" --sandbox " + sb) if sb else "", ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else ""))
 
 
+def worker_trust(t, hid, session):
+    """A swarm worker's trust entry, made by its leader's open: bound on the worker's first run to its own host session id by the token its launch got, and good only while the leader is still trusted and the worktree is on the worker's branch. -> the entry, or None."""
+    # Comment (decision): the user's one trust grant covers the workers a trusted leader opens (decision 2 of docs/plan.md), so a worker never asks; it follows the leader's trust, so --trust off for the leader (or its end time) leaves every worker untrusted at once
+    lead = (load_json(trust_path(), {}) or {}).get((t.get("worker_of") or {}).get("key")) or {}
+    if lead.get("session") != (t.get("worker_of") or {}).get("session") or not lead.get("host_session_id") or (lead.get("until") is not None and float(lead["until"]) <= time.time()):
+        return None
+    if session != t.get("session") or run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip() != t.get("branch"):
+        return None
+    if t.get("host_session_id") is None:
+        import hashlib
+        # Comment (invariant): the token reaches only the process the harness launched (its environment); trust.json keeps its hash, so a chat reading that file cannot take the worker's trust, and the first run that shows it binds the entry to its host session id for good
+        tok = os.environ.get("LLM_HARNESS_SWARM_TOKEN", "")
+        if not (hid and tok and hashlib.sha256(tok.encode("utf-8")).hexdigest() == t.get("token_hash")):
+            return None
+        t = dict(t, host_session_id=hid)
+        save_trust(trust_key(), t)
+    return t
+
+
 def trust_for(session):
     """The user's trust for this run, or None: an auto-shell run from the one host chat the user trusted at their terminal for this project, before it ends."""
     if not (session and agent_mode()):
         return None
     t = (load_json(trust_path(), {}) or {}).get(trust_key())
     hid = host_session_id()
+    if t and t.get("worker_of"):
+        t = worker_trust(t, hid, session)
     # Comment (invariant): trust follows the host's own session id from the environment, which a script cannot set, never the @SESSION name a script can claim; a session ended and started again under the same name is a new chat and is not trusted
     if not t or not hid or t.get("host_session_id") != hid or t.get("session") != session or (t.get("until") is not None and float(t["until"]) <= time.time()):
         return None
