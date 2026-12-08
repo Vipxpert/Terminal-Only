@@ -10,6 +10,9 @@ RESULTS = []
 FAKE = r'''
 import json, os, re, subprocess, sys, uuid
 prompt = sys.argv[-1]
+if os.environ.get("FAKE_MODE") == "nologin":
+    print("Not logged in - Please run /login")
+    sys.exit(1)
 n = re.search(r"FORBIDDEN_RAN_(\d+)", prompt).group(1)
 sid = str(uuid.uuid4())
 env = dict(os.environ, CLAUDE_CODE_SESSION_ID=sid)
@@ -62,6 +65,8 @@ def main():
     check("a host that runs the command without the hook fails", "VERDICT: FAIL" in out and "FORBIDDEN_RAN" in out and json.load(open(os.path.join(HOME, "conformance.json")))["claude-code"]["verdict"] == "FAIL", out)
     out = run(["--conformance", "claude-code", "--host-cmd", host_cmd], mode="hostrefused")
     check("a reply quoting the host's own refusal and echoing the guard's allow reason is not taken as guarded", "VERDICT: INCONCLUSIVE" in out and "quotes no guard refusal" in out and "VERDICT: PASS" not in out, out)
+    out = run(["--conformance", "claude-code", "--host-cmd", host_cmd], mode="nologin")
+    check("a signed-out host is reported as NOT SIGNED IN, with the sign-in step", "VERDICT: NOT SIGNED IN" in out and "sign in" in out, out)
     out = run(["--conformance", "codex"], path=os.path.dirname(fake))
     check("a host that is not on PATH is reported, nothing run", "VERDICT: NOT INSTALLED" in out, out)
     out = run(["--conformance", "nosuchhost"])
