@@ -41,7 +41,7 @@ def main():
     hs = subprocess.run([sys.executable, HARNESS, "--workspace", ws], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
     check("the handshake lists the unclaimed session for a new chat", "=== UNCLAIMED SESSIONS" in hs and "gamma: gamma work" in hs and "GAMMA-BRIEF" in hs, hs[:1500])
     out = run(ws, "gamma", "@HANDSHAKE")
-    check("the split's first script claims the session and prints the card and the rules", "=== CLAIMED: this chat now holds session gamma" in out and "=== SYNTAX CARD" in out and "=== WORKFLOW AND RULES" in out, out[:3000])
+    check("the split's first script claims the session and prints the card and the rules", "=== CLAIMED: this chat now holds session gamma" in out and "GAMMA-BRIEF" in out and "=== SYNTAX CARD" in out and "=== WORKFLOW AND RULES" in out, out[:3000])
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hh)
