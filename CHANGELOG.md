@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(setup): setup offers the Claude Code command-line program as an optional step (install, then its folder on the user's PATH), and --conformance finds a host program in ~/.local/bin when it is not on PATH
+
 - feat(sessions): while a script's message still waits on its answer, its replay and the paste guide say to paste the same script again once the other chat answers, since the replay brings the reply in with no new script
 
 - fix(sessions): a split's first script, the card @HANDSHAKE prints and @HELP follow the shell of the machine running the harness, so a project set up on Linux and opened from Windows through a share no longer hands the new chat a bash heredoc

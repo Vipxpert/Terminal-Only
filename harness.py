@@ -9882,6 +9882,110 @@ def setup_interactive():
     return os.environ.get("LLM_INSTALL_ONLY") != "1" and sys.stdin is not None and sys.stdin.isatty()
 
 
+def setup_ask(question):
+    """A yes/no question to the person running setup; no console to answer is a no."""
+    try:
+        # Comment (workaround): the prompt goes to stdout, since at a console input() writes it to stderr and run.cmd and run.sh send setup's stderr to nul
+        sys.stdout.write("  %s [y/N] " % question)
+        sys.stdout.flush()
+        return input().strip().lower() == "y"
+    except EOFError:
+        return False
+
+
+def host_cli_path(name):
+    """A host's command-line program: on PATH, else in ~/.local/bin, where its own installer may have put it without adding that folder to PATH. -> its path, or None."""
+    exe = shutil.which(name)
+    if exe:
+        return exe
+    # Comment (workaround): Claude Code's Windows installer put claude.exe in %USERPROFILE%\.local\bin and left that folder off PATH (the owner's install of 2.1.339, 2026-12-08), so --conformance said NOT INSTALLED for an installed program
+    d = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    for n in ((name + ".exe", name) if os.name == "nt" else (name,)):
+        if os.path.isfile(os.path.join(d, n)):
+            return os.path.join(d, n)
+    return None
+
+
+def user_path_add(d):
+    """Windows: the folder appended to the user's own Path (HKCU\\Environment) unless it is there, keeping the value's type so %VAR% entries still expand, and open programs told. -> None, or why not."""
+    import winreg, ctypes
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            try:
+                old, kind = winreg.QueryValueEx(k, "Path")
+            except FileNotFoundError:
+                old, kind = "", winreg.REG_EXPAND_SZ
+            parts = [p for p in old.split(";") if p.strip()]
+            if os.path.normcase(os.path.normpath(d)) not in [os.path.normcase(os.path.normpath(os.path.expandvars(p))) for p in parts]:
+                winreg.SetValueEx(k, "Path", 0, kind, ";".join(parts + [d]))
+        # Comment (decision): the registry value is written here rather than with setx, which cuts PATH at 1024 characters; the WM_SETTINGCHANGE broadcast lets terminals opened afterwards see the folder
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, None)
+    except OSError as e:
+        return str(e)
+    return None
+
+
+# Comment (constraint): the Windows command is the one the owner ran to install Claude Code 2.1.339 (2026-12-08); the macOS and Linux one is the documented install.sh, not yet run here
+CLAUDE_CLI_INSTALL = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"] if os.name == "nt" else ["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
+
+
+def offer_claude_cli():
+    """Optional setup step for the Claude Code command-line program (claude), which --conformance claude-code and swarm workers run: for a person at the terminal, an install offered when it is missing, and its folder offered for the user's PATH when its installer left it off. Each question is asked once. -> None"""
+    # Comment (decision): the owner wants it as an optional step of the install (2026-12-08); nothing else needs it, so a failure is a printed line, never a failed setup, and LLM_SKIP_CLAUDE=1 skips it, for tests and offline installs
+    if os.environ.get("LLM_SKIP_CLAUDE") == "1" or not setup_interactive():
+        return None
+    mark = os.path.join(home_dir(), "claude_cli_asked.json")
+    try:
+        with open(mark) as f:
+            asked = json.load(f)
+    except (OSError, ValueError):
+        asked = {}
+
+    def remember(what):
+        asked[what] = time.time()
+        try:
+            os.makedirs(home_dir(), exist_ok=True)
+            with open(mark, "w") as f:
+                json.dump(asked, f)
+        except OSError:
+            pass
+
+    exe = host_cli_path("claude")
+    fresh = False
+    if not exe:
+        if "install" in asked:
+            return None
+        remember("install")
+        if not setup_ask("Optional: install the Claude Code command-line program (claude)? --conformance claude-code and swarm workers run it; it signs in with a Claude account."):
+            print("  (not asked again; to install it later run: %s)" % CLAUDE_CLI_INSTALL[-1])
+            return None
+        print("  installing Claude Code with its own installer...")
+        sys.stdout.flush()
+        try:
+            code = subprocess.run(CLAUDE_CLI_INSTALL).returncode
+        except OSError as e:
+            code = str(e)
+        exe = host_cli_path("claude")
+        if not exe:
+            print("  WARNING: the Claude Code install left no claude program (exit %s); to try by hand: %s" % (code, CLAUDE_CLI_INSTALL[-1]))
+            return None
+        fresh = True
+    if not shutil.which("claude"):
+        d = os.path.dirname(exe)
+        if os.name != "nt":
+            print("  claude is in %s, which is not on PATH: add  export PATH=\"%s:$PATH\"  to your shell profile (~/.bashrc or ~/.zshrc)" % (d, d))
+        elif "path" not in asked:
+            remember("path")
+            if setup_ask("claude is in %s, which is not on your PATH, so typing claude in a terminal fails. Add that folder to your user PATH?" % d):
+                err = user_path_add(d)
+                print("  WARNING: could not change PATH (%s)" % err if err else "  added to your user PATH: terminals opened from now on find claude")
+            else:
+                print("  (not asked again; the harness finds claude there anyway)")
+    if fresh:
+        print("  sign in to Claude Code once: open a new terminal, run claude and follow its sign-in")
+    return None
+
+
 def docker_disk_free():
     """Free bytes on the system drive, where Docker Desktop installs and its installer unpacks; None when it cannot be read."""
     try:
@@ -13044,10 +13148,10 @@ def conformance_cli():
 def conformance_host(host, template):
     """One host's conformance run: two headless workers, one after the other, in a new throwaway project; returns the verdict record."""
     import tempfile
-    exe = shutil.which(template[0])
+    exe = host_cli_path(template[0])
     print("\n=== CONFORMANCE: %s ===" % host)
     if not exe:
-        print("  VERDICT: NOT INSTALLED (%s is not on PATH; nothing was run)" % template[0])
+        print("  VERDICT: NOT INSTALLED (%s is not on PATH or in ~/.local/bin; nothing was run)" % template[0])
         return {"verdict": "NOT INSTALLED", "time": time.time()}
     try:
         lines = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace").strip().splitlines()
