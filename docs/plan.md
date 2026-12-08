@@ -50,6 +50,8 @@ Non-goals:
 
 - 2026-12-08: the user's machine has no `claude`, `opencode` or `agy` command-line program on PATH and no Codex, so conformance reported NOT INSTALLED for every host; milestone 2 is built and tested against a fake host until the Claude Code CLI is installed and passes.
 
+- 2026-12-08: Claude Code 2.1.339 on Windows passed conformance (the guard refused before running, the harness call went through, two distinct session ids), so it is eligible as a worker. Milestone 1 stays open: the restart check, Codex failing closed, and recording in `adapters/capabilities.json` (the verdict is in `~/.llm_harness/conformance.json` for now). The host hooks now treat a git worktree as Terminal-Only, which a worker needs.
+
 ## Open questions
 
 - A headless run answers one prompt and exits: does a worker run its whole task in one prompt, or does the leader resume it (`claude -p --resume`, `codex exec resume`) for each message?

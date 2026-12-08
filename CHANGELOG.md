@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(adapters): the Claude Code hooks and the OpenCode plugin treat a git worktree of a Terminal-Only project as one (its .git is a file), so a chat or swarm worker in a worktree is guarded
+
 - fix(conformance): a host program that replies it is not signed in gets the verdict NOT SIGNED IN and the step to sign in, instead of INCONCLUSIVE
 
 - feat(setup): setup offers the Claude Code command-line program as an optional step (install, then its folder on the user's PATH), and --conformance finds a host program in ~/.local/bin when it is not on PATH

@@ -36,13 +36,29 @@ function runTurn(cwd: string, sessionID: string, messageID: string): Promise<str
 
 const HOME = path.resolve(os.homedir()).toLowerCase();
 
-// Comment (decision): the same rule as the Claude Code adapter: the nearest folder with .llm_harness/ (not the install folder, which holds harness.py) or .git/llm_harness/, never the home folder
+// Comment (invariant): the same as the Claude Code adapter's git_state: in a git worktree .git is a file naming its git folder, and that folder's llm_harness or the main repository's (commondir) counts, or a swarm worker's worktree went unguarded
+function gitState(cur: string): boolean {
+  const g = path.join(cur, ".git");
+  try {
+    if (fs.statSync(g).isDirectory()) return fs.existsSync(path.join(g, "llm_harness"));
+    const line = fs.readFileSync(g, "utf8").trim();
+    if (!line.startsWith("gitdir:")) return false;
+    const gd = path.resolve(cur, line.slice(7).trim());
+    if (fs.existsSync(path.join(gd, "llm_harness"))) return true;
+    const common = path.resolve(gd, fs.readFileSync(path.join(gd, "commondir"), "utf8").trim());
+    return fs.existsSync(path.join(common, "llm_harness"));
+  } catch {
+    return false;
+  }
+}
+
+// Comment (decision): the same rule as the Claude Code adapter: the nearest folder with .llm_harness/ (not the install folder, which holds harness.py) or the harness's git state (gitState), never the home folder
 function harnessRoot(start: string): string | null {
   let cur = path.resolve(start);
   while (true) {
     const mem = path.join(cur, ".llm_harness");
     const isMem = fs.existsSync(mem) && fs.statSync(mem).isDirectory() && !fs.existsSync(path.join(mem, "harness.py"));
-    const isState = fs.existsSync(path.join(cur, ".git", "llm_harness"));
+    const isState = gitState(cur);
     if ((isMem || isState) && cur.toLowerCase() !== HOME) return cur;
     const parent = path.dirname(cur);
     if (parent === cur) return null;

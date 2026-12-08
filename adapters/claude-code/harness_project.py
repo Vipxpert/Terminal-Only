@@ -3,6 +3,30 @@
 import os
 
 
+def git_state(cur):
+    """Whether the folder's git repository holds the harness's state: .git/llm_harness, or in a git worktree, where .git is a file naming the worktree's git folder, that folder's llm_harness or the main repository's."""
+    g = os.path.join(cur, ".git")
+    if os.path.isdir(g):
+        return os.path.isdir(os.path.join(g, "llm_harness"))
+    # Comment (invariant): a swarm worker runs in a git worktree, where .git is a file; checking only for a .git folder left a worktree of a project that does not commit .llm_harness/ unguarded, and the worktree's own llm_harness appears only after its first harness run, so the main repository's (commondir) counts too
+    try:
+        with open(g, encoding="utf-8") as f:
+            line = f.read().strip()
+    except (OSError, UnicodeError):
+        return False
+    if not line.startswith("gitdir:"):
+        return False
+    gd = os.path.join(cur, line[7:].strip())
+    if os.path.isdir(os.path.join(gd, "llm_harness")):
+        return True
+    try:
+        with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
+            common = os.path.join(gd, f.read().strip())
+    except (OSError, UnicodeError):
+        return False
+    return os.path.isdir(os.path.join(common, "llm_harness"))
+
+
 def harness_root(start):
     try:
         cur = os.path.abspath(start)
@@ -12,7 +36,7 @@ def harness_root(start):
     while True:
         marker = os.path.join(cur, ".llm_harness")
         memory = os.path.isdir(marker) and not os.path.isfile(os.path.join(marker, "harness.py"))
-        state = os.path.isdir(os.path.join(cur, ".git", "llm_harness"))
+        state = git_state(cur)
         if (memory or state) and os.path.normcase(cur) != home:
             return cur
         parent = os.path.dirname(cur)
