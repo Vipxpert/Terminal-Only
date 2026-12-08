@@ -10811,6 +10811,20 @@ def print_footer_body(state):
             pass
     # Comment (decision): the [L1-Commands] list of every unused command went (2026-12-08): names with no 'when' never led a chat to a tool; a case or a full rule now prints the syntax of the commands it names (print_named_syntax)
 
+def registered_project(start, session):
+    """The nearest folder up from start that holds harness state, when its session registry names this session; None otherwise (no project, or a project that does not know the session)."""
+    d = start
+    while d:
+        if os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git")):
+            for reg in (os.path.join(d, ".git", "llm_harness", "sessions.json"), os.path.join(d, ".llm_harness", "sessions.json")):
+                if session in (load_json(reg, {}) or {}):
+                    return d
+            return None
+        up = os.path.dirname(d)
+        d = up if up != d else ""
+    return None
+
+
 def enter_workspace(path):
     """chdir into the project a script names. Returns an error message, or None on success."""
     if not path:
@@ -13021,7 +13035,7 @@ def main():
     t_start = time.time()
     print("=== llm_harness v%s | EXECUTING [%s: %s] ===" % (VERSION, P["id"] or "UNKNOWN", P["title"]))
     where = P["workspace"]
-    # Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git, while a run at the user's terminal still needs the line
+    # Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git
     if not where and agent_mode() and host_session_id():
         d = os.path.abspath(".")
         while d and not (os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git"))):
@@ -13029,6 +13043,12 @@ def main():
         if d:
             where = d
             print("  (no @WORKSPACE line: using the project this chat runs in)")
+    # Comment (decision): the user pasted a script a chat handed them, inside the project, and it was refused for the missing @WORKSPACE line (2026-12-08); at the user's terminal the same folder is taken only when its session registry already holds the script's @SESSION, so a script pasted into another project still stops
+    elif not where and P.get("session"):
+        d = registered_project(os.path.abspath("."), P["session"])
+        if d:
+            where = d
+            print("  (no @WORKSPACE line: session %s is registered in %s, so it runs there)" % (P["session"], d))
     err = enter_workspace(where)
     if err:
         print("  [REFUSED] %s Nothing was run." % err)
@@ -13056,7 +13076,13 @@ def main():
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
-        print("  -> hand the user this script to paste in their terminal; or, so this chat applies its own edits and commits on a checkpoint branch they review later, hand them the ready command: %s" % trust_offer(P["session"]))
+        # Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
+        _tr = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+        _hid = host_session_id()
+        if _hid and P.get("session") and _tr.get("session") == P["session"] and _tr.get("host_session_id") not in (None, _hid):
+            print("  -> the user trusted session %s in an earlier chat: ask them to trust this chat first with the ready command %s, and send this script again once they have; only if they decline, hand them this script to paste in their terminal, with '@WORKSPACE %s' as its second line" % (P["session"], trust_offer(P["session"]), os.getcwd()))
+        else:
+            print("  -> hand the user this script to paste in their terminal, with '@WORKSPACE %s' as its second line; or, so this chat applies its own edits and commits on a checkpoint branch they review later, hand them the ready command: %s" % (os.getcwd(), trust_offer(P["session"])))
         return print_footer(state)
     name_session(P)
     if re.search(r"(?m)^@REDO\s+\d+\s*$", raw_txt):
