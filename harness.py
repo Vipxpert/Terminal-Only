@@ -6159,8 +6159,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     template = shlex.split(override) if override else list(CONFORMANCE_HOSTS[host])
     exe = host_cli_path(template[0]) or template[0]
     cmd = [exe] + [prompt if a == "{prompt}" else a for a in template[1:]]
-    env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
-    env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
+    env = swarm_env(me, name)
     import hashlib, uuid
     token = uuid.uuid4().hex + uuid.uuid4().hex
     lead = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
@@ -6169,17 +6168,11 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     env["LLM_HARNESS_SWARM_TOKEN"] = token
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
-    # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (recalled Windows behaviour, not yet seen with a real worker); elsewhere a new session makes the worker its own process group for pid_stop
-    detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
     roster = load_json(swarm_path(), {}) or {}
-    entry = {"leader": me, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(),
+    entry = {"leader": me, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
-    try:
-        with open(log, "ab") as lf:
-            p = subprocess.Popen(cmd, cwd=wt["path"], env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach)
-        entry.update(pid=p.pid, state="running")
-    except OSError as e:
-        entry.update(pid=None, state="failed", error=str(e))
+    pid, err = swarm_spawn(cmd, wt["path"], env, log)
+    entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
     roster[name] = entry
     save_json(swarm_path(), roster)
     reg[name]["swarm"] = {"host": host, "branch": wt["branch"], "worktree": wt["path"]}
@@ -6207,6 +6200,68 @@ def swarm_close(reg, me, name):
     wake_waiters(reg, name, freed)
     save_json(sessions_path(), reg)
     print("  [WORKER CLOSED] %s: %s; its scope (%s) is free; its branch %s and worktree %s stay for the merge" % (name, "its run was stopped" if was else "its run had already ended", ", ".join("/" + p for p in freed) or "none", w.get("branch"), w.get("worktree")))
+
+
+# Comment (constraint): the resume form is recalled, not yet checked on this machine (docs/plan.md open question); like the conformance table, a wrong flag is a one-entry fix, and LLM_HARNESS_SWARM_RESUME_CMD replaces it, for tests
+SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{prompt}"]}
+SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting. Send a harness script as session {name} (for example @LIST_DIR /) to read them in its footer, then go on with your task and report back with @MESSAGE {leader} | ... | wait none."
+
+
+def swarm_spawn(cmd, cwd, env, log):
+    """Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why)."""
+    # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (recalled Windows behaviour, not yet seen with a real worker); elsewhere a new session makes the worker its own process group for pid_stop
+    detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+    try:
+        with open(log, "ab") as lf:
+            return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach).pid, None
+    except OSError as e:
+        return None, str(e)
+
+
+def swarm_env(me, name):
+    env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_TOKEN")}
+    env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
+    return env
+
+
+def swarm_wake(me, name):
+    """After the leader messages a worker: a worker whose run has ended is resumed on its own host session, so it reads the message; a running one reads it on its next harness call."""
+    # Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
+    import shlex
+    roster = load_json(swarm_path(), {}) or {}
+    w = roster.get(name) or {}
+    if w.get("state") != "running" or pid_alive(w.get("pid")):
+        return
+    sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
+    if not sid:
+        print("  [WORKER NOT RESUMED] %s: its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one" % (name, name))
+        return
+    override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
+    template = shlex.split(override) if override else list(SWARM_RESUME.get(w.get("host")) or [])
+    if not template:
+        print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
+        return
+    prompt = SWARM_RESUME_PROMPT.format(leader=me, name=name)
+    cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
+    pid, err = swarm_spawn(cmd, w["worktree"], swarm_env(me, name), w["log"])
+    if not pid:
+        print("  [WORKER NOT RESUMED] %s: %s" % (name, err))
+        return
+    w.update(pid=pid, resumed=time.time())
+    save_json(swarm_path(), roster)
+    print("  [WORKER RESUMED] %s (process %d) on its host session, to read the message" % (name, pid))
+
+
+def swarm_route(me, to):
+    """The folder a message from me to `to` goes to when they are a swarm leader and one of its running workers (either way), or None: they keep separate registries (decision 9 of docs/plan.md), so the message travels on the peer bus."""
+    roster = load_json(swarm_path(), {}) or {}
+    w = roster.get(to)
+    if w and w.get("leader") == me and w.get("state") == "running":
+        return w.get("worktree")
+    w = roster.get(me)
+    if w and w.get("leader") == to and w.get("state") == "running" and _norm_ws(os.getcwd()) == _norm_ws(w.get("worktree") or ""):
+        return w.get("leader_ws")
+    return None
 
 
 def create_session(reg, me, kind, arg):
@@ -7259,6 +7314,20 @@ def send_messages(P):
                 if wm:
                     wait_rule = (wm.group(1), wm.group(2))
                     text = " | ".join(parts[1:-1]).strip()
+            swarm_ws = swarm_route(me, re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")) if kind == "message" and text else None
+            if kind == "message" and P.get("swarm_messages_only") and not swarm_ws:
+                print("  [NOT SENT] message to '%s': in auto-shell @MESSAGE goes only between a swarm leader and its own running workers; other chats get it from the user, at their terminal" % raw_to)
+                continue
+            if swarm_ws:
+                to = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
+                mid, dup = record_peer_message(os.getcwd(), me, swarm_ws, "swarm", to, text, P.get("id"))
+                if not dup:
+                    _queue_auto_wait(P, mid, text, wait_rule)
+                log_event({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid})
+                print("  [SENT%s] message [%s] to %s (swarm, in %s): %s" % (" (duplicate)" if dup else "", mid, to, swarm_ws, text))
+                if not dup and (load_json(swarm_path(), {}) or {}).get(to, {}).get("leader") == me:
+                    swarm_wake(me, to)
+                continue
             if kind == "message" and raw_to == "*":
                 targets = sorted(n for n, r in reg.items() if n != me and not r.get("unclaimed"))
                 if not targets or not text:
@@ -13576,6 +13645,10 @@ def main():
         # Comment (decision): the user asked that auto-shell chats never manage sessions (N011, S-431), and the swarm needs a leader that opens workers (decision 8 of docs/plan.md), so only '@SPLIT ... | run <host>' passes here; create_session's swarm_gate then refuses it unless this chat is trusted, is no worker itself, the host passed conformance and the cap allows
         if "@SPLIT" in _hit and all(re.search(r"\|\s*run\s+\S+\s*$", ln) for ln in raw_txt.splitlines() if ln.strip().startswith("@SPLIT")):
             _hit = _hit - {"@SPLIT"}
+        # Comment (decision): a worker reports to its leader and the leader answers it with @MESSAGE (decision 5 of docs/plan.md); the target is known only after the workspace is entered, so @MESSAGE passes here and send_messages refuses every message that is not between a swarm leader and its own running worker
+        if "@MESSAGE" in _hit:
+            _hit = _hit - {"@MESSAGE"}
+            P["swarm_messages_only"] = True
         if _hit:
             print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
             _hand = [ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in _hit]

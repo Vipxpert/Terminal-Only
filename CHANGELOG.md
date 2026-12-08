@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): a leader and its worker exchange `@MESSAGE` across their worktrees (auto-shell allows only those messages), and a message to a worker whose run has ended resumes it on its own host session
+
 - feat(swarm): a worker works under its leader's trust, bound to the worker's own chat by a one-time launch token, and loses it when the leader's trust ends or the worker is closed
 
 - feat(swarm): a trusted auto-shell leader opens a worker with `@SPLIT <name> | <aim> | <paths> | <brief> | run <host>` (its own worktree and branch, a detached host run that claims the session) and closes it with `@SESSION_END <name>`; refused for an untrusted chat, a host without a conformance PASS, a worker, past 2 at a time, or files with uncommitted changes

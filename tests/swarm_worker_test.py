@@ -9,9 +9,9 @@ IDS = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID"
 
 FAKE = r'''
 import json, os, sys, time
-name = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "none").replace("/", "_")
+name = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "none").replace("/", "_") + ("_resume" if "--resume" in sys.argv else "")
 with open(os.path.join(os.environ["FAKE_OUT"], name + ".json"), "w") as f:
-    json.dump({"prompt": sys.argv[-1], "cwd": os.getcwd(), "worker": os.environ.get("LLM_HARNESS_SWARM_WORKER"), "token": os.environ.get("LLM_HARNESS_SWARM_TOKEN")}, f)
+    json.dump({"prompt": sys.argv[-1], "argv": sys.argv[1:], "cwd": os.getcwd(), "worker": os.environ.get("LLM_HARNESS_SWARM_WORKER"), "token": os.environ.get("LLM_HARNESS_SWARM_TOKEN")}, f)
 time.sleep(300)
 '''
 
@@ -57,7 +57,7 @@ def main():
 
     def run(lines, extra=None):
         env = {k: v for k, v in os.environ.items() if k not in IDS}
-        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), FAKE_OUT=outdir, LLM_SKIP_DOCKER="1")
+        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), LLM_HARNESS_SWARM_RESUME_CMD="%s %s --resume {session} {prompt}" % (sys.executable, fake), FAKE_OUT=outdir, LLM_SKIP_DOCKER="1")
         env.update(extra or {})
         # Comment (constraint): the harness replays an identical script instead of running it again, so each run carries its own title
         step[0] += 1
@@ -104,12 +104,12 @@ def main():
     ent = trust().get(wkey) or {}
     check("the worker gets a trust entry under its worktree, unbound, holding only the token's hash", ent.get("session") == "w1" and ent.get("host_session_id") is None and ent.get("token_hash") and got.get("token") and got["token"] not in json.dumps(trust()), ent)
 
-    def run_w(sid, token, title):
+    def run_w(sid, token, title, lines=("@LIST_DIR /",)):
         env = {k: v for k, v in os.environ.items() if k not in IDS}
         env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=sid, LLM_SKIP_DOCKER="1", LLM_HARNESS_SWARM_WORKER="lead/w1")
         if token:
             env["LLM_HARNESS_SWARM_TOKEN"] = token
-        script = "@SCRIPT [P: %s]\n@SESSION w1 | write the docs\n@WORKSPACE %s\n@LIST_DIR /\n" % (title, wt)
+        script = "@SCRIPT [P: %s]\n@SESSION w1 | write the docs\n@WORKSPACE %s\n%s\n" % (title, wt, "\n".join(lines))
         p = subprocess.run([sys.executable, HARNESS], input=script.encode(), cwd=wt, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
         return p.stdout.decode("utf-8", "replace")
     out = run_w("99999999-0000-0000-0000-000000000000", "wrong", "w1 wrong token")
@@ -119,6 +119,33 @@ def main():
     check("the worker's first run with its token is trusted and binds its host session id", "TRUSTED BY THE USER" in out and trust()[wkey].get("host_session_id") == wsid, out)
     out = run_w(wsid, None, "w1 second")
     check("later runs of the same worker chat stay trusted", "TRUSTED BY THE USER" in out, out)
+    out = run(["@MESSAGE w1 | LEADER-ASKS-XYZ | wait none"])
+    check("the leader's message to its worker goes on the swarm route", "[SENT] message [PM-" in out and "(swarm, in" in out, out)
+    out = run_w(wsid, None, "w1 reads")
+    check("the worker's next run shows the leader's message", "LEADER-ASKS-XYZ" in out, out)
+    out = run_w(wsid, None, "w1 reports", ["@MESSAGE lead | WORKER-DONE-XYZ | wait none"])
+    check("the worker's report to its leader is sent", "[SENT] message [PM-" in out, out)
+    out = run(["@LIST_DIR /"])
+    check("the leader's next run shows the worker's report", "WORKER-DONE-XYZ" in out, out)
+    p0 = roster()["w1"]["pid"]
+    os.killpg(p0, 9)
+    for _ in range(50):
+        if not alive(p0):
+            break
+        time.sleep(0.1)
+    out = run(["@MESSAGE w1 | SECOND-ASK | wait none"])
+    res = None
+    for _ in range(50):
+        try:
+            res = json.load(open(os.path.join(outdir, "lead_w1_resume.json")))
+            break
+        except (OSError, ValueError):
+            time.sleep(0.2)
+    check("a message to a worker whose run ended resumes it on its own host session", "[WORKER RESUMED] w1" in out and res and wsid in res["argv"] and "lead" in res["prompt"] and roster()["w1"]["pid"] != p0, (out, res))
+    out = run(["@MESSAGE nobody | hi | wait none", "@LIST_DIR /"])
+    check("in auto-shell a message outside the swarm is not sent, and the rest of the script runs", "[NOT SENT] message to 'nobody'" in out and "LIST" in out.upper(), out)
+    out = run_w(wsid, None, "w1 to other", ["@MESSAGE w2 | sideways | wait none"])
+    check("a worker cannot message another worker", "[NOT SENT]" in out, out)
     saved = trust()
     data = dict(saved)
     data[os.path.normcase(os.path.realpath(proj))] = {}
