@@ -10149,6 +10149,9 @@ def sandbox_args(sb, cmd, timeout):
         value = run_git(["config", conf])[1].strip()
         if value:
             ident += ["-e", "GIT_AUTHOR_%s=%s" % (part, value), "-e", "GIT_COMMITTER_%s=%s" % (part, value)]
+    # Comment (workaround): Windows git writes CRLF on checkout because of core.autocrlf in the user's global config, which the container does not have, so its git listed every CRLF file as changed (218 in this repository, swarm worker smoke3, 2026-12-08); it gets autocrlf=input, which compares a CRLF file as its LF form and never writes CRLF itself
+    if run_git(["config", "core.autocrlf"])[1].strip().lower() in ("true", "input"):
+        ident += ["-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=core.autocrlf", "-e", "GIT_CONFIG_VALUE_0=input"]
     return ["docker", "exec", "-w", "/work"] + ident + [sb["container"], "timeout", str(int(timeout or 3600)), "sh", "-c", cmd], ""
 
 

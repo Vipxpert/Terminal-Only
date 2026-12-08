@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- fix(swarm): from the first real Claude Code worker: closing a worker no longer crashes the leader's script after it closes, a worker gets its own sandbox container rooted at its worktree (it ran its @RUN in the leader's), and the leader's footer no longer lists its worker as UNCLAIMED; a worker's sandboxed @RUN can use git (its container gets the main repository's git folder read-only and a .git file that points there)
+- fix(swarm): from the first real Claude Code worker: closing a worker no longer crashes the leader's script after it closes, a worker gets its own sandbox container rooted at its worktree (it ran its @RUN in the leader's), and the leader's footer no longer lists its worker as UNCLAIMED; a worker's sandboxed @RUN can use git (its container gets the main repository's git folder read-only and a .git file that points there); a sandboxed git no longer lists every file of a Windows checkout as changed (the container gets core.autocrlf as input when this machine sets it)
 
 - feat(swarm): a leader and its worker exchange `@MESSAGE` across their worktrees (auto-shell allows only those messages), and a message to a worker whose run has ended resumes it on its own host session
 

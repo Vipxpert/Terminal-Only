@@ -20,11 +20,38 @@ def main():
         args, why = h.sandbox_args({"container": "c1"}, "git commit", 5)
     finally:
         os.chdir(here)
-    ok = not why and "GIT_AUTHOR_NAME=Tess Ter" in args and "GIT_COMMITTER_EMAIL=tess@example.com" in args and args.index("c1") > args.index("GIT_AUTHOR_NAME=Tess Ter")
-    print("%s a sandbox @RUN carries the user's git name and email" % ("PASS" if ok else "FAIL"))
-    if not ok:
-        print("    args: %r why: %r" % (args, why))
-    sys.exit(0 if ok else 1)
+    results = []
+
+    def check(name, ok, detail):
+        results.append(ok)
+        print("%s %s" % ("PASS" if ok else "FAIL", name))
+        if not ok:
+            print("    %r" % (detail,))
+
+    check("a sandbox @RUN carries the user's git name and email", not why and "GIT_AUTHOR_NAME=Tess Ter" in args and "GIT_COMMITTER_EMAIL=tess@example.com" in args and args.index("c1") > args.index("GIT_AUTHOR_NAME=Tess Ter"), (args, why))
+    check("no autocrlf here, so none is passed", "GIT_CONFIG_KEY_0=core.autocrlf" not in args, args)
+    subprocess.run(["git", "-C", repo, "config", "core.autocrlf", "true"])
+    os.chdir(repo)
+    try:
+        args, why = h.sandbox_args({"container": "c1"}, "git status", 5)
+    finally:
+        os.chdir(here)
+    env = [args[i + 1] for i, x in enumerate(args[:-1]) if x == "-e"]
+    check("this machine's autocrlf reaches the container as input", all(e in env for e in ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.autocrlf", "GIT_CONFIG_VALUE_0=input")), env)
+    # Comment: a Windows checkout seen from Linux: LF in the commit, CRLF on disk, the index holding the CRLF file's size and a stat the container does not match (git compares content only when the size is unchanged)
+    path = os.path.join(repo, "a.txt")
+    with open(path, "wb") as f:
+        f.write(b"one\r\ntwo\r\n")
+    subprocess.run(["git", "-C", repo, "add", "a.txt"])
+    subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "lf"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    subprocess.run(["git", "-C", repo, "config", "core.autocrlf", "false"])
+    st = os.stat(path)
+    os.utime(path, (st.st_atime + 100, st.st_mtime + 100))
+    plain = subprocess.run(["git", "-C", repo, "status", "--short"], stdout=subprocess.PIPE).stdout.decode().strip()
+    genv = dict(os.environ, **dict(e.split("=", 1) for e in env if e.startswith("GIT_CONFIG_")))
+    fixed = subprocess.run(["git", "-C", repo, "status", "--short"], stdout=subprocess.PIPE, env=genv).stdout.decode().strip()
+    check("with it a CRLF copy of an LF commit is not changed (and without it, it is)", plain and not fixed, (plain, fixed))
+    sys.exit(0 if all(results) else 1)
 
 
 if __name__ == "__main__":
