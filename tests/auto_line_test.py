@@ -33,6 +33,8 @@ def main():
     sw = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--auto", "on"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     out = run(ws, "@LIST_DIR /")
     check("switched on, a pure read ends with AUTO: CONTINUE", "IS ON" in sw and auto(out) == "=== AUTO: CONTINUE ===", (sw, out[-400:]))
+    out = run(ws, "@L1_REFRESH a full print for the test | High")
+    check("switched on, the rules print carries the rule that names @ASK_USER", "[R-auto]" in out and "@ASK_USER <question>" in out, out[-1500:])
     out = run(ws, "@SCOPE a | a.txt", "@NEW_FILE /a.txt", "x", "@END_NEW_FILE")
     check("a change pauses", auto(out).startswith("=== AUTO: PAUSE (the script changed"), out[-500:])
     out = run(ws, "@LIST_DIR /", "@ASK_USER done with the sweep")

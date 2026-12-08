@@ -54,6 +54,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Gaps
 
+- 2026-12-08: a failed run expands rules by any failure, not by its kind: a missing @SCOPE claim and a malformed @TEXT_REPLACE each printed [L1-Debug] in full (once also [L1-Git Gate] and [L1-Knowledge]), though neither is a bug to debug, a commit or a knowledge question. Expand Debug on a failed @RUN or check, Git Gate on a failed git operation, and nothing for a refusal whose own line says the fix. Untried live from the same work: whether chats open @HELP CASE and use the command syntax it now prints, and whether dropping [L1-Commands] makes them miss a tool (tool_reachability_test keeps every directive named somewhere, which is a floor, not proof that a chat reaches it).
+
 - 2026-12-06: situational clauses still live inside long rules, read once and then held back by compact L1 (up to 80 turns) or by a brief: the playbook triggers and goal fit in L1-Notes (intro, resume, plan-first, plan-project), @VERDICT and @CAMPAIGN in L1-No-Guess, @BRAKE, @DELEGATE, @BORROW and deadlocks in L1-Sessions (whose brief drops them while a project has one session), the review step in L1-Steward (printed only with steward on); candidates to move into cases (advisor, knowledge, handover and done are cases now).
 - 2026-12-06: a case opens only when the AI asks with @HELP CASE; the harness opens none by itself yet, even where it could tell (the knowledge case on a chat's first script, the done case when a Todo note's last step is marked done).
 

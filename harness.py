@@ -10493,6 +10493,9 @@ def rule_signal(signals):
         return "this workspace's harness.py differs from the installed one"
     if "claude-code" in signals and CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("host") == "claude-code":
         return "this chat runs in Claude Code"
+    # Comment (decision): @ASK_USER was reachable only through the [L1-Commands] list, which showed it while the switch was on; that list is gone, so the switch expands the rule that names it
+    if "auto" in signals and auto_on():
+        return "the user switched the AUTO line on"
     return ""
 
 
@@ -11603,7 +11606,8 @@ def case_index(cases):
     top = ["%s: %s" % (n, t) for n, p, t, b in cases if p == "top"]
     return ("when one of these holds, first send @HELP CASE <name> and follow what it prints (a case may list sub-cases the same way): " + " | ".join(top)) if top else ""
 
-SYNTAX_LINE_DIRECTIVES = ("@PROBE", "@XREF", "@GREP", "@HELP", "@SCRIPT", "@SESSION", "@WORKSPACE")
+# Comment (decision): commands every chat already uses (the [L1-Syntax] reads, the script frame and @RUN) are left out of a case's syntax, or a case that only says "never ... in @RUN" would print @RUN's card line
+SYNTAX_LINE_DIRECTIVES = ("@PROBE", "@XREF", "@GREP", "@HELP", "@SCRIPT", "@SESSION", "@WORKSPACE", "@RUN")
 
 def working_set_get(kind):
     """What the working set holds of one kind since the last full rules print ([] without a session)."""
