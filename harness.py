@@ -7542,7 +7542,7 @@ def glossary_commit():
 
 
 def working_set_add(kind, names):
-    """Note a case opened ('cases') or knowledge entries read ('kb') since the last full rules print, for the restore line of the next one."""
+    """Note a case opened ('cases'), knowledge entries read or written ('kb') or command syntax printed ('syntax') since the last full rules print, for the restore line of the next one."""
     if not CURRENT_SESSION or not HARNESS_DIR or not names:
         return
     with state_lock():
@@ -7575,7 +7575,7 @@ def restore_line(anchor):
     tags = sorted(k for k in set(g.get("last") or []) if k in GLOSSARY and k not in GLOSSARY_STATE and k not in _GLOSSARY_RUN["long"])
     parts = ["tags: " + "; ".join("%s = %s" % (k, GLOSSARY[k]) for k in tags)] if tags else []
     parts += ["cases opened: %s (@HELP CASE <name>)" % ", ".join(ws["cases"])] if ws.get("cases") else []
-    parts += ["knowledge read: %s (@KB <id>)" % ", ".join(ws["kb"][:12])] if ws.get("kb") else []
+    parts += ["knowledge read or added: %s (@KB <id>)" % ", ".join(ws["kb"][:12])] if ws.get("kb") else []
     if parts:
         print("[L1-Restore] what this session used before this full print, which a summary may have dropped: %s | reread only what the current work still needs; this list starts over now, so what is not reread drops off" % " | ".join(parts))
 
@@ -11293,6 +11293,8 @@ def report_kb_format(changed, pre, rolled):
         raw = (pre.get(rel) or {}).get("raw")
         old = kb_blocks(decode_bytes(raw)[0]) if raw is not None else {}
         ids = set(k for k, v in kb_blocks(new).items() if old.get(k) != v)
+        # Comment (decision): an entry this session wrote is knowledge it holds, like one it read with @KB; the owner (2026-12-08) wants both named again at the next full rules print, a refresh or a compaction, and dropped there unless reread
+        working_set_add("kb", sorted(ids))
         probs = kb_format_problems(new, ids=ids) if ids else []
         if probs:
             print("  [KB FORMAT] /%s: %s -> fix them in this file: the library keeps only the fields %s, each value on its line or continued on lines indented by two spaces" % (rel, " | ".join(probs[:6]), ", ".join(KB_FIELDS)))

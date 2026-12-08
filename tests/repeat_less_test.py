@@ -65,6 +65,13 @@ def main():
     check("writing a knowledge file reports its format problems", "[KB FORMAT] /knowledge/demo.txt" in k1 and "demo-bad" in line(k1, "  [KB FORMAT]") and "demo-good" not in line(k1, "  [KB FORMAT]"), k1)
     k2 = run(ws, "delta", "@HELP KB demo-good", LLM_HARNESS_KNOWLEDGE=lib)
     check("an exact knowledge id prints that entry", "[demo] demo-good" in k2 and "demo-bad" not in k2.split("=== KNOWLEDGE ===")[-1].split("===")[0], k2)
+    k3 = run(ws, "delta", "@L1_REFRESH test of the knowledge restore | High", "@LIST_DIR /")
+    check("a full print names the knowledge entries read since the last one", "knowledge read or added: demo-good" in line(k3, "[L1-Restore]"), line(k3, "[L1-Restore]"))
+    run(ws, "epsilon", "@LIST_DIR /")
+    run(ws, "epsilon", "@SCOPE kb2 | knowledge/other.txt", "@NEW_FILE /knowledge/other.txt", ("# tech: other\n\n" + ENTRY % ("other-added", "other, high-confidence")).rstrip("\n"), "@END_NEW_FILE")
+    k4 = run(ws, "epsilon", "@L1_REFRESH test of the added-knowledge restore | High", "@LIST_DIR /")
+    k5 = run(ws, "epsilon", "@L1_REFRESH second refresh | High", "@LIST_DIR /")
+    check("an entry the session wrote comes back at the next full print, and drops off at the one after", "other-added" in line(k4, "[L1-Restore]") and "other-added" not in line(k5, "[L1-Restore]"), line(k4, "[L1-Restore]") + "\n" + line(k5, "[L1-Restore]"))
     sys.exit(0 if all(RESULTS) else 1)
 
 

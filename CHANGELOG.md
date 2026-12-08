@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): a knowledge entry a session adds or changes is named in the `[L1-Restore]` line of its next full rules print (a refresh or a compaction), like an entry it read with `@KB`, so a summary cannot drop what the session itself learned; it drops off at the print after unless reread
+
 - feat(rules): every directive is named where its situation is handled, and tool_reachability_test fails for one that is not (unless the test lists the harness output that leads to it): new triggers for `@RENAME` and `@RUN_BLOCK` (L1-Script), `@GIT_MERGE` and `@GIT_REMOTE` (Git Gate), `@CONTEXT` (L1-Evidence), `@NOTE_PIN` (L1-Notes), `@WAIT_MSG` and `@PING` (L1-Sessions), `@STEWARD` (the done case) and `@HISTORY` (the resume playbook); with the AUTO line on, the harness expands a new `R-auto` rule naming `@ASK_USER`, which only the dropped command list used to show
 
 - feat(rules): a case opened with `@HELP CASE <name>`, or a rule printed in full with `@HELP L1-<name>`, now ends with the syntax of the commands it names (all but the `[L1-Syntax]` ones), each printed once per rules window and named instead on a later opening, so the situation and the command for it arrive together; the footer's `[L1-Commands]` list of every unused command is gone (`@HELP COMMANDS` still gives the full list); a command with no card line of its own (`@KB`, `@PLAYBOOK`) is left out of that syntax, never named as already printed
