@@ -6,6 +6,9 @@ HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser(
 
 
 def main():
+    # Comment (invariant): a sandboxed @RUN gets core.autocrlf through GIT_CONFIG_* (the fix this test checks), so the test's own git calls must not inherit it
+    for k in [k for k in os.environ if k.startswith("GIT_CONFIG_")]:
+        del os.environ[k]
     repo = tempfile.mkdtemp(prefix="harness-sbident-")
     subprocess.run(["git", "init", "-q", repo], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     subprocess.run(["git", "-C", repo, "config", "user.name", "Tess Ter"])

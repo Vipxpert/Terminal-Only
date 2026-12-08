@@ -1,5 +1,5 @@
 # /llm_harness/tests/swarm_worker_test.py
-"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. The host is a fake. Runs the given harness."""
+"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed. The host is a fake. Runs the given harness."""
 import json, os, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -155,6 +155,28 @@ def main():
     json.dump(saved, open(os.path.join(home, "trust.json"), "w"))
     out = run(["@LIST_DIR /"])
     check("the leader's footer does not list its worker as UNCLAIMED", "waiting for a new chat: w1" not in out, out)
+    p = roster()["w1"]["pid"]
+    out = run(["@BRAKE w1 | hold on"])
+    time.sleep(0.5)
+    check("@BRAKE <worker> | <reason> from its leader pauses it: run stopped, roster paused", "[WORKER PAUSED] w1" in out and "its run was stopped" in out and not alive(p) and roster()["w1"]["state"] == "paused", out)
+    resumed = os.path.join(outdir, "lead_w1_resume.json")
+    os.remove(resumed)
+    out = run(["@MESSAGE w1 | WHILE-PAUSED | wait none"])
+    time.sleep(1)
+    check("a message to a paused worker is sent and waits: nothing resumes it", "[SENT] message [PM-" in out and "[WORKER RESUMED]" not in out and not os.path.exists(resumed), out)
+    out = run(["@BRAKE w1 | resume"])
+    res = None
+    for _ in range(50):
+        try:
+            res = json.load(open(resumed))
+            break
+        except (OSError, ValueError):
+            time.sleep(0.2)
+    check("@BRAKE <worker> | resume resumes its host session with a resume prompt, and the roster says running", "[WORKER RESUMED] w1" in out and res and wsid in res["argv"] and "resumes you" in res["prompt"] and roster()["w1"]["state"] == "running", (out, res))
+    out = run_w(wsid, None, "w1 reads paused message")
+    check("the resumed worker reads the message sent while it was paused", "WHILE-PAUSED" in out, out)
+    out = run(["@BRAKE nobody | stop"])
+    check("in auto-shell a brake on a session that is not this leader's worker is not sent", "[NOT SENT] brake on 'nobody'" in out and "[REFUSED]" not in out, out)
     pid1 = roster()["w1"]["pid"]
     check("the roster records it running", roster()["w1"]["state"] == "running" and alive(pid1), roster())
     out = run(["@SPLIT w2 | second | | do more | run claude-code"])
@@ -172,7 +194,9 @@ def main():
         f.write("two\n")
     out = run(["@SPLIT w4 | take a | a.txt | edit a | run claude-code"])
     check("files with uncommitted changes cannot go to a worker", "[WORKER REFUSED] w4" in out and "commit them first" in out, out)
-    run(["@SESSION_END w2"])
+    out = run(["@BRAKE w2 | stop for now"])
+    out2 = run(["@SESSION_END w2"])
+    check("a paused worker can be closed", "[WORKER PAUSED] w2" in out and "[WORKER CLOSED] w2" in out2 and roster()["w2"]["state"] == "closed", out + out2)
     for w in roster().values():
         if w.get("pid") and alive(w["pid"]):
             try:

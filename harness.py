@@ -5525,7 +5525,7 @@ def apply_scope_change(P):
         # Comment (decision): closing a worker reuses @SESSION_END (decision 8 of docs/plan.md, no new command); it is decided here against the roster, never at parse time, so '@SESSION_END done' and the like still end the sender's own session as before
         word = P["session_end"].strip() if isinstance(P["session_end"], str) else ""
         worker = (load_json(swarm_path(), {}) or {}).get(word) if word else None
-        if worker and worker.get("leader") == me and worker.get("state") == "running":
+        if worker and worker.get("leader") == me and worker.get("state") in ("running", "paused"):
             swarm_close(reg, me, word)
             P["session_end"] = None
             # Comment (invariant): with no @SCOPE or @SCOPE_END in the script there is nothing more to do here; going on reached the @SCOPE branch with no scope and crashed (the owner's first real close, 2026-12-08)
@@ -6199,6 +6199,31 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     print("  [WORKER OPENED] %s on %s (process %d) in %s, branch %s: it claims session %s itself and reports to you with @MESSAGE; its output goes to %s; close it with @SESSION_END %s" % (name, host, entry["pid"], wt["path"], wt["branch"], name, log, name))
 
 
+def swarm_pause(me, name, text):
+    """@BRAKE <worker> | <reason> from its leader pauses the worker: its run is stopped, the harness does not resume it and messages to it wait; '@BRAKE <worker> | resume' resumes its host session. Its session, trust, worktree and branch stay. Call inside state_lock."""
+    roster = load_json(swarm_path(), {}) or {}
+    w = roster[name]
+    if text.strip().lower() == "resume":
+        if w.get("state") != "paused":
+            print("  [NOT RESUMED] %s is not paused (it is %s)" % (name, w.get("state")))
+            return
+        w.update(state="running", paused=None)
+        save_json(swarm_path(), roster)
+        prompt = "Your swarm leader {leader} paused you and now resumes you. Send a harness script as session {name} (for example @LIST_DIR /) to read any messages in its footer, then go on with your task where you stopped and report back with @MESSAGE {leader} | ... | wait none."
+        if not swarm_wake(me, name, prompt):
+            roster = load_json(swarm_path(), {}) or {}
+            roster[name]["state"] = "paused"
+            save_json(swarm_path(), roster)
+            print("  [WORKER STILL PAUSED] %s could not be resumed (see above); @SESSION_END %s closes it" % (name, name))
+        return
+    was = pid_alive(w.get("pid"))
+    if was:
+        pid_stop(w["pid"])
+    w.update(state="paused", paused={"time": time.time(), "reason": text})
+    save_json(swarm_path(), roster)
+    print("  [WORKER PAUSED] %s: %s; messages to it wait until '@BRAKE %s | resume', which resumes its host session; @SESSION_END %s closes it" % (name, "its run was stopped" if was else "its run had already ended", name, name))
+
+
 def swarm_close(reg, me, name):
     """@SESSION_END <worker> from its leader: stop the worker's run, free its scope and end its session here; its branch and worktree stay for the merge. Call inside state_lock."""
     roster = load_json(swarm_path(), {}) or {}
@@ -6231,7 +6256,7 @@ SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting.
 
 def swarm_spawn(cmd, cwd, env, log):
     """Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why)."""
-    # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (recalled Windows behaviour, not yet seen with a real worker); elsewhere a new session makes the worker its own process group for pid_stop
+    # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (the owner saw no window open during three real worker runs, 2026-12-08); elsewhere a new session makes the worker its own process group for pid_stop
     detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
     try:
         with open(log, "ab") as lf:
@@ -6246,39 +6271,44 @@ def swarm_env(me, name):
     return env
 
 
-def swarm_wake(me, name):
-    """After the leader messages a worker: a worker whose run has ended is resumed on its own host session, so it reads the message; a running one reads it on its next harness call."""
+def swarm_wake(me, name, prompt=None):
+    """After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session, so it reads the message; a running one reads it on its next harness call; a paused one once it is resumed. -> True when a run was started."""
     # Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
     import shlex
     roster = load_json(swarm_path(), {}) or {}
     w = roster.get(name) or {}
+    if w.get("state") == "paused":
+        print("  [WORKER PAUSED] %s reads this once you resume it with @BRAKE %s | resume" % (name, name))
+        return False
     if w.get("state") != "running" or pid_alive(w.get("pid")):
-        return
+        return False
     sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
     if not sid:
         print("  [WORKER NOT RESUMED] %s: its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one" % (name, name))
-        return
+        return False
     override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
     template = shlex.split(override) if override else list(SWARM_RESUME.get(w.get("host")) or [])
     if not template:
         print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
-        return
-    prompt = SWARM_RESUME_PROMPT.format(leader=me, name=name)
+        return False
+    why = "to read the message" if prompt is None else "to go on with its task"
+    prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
     pid, err = swarm_spawn(cmd, w["worktree"], swarm_env(me, name), w["log"])
     if not pid:
         print("  [WORKER NOT RESUMED] %s: %s" % (name, err))
-        return
+        return False
     w.update(pid=pid, resumed=time.time())
     save_json(swarm_path(), roster)
-    print("  [WORKER RESUMED] %s (process %d) on its host session, to read the message" % (name, pid))
+    print("  [WORKER RESUMED] %s (process %d) on its host session, %s" % (name, pid, why))
+    return True
 
 
 def swarm_route(me, to):
     """The folder a message from me to `to` goes to when they are a swarm leader and one of its running workers (either way), or None: they keep separate registries (decision 9 of docs/plan.md), so the message travels on the peer bus."""
     roster = load_json(swarm_path(), {}) or {}
     w = roster.get(to)
-    if w and w.get("leader") == me and w.get("state") == "running":
+    if w and w.get("leader") == me and w.get("state") in ("running", "paused"):
         return w.get("worktree")
     w = roster.get(me)
     if w and w.get("leader") == to and w.get("state") == "running" and _norm_ws(os.getcwd()) == _norm_ws(w.get("worktree") or ""):
@@ -7337,6 +7367,16 @@ def send_messages(P):
                     wait_rule = (wm.group(1), wm.group(2))
                     text = " | ".join(parts[1:-1]).strip()
             swarm_ws = swarm_route(me, re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")) if kind == "message" and text else None
+            if kind == "brake":
+                wname = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
+                wrec = (load_json(swarm_path(), {}) or {}).get(wname) or {}
+                # Comment (decision): a brake on a worker would sit in the leader's registry, which the worker never reads (decision 9), and the worker could lift it itself with @BRAKE_ACK, so a leader's brake on its own worker stops its run instead (decision 8: paused = not resumed, messages wait)
+                if wrec.get("leader") == me and wrec.get("state") in ("running", "paused"):
+                    swarm_pause(me, wname, text)
+                    continue
+                if P.get("swarm_messages_only"):
+                    print("  [NOT SENT] brake on '%s': in auto-shell @BRAKE only pauses this leader's own swarm workers (@BRAKE <worker> | <reason>) and resumes them (@BRAKE <worker> | resume)" % raw_to)
+                    continue
             if kind == "message" and P.get("swarm_messages_only") and not swarm_ws:
                 print("  [NOT SENT] message to '%s': in auto-shell @MESSAGE goes only between a swarm leader and its own running workers; other chats get it from the user, at their terminal" % raw_to)
                 continue
@@ -12481,7 +12521,7 @@ def print_card(shell, workspace):
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
   @RETURN <session> | <result>                    hands back what that session delegated to you: the files are released, the result goes to it as a note
-  @BRAKE <session> | <reason>    @BRAKE_ACK       pause another session's changes until it acknowledges / acknowledge a brake on this session
+  @BRAKE <session> | <reason>    @BRAKE_ACK       pause another session's changes until it acknowledges (a swarm leader's own worker: its run stops until '@BRAKE <worker> | resume') / acknowledge a brake on this session
   @CHAT_LINK [<address>]                          asks the user at the terminal for this chat's address (or sets it when given), replacing any old address on file; at a terminal a new session is asked once and cannot skip it
   @STEWARD [on | off]                             asks the user at the terminal to switch the opt-in backlog-and-review rule (the footer's [L1-Steward]) on or off for this project on this machine: one question, Enter agrees, and with no terminal, or in a @SIDE or @REPEATABLE script, nothing changes; alone it reports the state
   @TAKEOVER <session>                             asks the user at the terminal to let this chat take over what another chat holds (its write scope, grants, notes, verdicts, queues and unread messages), the same as the user's --merge: one question, Enter agrees, and with no terminal, or in a @SIDE or @REPEATABLE script, nothing changes; use it to continue a dead or finished chat's work
@@ -13697,8 +13737,9 @@ def main():
         if "@SPLIT" in _hit and all(re.search(r"\|\s*run\s+\S+\s*$", ln) for ln in raw_txt.splitlines() if ln.strip().startswith("@SPLIT")):
             _hit = _hit - {"@SPLIT"}
         # Comment (decision): a worker reports to its leader and the leader answers it with @MESSAGE (decision 5 of docs/plan.md); the target is known only after the workspace is entered, so @MESSAGE passes here and send_messages refuses every message that is not between a swarm leader and its own running worker
-        if "@MESSAGE" in _hit:
-            _hit = _hit - {"@MESSAGE"}
+        # Comment (decision): a leader pauses and resumes its own worker with @BRAKE (decision 8 of docs/plan.md, no new command), checked against the roster in send_messages the same way, so @BRAKE passes here too while @BRAKE_ACK stays refused
+        if _hit & {"@MESSAGE", "@BRAKE"}:
+            _hit = _hit - {"@MESSAGE", "@BRAKE"}
             P["swarm_messages_only"] = True
         if _hit:
             print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
