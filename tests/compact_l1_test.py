@@ -50,7 +50,7 @@ def main():
     check("steady-state trigger (multiple sessions) expands once in compact mode and is omitted on the next compact turn", "[L1-Sessions] (expanded:" in t_b1 and "[L1-Sessions]" not in t_b2, t_b1 + "\n---\n" + t_b2)
 
     tf = run(ws, "alpha", "@RUN python -c \"import sys; sys.exit(1)\"")
-    check("routine run failure expands only [L1-Debug] without dumping [L1-Harness] or rotating anchor", "[L1-Debug] (expanded: this run had a failure)" in tf and "[L1-Harness]" not in tf and ("anchor: %s" % anc1) in tf, tf)
+    check("routine run failure expands only [L1-Debug] without dumping [L1-Harness] or rotating anchor", "[L1-Debug] (expanded: this run: a command failed" in tf and "[L1-Harness]" not in tf and ("anchor: %s" % anc1) in tf, tf)
 
     t3 = run(ws, "alpha", "@L1_REFRESH anchor %s missing from raw history + summary header | High" % anc1, "@LIST_DIR /")
     anc2 = extract_anchor(t3)

@@ -74,6 +74,17 @@ def main():
         f.write("dirty line\n")
     out_dirty = footer(run("@GREP some"))
     check("dirty git workspace expands dirty brief", "[L1-Git] (expanded: uncommitted changes in workspace) full git gate rule" in out_dirty, out_dirty)
+    with open(os.path.join(INSTALL, "workflow_commands.txt"), "w", encoding="utf-8") as f:
+        f.write("- **L1 Rule \u2014 `[L1-Code]`:** `full code rule`\n"
+                "- **L1 Brief \u2014 `[L1-Code]` (failed-code):** `short code`\n"
+                "- **L1 Rule \u2014 `[L1-Scope]`:** `full scope rule`\n"
+                "- **L1 Brief \u2014 `[L1-Scope]` (failed-scope):** `short scope`\n")
+    out = footer(run("@SCOPE kinds | a.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", "text that is not there", "=== NEW ===", "x", "=== END ==="))
+    check("a hunk that does not match expands no failure-kind rule", "short code" in out and "short scope" in out and "full code rule" not in out and "full scope rule" not in out, out)
+    out = footer(run("@RUN exit 3"))
+    check("a failed command expands the code rule only", "[L1-Code] (expanded: this run: a command failed" in out and "full scope rule" not in out, out)
+    out = footer(run("@NEW_FILE /b.txt", "b", "@END_NEW_FILE"))
+    check("a change refused for where it writes expands the scope rule only", "[L1-Scope] (expanded: this run: a change or scope was refused" in out and "full code rule" not in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 

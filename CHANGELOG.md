@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): a brief rule expands for the kind of failure it helps with, not for any failure: [L1-Debug] and [L1-Knowledge] for a failed command or a change its check rolled back, [L1-Git Gate] for a failed or refused git step, [L1-Sessions] for a change or scope refused for where it writes, and none for a hunk that did not match or parse (the always-full [L1-Script] covers that); the catalog's conditions are failed-code, failed-git and failed-scope, and plain failed still means any failure
+
 - feat(rules): what an outside platform, service or library can do, known only from the AI's training, is tagged `[recalled, unsearched]` in Talk and plans as well as before an edit; a "cannot" or "not supported" from memory is never stated as fact; how far to check follows the stakes (architecture, infrastructure, deployment, cost, security or a user asking for accuracy: search current docs first; routine local code or a user asking for speed: go on with the tag), and the docs-search rule covers a recommendation as well as an edit
 
 - feat(rules): a file a script reads or changes brings back the knowledge its technology needs (detected from its imports, extension or name, like the project-wide `[KNOWLEDGE]` line): `[KB HELD]` names the entries this session read or added before, once per rules window, and `[KB UNREAD]` says once per session that the library has entries this session has not read; at a full rules print (a refresh or a compaction) the `[L1-Restore]` line brings back an entry held from an earlier window only when a file of its technology was touched since, and counts the rest

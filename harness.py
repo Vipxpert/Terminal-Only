@@ -1620,6 +1620,13 @@ def execute_ops(ops):
     seen = set(op["status"] for op in ops)
     if seen & {"MISMATCH", "AMBIGUOUS", "MALFORMED", "ROLLED BACK", "REFUSED"}:
         globals()["RUN_FAILED"] = True
+    for op in ops:
+        if op["status"] == "ROLLED BACK":
+            FAIL_KINDS.add("code")
+        elif op["status"] == "REFUSED" and "held back" not in (op.get("detail") or ""):
+            FAIL_KINDS.add("scope")
+        elif op["status"] in ("MISMATCH", "AMBIGUOUS", "MALFORMED"):
+            FAIL_KINDS.add("edit")
     for st in ("MISMATCH", "AMBIGUOUS", "MALFORMED", "ROLLED BACK", "REFUSED"):
         if st in seen:
             if st == "MALFORMED" and not any(op["status"] == "MALFORMED" and ("missing" in (op.get("detail") or "") or "expected '" in (op.get("detail") or "")) for op in ops):
@@ -3613,6 +3620,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     record_run(cmd, code)
     if code != 0:
         globals()["RUN_FAILED"] = True
+        FAIL_KINDS.add("code")
     if code == "TIMEOUT":
         if explicit:
             print("  -> the command hit the %ds limit set with --timeout and was stopped." % timeout)
@@ -4221,6 +4229,8 @@ def refs_in_scope(rel, lines, target):
 
 CURRENT_SCRIPT, CURRENT_RUN, CURRENT_PART = None, None, None
 RUN_FAILED = False
+# Comment (decision): one flag for any failure expanded Debug, Knowledge and Git Gate on a mismatched hunk or a refused scope, rules that do not help with either (the owner, 2026-12-08); the kinds let a brief name the failures it is for: code (a command failed, or a change's check rolled it back), git (a git step failed or was refused), scope (a change was refused for where it writes), edit (a hunk did not match or parse)
+FAIL_KINDS = set()
 
 def inspections_path():
     return os.path.join(HARNESS_DIR, "inspections.json")
@@ -5573,7 +5583,7 @@ def apply_scope_change(P):
             clashes = [(name, x, y) for name, other in reg.items() if name != me and other.get("scope")
                        for x, y in scope_overlap(paths, other["scope"].get("paths", [])) if not granted(me, literal_base(scope_item(x)[0]))]
             if clashes:
-                print("  [SCOPE REFUSED] this scope overlaps another session's; scopes are unchanged:")
+                print("  [SCOPE REFUSED] this scope overlaps another session's; scopes are unchanged:"); FAIL_KINDS.add("scope")
                 for name, x, y in clashes[:6]:
                     print("    %s  overlaps  %s's  %s%s" % (x, name, y, chat_link(name)))
                 for name in sorted({c[0] for c in clashes}):
@@ -10438,6 +10448,9 @@ def brief_reason(conds):
     """Why a rule with a brief is printed in full this run ('' while the brief is enough); the harness decides, never the AI."""
     if "failed" in conds and RUN_FAILED:
         return "this run had a failure"
+    for cond, kind, why in (("failed-code", "code", "a command failed or a change's check rolled it back"), ("failed-git", "git", "a git step failed or was refused"), ("failed-scope", "scope", "a change or scope was refused for where it writes")):
+        if cond in conds and kind in FAIL_KINDS:
+            return "this run: " + why
     if "ledger" in conds:
         n = len(open_ledgers())
         if n:
@@ -13198,6 +13211,8 @@ def main():
                 git_ok = False
             elif P.get("finish_git"):
                 git_ok = run_repo_ops(P["finish_git"])
+    if (P["git"] or P["git_init"]) and not git_ok:
+        FAIL_KINDS.add("git")
     if P.get("attached_ops") and git_ok and not P["undo"] and not agent_mode():
         run_attached_edits(P, raw_txt)
     if P["scope_end"] or P["session_end"]:
@@ -13226,6 +13241,8 @@ def main():
     if late and git_ok and runs_ok and not RUN_FAILED:
         if run_git_ops(late):
             state["committed_through"] = P["num"]
+        else:
+            FAIL_KINDS.add("git")
     elif late:
         print("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and %s, so nothing was committed -> fix it and send the commit again with the fix." % ("an earlier commit failed" if not git_ok else "a run failed or was skipped" if not runs_ok else "an edit did not apply"))
     if watched:
