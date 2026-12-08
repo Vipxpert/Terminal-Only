@@ -41,7 +41,7 @@ def main():
     s1, s2 = line(r1, "=== THIS SESSION:"), line(r2, "=== THIS SESSION:")
     check("the first footer lists this chat's scope paths and explains the session list", "a.py, b.py" in s1 and "@SESSIONS lists each one's aim" in line(r1, "=== OTHER SESSIONS:"), r1)
     check("the next footer gives the path count and leaves the session list hint out", "2 paths, listed in full earlier in this rules window" in s2 and "a.py" not in s2 and "@SESSIONS lists" not in line(r2, "=== OTHER SESSIONS:"), s2 + "\n" + line(r2, "=== OTHER SESSIONS:"))
-    check("a compact turn keeps the case index while it omits the unchanged rules", "[L1-Cases]" in r2 and "[L1-Scope]" not in r2 and "@HELP TAG <name>" in line(r2, "[L1-Compact]"), r2)
+    check("a compact turn omits the unchanged case index and syntax line with the other unchanged rules", "[L1-Cases]" not in r2 and "[L1-Syntax]" not in r2 and "[L1-Scope]" not in r2 and "@HELP TAG <name>" in line(r2, "[L1-Compact]"), r2)
     r3 = run(ws, "alpha", "@SCOPE alpha work | a.py, b.py, c.py", "@LIST_DIR /")
     check("a changed scope is listed in full again", "a.py, b.py, c.py" in line(r3, "=== THIS SESSION:"), line(r3, "=== THIS SESSION:"))
     run(ws, "alpha", "@HELP CASE advisor")

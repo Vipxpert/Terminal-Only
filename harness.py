@@ -7732,7 +7732,7 @@ def compact_cli():
     if word:
         os.makedirs(HARNESS_DIR, exist_ok=True)
         save_json(compact_path(), {"on": word == "on"})
-    print("COMPACTION-AWARE L1 IS %s for %s on this machine: normal chat turns omit unchanged standing rules and keep [L1-Compact] + [L1-Syntax] visible; @L1_REFRESH restores full L1." % ("ON" if compact_on() else "OFF", os.path.abspath(".")))
+    print("COMPACTION-AWARE L1 IS %s for %s on this machine: normal chat turns omit unchanged standing rules and keep [L1-Compact] visible; @L1_REFRESH restores full L1." % ("ON" if compact_on() else "OFF", os.path.abspath(".")))
 
 def auto_cli():
     """User-only command: harness.py --workspace <folder> --auto [on | off]. Switches the last footer line (AUTO: CONTINUE or PAUSE) on or off for this project on this machine only; a script can never run it."""
@@ -10719,8 +10719,8 @@ def print_footer_body(state):
         compact_skip = set()
         if compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and not periodic_due:
             for tag, _ in rules:
-                # Comment (decision): the case index is the list of triggers ('when ... send @HELP CASE <name>'), the one part of the rules that must stay in view for a case to open at all, so a compact turn never holds it back
-                if tag in changed or tag in new or tag == "[L1-Cases]":
+                # Comment (decision): the case index used to print on every compact turn so its triggers stayed 'in view'; the owner (2026-12-08): a rule printed in full stays in the chat's context until a compaction, which the anchor catches and answers with a full print, so repeating an unchanged line only spends tokens
+                if tag in changed or tag in new:
                     continue
                 if failed_run and tag == "[L1-Debug]":
                     continue
@@ -10800,7 +10800,8 @@ def print_footer_body(state):
                     print("[L1-Proof] put the code of %s (the {code} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {code}]; never copy it from a footer" % _pick)
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
-            print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
+            if not compact_hidden:
+                print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
     if quiet_turn:
         return
     if state is not None:
