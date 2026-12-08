@@ -11650,10 +11650,14 @@ def print_named_syntax(text, shell):
     named = [d for d in dict.fromkeys(re.findall(r"@[A-Z][A-Z_0-9]*", text)) if d in DIRECTIVES.split() and d not in SYNTAX_LINE_DIRECTIVES]
     if not named:
         return
+    entries = card_entries(shell)
+    # Comment (invariant): only a command with a card line of its own can be printed or named as printed; @KB, @PLAYBOOK, @ASK_USER and the like have none (the text naming them shows their use, @HELP KB and @HELP PLAYBOOK list theirs), and naming them as already printed sent a chat looking for syntax it never saw
+    carded = set().union(*(n for n, _ in entries))
+    named = [d for d in named if d in carded]
     # Comment (decision): kept per rules window, not per chat: a full rules print (a new prompt window or a compaction) empties the working set, and that is exactly when the syntax has to come back
     shown = set(working_set_get("syntax"))
     new = [d for d in named if d not in shown]
-    lines = help_lines(new, shell) if new else []
+    lines = [ln for names, ls in entries if names & set(new) for ln in ls]
     if lines:
         print("  syntax of the commands named above (printed once per rules window):")
         print("\n".join(lines))

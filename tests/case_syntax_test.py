@@ -52,6 +52,11 @@ def main():
     out = run(None, "@HELP CASE knowledge")
     out2 = run(None, "@HELP CASE knowledge")
     check("without a session every opening prints the syntax", SYN in body(out, "=== CASE knowledge") and SYN in body(out2, "=== CASE knowledge"), out2)
+    run("beta | done", "@LIST_DIR /")
+    first = body(run("beta | done", "@HELP CASE done"), "=== CASE done")
+    again = body(run("beta | done", "@HELP CASE done"), "=== CASE done")
+    tail = again.split(AGAIN)[1].split("\n")[0] if AGAIN in again else ""
+    check("a command with no card line (@PLAYBOOK) is never named as already printed", "\n  @STEWARD" in first and "@STEWARD" in tail and "@PLAYBOOK" not in tail, first + "\n---\n" + again)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
