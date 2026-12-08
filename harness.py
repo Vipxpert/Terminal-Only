@@ -10041,15 +10041,41 @@ def sandbox_start(image):
     args = ["run", "-d", "--name", name, "--network", name + "-net", "-v", "%s:/work" % root, "-w", "/work", "-v", SANDBOX_CACHE + ":/cache"]
     for k in sorted(SANDBOX_CACHE_ENV):
         args += ["-e", "%s=%s" % (k, SANDBOX_CACHE_ENV[k])]
+    gitm = sandbox_git_mounts(root)
     for d in TRUST_GUARDED:
-        if os.path.exists(os.path.join(root, d)):
+        if os.path.exists(os.path.join(root, d)) and not (gitm and d == ".git"):
             args += ["-v", "%s:/work/%s:ro" % (os.path.join(root, d), d)]
+    args += gitm
     for d in sandbox_dep_dirs(root):
         args += ["-v", "%s-%s:/work/%s" % (name, d.strip("."), d)]
     code, out = docker_run(args + ["--entrypoint", "sleep", image, "infinity"], 600)
     if code != 0:
         return "the sandbox did not start: " + out[-300:]
     return None
+
+
+# Comment (workaround): a worktree's .git is a file naming the main repository's git folder by its path on this machine (a Windows path for the owner), which a Linux container cannot open, so a swarm worker's sandboxed git failed (2026-12-08); the container gets the main git folder read-only at a fixed path and, over the worktree's own, a .git file that points there
+def sandbox_git_mounts(root, mount="/gitcommon"):
+    """For a checkout that is a git worktree: the docker mount args that give its git a readable repository inside the sandbox. -> a list of args, [] for an ordinary checkout."""
+    gitfile = os.path.join(root, ".git")
+    if not os.path.isfile(gitfile):
+        return []
+    with open(gitfile, encoding="utf-8") as f:
+        m = re.match(r"gitdir:\s*(.+)", f.read().strip())
+    if not m:
+        return []
+    wdir = os.path.realpath(os.path.join(root, m.group(1).strip()))
+    cfile = os.path.join(wdir, "commondir")
+    rel = "."
+    if os.path.isfile(cfile):
+        with open(cfile, encoding="utf-8") as f:
+            rel = f.read().strip() or "."
+    common = os.path.realpath(os.path.join(wdir, rel))
+    shim = os.path.join(wdir, "llm_harness", "sandbox.git")
+    os.makedirs(os.path.dirname(shim), exist_ok=True)
+    with open(shim, "w", encoding="utf-8", newline="\n") as f:
+        f.write("gitdir: %s/%s\n" % (mount, os.path.relpath(wdir, common).replace(os.sep, "/")))
+    return ["-v", "%s:%s:ro" % (common, mount), "-v", "%s:/work/.git:ro" % shim]
 
 
 def sandbox_stop():

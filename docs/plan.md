@@ -58,7 +58,7 @@ Non-goals:
 
 ## Open questions
 
-- A worker's sandboxed `@RUN` cannot use git: the worktree's `.git` file points at the main repository's folder on the host, which the container does not mount. Test suites that call git fail inside a worker.
+- Settled 2026-12-08: a worker's sandboxed `@RUN` could not use git, because the worktree's `.git` file points at the main repository's folder by its Windows path; its container now gets that folder read-only at `/gitcommon` and a `.git` file pointing there (read-only, as in the leader's sandbox).
 
 - A headless run answers one prompt and exits: does a worker run its whole task in one prompt, or does the leader resume it (`claude -p --resume`, `codex exec resume`) for each message?
 - On Windows, how the harness starts, watches and stops a detached worker process, and where its output goes (a log file the leader probes).
