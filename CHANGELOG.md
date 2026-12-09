@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(library): local skills from the project, personal and harness folders: @PLAYBOOK lists those that fit the session's tags and opens one or its files, the footer names new and changed ones, same-name and replaces rules, a quality check, and the owner's --skills switches per project
+
 - feat(setup): before an update pulls, a user's copy of the harness with commits or edits of its own lists them and asks whether to set them aside on a backup branch (knowledge files copied to the knowledge inbox) and take the update; a no skips the update; the reset --hard hints are gone
 - fix(trust): --push-kept exits with its result, so a keep whose push failed no longer turns trust back on as if it had gone through
 

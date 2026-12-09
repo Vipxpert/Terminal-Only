@@ -38,7 +38,7 @@ def main():
     out = ask("alpha")
     check("@PLAYBOOK <name> prints that playbook's steps", "Step one." in out and "Step two." in out and "beta" not in out, out)
     out = ask("nothing-like-this")
-    check("an unknown name says so and lists the playbooks", "no playbook named 'nothing-like-this'" in out and "alpha" in out and "beta" in out, out)
+    check("an unknown name says so and lists the playbooks", "no playbook or skill named 'nothing-like-this'" in out and "alpha" in out and "beta" in out, out)
     os.environ["LLM_HARNESS_PLAYBOOKS"] = LIB
     shipped = hh.playbook_files()
     check("the shipped playbooks include plan-first and plan-project", "plan-first" in shipped and "plan-project" in shipped and "review" in shipped and "intro" in shipped, sorted(shipped))

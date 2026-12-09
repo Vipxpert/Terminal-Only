@@ -13401,7 +13401,30 @@ def library_hint():
     named = fresh[:LIBRARY_BATCH]
     for iid, h, _ in named:
         seen[iid] = h
+    # Comment (decision): skills share the matcher and the ledger with knowledge (docs/plan-library.md vision), keyed by name and folder hash, so a changed skill is named again
+    skills, srel, sfresh = skills_all()[0], [], []
+    for s in skills:
+        r = library_match(stags, skill_tags(s))
+        if r is not None:
+            srel.append((r, s))
+    srel.sort(key=lambda t: -t[0])
+    for _, s in srel:
+        iid = "skill:" + s["name"].lower()
+        if seen.get(iid) != s["hash"]:
+            sfresh.append((iid, s["hash"], "%s (%s%s)" % (s["name"], s["layer"], ", updated" if iid in seen else "")))
+    snamed = sfresh[:LIBRARY_BATCH]
+    for iid, h, _ in snamed:
+        seen[iid] = h
     shown = tags_text(stags)
+    if skills and (sfresh or mine.get("tags_shown") != shown):
+        if not srel:
+            swhat = "none of the %d fits these tags" % len(skills)
+        elif sfresh:
+            srest = len(sfresh) - len(snamed)
+            swhat = "%d relevant, %d new to this chat: %s; open one with @PLAYBOOK <name>; %s" % (len(srel), len(sfresh), ", ".join(t for _, _, t in snamed), ("the other %d follow on the next scripts" % srest) if srest else "the rest stay quiet until they change")
+        else:
+            swhat = "%d relevant, all already shown in this chat" % len(srel)
+        print("[LIBRARY] %s -> skills: %s" % (shown, swhat))
     if fresh or mine.get("tags_shown") != shown:
         if not rel:
             what = "nothing on file for these tags, so there is nothing to search"
@@ -13588,23 +13611,267 @@ def playbook_files():
         out[os.path.splitext(n)[0]] = "\n".join(lines).strip("\n")
     return out
 
-def print_playbook(name):
-    """@PLAYBOOK [<name>]: without a name, the playbooks and when to use each; with a name, its steps."""
-    books = playbook_files()
-    print("\n=== PLAYBOOK ===")
-    if not books:
-        print("  no playbooks are installed here (the playbooks folder next to harness.py is missing or empty); run setup again from an up-to-date copy of the harness")
+def skill_layer_dirs():
+    """[(layer, folder)], highest first (docs/plan-library.md decision 8): the project's .agents/skills then .claude/skills, the owner's personal ~/.agents/skills (LLM_HARNESS_PERSONAL_SKILLS moves it), the harness library's 'skills' folder next to the running harness.py (LLM_HARNESS_SKILLS moves it)."""
+    personal = os.environ.get("LLM_HARNESS_PERSONAL_SKILLS") or os.path.join(os.path.expanduser("~"), ".agents", "skills")
+    harness = os.environ.get("LLM_HARNESS_SKILLS") or os.path.join(os.path.dirname(os.path.abspath(SELF_PATH)), "skills")
+    return [("project", os.path.join(".agents", "skills")), ("project", os.path.join(".claude", "skills")), ("personal", personal), ("harness", harness)]
+
+
+def skills_config_path():
+    return os.path.join(WORKSPACE_NOTES_DIR, "skills.json")
+
+
+def skills_config():
+    """This project's skill switches, set by the owner with --skills: {'layers_off': ['personal' and/or 'harness'], 'off': [global skill names]}."""
+    c = load_json(skills_config_path(), {}) or {}
+    return {"layers_off": [str(x).lower() for x in c.get("layers_off") or []], "off": [str(x).lower() for x in c.get("off") or []]}
+
+
+def skill_front(text):
+    """A SKILL.md's frontmatter -> ({key: value, 'metadata': {key: value}}, the body after it); a folded or literal value (> or |) is joined into one line; anything else YAML can say is ignored."""
+    m = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
+    if not m:
+        return {}, text
+    meta, block, fold = {}, None, None
+    for line in m.group(1).split("\n"):
+        ind, s = len(line) - len(line.lstrip()), line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if fold and ind > 0:
+            meta[fold] = (meta[fold] + " " + s).strip()
+            continue
+        fold = None
+        km = re.match(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$", s)
+        if not km:
+            continue
+        k, v = km.group(1).lower(), km.group(2).strip().strip("'\"")
+        if ind > 0 and block:
+            meta[block][k] = v
+            continue
+        block = None
+        if k == "metadata" and not v:
+            meta[k], block = {}, k
+        elif v in (">", "|", ">-", "|-", ">+", "|+"):
+            meta[k], fold = "", k
+        else:
+            meta[k] = v
+    return meta, text[m.end():]
+
+
+def skill_hash(folder):
+    """A skill folder's content hash (file names and contents; a file over 256 KB by size and time), so the ledger and a later approval notice any change."""
+    h = hashlib.sha1()
+    for root, dirs, files in os.walk(folder):
+        dirs.sort()
+        for n in sorted(files):
+            p = os.path.join(root, n)
+            h.update(os.path.relpath(p, folder).replace("\\", "/").encode("utf-8") + b"\0")
+            try:
+                st = os.stat(p)
+                if st.st_size > 262144:
+                    h.update(("%d:%d" % (st.st_size, int(st.st_mtime))).encode("ascii"))
+                else:
+                    with open(p, "rb") as f:
+                        h.update(f.read())
+            except OSError:
+                pass
+    return h.hexdigest()[:12]
+
+
+def skill_check(folder_name, meta, text, folder):
+    """The light quality check (docs/plan-library.md milestone 2): a name that is set, valid and the folder's name, a description, SKILL.md under 500 lines, and files the body names (relative links and references/, scripts/ or assets/ paths) that exist. -> notes, empty when it passes."""
+    out, name, desc = [], meta.get("name") or "", meta.get("description") or ""
+    if not name:
+        out.append("no name in its frontmatter")
+    elif name != folder_name:
+        out.append("its name '%s' is not its folder's name '%s'" % (name, folder_name))
+    elif not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", name) or len(name) > 64:
+        out.append("its name '%s' is not lower-case words joined by hyphens (64 characters at most)" % name)
+    if not desc:
+        out.append("no description, so nothing says when to use it")
+    elif len(desc) > 1024:
+        out.append("its description is %d characters (1024 at most)" % len(desc))
+    n = text.count("\n") + 1
+    if n > 500:
+        out.append("SKILL.md is %d lines (keep it under 500 and move detail to references/)" % n)
+    refs = set(re.findall(r"\]\(([^)#\s]+)\)", text)) | set(re.findall(r"`((?:references|scripts|assets)/[^`\s]+)`", text))
+    missing = sorted(r for r in refs if not re.match(r"^[a-z]+:", r) and not os.path.exists(os.path.join(folder, r)))
+    if missing:
+        out.append("it names files it does not have: %s" % ", ".join(missing[:5]))
+    return out
+
+
+def skills_all():
+    """The skills this project can use, highest layer first, and the notes on the hidden ones (docs/plan-library.md decision 8): a skill is a folder with SKILL.md; a same-name skill in a lower layer is hidden, never merged; a project skill's metadata 'terminal-only-replaces: <names>' hides those global skills here; the owner's --skills switches hide a layer or a single global skill. -> ([skill records], [notes])."""
+    cfg = skills_config()
+    found, order, notes = {}, [], []
+    for layer, d in skill_layer_dirs():
+        if layer in cfg["layers_off"]:
+            continue
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            folder = os.path.join(d, n)
+            sp = os.path.join(folder, "SKILL.md")
+            if not os.path.isfile(sp):
+                continue
+            try:
+                with open(sp, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read().replace("\r", "")
+            except OSError:
+                continue
+            key = n.lower()
+            if key in found:
+                # Comment (decision): the higher layer wins and the lower copy is hidden with a note, never merged (decision 8); no host's own precedence is copied, since they disagree
+                notes.append("%s in %s is hidden by the %s skill of the same name in %s" % (n, d, found[key]["layer"], os.path.dirname(found[key]["dir"])))
+                continue
+            meta, body = skill_front(text)
+            md = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+            found[key] = dict(name=n, layer=layer, dir=folder, desc=meta.get("description") or "", meta=meta, md=md, body=body, warn=skill_check(n, meta, text, folder), hash=skill_hash(folder))
+            order.append(key)
+    hidden = {}
+    for k in order:
+        r = found[k]
+        if r["layer"] == "project":
+            for t in re.split(r"[,\s]+", r["md"].get("terminal-only-replaces") or ""):
+                t = t.strip().lower()
+                if t and t in found and found[t]["layer"] != "project":
+                    hidden[t] = "replaced here by the project skill %s" % r["name"]
+    for t in cfg["off"]:
+        if t in found and found[t]["layer"] != "project":
+            hidden.setdefault(t, "switched off for this project (--skills ... on %s brings it back)" % found[t]["name"])
+    for t in order:
+        if t in hidden:
+            notes.append("%s (%s) is hidden: %s" % (found[t]["name"], found[t]["layer"], hidden[t]))
+    return [found[k] for k in order if k not in hidden], notes
+
+
+def skill_tags(r):
+    """A skill's official tags by kind: the words of its metadata 'terminal-only-tags' (or a top-level 'tags') that are official names or other names; a skill naming none fits every session."""
+    got = dict((k, set()) for k in TAG_KINDS)
+    for w in (r["md"].get("terminal-only-tags") or r["meta"].get("tags") or "").strip("[]").split(","):
+        hit, kind, _ = tag_resolve(w, suggest=False)
+        if hit:
+            got[kind].add(hit)
+    return got
+
+
+def session_tags_now():
+    rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
+    return rec.get("tags") or {}
+
+
+def open_skill(key, skills):
+    """@PLAYBOOK <skill> prints its instructions, its check notes and its files; @PLAYBOOK <skill>/<path> prints one of its files. -> False when no skill has that name."""
+    nm, _, rest = key.replace("\\", "/").partition("/")
+    r = next((s for s in skills if s["name"].lower() == nm.lower()), None)
+    if not r:
+        return False
+    if rest:
+        root = os.path.realpath(r["dir"])
+        full = os.path.realpath(os.path.join(root, rest))
+        if not full.startswith(root + os.sep) or not os.path.isfile(full):
+            print("  the skill %s has no file %s (@PLAYBOOK %s lists its files)" % (r["name"], rest, r["name"]))
+            return True
+        with open(full, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        print("--- %s/%s ---" % (r["name"], rest))
+        print(text[:60000] + ("\n  (cut at 60000 characters)" if len(text) > 60000 else ""))
+        return True
+    print("--- skill %s (%s layer, %s) ---" % (r["name"], r["layer"], r["dir"]))
+    for w in r["warn"]:
+        print("  [SKILL CHECK] %s" % w)
+    print(r["body"].strip("\n"))
+    files = []
+    for root, dirs, names in os.walk(r["dir"]):
+        dirs.sort()
+        for n in sorted(names):
+            rel = os.path.relpath(os.path.join(root, n), r["dir"]).replace("\\", "/")
+            if rel != "SKILL.md":
+                files.append(rel)
+    if files:
+        # Comment (decision): a skill's scripts get no way around the harness (docs/plan-library.md vision): they run through @RUN, its sandbox and its allowlist like any command
+        print("  files in this skill (open one with @PLAYBOOK %s/<path>; run its scripts with @RUN like any command): %s%s" % (r["name"], ", ".join(files[:40]), " and %d more" % (len(files) - 40) if len(files) > 40 else ""))
+    return True
+
+
+def print_skills(skills, notes):
+    """The skills part of @PLAYBOOK: those that fit the session's tags with their layer and description, a count of the rest, and the hidden ones."""
+    if not skills and not notes:
+        print("  skills: none here (a skill is a folder with SKILL.md in the project's .agents/skills or .claude/skills, in %s, or in %s)" % (skill_layer_dirs()[2][1], skill_layer_dirs()[3][1]))
         return
-    key = name.strip().lower()
-    if key in books:
-        print(books[key])
+    stags = session_tags_now()
+    tagged = any(stags.values())
+    fit = [s for s in skills if not tagged or library_match(stags, skill_tags(s)) is not None]
+    print("  skills%s (open one with @PLAYBOOK <name>):" % (" that fit this session's tags (%s)" % tags_text(stags) if tagged else ""))
+    for s in fit:
+        print("    %-22s %-8s %s%s" % (s["name"], s["layer"], s["desc"][:200], "  [%d check note(s): open it to see them]" % len(s["warn"]) if s["warn"] else ""))
+    rest = [s["name"] for s in skills if s not in fit]
+    if rest:
+        print("    (%d more do not fit these tags: %s)" % (len(rest), ", ".join(rest[:12])))
+    for n in notes:
+        print("  [SKILL HIDDEN] %s" % n)
+
+
+def print_playbook(name):
+    """@PLAYBOOK [<name>]: without a name, the playbooks and when to use each, then the skills that fit the session's tags; with a name, a playbook's steps or a skill's instructions (<skill>/<path> for one of its files)."""
+    books = playbook_files()
+    skills, notes = skills_all()
+    print("\n=== PLAYBOOK ===")
+    key = name.strip()
+    if key.lower() in books:
+        print(books[key.lower()])
+        return
+    if key and open_skill(key, skills):
         return
     if key:
-        print("  no playbook named '%s'." % key)
-    print("  playbooks (open one with @PLAYBOOK <name>):")
-    for n, text in books.items():
-        m = re.search(r"(?m)^#\s*use when:\s*(.*)$", text)
-        print("    %-14s %s" % (n, m.group(1).strip() if m else ""))
+        print("  no playbook or skill named '%s'." % key)
+    if not books:
+        print("  no playbooks are installed here (the playbooks folder next to harness.py is missing or empty); run setup again from an up-to-date copy of the harness")
+    else:
+        print("  playbooks (open one with @PLAYBOOK <name>):")
+        for n, text in books.items():
+            m = re.search(r"(?m)^#\s*use when:\s*(.*)$", text)
+            print("    %-14s %s" % (n, m.group(1).strip() if m else ""))
+    print_skills(skills, notes)
+
+
+def skills_cli():
+    """--skills [<project folder>] [off|on <global skill name>|personal|harness]: the owner's per-project switches (docs/plan-library.md decision 8), kept in the project's harness memory (skills.json), then the skills the project sees with their layer, check notes and the hidden ones."""
+    args = [a for a in sys.argv[1:] if a != "--skills"]
+    folder = args.pop(0) if args and os.path.isdir(args[0]) else os.getcwd()
+    err = enter_workspace(folder)
+    if err:
+        print("  " + err)
+        return 1
+    if len(args) == 2 and args[0].lower() in ("off", "on"):
+        off, what = args[0].lower() == "off", args[1].lower()
+        key = "layers_off" if what in ("personal", "harness") else "off"
+        cfg = skills_config()
+        got = set(cfg[key])
+        (got.add if off else got.discard)(what)
+        cfg[key] = sorted(got)
+        os.makedirs(os.path.dirname(skills_config_path()) or ".", exist_ok=True)
+        save_json(skills_config_path(), cfg)
+        print("  [SKILLS] %s %s for this project" % ("the %s layer" % what if key == "layers_off" else what, "switched off" if off else "switched on"))
+    elif args:
+        print("  usage: --skills [<project folder>] [off|on <global skill name>|personal|harness]")
+        return 1
+    skills, notes = skills_all()
+    cfg = skills_config()
+    print("=== SKILLS for %s (layers switched off: %s) ===" % (os.getcwd(), ", ".join(cfg["layers_off"]) or "none"))
+    for s in skills:
+        print("  %-22s %-8s %s" % (s["name"], s["layer"], s["dir"]))
+        for w in s["warn"]:
+            print("      [SKILL CHECK] %s" % w)
+    if not skills:
+        print("  none")
+    for n in notes:
+        print("  [SKILL HIDDEN] %s" % n)
+    return 0
 
 def sessions_listing():
     """@SESSIONS: every session of this project with its aim, write scope, last script and chat address (the footer shows only a count of the others)."""
@@ -15098,6 +15365,8 @@ def main():
     # Comment (constraint): main's return value never reaches the exit code (the __main__ block ignores it), and the launchers and push_after_keep read these two commands' exit codes
     if "--update-guard" in sys.argv[1:]:
         sys.exit(update_guard_cli())
+    if "--skills" in sys.argv[1:]:
+        sys.exit(skills_cli())
     if "--inspect" in sys.argv[1:]:
         return inspect_cli()
     if "--link" in sys.argv[1:]:

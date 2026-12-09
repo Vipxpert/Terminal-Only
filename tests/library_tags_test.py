@@ -53,7 +53,7 @@ def main():
         open(os.path.join(ws, n), "w").write("x\n")
     subprocess.run(["git", "init", "-q", ws])
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
-    env.update(LLM_HARNESS_KNOWLEDGE=kdir, LLM_HARNESS_HOME=home, LLM_HARNESS_KB_INBOX=inbox)
+    env.update(LLM_HARNESS_KNOWLEDGE=kdir, LLM_HARNESS_HOME=home, LLM_HARNESS_KB_INBOX=inbox, LLM_HARNESS_SKILLS=os.path.join(base, "no-skills"), LLM_HARNESS_PERSONAL_SKILLS=os.path.join(base, "no-skills"))
     out = run(ws, env, "s1", "fix enemy movement", "unity3d, c#, gamedev, debug")
     check("other names land on the official names", "[TAGS] this session's tags: stack: unity, csharp | area: gamedev | workflow: debugging" in out, out)
     check("the reply names each other name and asks for the official one", "unity3d -> unity" in out and "c# -> csharp" in out and "debug -> debugging" in out and "write the official name" in out, out)

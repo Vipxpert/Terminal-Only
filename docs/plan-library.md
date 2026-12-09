@@ -32,7 +32,8 @@ Non-goals for now: a workflow engine like Idle RPG Studio's coordinator (step de
 
 - Milestone 1 (classification) done 2026-12-09: `knowledge/tags.list`; `| tags:` on `@SESSION` answered with the official names, other names named, unknown words only suggested (`[TAG UNKNOWN]`); a one-time proposal for an untagged session; `# stack:`, `# area:` and `# workflow:` lines in the knowledge files; the footer's `[LIBRARY]` line with its ledger per session and chat; `@KB tags`; `tests/library_tags_test.py`.
 - Tags follow the work, done 2026-12-09: `[TAGS CHECK]` on an aim change (repeated until the tags are sent again), on edits in an untagged stack and for a tagged stack no recent file belongs to; file patterns in `knowledge/tags.list`; an untagged session is asked again on a new aim; the library lines also print on an agent turn's quiet runs.
-- Next: milestone 2 (local skills read from the layered folders, shown in `[LIBRARY]` beside knowledge).
+- Milestone 2 (local skills) done 2026-12-09: skills are read from the project's .agents/skills and .claude/skills, ~/.agents/skills and the harness's skills folder; `@PLAYBOOK` lists those that fit the session's tags (metadata `terminal-only-tags`; a skill naming none fits every session) and opens one, or one of its files with `@PLAYBOOK <skill>/<path>`; a same-name lower copy is hidden with a note; `terminal-only-replaces` hides a global skill in that project; the owner's `--skills <folder> off|on <name>|personal|harness` switches, kept in the project's harness memory (skills.json); the quality check (name, folder match, description, 500 lines, referenced files); the footer's `[LIBRARY] ... -> skills:` line through the same ledger, keyed by the folder hash; `tests/skills_test.py`. Until milestone 3 any skill opens without approval.
+- Next: milestone 3 (approval at the owner's terminal, tied to the folder hash).
 
 ## Open questions
 
