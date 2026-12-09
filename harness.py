@@ -879,7 +879,7 @@ def check_files(changed, pre):
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
-              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
+              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -1119,6 +1119,13 @@ def parse_payload(txt):
                 P["warnings"].append("expected '@%s <rule id> | <why>': the reason is required, since the rule print shows it" % d)
             else:
                 P["notes"].append({"action": "rule_" + d.split("_")[1].lower(), "id": rid, "why": why})
+        elif d == "RULE_GO":
+            head, _sep, why = arg.partition("|")
+            m = re.match(r"^\s*(\S+)\s+(\d+)\s*$", head)
+            if not m or not why.strip():
+                P["warnings"].append("expected '@RULE_GO <rule> <exit number> | <why>': the rule as the rules print names it, the number of the exit it lists, and the reason")
+            else:
+                P["notes"].append({"action": "rule_go", "id": m.group(1).strip("[]`"), "n": int(m.group(2)), "why": why.strip()})
         elif d == "RULES":
             P["notes"].append({"action": "rules"})
         elif d == "NOTE_EDIT":
@@ -11851,7 +11858,7 @@ def agent_quiet(rules, briefs):
     if not agent_mode() or not CURRENT_SESSION:
         return set()
     hid = host_session_id(); turn = "%s:%d" % (hid, (((load_json(agent_turn_path(), {}) or {}).get("hosts") or {}).get(hid) or {}).get("turn", 0))
-    now = {tag: rule_hash(body) + "|" + (brief_reason(briefs[tag][0]) if tag in briefs else "") for tag, body in rules}
+    now = {tag: rule_hash(body) + "|" + (layer_brief_reason(briefs[tag][0]) if tag in briefs else "") for tag, body in rules}
     with state_lock():
         reg = load_json(sessions_path(), {})
         rec = reg.get(CURRENT_SESSION)
@@ -12155,6 +12162,11 @@ def layer_step(rule, pos=None, now=(), report=None):
     return new, fired
 
 
+def layer_brief_rule(conds, brief, full):
+    """A standing rule with a brief as two layers, shared by the export and the rules print: the brief, whose exit on any of its signals opens the full rule, and the full rule, whose exit once none of them holds goes back to the brief."""
+    return [{"id": "brief", "text": brief, "exits": [{"when": {"any": list(conds)}, "go": "next"}]}, {"id": "full", "text": full, "exits": [{"when": {"none": list(conds)}, "go": "first"}]}]
+
+
 def layers_core(rules_text):
     """workflow_commands.txt as layered rules: a standing rule with an L1 Brief is two layers (the brief, whose signals open the full rule, and the full rule, which goes back to the brief once none of them holds), one without is one layer, and its audience is 'for'; a case is a trigger the AI reports, opening the case (retained) and its sub-cases (each going back); an advisory rule waits, empty, for words or its signals. -> (rules, problems)."""
     clean = lambda s: s.strip().strip("`").strip()
@@ -12175,7 +12187,7 @@ def layers_core(rules_text):
         if rid in briefs:
             used.add(rid)
             conds, btext = briefs[rid]
-            rule["layers"] = [{"id": "brief", "text": btext, "exits": [{"when": {"any": conds}, "go": "next"}]}, {"id": "full", "text": clean(body), "exits": [{"when": {"none": conds}, "go": "first"}]}]
+            rule["layers"] = layer_brief_rule(conds, btext, clean(body))
         else:
             rule["layers"] = [{"id": "full", "text": clean(body)}]
         rules.append(rule)
@@ -12512,7 +12524,9 @@ def expanded_rules(rules_text):
 
 
 def execute_rule_op(op):
-    """@RULE_EXPAND, @RULE_DISCARD and @RULES: this session's expandable rules, each change with its reason."""
+    """@RULE_EXPAND, @RULE_DISCARD, @RULE_GO and @RULES: this session's expandable rules, each change with its reason, and the rules of its layered skills."""
+    if op["action"] == "rule_go":
+        return execute_rule_go(op)
     cat = rule_catalog()
     if op["action"] == "rules":
         states = rule_states()
@@ -12522,6 +12536,12 @@ def execute_rule_op(op):
             print("  [%s] %s | %s" % (rid, ("%s%s: %s" % (st["state"], (" by " + st["by"]) if str(st.get("by", "")).startswith("the user") else "", st.get("why"))) if st.get("state") else "not expanded (expands on: %s)" % ", ".join(signals or ["chat"]), text[:120] + ("..." if len(text) > 120 else "")))
         if not cat:
             print("  none: workflow_commands.txt has no L1 Expandable lines")
+        stored = layer_positions()
+        for sk in layer_skills_active():
+            for r in sk["rules"]:
+                key = layer_rule_key(sk, r)
+                pos = layer_pos_for(r, stored.get(key))
+                print("  [%s] layered: %s | exits a chat reports: %s" % (key, "discarded for this session" if pos.get("off") else "at layer " + pos["at"], layer_words_list(layer_view(r, pos)[1]) or "none (it moves on signals)"))
         return
     want = op["id"]
     rid = next((r for r in cat if r.lower() == want.lower()), None)
@@ -12545,6 +12565,155 @@ def execute_rule_op(op):
     rec.setdefault("rule_states", {})[rid] = {"state": state, "why": op["why"], "at": time.time(), "by": "chat"}
     save_json(sessions_path(), reg)
     print("  [RULE %s] %s: %s (%s)" % (state.upper(), rid, op["why"], "the rules print carries it from now on, until it is discarded" if state == "expanded" else "the rules print leaves it out from now on; @RULE_EXPAND brings it back"))
+
+
+_LAYER_MOVED = set()
+
+
+def layer_tags_now():
+    """This session's tags as one set (session_tags_now keeps them by kind)."""
+    st = session_tags_now()
+    vals = st.values() if isinstance(st, dict) else [st]
+    return set(t for v in vals for t in (v if isinstance(v, (list, tuple, set)) else [v]) if isinstance(t, str))
+
+
+def layer_signal_reason(name):
+    """Why a registered signal holds now ('' while it does not): the reasons brief_reason and rule_signal give, and tag:<tag> for this session's tags."""
+    if name.startswith("tag:"):
+        return ("this session is tagged %s" % name[4:]) if name[4:] in layer_tags_now() else ""
+    if name in ("install-stale", "claude-code", "auto"):
+        return rule_signal([name])
+    return brief_reason([name]) if name in LAYER_SIGNALS else ""
+
+
+def layer_brief_reason(conds):
+    """Why a rule with a brief is printed in full now ('' while the brief is enough), decided by the layered engine: its two layers (layer_brief_rule) stepped from the brief on the signals that hold now. A fresh step each run is exact for these, since the full rule's exit goes back as soon as none of its signals holds; the reason is the first that holds, in LAYER_SIGNALS order, as brief_reason gave it."""
+    why = dict((c, layer_signal_reason(c)) for c in conds if c in LAYER_SIGNALS)
+    pos, _ = layer_step({"layers": layer_brief_rule(conds, "", "")}, None, [c for c, w in why.items() if w])
+    return next((why[c] for c in LAYER_SIGNALS if why.get(c)), "") if pos["at"] == "full" else ""
+
+
+def layer_skills_active():
+    """The layered skills whose rules join this session's rules print: a skill folder with a layers.json that passes the checks, approved by the owner as it is now, with no tags or a tag of this session. -> [layered skill, its id the folder's name]."""
+    tags, out = layer_tags_now(), []
+    for r in skills_all()[0]:
+        lj, _ = layer_skill_read(r["dir"])
+        if lj is None:
+            continue
+        sk = dict(lj, id=r["name"])
+        if layer_skill_check(sk) or skill_state(r)[0] != "approved":
+            continue
+        if sk.get("tags") and not set(sk["tags"]) & tags:
+            continue
+        out.append(sk)
+    return out
+
+
+def layer_rule_key(sk, r):
+    return "%s/%s" % (sk["id"], r["id"])
+
+
+def layer_rule_hash(r):
+    return hashlib.sha1(json.dumps(r, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+def layer_pos_for(r, stored):
+    """Where this session left a rule, or its first layer when it never met it or the rule changed since (README: a rule changed while in use resets)."""
+    if stored and stored.get("hash") == layer_rule_hash(r) and stored.get("at") in [l["id"] for l in r["layers"]]:
+        return stored
+    return dict(layer_pos_new(r), hash=layer_rule_hash(r))
+
+
+def layer_positions(update=None):
+    """This session's layered rule positions {skill/rule: position}, kept in its session record; with update, those are stored first."""
+    if not CURRENT_SESSION:
+        return {}
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if rec is None:
+            return {}
+        if update:
+            rec.setdefault("layer_pos", {}).update(update)
+            save_json(sessions_path(), reg)
+        return dict(rec.get("layer_pos") or {})
+
+
+def layer_words_list(words):
+    return "; ".join("%d) %s" % (i, e["when"]["words"]) for i, e in enumerate(words, 1))
+
+
+def layered_skill_rules():
+    """The rules of this session's layered skills as (tag, body) for the rules print, as expanded_rules gives the advisory ones: each rule stepped once on the signals that hold now from where this session left it, showing its visible layers and the word exits a chat reports with @RULE_GO; a moved rule's body changes, so the rules print shows it again; rules waiting unseen for words are gathered into one index line, and discarded ones are left out."""
+    sks = layer_skills_active()
+    if not sks:
+        return []
+    stored, upd, out, waiting, cache = layer_positions(), {}, [], [], {}
+    for sk in sks:
+        for r in sk["rules"]:
+            key = layer_rule_key(sk, r)
+            pos = layer_pos_for(r, stored.get(key))
+            names = sorted(set(s for o in r["layers"] + [r] for e in (o.get("exits") or []) for k, v in e["when"].items() if k != "words" for s in v))
+            for n in names:
+                if n not in cache:
+                    cache[n] = layer_signal_reason(n)
+            now = [n for n in names if cache[n]]
+            # Comment (invariant): a rule moves at most once per turn, so one a chat moved in this run with @RULE_GO only records the signals as they are now
+            if key in _LAYER_MOVED:
+                new = dict(pos, sig=dict((n, n in now) for n in names))
+            else:
+                new, fired = layer_step(r, pos, now)
+                if fired:
+                    k, v = list(fired["when"].items())[0]
+                    new["why"] = "; ".join(cache[n] for n in v if cache[n]) if k == "any" else "none of %s holds now" % ", ".join(v)
+            if new != stored.get(key):
+                upd[key] = new
+            if new.get("off"):
+                continue
+            texts, words = layer_view(r, new)
+            if not texts:
+                if words:
+                    waiting.append("%s: %s" % (key, layer_words_list(words)))
+                continue
+            ids = [l["id"] for l in r["layers"]]
+            out.append(("[%s]" % key, "(layer %s, %d of %d%s) %s%s" % (new["at"], ids.index(new["at"]) + 1, len(ids), ("; " + new["why"]) if new.get("why") else "", " || ".join(texts), (" | when one of these holds, send @RULE_GO %s <n> | <why>: %s" % (key, layer_words_list(words))) if words else "")))
+    if upd:
+        layer_positions(upd)
+    if waiting:
+        out.insert(0, ("[L1-Layered]", "layered skills: when one of these holds, send @RULE_GO <rule> <n> | <why> and the harness moves that rule: " + " | ".join(waiting)))
+    return out
+
+
+def execute_rule_go(op):
+    """@RULE_GO <skill/rule> <n> | <why>: the chat reports that the situation of word exit n holds, and the harness moves that rule of an approved layered skill; only an exit the rule shows this session can be reported, so a chat never moves a standing rule, nor a rule it is not shown."""
+    if not CURRENT_SESSION:
+        print("  [RULE ERROR] @RULE_GO needs the script's @SESSION line: where a rule stands belongs to that chat's session. Nothing changed.")
+        return
+    want = op["id"].lower()
+    hits = [(sk, r) for sk in layer_skills_active() for r in sk["rules"] if want in (layer_rule_key(sk, r).lower(), r["id"].lower())]
+    if not hits:
+        if want in [c.lower() for c in rule_catalog()]:
+            print("  [RULE ERROR] %s is an advisory rule: @RULE_EXPAND or @RULE_DISCARD moves it. Nothing changed." % op["id"])
+        elif want.startswith("l1-"):
+            print("  [REFUSED] %s is a standing rule, and a chat never moves a standing rule; @RULE_GO moves only the rules of approved layered skills in this session's rules print. Nothing changed." % op["id"])
+        else:
+            print("  [RULE ERROR] no rule named %s is in this session's rules print (the rules of approved layered skills that fit its tags; @RULES lists them). Nothing changed." % op["id"])
+        return
+    if len(hits) > 1:
+        print("  [RULE ERROR] %s names several rules: %s; send it as <skill>/<rule>. Nothing changed." % (op["id"], ", ".join(layer_rule_key(s, r) for s, r in hits)))
+        return
+    sk, r = hits[0]
+    key = layer_rule_key(sk, r)
+    pos = layer_pos_for(r, layer_positions().get(key))
+    words = [] if pos.get("off") else layer_view(r, pos)[1]
+    if not 1 <= op["n"] <= len(words):
+        print("  [RULE ERROR] %s shows %s now. Nothing changed." % (key, ("these exits: " + layer_words_list(words)) if words else "no exit a chat reports"))
+        return
+    new, fired = layer_step(r, pos, report=op["n"])
+    new["why"] = "moved by the chat: " + op["why"]
+    layer_positions({key: new})
+    _LAYER_MOVED.add(key)
+    print("  [RULE MOVED] %s: from layer %s to %s, on '%s' (%s)" % (key, pos["at"], "nothing: discarded for this session" if new.get("off") else "layer " + new["at"], fired["when"]["words"], op["why"]))
 
 
 def print_footer_body(state):
@@ -12588,6 +12757,10 @@ def print_footer_body(state):
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)
         return
+    try:
+        rules += layered_skill_rules()
+    except Exception as e:
+        print("  [LAYERED RULES skipped: %s]" % e)
     if MODE != "git":
         print("=== NO GIT HERE: @GIT_* directives are off and the git rules do not apply; use @GIT_INIT only if the user asks for git ===")
     elif os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")):
@@ -12659,7 +12832,7 @@ def print_footer_body(state):
                     if tag in shown_full:
                         compact_skip.add(tag)
                 else:
-                    if tag in shown_full or not brief_reason(briefs[tag][0]):
+                    if tag in shown_full or not layer_brief_reason(briefs[tag][0]):
                         compact_skip.add(tag)
         if compact_active:
             if hook_reason:
@@ -12685,7 +12858,7 @@ def print_footer_body(state):
                 ctx("rule", tag, "held back", "unchanged since its last full print (compact L1, turn %d/%d)" % (cur_turns + 1, max_turns))
                 continue
             if tag in briefs:
-                why = brief_reason(briefs[tag][0])
+                why = layer_brief_reason(briefs[tag][0])
                 if not why:
                     print("%s%s (brief; full rule: @HELP %s) %s" % (mark, tag, tag.strip("[]"), briefs[tag][1].strip().strip("`").strip()))
                     ctx("rule", tag, "brief", "none of its triggers (%s) holds now" % ", ".join(briefs[tag][0]))
@@ -14863,6 +15036,7 @@ def print_card(shell, workspace):
   @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
   @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded
   @RULE_DISCARD <id> | <why>                      drops an advisory rule from this session's rules print, with the reason (standing rules are refused)
+  @RULE_GO <skill/rule> <n> | <why>               reports that exit n of a layered skill's rule holds (the rules print lists them), and the harness moves that rule
   @RULES                                          lists the advisory rules with their state and reasons
   @NOTE_BRIEF <note-id> | <short text>            puts a short version before a note's existing text (footers print only that, with a pointer to @NOTE_LIST <note-id>); a note's old short part is replaced, its audience stays
   @NOTE_PIN <note-id> <*|names|all|own>           changes only who sees a note, never its text: * every chat with a session (new ones too), current = only the chats that exist now (not later ones), names or patterns, all = a plain note (also for runs without a session), own = this chat's own to-do, machine = every chat in every project on this machine (new ones too), machine current = only the chats on this machine that exist now (switch between the two at any time); making a project note machine-wide asks the user at the terminal and moves it to a G### note in ~/.llm_harness/machine_notes.md, and pinning a G### note to *, names, all or own moves it back to this project; a note's text before ' || ' is all footers print, '@NOTE_LIST <note-id>' prints it whole

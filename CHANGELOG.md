@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): approved layered skills that fit a session join its rules print, each rule at its layer with the word exits a chat reports; @RULE_GO <skill/rule> <n> | <why> moves one (only an exit it shows; never a standing rule), signal exits move them as conditions come and go, positions are kept per session and reset when a rule changes, and @RULES lists them; standing rules' briefs are decided by the same engine, with the same output
+
 - feat(library): --context-import <file> [--dry-run] checks a layered context file and writes nothing unless all of it holds: the core must match workflow_commands.txt, new knowledge entries go to the knowledge inbox (a changed entry takes a new id), and a layered skill becomes a project skill folder with layers.json and a SKILL.md for other hosts, unused until the owner approves it; a whole export imports back unchanged
 
 - feat(library): layered rules: --context-export prints terminal-only-context/2, in which standing rules, cases, advisory rules, knowledge and skills are layered rules (layers with text and retain; exits on a registered signal or on words the AI reports, to next, back, first, discard or a named layer) packed into layered skills, with the signal list and checks for unknown signals, missing or unreachable layers and dead ends; the engine (layer_view, layer_step) follows the README's rules and is tested on its debugging example
