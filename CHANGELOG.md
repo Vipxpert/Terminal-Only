@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): the CI wait after a push works without gh: it asks GitHub's REST API directly, signed with the GitHub sign-in git already keeps (read through git's credential helpers with every prompt and window switched off, never erased or stored), unsigned once a minute when there is none, and says when the repository looks private or the unsigned rate limit ran out
+
 - feat(library): a session's tags follow its work: once its aim changes, the footer's [TAGS CHECK] asks for the tags again on every script until they are sent again (even unchanged); it also names, once per rules window, a stack whose files the session changed but did not tag and a tagged stack none of its recent files belongs to, with the tag list to send (file patterns in knowledge/tags.list); an untagged session is asked again when its aim changes
 - fix(library): the [TAGS] and [LIBRARY] lines also print on an agent turn's later runs, which had swallowed them
 - fix(library): a [LIBRARY] list longer than eight comes in batches over the next scripts; the ids past the first eight had been marked seen without ever being named

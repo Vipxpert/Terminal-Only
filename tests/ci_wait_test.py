@@ -1,6 +1,6 @@
 # /llm_harness/tests/ci_wait_test.py
-"""CI wait test: after @GIT_PUSH to a GitHub remote the harness waits for the checks GitHub reports on the pushed commit and says how they ended (a failure named with its link), says there is nothing to wait for when no check starts, only names the checks page when no one is at a terminal, and stays quiet with LLM_HARNESS_PUSH_WAIT=0. A fake gh answers; the remote's URL is GitHub's while its push URL is a local bare repository. Runs the given harness."""
-import os, stat, subprocess, sys, tempfile
+"""CI wait test: after @GIT_PUSH to a GitHub remote the harness waits for the checks GitHub reports on the pushed commit and says how they ended (a failure named with its link), says there is nothing to wait for when no check starts, only names the checks page when no one is at a terminal, and stays quiet with LLM_HARNESS_PUSH_WAIT=0. A fake gh answers; without gh a stand-in REST API on 127.0.0.1 answers: it is asked with the sign-in git's credential helper keeps, unsigned when there is none or after a 401 (the stored sign-in never erased), with a private repository's 404 and a spent rate limit said. The remote's URL is GitHub's while its push URL is a local bare repository. Runs the given harness."""
+import http.server, json, os, shutil, stat, subprocess, sys, tempfile, threading, time
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -28,6 +28,54 @@ print(json.dumps({"check_runs": [run]}))
 '''
 
 
+FAKE_HELPER = '''#!/usr/bin/env python3
+import os, sys
+log = os.environ.get("FAKE_HELPER_LOG")
+if log:
+    with open(log, "a") as fh:
+        fh.write(" ".join(sys.argv[1:]) + " GCM_INTERACTIVE=" + os.environ.get("GCM_INTERACTIVE", "") + "\\n")
+if sys.argv[1:2] == ["get"]:
+    sys.stdin.read()
+    print("username=u")
+    print("password=tok123")
+'''
+
+
+class Api(http.server.BaseHTTPRequestHandler):
+    """A stand-in for GitHub's REST API: records the Authorization header of each request and answers by the server's mode."""
+
+    def do_GET(self):
+        st = self.server.state
+        signed = self.headers.get("Authorization") or ""
+        st["auth"].append(signed)
+        if st["mode"] == "private" and not signed:
+            return self.reply(404, {"message": "Not Found"})
+        if st["mode"] == "reject" and signed:
+            return self.reply(401, {"message": "Bad credentials"})
+        if st["mode"] == "limit":
+            return self.reply(403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0"})
+        if self.path.split("?")[0].endswith("/status"):
+            return self.reply(200, {"statuses": []})
+        st["n"] += 1
+        done = st["n"] >= 2
+        run = {"id": 9, "name": "build", "status": "completed" if done else "in_progress", "conclusion": "success" if done else None,
+               "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "html_url": "https://github.com/o/r/runs/9"}
+        self.reply(200, {"check_runs": [run]})
+
+    def reply(self, code, body, headers=None):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
 def check(name, ok, out=""):
     RESULTS.append(ok)
     print("%s %s" % ("PASS" if ok else "FAIL", name))
@@ -39,12 +87,12 @@ def git(ws, *args):
     return subprocess.run(["git", "-C", ws, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().strip()
 
 
-def push(ws, base, n, extra):
+def push(ws, base, n, extra, gh=True):
     open(os.path.join(ws, "f.txt"), "a").write("%d\n" % n)
     git(ws, "commit", "-qam", "c%d" % n)
     state = os.path.join(base, "gh%d" % n)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
-    env.update(PATH=os.path.join(base, "bin") + os.pathsep + os.environ.get("PATH", ""), FAKE_GH_STATE=state, LLM_HARNESS_HOME=os.path.join(base, "home"),
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_")) and k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    env.update(PATH=(os.path.join(base, "bin") + os.pathsep if gh else "") + os.environ.get("PATH", ""), FAKE_GH_STATE=state, LLM_HARNESS_HOME=os.path.join(base, "home"),
                LLM_HARNESS_CI_POLL="0.3", LLM_HARNESS_CI_GRACE="2", LLM_HARNESS_CI_SETTLE="0.5")
     env.update(extra)
     text = "@SCRIPT [G: push %d]\n@WORKSPACE %s\n@SESSION pusher | push test\n@GIT_PUSH\n" % (n, ws)
@@ -81,6 +129,39 @@ def main():
     check("with no one at a terminal it only names the checks page", "https://github.com/o/r/commit/%s/checks" % sha in out and "not waited for here" in out and not asked, out)
     out, asked, sha = push(ws, base, 5, {"LLM_HARNESS_PUSH_WAIT": "0"})
     check("LLM_HARNESS_PUSH_WAIT=0 keeps it quiet", "[PUSHED]" in out and "[CI" not in out and not asked, out)
+    if shutil.which("gh", path=os.environ.get("PATH", "")):
+        print("SKIP the checks without gh: a real gh is on PATH")
+    else:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        srv.state = {"mode": "pass", "n": 0, "auth": []}
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        helper, hlog = os.path.join(base, "helper"), os.path.join(base, "helper.log")
+        open(helper, "w").write(FAKE_HELPER)
+        os.chmod(helper, os.stat(helper).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        rest = {"LLM_HARNESS_PUSH_WAIT": "1", "LLM_HARNESS_GITHUB_API": "http://127.0.0.1:%d" % srv.server_address[1], "LLM_HARNESS_CI_POLL_UNSIGNED": "0.3",
+                "FAKE_HELPER_LOG": hlog, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+
+        def api_push(n, mode, signed):
+            srv.state.update(mode=mode, n=0, auth=[])
+            git(ws, "config", "--unset-all", "credential.helper")
+            git(ws, "config", "credential.helper", "")
+            if signed:
+                git(ws, "config", "--add", "credential.helper", helper)
+            out = push(ws, base, n, rest, gh=False)[0]
+            return out, list(srv.state["auth"])
+
+        out, auth = api_push(6, "pass", True)
+        check("without gh the API is asked directly with the sign-in git keeps, and the token is never shown", "GitHub's API is asked directly, signed in" in out and "[CI PASSED] 1 check(s)" in out and auth and all(a == "Bearer tok123" for a in auth) and "tok123" not in out, (auth, out))
+        out, auth = api_push(7, "pass", False)
+        check("with no stored sign-in it asks unsigned", "unsigned (no GitHub sign-in" in out and "[CI PASSED]" in out and auth and not any(auth), (auth, out))
+        out, auth = api_push(8, "reject", True)
+        log = open(hlog).read() if os.path.exists(hlog) else ""
+        check("a refused token is dropped for the rest of the wait, the stored sign-in is never erased, and no window is allowed", auth[:1] == ["Bearer tok123"] and "" in auth and "[CI PASSED]" in out and "erase" not in log and "get GCM_INTERACTIVE=never" in log, (auth, log, out))
+        out, auth = api_push(9, "private", False)
+        check("an unsigned 404 says the repository is probably private", "probably private" in out and "/checks" in out, out)
+        out, auth = api_push(10, "limit", False)
+        check("a spent rate limit ends the wait with the checks link", "limit for unsigned requests ran out" in out and "/checks" in out, out)
+        srv.shutdown()
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

@@ -2492,21 +2492,101 @@ CI_PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 CI_BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "error")
 
 
-def ci_checks(slug, sha, since):
-    """The checks GitHub reports on one commit, newer than since: check runs (GitHub Actions jobs and the deploy services that post checks) and commit statuses (the services that post those). -> ([(key, name, state, url)], None), or (None, why) when GitHub could not be asked."""
-    rc, out, err = run_gh(["api", "repos/%s/commits/%s/check-runs?per_page=100" % (slug, sha)])
+GITHUB_API = "https://api.github.com"
+
+
+def github_api_base():
+    """GitHub's REST API address; LLM_HARNESS_GITHUB_API points it at a stand-in on this machine (tests)."""
+    return (os.environ.get("LLM_HARNESS_GITHUB_API") or GITHUB_API).rstrip("/")
+
+
+def github_token():
+    """A token for GitHub's REST API, read without any window or prompt: GH_TOKEN or GITHUB_TOKEN, else the sign-in git already keeps for https://github.com (the pinned account's when one is pinned), asked from git's credential helpers with every prompt switched off. '' when there is none. Never printed, stored, or handed back to git (no approve, no reject)."""
+    for k in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(k, "").strip():
+            return os.environ[k].strip()
+    # Comment (constraint): GIT_TERMINAL_PROMPT=0 alone does not stop a prompt: git tries an askpass program first (GIT_ASKPASS, core.askPass, SSH_ASKPASS; editors set GIT_ASKPASS), and an empty GIT_ASKPASS skips all three; GCM_INTERACTIVE=never keeps Git Credential Manager from opening its sign-in or account window
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS="")
+    try:
+        p = subprocess.run(["git", "-c", "core.askPass=", "credential", "fill"], input="protocol=https\nhost=github.com\n\n", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if p.returncode:
+        return ""
+    for line in p.stdout.splitlines():
+        if line.startswith("password="):
+            return line[len("password="):].strip()
+    return ""
+
+
+def github_get(path, token=""):
+    """One GET from GitHub's REST API. -> (HTTP status, parsed JSON or None, the X-RateLimit-Remaining header or None); status 0 when GitHub could not be reached."""
+    import urllib.request, urllib.error
+    base = github_api_base()
+    # Comment (invariant): the user's GitHub sign-in goes to api.github.com only (and to a test stand-in on 127.0.0.1), never to another address an environment variable names
+    if token and not (base == GITHUB_API or base.startswith("http://127.0.0.1:")):
+        token = ""
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "llm-harness"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "/" + path.lstrip("/"), headers=headers), timeout=20) as r:
+            return r.getcode(), json.loads(r.read().decode("utf-8", "replace")), r.headers.get("X-RateLimit-Remaining")
+    except urllib.error.HTTPError as e:
+        return e.code, None, e.headers.get("X-RateLimit-Remaining") if e.headers else None
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, None, None
+
+
+def ci_gh_ask(path):
+    """The CI wait's way to ask GitHub through the gh CLI. -> (JSON, None) or (None, why)."""
+    rc, out, err = run_gh(["api", path])
     if rc:
         return None, ((err or out).strip().splitlines() or ["gh exit code %d" % rc])[-1]
+    try:
+        return json.loads(out), None
+    except ValueError:
+        return None, "GitHub's answer was not the JSON expected"
+
+
+def ci_rest_asker(token):
+    """The CI wait's way to ask GitHub's REST API directly, signed with token while GitHub accepts it; a 401 drops the token for the rest of the wait and asks again unsigned, leaving the stored sign-in as it is. -> ask(path) -> (JSON, None) or (None, why); ask.signed() says whether it still signs."""
+    state = {"token": token}
+
+    def ask(path):
+        code, data, left = github_get(path, state["token"])
+        if code == 401 and state["token"]:
+            state["token"] = ""
+            code, data, left = github_get(path, "")
+        if code == 200 and data is not None:
+            return data, None
+        if code in (403, 429) and left == "0":
+            return None, "GitHub's limit for %s requests ran out" % ("signed" if state["token"] else "unsigned")
+        if code == 404 and not state["token"]:
+            return None, "GitHub answered 404: the repository is probably private, and no GitHub sign-in could be read without a window (a push through Git Credential Manager keeps one; GH_TOKEN works too)"
+        if code == 0:
+            return None, "GitHub could not be reached"
+        return None, "GitHub answered HTTP %d" % code
+    ask.signed = lambda: bool(state["token"])
+    return ask
+
+
+def ci_checks(slug, sha, since, ask=None):
+    """The checks GitHub reports on one commit, newer than since: check runs (GitHub Actions jobs and the deploy services that post checks) and commit statuses (the services that post those), asked through ask (ci_gh_ask by default). -> ([(key, name, state, url)], None), or (None, why) when GitHub could not be asked."""
+    ask = ask or ci_gh_ask
+    data, why = ask("repos/%s/commits/%s/check-runs?per_page=100" % (slug, sha))
+    if data is None:
+        return None, why
     rows = []
     try:
-        for c in json.loads(out).get("check_runs") or []:
+        for c in data.get("check_runs") or []:
             t = _iso_time(c.get("started_at"))
             if t and t < since:
                 continue
             state = (c.get("conclusion") or "done") if c.get("status") == "completed" else (c.get("status") or "queued")
             rows.append(("check:%s" % c.get("id"), c.get("name") or "check", state, c.get("html_url") or c.get("details_url") or ""))
-        rc, out, _ = run_gh(["api", "repos/%s/commits/%s/status" % (slug, sha)])
-        for s in (json.loads(out).get("statuses") or []) if rc == 0 else []:
+        sdata, _ = ask("repos/%s/commits/%s/status" % (slug, sha))
+        for s in (sdata or {}).get("statuses") or []:
             t = _iso_time(s.get("updated_at") or s.get("created_at"))
             if t and t < since:
                 continue
@@ -2514,6 +2594,21 @@ def ci_checks(slug, sha, since):
     except (ValueError, AttributeError):
         return None, "GitHub's answer was not the JSON expected"
     return rows, None
+
+
+def ci_first_ask(slug, sha, since, unsigned):
+    """The CI wait's first look, which also picks how it asks for the rest of the wait: gh when it answers, else GitHub's REST API signed with the sign-in git keeps (read once, never with a window), else unsigned. -> (ask, rows, why), rows None when GitHub could not be asked."""
+    rows, why = ci_checks(slug, sha, since, ci_gh_ask)
+    if rows is not None:
+        return ci_gh_ask, rows, None
+    missing = why == "gh is not available"
+    # Comment (decision): the owner's machine has no gh, and every wait ended at once with 'gh is not available' (2026-12-09), while git already keeps a GitHub sign-in for the push; that sign-in is read through git's credential helpers with every prompt off, so the wait never opens a window
+    ask = ci_rest_asker(github_token())
+    rows, rest_why = ci_checks(slug, sha, since, ask)
+    if rows is None:
+        return ask, None, rest_why if missing else "gh: %s; GitHub's API: %s" % (why, rest_why)
+    print("  [CI] %s, so GitHub's API is asked directly, %s" % ("gh is not installed" if missing else "gh could not ask GitHub (%s)" % why, "signed in with the GitHub sign-in git keeps for this project" if ask.signed() else "unsigned (no GitHub sign-in could be read without a window), so once every %ds" % unsigned))
+    return ask, rows, None
 
 
 def _ci_key_wait(seconds):
@@ -2546,7 +2641,7 @@ def _ci_key_wait(seconds):
 
 
 def ci_wait(remote, sha):
-    """After a push to GitHub: wait at the user's terminal until the CI/CD checks the push started (deployment included) are done, then say how they ended; a key or Ctrl+C stops the wait, never the checks. In a chat's run, or with no terminal, it only names where to follow them. LLM_HARNESS_PUSH_WAIT=0 turns it off and =1 waits even with no terminal (tests); LLM_HARNESS_CI_POLL, _GRACE, _SETTLE and _MAX set the timing in seconds."""
+    """After a push to GitHub: wait at the user's terminal until the CI/CD checks the push started (deployment included) are done, then say how they ended; a key or Ctrl+C stops the wait, never the checks. In a chat's run, or with no terminal, it only names where to follow them. LLM_HARNESS_PUSH_WAIT=0 turns it off and =1 waits even with no terminal (tests); LLM_HARNESS_CI_POLL, _POLL_UNSIGNED, _GRACE, _SETTLE and _MAX set the timing in seconds. GitHub is asked through gh, or, when gh is missing or fails, through its REST API with the sign-in git keeps (ci_first_ask)."""
     # Comment (decision): the owner wants a push to end only when the CI/CD flow it starts, deployment included, has finished, unless they stop the wait from the keyboard (2026-12-09); git push returns as soon as the remote has the commits, and GitHub starts the checks afterwards on its own
     mode = os.environ.get("LLM_HARNESS_PUSH_WAIT", "")
     if mode == "0" or not sha:
@@ -2561,14 +2656,15 @@ def ci_wait(remote, sha):
         print("  [CI] GitHub's checks for this push (CI and deployment) show at %s; not waited for here, since no one is at a terminal to stop the wait" % page)
         return
     num = lambda name, dflt: float(os.environ.get("LLM_HARNESS_CI_" + name) or dflt)
-    poll, grace, settle, cap = num("POLL", 10), num("GRACE", 60), num("SETTLE", 20), num("MAX", 3600)
+    # Comment (constraint): GitHub allows 60 unsigned requests an hour and each look makes two, so an unsigned wait looks once a minute (LLM_HARNESS_CI_POLL_UNSIGNED)
+    poll, grace, settle, cap, unsigned = num("POLL", 10), num("GRACE", 60), num("SETTLE", 20), num("MAX", 3600), num("POLL_UNSIGNED", 60)
     start = time.time()
     since = start - 60
     print("  [CI] waiting for the checks GitHub runs on %s (%s), deployment included; press any key or Ctrl+C to stop waiting (they go on either way): %s" % (sha[:7], slug, page))
     seen, last = {}, start
     try:
+        ask, rows, why = ci_first_ask(slug, sha, since, unsigned)
         while True:
-            rows, why = ci_checks(slug, sha, since)
             if rows is None:
                 print("  [CI] could not ask GitHub (%s); follow the checks at %s" % (why, page))
                 return
@@ -2592,8 +2688,9 @@ def ci_wait(remote, sha):
             if now - start >= cap:
                 print("  [CI] still running after %d min; stopped waiting: %s" % (cap // 60, page))
                 return
-            if _ci_key_wait(poll):
+            if _ci_key_wait(poll if ask is ci_gh_ask or ask.signed() else max(poll, unsigned)):
                 raise KeyboardInterrupt
+            rows, why = ci_checks(slug, sha, since, ask)
     except KeyboardInterrupt:
         print("  [CI WAIT STOPPED] by you; the checks go on: %s" % page)
 
