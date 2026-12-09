@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): the watcher window shows each script as it starts and a live status line (running a script, thinking, idle waiting for its leader, paused), stays open after the worker closes, and a removed worker's scripts are kept in `.git/llm_harness/swarm/<name>.history.txt`, which `--swarm-watch <name>` shows again
+- fix(swarm): a Windows worker gets its first script in the bare form its guard admits, so it is no longer refused once
+
 - feat(auto-shell): a Terminal-Only project's Claude Code chats keep MCP tools, claude.ai connectors and bundled or synced skill lists they can never use out of their context (added to `.claude/settings.local.json` when a turn starts, only where the user set nothing; `LLM_HARNESS_HOST_TRIM=0` takes it back); Codex chats get a marked block in `.codex/config.toml` and OpenCode chats deny policies for MCP and skills in `.opencode/opencode.json`, a host file git tracks is left alone, and Codex workers start with `-c` overrides
 - feat(swarm): workers start and resume with no MCP server or connector, and each opens a watcher window (`--swarm-watch <worker>`) that shows every script it sends and the harness's answer
 

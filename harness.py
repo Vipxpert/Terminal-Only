@@ -4951,7 +4951,7 @@ def release_inflight(key):
     except Exception:
         pass
 
-def claim_inflight(key):
+def claim_inflight(key, payload=None):
     """Register this process as running the script with this fingerprint. -> None when it was free, else the entry of the live run that holds it. Claims of processes that no longer exist are dropped."""
     with state_lock():
         cur = {k: v for k, v in (load_json(inflight_path(), {}) or {}).items() if pid_alive(int(v.get("pid") or 0))}
@@ -4959,7 +4959,8 @@ def claim_inflight(key):
         if held and int(held.get("pid") or 0) != os.getpid():
             save_json(inflight_path(), cur)
             return held
-        cur[key] = {"pid": os.getpid(), "started": time.time()}
+        # Comment (decision): the swarm watcher shows a worker's script while it runs, so the owner sees work in progress rather than a silent window (2026-12-09)
+        cur[key] = {"pid": os.getpid(), "started": time.time(), "payload": (payload or "")[:4000]}
         save_json(inflight_path(), cur)
     atexit.register(release_inflight, key)
     return None
@@ -6045,6 +6046,10 @@ def first_script(shell, session, aim, workspace):
     shell = (shell or ("powershell" if os.name == "nt" else "bash")).lower()
     body = ["@SCRIPT [P: take session %s]" % session, "@SESSION %s | %s" % (session, aim), "@WORKSPACE %s" % workspace, "@HANDSHAKE"]
     call = harness_call(shell)
+    if shell == "bare":
+        # Comment (decision): a split's script carries the $OutputEncoding prefix and a "$HOME" path for a person pasting it, but a worker's guard admits only the bare call to the installed harness, so the first real watched worker (watch1, 2026-12-09) had its first script refused once; a Windows worker gets this form
+        harness = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+        return "\n".join(["@'"] + body + ["'@ | python '%s'" % harness])
     if shell == "powershell":
         return "\n".join(["$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'"] + body + ["'@ | %s" % call])
     return "\n".join(["%s << 'HARNESS_EOF'" % call] + body + ["HARNESS_EOF"])
@@ -6189,8 +6194,50 @@ def swarm_watch_open(name, w):
         return None
 
 
+def _watch_pad(text):
+    return "\n".join("    " + l for l in str(text).rstrip().splitlines())
+
+
+def swarm_run_text(path, run, finished_only=False):
+    """One worker script for the watcher and the history: its text and the harness's answer, or, finished_only, just the answer (its text was shown when it started)."""
+    when = time.strftime("%H:%M:%S", time.localtime(os.path.getmtime(path)))
+    if finished_only:
+        return "\n--- %s script %s finished ---\n  harness answered:\n%s" % (when, run.get("id") or "", _watch_pad(run.get("output", "")))
+    return "\n--- %s script %s ---\n%s\n  harness answered:\n%s" % (when, run.get("id") or os.path.basename(path), _watch_pad(run.get("payload", "")), _watch_pad(run.get("output", "")))
+
+
+def swarm_history_text(w):
+    """Every script a worker sent with the harness's answer, then its host's own output: what swarm_tidy keeps in <name>.history.txt before the worktree, and its run records with it, go."""
+    rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+    parts = []
+    for f in (sorted(os.listdir(rd)) if os.path.isdir(rd) else []):
+        run = load_json(os.path.join(rd, f), {}) if f.endswith(".json") and not f.startswith("side_") else None
+        if run:
+            parts.append(swarm_run_text(os.path.join(rd, f), run))
+    log = w.get("log")
+    if log and os.path.isfile(log):
+        with open(log, "rb") as fh:
+            parts.append("\n--- %s's own output ---\n%s" % (w.get("host"), _watch_pad(fh.read().decode("utf-8", "replace"))))
+    return "Swarm worker %s (%s, branch %s), kept when its worktree was removed on %s\n%s\n" % (w.get("name") or "", w.get("host"), w.get("branch"), time.strftime("%Y-%m-%d %H:%M"), "\n".join(parts))
+
+
+def swarm_watch_status(w, rd, inflight):
+    """One short line on what a worker is doing now, so a quiet window never looks frozen: running a script, thinking between scripts, idle once its run ended, or paused."""
+    now = time.time()
+    if w.get("state") in ("paused", "closed"):
+        return "%s by its leader" % w["state"]
+    live = [v for v in inflight.values() if pid_alive(int(v.get("pid") or 0))]
+    if live:
+        return "working: a harness script has run for %ds" % (now - min(v.get("started") or now for v in live))
+    marks = [os.path.getmtime(os.path.join(rd, f)) for f in os.listdir(rd)] if os.path.isdir(rd) else []
+    ago = now - max(marks + [w.get("resumed") or w.get("started") or now])
+    if pid_alive(w.get("pid")):
+        return "working: thinking, last activity %ds ago" % ago
+    return "idle: its run ended; waits for a leader message (%ds)" % ago
+
+
 def swarm_watch_cli():
-    """harness.py --workspace <leader's project> --swarm-watch <worker> [--once]: shows in this console, as it happens, each harness script the worker sends with the harness's answer, its state (running, paused, closed) and its host's own output; read-only, and closing the window does not stop the worker. The leader opens one per worker (swarm_watch_open)."""
+    """harness.py --workspace <leader's project> --swarm-watch <worker> [--once]: shows in this console, as it happens, each harness script the worker starts, the harness's answer when it ends, its host's own output, and a status line (working, thinking, idle, paused) that updates every second; read-only, so closing the window does not stop the worker, and the window stays open after the worker closes, as its record. A worker whose worktree is gone shows its kept history. The leader opens one per worker (swarm_watch_open)."""
     args = sys.argv[1:]
     i = args.index("--swarm-watch")
     name = args[i + 1] if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
@@ -6209,42 +6256,60 @@ def swarm_watch_cli():
             ctypes.windll.kernel32.SetConsoleTitleW("swarm worker " + name)
         except Exception:
             pass
-    pad = lambda text: "\n".join("    " + l for l in str(text).rstrip().splitlines())
-    seen, state, logpos = set(), None, 0
+    hist = os.path.join(SHARED_DIR, "swarm", name + ".history.txt")
+    seen, started, state, logpos, width, told = set(), {}, None, 0, 0, False
     print("Watching swarm worker %s (read-only: closing this window does not stop it)" % name)
     while True:
         w = (load_json(swarm_path(), {}) or {}).get(name)
         if not w:
-            print("No worker named %s on this project's swarm roster." % name)
+            print(open(hist, encoding="utf-8").read() if os.path.isfile(hist) else "No worker named %s on this project's swarm roster." % name)
             return
+        out = []
         if w.get("state") != state:
             state = w.get("state")
-            print("\n=== %s %s: %s ===" % (time.strftime("%H:%M:%S"), name, state))
+            out.append("\n=== %s %s: %s ===" % (time.strftime("%H:%M:%S"), name, state))
         rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+        infl = load_json(os.path.join(w.get("git_dir") or "", "llm_harness", "inflight.json"), {}) or {}
+        for k, v in infl.items():
+            if k not in started and pid_alive(int(v.get("pid") or 0)):
+                started[k] = v
+                out.append("\n--- %s script started ---\n%s" % (time.strftime("%H:%M:%S", time.localtime(v.get("started") or time.time())), _watch_pad(v.get("payload") or "(its text shows when it ends)")))
         for f in (sorted(os.listdir(rd)) if os.path.isdir(rd) else []):
-            if f in seen or not f.endswith(".json"):
+            if f in seen or not f.endswith(".json") or f.startswith("side_"):
                 continue
             run = load_json(os.path.join(rd, f), {}) or {}
             if not run:
                 continue
             seen.add(f)
-            print("\n--- %s script %s ---" % (time.strftime("%H:%M:%S", time.localtime(os.path.getmtime(os.path.join(rd, f)))), run.get("id") or f))
-            print(pad(run.get("payload", "")))
-            print("  harness answered:")
-            print(pad(run.get("output", "")))
+            out.append(swarm_run_text(os.path.join(rd, f), run, finished_only=run.get("key") in started and bool(started[run.get("key")].get("payload"))))
+        if not os.path.isdir(rd) and not seen and not told and os.path.isfile(hist):
+            told = True
+            out.append(open(hist, encoding="utf-8").read())
         log = w.get("log")
         if log and os.path.isfile(log) and os.path.getsize(log) > logpos:
             with open(log, "rb") as fh:
                 fh.seek(logpos)
                 chunk = fh.read()
             logpos += len(chunk)
-            print("\n--- %s's own output ---\n%s" % (w.get("host"), pad(chunk.decode("utf-8", "replace"))))
+            out.append("\n--- %s's own output ---\n%s" % (w.get("host"), _watch_pad(chunk.decode("utf-8", "replace"))))
+        if out or once or state == "closed":
+            # Comment (constraint): the status line is redrawn in place with a carriage return, so it is wiped before anything else prints, and kept under 80 columns so a narrow console does not wrap it
+            if width:
+                sys.stdout.write("\r" + " " * width + "\r")
+                width = 0
+            if out:
+                print("\n".join(out))
+        line = "  [%s] %s" % (time.strftime("%H:%M:%S"), swarm_watch_status(w, rd, infl))
         if once:
+            print(line)
             return
         if state == "closed":
-            print("\nThe worker is closed; this window closes in a minute.")
-            time.sleep(60)
-            return
+            print("\nThe worker is closed. This window stays open as its record; close it when you are done.")
+            while True:
+                time.sleep(3600)
+        sys.stdout.write("\r" + line.ljust(width))
+        sys.stdout.flush()
+        width = max(len(line), width)
         time.sleep(1)
 
 
@@ -6257,7 +6322,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     wreg[name] = {k: reg[name][k] for k in ("aim", "brief", "created_by", "last_active", "last_script", "scope", "handoff") if k in reg[name]}
     wreg[name].update(unclaimed=True, swarm={"leader": me, "host": host})
     save_json(wreg_path, wreg)
-    script = first_script(machine_shell((load_json(STATE_PATH, {}) or {}).get("shell")), name, aim, wt["path"])
+    script = first_script("bare" if os.name == "nt" else machine_shell((load_json(STATE_PATH, {}) or {}).get("shell")), name, aim, wt["path"])
     prompt = SWARM_PROMPT.format(name=name, leader=me, branch=wt["branch"], aim=aim, brief=brief, script=script)
     # Comment (decision): LLM_HARNESS_SWARM_HOST_CMD replaces the host's command line, as --host-cmd does for --conformance, so tests run a fake host
     override = os.environ.get("LLM_HARNESS_SWARM_HOST_CMD")
@@ -6350,6 +6415,12 @@ def swarm_tidy(w, discard=False):
         return "its branch %s and worktree %s hold %s, so they stay for the merge (@GIT_MERGE %s), or '@SESSION_END %s | discard' drops them" % (br, path, " and ".join(why), br, w.get("name") or "<worker>")
     tip = run_git(["rev-parse", "--short", br])[1].strip()
     # Comment (decision): the owner asked why the leftovers of finished workers were theirs to delete (2026-12-09); the harness made this branch and worktree itself (swarm_worktree), and one that holds nothing new loses nothing when it goes, while work on a branch still waits for a merge or the user
+    # Comment (decision): the owner wants a finished worker's record kept (2026-12-09), and its run records live in the worktree's git folder, which goes with the worktree
+    try:
+        with open(os.path.join(SHARED_DIR, "swarm", (w.get("name") or "worker") + ".history.txt"), "w", encoding="utf-8") as fh:
+            fh.write(swarm_history_text(w))
+    except OSError:
+        pass
     swarm_worktree_remove({"path": path, "branch": br})
     try:
         os.rmdir(os.path.dirname(path))
@@ -14191,7 +14262,7 @@ def main():
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
             return print_footer(state)
         # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
-        held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt))
+        held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt), raw_txt)
         if held:
             print("  [DUPLICATE PASTE: STILL RUNNING] this identical script has been running since %s (process %d), so this paste was not run. Pasting it again after the first run has finished replays that run's saved output." % (time.strftime("%H:%M:%S", time.localtime(held.get("started") or 0)), int(held.get("pid") or 0)))
             print("  -> for the AI: this is not a result; the script is still running, so wait for the user to paste its output.")

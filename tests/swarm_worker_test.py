@@ -126,7 +126,7 @@ def main():
     wenv = {k: v for k, v in os.environ.items() if k not in IDS}
     wenv.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")
     out = subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--swarm-watch", "w1", "--once"], cwd=proj, env=wenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
-    check("--swarm-watch shows the worker's state and each script it sent with the harness's answer", "w1: running" in out and "w1 second" in out and "harness answered:" in out and "DIR LISTING" in out, out)
+    check("--swarm-watch shows the worker's state and each script it sent with the harness's answer", "w1: running" in out and "w1 second" in out and "harness answered:" in out and "DIR LISTING" in out and ("idle:" in out or "working:" in out), out)
     out = run(["@MESSAGE w1 | LEADER-ASKS-XYZ | wait none"])
     check("the leader's message to its worker goes on the swarm route", "[SENT] message [PM-" in out and "(swarm, in" in out, out)
     out = run_w(wsid, None, "w1 reads")
@@ -222,6 +222,12 @@ def main():
                 os.killpg(w["pid"], 15)
             except OSError:
                 pass
+    hist = os.path.join(proj, ".git", "llm_harness", "swarm", "w1.history.txt")
+    check("a removed worker's scripts and answers are kept in its history file", os.path.isfile(hist) and "w1 second" in open(hist, encoding="utf-8").read() and "harness answered:" in open(hist, encoding="utf-8").read())
+    wenv = {k: v for k, v in os.environ.items() if k not in IDS}
+    wenv.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")
+    out = subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--swarm-watch", "w1", "--once"], cwd=proj, env=wenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    check("--swarm-watch on a removed worker shows its kept history", "w1 second" in out, out)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 
