@@ -5136,7 +5136,12 @@ def touch_session(P):
         if P.get("session_aim"):
             rec["aim"] = P["session_aim"]
         if P.get("session_tags") is not None:
+            behind = bool(rec.get("tags")) and rec.get("tags_aim") not in (None, rec.get("aim"))
             TAG_LINES[:] = session_tags_set(rec, P["session_tags"])
+            if behind and not TAG_LINES:
+                TAG_LINES.append("[TAGS] this session's tags, kept for its new aim: %s" % tags_text(rec["tags"]))
+            # Comment (decision): the aim and script number the tags were set under let the footer notice the work moving on (tags_check)
+            rec["tags_aim"], rec["tags_num"] = rec.get("aim") or "", int(P.get("num") or 0)
         rec["used"] = sorted(set(rec.get("used", [])) | set(P.get("used", [])))
         reg[P["session"]] = rec
         save_json(sessions_path(), reg)
@@ -12064,12 +12069,18 @@ def print_footer_body(state):
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
             if not compact_hidden:
                 print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
-    if quiet_turn:
-        return
+    # Comment (decision): the library lines print on every run, an agent turn's quiet runs included: they carry the reply to this script's '| tags:' and say only what changed; the quiet return used to swallow them (seen live 2026-12-09)
+    tagged = True
     if state is not None:
         try:
-            if not library_hint():
-                kb_hint()
+            tagged = library_hint()
+        except Exception:
+            pass
+    if quiet_turn:
+        return
+    if state is not None and not tagged:
+        try:
+            kb_hint()
         except Exception:
             pass
     # Comment (decision): the [L1-Commands] list of every unused command went (2026-12-08): names with no 'when' never led a chat to a tool; a case or a full rule now prints the syntax of the commands it names (print_named_syntax)
@@ -12853,16 +12864,17 @@ def tag_norm(word):
 
 
 def tag_registry():
-    """The official tag list (knowledge/tags.list), read once per run: ({official name: kind}, {other name: official name}); both empty when the file is missing."""
+    """The official tag list (knowledge/tags.list), read once per run: ({official name: kind}, {other name: official name}); both empty when the file is missing. A line's file patterns, after a '|', are kept for tag_files."""
     if not _TAG_REGISTRY:
-        kinds, other = {}, {}
+        kinds, other, files = {}, {}, {}
         try:
             with open(os.path.join(knowledge_dir(), "tags.list"), "r", encoding="utf-8") as f:
                 lines = f.read().split("\n")
         except OSError:
             lines = []
         for line in lines:
-            m = re.match(r"^\s*(stack|area|workflow)\s+([^\s=]+)\s*(?:=\s*(.*))?$", line)
+            body, _, pats = line.partition("|")
+            m = re.match(r"^\s*(stack|area|workflow)\s+([^\s=]+)\s*(?:=\s*(.*))?$", body.rstrip())
             if not m:
                 continue
             name = tag_norm(m.group(2))
@@ -12871,8 +12883,24 @@ def tag_registry():
                 a = tag_norm(a)
                 if a and a != name:
                     other[a] = name
-        _TAG_REGISTRY.append((kinds, other))
-    return _TAG_REGISTRY[0]
+            files[name] = [p.strip().replace("\\", "/").lower() for p in pats.split(",") if p.strip()]
+        _TAG_REGISTRY.append((kinds, other, files))
+    return _TAG_REGISTRY[0][:2]
+
+
+def tag_files():
+    """{official tag: its file patterns} from knowledge/tags.list: a name or glob matches a file's name, one with a '/' its path from the project root."""
+    tag_registry()
+    return _TAG_REGISTRY[0][2]
+
+
+def file_stacks(rel):
+    """The official stack tags whose file patterns match this project-relative path."""
+    import fnmatch
+    rel = rel.replace("\\", "/").lstrip("/").lower()
+    base = rel.rsplit("/", 1)[-1]
+    kinds = tag_registry()[0]
+    return set(t for t, pats in tag_files().items() if kinds.get(t) == "stack" and any(fnmatch.fnmatchcase(rel if "/" in p else base, p) for p in pats))
 
 
 def tag_resolve(word, suggest=True):
@@ -12976,6 +13004,10 @@ def tag_proposal(rec):
             for t in sorted(item_tags(dict(e, tags=""))["stack"]):
                 if t not in got["stack"]:
                     got["stack"].append(t)
+    for r in session_changed_files(0):
+        for t in sorted(file_stacks(r)):
+            if t not in got["stack"]:
+                got["stack"].append(t)
     # Comment (constraint): words under three letters are skipped, since aims are English and 'go' or 'c' would propose a language
     for w in re.findall(r"[A-Za-z0-9#+.\-]{3,}", rec.get("aim") or ""):
         hit, kind, _ = tag_resolve(w, suggest=False)
@@ -12984,8 +13016,62 @@ def tag_proposal(rec):
     return got
 
 
+TAGS_STALE_AFTER = 5
+
+
+def session_changed_files(since=0):
+    """Project-relative paths this session changed through the harness in scripts numbered above `since` (the history keeps the last MAX_HISTORY scripts), undone changes left out."""
+    out = []
+    for hp in glob.glob(os.path.join(HISTORY_DIR, "*.json")):
+        m = re.match(r"^(\d+)_", os.path.basename(hp))
+        if not m or int(m.group(1)) <= since:
+            continue
+        e = load_json(hp, None) or {}
+        if e.get("session") != CURRENT_SESSION:
+            continue
+        for r, f in (e.get("files") or {}).items():
+            r = r.replace("\\", "/").lstrip("/")
+            if not (f or {}).get("undone") and r not in out:
+                out.append(r)
+    return sorted(out)
+
+
+def tags_check(rec, stags, mine):
+    """The footer's '[TAGS CHECK]' line for a session with tags, '' while they fit (docs/plan-library.md decision 4): its aim changed since the tags were set (said on every script until '| tags:' is sent again, even unchanged), or since then it changed files of a stack it has not tagged, or none of its last TAGS_STALE_AFTER or more files of a known stack belongs to a stack it has tagged (each of these said once per rules window and tag set, kept in the ledger entry `mine`)."""
+    have = list(stags.get("stack") or [])
+    files = session_changed_files(int(rec["tags_num"])) if rec.get("tags_num") is not None else []
+    by, mapped = {}, 0
+    for r in files:
+        st = file_stacks(r)
+        mapped += 1 if st else 0
+        for t in st:
+            by.setdefault(t, []).append(r)
+    add = sorted(t for t in by if t not in have)
+    drop = [t for t in have if tag_files().get(t) and t not in by] if mapped >= TAGS_STALE_AFTER else []
+    if mine.get("noted_for") != rec.get("tags_num"):
+        mine["noted"], mine["noted_for"] = [], rec.get("tags_num")
+    noted, why = set(mine.get("noted") or []), []
+    aim, was = rec.get("aim") or "", rec.get("tags_aim")
+    # Comment (decision): the owner (2026-12-09) wants a session's tags to follow its work and drop what no longer applies; an aim change repeats like [TODO BEHIND], while a guess from files is said once, since files can mislead (a config edit, a one-off script)
+    if was is not None and aim and was != aim:
+        why.append("the aim changed since the tags were set (they were set under '%s')" % was[:100])
+    for t in add:
+        if "add:" + t not in noted:
+            noted.add("add:" + t)
+            why.append("it changed %s files since then (%s) and %s is not tagged" % (t, ", ".join(by[t][:3]) + (", ..." if len(by[t]) > 3 else ""), t))
+    for t in drop:
+        if "drop:" + t not in noted:
+            noted.add("drop:" + t)
+            why.append("none of the %d files of a known stack it changed since then is a %s file" % (mapped, t))
+    mine["noted"] = sorted(noted)
+    if not why:
+        return ""
+    want = [t for t in have if t not in drop] + add + list(stags.get("area") or []) + list(stags.get("workflow") or [])
+    return "[TAGS CHECK] %s -> end your @SESSION line with '| tags: %s' changed to fit the work now: add what it needs, drop what it no longer touches (send them unchanged if they still fit); a different task altogether belongs in its own session: say so to the user" % ("; ".join(why), ", ".join(want) or "<official names>")
+
+
 def library_hint():
-    """The footer's library lines (docs/plan-library.md decisions 4 and 7): this script's tag notes, then for a session with tags the knowledge its tags make relevant, printed the first time and afterwards only for what is new, changed or newly relevant, from a ledger per session and chat; a session without tags gets tags proposed once per chat. -> True when the session has tags, so the older knowledge hint is not printed."""
+    """The footer's library lines (docs/plan-library.md decisions 4 and 7): this script's tag notes; for a session with tags, [TAGS CHECK] when the work moved away from them and the knowledge its tags make relevant, printed the first time and afterwards only for what is new, changed or newly relevant, from a ledger per session and chat; a session without tags gets tags proposed once per chat and aim. -> True when the session has tags, so the older knowledge hint is not printed."""
     for line in TAG_LINES:
         print(line)
     del TAG_LINES[:]
@@ -13003,12 +13089,17 @@ def library_hint():
         mine = {"window": win}
     stags = rec.get("tags") or {}
     if not any(stags.values()):
-        if not mine.get("proposed") and tag_registry()[0]:
-            print("[TAGS] this session has no tags yet; proposed from the project and its aim: %s -> narrow them to this task and end your @SESSION line with '| tags: <official names, comma-separated>' (@KB tags lists them); the footer then names only the knowledge that fits, and only what is new" % tags_text(tag_proposal(rec)))
-            mine["proposed"] = True
+        # Comment (decision): the proposal comes back when the aim changes, so a session whose work moved on is asked again (owner, 2026-12-09: sessions follow the work)
+        aim = rec.get("aim") or ""
+        if mine.get("proposed") != aim and tag_registry()[0]:
+            print("[TAGS] this session has no tags yet; proposed from the project, its aim and the files it changed: %s -> narrow them to this task and end your @SESSION line with '| tags: <official names, comma-separated>' (@KB tags lists them); the footer then names only the knowledge that fits, and only what is new" % tags_text(tag_proposal(rec)))
+            mine["proposed"] = aim
             led[key] = mine
             save_json(path, led)
         return False
+    line = tags_check(rec, stags, mine)
+    if line:
+        print(line)
     rel = []
     for e in kb_library():
         if e.get("obsolete"):

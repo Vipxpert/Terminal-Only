@@ -4,7 +4,7 @@ import importlib.util, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
-TAGS = "stack unity = unity3d\nstack csharp = c#, c-sharp\nstack vue = vuejs\nstack python = py\narea gamedev\narea frontend = front-end\nworkflow debugging = debug\n"
+TAGS = "stack unity = unity3d\nstack csharp = c#, c-sharp | *.cs\nstack vue = vuejs | *.vue\nstack python = py | *.py\nstack godot | *.gd\narea gamedev\narea frontend = front-end\nworkflow debugging = debug\n"
 ENTRY = "tags: %s\nsymptom: %s\ntrap: t\nfix: f\nverified: v\n"
 KB = {
     "unity.txt": "# tech: unity\n# detect: *.cs\n\n## u-one\n" + ENTRY % ("unity, physics", "s1") + "\n## u-two\n" + ENTRY % ("unity, physics", "s2"),
@@ -75,6 +75,29 @@ def main():
     check("an untagged session gets tags proposed from the project and its aim", "stack:" in prop and "vue" in prop and "unity" in prop and "python" in prop, out)
     out = run(ws, env, "s1", "fix enemy movement", "")
     check("an empty tags part clears the tags", "[TAGS] this session's tags: none" in out, out)
+    out = run(ws, env, "s3", "fix the vue router", None)
+    check("an untagged session is not asked again under the same aim", "has no tags yet" not in out, out)
+    out = run(ws, env, "s3", "now the unity physics", None)
+    check("an untagged session is asked again when its aim changes", "has no tags yet" in out, out)
+    run(ws, env, "s5", "build the vue page", "vue")
+    out = run(ws, env, "s5", "now the python api", None)
+    check("an aim change asks for the tags again", "[TAGS CHECK] the aim changed since the tags were set (they were set under 'build the vue page')" in out, out)
+    out = run(ws, env, "s5", "now the python api", None)
+    check("the aim-change line repeats until the tags are sent again", "[TAGS CHECK] the aim changed" in out, out)
+    out = run(ws, env, "s5", "now the python api", "vue")
+    check("sending the tags again, even unchanged, ends it and says so", "[TAGS CHECK]" not in out and "kept for its new aim: stack: vue" in out, out)
+    run(ws, env, "s6", "python tool", "python, debug")
+    out = run(ws, env, "s6", "python tool", None, "@SCOPE page | views/*.vue\n@NEW_FILE /views/a.vue\n<template></template>\n@END_NEW_FILE\n")
+    check("changing files of a stack the session has not tagged suggests it", "it changed vue files since then (views/a.vue) and vue is not tagged" in out and "'| tags: python, vue, debugging'" in out, out)
+    out = run(ws, env, "s6", "python tool", None, "@NEW_FILE /views/b.vue\n<template></template>\n@END_NEW_FILE\n")
+    check("the same stack is not suggested twice in one rules window", "[TAGS CHECK]" not in out, out)
+    out = run(ws, env, "s6", "python tool", None, "".join("@NEW_FILE /views/%s.vue\n<template></template>\n@END_NEW_FILE\n" % n for n in "cde"))
+    check("a tagged stack none of the last files belongs to is named for dropping", "none of the 5 files of a known stack it changed since then is a python file" in out and "'| tags: vue, debugging'" in out, out)
+    agent = dict(env, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h-lib")
+    subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "lib-e1"], env=agent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    run(ws, agent, "s7", "agent work", None)
+    out = run(ws, agent, "s7", "agent work", "vue")
+    check("a later run in an agent's turn still answers the tags and prints the library line", "not repeated" in out and "[TAGS] this session's tags: stack: vue" in out and "[LIBRARY]" in out, out)
     empty = os.path.join(base, "empty")
     os.makedirs(empty)
     hh = load("harness_no_tags", empty)
@@ -83,6 +106,9 @@ def main():
     check("the shipped list maps spellings to one official name", hh.tag_resolve("C#")[0] == "csharp" and hh.tag_resolve("PostgreSQL")[0] == "postgres" and hh.tag_resolve("node.js")[0] == "nodejs", [hh.tag_resolve(w) for w in ("C#", "PostgreSQL", "node.js")])
     check("related ideas are not other names", hh.tag_resolve("psql")[0] is None and hh.tag_resolve("ui")[0] is None, [hh.tag_resolve(w) for w in ("psql", "ui")])
     check("a kind qualifier keeps a word to that kind", hh.tag_resolve("area:frontend")[0] == "frontend" and hh.tag_resolve("area:python")[0] is None, hh.tag_resolve("area:python"))
+    check("the shipped patterns map files to stacks, and ambiguous files to none", hh.file_stacks(".github/workflows/ci.yml") == {"github-actions"} and hh.file_stacks("src/App.vue") == {"vue"} and hh.file_stacks("README.md") == set() and hh.file_stacks("lib/x.h") == set() and hh.file_stacks("deploy/Dockerfile") == {"docker"}, [hh.file_stacks(p) for p in (".github/workflows/ci.yml", "src/App.vue", "README.md", "lib/x.h", "deploy/Dockerfile")])
+    hf = load("harness_fixture_tags", kdir)
+    check("a tag line with file patterns and no other names loads, and patterns stay out of the other names", hf.tag_resolve("godot")[0] == "godot" and hf.tag_resolve("vuejs")[0] == "vue" and hf.tag_files()["vue"] == ["*.vue"] and hf.file_stacks("src/Main.CS") == {"csharp"}, (hf.tag_registry(), hf.tag_files()))
     gen = hh.item_tags({"tech": "google-oauth", "cls": {"area": ["auth"]}, "tags": "python, docker, debugging"})
     stk = hh.item_tags({"tech": "vue", "cls": {}, "tags": "router, python"})
     check("a file naming only areas or workflows stays general; a stack file keeps its technology and stack words", gen == {"stack": set(), "area": {"auth"}, "workflow": {"debugging"}} and stk["stack"] == {"vue", "python"}, (gen, stk))

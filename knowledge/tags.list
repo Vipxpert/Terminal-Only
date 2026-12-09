@@ -1,52 +1,53 @@
 # /llm_harness/knowledge/tags.list
 # The official tags of the library (knowledge now, skills next; docs/plan-library.md). A session's '| tags:' line, a knowledge file's '# stack:', '# area:' and '# workflow:' lines and a skill's tags use these names.
-# One tag per line: <kind> <official name> = <other ways to write exactly the same name, comma-separated>.
+# One tag per line: <kind> <official name> = <other ways to write exactly the same name, comma-separated> | <file patterns>.
+# File patterns (optional, stack tags only) are file names or globs, matched against a file's name, or against its path from the project root when the pattern has a '/'; the footer uses them to notice a session changing files of a stack it has not tagged, or no longer touching one it has. Only unambiguous ones: no *.h, no bare *.yml.
 # Kinds: stack (a language, framework, engine, library, database, service or tool), area (a part or subject of a system), workflow (the kind of work).
 # Other names are true equivalents and spellings only (c# for csharp, postgresql for postgres), never related ideas: psql is a client of postgres, ui is not the same as frontend.
 # The harness stores and shows only the official name; a new tag or other name is added only with the owner's OK.
 
-stack python = py, python3
-stack javascript = js, ecmascript
-stack typescript = ts
+stack python = py, python3 | *.py, *.pyi
+stack javascript = js, ecmascript | *.js, *.mjs, *.cjs, *.jsx
+stack typescript = ts | *.ts, *.tsx, *.mts, *.cts
 stack nodejs = node, node.js
-stack csharp = c#, c-sharp
-stack cpp = c++, cplusplus
-stack c
-stack java
-stack kotlin
-stack go = golang
-stack rust
-stack php
-stack ruby
-stack swift
-stack dart
-stack lua
-stack sql
-stack bash
-stack powershell = pwsh
-stack html
-stack css
+stack csharp = c#, c-sharp | *.cs, *.csproj
+stack cpp = c++, cplusplus | *.cpp, *.cc, *.cxx, *.hpp, *.hh
+stack c | *.c
+stack java | *.java
+stack kotlin | *.kt, *.kts
+stack go = golang | *.go, go.mod
+stack rust | *.rs, Cargo.toml
+stack php | *.php
+stack ruby | *.rb, Gemfile
+stack swift | *.swift
+stack dart | *.dart, pubspec.yaml
+stack lua | *.lua
+stack sql | *.sql
+stack bash | *.sh, *.bash
+stack powershell = pwsh | *.ps1, *.psm1, *.psd1
+stack html | *.html, *.htm
+stack css | *.css, *.scss, *.sass, *.less
 stack react = reactjs, react.js
-stack vue = vuejs, vue.js
-stack angular
-stack svelte
-stack nextjs = next.js
-stack nuxt = nuxtjs, nuxt.js
-stack vite = vitejs
-stack quasar
-stack tailwind = tailwindcss
+stack vue = vuejs, vue.js | *.vue
+stack angular | angular.json
+stack svelte | *.svelte
+stack nextjs = next.js | next.config.js, next.config.mjs, next.config.ts
+stack nuxt = nuxtjs, nuxt.js | nuxt.config.js, nuxt.config.ts
+stack vite = vitejs | vite.config.js, vite.config.mjs, vite.config.ts
+stack quasar | quasar.config.js, quasar.config.ts, quasar.conf.js
+stack tailwind = tailwindcss | tailwind.config.js, tailwind.config.ts
 stack ag-grid = aggrid
 stack nicegui
 stack fastapi
-stack django
+stack django | manage.py
 stack flask
 stack express = expressjs, express.js
 stack asyncio
-stack dotnet = .net
+stack dotnet = .net | *.sln, *.csproj, *.fsproj
 stack aspnet = asp.net
-stack unity = unity3d
-stack godot
-stack unreal = unreal-engine
+stack unity = unity3d | *.unity, *.prefab, *.asmdef
+stack godot | *.gd, *.tscn, project.godot
+stack unreal = unreal-engine | *.uproject, *.uplugin
 stack flutter
 stack electron
 stack pandas
@@ -58,15 +59,15 @@ stack sqlite = sqlite3
 stack mongodb
 stack redis
 stack duckdb
-stack docker
+stack docker | Dockerfile, *.dockerfile, compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml
 stack kubernetes = k8s
 stack git
-stack github-actions
-stack nginx
-stack playwright
-stack pytest
-stack jest
-stack vitest
+stack github-actions | .github/workflows/*.yml, .github/workflows/*.yaml
+stack nginx | nginx.conf
+stack playwright | playwright.config.js, playwright.config.ts
+stack pytest | conftest.py, pytest.ini
+stack jest | jest.config.js, jest.config.ts
+stack vitest | vitest.config.js, vitest.config.ts
 stack discord
 stack google-api
 stack google-oauth
