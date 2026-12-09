@@ -5251,6 +5251,43 @@ def find_deadlocks(reg):
     # Comment (decision): a circle of message waits alone is no deadlock: a script that only sends messages or acks skips the wait lock (enforce_session_wait), so each chat can still answer
     return [c for c in circles if any(not p.startswith("msg:") for _, _, paths in c[1] for p in paths)]
 
+def unfinished_work_lines(reg, current):
+    """Git mode only: one line per session in the middle of something (session_unfinished, the same as --unfinished, plus a worker branch with commits not merged), with its name, aim and where to continue it, then one line for changed files no session changed through the harness. -> the lines; [] outside git mode."""
+    # Comment (decision): the owner wants the footer to say which session has unfinished, in-progress or uncommitted work, with its name, aim and chat address (2026-12-09); outside git mode there is no commit to compare with, so nothing is shown
+    if MODE != "git":
+        return []
+    rc, out, _ = run_git(["status", "--porcelain", "--untracked-files=normal"])
+    dirty = []
+    for l in (out.splitlines() if rc == 0 else []):
+        p = l[3:].split(" -> ")[-1].strip().strip('"')
+        # Comment (decision): the harness's own memory and the host trim file change on their own and are no session's work
+        if p and not p.startswith(".llm_harness/") and p != ".claude/settings.local.json":
+            dirty.append(p)
+    t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    work, held = {}, set()
+    for n, r in reg.items():
+        # Comment (constraint): this runs in every footer, and the history scan behind own_uncommitted is the slow part, so it is skipped when git reports no changed file
+        why, pend = session_unfinished(n, r, t, changes=bool(dirty))
+        held.update(pend)
+        if why:
+            work[n] = why
+    roster = load_json(swarm_path(), {}) or {}
+    for wn, w in roster.items():
+        br = w.get("branch") or ""
+        if br and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] == 0:
+            ahead = run_git(["rev-list", "--count", "HEAD.." + br])[1].strip()
+            if ahead not in ("", "0"):
+                work.setdefault(wn, []).append("swarm worker of %s: %s commit(s) on %s not merged (@GIT_MERGE %s)" % (w.get("leader") or "?", ahead, br, br))
+    rows = []
+    for n in sorted(work, key=lambda k: (k != current, -float((reg.get(k) or {}).get("last_active") or 0))):
+        r = reg.get(n) or {"aim": (roster.get(n) or {}).get("aim")}
+        rows.append("  %s%s | aim: %s | chat: %s | %s" % (n, " (this chat)" if n == current else "", r.get("aim") or "not set", continue_in(r), "; ".join(work[n])))
+    free = [p for p in dirty if p not in held]
+    if free:
+        rows.append("  changed by no session: %d file(s) not committed: %s" % (len(free), ", ".join("/" + p for p in free[:5]) + (", ..." if len(free) > 5 else "")))
+    return rows
+
+
 def print_sessions(current, full=False):
     SESSIONS_SHOWN[0] = True
     reg = load_json(sessions_path(), {})
@@ -5321,6 +5358,10 @@ def print_sessions(current, full=False):
             names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
             print("=== OTHER SESSIONS: %d (%d active): %s%s%s ===" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else ""))
             ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
+    rows = unfinished_work_lines(reg, current)
+    if rows:
+        print("=== UNFINISHED WORK (git mode; per session: changed files not committed, waits, hand-outs, worker commits not merged) ===")
+        print("\n".join(rows))
 
 CURRENT_SESSION = None
 SESSIONS_SHOWN = [False]
@@ -13448,35 +13489,50 @@ def menu_sessions():
     return names
 
 
+def session_unfinished(n, r, t, changes=True):
+    """What session n is in the middle of (holding files, changes not committed, waiting on another chat or a reply, work handed out or borrowed, trusted commits not reviewed); t is this project's trust record, and changes=False skips the history scan when git reports no changed file. -> (the reasons, the files it changed and has not committed)."""
+    cp = t.get("checkpoint") or {}
+    why = []
+    if r.get("scope"):
+        why.append("holds files (%s)" % (r["scope"].get("aim") or "write scope"))
+    pend = own_uncommitted(n) if MODE == "git" and changes else []
+    if pend:
+        why.append("%d file(s) changed but not committed: %s" % (len(pend), ", ".join("/" + p for p in pend[:5]) + (", ..." if len(pend) > 5 else "")))
+    if r.get("waiting"):
+        why.append("waits on files another chat holds")
+    if r.get("waiting_msg"):
+        why.append("waits for a reply")
+    if r.get("delegated"):
+        why.append("handed work to %s, waiting for its @RETURN" % ", ".join(d["to"] for d in r["delegated"]))
+    if r.get("borrowed"):
+        why.append("holds %s's work" % ", ".join(b["from"] for b in r["borrowed"]))
+    if MODE == "git" and t.get("session") == n and cp.get("branch"):
+        rc, out, _ = run_git(["rev-list", "--count", "%s..%s" % (cp.get("base_branch") or "HEAD", cp["branch"])])
+        if rc == 0 and out.strip() not in ("", "0"):
+            why.append("%s trusted commit(s) on %s not reviewed yet (--trust review)" % (out.strip(), cp["branch"]))
+    return why, pend
+
+
+def continue_in(r):
+    """Where to continue a session: its chat URL, else its host session, else a plain hint."""
+    link = r.get("link")
+    return link.strip() if valid_link(link) else ("%s session %s" % (r.get("host") or "agent", r["host_session_id"]) if r.get("host_session_id") else "its chat (no URL on file)")
+
+
 def menu_unfinished():
-    """Sessions of this project in the middle of something (holding files, changes not committed, waiting on another chat or a reply, trusted commits not reviewed), with where to continue each, and the commits this checkout has not pushed. -> how many sessions it listed."""
+    """Sessions of this project in the middle of something (session_unfinished), with where to continue each, and the commits this checkout has not pushed. -> how many sessions it listed."""
     reg = load_json(sessions_path(), {})
     t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
-    cp = t.get("checkpoint") or {}
     shown = 0
     for n in sorted(reg, key=lambda n: -float(reg[n].get("last_active") or 0)):
         r = reg[n]
-        why = []
-        if r.get("scope"):
-            why.append("holds files (%s)" % (r["scope"].get("aim") or "write scope"))
-        pend = own_uncommitted(n) if MODE == "git" else []
-        if pend:
-            why.append("%d file(s) changed but not committed: %s" % (len(pend), ", ".join("/" + p for p in pend[:5])))
-        if r.get("waiting"):
-            why.append("waits on files another chat holds")
-        if r.get("waiting_msg"):
-            why.append("waits for a reply")
-        if MODE == "git" and t.get("session") == n and cp.get("branch"):
-            rc, out, _ = run_git(["rev-list", "--count", "%s..%s" % (cp.get("base_branch") or "HEAD", cp["branch"])])
-            if rc == 0 and out.strip() not in ("", "0"):
-                why.append("%s trusted commit(s) on %s not reviewed yet (--trust review)" % (out.strip(), cp["branch"]))
+        why = session_unfinished(n, r, t)[0]
         if not why:
             continue
         shown += 1
         print("  %s | aim: %s | last %s" % (n, r.get("aim") or "not set", ago_text(r.get("last_active"))))
         print("       " + "; ".join(why))
-        link = r.get("link")
-        print("       continue it in: %s" % (link.strip() if valid_link(link) else ("%s session %s" % (r.get("host") or "agent", r["host_session_id"]) if r.get("host_session_id") else "its chat (no URL on file)")))
+        print("       continue it in: %s" % continue_in(r))
     if not shown:
         print("  no session is in the middle of something")
     if MODE == "git" and upstream_ref()[0] == 0:

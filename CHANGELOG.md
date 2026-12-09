@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): in git mode the footer lists every session with unfinished work (changed files in its scope not committed, files it waits on, work it handed out or holds, a worker branch not merged) with its name, aim and chat address, and counts the changed files no session holds
+
 - feat(swarm): with Windows Terminal, every worker's watcher is a tab of one window per project (`wt -w <window> new-tab`), the all-workers view keeps a window of its own, and a watcher still open is reused rather than opened twice; `LLM_HARNESS_SWARM_WT=0` keeps separate console windows
 
 - feat(swarm): each watcher window has a label pinned to its top (worker, host, leader, branch, aim) and its status pinned to the bottom, with the output scrolling between; once two or more workers are open, one more window follows them all together, each block tagged with its worker (`--swarm-watch` with no name)
