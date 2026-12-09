@@ -13110,12 +13110,13 @@ def item_tags(e):
 
 
 def library_match(stags, itags):
-    """None when an item is out for a session's tags, else its rank (docs/plan-library.md decision 5): an item that names stacks needs one the session names, unless the session names none; an item without a stack needs a shared area or workflow, unless either side names none; shared areas and workflows count double, shared stacks once."""
+    """None when an item is out for a session's tags, else its rank (docs/plan-library.md decision 5): an item that names stacks needs one the session names, or, when the session names no stack, a shared area or workflow; an item without a stack needs a shared area or workflow, unless either side names none; shared areas and workflows count double, shared stacks once."""
     ss = set(stags.get("stack") or [])
     sa = set(stags.get("area") or []) | set(stags.get("workflow") or [])
     ia = itags["area"] | itags["workflow"]
     if itags["stack"]:
-        if ss and not ss & itags["stack"]:
+        # Comment (decision): a session tagged only 'devops, review' was offered 55 entries, every ag-grid trap among them (2026-12-09): naming no stack is not a wish for every stack's knowledge
+        if not (ss & itags["stack"] if ss else ia & sa):
             return None
     elif ia and sa and not ia & sa:
         return None

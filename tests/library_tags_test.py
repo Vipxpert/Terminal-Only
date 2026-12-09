@@ -115,6 +115,10 @@ def main():
     gen = hh.item_tags({"tech": "google-oauth", "cls": {"area": ["auth"]}, "tags": "python, docker, debugging"})
     stk = hh.item_tags({"tech": "vue", "cls": {}, "tags": "router, python"})
     check("a file naming only areas or workflows stays general; a stack file keeps its technology and stack words", gen == {"stack": set(), "area": {"auth"}, "workflow": {"debugging"}} and stk["stack"] == {"vue", "python"}, (gen, stk))
+    ops = {"area": ["devops"], "workflow": ["review"]}
+    grid = {"stack": {"ag-grid"}, "area": set(), "workflow": set()}
+    dock = {"stack": {"docker"}, "area": {"devops"}, "workflow": set()}
+    check("a session naming no stack gets a stack's entries only when they share an area or workflow", hh.library_match(ops, grid) is None and hh.library_match(ops, dock) == 2 and hh.library_match({"stack": ["python"]}, stk) == 1, (hh.library_match(ops, grid), hh.library_match(ops, dock)))
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
