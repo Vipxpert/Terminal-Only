@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): when every workflow that runs on pushes is switched off on GitHub, the CI wait ends at once instead of waiting 15 seconds for a check
+
 - feat(library): the owner installs skills from a GitHub link, git URL or folder at a pinned commit (--skills <folder> install), after seeing each one's source, author, license, files and scripts; skills.lock.json records them and the listing shows where each came from
 
 - feat(library): a skill opens in a chat only after the owner approves it at their terminal (--skills <folder> approve), which shows its files and scripts; a change to any of its files asks again and names what changed

@@ -204,10 +204,10 @@ def main():
         out, auth = api_push(12, "none", True)
         check("with a push workflow in the checkout, no check means a longer wait and a reason, never 'no CI'", "though tests.yml here runs on pushes" in out and "[CI NONE]" in out and "0 check run(s)" in out and "nothing to wait for" not in out, out)
         rest["LLM_HARNESS_CI_GRACE_WORKFLOWS"] = "30"
-        rest["LLM_HARNESS_CI_GRACE_NO_ACTIONS"] = "1"
+        rest["LLM_HARNESS_CI_GRACE_NO_ACTIONS"] = "60"
         began = time.time()
         out, auth = api_push(13, "disabled", True)
-        check("a workflow switched off on GitHub is named and not waited for", "tests.yml is switched off on GitHub (disabled_manually)" in out and "nothing to wait for" in out and "[CI NONE]" not in out and time.time() - began < 20, out)
+        check("when every push workflow is switched off on GitHub, it is named and the wait ends at once", "tests.yml is switched off on GitHub (disabled_manually)" in out and "nothing to wait for: every workflow here that runs on pushes is switched off" in out and "no check started" not in out and "[CI NONE]" not in out and time.time() - began < 30, out)
         srv.shutdown()
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

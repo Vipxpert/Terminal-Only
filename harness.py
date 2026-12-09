@@ -2629,7 +2629,8 @@ def ci_live_workflows(ask, slug, flows, grace, quiet):
     if off:
         print("  [CI] %s is switched off on GitHub (%s), so pushes do not run it; switch it on in the repository's Actions tab if it should" % (", ".join(off), ", ".join(sorted(set(state[f] for f in off)))))
     if not any(s == "active" for s in state.values()):
-        grace = min(grace, quiet)
+        # Comment (decision): the owner pressed a key to end every wait after a push whose only workflow is switched off (2026-12-09): with workflows there and all of them off, nothing is waited for; a repository with no workflow at all keeps the short grace, since an outside deploy may post a check
+        grace = 0 if off else min(grace, quiet)
     return [f for f in flows if f not in off], grace
 
 
@@ -2716,6 +2717,9 @@ def ci_wait(remote, sha):
         if rows is not None and not rows:
             # Comment (decision): tests.yml was disabled on GitHub, yet the wait gave it five minutes because the file is in the checkout (owner, 2026-12-09); GitHub's own list of workflows says which are switched on
             flows, grace = ci_live_workflows(ask, slug, flows, grace, num("GRACE_NO_ACTIONS", 15))
+            if grace <= 0:
+                print("  [CI] nothing to wait for: every workflow here that runs on pushes is switched off on GitHub")
+                return
             long_grace = max(grace, num("GRACE_WORKFLOWS", 300)) if flows else grace
         while True:
             if rows is None:
