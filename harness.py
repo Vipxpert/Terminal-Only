@@ -12932,14 +12932,16 @@ def session_tags_set(rec, words):
 def item_tags(e):
     """A knowledge entry's official tags by kind (docs/plan-library.md decision 6): its file's '# stack:', '# area:' and '# workflow:' lines, else its technology when that is an official tag, plus the words of its tags field that are official names or other names; nothing is guessed."""
     cls = e.get("cls") or {}
+    # Comment (decision): a file that names areas or workflows and no stack holds general practice (hosting, sign-in, starter defaults): a stack word in one entry's tags or the file's technology would hide it from every session on another stack, so neither gates it (review 2026-12-09)
+    general = not cls.get("stack") and bool(cls.get("area") or cls.get("workflow"))
     words = [w for k in TAG_KINDS for w in cls.get(k, [])]
-    if not cls.get("stack"):
+    if not cls.get("stack") and not general:
         words.append(e.get("tech") or "")
     words += (e.get("tags") or "").split(",")
     got = dict((k, set()) for k in TAG_KINDS)
     for w in words:
         hit, kind, _ = tag_resolve(w, suggest=False)
-        if hit:
+        if hit and not (general and kind == "stack"):
             got[kind].add(hit)
     return got
 
@@ -12995,6 +12997,10 @@ def library_hint():
     # Comment (decision): the ledger is per session and chat: a new chat does not share the old one's context, so it hears everything relevant again
     key = "%s/%s" % (CURRENT_SESSION, rec.get("host_session_id") or "-")
     mine = led.get(key) or {}
+    # Comment (decision): a fresh rules window (a compaction, @L1_REFRESH, the periodic refresh) means the chat may have lost what the library named, so its list starts over (review 2026-12-09)
+    win = rec.get("l1_anchor") or ""
+    if win and mine.get("window") != win:
+        mine = {"window": win}
     stags = rec.get("tags") or {}
     if not any(stags.values()):
         if not mine.get("proposed") and tag_registry()[0]:

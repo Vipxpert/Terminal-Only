@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(library): one official tag list (knowledge/tags.list: stack, area and workflow tags, each with one official name and the other names it understands); a session tags its task by ending its @SESSION line with '| tags: ...', the harness answers with the official names, says which words were other names, only suggests for unknown ones, and proposes tags once to an untagged session; the footer's [LIBRARY] line names the knowledge those tags fit, the first time and then only what is new or changed in that chat; @KB tags lists the tags (docs/plan-library.md, milestone 1)
+- feat(library): one official tag list (knowledge/tags.list: stack, area and workflow tags, each with one official name and the other names it understands); a session tags its task by ending its @SESSION line with '| tags: ...', the harness answers with the official names, says which words were other names, only suggests for unknown ones, and proposes tags once to an untagged session; the footer's [LIBRARY] line names the knowledge those tags fit, the first time, again when the chat's rules window starts over (a compaction), and otherwise only what is new or changed in that chat; @KB tags lists the tags (docs/plan-library.md, milestone 1)
 
 - feat(git): after a push to GitHub, at the user's terminal, the harness waits until the CI/CD checks the push started (GitHub Actions jobs and the check runs and commit statuses deploy services post) are done and says how they ended; any key or Ctrl+C stops the wait, never the checks; a chat's run only names the checks page; `LLM_HARNESS_PUSH_WAIT=0` turns it off
 

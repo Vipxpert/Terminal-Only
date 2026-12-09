@@ -1,5 +1,5 @@
 # /llm_harness/tests/library_tags_test.py
-"""Library tags test (docs/plan-library.md milestone 1): '| tags:' on @SESSION resolves to official names and says which words were other names, unknown words only get suggestions, a session in a project with several stacks sees only the knowledge its tags fit, two entries with the same tags both stay listed, the tags stay across a later @SESSION line without them, a changed entry is announced again and nothing else repeats, an untagged session gets tags proposed, an empty '| tags:' clears them, and a missing tag list degrades to nothing. Runs the given harness."""
+"""Library tags test (docs/plan-library.md milestone 1): '| tags:' on @SESSION resolves to official names and says which words were other names, unknown words only get suggestions, a session in a project with several stacks sees only the knowledge its tags fit, two entries with the same tags both stay listed, the tags stay across a later @SESSION line without them, a changed entry is announced again and nothing else repeats, an untagged session gets tags proposed, an empty '| tags:' clears them, a fresh rules window lists everything again, a file naming only areas or workflows is never gated by a stack word, and a missing tag list degrades to nothing. Runs the given harness."""
 import importlib.util, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -22,9 +22,9 @@ def check(name, ok, out=""):
         print("    ..." + str(out)[-1500:].replace("\n", "\n    "))
 
 
-def run(ws, env, session, aim, tags):
+def run(ws, env, session, aim, tags, extra=""):
     line = "@SESSION %s | %s" % (session, aim) + ("" if tags is None else " | tags: " + tags)
-    text = "@SCRIPT [C: library %d]\n@WORKSPACE %s\n%s\n@LIST_DIR /\n" % (len(RESULTS), ws, line)
+    text = "@SCRIPT [C: library %d]\n@WORKSPACE %s\n%s\n%s@LIST_DIR /\n" % (len(RESULTS), ws, line, extra)
     return subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
 
 
@@ -65,6 +65,9 @@ def main():
     out = run(ws, env, "s1", "fix enemy movement", None)
     got = lib(out)
     check("the tags stay across a line without them, and a changed entry is announced again alone", "u-one (unity, updated)" in got and "u-two" not in got and "g-debug" not in got, out)
+    out = run(ws, env, "s1", "fix enemy movement", None, "@L1_REFRESH context was compacted | High\n")
+    got = lib(out)
+    check("a fresh rules window (a compaction) lists everything relevant again", all(i in got for i in ("u-one", "u-two", "g-debug")) and "updated" not in got, out)
     out = run(ws, env, "s2", "look around", "debuggin")
     check("a misspelt tag is not set and only gets suggestions", "[TAG UNKNOWN] debuggin (nearest: debugging" in out and "this session's tags: none" in out, out)
     out = run(ws, env, "s3", "fix the vue router", None)
@@ -80,6 +83,9 @@ def main():
     check("the shipped list maps spellings to one official name", hh.tag_resolve("C#")[0] == "csharp" and hh.tag_resolve("PostgreSQL")[0] == "postgres" and hh.tag_resolve("node.js")[0] == "nodejs", [hh.tag_resolve(w) for w in ("C#", "PostgreSQL", "node.js")])
     check("related ideas are not other names", hh.tag_resolve("psql")[0] is None and hh.tag_resolve("ui")[0] is None, [hh.tag_resolve(w) for w in ("psql", "ui")])
     check("a kind qualifier keeps a word to that kind", hh.tag_resolve("area:frontend")[0] == "frontend" and hh.tag_resolve("area:python")[0] is None, hh.tag_resolve("area:python"))
+    gen = hh.item_tags({"tech": "google-oauth", "cls": {"area": ["auth"]}, "tags": "python, docker, debugging"})
+    stk = hh.item_tags({"tech": "vue", "cls": {}, "tags": "router, python"})
+    check("a file naming only areas or workflows stays general; a stack file keeps its technology and stack words", gen == {"stack": set(), "area": {"auth"}, "workflow": {"debugging"}} and stk["stack"] == {"vue", "python"}, (gen, stk))
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
