@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-09: layered rules are tested only in the Linux sandbox: --context-import and a layered skill's approval on Windows (CRLF in layers.json and SKILL.md, backslash folder paths in the approval record) are untried, and @RULE_GO has not been used in a live chat, since the installed harness predates it until the owner's keep installs it.
+
 - 2026-12-07: the menu's 9 (tell one session) and 10 (unfinished sessions) are tested only through --tell and --unfinished in the Linux sandbox; neither menu screen has been used at a real Windows terminal, and a message reaching a chat mid-task has not been seen in a live chat. The user-run record itself was seen working on Windows on 2026-12-07 (two --trust review runs showed in the chat's footer).
 
 - 2026-12-07: the owner's behavior questions, untried in a live chat: (1) asked to "implement this UI effect system-wide" with no word about DRY, does a chat build one shared piece (a component, class or helper) used everywhere, or copy it into each screen slice by slice? No rule names DRY, and "0 unrequested refactors" works against folding existing copies together. (2) When the owner mentions a new feature in passing, does the chat record it (a backlog idea line, or a one-line suggestion of a note) or only answer and let it vanish? The rules ask a backlog line only for work the chat leaves undone, and a note only when asked. Next step for both: give a live chat the prompt and read what it did.
@@ -44,6 +46,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Questions
 
+- 2026-12-09: the layered rule build (engine, export, import, layered skills in the rules print, @RULE_GO) has had no independent review (review playbook step 7): a review chat needs the owner, since @SPLIT is refused in auto-shell; the brief: intended outcome README "Layered rules", paths harness.py (layer_*, layers_core, layers_library, context_import, layered_skill_rules, execute_rule_go, rules_cli), the four layered tests, commits 0d94a76, 0578f9a, 9eddbf9.
+
 
 - ChatGPT shortlist, still open: fencing epochs for ownership transfer (low value so far: all session state goes through one lock and handovers are explicit; revisit if a race is ever seen); risk-based review (vague, kept). Built: the stale-read warning, the README adapter table, the per-script checks in @HISTORY and the IDLE mark on sessions with no script for 3 days. Removed as already covered: cross-machine coordination, continuation capsules, investigation campaigns, atomic messages, event history. Not wanted: a mandatory task lifecycle, a supervisor hierarchy, a background daemon, automatic scope release on timeout. (2026-12-02)
 
@@ -53,6 +57,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - The halagames knowledge file says a synchronous def /health route keeps answering while the ASGI event loop is frozen; that looks wrong, since the loop still receives the request. Owner to confirm what was observed. (2026-11-22)
 
 ## Gaps
+
+- 2026-12-09: layered rules, fact 11: no editor and no test mode yet (what the AI would see for chosen signals and exits); planned with halagames-tools' editor, which reads terminal-only-context/2. Cases, advisory rules and knowledge have a layered form only in the export and import: at run time they keep @HELP CASE, @RULE_EXPAND/@RULE_DISCARD and [LIBRARY] with @KB, since moving them onto @RULE_GO would change behaviour (owner's call).
 
 - 2026-12-08: untried live from the rules-and-syntax work: whether chats open @HELP CASE and use the command syntax it now prints, and whether dropping [L1-Commands] makes them miss a tool (tool_reachability_test keeps every directive named somewhere, which is a floor, not proof that a chat reaches it).
 
