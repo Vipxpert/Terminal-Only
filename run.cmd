@@ -3,6 +3,7 @@
 setlocal EnableExtensions
 
 title llm_harness
+echo Starting llm_harness...
 :: Comment (decision): one launcher installs, updates and opens the menu. The copy in the install folder hands over to the installed harness, which opens the menu (its u pulls and installs from the harness folder it came from, unless a chat is trusted there or trusted work waits for review) or, with --install-only, installs from that folder; run from the harness folder it hands over the same way, so that check runs from code no chat can change. Only a first install, or the installed harness's own call (LLM_HARNESS_INSTALLING), installs from here
 set "LLM_HARNESS_PAUSE="
 echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"

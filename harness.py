@@ -14581,6 +14581,9 @@ def push_kept_cli():
     return 0 if ok else 1
 
 
+_LAUNCH_WATCH = []
+
+
 def launch_cli():
     """The launcher's entry (run.cmd, run.sh): opens the menu (whose u updates), and with --install-only instead brings this install up to date from the harness folder it came from, unless install_blocked says no. It runs from the installed harness, so no chat's change to the harness folder can skip the check."""
     only = "--install-only" in sys.argv[1:]
@@ -14588,6 +14591,16 @@ def launch_cli():
     target = os.path.dirname(SELF_PATH)
     if only:
         sys.exit(update_install())
+    # Comment (decision): the owner's launch sat on a black window for minutes with nothing to go on (2026-12-09); if the menu has not asked anything within LLM_HARNESS_LAUNCH_WATCH seconds (15), Python prints where every thread is, so a stuck launch says why instead of staying blank
+    import faulthandler
+    watch = float(os.environ.get("LLM_HARNESS_LAUNCH_WATCH") or 15)
+    if watch > 0:
+        try:
+            faulthandler.dump_traceback_later(watch, exit=False, file=sys.stderr)
+            _LAUNCH_WATCH.append(True)
+        except (RuntimeError, ValueError, AttributeError, OSError):
+            pass
+    print("  llm_harness v%s: opening the menu..." % VERSION, flush=True)
     # Comment (decision): the owner wants updates on request only: a first install from the harness folder installs by itself (run.cmd and run.sh do that before any harness is installed), --install-only (how chats install after a commit) installs, and a run by hand opens the menu, whose u pulls and installs; here it only says when the harness folder holds changes not installed yet (2026-12-06)
     src = install_source()
     try:
@@ -14713,6 +14726,10 @@ def menu_projects():
         else:
             print("  no project used yet: paste a project folder path to start")
         print("  p) paste a project folder path     s) paste mode, for windows that cannot paste a script     u) pull and update the harness     q) quit")
+        if _LAUNCH_WATCH:
+            import faulthandler
+            faulthandler.cancel_dump_traceback_later()
+            del _LAUNCH_WATCH[:]
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None
