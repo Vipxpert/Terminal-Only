@@ -25,4 +25,5 @@ Someone who only uses the harness (installs it from a clone of Terminal-Only and
 ## Progress
 - Plan written (2026-12-09); decision 1: detection is the default, with --role to change it (the owner's "Ok", 2026-12-09).
 - Milestone 1 done: roles (clone_role, --role), a user's clone keeps its memory in the harness home and commits none of it, and its chats see none of the owner's goal and notes (so milestone 3's hiding is done too); tests/clone_role_test.py.
-- Next: milestone 2, the update question in update_install, run.cmd and run.sh.
+- Milestone 2 done: harness.py --update-guard, called by run.cmd and run.sh before the pull (update_install and the menu's u go through them), asks a user's clone to set its own commits and edits aside on a harness-local-<date> branch, copies knowledge files to the inbox, and skips the update on a no; the reset --hard hints are gone; tests/update_guard_test.py. README section "Your copy of the harness: user or contributor".
+- Left: run.cmd's guard is not run by any test (Windows only); a live update in a user's clone on Windows is its first check.

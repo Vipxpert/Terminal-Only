@@ -57,10 +57,21 @@ if defined TOK_STATUS (
         git -C "%~dp0." checkout -- .llm_harness/tokens.json >nul 2>&1
     )
 )
+:: Comment (decision): in a user's copy of the harness, local commits and changes to its files are offered to be set aside on a backup branch before the pull (harness.py --update-guard: exit 3 skips the update), so a user's own edits neither block the update nor get thrown away
+set "UPDATE_SKIPPED="
+where python >nul 2>&1
+if not errorlevel 1 (
+    python "%~dp0harness.py" --update-guard "%~dp0."
+    if errorlevel 3 set "UPDATE_SKIPPED=1"
+)
 :: Comment (constraint): the pull may replace this very file, and cmd reads a batch file by byte offset as it runs, so everything from the pull to the restart is one parenthesized block that cmd reads whole before the pull; inside it only runtime tests work (if errorlevel, if defined), since %VAR% is expanded when the block is read
 (
-    git -C "%~dp0." pull --ff-only
-    if errorlevel 1 (set "PULL_FAILED=1") else (set "LLM_SETUP_PULLED=1")
+    if defined UPDATE_SKIPPED (
+        set "PULL_FAILED=1"
+    ) else (
+        git -C "%~dp0." pull --ff-only
+        if errorlevel 1 (set "PULL_FAILED=1") else (set "LLM_SETUP_PULLED=1")
+    )
     if defined TOK_STATUS (
         set "TOK_MERGED="
         if defined LLM_SETUP_PULLED if exist "%~dp0.llm_harness\tokens.json" (
@@ -249,7 +260,7 @@ if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core
 echo Installed version now: %INSTALLED_NOW%
 if "%EXISTING%"=="1" echo Harness backup at: %BACKUP_DIR%
 if defined PULL_FAILED (
-    echo To get the newest harness: in %SOURCE_DIR% run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run run.cmd again.
+    echo To get the newest harness: if this is your own copy of the harness, run run.cmd again and answer y when it offers to set your local changes aside on a backup branch; if you develop the harness, see why with git status -sb in %SOURCE_DIR% and settle the branch with git.
 )
 goto :end
 

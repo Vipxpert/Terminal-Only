@@ -31,7 +31,7 @@ finish() {
         echo ""
         echo "ERROR: Harness setup stopped (exit code $status). Read the messages above."
     elif [ "${PULL_FAILED:-0}" = "1" ]; then
-        echo "To get the newest harness: in $SOURCE_DIR run git status -sb to see why the pull failed. If you have nothing to keep there, run git reset --hard origin/main and then run run.sh again."
+        echo "To get the newest harness: if this is your own copy of the harness, run run.sh again and answer y when it offers to set your local changes aside on a backup branch; if you develop the harness, see why with git status -sb in $SOURCE_DIR and settle the branch with git."
     fi
     if [ -t 0 ] && [ -t 1 ] && [ "${NO_PAUSE:-0}" != "1" ]; then
         printf '\nPress Enter to close...'
@@ -66,8 +66,14 @@ if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -
             *) git -C "$SOURCE_DIR" checkout -- .llm_harness/tokens.json >/dev/null 2>&1 || true ;;
         esac
     fi
+    # Comment (decision): in a user's copy of the harness, local commits and changes to its files are offered to be set aside on a backup branch before the pull (harness.py --update-guard: exit 3 skips the update), so a user's own edits neither block the update nor get thrown away
+    UPDATE_SKIPPED=0
+    GUARD_PY=$(command -v python3 || command -v python || true)
+    if [ -n "$GUARD_PY" ]; then
+        "$GUARD_PY" "$SOURCE_DIR/harness.py" --update-guard "$SOURCE_DIR" || { [ $? -eq 3 ] && UPDATE_SKIPPED=1; }
+    fi
     PULL_RC=0
-    git -C "$SOURCE_DIR" pull --ff-only || PULL_RC=$?
+    if [ "$UPDATE_SKIPPED" = "1" ]; then PULL_RC=1; else git -C "$SOURCE_DIR" pull --ff-only || PULL_RC=$?; fi
     if [ -n "$TOK_LOCAL" ]; then
         if [ "$PULL_RC" -eq 0 ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ] && command -v python3 >/dev/null 2>&1; then
             python3 -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "$SOURCE_DIR/harness.py" "$TOK_BASE" "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json" >/dev/null 2>&1 || cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"

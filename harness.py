@@ -12411,6 +12411,62 @@ def role_cli():
     return 0
 
 
+def update_guard_cli():
+    """--update-guard <harness folder>: run by run.cmd and run.sh right before an update's pull. In a user's clone of the harness (clone_role) with commits or changes to tracked files of its own, list them and ask whether to set them aside on a backup branch (knowledge files copied to the knowledge inbox first, so they stay searchable) and take the update. Exit 0 to pull, 3 to skip the update; a contributor's clone, a clean one and one without an upstream always pull."""
+    args = [a for a in sys.argv[1:] if a != "--update-guard"]
+    if len(args) != 1 or not os.path.isdir(args[0]):
+        return 0
+    os.chdir(args[0])
+    if not is_harness_clone() or clone_role() != "user":
+        return 0
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    run_git(["fetch", "--quiet"])
+    if run_git(["rev-parse", "--verify", "--quiet", "@{u}"])[0] != 0:
+        return 0
+    ahead = [l for l in run_git(["log", "--format=%h %s", "@{u}..HEAD"])[1].splitlines() if l.strip()]
+    # Comment (decision): the launcher parks tokens.json before the pull and merges it back afterward, so its counts are not the user's changes
+    dirty = [l[3:].strip().strip('"') for l in run_git(["status", "--porcelain", "-uno"])[1].splitlines() if l.strip() and not l.rstrip().endswith("tokens.json")]
+    if not ahead and not dirty:
+        return 0
+    print("  This copy of the harness has changes of its own that the update would collide with:")
+    for l in ahead[:10]:
+        print("    commit %s" % l)
+    for f in dirty[:10]:
+        print("    changed %s" % f)
+    if len(ahead) + len(dirty) > 20:
+        print("    and more")
+    # Comment (decision): the owner wants a user's own changes in the shared harness files offered for revert when an update comes, never thrown away; setup used to suggest git reset --hard (2026-12-09)
+    ans = os.environ.get("LLM_HARNESS_UPDATE_ANSWER")
+    if ans is None:
+        ans = (ask_line("  Set them aside on a backup branch and take the update? (y/N) ") or "") if sys.stdin.isatty() else ""
+    if ans.strip().lower() not in ("y", "yes"):
+        print("  [NOT UPDATED] your changes stay as they are and this update is skipped; run the update again and answer y to take it (your changes then wait on a backup branch)")
+        return 3
+    files = set(dirty) | set(f for f in run_git(["diff", "--name-only", "@{u}...HEAD"])[1].splitlines() if f.strip())
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    kept = []
+    for f in sorted(files):
+        if f.startswith("knowledge/") and f.endswith(".txt") and os.path.isfile(f):
+            os.makedirs(kb_inbox_dir(), exist_ok=True)
+            dst = os.path.join(kb_inbox_dir(), "%s-kept-%s.txt" % (os.path.basename(f)[:-4], stamp))
+            shutil.copyfile(f, dst)
+            kept.append(dst)
+    branch, cur = "harness-local-" + stamp, run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
+    run_git(["branch", branch])
+    if dirty:
+        who = [] if run_git(["var", "GIT_AUTHOR_IDENT"])[0] == 0 else ["-c", "user.name=llm_harness", "-c", "user.email=llm-harness@localhost"]
+        run_git(["switch", "--quiet", branch])
+        run_git(["add", "-u"])
+        run_git(who + ["commit", "--quiet", "-m", "local changes set aside before a harness update"])
+        run_git(["switch", "--quiet", cur])
+    code, out, err = run_git(["reset", "--hard", "--quiet", "@{u}"])
+    if code != 0:
+        print("  [NOT UPDATED] could not take the update (%s); your changes are on branch %s" % ((err or out).strip()[-200:], branch))
+        return 3
+    print("  [SET ASIDE] your changes are on branch %s (git log %s shows them)%s; taking the update" % (branch, branch, "; your knowledge entries stay searchable from %s" % ", ".join(kept) if kept else ""))
+    return 0
+
+
 def mode_label():
     if MODE != "git":
         return "no-git mode (state in .llm_harness/, git directives off)"
@@ -15028,7 +15084,7 @@ def main():
     if "--new-turn" in sys.argv[1:]:
         return new_turn_cli()
     if "--push-kept" in sys.argv[1:]:
-        return push_kept_cli()
+        sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
     if "--agent-allow" in sys.argv[1:]:
@@ -15039,6 +15095,9 @@ def main():
         return trust_cli()
     if "--role" in sys.argv[1:]:
         return role_cli()
+    # Comment (constraint): main's return value never reaches the exit code (the __main__ block ignores it), and the launchers and push_after_keep read these two commands' exit codes
+    if "--update-guard" in sys.argv[1:]:
+        sys.exit(update_guard_cli())
     if "--inspect" in sys.argv[1:]:
         return inspect_cli()
     if "--link" in sys.argv[1:]:
