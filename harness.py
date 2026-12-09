@@ -14596,7 +14596,11 @@ def launch_cli():
         waiting = False
     if waiting:
         print("  The harness folder %s has changes that are not installed: press u in the menu to install them (u also pulls the latest from its repository)." % src)
-    code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)
+    # Comment (decision): the owner saw the menu print its options very late on Windows (2026-12-09), where every Python start costs about a second; this process is the installed harness already (target is its own folder), so it opens the menu itself instead of starting Python again for the same file
+    if os.path.normcase(os.path.realpath(os.path.join(target, "harness.py"))) == os.path.normcase(os.path.realpath(SELF_PATH)):
+        code = menu_cli() or 0
+    else:
+        code = subprocess.call([sys.executable, os.path.join(target, "harness.py"), "--menu"] + rest)
     if os.environ.get("LLM_HARNESS_PAUSE") and sys.stdin.isatty():
         try:
             input("Press Enter to close...")

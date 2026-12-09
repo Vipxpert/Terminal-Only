@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(setup): the launcher opens the menu in its own process instead of starting Python a second time, so the menu shows sooner on Windows
+
 - fix(git): when every workflow that runs on pushes is switched off on GitHub, the CI wait ends at once instead of waiting 15 seconds for a check
 
 - feat(library): the owner installs skills from a GitHub link, git URL or folder at a pinned commit (--skills <folder> install), after seeing each one's source, author, license, files and scripts; skills.lock.json records them and the listing shows where each came from
