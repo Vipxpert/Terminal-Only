@@ -280,9 +280,45 @@ A skill is a folder with a `SKILL.md` (the Agent Skills format: a `name` and a `
 
 The harness ships no skills of its own yet. Every skill you install is recorded with its source, the commit it was taken from, its author and its license in the `skills.lock.json` of the folder it went to, and `--skills <project folder>` lists them; a skill whose license was not found says so when you install it, so ask its author before you share it.
 
-## Rules, knowledge and skills as data
+## Layered rules (decided 2026-12-09, being built)
 
-What Terminal-Only puts in front of the AI (rules with their short and full forms, situation cases, expandable advice, the knowledge library, skills and the official tags) is plain data that other systems and an editor can use. `python harness.py --context-export` prints it all as one JSON document, and [docs/spec-context-format.md](docs/spec-context-format.md) describes every field and how Terminal-Only uses it. The command exits with 1 when something does not hold together, such as a short form with no full rule.
+Terminal-Only is moving its rules, cases, expandable advice, knowledge and skills onto one mechanism, the layered rule, so that the same files can drive other apps' AI features and be edited in an editor. Until it lands, `python harness.py --context-export` prints today's rules, cases, knowledge, skills and tags as JSON, described in [docs/spec-context-format.md](docs/spec-context-format.md); import comes next.
+
+What was decided:
+
+1. **One model.** A rule is a set of layers and exits. Today's rules and their short forms, cases, expandable rules, knowledge entries and skill instructions all become rules of this kind.
+2. **Layers.** A layer is text plus `retain`: whether its text stays visible once the rule goes deeper. The default is no: the deeper layer replaces it.
+3. **Exits.** An exit belongs to one layer or to the whole rule. It is triggered by a registered signal, which the code detects, or by a condition in words, which the AI judges.
+4. **Destinations.** An exit goes to next, back (the layer last visited), first (a full reset), discard (the rule is off for the rest of this session only) or a named layer.
+5. **What the AI sees.** The current layer, the retained layers on its path, and the exits written in words. An exit already taken drops out by itself.
+6. **Firing.** An exit fires once each time its condition becomes true. A rule moves at most once per turn, and when several exits are true, the first one listed wins.
+7. **Signals.** The code publishes the signals it can detect, in pairs where needed (failed, passed again), and import refuses any other. A signal is preferred over words whenever code can detect the event.
+8. **Tags stay**, for choosing which packages are relevant; inside a rule they are signals such as `tag:go`.
+9. **Layered skills.** A layered skill is a package of related layered rules and supporting files, with its own description, tags and approval. `SKILL.md` skills stay importable for compatibility, and anything from outside still needs approval.
+10. **Position.** Where each rule stands is kept per session and shown to the user. A new session starts every rule at its first layer, and a rule changed while in use resets.
+11. **Editor.** Import checks the structure before anything is written (unknown signals, exits to missing layers, layers nothing reaches, deep layers with no way out), and an editor gets a test mode that shows what the AI would see for chosen signals and exits.
+12. **Optional notes.** A layer may say why it exists and who wrote it.
+13. **Terminal-Only first.** Terminal-Only moves to this model first, step by step, keeping today's behaviour at each step, and is the reference for other systems.
+14. **The AI only reports.** It follows the text it sees and says when a condition in words has become true. It never picks a destination or sees the rule's structure; the code makes every move.
+
+An example, the debugging rule:
+
+```
+rule: debug
+  layer 1 "brief"
+    text:  Fix directly when the cause is proven.
+    exit:  when "the same bug survives 2 fixes" -> next
+  layer 2 "ledger"   retain: yes
+    text:  Keep a bug ledger of what you observe; write a test and iterate until it passes.
+    exit:  when "the test passes but the same code in the system still fails" -> next
+  layer 3 "clash"
+    text:  Bring the system's surrounding features into the test one at a time until it fails.
+    exit:  when "this shows the test itself was wrong" -> back
+  whole rule
+    exit:  when "the fix works in the system" -> first
+```
+
+On layer 3 the AI sees the ledger text (retained), the clash text, and the two exits it can report; the exit into layer 3 is gone, since the rule has left layer 2.
 
 ## Your copy of the harness: user or contributor
 

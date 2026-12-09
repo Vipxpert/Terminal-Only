@@ -4,6 +4,8 @@ Terminal-Only decides, on every turn, what an AI sees: which rules, how much of 
 
 `harness.py --context-export` prints all of it as one JSON document (format name `terminal-only-context/1`). The JSON is the exchange format; the text files below are where Terminal-Only keeps it.
 
+This describes today's format. It is being replaced by one mechanism, the layered rule, decided on 2026-12-09: see the README's "Layered rules" section.
+
 ## The idea in one paragraph
 
 Context is assembled, not accumulated. A short set of rules is always present, each in its short form. A rule's full text replaces its short form only while a condition holds (something failed, a certain kind of work is going on). Rules for rare situations are not shown at all; only a one-line index of their triggers is, and the AI opens one when its trigger happens. Knowledge about a technology appears as titles when the work touches that technology, and in full only when asked for. Skills (longer instructions) are listed by description and opened on demand, and only after a person approved them. Everything carries an id, so a UI can show it, edit it and say why it is in the context right now.
