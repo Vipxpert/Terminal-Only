@@ -60,6 +60,35 @@ if (Test-Path -LiteralPath $ocPlugin) {
     Move-Item -LiteralPath $ocPlugin -Destination ($ocPlugin + '.disabled') -Force
     Write-Output "OpenCode: the Terminal-Only plugin was switched off ($ocPlugin renamed to .disabled). Restart OpenCode. Run run.cmd again to switch it back on."
 }
+# Comment (decision): in a Terminal-Only project the harness denies Claude Code's built-in tools other than the shell in .claude/settings.local.json (host trim), so their definitions stay out of the chat's context; once the hooks are gone those denies would leave Claude Code there without Read, Edit or Bash, so the ones the harness added, recorded in each listed project's .llm_harness/host_trim.json, are taken back
+$hHome = if ($env:LLM_HARNESS_HOME) { $env:LLM_HARNESS_HOME } else { Join-Path $env:USERPROFILE '.llm_harness' }
+$pList = Join-Path $hHome 'projects.json'
+$projs = @()
+if (Test-Path -LiteralPath $pList) {
+    try { $projs = @(([IO.File]::ReadAllText($pList, $utf8) | ConvertFrom-Json).projects.PSObject.Properties.Name) } catch { $projs = @() }
+}
+foreach ($p in $projs) {
+    $rec = Join-Path $p '.llm_harness\host_trim.json'
+    if (-not (Test-Path -LiteralPath $rec)) { continue }
+    try { $r = [IO.File]::ReadAllText($rec, $utf8) | ConvertFrom-Json } catch { continue }
+    foreach ($k in @($r.PSObject.Properties.Name)) {
+        if ($k -notlike '*settings.local.json') { continue }
+        $mine = $r.$k
+        if (-not $mine -or -not ($mine.PSObject.Properties.Name -contains 'lists') -or -not $mine.lists) { continue }
+        $deny = @($mine.lists.'permissions.deny')
+        if ($deny.Count -eq 0 -or -not (Test-Path -LiteralPath $k)) { continue }
+        try {
+            $s2 = [IO.File]::ReadAllText($k, $utf8) | ConvertFrom-Json
+            if ($s2.permissions -and ($s2.permissions.PSObject.Properties.Name -contains 'deny')) {
+                $s2.permissions.deny = @($s2.permissions.deny | Where-Object { $deny -notcontains $_ })
+                [IO.File]::WriteAllText($k, (ConvertTo-Json -InputObject $s2 -Depth 32), $utf8)
+            }
+            $mine.lists.PSObject.Properties.Remove('permissions.deny')
+            [IO.File]::WriteAllText($rec, (ConvertTo-Json -InputObject $r -Depth 32), $utf8)
+            Write-Output "Claude Code: took back the tool denies Terminal-Only added in $k."
+        } catch { Write-Output "Claude Code: $k could not be updated, so it was left untouched." }
+    }
+}
 if (-not (Test-Path -LiteralPath $Settings)) {
     Write-Output "No Claude Code user settings at $Settings, so there was nothing to remove."
     exit 0

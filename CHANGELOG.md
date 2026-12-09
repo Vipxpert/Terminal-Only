@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(adapters): in a Terminal-Only project Claude Code's built-in tools other than the shell are denied in .claude/settings.local.json, so their definitions no longer fill the chat's context; the emergency exit (unblock_auto_shell) takes those denies back
+
 - docs(knowledge): the two knowledge inbox entries (go-json-any-slice-type-assertion, vercel-tz-colon-utc-go-tzdata) are now in the library as knowledge/go.txt and knowledge/vercel.txt
 
 - fix(setup): the menu no longer hangs for minutes on a listed project folder whose drive does not answer (a network share, a sleeping or removed drive): each check waits at most 1.5 seconds and such a folder is listed as not reachable

@@ -11601,11 +11601,13 @@ def agent_turn_path():
     return os.path.join(HARNESS_DIR, "agent_turn.json")
 
 # Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09), not yet measured with /context here: in a Terminal-Only project the agent may use only its shell tool, so tool definitions and skill lists it can never use only cost context; the desktop app's own in-process connectors have no documented off switch, so their tools are denied (which also drops them from the context) rather than stopped. Codex and OpenCode follow the same reading of their docs (2026-12-09); Antigravity has no blanket switch (its MCP tools load lazily already, and its manifests exclude only named items), so it gets none
+# Comment (decision): Claude Code's docs (relayed by the user from ChatGPT, 2026-12-09) say a bare tool name in permissions.deny removes that tool from the chat's context, not only its use, and that the desktop app reads the same settings files; the PreToolUse hook already refuses every one of these in a Terminal-Only project, so their definitions (most of the about 39K of system tools /context showed) only cost context. The shell the harness call goes through stays: PowerShell on Windows, where Bash is denied, and both elsewhere. Deny is listed tool by tool, since a deny rule wins over any allow rule; EndConversation is never listed (the docs exempt it)
+CLAUDE_TOOLS_DENY = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "Skill", "ToolSearch", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "SendMessage", "ListAgents", "Workflow", "Artifact"] + (["Bash"] if os.name == "nt" else [])
 HOST_TRIM = {
     "claude-code": {"file": os.path.join(".claude", "settings.local.json"),
                     "keys": {"env.ENABLE_TOOL_SEARCH": "true", "disableClaudeAiConnectors": True, "disableBundledSkills": True, "syncClaudeAiSkills": False, "syncClaudeAiPlugins": False},
-                    "lists": {"permissions.deny": ["mcp__*"]},
-                    "says": "MCP tools deferred and denied, claude.ai connectors and bundled or synced skills off"},
+                    "lists": {"permissions.deny": ["mcp__*"] + CLAUDE_TOOLS_DENY},
+                    "says": "MCP tools and every built-in tool but the shell denied, so their definitions stay out of the context; claude.ai connectors and bundled or synced skills off; the emergency exit (unblock_auto_shell) takes the denies back"},
     # Comment (invariant): plugin.use stays allowed: the Terminal-Only guard is itself an OpenCode plugin, and denying plugins would switch it off
     "opencode": {"file": os.path.join(".opencode", "opencode.json"), "keys": {},
                  "lists": {"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}, {"action": "skill.use", "resource": "*", "effect": "deny"}]},

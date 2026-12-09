@@ -51,7 +51,9 @@ def main():
     fresh = project(base, "fresh")
     turn(fresh, home, "claude-code", "f1")
     d = json.load(open(os.path.join(fresh, ".claude", "settings.local.json")))
-    check("with no settings file yet it is made, with tool search on", d.get("env", {}).get("ENABLE_TOOL_SEARCH") == "true" and d["permissions"]["deny"] == ["mcp__*"], d)
+    deny = d["permissions"]["deny"]
+    check("with no settings file yet it is made, with tool search on", d.get("env", {}).get("ENABLE_TOOL_SEARCH") == "true" and deny[0] == "mcp__*", d)
+    check("the built-in tools the hook refuses are denied, so their definitions stay out of the context, while the shell the harness call uses stays", all(t in deny for t in ("Read", "Edit", "Write", "Grep", "Glob", "Agent", "WebFetch")) and "PowerShell" not in deny and "EndConversation" not in deny and (("Bash" in deny) == (os.name == "nt")), deny)
     bad = project(base, "bad")
     bfile = os.path.join(bad, ".claude", "settings.local.json")
     os.makedirs(os.path.dirname(bfile))
