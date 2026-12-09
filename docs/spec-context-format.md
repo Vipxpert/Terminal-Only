@@ -91,7 +91,7 @@ A layered skill is a named package of layered rules, plus files its text refers 
 | `description` | one line: what it is for |
 | `tags` | official tags that make it relevant to a session |
 | `rules` | its layered rules |
-| `layer`, `approval`, `hash`, `warnings` | for a skill: where it came from (`project`, `personal`, `harness`), whether a person approved its exact files (`approved`, `unapproved`, `changed`), the hash the approval is tied to, and problems found in it |
+| `layer`, `layered`, `approval`, `hash`, `warnings` | for a skill: where it came from (`project`, `personal`, `harness`), whether its folder holds a `layers.json` (otherwise its SKILL.md is read as one rule whose description opens its body), whether a person approved its exact files (`approved`, `unapproved`, `changed`), the hash the approval is tied to, and problems found in it |
 
 Content from outside the project is used only after a person approved it at their own terminal; a changed skill asks again.
 
@@ -110,6 +110,13 @@ One official list (`knowledge/tags.list`) names every tag once, with its kind (`
 ## 7. Problems
 
 `problems` lists what does not hold together: a brief with no rule, a case whose parent is missing, a rule or case written twice, an exit waiting for a signal the code never sends, an exit to a layer that does not exist, `next` from the last layer, a layer nothing reaches, and a deeper layer with no way back out (no `back`, `first` or `discard` on it, on a layer it leads to, or on the whole rule). `--context-export` exits with 1 when the list is not empty, so it can guard a save in an editor or a build.
+
+## 8. Import
+
+`harness.py --context-import <file.json> [--dry-run]`, run in the project folder or with `--workspace <folder>`, takes a `terminal-only-context/2` document, one layered skill or a list of them. Everything is checked first (section 7's checks, official tags, ids), and nothing is written unless all of it holds; `--dry-run` only says what would happen. It exits with 1 when anything is refused.
+- `core` must equal Terminal-Only's own rules, since those are edited in `workflow_commands.txt`; an equal core is reported unchanged, so a whole export imports back as a no-op.
+- `knowledge`: each new entry (its `data`) goes to the knowledge inbox, where the harness repository's chat files it into `knowledge/<tech>.txt`. An entry the library already has is unchanged; one with the same id but other content is refused, since a changed entry takes a new id and `replaces: <old id>`.
+- `skill`: written as a project skill folder `.agents/skills/<id>/` holding `layers.json` (the layered skill) and a `SKILL.md` (its name, description and layers in words, for hosts that read only SKILL.md). No chat uses it until the owner approves it at their own terminal with `--skills approve <id>`, and any later change asks again. A project skill of that name with only a SKILL.md is never overwritten.
 
 ## Using this outside a chat window
 

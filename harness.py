@@ -12233,7 +12233,13 @@ def layers_library():
     except Exception:
         found = []
     for r in found:
-        out.append({"id": r["name"], "kind": "skill", "layer": r["layer"], "description": r["desc"], "tags": sorted(set().union(*skill_tags(r).values())), "approval": skill_state(r)[0], "hash": r["hash"], "warnings": r["warn"],
+        lj, lerr = layer_skill_read(r["dir"])
+        if lj is not None:
+            pkg = layer_skill_core(dict(lj, kind="skill"))
+            pkg.update(id=r["name"], layer=r["layer"], layered=True, approval=skill_state(r)[0], hash=r["hash"], warnings=r["warn"] + ([] if lj.get("id") == r["name"] else ["%s names the skill %s, not its folder's name" % (LAYERED_SKILL_FILE, lj.get("id"))]))
+            out.append(pkg)
+            continue
+        out.append({"id": r["name"], "kind": "skill", "layer": r["layer"], "description": r["desc"], "tags": sorted(set().union(*skill_tags(r).values())), "approval": skill_state(r)[0], "hash": r["hash"], "warnings": r["warn"] + lerr,
                     "rules": [{"id": r["name"], "kind": "skill", "layers": [{"id": "description", "text": r["desc"], "exits": [{"when": {"words": "the task needs this skill"}, "go": "next"}]}, {"id": "body", "text": r["body"]}], "exits": [{"when": {"words": "the task no longer needs it"}, "go": "first"}]}]})
     return out
 
@@ -12258,9 +12264,187 @@ def context_export(rules_text=None):
 
 def context_export_cli():
     """--context-export: prints context_export() as JSON (ASCII, so any console and any reader takes it); exit 1 when it lists problems."""
+    cli_workspace_dir()
     data = context_export()
     sys.stdout.write(json.dumps(data, indent=1, ensure_ascii=True) + "\n")
     return 1 if data["problems"] else 0
+
+
+LAYERED_SKILL_FILE = "layers.json"
+
+
+def cli_workspace_dir():
+    """A terminal command that works on a project's own files (its skills) runs in the folder '--workspace <folder>' names, when given."""
+    a = sys.argv[1:]
+    if "--workspace" in a and a.index("--workspace") + 1 < len(a) and os.path.isdir(a[a.index("--workspace") + 1]):
+        os.chdir(os.path.abspath(a[a.index("--workspace") + 1]))
+
+
+def layer_skill_core(s):
+    """The part of a layered skill that an import compares and keeps: id, kind, description, tags and rules (what the code derives from it, such as its approval or hash, is left out)."""
+    return dict((k, s[k]) for k in ("id", "kind", "description", "tags", "rules") if k in s)
+
+
+def layer_skill_read(folder):
+    """A skill folder's layers.json -> (the layered skill, []), (None, []) when it has none, or (None, [why it cannot be read])."""
+    p = os.path.join(folder, LAYERED_SKILL_FILE)
+    if not os.path.isfile(p):
+        return None, []
+    try:
+        with open(p, "r", encoding="utf-8-sig") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, ["%s cannot be read: %s" % (LAYERED_SKILL_FILE, e)]
+    if not isinstance(d, dict):
+        return None, ["%s is not one layered skill" % LAYERED_SKILL_FILE]
+    return d, []
+
+
+def layer_exit_words(e):
+    """One exit in words, for a person or a host that reads only SKILL.md."""
+    k, v = list(e["when"].items())[0]
+    cond = ("when \"%s\"" % v) if k == "words" else ("when %s holds" % " or ".join(v)) if k == "any" else ("when none of %s holds" % ", ".join(v))
+    go = {"next": "go to the next layer", "back": "go back to the layer before", "first": "start again from the first layer", "discard": "drop this rule for the session"}.get(e["go"], "go to the layer " + str(e["go"]))
+    return "%s: %s" % (cond, go)
+
+
+def layer_skill_md(s):
+    """The SKILL.md written beside a layered skill's layers.json: the name and description every host lists, and the layers written out for a host that reads only this file."""
+    # Comment (decision): owner 2026-12-09: SKILL.md stays the format every host reads, so a layered skill keeps one beside its layers.json; Terminal-Only reads the layers.json and moves the rules itself
+    desc = " ".join(str(s.get("description") or "").split()).replace("\\", "/").replace("\"", "'")
+    out = ["---", "name: %s" % s["id"], "description: \"%s\"" % desc, "---", "", "# %s" % s["id"], "", "A layered skill: %s beside this file holds its rules, and Terminal-Only shows each rule one layer at a time, moving it when an exit's condition holds. Written out for hosts that read only this file:" % LAYERED_SKILL_FILE, ""]
+    for r in s["rules"]:
+        out += ["## %s" % r["id"], ""]
+        for ly in r["layers"]:
+            out.append("### %s%s" % (ly["id"], " (stays visible below the layers it leads to)" if ly.get("retain") else ""))
+            if ly.get("text"):
+                out += ["", ly["text"]]
+            out += ["- " + layer_exit_words(e) for e in ly.get("exits") or []] + [""]
+        out += ["- from any layer, " + layer_exit_words(e) for e in r.get("exits") or []]
+        out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def context_import(doc, check_only=False):
+    """--context-import: a terminal-only-context/2 document, one layered skill or a list of them; everything is checked first and nothing is written unless all of it holds. Terminal-Only's own core must equal workflow_commands.txt's, since its rules are edited there; a knowledge package's new entries go to the knowledge inbox, where the harness repository's chat files them (an id the library has with other content is refused: a changed entry takes a new id with replaces); any other layered skill becomes a project skill folder (layers.json and a SKILL.md for other hosts) that no chat uses until the owner approves it at their own terminal. -> ([what happens], [problems])."""
+    if isinstance(doc, dict) and isinstance(doc.get("skills"), list):
+        skills = doc["skills"]
+        probs = [] if doc.get("format") in (None, CONTEXT_FORMAT) else ["the file is in the format %s; this harness reads %s" % (doc.get("format"), CONTEXT_FORMAT)]
+    elif isinstance(doc, dict) and "rules" in doc:
+        skills, probs = [doc], []
+    elif isinstance(doc, list):
+        skills, probs = doc, []
+    else:
+        return [], ["not a layered context: expected a document with 'skills', one layered skill (with 'rules') or a list of them"]
+    seen = set()
+    for s in skills:
+        p = layer_skill_check(s)
+        probs += p
+        if not p:
+            if s["id"].lower() in seen:
+                probs.append("%s: the file has two layered skills of this id" % s["id"])
+            seen.add(s["id"].lower())
+    if probs:
+        return [], probs
+    cur = dict((x["id"].lower(), x) for x in context_export()["skills"])
+    found = dict((r["name"].lower(), r) for r in skills_all()[0])
+    lib = dict((e["id"], e) for e in kb_entries())
+    kinds = tag_registry()[0]
+    norm = lambda d: dict((k, " ".join(str(d[k]).split())) for k in KB_FIELDS if str(d.get(k) or "").strip())
+    acts, writes = [], []
+    for s in skills:
+        sid, kind = s["id"], s.get("kind") or "skill"
+        bad = [t for t in s.get("tags") or [] if t not in kinds]
+        if bad:
+            probs.append("%s: %s %s not on the official tag list (@KB tags lists it)" % (sid, ", ".join(map(str, bad)), "is" if len(bad) == 1 else "are"))
+            continue
+        if kind == "core":
+            mine = dict((r["id"], r) for r in (cur.get("core") or {}).get("rules") or [])
+            theirs = dict((r["id"], r) for r in s["rules"])
+            diff = sorted(i for i in set(mine) | set(theirs) if mine.get(i) != theirs.get(i))
+            if diff:
+                probs.append("core: Terminal-Only's own rules are edited in workflow_commands.txt, never imported; these differ from it: %s" % ", ".join(diff[:10]))
+            else:
+                acts.append("unchanged: core (%d rules)" % len(mine))
+        elif kind == "knowledge":
+            tech = sid[len("knowledge-"):] if sid.startswith("knowledge-") else sid
+            for r in s["rules"]:
+                data = norm(r.get("data") if isinstance(r.get("data"), dict) else {})
+                if r["id"] in lib:
+                    if norm(lib[r["id"]]) == data:
+                        acts.append("unchanged: knowledge %s" % r["id"])
+                    else:
+                        probs.append("knowledge %s: the library has this id with other content; a changed entry takes a new id with 'replaces: %s'" % (r["id"], r["id"]))
+                    continue
+                text = "## %s\n%s\n" % (r["id"], "\n".join("%s: %s" % (k, data[k]) for k in KB_FIELDS if k in data))
+                p = kb_format_problems(text)
+                if p:
+                    probs += ["knowledge %s: %s" % (r["id"], x) for x in p]
+                    continue
+                writes.append(("kb", tech, text))
+                acts.append("%s knowledge %s: to the knowledge inbox (%s.txt), searchable with @KB; the harness repository's chat files it" % ("would add" if check_only else "added", r["id"], tech))
+        elif kind != "skill":
+            probs.append("%s: kind %s is none of core, knowledge or skill" % (sid, kind))
+        elif not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", sid) or len(sid) > 64:
+            probs.append("%s: a skill's id is its folder's name: lower-case words joined by hyphens, 64 characters at most" % sid)
+        else:
+            pkg = layer_skill_core(dict(s, kind="skill"))
+            old, have = cur.get(sid.lower()), found.get(sid.lower())
+            if old and layer_skill_core(old) == pkg:
+                acts.append("unchanged: skill %s" % sid)
+                continue
+            if have and have["layer"] == "project" and not old.get("layered"):
+                probs.append("skill %s: this project already has a SKILL.md skill of that name (%s); rename the layered one or remove that skill first" % (sid, have["dir"]))
+                continue
+            folder = have["dir"] if (have and have["layer"] == "project") else os.path.join(".agents", "skills", sid)
+            writes.append(("skill", folder, pkg))
+            acts.append("%s skill %s: %s, with %s and a SKILL.md; no chat uses it until you approve it at your own terminal: --skills approve %s%s" % ("would write" if check_only else "wrote", sid, folder, LAYERED_SKILL_FILE, sid, (" (it hides the %s skill of that name here)" % have["layer"]) if have and have["layer"] != "project" else ""))
+    if probs or check_only:
+        return acts, probs
+    for w in writes:
+        if w[0] == "kb":
+            name = re.sub(r"[^a-z0-9_.+-]+", "-", w[1].lower()).strip("-.") or "unknown"
+            os.makedirs(kb_inbox_dir(), exist_ok=True)
+            path = os.path.join(kb_inbox_dir(), name + ".txt")
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(("" if os.path.getsize(path) else "# tech: %s\n" % w[1]) + "\n" + w[2])
+        else:
+            os.makedirs(w[1], exist_ok=True)
+            with open(os.path.join(w[1], LAYERED_SKILL_FILE), "w", encoding="utf-8") as f:
+                f.write(json.dumps(w[2], indent=1, ensure_ascii=False) + "\n")
+            with open(os.path.join(w[1], "SKILL.md"), "w", encoding="utf-8") as f:
+                f.write(layer_skill_md(w[2]))
+    del _KB_LIBRARY[:]
+    return acts, []
+
+
+def context_import_cli():
+    """--context-import <file> [--dry-run]: context_import() on a JSON file, saying what each layered skill becomes; --dry-run only says it (--check is the check-command switch). Exit 1 when anything is refused, and then nothing is written."""
+    a = sys.argv[1:]
+    i = a.index("--context-import")
+    path = a[i + 1] if i + 1 < len(a) and not a[i + 1].startswith("--") else ""
+    check = "--dry-run" in a
+    path = os.path.abspath(path) if path else ""
+    cli_workspace_dir()
+    print("=== CONTEXT IMPORT: %s%s ===" % (path or "?", " (check only: nothing is written)" if check else ""))
+    if not path:
+        print("  usage: --context-import <file.json> [--dry-run] [--workspace <project folder>]")
+        return 1
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        print("  [IMPORT REFUSED] %s cannot be read as JSON: %s" % (path, e))
+        return 1
+    acts, probs = context_import(doc, check)
+    for x in acts:
+        print("  " + x)
+    if probs:
+        print("  [IMPORT REFUSED] nothing was written; fix these and import again:")
+        for p in probs[:40]:
+            print("    - " + p)
+        return 1
+    return 0
 
 
 def rule_wide():
@@ -15967,6 +16151,8 @@ def main():
     # Comment (constraint): main's return value never reaches the exit code (the __main__ block ignores it), and the launchers and push_after_keep read these two commands' exit codes
     if "--context-export" in sys.argv[1:]:
         sys.exit(context_export_cli())
+    if "--context-import" in sys.argv[1:]:
+        sys.exit(context_import_cli())
     if "--update-guard" in sys.argv[1:]:
         sys.exit(update_guard_cli())
     if "--skills" in sys.argv[1:]:
