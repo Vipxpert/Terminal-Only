@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): a Terminal-Only project's Claude Code chats keep MCP tools, claude.ai connectors and bundled or synced skill lists they can never use out of their context (added to `.claude/settings.local.json` when a turn starts, only where the user set nothing; `LLM_HARNESS_HOST_TRIM=0` takes it back)
+- feat(swarm): workers start and resume with no MCP server or connector, and each opens a watcher window (`--swarm-watch <worker>`) that shows every script it sends and the harness's answer
+
 - feat(swarm): `@SESSION_END <worker> | discard` drops a worker's unwanted work (worktree and branch), naming its last commit so it can be brought back
 
 - feat(swarm): closing a worker removes its worktree and branch when they hold nothing beyond the leader's checkout (work on a branch still stays for the merge), and `@SESSION_END` on a worker closed before tidies it the same way instead of ending the leader's own session

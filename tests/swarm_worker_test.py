@@ -1,5 +1,5 @@
 # /llm_harness/tests/swarm_worker_test.py
-"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed; closing removes a worker's worktree and branch when they hold nothing new and keeps them when they hold a commit, and @SESSION_END on a worker closed before only tidies it; '| discard' drops a worker's work. The host is a fake. Runs the given harness."""
+"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed; closing removes a worker's worktree and branch when they hold nothing new and keeps them when they hold a commit, and @SESSION_END on a worker closed before only tidies it; '| discard' drops a worker's work. A worker starts and resumes with no MCP server and lean settings, and --swarm-watch shows its scripts and the harness's answers. The host is a fake. Runs the given harness."""
 import json, os, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -57,7 +57,7 @@ def main():
 
     def run(lines, extra=None):
         env = {k: v for k, v in os.environ.items() if k not in IDS}
-        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), LLM_HARNESS_SWARM_RESUME_CMD="%s %s --resume {session} {prompt}" % (sys.executable, fake), FAKE_OUT=outdir, LLM_SKIP_DOCKER="1")
+        env.update(LLM_HARNESS_HOME=home, CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), LLM_HARNESS_SWARM_RESUME_CMD="%s %s --resume {session} {prompt}" % (sys.executable, fake), FAKE_OUT=outdir, LLM_SKIP_DOCKER="1", LLM_HARNESS_SWARM_WATCH="0")
         env.update(extra or {})
         # Comment (constraint): the harness replays an identical script instead of running it again, so each run carries its own title
         step[0] += 1
@@ -96,6 +96,9 @@ def main():
                 pass
         time.sleep(0.2)
     check("the host runs in the worktree, marked as lead's worker, with the first script in its prompt", got and os.path.realpath(got["cwd"]) == os.path.realpath(wt) and got["worker"] == "lead/w1" and "@SESSION w1 | write the docs" in got["prompt"] and "@HANDSHAKE" in got["prompt"], got)
+    argv = (got or {}).get("argv") or []
+    lean = argv[argv.index("--mcp-config") + 1] if "--mcp-config" in argv else ""
+    check("the worker starts with no MCP server (strict, empty config) and its lean settings, before the prompt", "--strict-mcp-config" in argv and lean and json.load(open(lean)) == {"mcpServers": {}} and "--settings" in argv and argv.index("--settings") < len(argv) - 1, argv)
     wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "llm_harness", "sessions.json")))
     check("the worktree's own registry holds w1 UNCLAIMED for the worker to claim", (wreg.get("w1") or {}).get("unclaimed") is True, wreg)
     check("the brief does not carry the run part", "run claude-code" not in (reg().get("w1") or {}).get("brief", "x"), reg().get("w1"))
@@ -119,6 +122,10 @@ def main():
     check("the worker's first run with its token is trusted and binds its host session id", "TRUSTED BY THE USER" in out and trust()[wkey].get("host_session_id") == wsid, out)
     out = run_w(wsid, None, "w1 second")
     check("later runs of the same worker chat stay trusted", "TRUSTED BY THE USER" in out, out)
+    wenv = {k: v for k, v in os.environ.items() if k not in IDS}
+    wenv.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")
+    out = subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--swarm-watch", "w1", "--once"], cwd=proj, env=wenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    check("--swarm-watch shows the worker's state and each script it sent with the harness's answer", "w1: running" in out and "w1 second" in out and "harness answered:" in out and "DIR LISTING" in out, out)
     out = run(["@MESSAGE w1 | LEADER-ASKS-XYZ | wait none"])
     check("the leader's message to its worker goes on the swarm route", "[SENT] message [PM-" in out and "(swarm, in" in out, out)
     out = run_w(wsid, None, "w1 reads")
@@ -141,7 +148,7 @@ def main():
             break
         except (OSError, ValueError):
             time.sleep(0.2)
-    check("a message to a worker whose run ended resumes it on its own host session", "[WORKER RESUMED] w1" in out and res and wsid in res["argv"] and "lead" in res["prompt"] and roster()["w1"]["pid"] != p0, (out, res))
+    check("a message to a worker whose run ended resumes it on its own host session, lean as well", "[WORKER RESUMED] w1" in out and res and wsid in res["argv"] and "--strict-mcp-config" in res["argv"] and "lead" in res["prompt"] and roster()["w1"]["pid"] != p0, (out, res))
     out = run(["@MESSAGE nobody | hi | wait none", "@LIST_DIR /"])
     check("in auto-shell a message outside the swarm is not sent, and the rest of the script runs", "[NOT SENT] message to 'nobody'" in out and "LIST" in out.upper(), out)
     out = run_w(wsid, None, "w1 to other", ["@MESSAGE w2 | sideways | wait none"])

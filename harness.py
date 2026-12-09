@@ -6149,6 +6149,99 @@ def swarm_worktree_remove(wt):
     run_git(["branch", "-D", wt["branch"]])
 
 
+# Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09): a worker uses only its shell tool, so it starts with no MCP server (strict, empty config) and no claude.ai connector or bundled or synced skill; the settings travel as files, not JSON on the command line, since an npm .cmd shim would mangle the quotes
+SWARM_LEAN = {"claude-code": {"mcp": {"mcpServers": {}}, "settings": {"disableClaudeAiConnectors": True, "disableBundledSkills": True, "syncClaudeAiSkills": False, "syncClaudeAiPlugins": False}}}
+
+
+def swarm_lean(template, host):
+    """A worker's host command with the flags that keep unusable tools and skill lists out of its context, before the prompt. -> the new list."""
+    spec = SWARM_LEAN.get(host)
+    if not spec:
+        return template
+    # Comment (invariant): SHARED_DIR is relative to the leader's checkout, and the worker starts in its worktree, so the paths it gets are absolute
+    d = os.path.abspath(os.path.join(SHARED_DIR, "swarm"))
+    os.makedirs(d, exist_ok=True)
+    mcp, st = os.path.join(d, "lean-mcp.json"), os.path.join(d, "lean-settings.json")
+    save_json(mcp, spec["mcp"])
+    save_json(st, spec["settings"])
+    i = template.index("{prompt}") if "{prompt}" in template else len(template)
+    return template[:i] + ["--strict-mcp-config", "--mcp-config", mcp, "--settings", st] + template[i:]
+
+
+def swarm_watch_open(name, w):
+    """A console window of its own, on Windows, that shows what a worker does (swarm_watch_cli), so the user can watch the swarm; LLM_HARNESS_SWARM_WATCH=0 turns it off, and elsewhere there is no desktop console to open. -> the watcher's process id, or None."""
+    # Comment (decision): the owner could not see what the swarm was doing (2026-12-09): workers run without a window, so each gets a read-only watcher window instead
+    if os.name != "nt" or os.environ.get("LLM_HARNESS_SWARM_WATCH") == "0":
+        return None
+    if w.get("watch_pid") and pid_alive(w["watch_pid"]):
+        return w["watch_pid"]
+    cmd = [sys.executable, os.path.abspath(__file__), "--workspace", w.get("leader_ws") or os.path.abspath("."), "--swarm-watch", name]
+    try:
+        # Comment (constraint): CREATE_NEW_CONSOLE gives it a visible window; CREATE_NEW_PROCESS_GROUP, as for the worker itself, keeps it alive after the leader's harness run ends
+        return subprocess.Popen(cmd, creationflags=0x00000010 | 0x00000200).pid
+    except OSError:
+        return None
+
+
+def swarm_watch_cli():
+    """harness.py --workspace <leader's project> --swarm-watch <worker> [--once]: shows in this console, as it happens, each harness script the worker sends with the harness's answer, its state (running, paused, closed) and its host's own output; read-only, and closing the window does not stop the worker. The leader opens one per worker (swarm_watch_open)."""
+    args = sys.argv[1:]
+    i = args.index("--swarm-watch")
+    name = args[i + 1] if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    err = enter_workspace(arg_value("--workspace"))
+    if err or not name:
+        print("usage: harness.py --workspace <leader's project> --swarm-watch <worker> [--once] | %s" % (err or "name the worker"))
+        return
+    once = "--once" in args
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW("swarm worker " + name)
+        except Exception:
+            pass
+    pad = lambda text: "\n".join("    " + l for l in str(text).rstrip().splitlines())
+    seen, state, logpos = set(), None, 0
+    print("Watching swarm worker %s (read-only: closing this window does not stop it)" % name)
+    while True:
+        w = (load_json(swarm_path(), {}) or {}).get(name)
+        if not w:
+            print("No worker named %s on this project's swarm roster." % name)
+            return
+        if w.get("state") != state:
+            state = w.get("state")
+            print("\n=== %s %s: %s ===" % (time.strftime("%H:%M:%S"), name, state))
+        rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+        for f in (sorted(os.listdir(rd)) if os.path.isdir(rd) else []):
+            if f in seen or not f.endswith(".json"):
+                continue
+            run = load_json(os.path.join(rd, f), {}) or {}
+            if not run:
+                continue
+            seen.add(f)
+            print("\n--- %s script %s ---" % (time.strftime("%H:%M:%S", time.localtime(os.path.getmtime(os.path.join(rd, f)))), run.get("id") or f))
+            print(pad(run.get("payload", "")))
+            print("  harness answered:")
+            print(pad(run.get("output", "")))
+        log = w.get("log")
+        if log and os.path.isfile(log) and os.path.getsize(log) > logpos:
+            with open(log, "rb") as fh:
+                fh.seek(logpos)
+                chunk = fh.read()
+            logpos += len(chunk)
+            print("\n--- %s's own output ---\n%s" % (w.get("host"), pad(chunk.decode("utf-8", "replace"))))
+        if once:
+            return
+        if state == "closed":
+            print("\nThe worker is closed; this window closes in a minute.")
+            time.sleep(60)
+            return
+        time.sleep(1)
+
+
 def swarm_launch(reg, me, name, aim, brief, host, wt):
     """Start a worker: its session seeded UNCLAIMED in the worktree's own registry (sessions stay per worktree), the host CLI started detached in the worktree with the leader's task, its output in a log, and the worker added to the roster. Call inside state_lock, after create_session set up the session here."""
     import shlex
@@ -6162,7 +6255,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     prompt = SWARM_PROMPT.format(name=name, leader=me, branch=wt["branch"], aim=aim, brief=brief, script=script)
     # Comment (decision): LLM_HARNESS_SWARM_HOST_CMD replaces the host's command line, as --host-cmd does for --conformance, so tests run a fake host
     override = os.environ.get("LLM_HARNESS_SWARM_HOST_CMD")
-    template = shlex.split(override) if override else list(CONFORMANCE_HOSTS[host])
+    template = swarm_lean(shlex.split(override) if override else list(CONFORMANCE_HOSTS[host]), host)
     exe = host_cli_path(template[0]) or template[0]
     cmd = [exe] + [prompt if a == "{prompt}" else a for a in template[1:]]
     env = swarm_env(me, name)
@@ -6191,6 +6284,8 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
     pid, err = swarm_spawn(cmd, wt["path"], env, log)
     entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
+    if pid:
+        entry["watch_pid"] = swarm_watch_open(name, entry)
     roster[name] = entry
     save_json(swarm_path(), roster)
     reg[name]["swarm"] = {"host": host, "branch": wt["branch"], "worktree": wt["path"]}
@@ -6200,6 +6295,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
         print("  [WORKER NOT STARTED] %s: %s could not start (%s); its session, worktree and branch are set up: close it with @SESSION_END %s" % (name, exe, entry.get("error"), name))
         return
     print("  [WORKER OPENED] %s on %s (process %d) in %s, branch %s: it claims session %s itself and reports to you with @MESSAGE; its output goes to %s; close it with @SESSION_END %s" % (name, host, entry["pid"], wt["path"], wt["branch"], name, log, name))
+    print("  [WATCH] %s: %s" % (name, "a window on the user's screen shows each script it sends and the harness's answer" if entry.get("watch_pid") else "the user can watch it with: python \"%s\" --workspace \"%s\" --swarm-watch %s" % (os.path.abspath(__file__), os.path.abspath("."), name)))
 
 
 def swarm_pause(me, name, text):
@@ -6238,7 +6334,7 @@ def swarm_tidy(w, discard=False):
     if os.path.isdir(path):
         st = subprocess.run(["git", "-C", path, "status", "--porcelain"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace")
         # Comment (decision): the worker's harness keeps its own memory (.llm_harness, token counts) in the worktree; that is not work for the merge
-        dirty = [l for l in st.splitlines() if l.strip() and not l[3:].strip().strip('"').startswith(".llm_harness/")]
+        dirty = [l for l in st.splitlines() if l.strip() and not l[3:].strip().strip('"').startswith(".llm_harness/") and l[3:].strip().strip('"') != ".claude/settings.local.json"]
     why = (["%s commit(s) not in this checkout" % ahead] if ahead != "0" else []) + (["%d changed file(s)" % len(dirty)] if dirty else [])
     if why and not discard:
         return "its branch %s and worktree %s hold %s, so they stay for the merge (@GIT_MERGE %s), or '@SESSION_END %s | discard' drops them" % (br, path, " and ".join(why), br, w.get("name") or "<worker>")
@@ -6330,6 +6426,7 @@ def swarm_wake(me, name, prompt=None):
     if not template:
         print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
         return False
+    template = swarm_lean(template, w.get("host"))
     why = "to read the message" if prompt is None else "to go on with its task"
     prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
@@ -6338,6 +6435,7 @@ def swarm_wake(me, name, prompt=None):
         print("  [WORKER NOT RESUMED] %s: %s" % (name, err))
         return False
     w.update(pid=pid, resumed=time.time())
+    w["watch_pid"] = swarm_watch_open(name, w)
     save_json(swarm_path(), roster)
     print("  [WORKER RESUMED] %s (process %d) on its host session, %s" % (name, pid, why))
     return True
@@ -10938,6 +11036,93 @@ def record_host(P):
 def agent_turn_path():
     return os.path.join(HARNESS_DIR, "agent_turn.json")
 
+# Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09), not yet measured with /context here: in a Terminal-Only project the agent may use only its shell tool, so tool definitions and skill lists it can never use only cost context; the desktop app's own in-process connectors have no documented off switch, so their tools are denied (which also drops them from the context) rather than stopped. Other hosts get an entry once their settings are known
+HOST_TRIM = {
+    "claude-code": {"file": os.path.join(".claude", "settings.local.json"),
+                    "keys": {"env.ENABLE_TOOL_SEARCH": "true", "disableClaudeAiConnectors": True, "disableBundledSkills": True, "syncClaudeAiSkills": False, "syncClaudeAiPlugins": False},
+                    "deny": ["mcp__*"]},
+}
+
+
+def host_context_trim(agent):
+    """In a Terminal-Only project (the new-turn hook runs only there): the host's local project settings keep tools and skill lists the agent cannot use here out of its context (HOST_TRIM). Only keys the user has not set are added, each recorded in host_trim.json, and LLM_HARNESS_HOST_TRIM=0 takes back exactly those; a settings file that is not valid JSON is left untouched. -> a line to print when the file changed, else None."""
+    spec = HOST_TRIM.get(agent)
+    rec_path = os.path.join(HARNESS_DIR, "host_trim.json")
+    rec = load_json(rec_path, {}) or {}
+    off = os.environ.get("LLM_HARNESS_HOST_TRIM") == "0"
+    mine = rec.get(agent) or {}
+    if not spec or (off and not mine):
+        return None
+    path = os.path.join(os.path.abspath("."), spec["file"])
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, OSError):
+            return None
+        if not isinstance(data, dict):
+            return None
+    changed = False
+    if off:
+        for k in mine.get("keys", []):
+            box, key = (data.get("env"), k[4:]) if k.startswith("env.") else (data, k)
+            if isinstance(box, dict) and key in box:
+                del box[key]
+                changed = True
+        perms = data.get("permissions")
+        deny = perms.get("deny") if isinstance(perms, dict) else None
+        if isinstance(deny, list):
+            for r in mine.get("deny", []):
+                if r in deny:
+                    deny.remove(r)
+                    changed = True
+            if not deny:
+                del perms["deny"]
+        if isinstance(perms, dict) and not perms:
+            del data["permissions"]
+        if data.get("env") == {}:
+            del data["env"]
+        rec.pop(agent, None)
+    else:
+        keys, denies = list(mine.get("keys", [])), list(mine.get("deny", []))
+        for k, v in spec["keys"].items():
+            box, key = (data.setdefault("env", {}), k[4:]) if k.startswith("env.") else (data, k)
+            if isinstance(box, dict) and key not in box:
+                box[key] = v
+                keys.append(k)
+                changed = True
+        perms = data.setdefault("permissions", {})
+        deny = perms.setdefault("deny", []) if isinstance(perms, dict) else None
+        if isinstance(deny, list):
+            for r in spec["deny"]:
+                if r not in deny:
+                    deny.append(r)
+                    denies.append(r)
+                    changed = True
+        rec[agent] = {"keys": sorted(set(keys)), "deny": sorted(set(denies))}
+    if not changed:
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+    save_json(rec_path, rec)
+    # Comment (decision): a machine-local file the user never asked to share, so git ignores it through the repository's own exclude list, which every worktree shares
+    if MODE == "git" and not off:
+        excl = os.path.join(os.path.dirname(SHARED_DIR), "info", "exclude")
+        line = "/" + spec["file"].replace(os.sep, "/")
+        have = open(excl, encoding="utf-8").read() if os.path.isfile(excl) else ""
+        if line not in have.split("\n"):
+            os.makedirs(os.path.dirname(excl), exist_ok=True)
+            with open(excl, "a", encoding="utf-8") as f:
+                f.write(("" if not have or have.endswith("\n") else "\n") + line + "\n")
+    if off:
+        return "  HOST TRIM taken back (LLM_HARNESS_HOST_TRIM=0): %s holds only the user's own settings again; this applies from the next chat started here" % spec["file"]
+    return "  HOST TRIM: %s now keeps what this host cannot use in a Terminal-Only project out of the chat's context (MCP tools deferred and denied, claude.ai connectors and bundled or synced skills off); it applies from the next chat started here, and LLM_HARNESS_HOST_TRIM=0 takes it back" % spec["file"]
+
+
 def new_turn_cli():
     """Host-hook command: harness.py --workspace <folder> --new-turn [<event id>]. Starts a new prompt turn, so the next harness run in agent mode briefs the full standing rules once; the same event id twice counts once, so a retried hook never starts two turns."""
     args = sys.argv[1:]
@@ -10963,6 +11148,12 @@ def new_turn_cli():
         save_json(agent_turn_path(), data)
     print("AGENT TURN %d starts%s: the next harness run in it briefs the full standing rules once | harness session: %s" % (
         t["turn"], " for host session " + hid if hid else "", t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
+    try:
+        trim = host_context_trim(os.environ.get("LLM_HARNESS_AGENT") or "")
+        if trim:
+            print(trim)
+    except Exception as e:
+        print("  HOST TRIM skipped: %s" % e)
     try:
         checkpoint_highlight()
     except Exception:
@@ -13725,6 +13916,8 @@ def main():
         return conformance_cli()
     if "--new-turn" in sys.argv[1:]:
         return new_turn_cli()
+    if "--swarm-watch" in sys.argv[1:]:
+        return swarm_watch_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
     if "--rules" in sys.argv[1:]:
