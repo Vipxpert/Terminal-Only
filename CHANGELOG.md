@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(setup): the menu no longer hangs for minutes on a listed project folder whose drive does not answer (a network share, a sleeping or removed drive): each check waits at most 1.5 seconds and such a folder is listed as not reachable
+
 - fix(setup): the launcher says it is starting, and a launch whose menu has not appeared within 15 seconds prints where Python is stuck instead of leaving a blank window
 
 - perf(setup): the launcher opens the menu in its own process instead of starting Python a second time, so the menu shows sooner on Windows

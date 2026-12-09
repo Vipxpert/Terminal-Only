@@ -14715,14 +14715,46 @@ def run_clipboard_script():
         subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         last = script
 
+_UNREACHABLE = set()
+
+
+def dirs_reachable(paths, wait=1.5):
+    """{path: True, False, or None when the check gave no answer within `wait` seconds}. Each folder is checked on its own thread, since on Windows a folder on a network share, a sleeping disk or a drive no longer there can hold os.path.isdir for minutes; a folder that timed out once in this process is not checked again."""
+    import threading
+    got = {}
+
+    def one(p):
+        try:
+            got[p] = os.path.isdir(p)
+        except OSError:
+            got[p] = False
+    end = time.time() + wait
+    threads = []
+    for p in paths:
+        if p in _UNREACHABLE:
+            continue
+        t = threading.Thread(target=one, args=(p,), daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join(max(0.0, end - time.time()))
+    for p in paths:
+        if p not in got:
+            _UNREACHABLE.add(p)
+    return dict((p, got.get(p)) for p in paths)
+
+
 def menu_projects():
     """The project list: -> the folder the user chose or pasted, or None to quit."""
     while True:
-        known = sorted(((p, r) for p, r in ((load_json(projects_path(), {}) or {}).get("projects") or {}).items() if os.path.isdir(p)), key=lambda kv: -float(kv[1].get("last_used") or 0))
+        listed = (load_json(projects_path(), {}) or {}).get("projects") or {}
+        # Comment (decision): the owner's menu stayed black for minutes, stuck in os.path.isdir on one listed folder (traceback, 2026-12-09); a folder that does not answer in time stays listed, marked, instead of holding the whole menu
+        reach = dirs_reachable(list(listed))
+        known = sorted(((p, r) for p, r in listed.items() if reach.get(p) is not False), key=lambda kv: -float(kv[1].get("last_used") or 0))
         print("\nllm_harness v%s | projects" % VERSION)
         if known:
             for i, (p, r) in enumerate(known, 1):
-                print("  %d) %s   (last used %s)" % (i, p, ago_text(r.get("last_used"))))
+                print("  %d) %s   (last used %s)%s" % (i, p, ago_text(r.get("last_used")), "" if reach.get(p) else "   [not reachable right now: a network, sleeping or removed drive?]"))
         else:
             print("  no project used yet: paste a project folder path to start")
         print("  p) paste a project folder path     s) paste mode, for windows that cannot paste a script     u) pull and update the harness     q) quit")
@@ -14742,7 +14774,11 @@ def menu_projects():
                 print("  UPDATED: chats run the new harness from their next call; restart run.cmd (run.sh) for the new menu")
             continue
         if ans.isdigit() and 1 <= int(ans) <= len(known):
-            return known[int(ans) - 1][0]
+            pick = known[int(ans) - 1][0]
+            if not dirs_reachable([pick]).get(pick):
+                print("  %s does not answer right now (its drive may be disconnected or asleep); connect it and choose it again" % pick)
+                continue
+            return pick
         path = ans
         if ans.lower() == "p":
             path = ask_line("project folder path: ")
