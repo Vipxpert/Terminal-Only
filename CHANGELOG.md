@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(sessions): the output of the user's own terminal commands (--trust review and the like) ends with the unfinished-work report before PASTE IT INTO, as a script's footer does, so the chat it is pasted into sees which sessions still hold, changed or wait on something; and in the run that changes a file, the footer lists it under the session that changed it instead of "changed by no session" (a git status cached before the script's edits)
+
 - feat(rules): approved layered skills that fit a session join its rules print, each rule at its layer with the word exits a chat reports; @RULE_GO <skill/rule> <n> | <why> moves one (only an exit it shows; never a standing rule), signal exits move them as conditions come and go, positions are kept per session and reset when a rule changes, and @RULES (and the user's --rules, for every session) lists where they stand; standing rules' briefs are decided by the same engine, with the same output
 
 - feat(library): --context-import <file> [--dry-run] checks a layered context file and writes nothing unless all of it holds: the core must match workflow_commands.txt, new knowledge entries go to the knowledge inbox (a changed entry takes a new id), and a layered skill becomes a project skill folder with layers.json and a SKILL.md for other hosts, unused until the owner approves it; a whole export imports back unchanged

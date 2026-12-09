@@ -5547,6 +5547,9 @@ def find_deadlocks(reg):
     # Comment (decision): a circle of message waits alone is no deadlock: a script that only sends messages or acks skips the wait lock (enforce_session_wait), so each chat can still answer
     return [c for c in circles if any(not p.startswith("msg:") for _, _, paths in c[1] for p in paths)]
 
+UNFINISHED_HEAD = "=== UNFINISHED WORK (git mode; per session: changed files not committed, waits, hand-outs, worker commits not merged) ==="
+
+
 def unfinished_work_lines(reg, current):
     """Git mode only: one line per session in the middle of something (session_unfinished, the same as --unfinished, plus a worker branch with commits not merged), with its name, aim and where to continue it, then one line for changed files no session changed through the harness. -> the lines; [] outside git mode."""
     # Comment (decision): the owner wants the footer to say which session has unfinished, in-progress or uncommitted work, with its name, aim and chat address (2026-12-09); outside git mode there is no commit to compare with, so nothing is shown
@@ -5560,6 +5563,8 @@ def unfinished_work_lines(reg, current):
         if p and not p.startswith(".llm_harness/") and p != ".claude/settings.local.json":
             dirty.append(p)
     t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    # Comment (constraint): uncommitted_sessions caches git status the first time a run asks, which is before this script's changes apply; the footer comes after them, so the cache is dropped here and a file this script changed counts for its session in the same run, not as changed by no session
+    del _DIRTY[:]
     work, held = {}, set()
     for n, r in reg.items():
         # Comment (constraint): this runs in every footer, and the history scan behind own_uncommitted is the slow part, so it is skipped when git reports no changed file
@@ -5582,6 +5587,18 @@ def unfinished_work_lines(reg, current):
     if free:
         rows.append("  changed by no session: %d file(s) not committed: %s" % (len(free), ", ".join("/" + p for p in free[:5]) + (", ..." if len(free) > 5 else "")))
     return rows
+
+
+def unfinished_tail(text):
+    """The unfinished-work report for the end of a terminal command's output (--trust review and the like), which has no script footer to carry it: '' when the output already ends with a footer, outside a project or git mode, or when nothing is unfinished."""
+    # Comment (decision): owner 2026-12-09: the report printed only in a script's footer, so the user's own terminal commands ended at PASTE IT INTO without saying which sessions still hold, changed or wait on something
+    if "=== NEXT SCRIPT NUMBER" in text or MODE != "git" or not os.path.isdir(WORKSPACE_NOTES_DIR):
+        return ""
+    try:
+        rows = unfinished_work_lines(load_json(sessions_path(), {}) or {}, CURRENT_SESSION)
+    except Exception:
+        return ""
+    return ("\n" + UNFINISHED_HEAD + "\n" + "\n".join(rows)) if rows else ""
 
 
 def print_sessions(current, full=False):
@@ -5656,7 +5673,7 @@ def print_sessions(current, full=False):
             ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
     rows = unfinished_work_lines(reg, current)
     if rows:
-        print("=== UNFINISHED WORK (git mode; per session: changed files not committed, waits, hand-outs, worker commits not merged) ===")
+        print(UNFINISHED_HEAD)
         print("\n".join(rows))
 
 CURRENT_SESSION = None
@@ -9628,10 +9645,14 @@ def offer_copy(paste_to=None):
     """At a real terminal, copy the whole output of this run to the clipboard so it can be pasted straight into the chat. After a replay, with LLM_HARNESS_COPY=auto, and on Windows while this terminal is still the window in front, it copies at once; otherwise it waits for one key: C (or Enter) copies, X (or Esc) skips, other keys are ignored. LLM_HARNESS_COPY=ask always asks. Nothing happens when the output is captured, no console is attached, or LLM_HARNESS_NO_COPY is set."""
     if os.environ.get("LLM_HARNESS_NO_COPY") or os.environ.get("LLM_HARNESS_NO_PROMPT") or not os.isatty(1):
         return
-    text = getattr(sys.stdout, "text", None)
-    text = text() if callable(text) else ""
+    grab = getattr(sys.stdout, "text", None)
+    text = grab() if callable(grab) else ""
     if not text.strip():
         return
+    tail = unfinished_tail(text)
+    if tail:
+        print(tail)
+        text = grab()
     # Comment (decision): a replay is instant and a terminal still in front means the user is looking at it, so there is nothing to wait for; a terminal left in the background waits, so the clipboard is never replaced behind the user's back
     mode, why = os.environ.get("LLM_HARNESS_COPY", "").lower(), ""
     if AUTO_COPY:
