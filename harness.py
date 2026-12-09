@@ -6179,19 +6179,43 @@ def swarm_lean(template, host):
     return template[:i] + ["--strict-mcp-config", "--mcp-config", mcp, "--settings", st] + template[i:]
 
 
-def swarm_watch_open(name, w):
-    """A console window of its own, on Windows, that shows what a worker does (swarm_watch_cli), so the user can watch the swarm; LLM_HARNESS_SWARM_WATCH=0 turns it off, and elsewhere there is no desktop console to open. -> the watcher's process id, or None."""
-    # Comment (decision): the owner could not see what the swarm was doing (2026-12-09): workers run without a window, so each gets a read-only watcher window instead
-    if os.name != "nt" or os.environ.get("LLM_HARNESS_SWARM_WATCH") == "0":
-        return None
-    if w.get("watch_pid") and pid_alive(w["watch_pid"]):
-        return w["watch_pid"]
-    cmd = [sys.executable, os.path.abspath(__file__), "--workspace", w.get("leader_ws") or os.path.abspath("."), "--swarm-watch", name]
+def _watch_pid_path(name):
+    """Where a running watcher records its process id (the combined one under _all), so an opener reuses it rather than opening a second."""
+    return os.path.join(SHARED_DIR, "swarm", (name or "_all") + ".watch.json")
+
+
+def _watch_spawn(name, ws):
+    """Starts a watcher (swarm_watch_cli): with Windows Terminal, a worker's as a tab of one window per project and the combined view in a window of its own; otherwise in a console window of its own. -> a true value when it started, else None."""
+    import shutil, hashlib
+    cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--swarm-watch"] + ([name] if name else [])
+    wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_SWARM_WT") != "0" else None
+    if wt:
+        # Comment (decision): the owner asked for every worker's watcher grouped in one window, as their own run.cmd groups its services with 'wt -w <window> new-tab --title', and the all-workers view kept apart (2026-12-09); the window name is per project, so two projects' swarms do not share a window
+        group = "llm-swarm-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8] + ("" if name else "-all")
+        try:
+            subprocess.Popen([wt, "-w", group, "new-tab", "--title", ("swarm worker " + name) if name else "swarm: all workers"] + cmd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
+            # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
+            time.sleep(1.5)
+            return "wt"
+        except OSError:
+            pass
     try:
         # Comment (constraint): CREATE_NEW_CONSOLE gives it a visible window; CREATE_NEW_PROCESS_GROUP, as for the worker itself, keeps it alive after the leader's harness run ends
         return subprocess.Popen(cmd, creationflags=0x00000010 | 0x00000200).pid
     except OSError:
         return None
+
+
+def swarm_watch_open(name, w):
+    """A watcher on the user's screen, on Windows, that shows what a worker does (swarm_watch_cli): a tab of the project's swarm window with Windows Terminal, else a console window; one still running is reused. LLM_HARNESS_SWARM_WATCH=0 turns it off, LLM_HARNESS_SWARM_WT=0 keeps separate console windows, and elsewhere there is no desktop console to open. -> a true value when one runs or started, else None."""
+    # Comment (decision): the owner could not see what the swarm was doing (2026-12-09): workers run without a window, so each gets a read-only watcher instead
+    if os.name != "nt" or os.environ.get("LLM_HARNESS_SWARM_WATCH") == "0":
+        return None
+    rec = load_json(_watch_pid_path(name), {}) or {}
+    if rec.get("pid") and pid_alive(rec["pid"]):
+        return rec["pid"]
+    return _watch_spawn(name, w.get("leader_ws") or os.path.abspath("."))
 
 
 def _watch_pad(text):
@@ -6243,16 +6267,10 @@ def swarm_watch_all_open(roster):
         return None
     if sum(1 for w in roster.values() if w.get("state") in ("running", "paused")) < 2:
         return None
-    path = os.path.join(SHARED_DIR, "swarm", "watch-all.json")
-    rec = load_json(path, {}) or {}
+    rec = load_json(_watch_pid_path(""), {}) or {}
     if rec.get("pid") and pid_alive(rec["pid"]):
         return rec["pid"]
-    try:
-        pid = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-watch"], creationflags=0x00000010 | 0x00000200).pid
-    except OSError:
-        return None
-    save_json(path, {"pid": pid})
-    return pid
+    return _watch_spawn("", os.path.abspath("."))
 
 
 def _watch_short(status):
@@ -6394,6 +6412,8 @@ def swarm_watch_cli():
         except Exception:
             pass
     scr = None if once else _WatchScreen()
+    if not once:
+        save_json(_watch_pid_path(name), {"pid": os.getpid()})
     tracks, t0, closed_said = {}, time.time(), False
     while True:
         roster = load_json(swarm_path(), {}) or {}

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): with Windows Terminal, every worker's watcher is a tab of one window per project (`wt -w <window> new-tab`), the all-workers view keeps a window of its own, and a watcher still open is reused rather than opened twice; `LLM_HARNESS_SWARM_WT=0` keeps separate console windows
+
 - feat(swarm): each watcher window has a label pinned to its top (worker, host, leader, branch, aim) and its status pinned to the bottom, with the output scrolling between; once two or more workers are open, one more window follows them all together, each block tagged with its worker (`--swarm-watch` with no name)
 
 - feat(swarm): the watcher window shows each script as it starts and a live status line (running a script, thinking, idle waiting for its leader, paused), stays open after the worker closes, and a removed worker's scripts are kept in `.git/llm_harness/swarm/<name>.history.txt`, which `--swarm-watch <name>` shows again
