@@ -280,6 +280,10 @@ A skill is a folder with a `SKILL.md` (the Agent Skills format: a `name` and a `
 
 The harness ships no skills of its own yet. Every skill you install is recorded with its source, the commit it was taken from, its author and its license in the `skills.lock.json` of the folder it went to, and `--skills <project folder>` lists them; a skill whose license was not found says so when you install it, so ask its author before you share it.
 
+## Rules, knowledge and skills as data
+
+What Terminal-Only puts in front of the AI (rules with their short and full forms, situation cases, expandable advice, the knowledge library, skills and the official tags) is plain data that other systems and an editor can use. `python harness.py --context-export` prints it all as one JSON document, and [docs/spec-context-format.md](docs/spec-context-format.md) describes every field and how Terminal-Only uses it. The command exits with 1 when something does not hold together, such as a short form with no full rule.
+
 ## Your copy of the harness: user or contributor
 
 The folder you cloned Terminal-Only into is where your install comes from, and the harness treats it by role, decided on each machine and never stored in the repository. It is a contributor's copy when its origin is under the GitHub account pinned there (`@GIT_ACCOUNT`), or when the upstream already holds harness memory your git identity committed; any other copy is a user's. In a user's copy the harness keeps its notes and goal for that folder in your harness home (`~/.llm_harness/clones/`), never commits them there, and never shows the owner's notes and goal as yours. Before an update pulls (setup, or the menu's u), a user's copy with commits or edits of its own lists them and asks whether to set them aside on a backup branch `harness-local-<date>` and take the update; knowledge files among them are copied to your knowledge inbox first, so their entries stay searchable, and a no skips that update without touching anything. A contributor's copy pulls as before. Change the role with `python ~/.llm_harness/harness.py --role contributor|user|auto <folder>` (auto goes back to detection).

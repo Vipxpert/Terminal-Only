@@ -11961,6 +11961,61 @@ def rule_catalog(rules_text=None):
     return {rid.strip(): ([c.strip().lower() for c in conds.split(",") if c.strip()], text.strip().strip("`").strip()) for rid, conds, text in re.findall(r"(?m)^- \*\*L1 Expandable\W*\[([^\]]+)\]`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
 
 
+CONTEXT_FORMAT = "terminal-only-context/1"
+
+
+def context_export(rules_text=None):
+    """Terminal-Only's adaptive context as one JSON-ready dict, the shape docs/spec-context-format.md describes, for an editor UI or another system's context layer: rules (with their brief and the signals that expand it), cases (by trigger, nested by parent), expandable rules, the knowledge library, this project's skills and the official tags; 'problems' lists what does not hold together (a brief with no rule, a case whose parent is missing, a repeated id)."""
+    if rules_text is None:
+        try:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
+                rules_text = f.read()
+        except OSError:
+            rules_text = ""
+    clean = lambda s: s.strip().strip("`").strip()
+    problems, rules, seen = [], [], set()
+    for tag, cond, body in re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text):
+        rid, when = tag.strip("[]"), (cond or "always").lower()
+        if (rid, when) in seen:
+            problems.append("rule %s is written twice for %s" % (rid, when))
+        seen.add((rid, when))
+        rules.append({"id": rid, "kind": "rule", "for": when, "text": clean(body), "brief": None, "expand_when": []})
+    for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text):
+        hits = [r for r in rules if r["id"] == tag.strip("[]")]
+        if not hits:
+            problems.append("brief %s has no rule of that id" % tag.strip("[]"))
+        for r in hits:
+            r["brief"], r["expand_when"] = clean(brief), [c.strip().lower() for c in conds.split(",") if c.strip()]
+    cases = [{"id": n, "kind": "case", "parent": None if p == "top" else p, "trigger": t.strip(), "text": clean(b)} for n, p, t, b in l1_cases(rules_text)]
+    ids = [c["id"] for c in cases]
+    for c in cases:
+        if ids.count(c["id"]) > 1 and "case %s is written twice" % c["id"] not in problems:
+            problems.append("case %s is written twice" % c["id"])
+        if c["parent"] and c["parent"] not in ids:
+            problems.append("case %s names a parent case %s that does not exist" % (c["id"], c["parent"]))
+    expandable = [{"id": k, "kind": "expandable", "signals": s, "text": t} for k, (s, t) in rule_catalog(rules_text).items()]
+    knowledge = []
+    for e in kb_entries():
+        knowledge.append(dict([("id", e.get("id")), ("tech", e.get("tech")), ("source", "inbox" if e.get("inbox") else e.get("file"))] + [(k, e.get(k)) for k in KB_FIELDS if e.get(k)]))
+    skills = []
+    try:
+        found, _ = skills_all()
+    except Exception:
+        found = []
+    for r in found:
+        skills.append({"name": r["name"], "layer": r["layer"], "description": r["desc"], "tags": dict((k, sorted(v)) for k, v in skill_tags(r).items() if v), "body": r["body"], "hash": r["hash"], "warnings": r["warn"]})
+    kinds, other = tag_registry()
+    tags = [{"name": n, "kind": k, "other_names": sorted(o for o, t in other.items() if t == n)} for n, k in sorted(kinds.items())]
+    return {"format": CONTEXT_FORMAT, "harness_version": VERSION, "rules": rules, "cases": cases, "expandable": expandable, "knowledge": knowledge, "skills": skills, "tags": tags, "problems": problems}
+
+
+def context_export_cli():
+    """--context-export: prints context_export() as JSON (ASCII, so any console and any reader takes it); exit 1 when it lists problems."""
+    data = context_export()
+    sys.stdout.write(json.dumps(data, indent=1, ensure_ascii=True) + "\n")
+    return 1 if data["problems"] else 0
+
+
 def rule_wide():
     """The advisory rules the user discarded beyond one session, kept in the harness home: (for this machine, for this project)."""
     data = load_json(os.path.join(home_dir(), "rules_discarded.json"), {}) or {}
@@ -15663,6 +15718,8 @@ def main():
     if "--role" in sys.argv[1:]:
         return role_cli()
     # Comment (constraint): main's return value never reaches the exit code (the __main__ block ignores it), and the launchers and push_after_keep read these two commands' exit codes
+    if "--context-export" in sys.argv[1:]:
+        sys.exit(context_export_cli())
     if "--update-guard" in sys.argv[1:]:
         sys.exit(update_guard_cli())
     if "--skills" in sys.argv[1:]:

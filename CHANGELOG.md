@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(library): --context-export prints the rules (with their briefs and expand signals), cases, expandable rules, knowledge, skills and tags as JSON, described in docs/spec-context-format.md, so other systems and an editor UI can use Terminal-Only's adaptive context
+
 - perf(adapters): the host trim also switches off Codex's web search, view_image, multi-agent, update_plan and request_user_input tools, OpenCode's web search and browser catalog, and in Claude Code the plugins the user switched on, for Terminal-Only projects only
 
 - perf(adapters): in a Terminal-Only project Claude Code's built-in tools other than the shell are denied in .claude/settings.local.json, so their definitions no longer fill the chat's context; the emergency exit (unblock_auto_shell) takes those denies back
