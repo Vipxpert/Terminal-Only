@@ -11609,14 +11609,26 @@ HOST_TRIM = {
                     "lists": {"permissions.deny": ["mcp__*"] + CLAUDE_TOOLS_DENY},
                     "says": "MCP tools and every built-in tool but the shell denied, so their definitions stay out of the context; claude.ai connectors and bundled or synced skills off; the emergency exit (unblock_auto_shell) takes the denies back"},
     # Comment (invariant): plugin.use stays allowed: the Terminal-Only guard is itself an OpenCode plugin, and denying plugins would switch it off
-    "opencode": {"file": os.path.join(".opencode", "opencode.json"), "keys": {},
-                 "lists": {"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}, {"action": "skill.use", "resource": "*", "effect": "deny"}]},
-                 "says": "MCP servers and skills denied by policy; plugins stay, since the Terminal-Only guard is one"},
+    # Comment (decision): OpenCode's V2 docs (relayed by the user from ChatGPT, 2026-12-09): websearch false and a browser deny on '*' remove those tools from the model's requests; denying read, edit or the like only blocks the call and keeps the definition, and denying execute even lists Code Mode's tools one by one, so neither is done
+    "opencode": {"file": os.path.join(".opencode", "opencode.json"), "keys": {"websearch": False},
+                 "lists": {"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}, {"action": "skill.use", "resource": "*", "effect": "deny"}, {"action": "browser", "resource": "*", "effect": "deny"}]},
+                 "says": "web search and the browser catalog removed, MCP servers and skills denied by policy; plugins stay, since the Terminal-Only guard is one, and OpenCode's other built-in tools have no documented way out of the context"},
     "codex": {"file": os.path.join(".codex", "config.toml"), "toml": True,
-              "says": "apps, plugins, bundled skills, skill instructions and the MCP servers of your Codex config off; Codex reads this file only in a project you trusted"},
+              "says": "web search, view_image, multi-agent, update_plan and request_user_input tools off, and apps, plugins, bundled skills, skill instructions and the MCP servers of your Codex config; apply_patch has no documented switch, so it stays; Codex reads this file only in a project you trusted"},
 }
 HOST_TRIM_MARK = ("# >>> llm_harness host trim: LLM_HARNESS_HOST_TRIM=0 removes this block", "# <<< llm_harness host trim")
-CODEX_LEAN = ["apps._default.enabled=false", "plugins._default.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false"]
+# Comment (decision): Codex's config reference and schema (relayed by the user from ChatGPT, 2026-12-09) switch these built-in tools off one by one; there is no switch for apply_patch nor one for every built-in tool, so Codex keeps more than the shell. web_search is a top-level key, so it goes in a marked block at the very top of the file (a key after a table would belong to that table)
+CODEX_TOP = ['web_search = "disabled"']
+CODEX_LEAN = ["apps._default.enabled=false", "plugins._default.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false", "features.view_image=false", "features.multi_agent=false", "tools.update_plan.enabled=false", "tools.experimental_request_user_input.enabled=false"]
+
+
+def claude_plugin_ids():
+    """The plugins the user's Claude Code settings switch on (CLAUDE_CONFIG_DIR, else ~/.claude), those whose id has no dot, since a dot would split the settings key. -> a sorted list, empty when there is no readable settings file."""
+    # Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09): enabledPlugins false in .claude/settings.local.json switches a plugin off for this project only, its skills, agents, hooks and MCP servers together; in a Terminal-Only project none of those can be used, since the PreToolUse hook refuses every tool but the harness call
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    data = load_json(os.path.join(cfg, "settings.json"), {}) or {}
+    plugs = data.get("enabledPlugins") if isinstance(data, dict) else None
+    return sorted(p for p, on in (plugs or {}).items() if on is True and isinstance(p, str) and "." not in p) if isinstance(plugs, dict) else []
 
 
 def codex_mcp_ids():
@@ -11635,13 +11647,14 @@ def trim_toml(text, off):
     """Codex's project config with the harness's marked trim block taken out (off), or put in at the end without any table the user's own lines already name. -> the new text, or None when the result would not be valid TOML or Python cannot check it."""
     a, b = HOST_TRIM_MARK
     lines = text.split("\n")
-    if a in lines:
+    while a in lines:
         i = lines.index(a)
         j = lines.index(b, i) if b in lines[i:] else len(lines) - 1
         lines = lines[:i] + lines[j + 1:]
     base = "\n".join(lines).strip("\n")
     if off:
         return base + "\n" if base else ""
+    head = [kv for kv in CODEX_TOP if not re.search(r"(?m)^\s*%s\s*=" % re.escape(kv.split("=")[0].strip()), base)]
     tables = [(k.rsplit(".", 1)[0], k.rsplit(".", 1)[1].replace("=", " = ")) for k in CODEX_LEAN] + [("mcp_servers." + s, "enabled = false") for s in codex_mcp_ids()]
     block, done = [], {}
     for table, kv in tables:
@@ -11653,9 +11666,10 @@ def trim_toml(text, off):
         done.setdefault(table, []).append(kv)
     for table, kvs in done.items():
         block += ["[%s]" % table] + kvs
-    if not block:
+    if not block and not head:
         return base + "\n" if base else ""
-    new = (base + "\n\n" if base else "") + "\n".join([a] + block + [b]) + "\n"
+    parts = (["\n".join([a] + head + [b])] if head else []) + ([base] if base else []) + (["\n".join([a] + block + [b])] if block else [])
+    new = "\n\n".join(parts) + "\n"
     try:
         import tomllib
         tomllib.loads(new)
@@ -11730,6 +11744,10 @@ def host_context_trim(agent, root=None, rec_path=None):
     spec = HOST_TRIM.get(agent)
     if not spec:
         return None
+    if agent == "claude-code":
+        plugs = claude_plugin_ids()
+        if plugs:
+            spec = dict(spec, keys=dict(spec["keys"], **dict(("enabledPlugins." + p, False) for p in plugs)), says=spec["says"] + "; your plugins switched off here")
     root = os.path.abspath(root or ".")
     rec_path = rec_path or os.path.abspath(os.path.join(HARNESS_DIR, "host_trim.json"))
     rec = load_json(rec_path, {}) or {}

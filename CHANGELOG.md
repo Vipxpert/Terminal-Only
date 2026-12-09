@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(adapters): the host trim also switches off Codex's web search, view_image, multi-agent, update_plan and request_user_input tools, OpenCode's web search and browser catalog, and in Claude Code the plugins the user switched on, for Terminal-Only projects only
+
 - perf(adapters): in a Terminal-Only project Claude Code's built-in tools other than the shell are denied in .claude/settings.local.json, so their definitions no longer fill the chat's context; the emergency exit (unblock_auto_shell) takes those denies back
 
 - docs(knowledge): the two knowledge inbox entries (go-json-any-slice-type-assertion, vercel-tz-colon-utc-go-tzdata) are now in the library as knowledge/go.txt and knowledge/vercel.txt

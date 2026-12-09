@@ -54,6 +54,14 @@ def main():
     deny = d["permissions"]["deny"]
     check("with no settings file yet it is made, with tool search on", d.get("env", {}).get("ENABLE_TOOL_SEARCH") == "true" and deny[0] == "mcp__*", d)
     check("the built-in tools the hook refuses are denied, so their definitions stay out of the context, while the shell the harness call uses stays", all(t in deny for t in ("Read", "Edit", "Write", "Grep", "Glob", "Agent", "WebFetch")) and "PowerShell" not in deny and "EndConversation" not in deny and (("Bash" in deny) == (os.name == "nt")), deny)
+    cfg = os.path.join(base, "claudecfg")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "settings.json"), "w") as f:
+        json.dump({"enabledPlugins": {"tools@market": True, "off@market": False, "dot.ted@m": True}}, f)
+    pl = project(base, "plug")
+    turn(pl, home, "claude-code", "p1", {"CLAUDE_CONFIG_DIR": cfg})
+    d = json.load(open(os.path.join(pl, ".claude", "settings.local.json")))
+    check("Claude Code: the plugins the user switched on are switched off in this project only; one already off, or with a dot in its id, is left alone", d.get("enabledPlugins") == {"tools@market": False}, d)
     bad = project(base, "bad")
     bfile = os.path.join(bad, ".claude", "settings.local.json")
     os.makedirs(os.path.dirname(bfile))
@@ -71,6 +79,7 @@ def main():
     d = json.load(open(ofile))
     acts = [(p["action"], p["effect"]) for p in d["policies"]]
     check("OpenCode: MCP servers and skills denied by policy, plugins left alone (the guard is a plugin), the user's own policy and keys kept", "HOST TRIM" in out and ("mcp.use", "deny") in acts and ("skill.use", "deny") in acts and not any(a == "plugin.use" for a, _ in acts) and ("bash.use", "allow") in acts and d.get("theme") == "x", (out, d))
+    check("OpenCode: web search and the browser catalog are removed", d.get("websearch") is False and ("browser", "deny") in acts, d)
     turn(oc, home, "opencode", "o2", {"LLM_HARNESS_HOST_TRIM": "0"})
     check("OpenCode: taking it back leaves the user's file as it was", json.load(open(ofile)) == own, open(ofile).read())
     cx = project(base, "cx")
@@ -88,6 +97,7 @@ def main():
     import tomllib
     parsed = tomllib.loads(text)
     check("Codex: a marked block turns off apps, plugins and the user's MCP servers, and leaves out the [skills] table the user already has", "HOST TRIM" in out and parsed["apps"]["_default"]["enabled"] is False and parsed["plugins"]["_default"]["enabled"] is False and parsed["mcp_servers"]["github"]["enabled"] is False and "a.b" not in parsed["mcp_servers"] and parsed["skills"] == {"foo": 1}, (out, text))
+    check("Codex: web search, view_image, multi-agent, update_plan and request_user_input are off, web_search at the top level", parsed.get("web_search") == "disabled" and parsed["features"] == {"view_image": False, "multi_agent": False} and parsed["tools"]["update_plan"]["enabled"] is False and parsed["tools"]["experimental_request_user_input"]["enabled"] is False and text.index("web_search") < text.index("[skills]"), text)
     out = turn(cx, home, "codex", "x2", {"CODEX_HOME": chome})
     check("Codex: a later turn changes nothing", "HOST TRIM" not in out and open(cfile).read() == text, out)
     turn(cx, home, "codex", "x3", {"CODEX_HOME": chome, "LLM_HARNESS_HOST_TRIM": "0"})
