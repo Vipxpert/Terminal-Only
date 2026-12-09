@@ -135,18 +135,28 @@ def main():
     git(ws, "commit", "-qam", "kept")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
     env.update(LLM_HARNESS_HOME=os.path.join(base, "home"), LLM_HARNESS_PUSH_WAIT="0")
+    env["LLM_HARNESS_PUSH_KEPT_OUT"] = os.path.join(base, "kept.txt")
     p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--push-kept"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     out = p.stdout.decode("utf-8", "replace")
     check("--push-kept pushes the kept branch and exits 0", p.returncode == 0 and "[PUSHED]" in out and git(bare, "rev-parse", "work") == git(ws, "rev-parse", "HEAD"), out)
+    handed = open(env["LLM_HARNESS_PUSH_KEPT_OUT"]).read() if os.path.exists(env["LLM_HARNESS_PUSH_KEPT_OUT"]) else ""
+    runs = "".join(open(os.path.join(r, n), errors="replace").read() for r, _, ns in os.walk(os.path.join(base, "home")) for n in ns if n.startswith("user_runs"))
+    check("--push-kept hands its output back and records no run of its own", "[PUSHED]" in handed and "push-kept" not in runs, (handed, runs))
     inst = os.path.join(base, "inst")
     os.makedirs(inst)
-    open(os.path.join(inst, "harness.py"), "w").write("import sys\nopen(sys.argv[0] + '.args', 'w').write(' '.join(sys.argv[1:]))\nsys.exit(0)\n")
+    open(os.path.join(inst, "harness.py"), "w").write("import os, sys\nopen(sys.argv[0] + '.args', 'w').write(' '.join(sys.argv[1:]))\nopen(os.environ['LLM_HARNESS_PUSH_KEPT_OUT'], 'w').write('  [PUSHED] child line\\n')\nsys.exit(0)\n")
     import importlib.util
     spec = importlib.util.spec_from_file_location("harness_push_kept", HARNESS)
     hh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hh)
     hh._JUST_INSTALLED[:] = [inst]
-    ok = hh.push_after_keep()
+    real, sys.stdout = sys.stdout, hh.OutputTee(sys.stdout)
+    try:
+        ok = hh.push_after_keep()
+        review = sys.stdout.text()
+    finally:
+        sys.stdout = real
+    check("the child's push lines join the review's own output", "[PUSHED] child line" in review, review)
     asked = open(os.path.join(inst, "harness.py.args")).read() if os.path.exists(os.path.join(inst, "harness.py.args")) else ""
     check("after a keep that installed new code, the push runs in the installed harness", ok and asked.endswith("--push-kept") and "--workspace" in asked, asked)
     if shutil.which("gh", path=os.environ.get("PATH", "")):

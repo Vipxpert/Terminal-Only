@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): the push of a keep prints inside the review's own output and record, instead of showing as a separate --push-kept run the user seemed to have typed
+
 - fix(library): a session tagged with no stack is offered a stack's knowledge only when it shares an area or workflow, not every stack's entries
 
 - fix(git): the CI wait no longer says a push starts no CI when the checkout has workflows that run on pushes: it waits up to 5 minutes for GitHub to start them, then says what GitHub answered and why they may not have run; runs stamped by a clock a few minutes off still count

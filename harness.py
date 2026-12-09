@@ -2378,7 +2378,8 @@ def record_user_run():
     text = getattr(sys.stdout, "text", None)
     # Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
     where = globals().get("RUN_WORKSPACE") or arg_value("--workspace")
-    if agent_mode() or not callable(text) or not where or not os.path.isdir(where) or "--tell" in sys.argv[1:]:
+    # Comment (decision): the push of a keep runs in a child harness (push_after_keep), whose output belongs to the review's record; recorded on its own it showed as a '--push-kept' run the user seemed to have typed (2026-12-09)
+    if agent_mode() or not callable(text) or not where or not os.path.isdir(where) or "--tell" in sys.argv[1:] or "--push-kept" in sys.argv[1:]:
         return
     key = os.path.normcase(os.path.realpath(where))
     lines = []
@@ -13905,11 +13906,25 @@ def push_after_keep():
     """The push of review choice p. When the keep just installed new harness code, the push and its CI wait run in a fresh process of that installed harness (--push-kept), so a fix to pushing or the CI wait works on the same keep; otherwise, or when that process cannot start, here. -> True when the push went through."""
     # Comment (decision): the keep installs the kept code, but the push that followed ran on the code already loaded, so a CI wait fix showed only one push later (seen 2026-12-09: 'gh is not available' right after installing the fix)
     if _JUST_INSTALLED:
+        import tempfile
         sys.stdout.flush()
+        fd, side = tempfile.mkstemp(prefix="harness-push-", suffix=".txt")
+        os.close(fd)
         try:
-            return subprocess.call([sys.executable, os.path.join(_JUST_INSTALLED[0], "harness.py"), "--workspace", os.getcwd(), "--push-kept"]) == 0
+            rc = subprocess.call([sys.executable, os.path.join(_JUST_INSTALLED[0], "harness.py"), "--workspace", os.getcwd(), "--push-kept"], env=dict(os.environ, LLM_HARNESS_PUSH_KEPT_OUT=side))
         except OSError:
-            pass
+            rc = None
+        try:
+            with open(side, encoding="utf-8", errors="replace") as f:
+                told = f.read()
+            os.remove(side)
+        except OSError:
+            told = ""
+        # Comment (order): the child printed to the terminal itself, so its text joins this run's copy (the review's record) without being printed again
+        if told and isinstance(getattr(sys.stdout, "parts", None), list):
+            sys.stdout.parts.append(told)
+        if rc is not None:
+            return rc == 0
     return bool(run_repo_ops([{"kind": "push", "what": ""}]))
 
 
@@ -13919,7 +13934,15 @@ def push_kept_cli():
     if err:
         print(err)
         return 1
-    return 0 if run_repo_ops([{"kind": "push", "what": ""}]) else 1
+    ok = run_repo_ops([{"kind": "push", "what": ""}])
+    side, text = os.environ.get("LLM_HARNESS_PUSH_KEPT_OUT"), getattr(sys.stdout, "text", None)
+    if side and callable(text):
+        try:
+            with open(side, "w", encoding="utf-8") as f:
+                f.write(text())
+        except OSError:
+            pass
+    return 0 if ok else 1
 
 
 def launch_cli():
