@@ -10488,11 +10488,12 @@ def checkpoint_review(data, key):
 def keep_and_trust(data, key, push=False, trust_again=True):
     """Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint, keeping its end time and sandbox image."""
     t = dict(data.get(key) or {})
+    PUSH_PENDING[:] = [True] if push else []
     checkpoint_act(data, key, "keep", [])
     if ((load_json(trust_path(), {}) or {}).get(key) or {}).get("checkpoint"):
         return
     # Comment (decision): p trusted the chat again on a new checkpoint after GitHub rejected the push, so the user's pull then ran on the checkpoint branch, which has no upstream, and failed (2026-12-07); a push that did not go through leaves trust off on the user's branch, where the pull belongs
-    if push and not run_repo_ops([{"kind": "push", "what": ""}]):
+    if push and not push_after_keep():
         if trust_again:
             print("  [TRUST LEFT OFF] the push did not go through, so %s stays untrusted and the project stays on %s with the kept work: bring in what the remote has with a script holding @GIT_PULL (@GIT_PULL rebase or @GIT_PULL merge when it says the branch diverged) and @GIT_PUSH, then switch trust on again with --trust %s" % (t["session"], run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip(), t["session"]))
         return
@@ -13853,7 +13854,34 @@ def install_after_keep():
     # Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
     print("  installing the kept harness (this folder is where the installed harness comes from)...")
     rc = install_run(src)
-    print("INSTALLED: the next harness command runs the kept code" if rc == 0 else "  [NOT INSTALLED] the install exited %d; run run.cmd here (run.sh on Linux and macOS) to retry" % rc)
+    if rc == 0:
+        _JUST_INSTALLED[:] = [os.path.dirname(SELF_PATH)]
+    print("INSTALLED: the next harness command runs the kept code%s" % (", starting with this keep's push" if rc == 0 and PUSH_PENDING else "") if rc == 0 else "  [NOT INSTALLED] the install exited %d; run run.cmd here (run.sh on Linux and macOS) to retry" % rc)
+
+
+_JUST_INSTALLED = []
+PUSH_PENDING = []
+
+
+def push_after_keep():
+    """The push of review choice p. When the keep just installed new harness code, the push and its CI wait run in a fresh process of that installed harness (--push-kept), so a fix to pushing or the CI wait works on the same keep; otherwise, or when that process cannot start, here. -> True when the push went through."""
+    # Comment (decision): the keep installs the kept code, but the push that followed ran on the code already loaded, so a CI wait fix showed only one push later (seen 2026-12-09: 'gh is not available' right after installing the fix)
+    if _JUST_INSTALLED:
+        sys.stdout.flush()
+        try:
+            return subprocess.call([sys.executable, os.path.join(_JUST_INSTALLED[0], "harness.py"), "--workspace", os.getcwd(), "--push-kept"]) == 0
+        except OSError:
+            pass
+    return bool(run_repo_ops([{"kind": "push", "what": ""}]))
+
+
+def push_kept_cli():
+    """--push-kept: the push of a keep, run by the freshly installed harness (push_after_keep). Exit 0 when it went through."""
+    err = enter_workspace(arg_value("--workspace"))
+    if err:
+        print(err)
+        return 1
+    return 0 if run_repo_ops([{"kind": "push", "what": ""}]) else 1
 
 
 def launch_cli():
@@ -14848,6 +14876,8 @@ def main():
         return conformance_cli()
     if "--new-turn" in sys.argv[1:]:
         return new_turn_cli()
+    if "--push-kept" in sys.argv[1:]:
+        return push_kept_cli()
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
     if "--agent-allow" in sys.argv[1:]:

@@ -129,6 +129,24 @@ def main():
     check("with no one at a terminal it only names the checks page", "https://github.com/o/r/commit/%s/checks" % sha in out and "not waited for here" in out and not asked, out)
     out, asked, sha = push(ws, base, 5, {"LLM_HARNESS_PUSH_WAIT": "0"})
     check("LLM_HARNESS_PUSH_WAIT=0 keeps it quiet", "[PUSHED]" in out and "[CI" not in out and not asked, out)
+    open(os.path.join(ws, "f.txt"), "a").write("kept\n")
+    git(ws, "commit", "-qam", "kept")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
+    env.update(LLM_HARNESS_HOME=os.path.join(base, "home"), LLM_HARNESS_PUSH_WAIT="0")
+    p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--push-kept"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    out = p.stdout.decode("utf-8", "replace")
+    check("--push-kept pushes the kept branch and exits 0", p.returncode == 0 and "[PUSHED]" in out and git(bare, "rev-parse", "work") == git(ws, "rev-parse", "HEAD"), out)
+    inst = os.path.join(base, "inst")
+    os.makedirs(inst)
+    open(os.path.join(inst, "harness.py"), "w").write("import sys\nopen(sys.argv[0] + '.args', 'w').write(' '.join(sys.argv[1:]))\nsys.exit(0)\n")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("harness_push_kept", HARNESS)
+    hh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hh)
+    hh._JUST_INSTALLED[:] = [inst]
+    ok = hh.push_after_keep()
+    asked = open(os.path.join(inst, "harness.py.args")).read() if os.path.exists(os.path.join(inst, "harness.py.args")) else ""
+    check("after a keep that installed new code, the push runs in the installed harness", ok and asked.endswith("--push-kept") and "--workspace" in asked, asked)
     if shutil.which("gh", path=os.environ.get("PATH", "")):
         print("SKIP the checks without gh: a real gh is on PATH")
     else:
