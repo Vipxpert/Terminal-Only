@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(library): the owner installs skills from a GitHub link, git URL or folder at a pinned commit (--skills <folder> install), after seeing each one's source, author, license, files and scripts; skills.lock.json records them and the listing shows where each came from
+
 - feat(library): a skill opens in a chat only after the owner approves it at their terminal (--skills <folder> approve), which shows its files and scripts; a change to any of its files asks again and names what changed
 
 - feat(library): local skills from the project, personal and harness folders: @PLAYBOOK lists those that fit the session's tags and opens one or its files, the footer names new and changed ones, same-name and replaces rules, a quality check, and the owner's --skills switches per project

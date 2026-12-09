@@ -13937,6 +13937,112 @@ def print_playbook(name):
     print_skills(skills, notes)
 
 
+def skill_source_parse(src):
+    """An install source -> (what git clones or the folder copied, ref, path inside it): a GitHub link, optionally https://github.com/<owner>/<repo>/tree/<ref>/<path>, or any git URL or folder, with '#<ref>' to pin a branch, tag or commit."""
+    m = re.match(r"^https://github\.com/([^/\s]+)/([^/\s#]+?)(?:\.git)?(?:/tree/([^/\s#]+)(?:/([^#]*))?)?/?(?:#(\S+))?$", src.strip())
+    if m:
+        return "https://github.com/%s/%s.git" % (m.group(1), m.group(2)), m.group(5) or m.group(3) or "", (m.group(4) or "").strip("/")
+    base, _, ref = src.strip().partition("#")
+    return base, ref, ""
+
+
+def license_line(folder):
+    """The first line of a LICENSE or COPYING file in this folder, '' when there is none."""
+    for n in ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "LICENCE"):
+        p = os.path.join(folder, n)
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.strip():
+                        return line.strip().strip("#").strip()[:80]
+    return ""
+
+
+def skills_install(source, sub="", to="harness"):
+    """--skills <folder> install <source> [<path>] [--to harness|personal|project] (docs/plan-library.md decision 10): clone the source at its pinned ref (or copy a plain folder), find the skills in it (the path itself, or its folders and skills/ folders that hold SKILL.md), show each one's source, commit, author, license, files, scripts and check notes, and at the owner's typed y copy them into the chosen layer, record them in that layer's skills.lock.json and approve them for this project. A folder already there that this source did not install is left alone. -> 0 installed, 3 not, 1 nothing to install."""
+    import tempfile
+    url, ref, path = skill_source_parse(source)
+    path = (sub or path).replace("\\", "/").strip("/")
+    dest_root = {"project": os.path.join(".agents", "skills"), "personal": skill_layer_dirs()[2][1], "harness": skill_layer_dirs()[3][1]}[to]
+    lock_path = os.path.join(dest_root, "skills.lock.json")
+    lock = load_json(lock_path, {}) or {}
+    tmp = tempfile.mkdtemp(prefix="harness-skill-")
+    try:
+        if os.path.isdir(url) and not os.path.exists(os.path.join(url, ".git")):
+            repo, commit = os.path.abspath(url), ""
+        else:
+            repo = os.path.join(tmp, "repo")
+            os.environ["GIT_TERMINAL_PROMPT"] = "0"
+            code, out, err = run_git(["clone", "--quiet", url, repo])
+            if code == 0 and ref:
+                code, out, err = run_git(["-C", repo, "checkout", "--quiet", ref])
+            if code != 0:
+                print("  [NOT INSTALLED] could not get %s%s: %s" % (url, " at " + ref if ref else "", (err or out).strip()[-300:]))
+                return 1
+            commit = run_git(["-C", repo, "rev-parse", "HEAD"])[1].strip()
+        base = os.path.join(repo, path) if path else repo
+        if os.path.isfile(os.path.join(base, "SKILL.md")):
+            cands = [base]
+        else:
+            cands = [os.path.join(b, n) for b in (base, os.path.join(base, "skills")) if os.path.isdir(b) for n in sorted(os.listdir(b)) if os.path.isfile(os.path.join(b, n, "SKILL.md"))]
+        if not cands:
+            print("  [NOT INSTALLED] no SKILL.md in %s%s (give the path of a skill or of a folder of skills after the source)" % (url, "/" + path if path else ""))
+            return 1
+        plan = []
+        print("  Installing copies these skills into %s, records where they came from in %s, and lets AI chats in %s read them; their scripts still run only through @RUN:" % (dest_root, lock_path, os.getcwd()))
+        for c in cands:
+            name = os.path.basename(os.path.normpath(c))
+            with open(os.path.join(c, "SKILL.md"), "r", encoding="utf-8", errors="replace") as f:
+                text = f.read().replace("\r", "")
+            meta, _ = skill_front(text)
+            md = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+            target = os.path.join(dest_root, name)
+            if os.path.exists(target) and (lock.get(name) or {}).get("source") != url:
+                print("  %s: a folder of that name is already in %s and was not installed from this source, so it is left as it is" % (name, dest_root))
+                continue
+            rel = os.path.relpath(c, repo).replace("\\", "/")
+            author = md.get("author") or meta.get("author") or (run_git(["-C", repo, "log", "-1", "--format=%an", "--", "." if rel == "." else rel])[1].strip() if commit else "") or "unknown"
+            lic = meta.get("license") or license_line(c) or license_line(repo)
+            files = dict((k, v) for k, v in skill_file_hashes(c).items() if not k.startswith(".git/"))
+            scripts = sorted(f for f in files if f.startswith("scripts/") or f.lower().endswith((".py", ".sh", ".ps1", ".cmd", ".bat", ".js", ".ts")))
+            print("  %s%s" % (name, ": REPLACES the copy installed at %s" % (lock[name].get("commit") or "?")[:10] if name in lock else ""))
+            print("      from %s%s%s, by %s" % (url, " at " + commit[:10] if commit else "", " (" + rel + ")" if rel != "." else "", author))
+            # Comment (decision): a skill with no license is shown loudly, never refused: using it privately is the owner's call, sharing it is not (decision 10)
+            print("      license: %s" % (lic or "NONE FOUND: ask its author before you share it or ship it with anything"))
+            print("      %s" % (meta.get("description") or "(no description)")[:300])
+            print("      files: %s" % ", ".join(sorted(files)[:40]))
+            if scripts:
+                print("      scripts: %s" % ", ".join(scripts))
+            for w in skill_check(name, meta, text, c):
+                print("      [SKILL CHECK] %s" % w)
+            plan.append(dict(name=name, src=c, target=target, rel=rel, author=author, license=lic or "unknown"))
+        if not plan:
+            print("  [NOT INSTALLED] nothing left to install")
+            return 1
+        if skill_answer([p["name"] for p in plan]) not in ("y", "yes"):
+            print("  [NOT INSTALLED] nothing changed")
+            return 3
+        os.makedirs(dest_root, exist_ok=True)
+        for p in plan:
+            if os.path.exists(p["target"]):
+                shutil.rmtree(p["target"])
+            shutil.copytree(p["src"], p["target"], ignore=shutil.ignore_patterns(".git"))
+            lock[p["name"]] = dict(source=url, ref=ref, commit=commit, path=p["rel"], author=p["author"], license=p["license"], installed=time.strftime("%Y-%m-%d %H:%M"))
+        save_json(lock_path, lock)
+        # Comment (decision): the owner read the same list an approval shows before typing y, so the install approves the skills for this project; other projects still ask
+        led = load_json(skill_approvals_path(), {}) or {}
+        mine = led.setdefault(skill_project_key(), {})
+        names = set(p["name"].lower() for p in plan)
+        for s in skills_all()[0]:
+            if s["name"].lower() in names and os.path.normcase(os.path.realpath(os.path.dirname(s["dir"]))) == os.path.normcase(os.path.realpath(dest_root)):
+                mine[s["name"].lower()] = dict(hash=s["hash"], dir=s["dir"], files=s["files"], layer=s["layer"], at=time.strftime("%Y-%m-%d %H:%M"))
+        save_json(skill_approvals_path(), led)
+        print("  [INSTALLED] %s into %s%s, approved for this project (other projects ask with --skills <folder> approve)" % (", ".join(p["name"] for p in plan), dest_root, " at " + commit[:10] if commit else ""))
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def skills_cli():
     """--skills [<project folder>] [off|on <global skill name>|personal|harness]: the owner's per-project switches (docs/plan-library.md decision 8), kept in the project's harness memory (skills.json), then the skills the project sees with their layer, check notes and the hidden ones."""
     args = [a for a in sys.argv[1:] if a != "--skills"]
@@ -13957,6 +14063,16 @@ def skills_cli():
         print("  [SKILLS] %s %s for this project" % ("the %s layer" % what if key == "layers_off" else what, "switched off" if off else "switched on"))
     elif len(args) == 2 and args[0].lower() in ("approve", "revoke"):
         return skills_approve(args[0].lower(), args[1])
+    elif args and args[0].lower() == "install":
+        rest, to = args[1:], "harness"
+        if "--to" in rest:
+            i = rest.index("--to")
+            to = rest[i + 1].lower() if i + 1 < len(rest) else ""
+            del rest[i:i + 2]
+        if to not in ("harness", "personal", "project") or not rest or len(rest) > 2:
+            print("  usage: --skills [<project folder>] install <GitHub link, git URL or folder>[#<ref>] [<path of the skill or folder of skills>] [--to harness|personal|project]")
+            return 1
+        return skills_install(rest[0], rest[1] if len(rest) > 1 else "", to)
     elif args:
         print("  usage: --skills [<project folder>] [off|on <global skill name>|personal|harness] [approve|revoke <name>|project|all]")
         return 1
@@ -13965,6 +14081,9 @@ def skills_cli():
     print("=== SKILLS for %s (layers switched off: %s) ===" % (os.getcwd(), ", ".join(cfg["layers_off"]) or "none"))
     for s in skills:
         print("  %-22s %-8s %-16s %s" % (s["name"], s["layer"], skill_state(s)[0], s["dir"]))
+        got = (load_json(os.path.join(os.path.dirname(s["dir"]), "skills.lock.json"), {}) or {}).get(s["name"])
+        if got:
+            print("      installed from %s at %s, by %s, license %s" % (got.get("source"), (got.get("commit") or "-")[:10], got.get("author"), got.get("license")))
         for w in s["warn"]:
             print("      [SKILL CHECK] %s" % w)
     if not skills:
