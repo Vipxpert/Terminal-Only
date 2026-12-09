@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(library): layered rules: --context-export prints terminal-only-context/2, in which standing rules, cases, advisory rules, knowledge and skills are layered rules (layers with text and retain; exits on a registered signal or on words the AI reports, to next, back, first, discard or a named layer) packed into layered skills, with the signal list and checks for unknown signals, missing or unreachable layers and dead ends; the engine (layer_view, layer_step) follows the README's rules and is tested on its debugging example
+
 - feat(library): --context-export prints the rules (with their briefs and expand signals), cases, expandable rules, knowledge, skills and tags as JSON, described in docs/spec-context-format.md, so other systems and an editor UI can use Terminal-Only's adaptive context
 
 - perf(adapters): the host trim also switches off Codex's web search, view_image, multi-agent, update_plan and request_user_input tools, OpenCode's web search and browser catalog, and in Claude Code the plugins the user switched on, for Terminal-Only projects only

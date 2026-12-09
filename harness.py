@@ -11961,52 +11961,299 @@ def rule_catalog(rules_text=None):
     return {rid.strip(): ([c.strip().lower() for c in conds.split(",") if c.strip()], text.strip().strip("`").strip()) for rid, conds, text in re.findall(r"(?m)^- \*\*L1 Expandable\W*\[([^\]]+)\]`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
 
 
-CONTEXT_FORMAT = "terminal-only-context/1"
+CONTEXT_FORMAT = "terminal-only-context/2"
+# Comment (decision): owner 2026-12-09 (README "Layered rules"): standing rules, cases, advisory rules, knowledge and skills are one mechanism, the layered rule: layers (text, retain) and exits (a registered signal the code detects, or words the AI reports; next, back, first, discard or a named layer); the code makes every move and the AI only reports. These are the signals the harness itself detects; an imported rule may wait only for these or for tag:<official tag>
+LAYER_SIGNALS = {
+    "failed": "this run had any failure",
+    "failed-code": "a command failed or a change's check rolled it back",
+    "failed-git": "a git step failed or was refused",
+    "failed-scope": "a change or scope was refused for where it writes",
+    "ledger": "a debug ledger is not yet marked RESOLVED",
+    "sessions": "several sessions, or a handoff, wait, delegation or brake",
+    "dirty": "uncommitted changes, unpushed commits, a git operation in progress or a protected branch",
+    "install-stale": "this workspace's harness.py differs from the installed one",
+    "claude-code": "this chat runs in Claude Code",
+    "auto": "the user switched the AUTO line on",
+}
+LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
+LAYER_GO = ("next", "back", "first", "discard")
+
+
+def layer_signal_known(name):
+    """True for a registered signal or tag:<official tag>."""
+    if not isinstance(name, str):
+        return False
+    return name in LAYER_SIGNALS or (name.startswith("tag:") and name[4:] in tag_registry()[0])
+
+
+def layer_rule_check(rule, where=""):
+    """What is wrong with one layered rule before anything uses it: an id, layers with unique ids, each exit with exactly one condition (any or none of registered signals, or words) and a destination that exists, no next from the last layer, every layer reachable from the first, and a way back out (back, first or discard) from every deeper layer. -> [problems]."""
+    if not isinstance(rule, dict) or not isinstance(rule.get("id"), str) or not rule["id"].strip():
+        return ["%sa rule has no id" % where]
+    at = where + rule["id"]
+    layers = rule.get("layers")
+    if not isinstance(layers, list) or not layers or not all(isinstance(l, dict) for l in layers):
+        return ["%s: a rule needs a list of layers" % at]
+    probs, ids = [], []
+    for n, ly in enumerate(layers, 1):
+        lid = ly.get("id")
+        if not isinstance(lid, str) or not lid.strip():
+            probs.append("%s: layer %d has no id" % (at, n))
+        elif lid in ids or lid in LAYER_GO:
+            probs.append("%s: layer id %s is used twice or is one of %s" % (at, lid, ", ".join(LAYER_GO)))
+        ids.append(lid)
+        if not isinstance(ly.get("text", ""), str):
+            probs.append("%s: the text of layer %s is not a string" % (at, lid))
+        if not isinstance(ly.get("retain", False), bool):
+            probs.append("%s: retain of layer %s is not true or false" % (at, lid))
+    for a in rule.get("for") or []:
+        if a not in LAYER_AUDIENCES:
+            probs.append("%s: for %s is not one of %s" % (at, a, ", ".join(LAYER_AUDIENCES)))
+    for owner, exits in [("layer %s" % ly.get("id"), ly.get("exits")) for ly in layers] + [("the whole rule", rule.get("exits"))]:
+        if exits is None:
+            continue
+        if not isinstance(exits, list):
+            probs.append("%s: the exits of %s are not a list" % (at, owner))
+            continue
+        for e in exits:
+            w = e.get("when") if isinstance(e, dict) else None
+            if not isinstance(w, dict) or len(w) != 1 or list(w)[0] not in ("any", "none", "words"):
+                probs.append("%s: an exit of %s needs exactly one of when.any or when.none (a list of signals) or when.words" % (at, owner))
+                continue
+            k, v = list(w.items())[0]
+            if k == "words":
+                if not isinstance(v, str) or not v.strip():
+                    probs.append("%s: an exit of %s has empty words" % (at, owner))
+            elif not isinstance(v, list) or not v:
+                probs.append("%s: an exit of %s lists no signals" % (at, owner))
+            else:
+                for s in v:
+                    if not layer_signal_known(s):
+                        probs.append("%s: an exit of %s waits for the signal %s, which the code never sends (signals: %s, or tag:<official tag>)" % (at, owner, s, ", ".join(sorted(LAYER_SIGNALS))))
+            go = e.get("go")
+            if go not in LAYER_GO and go not in ids:
+                probs.append("%s: an exit of %s goes to %s, which is neither %s nor a layer of this rule" % (at, owner, go, ", ".join(LAYER_GO)))
+            elif go == "next" and owner == "layer %s" % ids[-1]:
+                probs.append("%s: the last layer %s has an exit to next, which goes nowhere" % (at, ids[-1]))
+    if probs:
+        return probs
+    rule_gos = [e["go"] for e in rule.get("exits") or []]
+
+    def targets(i):
+        out = []
+        for g in [e["go"] for e in layers[i].get("exits") or []] + rule_gos:
+            if g == "next" and i + 1 < len(ids):
+                out.append(i + 1)
+            elif g in ids:
+                out.append(ids.index(g))
+        return out
+    reach, todo = set(), [0]
+    while todo:
+        i = todo.pop()
+        if i not in reach:
+            reach.add(i)
+            todo += targets(i)
+    probs += ["%s: layer %s cannot be reached from the first layer" % (at, ids[i]) for i in range(len(ids)) if i not in reach]
+    out = set(i for i in range(len(ids)) if i == 0 or any(g in ("back", "first", "discard") for g in [e["go"] for e in layers[i].get("exits") or []] + rule_gos))
+    grew = True
+    while grew:
+        grew = False
+        for i in range(len(ids)):
+            if i not in out and any(t in out for t in targets(i)):
+                out.add(i)
+                grew = True
+    probs += ["%s: layer %s has no way back out (no exit to back, first or discard, on it, on a layer it leads to, or on the whole rule)" % (at, ids[i]) for i in sorted(reach) if i not in out]
+    return probs
+
+
+def layer_skill_check(skill):
+    """What is wrong with a layered skill: an id, a list of rules with unique ids, each rule as layer_rule_check sees it. -> [problems]."""
+    if not isinstance(skill, dict) or not isinstance(skill.get("id"), str) or not skill["id"].strip():
+        return ["a layered skill has no id"]
+    if not isinstance(skill.get("rules"), list):
+        return ["%s: a layered skill needs a list of rules" % skill["id"]]
+    probs, seen = [], set()
+    for r in skill["rules"]:
+        rid = r.get("id") if isinstance(r, dict) else None
+        if rid in seen:
+            probs.append("%s/%s: two rules have this id" % (skill["id"], rid))
+        seen.add(rid)
+        probs += layer_rule_check(r, skill["id"] + "/")
+    return probs
+
+
+def layer_pos_new(rule):
+    """Where a rule stands when a session first meets it: its first layer."""
+    first = rule["layers"][0]["id"]
+    return {"at": first, "path": [first], "off": False, "sig": {}}
+
+
+def layer_view(rule, pos=None):
+    """What the AI sees of a rule at pos: ([the texts of the retained layers on its path, then the current layer's text], [the word exits it may report: the current layer's, then the whole rule's]). A discarded rule shows nothing."""
+    pos = pos or layer_pos_new(rule)
+    if pos.get("off"):
+        return [], []
+    by = dict((l["id"], l) for l in rule["layers"])
+    cur = by.get(pos.get("at")) or rule["layers"][0]
+    texts = [by[p]["text"] for p in [p for p in (pos.get("path") or []) if p in by][:-1] if by[p].get("retain") and by[p].get("text")]
+    if cur.get("text"):
+        texts.append(cur["text"])
+    return texts, [e for e in (cur.get("exits") or []) + (rule.get("exits") or []) if "words" in e["when"]]
+
+
+def layer_move(rule, pos, go):
+    """pos after an exit to go: next (the following layer), back (the layer visited before this one), first (a full reset, retained layers included), discard (off for the session) or a layer's id (a layer already on the path cuts the path back to it)."""
+    ids = [l["id"] for l in rule["layers"]]
+    path = list(pos.get("path") or [pos["at"]])
+    if go == "discard":
+        return dict(pos, off=True)
+    if go == "first":
+        return dict(pos, at=ids[0], path=[ids[0]], off=False)
+    if go == "back":
+        return dict(pos, at=path[-2], path=path[:-1]) if len(path) > 1 else dict(pos)
+    if go == "next":
+        i = ids.index(pos["at"]) if pos["at"] in ids else 0
+        if i + 1 >= len(ids):
+            return dict(pos)
+        go = ids[i + 1]
+    if go not in ids:
+        return dict(pos)
+    return dict(pos, at=go, path=(path[:path.index(go) + 1] if go in path else path + [go]))
+
+
+def layer_step(rule, pos=None, now=(), report=None):
+    """One turn of a layered rule: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole rule, whose condition holds now and did not at the rule's last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded rule stays discarded for the session. -> (new position, the exit that fired or None)."""
+    pos = dict(pos or layer_pos_new(rule))
+    if pos.get("off"):
+        return pos, None
+    by = dict((l["id"], l) for l in rule["layers"])
+    if pos.get("at") not in by:
+        pos = layer_pos_new(rule)
+    names = sorted(set(s for owner in rule["layers"] + [rule] for e in (owner.get("exits") or []) for k, v in e["when"].items() if k != "words" for s in v))
+    now = set(now or ())
+    sig_now = dict((s, s in now) for s in names)
+    before = pos.get("sig") or {}
+
+    def holds(e, sig):
+        k, v = list(e["when"].items())[0]
+        if k == "any":
+            return any(sig.get(s) for s in v)
+        return all(s in sig for s in v) and not any(sig.get(s) for s in v)
+    fired = None
+    if report is not None:
+        words = layer_view(rule, pos)[1]
+        if isinstance(report, int) and 1 <= report <= len(words):
+            fired = words[report - 1]
+    else:
+        for e in (by[pos["at"]].get("exits") or []) + (rule.get("exits") or []):
+            if "words" not in e["when"] and holds(e, sig_now) and not holds(e, before):
+                fired = e
+                break
+    new = layer_move(rule, pos, fired["go"]) if fired else dict(pos)
+    if report is None:
+        new["sig"] = sig_now
+    return new, fired
+
+
+def layers_core(rules_text):
+    """workflow_commands.txt as layered rules: a standing rule with an L1 Brief is two layers (the brief, whose signals open the full rule, and the full rule, which goes back to the brief once none of them holds), one without is one layer, and its audience is 'for'; a case is a trigger the AI reports, opening the case (retained) and its sub-cases (each going back); an advisory rule waits, empty, for words or its signals. -> (rules, problems)."""
+    clean = lambda s: s.strip().strip("`").strip()
+    problems, rules, keys, briefs = [], [], set(), {}
+    for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text):
+        briefs.setdefault(tag.strip("[]"), ([c.strip().lower() for c in conds.split(",") if c.strip()], clean(brief)))
+    used = set()
+    for tag, cond, body in re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text):
+        rid, aud = tag.strip("[]"), (cond or "").lower().replace("no-git", "nogit")
+        key = rid + ("@" + aud if aud else "")
+        if key in keys:
+            problems.append("rule %s is written twice for %s" % (rid, aud or "everyone"))
+            continue
+        keys.add(key)
+        rule = {"id": key, "kind": "rule"}
+        if aud:
+            rule["for"] = [aud]
+        if rid in briefs:
+            used.add(rid)
+            conds, btext = briefs[rid]
+            rule["layers"] = [{"id": "brief", "text": btext, "exits": [{"when": {"any": conds}, "go": "next"}]}, {"id": "full", "text": clean(body), "exits": [{"when": {"none": conds}, "go": "first"}]}]
+        else:
+            rule["layers"] = [{"id": "full", "text": clean(body)}]
+        rules.append(rule)
+    problems += ["brief %s has no rule of that id" % b for b in briefs if b not in used]
+    cases = l1_cases(rules_text)
+    names = [c[0] for c in cases]
+    problems += ["case %s is written twice" % n for n in sorted(set(names)) if names.count(n) > 1]
+    kids = {}
+    for n, p, t, b in cases:
+        if p != "top":
+            if p not in names:
+                problems.append("case %s names a parent case %s that does not exist" % (n, p))
+            else:
+                kids.setdefault(p, []).append((n, t, b))
+    for n, p, t, b in cases:
+        if p != "top":
+            continue
+        layers, done = [{"id": "trigger", "text": "", "exits": [{"when": {"words": t}, "go": "open"}]}], set()
+
+        def add(lid, body, parent, depth):
+            done.add(lid)
+            ly = {"id": lid, "text": body, "retain": True, "exits": []}
+            layers.append(ly)
+            for kn, kt, kb in kids.get(parent, []):
+                if kn not in done and depth < 8:
+                    ly["exits"].append({"when": {"words": kt}, "go": kn})
+                    add(kn, kb, kn, depth + 1)
+            if depth:
+                ly["exits"].append({"when": {"words": "this part is handled"}, "go": "back"})
+        add("open", b, n, 0)
+        rules.append({"id": "case:" + n, "kind": "case", "layers": layers, "exits": [{"when": {"words": "the situation is handled"}, "go": "first"}]})
+    for rid, (signals, text) in sorted(rule_catalog(rules_text).items()):
+        own = [s for s in signals if s != "chat"]
+        wait = ([{"when": {"words": text.split(": ", 1)[0]}, "go": "next"}] if "chat" in signals or not signals else []) + ([{"when": {"any": own}, "go": "next"}] if own else [])
+        rules.append({"id": rid, "kind": "advisory", "layers": [{"id": "waiting", "text": "", "exits": wait}, {"id": "expanded", "text": text, "exits": [{"when": {"none": own}, "go": "first"}] if own and "chat" not in signals else []}], "exits": [{"when": {"words": "it no longer helps"}, "go": "first"}]})
+    return rules, problems
+
+
+def layers_library():
+    """The knowledge library and this project's SKILL.md skills as layered skills: a knowledge entry is its title (id and symptom) that opens into the whole entry, its fields kept as data; a skill is its description that opens into its body."""
+    out, by = [], {}
+    kinds = tag_registry()[0]
+    for e in kb_entries():
+        by.setdefault(e.get("tech") or "unknown", []).append(e)
+    for tech, es in sorted(by.items()):
+        rules = []
+        for e in es:
+            data = dict((k, e[k]) for k in KB_FIELDS if e.get(k))
+            rules.append({"id": e.get("id"), "kind": "knowledge", "source": "inbox" if e.get("inbox") else e.get("file"), "data": data,
+                          "layers": [{"id": "title", "text": "%s: %s" % (e.get("id"), e.get("symptom") or ""), "exits": [{"when": {"words": "the work needs this entry's trap and fix"}, "go": "next"}]}, {"id": "entry", "text": "\n".join("%s: %s" % kv for kv in data.items())}],
+                          "exits": [{"when": {"words": "the work no longer touches this"}, "go": "first"}]})
+        out.append({"id": "knowledge-" + tech, "kind": "knowledge", "description": "pitfalls of %s" % tech, "tags": [tech] if tech in kinds else [], "rules": rules})
+    try:
+        found = skills_all()[0]
+    except Exception:
+        found = []
+    for r in found:
+        out.append({"id": r["name"], "kind": "skill", "layer": r["layer"], "description": r["desc"], "tags": sorted(set().union(*skill_tags(r).values())), "approval": skill_state(r)[0], "hash": r["hash"], "warnings": r["warn"],
+                    "rules": [{"id": r["name"], "kind": "skill", "layers": [{"id": "description", "text": r["desc"], "exits": [{"when": {"words": "the task needs this skill"}, "go": "next"}]}, {"id": "body", "text": r["body"]}], "exits": [{"when": {"words": "the task no longer needs it"}, "go": "first"}]}]})
+    return out
 
 
 def context_export(rules_text=None):
-    """Terminal-Only's adaptive context as one JSON-ready dict, the shape docs/spec-context-format.md describes, for an editor UI or another system's context layer: rules (with their brief and the signals that expand it), cases (by trigger, nested by parent), expandable rules, the knowledge library, this project's skills and the official tags; 'problems' lists what does not hold together (a brief with no rule, a case whose parent is missing, a repeated id)."""
+    """Terminal-Only's adaptive context as layered skills, the shape docs/spec-context-format.md describes: the registered signals and audiences, the core skill (workflow_commands.txt: standing rules, cases, advisory rules), the knowledge library, this project's skills and the official tags; 'problems' lists what does not hold together."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:
                 rules_text = f.read()
         except OSError:
             rules_text = ""
-    clean = lambda s: s.strip().strip("`").strip()
-    problems, rules, seen = [], [], set()
-    for tag, cond, body in re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text):
-        rid, when = tag.strip("[]"), (cond or "always").lower()
-        if (rid, when) in seen:
-            problems.append("rule %s is written twice for %s" % (rid, when))
-        seen.add((rid, when))
-        rules.append({"id": rid, "kind": "rule", "for": when, "text": clean(body), "brief": None, "expand_when": []})
-    for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text):
-        hits = [r for r in rules if r["id"] == tag.strip("[]")]
-        if not hits:
-            problems.append("brief %s has no rule of that id" % tag.strip("[]"))
-        for r in hits:
-            r["brief"], r["expand_when"] = clean(brief), [c.strip().lower() for c in conds.split(",") if c.strip()]
-    cases = [{"id": n, "kind": "case", "parent": None if p == "top" else p, "trigger": t.strip(), "text": clean(b)} for n, p, t, b in l1_cases(rules_text)]
-    ids = [c["id"] for c in cases]
-    for c in cases:
-        if ids.count(c["id"]) > 1 and "case %s is written twice" % c["id"] not in problems:
-            problems.append("case %s is written twice" % c["id"])
-        if c["parent"] and c["parent"] not in ids:
-            problems.append("case %s names a parent case %s that does not exist" % (c["id"], c["parent"]))
-    expandable = [{"id": k, "kind": "expandable", "signals": s, "text": t} for k, (s, t) in rule_catalog(rules_text).items()]
-    knowledge = []
-    for e in kb_entries():
-        knowledge.append(dict([("id", e.get("id")), ("tech", e.get("tech")), ("source", "inbox" if e.get("inbox") else e.get("file"))] + [(k, e.get(k)) for k in KB_FIELDS if e.get(k)]))
-    skills = []
-    try:
-        found, _ = skills_all()
-    except Exception:
-        found = []
-    for r in found:
-        skills.append({"name": r["name"], "layer": r["layer"], "description": r["desc"], "tags": dict((k, sorted(v)) for k, v in skill_tags(r).items() if v), "body": r["body"], "hash": r["hash"], "warnings": r["warn"]})
+    core, problems = layers_core(rules_text)
+    skills = [{"id": "core", "kind": "core", "description": "Terminal-Only's standing rules, cases and advisory rules (workflow_commands.txt)", "rules": core}] + layers_library()
+    for s in skills:
+        problems += layer_skill_check(s)
     kinds, other = tag_registry()
     tags = [{"name": n, "kind": k, "other_names": sorted(o for o, t in other.items() if t == n)} for n, k in sorted(kinds.items())]
-    return {"format": CONTEXT_FORMAT, "harness_version": VERSION, "rules": rules, "cases": cases, "expandable": expandable, "knowledge": knowledge, "skills": skills, "tags": tags, "problems": problems}
+    signals = [{"name": n, "meaning": m} for n, m in sorted(LAYER_SIGNALS.items())] + [{"name": "tag:<official tag>", "meaning": "the session is tagged with that official tag"}]
+    return {"format": CONTEXT_FORMAT, "harness_version": VERSION, "signals": signals, "audiences": list(LAYER_AUDIENCES), "skills": skills, "tags": tags, "problems": problems}
 
 
 def context_export_cli():

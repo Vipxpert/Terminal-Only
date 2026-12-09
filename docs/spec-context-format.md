@@ -1,111 +1,119 @@
-# Context format: rules, knowledge and skills
+# Context format: layered rules
 
-Terminal-Only decides, on every turn, what an AI sees: which rules, how much of each, what it knows about a technology, and which instructions it may open. This document describes the data that drives those choices, so that another system (an app's AI layer, a bot, a device's backend) and an editor UI can read and write the same data. Terminal-Only is the reference implementation: what it does with each item is described here as the expected behaviour.
+Terminal-Only decides, on every turn, what an AI sees: which rules, how much of each, what it knows about a technology, and which instructions it may open. This document describes the data that drives those choices, so that another system (an app's AI layer, a bot, a device's backend) and an editor UI can read and write the same data. Terminal-Only is the reference implementation: what it does with each item is described here as the expected behaviour. The model was decided on 2026-12-09; the README's "Layered rules" section lists the decisions.
 
-`harness.py --context-export` prints all of it as one JSON document (format name `terminal-only-context/1`). The JSON is the exchange format; the text files below are where Terminal-Only keeps it.
-
-This describes today's format. It is being replaced by one mechanism, the layered rule, decided on 2026-12-09: see the README's "Layered rules" section.
+`harness.py --context-export` prints everything as one JSON document, format `terminal-only-context/2`. The JSON is the exchange format; the text files of section 5 are where Terminal-Only keeps its own content.
 
 ## The idea in one paragraph
 
-Context is assembled, not accumulated. A short set of rules is always present, each in its short form. A rule's full text replaces its short form only while a condition holds (something failed, a certain kind of work is going on). Rules for rare situations are not shown at all; only a one-line index of their triggers is, and the AI opens one when its trigger happens. Knowledge about a technology appears as titles when the work touches that technology, and in full only when asked for. Skills (longer instructions) are listed by description and opened on demand, and only after a person approved them. Everything carries an id, so a UI can show it, edit it and say why it is in the context right now.
+There is one mechanism, the layered rule. A rule is a short stack of layers; the AI sees one layer at a time (plus the earlier layers marked to stay), and the rule moves between layers through exits. An exit is taken either on a signal the code detects (something failed, there is unsaved work, the session is tagged go) or on a situation the AI reports in words (the same bug survived two fixes). The code makes every move; the AI only reports. Standing rules with a short form, cases, advisory rules, knowledge entries and skills are all layered rules, and a layered skill is a named package of them, so one editor shows and edits all of it.
 
-## 1. Rules
-
-A rule is one instruction the AI should follow. In the JSON:
+## 1. A layered rule
 
 | field | meaning |
 |---|---|
-| `id` | stable name, such as `L1-Debug` |
-| `kind` | `rule` |
-| `for` | who or when it applies: `always`, or one audience or mode (`chat`, `agent`, `git`, `nogit`, `campaign`, `steward`) |
-| `text` | the full rule |
-| `brief` | the short form shown by default, or `null` when the rule is always shown in full |
-| `expand_when` | the signals that put the full text in place of the brief |
+| `id` | stable name, unique in its package, such as `L1-Debug` |
+| `kind` | what it came from: `rule`, `case`, `advisory`, `knowledge` or `skill` (shown by an editor; it changes nothing in how the rule moves) |
+| `for` | optional: the audiences or modes it applies to (`chat`, `agent`, `git`, `nogit`, `campaign`, `steward`); absent means everyone |
+| `layers` | the layers, in order; the first is where the rule starts |
+| `exits` | optional: exits of the whole rule, open from every layer |
+| `why`, `who` | optional: why the rule exists and who wrote it, for people reading it (never needed by the AI) |
+| `data`, `source` | optional: structured fields kept with it (a knowledge entry's fields) and the file it came from |
 
-Expected behaviour:
-- A rule with a brief is shown as its brief. While any of its `expand_when` signals holds, the full text is shown instead, marked as expanded and with the reason.
-- A rule without a brief is always shown in full.
+A layer:
+
+| field | meaning |
+|---|---|
+| `id` | unique in the rule; not `next`, `back`, `first` or `discard` |
+| `text` | what the AI is told while the rule stands here; may be empty (a rule that waits, unseen, for its trigger) |
+| `retain` | `true`: the layer stays visible while the rule is on a deeper layer reached from it (default `false`: the deeper layer replaces it) |
+| `exits` | optional: the exits open while the rule stands here |
+| `why`, `who` | optional, as above |
+
+An exit:
+
+| field | meaning |
+|---|---|
+| `when` | exactly one of `{"any": [signals]}` (one of them holds), `{"none": [signals]}` (none of them holds) or `{"words": "<a situation>"}` (the AI reports it) |
+| `go` | `next` (the following layer), `back` (the layer visited before this one), `first` (a full reset, retained layers included), `discard` (the rule is off for the rest of the session) or a layer's `id` |
+
+The README's debugging rule, written in this format:
+
+```json
+{"id": "debug", "layers": [
+  {"id": "brief", "text": "Fix directly when the cause is proven.",
+   "exits": [{"when": {"words": "the same bug survives 2 fixes"}, "go": "next"}]},
+  {"id": "ledger", "retain": true, "text": "Keep a bug ledger; write a test and iterate until it passes.",
+   "exits": [{"when": {"words": "the test passes but the same code in the system still fails"}, "go": "next"}]},
+  {"id": "clash", "text": "Bring the system's surrounding features into the test one at a time until it fails.",
+   "exits": [{"when": {"words": "this shows the test itself was wrong"}, "go": "back"}]}],
+ "exits": [{"when": {"words": "the fix works in the system"}, "go": "first"}]}
+```
+
+## 2. How the code moves a rule
+
+- Each session keeps a position per rule: the current layer and the path of layers that led to it. A new session starts every rule on its first layer, and a rule whose text changed while in use starts again from its first layer.
+- What the AI sees of a rule: the text of each retained layer on the path, then the current layer's text, and the word exits it may report: the current layer's, then the whole rule's, numbered.
+- Each turn, at most one exit fires per rule. An exit the AI reported (by its rule id and number) fires first; otherwise the first signal exit, of the current layer and then of the whole rule, whose condition holds now and did not at the rule's last turn. So an exit fires once each time its condition becomes true, and two exits waiting on one signal never loop. When two exits become true together, the first listed wins.
+- `back` returns to the layer visited before the current one; `first` clears the path; `discard` hides the rule until the session ends; a named layer already on the path cuts the path back to it.
 - A rule whose `for` does not match the current audience or mode is left out.
 
-Signals Terminal-Only uses: `failed` (anything failed this turn), `failed-code` (a command failed or a change was rolled back), `failed-git`, `failed-scope`, `dirty` (unsaved work exists), `ledger` (a debugging record is open), `sessions` (more than one working session). Another system defines its own signals with the same meaning: a named condition the code can test before it builds the request.
+The engine is `layer_view`, `layer_step` and `layer_move` in harness.py; `tests/layered_rules_test.py` is the reference for each point above.
 
-In `workflow_commands.txt`:
-```
-- **L1 Rule - `[L1-Debug]`:** `<full text>`
-- **L1 Brief - `[L1-Debug]` (failed-code, ledger):** `<short text>`
-- **L1 Rule - `[L1-Harness]` (agent):** `<text for that audience>`
-```
+## 3. Signals
 
-## 2. Cases
+A signal is a named condition the code tests before it builds the request. A rule may wait only for a signal the code sends, so a typo cannot leave a rule waiting forever: the checks refuse an unknown one. Terminal-Only sends:
 
-A case is a rule for one situation. Only an index of top-level cases is shown (each by its trigger); the AI opens the case when the trigger happens, and a case can have sub-cases that its parent lists, so detail unfolds in stages.
+| signal | holds when |
+|---|---|
+| `failed` | this run had any failure |
+| `failed-code` | a command failed or a change's check rolled it back |
+| `failed-git` | a git step failed or was refused |
+| `failed-scope` | a change or scope was refused for where it writes |
+| `ledger` | a debug ledger is not yet marked RESOLVED |
+| `sessions` | several sessions, or a handoff, wait, delegation or brake |
+| `dirty` | uncommitted changes, unpushed commits, a git operation in progress or a protected branch |
+| `install-stale` | the workspace's harness.py differs from the installed one |
+| `claude-code` | the chat runs in Claude Code |
+| `auto` | the user switched the AUTO line on |
+| `tag:<tag>` | the session is tagged with that official tag (section 6) |
+
+Another system registers its own signals the same way (a name and what it means) and its import refuses the rest. A signal is preferred over words wherever the code can see the condition: words are judged by the AI, signals are facts.
+
+## 4. Layered skills
+
+A layered skill is a named package of layered rules, plus files its text refers to. The export is a list of them:
 
 | field | meaning |
 |---|---|
-| `id` | the case's name |
-| `kind` | `case` |
-| `parent` | `null` for a top-level case, else the id of the case that lists it |
-| `trigger` | when it applies, written as a situation ("when the user asks for a new page") |
-| `text` | what to do |
+| `id` | the package name |
+| `kind` | `core` (Terminal-Only's own rules), `knowledge` (one technology's entries) or `skill` |
+| `description` | one line: what it is for |
+| `tags` | official tags that make it relevant to a session |
+| `rules` | its layered rules |
+| `layer`, `approval`, `hash`, `warnings` | for a skill: where it came from (`project`, `personal`, `harness`), whether a person approved its exact files (`approved`, `unapproved`, `changed`), the hash the approval is tied to, and problems found in it |
 
-In the text file: `- **L1 Case - `[name]` (parent or top) when <trigger>:** `<text>``
+Content from outside the project is used only after a person approved it at their own terminal; a changed skill asks again.
 
-## 3. Expandable rules
+## 5. Where Terminal-Only keeps its content, and how each becomes layers
 
-Advice that is not always needed. The AI (or a signal the code detects) adds one to its rules with a reason, and drops it again when it no longer applies.
-
-| field | meaning |
-|---|---|
-| `id` | such as `R-install-stale` |
-| `kind` | `expandable` |
-| `signals` | `chat` (the AI decides when it sees the trigger) and/or named signals the code detects |
-| `text` | the advice |
-
-## 4. Knowledge entries
-
-A pitfall: something an AI keeps getting wrong about a technology, with the fix. Entries are found by technology and tags, shown as titles first, and read in full on request.
-
-| field | meaning |
-|---|---|
-| `id` | stable name |
-| `tech` | the technology it belongs to |
-| `source` | the file it lives in, or `inbox` while it waits to be filed |
-| `tags` | comma-separated, including exactly one of `high-confidence`, `medium-confidence`, `low-confidence` |
-| `symptom` | what someone sees |
-| `trap` | the wrong belief or the hidden cause |
-| `fix` | what to do instead |
-| `observed` | who saw it, where and when |
-| `variables` | what is still unconfirmed |
-| `verified` | how it was checked |
-| `versions`, `replaces`, `obsolete` | optional: which versions, which entry it supersedes, whether it is retired |
-
-In `knowledge/<tech>.txt`: a header (`# tech:`, `# detect:` words that show a project uses it), then one block per entry starting with `## <id>` and `key: value` lines; a line indented by two spaces continues the previous value.
-
-## 5. Skills
-
-A skill is a folder with a `SKILL.md`: YAML front matter (`name`, `description`, optional `metadata` with `terminal-only-tags`) and a body of instructions, plus any files the body refers to. Only the name and description are listed; the body is opened on demand. A skill from outside the project is used only after a person approved its exact files (a hash per file), so a changed skill asks again.
-
-| field | meaning |
-|---|---|
-| `name`, `description` | what is listed |
-| `layer` | where it came from: `project`, `personal` or `harness` (a higher layer hides a same-name skill below it) |
-| `tags` | official tags by kind |
-| `body` | the instructions |
-| `hash` | the approval is tied to this |
-| `warnings` | problems found when checking it |
+- **Standing rules** (`workflow_commands.txt`): `- **L1 Rule - `[L1-Debug]`:** `<full text>`` and, for a short form, `- **L1 Brief - `[L1-Debug]` (failed-code, ledger):** `<short text>``. A rule with a brief is two layers: `brief`, whose exit on any of its signals goes to `full`, and `full`, whose exit when none holds goes back to `first`. A rule without one is one layer. `(agent)` after the id becomes `for`, and its id gets `@agent`.
+- **Cases**: `- **L1 Case - `[name]` (top or parent) when <trigger>:** `<text>``. A top case is a rule whose empty `trigger` layer opens, on its trigger words, the retained `open` layer; each sub-case is a layer opened from its parent by its own trigger, going `back` once handled; the whole rule goes `first` once the situation is handled.
+- **Advisory rules**: `- **L1 Expandable - `[R-name]` (chat or signals):** `<text>``. An empty `waiting` layer opens `expanded` on its signals or, for `chat`, on words the AI reports; it goes back once it no longer helps.
+- **Knowledge** (`knowledge/<tech>.txt`: a header, then per entry `## <id>` and `key: value` lines): one package per technology; an entry is a `title` layer (id and symptom) that opens the whole `entry`, with its fields in `data` (`tags` with exactly one confidence tag, `symptom`, `trap`, `fix`, `observed`, `variables`, `verified`, optional `versions`, `replaces`, `obsolete`).
+- **Skills** (a folder with a `SKILL.md`: front matter with `name`, `description`, optional `metadata.terminal-only-tags`, then the body): a package with one rule whose `description` layer opens the `body`.
 
 ## 6. Tags
 
-One official list (`knowledge/tags.list`) names every tag once, with its kind (`stack`, `area`, `workflow`) and its true equivalents (`py` for `python`). Rules, knowledge and skills are matched to the current work through these tags, so a UI should offer only official names.
+One official list (`knowledge/tags.list`) names every tag once, with its kind (`stack`, `area`, `workflow`) and its true equivalents (`py` for `python`). Tags make a package relevant to a session, and reach rules as `tag:<name>` signals, so a UI should offer only official names.
 
 ## 7. Problems
 
-`problems` lists what does not hold together: a brief with no rule, a case whose parent is missing, a rule written twice for the same audience. `--context-export` exits with 1 when the list is not empty, so it can guard a save in an editor or a build.
+`problems` lists what does not hold together: a brief with no rule, a case whose parent is missing, a rule or case written twice, an exit waiting for a signal the code never sends, an exit to a layer that does not exist, `next` from the last layer, a layer nothing reaches, and a deeper layer with no way back out (no `back`, `first` or `discard` on it, on a layer it leads to, or on the whole rule). `--context-export` exits with 1 when the list is not empty, so it can guard a save in an editor or a build.
 
 ## Using this outside a chat window
 
-A system that builds every model request itself (an API layer, a bot backend) does not need Terminal-Only's compaction checks: it knows exactly what it sends. It keeps the rest:
-- Build each request from: rules (brief or expanded by the signals of this request), the case index, matching knowledge titles, and skill descriptions, then the conversation.
-- Give the model tools to open a case, a knowledge entry or a skill by id, rather than putting their full text in every request.
-- Keep ids in what the model sees, so a person reading the request in a UI can tell where each part came from and edit it there.
+A system that builds every model request itself (an API layer, a bot backend) does not need Terminal-Only's compaction checks: it knows exactly what it sends. Per request it:
+- evaluates its signals, steps every rule (section 2), and sends what each rule shows now, with its id;
+- gives the model one tool to report a word exit (rule id, exit number, reason), and applies it on the next step;
+- keeps each session's positions with the session, so a conversation picked up days later stands where it stood.
