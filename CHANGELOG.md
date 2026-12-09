@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): a clone of the harness's own repository is a contributor's (origin under the pinned GitHub account, or memory of theirs already upstream) or a user's; a user's clone keeps the harness's memory in the harness home, never commits it and never shows the owner's goal and notes; --role contributor|user|auto <folder> changes it
+
 - fix(trust): the push of a keep prints inside the review's own output and record, instead of showing as a separate --push-kept run the user seemed to have typed
 
 - fix(library): a session tagged with no stack is offered a stack's knowledge only when it shares an area or workflow, not every stack's entries

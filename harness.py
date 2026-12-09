@@ -5721,7 +5721,7 @@ def sym_range(path, sym):
     return None if note else (lo, hi)
 
 def auto_commit_memory(P):
-    if INSPECT_DIR:
+    if INSPECT_DIR or CLONE_ROLE == "user":
         return
     """In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it: no chat lists these files in its own commits, so they would never travel with the project. Left alone, with a note, on a protected branch, during an unfinished git operation, on a detached HEAD, and when .gitignore hides them."""
     if MODE != "git":
@@ -12322,10 +12322,82 @@ def set_mode(mode):
     CONFIG_PATH = os.path.join(HARNESS_DIR, "config.json")
     GRAPH_PATH = os.path.join(HARNESS_DIR, "graph.json")
     apply_inspect()
+    apply_clone_role()
+
+CLONE_ROLE = ""
+
+
+def roles_path():
+    return os.path.join(home_dir(), "roles.json")
+
+
+def is_harness_clone(root="."):
+    """Whether root is a checkout of the harness's own repository (the folder an install comes from)."""
+    return all(os.path.isfile(os.path.join(root, f)) for f in ("harness.py", "workflow_commands.txt", "run.cmd", "run.sh")) and os.path.isdir(os.path.join(root, "knowledge"))
+
+
+def clone_role(root="."):
+    """contributor or user, for a checkout of the harness's repository on this machine: the role set with --role, else contributor when origin is on GitHub under the account pinned here, or when the upstream already holds harness memory this machine's git identity committed (a contributor's pushed memory); else user."""
+    full = os.path.normcase(os.path.realpath(root))
+    chosen = (load_json(roles_path(), {}) or {}).get(full)
+    if chosen in ("contributor", "user"):
+        return chosen
+    m = re.search(r"github\.com[:/]+([^/\s]+)/", run_git(["remote", "get-url", "origin"])[1])
+    pinned = run_git(["config", "--get", "credential.https://github.com.username"])[1].strip()
+    if m and pinned and m.group(1).lower() == pinned.lower():
+        return "contributor"
+    # Comment (constraint): git var gives the identity commits really get, GIT_AUTHOR_EMAIL included (the trust sandbox sets it), which user.email alone misses
+    email = (re.search(r"<([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1]) or re.search("()", "")).group(1).strip()
+    # Comment (decision): only memory the upstream already has counts, so a user whose harness committed memory locally (the failure this fixes) is not taken for a contributor
+    if email and run_git(["log", "-1", "--format=%H", "--author=<%s>" % email, "@{u}", "--", ".llm_harness"])[1].strip():
+        return "contributor"
+    return "user"
+
+
+def apply_clone_role():
+    """In a user's checkout of the harness's repository (clone_role), the project memory lives in the harness home, so it is never committed there and the owner's tracked goal and notes are never shown as this user's; a contributor's checkout keeps .llm_harness as any project does (docs/plan-isolation.md)."""
+    global CLONE_ROLE, WORKSPACE_NOTES_DIR, WORKSPACE_NOTES_PATH, GOAL_PATH, TREE_HASHES_PATH
+    if CLONE_ROLE == "user":
+        WORKSPACE_NOTES_DIR = ".llm_harness"
+        WORKSPACE_NOTES_PATH, GOAL_PATH, TREE_HASHES_PATH = (os.path.join(WORKSPACE_NOTES_DIR, n) for n in ("notes.md", "goal.md", "tree_hashes.json"))
+    CLONE_ROLE = ""
+    if INSPECT_DIR or MODE != "git" or not is_harness_clone():
+        return
+    # Comment (decision): a user's harness committed memory onto main in their clone of the harness, so the update's pull --ff-only failed and setup suggested git reset --hard (owner, 2026-12-09)
+    CLONE_ROLE = clone_role()
+    if CLONE_ROLE != "user":
+        return
+    full = os.path.normcase(os.path.realpath("."))
+    d = os.path.join(home_dir(), "clones", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(full))[:30] + "-" + hashlib.sha1(full.encode("utf-8")).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    WORKSPACE_NOTES_DIR = d
+    WORKSPACE_NOTES_PATH, GOAL_PATH, TREE_HASHES_PATH = (os.path.join(d, n) for n in ("notes.md", "goal.md", "tree_hashes.json"))
+
+
+def role_cli():
+    """--role contributor|user|auto <harness folder>: the user's own switch for how the harness treats a checkout of its repository on this machine (clone_role); auto goes back to detection."""
+    args = [a for a in sys.argv[1:] if a != "--role"]
+    if len(args) != 2 or args[0].lower() not in ("contributor", "user", "auto") or not os.path.isdir(os.path.expanduser(args[1])):
+        print("usage: harness.py --role contributor|user|auto <harness folder>")
+        return 1
+    role, full = args[0].lower(), os.path.normcase(os.path.realpath(os.path.expanduser(args[1])))
+    with home_lock():
+        reg = load_json(roles_path(), {}) or {}
+        if role == "auto":
+            reg.pop(full, None)
+        else:
+            reg[full] = role
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(roles_path(), reg)
+    print("role for %s: %s" % (full, {"auto": "detected again on each run (contributor when origin is under the GitHub account pinned there, or its upstream holds memory you committed)", "user": "user: the harness keeps its memory for this folder in your harness home and never commits it there", "contributor": "contributor: the harness keeps and commits its memory in .llm_harness there, as in any project"}[role]))
+    return 0
+
 
 def mode_label():
     if MODE != "git":
         return "no-git mode (state in .llm_harness/, git directives off)"
+    if CLONE_ROLE == "user":
+        return "git mode, your own copy of the harness's repository: the harness keeps its memory for it in %s and never commits it here (--role contributor <this folder> if you develop the harness)" % WORKSPACE_NOTES_DIR
     if os.path.normcase(os.path.abspath(HARNESS_DIR)) != os.path.normcase(os.path.abspath(SHARED_DIR)):
         return "git mode, worktree (script numbers shared with the main checkout; sessions, scopes and undo are this folder's own)"
     return "git mode"
@@ -14947,6 +15019,8 @@ def main():
         return rules_cli()
     if "--trust" in sys.argv[1:]:
         return trust_cli()
+    if "--role" in sys.argv[1:]:
+        return role_cli()
     if "--inspect" in sys.argv[1:]:
         return inspect_cli()
     if "--link" in sys.argv[1:]:
