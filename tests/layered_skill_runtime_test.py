@@ -1,5 +1,5 @@
 # /llm_harness/tests/layered_skill_runtime_test.py
-"""Layered skill runtime test: a layered skill imported into a project joins the rules print only once the owner approved it; it shows each rule at its layer with the word exits a chat reports, and waiting rules in one [L1-Layered] index; @RULE_GO moves a rule (a retained layer stays below a deeper one, back returns, the whole rule's exit resets), refuses an exit the rule does not show and a standing rule; a signal exit opens and closes a rule as a failure comes and goes; discard hides a rule for that session only; positions belong to each session; a changed skill waits for approval again and then starts from its first layer; a skill tagged for other work stays out; a standing rule's brief still opens on a failure."""
+"""Layered skill runtime test: a layered skill imported into a project joins the rules print only once the owner approved it; it shows each rule at its layer with the word exits a chat reports, and waiting rules in one [L1-Layered] index; @RULE_GO moves a rule (a retained layer stays below a deeper one, back returns, the whole rule's exit resets), refuses an exit the rule does not show and a standing rule; a signal exit opens and closes a rule as a failure comes and goes; discard hides a rule for that session only; positions belong to each session; a changed skill waits for approval again and then starts from its first layer; a skill tagged for other work stays out; a standing rule's brief still opens on a failure; the user's --rules shows where each session's layered rules stand."""
 import json, os, shutil, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -109,6 +109,9 @@ def main():
     check("then a rule that changed while in use starts again from its first layer", "[ladder/debug] (layer brief, 1 of 3) Fix directly when the cause is proven, then test." in out, out)
     full = run("@RULES")
     check("@RULES lists the layered rules with where they stand", "[ladder/debug] layered: at layer brief" in full and "[ladder/intro] layered: discarded for this session" in full, full[-2000:])
+    p = subprocess.run([sys.executable, os.path.join(INSTALL, "harness.py"), "--workspace", WS, "--rules"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV, timeout=60)
+    lst = p.stdout.decode("utf-8", "replace")
+    check("the user's --rules shows where each session's layered rules stand", "[ladder/debug] alpha: at layer brief (path brief)" in lst and "[ladder/intro] alpha: discarded for this session" in lst and "[ladder/intro] beta: at layer hello" in lst, lst[-1500:])
     shutil.rmtree(TMP, ignore_errors=True)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

@@ -11406,6 +11406,12 @@ def rules_cli():
     for rid, (signals, text) in sorted(cat.items()):
         st = ("discarded for this machine: %s" % mach[rid].get("why")) if rid in mach else ("discarded for this project: %s" % proj[rid].get("why")) if rid in proj else "on"
         print("  [%s] %s | %s" % (rid, st, text[:100] + ("..." if len(text) > 100 else "")))
+    # Comment (decision): owner 2026-12-09 (README "Layered rules", fact 10): where each rule stands is kept per session and shown to the user, so the user's own listing shows every session's layered rule positions
+    rows = [(s, k, p) for s, rec in sorted((load_json(sessions_path(), {}) or {}).items()) for k, p in sorted(((rec or {}).get("layer_pos") or {}).items())]
+    if rows:
+        print("LAYERED RULES (where each session's layered skill rules stand; a chat moves one with @RULE_GO, signals move them on their own, and a new session starts each at its first layer):")
+        for s, k, p in rows:
+            print("  [%s] %s: %s%s" % (k, s, "discarded for this session" if p.get("off") else "at layer %s (path %s)" % (p.get("at"), " > ".join(p.get("path") or [])), ("; " + p["why"]) if p.get("why") else ""))
 
 
 def agent_allow_cli():

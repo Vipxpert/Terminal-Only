@@ -62,7 +62,7 @@ The engine is `layer_view`, `layer_step` and `layer_move` in harness.py; `tests/
 
 In Terminal-Only:
 - The rules print carries the rules of every approved layered skill that fits the session (no tags, or one of the session's tags). A rule with visible text shows as `[skill/rule] (layer <id>, <i> of <n>; <why it last moved>) <texts>`, followed by its word exits; rules waiting unseen for words are gathered into one `[L1-Layered]` index line, and a rule waiting on a signal shows nothing until it moves.
-- A chat reports a word exit with `@RULE_GO <skill/rule> <n> | <why>`. The harness refuses an exit the rule does not show now, a standing rule, and a script without a session; `@RULES` lists where each rule stands. Positions are kept in the session's record.
+- A chat reports a word exit with `@RULE_GO <skill/rule> <n> | <why>`. The harness refuses an exit the rule does not show now, a standing rule, and a script without a session; `@RULES` lists where each rule stands, and the user's `--rules` lists it for every session. Positions are kept in the session's record.
 - A standing rule's brief is decided by the same engine: its two layers, stepped on the signals that hold now.
 - Cases (`@HELP CASE <name>`) and advisory rules (`@RULE_EXPAND`, `@RULE_DISCARD`) keep their own commands; their layered form is for the export and for other systems.
 
