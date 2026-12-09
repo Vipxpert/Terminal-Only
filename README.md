@@ -280,9 +280,15 @@ A skill is a folder with a `SKILL.md` (the Agent Skills format: a `name` and a `
 
 The harness ships no skills of its own yet. Every skill you install is recorded with its source, the commit it was taken from, its author and its license in the `skills.lock.json` of the folder it went to, and `--skills <project folder>` lists them; a skill whose license was not found says so when you install it, so ask its author before you share it.
 
-## Layered rules (decided 2026-12-09, being built)
+## Layered rules (decided 2026-12-09)
 
-Terminal-Only is moving its rules, cases, expandable advice, knowledge and skills onto one mechanism, the layered rule, so that the same files can drive other apps' AI features and be edited in an editor. Until it lands, `python harness.py --context-export` prints today's rules, cases, knowledge, skills and tags as JSON, described in [docs/spec-context-format.md](docs/spec-context-format.md); import comes next.
+Terminal-Only's rules, cases, expandable advice, knowledge and skills are one mechanism, the layered rule, so that the same files can drive other apps' AI features and be edited in an editor. The format is described in [docs/spec-context-format.md](docs/spec-context-format.md). What works:
+- `python harness.py --context-export` prints all of it as layered skills (format `terminal-only-context/2`).
+- `python harness.py --context-import <file.json> [--dry-run]`, run in a project folder, checks a file and writes nothing unless all of it holds. New knowledge entries go to the knowledge inbox. A layered skill becomes a project skill folder holding `layers.json` and a `SKILL.md` that other hosts read, and no chat uses it until you approve it with `--skills approve <name>`. Plain `SKILL.md` skills still install with `--skills install`.
+- An approved layered skill that fits the session shows in the chat's rules print one layer at a time. The chat reports a condition in words with `@RULE_GO <skill/rule> <n> | <why>`, signals move rules on their own, and the harness makes every move.
+- The standing rules keep their text in `workflow_commands.txt`, and their short forms are decided by the same engine. Cases keep `@HELP CASE`, and expandable rules keep `@RULE_EXPAND` and `@RULE_DISCARD`.
+
+Not built yet: the editor and its test mode (fact 11), and other systems reading the format.
 
 What was decided:
 
