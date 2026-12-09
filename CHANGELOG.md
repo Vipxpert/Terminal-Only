@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): the CI wait asks GitHub which workflows are switched on: a workflow disabled there is named and not waited for, and with no active workflow at all the wait lasts 15 seconds (for a deploy service's check) instead of 5 minutes
+
 - feat(roles): a clone of the harness's own repository is a contributor's (origin under the pinned GitHub account, or memory of theirs already upstream) or a user's; a user's clone keeps the harness's memory in the harness home, never commits it and never shows the owner's goal and notes; --role contributor|user|auto <folder> changes it
 
 - fix(trust): the push of a keep prints inside the review's own output and record, instead of showing as a separate --push-kept run the user seemed to have typed

@@ -2619,6 +2619,20 @@ def ci_push_workflows():
     return out
 
 
+def ci_live_workflows(ask, slug, flows, grace, quiet):
+    """Of the checkout's push workflows, the ones GitHub has switched on (a workflow can be disabled there by hand, or by GitHub after 60 days without activity), and the grace time to use: short (quiet) when GitHub lists no active workflow at all, since only an outside service such as a deploy could then post a check. Unchanged when GitHub cannot be asked."""
+    data, _ = ask("repos/%s/actions/workflows?per_page=100" % slug)
+    if not isinstance(data, dict) or not isinstance(data.get("workflows"), list):
+        return flows, grace
+    state = dict((os.path.basename(w.get("path") or ""), w.get("state") or "") for w in data["workflows"] if isinstance(w, dict))
+    off = [f for f in flows if state.get(f, "active") != "active"]
+    if off:
+        print("  [CI] %s is switched off on GitHub (%s), so pushes do not run it; switch it on in the repository's Actions tab if it should" % (", ".join(off), ", ".join(sorted(set(state[f] for f in off)))))
+    if not any(s == "active" for s in state.values()):
+        grace = min(grace, quiet)
+    return [f for f in flows if f not in off], grace
+
+
 def ci_none_text(sha, waited, flows, page):
     """The CI wait's last line when no check showed: what GitHub answered, and with push workflows in the checkout, why they may not have run."""
     told = "GitHub answered %d check run(s) and %d status(es) on this commit, %d of them older than the push" % (CI_LAST.get("runs", 0), CI_LAST.get("statuses", 0), CI_LAST.get("older", 0))
@@ -2699,6 +2713,10 @@ def ci_wait(remote, sha):
     seen, last = {}, start
     try:
         ask, rows, why = ci_first_ask(slug, sha, since, unsigned)
+        if rows is not None and not rows:
+            # Comment (decision): tests.yml was disabled on GitHub, yet the wait gave it five minutes because the file is in the checkout (owner, 2026-12-09); GitHub's own list of workflows says which are switched on
+            flows, grace = ci_live_workflows(ask, slug, flows, grace, num("GRACE_NO_ACTIONS", 15))
+            long_grace = max(grace, num("GRACE_WORKFLOWS", 300)) if flows else grace
         while True:
             if rows is None:
                 print("  [CI] could not ask GitHub (%s); follow the checks at %s" % (why, page))

@@ -54,8 +54,12 @@ class Api(http.server.BaseHTTPRequestHandler):
             return self.reply(401, {"message": "Bad credentials"})
         if st["mode"] == "limit":
             return self.reply(403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0"})
+        if self.path.split("?")[0].endswith("/actions/workflows"):
+            return self.reply(200, {"workflows": [{"path": ".github/workflows/tests.yml", "state": "disabled_manually" if st["mode"] == "disabled" else "active"}]})
         if self.path.split("?")[0].endswith("/status"):
             return self.reply(200, {"statuses": []})
+        if st["mode"] == "disabled":
+            return self.reply(200, {"check_runs": []})
         if st["mode"] == "none":
             return self.reply(200, {"check_runs": []})
         st["n"] += 1
@@ -199,6 +203,11 @@ def main():
         rest["LLM_HARNESS_CI_GRACE_WORKFLOWS"] = "3"
         out, auth = api_push(12, "none", True)
         check("with a push workflow in the checkout, no check means a longer wait and a reason, never 'no CI'", "though tests.yml here runs on pushes" in out and "[CI NONE]" in out and "0 check run(s)" in out and "nothing to wait for" not in out, out)
+        rest["LLM_HARNESS_CI_GRACE_WORKFLOWS"] = "30"
+        rest["LLM_HARNESS_CI_GRACE_NO_ACTIONS"] = "1"
+        began = time.time()
+        out, auth = api_push(13, "disabled", True)
+        check("a workflow switched off on GitHub is named and not waited for", "tests.yml is switched off on GitHub (disabled_manually)" in out and "nothing to wait for" in out and "[CI NONE]" not in out and time.time() - began < 20, out)
         srv.shutdown()
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
