@@ -228,6 +228,8 @@ def main():
     wenv.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")
     out = subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--swarm-watch", "w1", "--once"], cwd=proj, env=wenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     check("--swarm-watch on a removed worker shows its kept history", "w1 second" in out, out)
+    out = subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--swarm-watch", "--once"], cwd=proj, env=wenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    check("--swarm-watch with no worker named follows every worker in one window", "ALL WORKERS" in out and "Swarm worker w1" in out and "Swarm worker w2" in out and "w1: closed" in out and "w2: closed" in out, out)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 

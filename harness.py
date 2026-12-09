@@ -6236,14 +6236,151 @@ def swarm_watch_status(w, rd, inflight):
     return "idle: its run ended; waits for a leader message (%ds)" % ago
 
 
+def swarm_watch_all_open(roster):
+    """The combined watcher window (--swarm-watch with no worker named), opened once two or more workers are open, so the owner follows them all in one place; one per project, reused while it runs. -> its process id, or None."""
+    # Comment (decision): the owner asked for one window that combines every worker's watch once there are two or more (2026-12-09)
+    if os.name != "nt" or os.environ.get("LLM_HARNESS_SWARM_WATCH") == "0":
+        return None
+    if sum(1 for w in roster.values() if w.get("state") in ("running", "paused")) < 2:
+        return None
+    path = os.path.join(SHARED_DIR, "swarm", "watch-all.json")
+    rec = load_json(path, {}) or {}
+    if rec.get("pid") and pid_alive(rec["pid"]):
+        return rec["pid"]
+    try:
+        pid = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-watch"], creationflags=0x00000010 | 0x00000200).pid
+    except OSError:
+        return None
+    save_json(path, {"pid": pid})
+    return pid
+
+
+def _watch_short(status):
+    """A worker's status line cut to a word and its seconds, for the combined window's status row."""
+    word = "thinking" if "thinking" in status else status.split(":")[0].split(" ")[0]
+    m = re.search(r"(\d+)s", status)
+    return word + (" %ss" % m.group(1) if m else "")
+
+
+def _vt_on():
+    """Whether this console takes VT escape sequences (turned on here for a Windows console)."""
+    if not sys.stdout.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        return bool(k.GetConsoleMode(h, ctypes.byref(mode))) and bool(k.SetConsoleMode(h, mode.value | 0x0004))
+    except Exception:
+        return False
+
+
+class _WatchScreen:
+    """A watcher console: a label pinned to the top two rows and a status row pinned to the bottom, with the output scrolling between them (a VT scroll region, redrawn when the window is resized); plain printing where the console cannot do that."""
+    # Comment (decision): the owner asked for a label at a fixed place saying what each window is (2026-12-09); a scroll region keeps it in view however much the worker prints
+    def __init__(self):
+        self.fancy = _vt_on()
+        self.size, self.head, self.status, self.width, self.said = None, ("", ""), "", 0, False
+
+    def _row(self, r, text, style):
+        sys.stdout.write("\x1b7\x1b[%d;1H\x1b[2K%s%s\x1b[0m\x1b8" % (r, style, text[:max(self.size.columns - 1, 10)]))
+
+    def _layout(self):
+        import shutil
+        size = shutil.get_terminal_size((100, 30))
+        if size != self.size:
+            self.size = size
+            sys.stdout.write("\x1b[2J\x1b[3;%dr\x1b[%d;1H" % (size.lines - 1, size.lines - 1))
+            self._row(1, self.head[0], "\x1b[7m")
+            self._row(2, self.head[1], "\x1b[1m")
+            self._row(size.lines, self.status, "\x1b[7m")
+
+    def header(self, a, b):
+        if (a, b) == self.head:
+            return
+        self.head = (a, b)
+        if self.fancy:
+            self._layout()
+            self._row(1, a, "\x1b[7m")
+            self._row(2, b, "\x1b[1m")
+            sys.stdout.flush()
+        elif not self.said:
+            self.said = True
+            print(a + "\n" + b)
+
+    def show(self, text):
+        if self.fancy:
+            self._layout()
+        elif self.width:
+            sys.stdout.write("\r" + " " * self.width + "\r")
+            self.width = 0
+        print(text)
+        sys.stdout.flush()
+
+    def state(self, line):
+        self.status = line
+        if self.fancy:
+            self._layout()
+            self._row(self.size.lines, line, "\x1b[7m")
+        else:
+            # Comment (constraint): without VT the status line is redrawn in place with a carriage return, so show() wipes it before anything else prints, and it stays under 80 columns so a narrow console does not wrap it
+            line = line[:79]
+            sys.stdout.write("\r" + line.ljust(self.width))
+            self.width = max(self.width, len(line))
+        sys.stdout.flush()
+
+
+class _WatchTrack:
+    """What one watcher has shown of one worker: scripts seen and started, its state and how much of its host log."""
+    def __init__(self, name):
+        self.name, self.seen, self.started, self.state, self.logpos, self.told = name, set(), {}, None, 0, False
+
+    def step(self, w, tag=False):
+        """-> (new text blocks since the last step, its runs folder, its in-flight claims); tag names the worker in each block, for the combined window."""
+        out, lab = [], ("[%s] " % self.name if tag else "")
+        if w.get("state") != self.state:
+            self.state = w.get("state")
+            out.append("\n=== %s %s: %s ===" % (time.strftime("%H:%M:%S"), self.name, self.state))
+        rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+        infl = load_json(os.path.join(w.get("git_dir") or "", "llm_harness", "inflight.json"), {}) or {}
+        for k, v in infl.items():
+            if k not in self.started and pid_alive(int(v.get("pid") or 0)):
+                self.started[k] = v
+                out.append("\n--- %s %sscript started ---\n%s" % (time.strftime("%H:%M:%S", time.localtime(v.get("started") or time.time())), lab, _watch_pad(v.get("payload") or "(its text shows when it ends)")))
+        for f in (sorted(os.listdir(rd)) if os.path.isdir(rd) else []):
+            if f in self.seen or not f.endswith(".json") or f.startswith("side_"):
+                continue
+            run = load_json(os.path.join(rd, f), {}) or {}
+            if not run:
+                continue
+            self.seen.add(f)
+            b = swarm_run_text(os.path.join(rd, f), run, finished_only=run.get("key") in self.started and bool(self.started[run.get("key")].get("payload")))
+            out.append(b.replace("\n--- ", "\n--- " + lab, 1))
+        hist = os.path.join(SHARED_DIR, "swarm", self.name + ".history.txt")
+        if not os.path.isdir(rd) and not self.seen and not self.told and os.path.isfile(hist):
+            self.told = True
+            out.append(open(hist, encoding="utf-8").read())
+        log = w.get("log")
+        if log and os.path.isfile(log) and os.path.getsize(log) > self.logpos:
+            with open(log, "rb") as fh:
+                fh.seek(self.logpos)
+                chunk = fh.read()
+            self.logpos += len(chunk)
+            out.append("\n--- %s%s's own output ---\n%s" % (lab, w.get("host"), _watch_pad(chunk.decode("utf-8", "replace"))))
+        return out, rd, infl
+
+
 def swarm_watch_cli():
-    """harness.py --workspace <leader's project> --swarm-watch <worker> [--once]: shows in this console, as it happens, each harness script the worker starts, the harness's answer when it ends, its host's own output, and a status line (working, thinking, idle, paused) that updates every second; read-only, so closing the window does not stop the worker, and the window stays open after the worker closes, as its record. A worker whose worktree is gone shows its kept history. The leader opens one per worker (swarm_watch_open)."""
+    """harness.py --workspace <leader's project> --swarm-watch [<worker>] [--once]: shows in this console, as it happens, each harness script the worker starts, the harness's answer when it ends and its host's own output, under a pinned label naming the window and above a pinned status row (working, thinking, idle, paused) that updates every second; with no worker named it follows every worker of the project in one window, each block tagged with its name. Read-only: closing the window stops no worker, and the window stays open after its worker closes, as its record. A worker whose worktree is gone shows its kept history. The leader opens one per worker (swarm_watch_open) and the combined one once two are open (swarm_watch_all_open)."""
     args = sys.argv[1:]
     i = args.index("--swarm-watch")
     name = args[i + 1] if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
     err = enter_workspace(arg_value("--workspace"))
-    if err or not name:
-        print("usage: harness.py --workspace <leader's project> --swarm-watch <worker> [--once] | %s" % (err or "name the worker"))
+    if err:
+        print("usage: harness.py --workspace <leader's project> --swarm-watch [<worker>] [--once] | %s" % err)
         return
     once = "--once" in args
     try:
@@ -6253,63 +6390,56 @@ def swarm_watch_cli():
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.kernel32.SetConsoleTitleW("swarm worker " + name)
+            ctypes.windll.kernel32.SetConsoleTitleW(("swarm worker " + name) if name else "swarm: all workers")
         except Exception:
             pass
-    hist = os.path.join(SHARED_DIR, "swarm", name + ".history.txt")
-    seen, started, state, logpos, width, told = set(), {}, None, 0, 0, False
-    print("Watching swarm worker %s (read-only: closing this window does not stop it)" % name)
+    scr = None if once else _WatchScreen()
+    tracks, t0, closed_said = {}, time.time(), False
     while True:
-        w = (load_json(swarm_path(), {}) or {}).get(name)
-        if not w:
-            print(open(hist, encoding="utf-8").read() if os.path.isfile(hist) else "No worker named %s on this project's swarm roster." % name)
-            return
-        out = []
-        if w.get("state") != state:
-            state = w.get("state")
-            out.append("\n=== %s %s: %s ===" % (time.strftime("%H:%M:%S"), name, state))
-        rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
-        infl = load_json(os.path.join(w.get("git_dir") or "", "llm_harness", "inflight.json"), {}) or {}
-        for k, v in infl.items():
-            if k not in started and pid_alive(int(v.get("pid") or 0)):
-                started[k] = v
-                out.append("\n--- %s script started ---\n%s" % (time.strftime("%H:%M:%S", time.localtime(v.get("started") or time.time())), _watch_pad(v.get("payload") or "(its text shows when it ends)")))
-        for f in (sorted(os.listdir(rd)) if os.path.isdir(rd) else []):
-            if f in seen or not f.endswith(".json") or f.startswith("side_"):
+        roster = load_json(swarm_path(), {}) or {}
+        if name:
+            if name not in roster:
+                hist = os.path.join(SHARED_DIR, "swarm", name + ".history.txt")
+                print(open(hist, encoding="utf-8").read() if os.path.isfile(hist) else "No worker named %s on this project's swarm roster." % name)
+                return
+            tracks.setdefault(name, _WatchTrack(name))
+        else:
+            for n, w in roster.items():
+                if n not in tracks and (once or w.get("state") in ("running", "paused") or (w.get("started") or 0) >= t0):
+                    tracks[n] = _WatchTrack(n)
+        names = sorted(tracks, key=lambda n: (roster.get(n) or {}).get("started") or 0)
+        out, longs, shorts = [], [], []
+        for n in names:
+            w = roster.get(n)
+            if not w:
                 continue
-            run = load_json(os.path.join(rd, f), {}) or {}
-            if not run:
-                continue
-            seen.add(f)
-            out.append(swarm_run_text(os.path.join(rd, f), run, finished_only=run.get("key") in started and bool(started[run.get("key")].get("payload"))))
-        if not os.path.isdir(rd) and not seen and not told and os.path.isfile(hist):
-            told = True
-            out.append(open(hist, encoding="utf-8").read())
-        log = w.get("log")
-        if log and os.path.isfile(log) and os.path.getsize(log) > logpos:
-            with open(log, "rb") as fh:
-                fh.seek(logpos)
-                chunk = fh.read()
-            logpos += len(chunk)
-            out.append("\n--- %s's own output ---\n%s" % (w.get("host"), _watch_pad(chunk.decode("utf-8", "replace"))))
-        if out or once or state == "closed":
-            # Comment (constraint): the status line is redrawn in place with a carriage return, so it is wiped before anything else prints, and kept under 80 columns so a narrow console does not wrap it
-            if width:
-                sys.stdout.write("\r" + " " * width + "\r")
-                width = 0
+            o, rd, infl = tracks[n].step(w, tag=not name)
+            out += o
+            longs.append(swarm_watch_status(w, rd, infl))
+            shorts.append("%s: %s" % (n, _watch_short(longs[-1])))
+        if name:
+            w = roster[name]
+            head = (" SWARM WORKER %s  |  %s  |  leader %s  |  branch %s" % (name, w.get("host"), w.get("leader"), w.get("branch")),
+                    " aim: %s  |  read-only: closing this window does not stop the worker" % (w.get("aim") or "(not recorded)"))
+            status = longs[0] if longs else ""
+        else:
+            head = (" SWARM: ALL WORKERS of this project in one window (%d followed)  |  read-only" % len(names),
+                    " each block is tagged [worker]; every worker also has a window of its own")
+            status = " | ".join(shorts) or "no worker open yet"
+        line = "  [%s] %s" % (time.strftime("%H:%M:%S"), status)
+        if once:
+            print(head[0])
             if out:
                 print("\n".join(out))
-        line = "  [%s] %s" % (time.strftime("%H:%M:%S"), swarm_watch_status(w, rd, infl))
-        if once:
             print(line)
             return
-        if state == "closed":
-            print("\nThe worker is closed. This window stays open as its record; close it when you are done.")
-            while True:
-                time.sleep(3600)
-        sys.stdout.write("\r" + line.ljust(width))
-        sys.stdout.flush()
-        width = max(len(line), width)
+        scr.header(*head)
+        if out:
+            scr.show("\n".join(out))
+        if name and tracks[name].state == "closed" and not closed_said:
+            closed_said = True
+            scr.show("\nThe worker is closed. This window stays open as its record; close it when you are done.")
+        scr.state(line)
         time.sleep(1)
 
 
@@ -6355,12 +6485,13 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
     roster = load_json(swarm_path(), {}) or {}
-    entry = {"leader": me, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
+    entry = {"leader": me, "aim": aim, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
     pid, err = swarm_spawn(cmd, wt["path"], env, log)
     entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
     if pid:
         entry["watch_pid"] = swarm_watch_open(name, entry)
+        entry["watch_all_pid"] = swarm_watch_all_open(dict(roster, **{name: entry}))
     roster[name] = entry
     save_json(swarm_path(), roster)
     reg[name]["swarm"] = {"host": host, "branch": wt["branch"], "worktree": wt["path"]}
@@ -6370,7 +6501,8 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
         print("  [WORKER NOT STARTED] %s: %s could not start (%s); its session, worktree and branch are set up: close it with @SESSION_END %s" % (name, exe, entry.get("error"), name))
         return
     print("  [WORKER OPENED] %s on %s (process %d) in %s, branch %s: it claims session %s itself and reports to you with @MESSAGE; its output goes to %s; close it with @SESSION_END %s" % (name, host, entry["pid"], wt["path"], wt["branch"], name, log, name))
-    print("  [WATCH] %s: %s" % (name, "a window on the user's screen shows each script it sends and the harness's answer" if entry.get("watch_pid") else "the user can watch it with: python \"%s\" --workspace \"%s\" --swarm-watch %s" % (os.path.abspath(__file__), os.path.abspath("."), name)))
+    print("  [WATCH] %s: %s%s" % (name, "a window on the user's screen shows each script it sends and the harness's answer" if entry.get("watch_pid") else "the user can watch it with: python \"%s\" --workspace \"%s\" --swarm-watch %s" % (os.path.abspath(__file__), os.path.abspath("."), name),
+                                  "; with two or more workers open, one more window follows them all together" if entry.get("watch_all_pid") else ""))
 
 
 def swarm_pause(me, name, text):
