@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): after a push to GitHub, at the user's terminal, the harness waits until the CI/CD checks the push started (GitHub Actions jobs and the check runs and commit statuses deploy services post) are done and says how they ended; any key or Ctrl+C stops the wait, never the checks; a chat's run only names the checks page; `LLM_HARNESS_PUSH_WAIT=0` turns it off
+
 - feat(sessions): in git mode the footer lists every session with unfinished work (changed files in its scope not committed, files it waits on, work it handed out or holds, a worker branch not merged) with its name, aim and chat address, and counts the changed files no session holds
 
 - feat(swarm): with Windows Terminal, every worker's watcher is a tab of one window per project (`wt -w <window> new-tab`), the all-workers view keeps a window of its own, and a watcher still open is reused rather than opened twice; `LLM_HARNESS_SWARM_WT=0` keeps separate console windows

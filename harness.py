@@ -2474,6 +2474,114 @@ def run_git_network(args, timeout=120, quiet=False):
     except OSError:
         return 127, "", "git not found"
 
+def _iso_time(s):
+    """Seconds since the epoch for GitHub's '2026-12-09T10:00:00Z', 0 when missing or unreadable."""
+    import calendar
+    try:
+        return calendar.timegm(time.strptime((s or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return 0
+
+
+CI_PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
+CI_BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "error")
+
+
+def ci_checks(slug, sha, since):
+    """The checks GitHub reports on one commit, newer than since: check runs (GitHub Actions jobs and the deploy services that post checks) and commit statuses (the services that post those). -> ([(key, name, state, url)], None), or (None, why) when GitHub could not be asked."""
+    rc, out, err = run_gh(["api", "repos/%s/commits/%s/check-runs?per_page=100" % (slug, sha)])
+    if rc:
+        return None, ((err or out).strip().splitlines() or ["gh exit code %d" % rc])[-1]
+    rows = []
+    try:
+        for c in json.loads(out).get("check_runs") or []:
+            t = _iso_time(c.get("started_at"))
+            if t and t < since:
+                continue
+            state = (c.get("conclusion") or "done") if c.get("status") == "completed" else (c.get("status") or "queued")
+            rows.append(("check:%s" % c.get("id"), c.get("name") or "check", state, c.get("html_url") or c.get("details_url") or ""))
+        rc, out, _ = run_gh(["api", "repos/%s/commits/%s/status" % (slug, sha)])
+        for s in (json.loads(out).get("statuses") or []) if rc == 0 else []:
+            t = _iso_time(s.get("updated_at") or s.get("created_at"))
+            if t and t < since:
+                continue
+            rows.append(("status:%s" % s.get("context"), s.get("context") or "status", s.get("state") or "pending", s.get("target_url") or ""))
+    except (ValueError, AttributeError):
+        return None, "GitHub's answer was not the JSON expected"
+    return rows, None
+
+
+def _ci_key_wait(seconds):
+    """Sleeps up to seconds. -> True when the user pressed a key (Enter where keys are line-buffered)."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if os.name == "nt":
+            import msvcrt
+            if msvcrt.kbhit():
+                msvcrt.getch()
+                return True
+        elif sys.stdin.isatty():
+            import select
+            if select.select([sys.stdin], [], [], 0)[0]:
+                sys.stdin.readline()
+                return True
+        time.sleep(min(0.2, max(0.0, end - time.time())))
+    return False
+
+
+def ci_wait(remote, sha):
+    """After a push to GitHub: wait at the user's terminal until the CI/CD checks the push started (deployment included) are done, then say how they ended; a key or Ctrl+C stops the wait, never the checks. In a chat's run, or with no terminal, it only names where to follow them. LLM_HARNESS_PUSH_WAIT=0 turns it off and =1 waits even with no terminal (tests); LLM_HARNESS_CI_POLL, _GRACE, _SETTLE and _MAX set the timing in seconds."""
+    # Comment (decision): the owner wants a push to end only when the CI/CD flow it starts, deployment included, has finished, unless they stop the wait from the keyboard (2026-12-09); git push returns as soon as the remote has the commits, and GitHub starts the checks afterwards on its own
+    mode = os.environ.get("LLM_HARNESS_PUSH_WAIT", "")
+    if mode == "0" or not sha:
+        return
+    m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", run_git(["remote", "get-url", remote])[1].strip())
+    if not m:
+        return
+    slug = "%s/%s" % (m.group(1), m.group(2))
+    page = "https://github.com/%s/commit/%s/checks" % (slug, sha)
+    # Comment (constraint): a chat's run is a host tool call that no one can stop from a keyboard, and a pasted script still has the console on stdout, so the terminal test is on stdout
+    if mode != "1" and (agent_mode() or not sys.stdout.isatty()):
+        print("  [CI] GitHub's checks for this push (CI and deployment) show at %s; not waited for here, since no one is at a terminal to stop the wait" % page)
+        return
+    num = lambda name, dflt: float(os.environ.get("LLM_HARNESS_CI_" + name) or dflt)
+    poll, grace, settle, cap = num("POLL", 10), num("GRACE", 60), num("SETTLE", 20), num("MAX", 3600)
+    start = time.time()
+    since = start - 60
+    print("  [CI] waiting for the checks GitHub runs on %s (%s), deployment included; press any key or Ctrl+C to stop waiting (they go on either way): %s" % (sha[:7], slug, page))
+    seen, last = {}, start
+    try:
+        while True:
+            rows, why = ci_checks(slug, sha, since)
+            if rows is None:
+                print("  [CI] could not ask GitHub (%s); follow the checks at %s" % (why, page))
+                return
+            for key, name, state, url in rows:
+                if seen.get(key, (None,))[0] != state:
+                    seen[key] = (state, name, url)
+                    last = time.time()
+                    print("  [CI] %s %s: %s%s" % (time.strftime("%H:%M:%S"), name, state, "" if state in CI_PENDING else "  " + url))
+            now = time.time()
+            if not seen and now - start >= grace:
+                print("  [CI] no check started on %s within %ds: nothing to wait for (this push starts no CI or deployment that reports to GitHub)" % (sha[:7], grace))
+                return
+            # Comment (order): one workflow can start another when it ends (a deploy after a build), so all-done counts only after a quiet spell
+            if seen and all(s not in CI_PENDING for s, _, _ in seen.values()) and now - last >= settle:
+                bad = [(n, s, u) for s, n, u in seen.values() if s in CI_BAD]
+                if bad:
+                    print("  [CI FAILED] %s; the push itself went through" % "; ".join("%s: %s %s" % b for b in bad))
+                else:
+                    print("  [CI PASSED] %d check(s) on %s finished, none failed" % (len(seen), sha[:7]))
+                return
+            if now - start >= cap:
+                print("  [CI] still running after %d min; stopped waiting: %s" % (cap // 60, page))
+                return
+            if _ci_key_wait(poll):
+                raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        print("  [CI WAIT STOPPED] by you; the checks go on: %s" % page)
+
+
 def run_repo_ops(ops):
     """@GIT_BRANCH, @GIT_WORKTREE and @GIT_TAG, each through repo_guard; merging and pushing stay with the user."""
     print("\n=== REPOSITORY ACTIONS ===")
@@ -2610,6 +2718,7 @@ def run_repo_ops(ops):
             if rc == 0:
                 print("  [PUSHED] %s%s" % (shown, " (%d commit(s): %s)" % (len(ahead), ", ".join(c.split()[0] for c in ahead[:6])) if ahead else ""))
                 print("  -> published; take it back with a revert commit, never a forced push")
+                ci_wait(remote, run_git(["rev-parse", ("refs/tags/%s^{commit}" % tag) if tag else "HEAD"])[1].strip())
             elif re.search(r"rejected|non-fast-forward|fetch first", text):
                 print("  [PUSH REJECTED] the remote has commits this branch lacks (someone pushed first). Nothing was forced: bring them in first, then push again.")
                 return False
