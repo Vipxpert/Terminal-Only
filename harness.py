@@ -2578,22 +2578,52 @@ def ci_checks(slug, sha, since, ask=None):
     if data is None:
         return None, why
     rows = []
+    CI_LAST.update(runs=0, older=0, statuses=0)
     try:
         for c in data.get("check_runs") or []:
+            CI_LAST["runs"] += 1
             t = _iso_time(c.get("started_at"))
             if t and t < since:
+                CI_LAST["older"] += 1
                 continue
             state = (c.get("conclusion") or "done") if c.get("status") == "completed" else (c.get("status") or "queued")
             rows.append(("check:%s" % c.get("id"), c.get("name") or "check", state, c.get("html_url") or c.get("details_url") or ""))
         sdata, _ = ask("repos/%s/commits/%s/status" % (slug, sha))
         for s in (sdata or {}).get("statuses") or []:
+            CI_LAST["statuses"] += 1
             t = _iso_time(s.get("updated_at") or s.get("created_at"))
             if t and t < since:
+                CI_LAST["older"] += 1
                 continue
             rows.append(("status:%s" % s.get("context"), s.get("context") or "status", s.get("state") or "pending", s.get("target_url") or ""))
     except (ValueError, AttributeError):
         return None, "GitHub's answer was not the JSON expected"
     return rows, None
+
+
+CI_LAST = {}
+
+
+def ci_push_workflows():
+    """The GitHub Actions workflow files of this checkout that name push among their triggers (a plain word search, so a rough guess). -> their file names."""
+    d, out = os.path.join(".github", "workflows"), []
+    try:
+        for n in sorted(os.listdir(d)):
+            if n.endswith((".yml", ".yaml")):
+                with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                    if re.search(r"\bpush\b", f.read()):
+                        out.append(n)
+    except OSError:
+        pass
+    return out
+
+
+def ci_none_text(sha, waited, flows, page):
+    """The CI wait's last line when no check showed: what GitHub answered, and with push workflows in the checkout, why they may not have run."""
+    told = "GitHub answered %d check run(s) and %d status(es) on this commit, %d of them older than the push" % (CI_LAST.get("runs", 0), CI_LAST.get("statuses", 0), CI_LAST.get("older", 0))
+    if flows:
+        return "  [CI NONE] GitHub reports no check on %s after %ds, though %s here should run on this push (%s): Actions may be off for the repository or the account, the workflow's branch or path filters may skip this push, or GitHub is slow to start it; see %s" % (sha[:7], waited, ", ".join(flows[:3]), told, page)
+    return "  [CI] no check started on %s within %ds: nothing to wait for (this push starts no CI or deployment that reports to GitHub)%s" % (sha[:7], waited, " (%s)" % told if CI_LAST.get("runs") or CI_LAST.get("statuses") else "")
 
 
 def ci_first_ask(slug, sha, since, unsigned):
@@ -2641,7 +2671,7 @@ def _ci_key_wait(seconds):
 
 
 def ci_wait(remote, sha):
-    """After a push to GitHub: wait at the user's terminal until the CI/CD checks the push started (deployment included) are done, then say how they ended; a key or Ctrl+C stops the wait, never the checks. In a chat's run, or with no terminal, it only names where to follow them. LLM_HARNESS_PUSH_WAIT=0 turns it off and =1 waits even with no terminal (tests); LLM_HARNESS_CI_POLL, _POLL_UNSIGNED, _GRACE, _SETTLE and _MAX set the timing in seconds. GitHub is asked through gh, or, when gh is missing or fails, through its REST API with the sign-in git keeps (ci_first_ask)."""
+    """After a push to GitHub: wait at the user's terminal until the CI/CD checks the push started (deployment included) are done, then say how they ended; a key or Ctrl+C stops the wait, never the checks. In a chat's run, or with no terminal, it only names where to follow them. LLM_HARNESS_PUSH_WAIT=0 turns it off and =1 waits even with no terminal (tests); LLM_HARNESS_CI_POLL, _POLL_UNSIGNED, _GRACE (_GRACE_WORKFLOWS when the checkout has workflows that run on pushes), _SETTLE and _MAX set the timing in seconds. GitHub is asked through gh, or, when gh is missing or fails, through its REST API with the sign-in git keeps (ci_first_ask)."""
     # Comment (decision): the owner wants a push to end only when the CI/CD flow it starts, deployment included, has finished, unless they stop the wait from the keyboard (2026-12-09); git push returns as soon as the remote has the commits, and GitHub starts the checks afterwards on its own
     mode = os.environ.get("LLM_HARNESS_PUSH_WAIT", "")
     if mode == "0" or not sha:
@@ -2659,7 +2689,11 @@ def ci_wait(remote, sha):
     # Comment (constraint): GitHub allows 60 unsigned requests an hour and each look makes two, so an unsigned wait looks once a minute (LLM_HARNESS_CI_POLL_UNSIGNED)
     poll, grace, settle, cap, unsigned = num("POLL", 10), num("GRACE", 60), num("SETTLE", 20), num("MAX", 3600), num("POLL_UNSIGNED", 60)
     start = time.time()
-    since = start - 60
+    # Comment (decision): runs are compared with this machine's clock, so a clock a minute ahead of GitHub's hid every run of the push; ten minutes still drops the runs of an earlier push of the same commit
+    since = start - 600
+    # Comment (decision): a push to main that runs tests.yml ended with 'this push starts no CI' after 60s (2026-12-09); when the checkout has workflows that run on pushes, the wait gives GitHub longer and says what it answered instead of claiming there is no CI
+    flows = ci_push_workflows()
+    long_grace, told = (max(grace, num("GRACE_WORKFLOWS", 300)) if flows else grace), False
     print("  [CI] waiting for the checks GitHub runs on %s (%s), deployment included; press any key or Ctrl+C to stop waiting (they go on either way): %s" % (sha[:7], slug, page))
     seen, last = {}, start
     try:
@@ -2674,9 +2708,12 @@ def ci_wait(remote, sha):
                     last = time.time()
                     print("  [CI] %s %s: %s%s" % (time.strftime("%H:%M:%S"), name, state, "" if state in CI_PENDING else "  " + url))
             now = time.time()
-            if not seen and now - start >= grace:
-                print("  [CI] no check started on %s within %ds: nothing to wait for (this push starts no CI or deployment that reports to GitHub)" % (sha[:7], grace))
+            if not seen and now - start >= long_grace:
+                print(ci_none_text(sha, now - start, flows, page))
                 return
+            if not seen and now - start >= grace and not told:
+                told = True
+                print("  [CI] no check on %s yet, though %s here runs on pushes; waiting up to %ds in all for GitHub to start it" % (sha[:7], ", ".join(flows[:3]), long_grace))
             # Comment (order): one workflow can start another when it ends (a deploy after a build), so all-done counts only after a quiet spell
             if seen and all(s not in CI_PENDING for s, _, _ in seen.values()) and now - last >= settle:
                 bad = [(n, s, u) for s, n, u in seen.values() if s in CI_BAD]

@@ -56,10 +56,12 @@ class Api(http.server.BaseHTTPRequestHandler):
             return self.reply(403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0"})
         if self.path.split("?")[0].endswith("/status"):
             return self.reply(200, {"statuses": []})
+        if st["mode"] == "none":
+            return self.reply(200, {"check_runs": []})
         st["n"] += 1
         done = st["n"] >= 2
         run = {"id": 9, "name": "build", "status": "completed" if done else "in_progress", "conclusion": "success" if done else None,
-               "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "html_url": "https://github.com/o/r/runs/9"}
+               "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - (300 if st["mode"] == "skew" else 0))), "html_url": "https://github.com/o/r/runs/9"}
         self.reply(200, {"check_runs": [run]})
 
     def reply(self, code, body, headers=None):
@@ -179,6 +181,14 @@ def main():
         check("an unsigned 404 says the repository is probably private", "probably private" in out and "/checks" in out, out)
         out, auth = api_push(10, "limit", False)
         check("a spent rate limit ends the wait with the checks link", "limit for unsigned requests ran out" in out and "/checks" in out, out)
+        out, auth = api_push(11, "skew", True)
+        check("a run stamped minutes before this machine's clock still counts", "[CI PASSED] 1 check(s)" in out, out)
+        os.makedirs(os.path.join(ws, ".github", "workflows"))
+        open(os.path.join(ws, ".github", "workflows", "tests.yml"), "w").write("on:\n  push:\n    branches: [work]\n")
+        git(ws, "add", "-A")
+        rest["LLM_HARNESS_CI_GRACE_WORKFLOWS"] = "3"
+        out, auth = api_push(12, "none", True)
+        check("with a push workflow in the checkout, no check means a longer wait and a reason, never 'no CI'", "though tests.yml here runs on pushes" in out and "[CI NONE]" in out and "0 check run(s)" in out and "nothing to wait for" not in out, out)
         srv.shutdown()
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): the CI wait no longer says a push starts no CI when the checkout has workflows that run on pushes: it waits up to 5 minutes for GitHub to start them, then says what GitHub answered and why they may not have run; runs stamped by a clock a few minutes off still count
+
 - fix(trust): keep with push (p in --trust review) runs the push and its CI wait on the harness the keep just installed, so a fix to pushing works on that same keep instead of one push later
 
 - fix(git): the CI wait after a push works without gh: it asks GitHub's REST API directly, signed with the GitHub sign-in git already keeps (read through git's credential helpers with every prompt and window switched off, never erased or stored), unsigned once a minute when there is none, and says when the repository looks private or the unsigned rate limit ran out
