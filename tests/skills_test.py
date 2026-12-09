@@ -1,6 +1,6 @@
 # /llm_harness/tests/skills_test.py
 """Local skills (docs/plan-library.md milestone 2): @PLAYBOOK lists the skills of the project, personal and harness layers that fit the session's tags and opens one or one of its files (never outside it); a same-name skill in a lower layer is hidden with a note; a project skill's terminal-only-replaces hides a global one; the light quality check names a wrong name, a missing description and a missing referenced file; the footer's [LIBRARY] skills line uses the knowledge ledger (named once, again when the skill changes); the owner's --skills switches hide a layer or one global skill."""
-import os, subprocess, sys, tempfile
+import contextlib, importlib.util, io, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -48,6 +48,26 @@ def skills_line(out):
     return "\n".join(l for l in out.splitlines() if l.startswith("[LIBRARY]") and "-> skills:" in l)
 
 
+def approve(ws, env, what, answer="y"):
+    """The owner's approval as the terminal gives it, with the typed answer replaced (the harness never takes it from the environment or a pipe)."""
+    old, saved = os.getcwd(), dict(os.environ)
+    os.environ.update(dict((k, v) for k, v in env.items() if k.startswith("LLM_HARNESS_")))
+    spec = importlib.util.spec_from_file_location("hh_skills_%d" % len(RESULTS), HARNESS)
+    hh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hh)
+    hh.skill_answer = lambda names: answer
+    buf = io.StringIO()
+    try:
+        os.chdir(ws)
+        with contextlib.redirect_stdout(buf):
+            rc = hh.skills_approve("approve", what)
+    finally:
+        os.chdir(old)
+        os.environ.clear()
+        os.environ.update(saved)
+    return rc, buf.getvalue()
+
+
 def main():
     base = tempfile.mkdtemp(prefix="harness-skills-")
     kdir, ws, home, hdir, pdir = (os.path.join(base, n) for n in ("knowledge", "ws", "home", "hskills", "pskills"))
@@ -77,6 +97,22 @@ def main():
     line = skills_line(out)
     check("the footer names the fitting skills once, through the knowledge ledger", "skills: 4 relevant, 4 new to this chat" in line and "py-debug (harness)" in line and "vue-style" not in line, out)
 
+    check("the footer says how many fitting skills wait for the owner's approval", "4 of them wait for the owner's approval" in line, line)
+    out = run(ws, env, "@PLAYBOOK proj-flow\n")
+    check("an unapproved skill does not open: its name, description and the owner's command only", "Follow `references/guide.md`." not in out and "[SKILL NOT APPROVED]" in out and "approve proj-flow" in out and "not approved yet" in listing(run(ws, env)), out)
+    out = run(ws, env, "@PLAYBOOK proj-flow/references/guide.md\n")
+    check("an unapproved skill's files do not open either", "GUIDE TEXT" not in out and "[SKILL NOT APPROVED]" in out, out)
+    p = subprocess.run([sys.executable, HARNESS, "--skills", ws, "approve", "proj-flow"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    txt = p.stdout.decode()
+    check("approving shows the skill's files and scripts, and with no one at a terminal approves nothing", p.returncode == 3 and "scripts: scripts/go.py" in txt and "references/guide.md" in txt and "[NOT APPROVED]" in txt, txt)
+    rc, txt = approve(ws, env, "proj-flow", "n")
+    check("a no approves nothing", rc == 3 and "[NOT APPROVED]" in txt, txt)
+    rc, txt = approve(ws, env, "project")
+    out = run(ws, env, "@PLAYBOOK py-debug\n")
+    check("the project's skills are approved together, and only they", rc == 0 and "[APPROVED] proj-flow" in txt and "py-debug" not in txt and "[SKILL NOT APPROVED]" in out, txt + out)
+    rc, txt = approve(ws, env, "all")
+    check("approving all asks only for those not approved yet", rc == 0 and "proj-flow (" not in txt and "py-debug" in txt and "bad-skill" in txt, txt)
+
     out = run(ws, env, "@PLAYBOOK bad-skill\n")
     check("opening a skill shows what the quality check found", "its name 'other' is not its folder's name 'bad-skill'" in out and "no description" in out and "it names files it does not have: references/missing.md" in out, out)
     check("a skill seen before is not named again", not skills_line(out), out)
@@ -91,6 +127,10 @@ def main():
     open(os.path.join(hdir, "py-debug", "SKILL.md"), "a").write("One more step.\n")
     out = run(ws, env, "")
     check("a changed skill is named again as updated", "py-debug (harness, updated)" in skills_line(out) and "proj-flow" not in skills_line(out), out)
+    out = run(ws, env, "@PLAYBOOK py-debug\n")
+    check("a skill changed since its approval does not open and says what changed", "One more step." not in out and "changed since the owner approved it" in out and "what changed: changed SKILL.md" in out, out)
+    rc, txt = approve(ws, env, "py-debug")
+    check("approving it again names it as changed", rc == 0 and "CHANGED since you approved it" in txt and "changed SKILL.md" in txt and "One more step." in run(ws, env, "@PLAYBOOK py-debug\n"), txt)
 
     p = subprocess.run([sys.executable, HARNESS, "--skills", ws, "off", "py-debug"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
     out = run(ws, env)

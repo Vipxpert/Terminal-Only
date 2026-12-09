@@ -13424,6 +13424,9 @@ def library_hint():
             swhat = "%d relevant, %d new to this chat: %s; open one with @PLAYBOOK <name>; %s" % (len(srel), len(sfresh), ", ".join(t for _, _, t in snamed), ("the other %d follow on the next scripts" % srest) if srest else "the rest stay quiet until they change")
         else:
             swhat = "%d relevant, all already shown in this chat" % len(srel)
+        waiting = sum(1 for _, s in srel if skill_state(s)[0] != "approved")
+        if waiting:
+            swhat += "; %d of them wait for the owner's approval at their terminal" % waiting
         print("[LIBRARY] %s -> skills: %s" % (shown, swhat))
     if fresh or mine.get("tags_shown") != shown:
         if not rel:
@@ -13659,24 +13662,106 @@ def skill_front(text):
     return meta, text[m.end():]
 
 
-def skill_hash(folder):
-    """A skill folder's content hash (file names and contents; a file over 256 KB by size and time), so the ledger and a later approval notice any change."""
-    h = hashlib.sha1()
+def skill_file_hashes(folder):
+    """{path in the skill: content hash} for every file of a skill folder (a file over 256 KB by size and time), so an approval can say which files changed."""
+    out = {}
     for root, dirs, files in os.walk(folder):
         dirs.sort()
         for n in sorted(files):
             p = os.path.join(root, n)
-            h.update(os.path.relpath(p, folder).replace("\\", "/").encode("utf-8") + b"\0")
             try:
                 st = os.stat(p)
                 if st.st_size > 262144:
-                    h.update(("%d:%d" % (st.st_size, int(st.st_mtime))).encode("ascii"))
+                    v = "%d:%d" % (st.st_size, int(st.st_mtime))
                 else:
                     with open(p, "rb") as f:
-                        h.update(f.read())
+                        v = hashlib.sha1(f.read()).hexdigest()[:12]
             except OSError:
-                pass
-    return h.hexdigest()[:12]
+                v = "?"
+            out[os.path.relpath(p, folder).replace("\\", "/")] = v
+    return out
+
+
+def skill_hash(folder, files=None):
+    """A skill folder's hash over its file names and contents, so the ledger and the owner's approval notice any change."""
+    files = skill_file_hashes(folder) if files is None else files
+    return hashlib.sha1(json.dumps(sorted(files.items())).encode("utf-8")).hexdigest()[:12]
+
+
+def skill_approvals_path():
+    """The owner's skill approvals, kept in the harness home (outside every project, so no project and no chat edits them): {project folder: {skill: {hash, dir, files, layer, at}}}."""
+    return os.path.join(home_dir(), "skill_approvals.json")
+
+
+def skill_project_key():
+    return os.path.normcase(os.path.realpath(os.getcwd()))
+
+
+def skill_state(r):
+    """('approved', []), ('unapproved', []) or ('changed', [what changed since the owner approved it]) for a skill in this project (docs/plan-library.md decision 9)."""
+    a = ((load_json(skill_approvals_path(), {}) or {}).get(skill_project_key()) or {}).get(r["name"].lower())
+    if not a:
+        return "unapproved", []
+    if a.get("hash") == r["hash"] and a.get("dir") == r["dir"]:
+        return "approved", []
+    old, new = a.get("files") or {}, r["files"]
+    ch = ["added " + f for f in sorted(set(new) - set(old))] + ["removed " + f for f in sorted(set(old) - set(new))] + ["changed " + f for f in sorted(set(new) & set(old)) if new[f] != old[f]]
+    if a.get("dir") != r["dir"]:
+        ch.insert(0, "now read from %s, approved from %s" % (r["dir"], a.get("dir")))
+    return "changed", ch
+
+
+def skill_answer(names):
+    """The owner's y or n to approving these skills, typed at a terminal; '' with no one there."""
+    # Comment (decision): approval is typed at the owner's terminal only, never taken from the environment or a pipe, since a chat's @RUN could set either (decision 9: chat approval cannot be enforced); the tests call skills_approve with this function replaced
+    if not sys.stdin.isatty():
+        print("  (no one at a terminal to answer, so nothing is approved)")
+        return ""
+    return (ask_line("  Approve %s for this project? (y/N) " % ", ".join(names)) or "").strip().lower()
+
+
+def skills_approve(verb, what):
+    """--skills <folder> approve|revoke <name>|project|all: approve shows each skill not yet approved (or changed since) with its description, what changed, its files, its scripts and its check notes, then asks the owner once for all of them; revoke forgets the approval. -> 0 done, 3 not approved, 1 no such skill."""
+    skills = skills_all()[0]
+    w = what.lower()
+    pick = [s for s in skills if w == "all" or (w == "project" and s["layer"] == "project") or s["name"].lower() == w]
+    if not pick:
+        print("  no skill named %s here (--skills <folder> lists them)" % what)
+        return 1
+    led = load_json(skill_approvals_path(), {}) or {}
+    mine = led.setdefault(skill_project_key(), {})
+    if verb == "revoke":
+        for s in pick:
+            mine.pop(s["name"].lower(), None)
+        save_json(skill_approvals_path(), led)
+        print("  [SKILLS] approval taken back for %s; a chat can no longer open them here" % ", ".join(s["name"] for s in pick))
+        return 0
+    todo = [s for s in pick if skill_state(s)[0] != "approved"]
+    if not todo:
+        print("  [SKILLS] already approved here: %s" % ", ".join(s["name"] for s in pick))
+        return 0
+    print("  Approving lets AI chats in %s read these skills' instructions; their scripts still run only through @RUN, like any command:" % os.getcwd())
+    for s in todo:
+        st, ch = skill_state(s)
+        print("  %s (%s layer, %s)%s" % (s["name"], s["layer"], s["dir"], ": CHANGED since you approved it" if st == "changed" else ""))
+        print("      %s" % (s["desc"][:300] or "(no description)"))
+        for c in ch[:20]:
+            print("      %s" % c)
+        files = sorted(s["files"])
+        print("      files: %s%s" % (", ".join(files[:40]), " and %d more" % (len(files) - 40) if len(files) > 40 else ""))
+        scripts = [f for f in files if f.startswith("scripts/") or f.lower().endswith((".py", ".sh", ".ps1", ".cmd", ".bat", ".js", ".ts"))]
+        if scripts:
+            print("      scripts: %s" % ", ".join(scripts))
+        for x in s["warn"]:
+            print("      [SKILL CHECK] %s" % x)
+    if skill_answer([s["name"] for s in todo]) not in ("y", "yes"):
+        print("  [NOT APPROVED] nothing changed")
+        return 3
+    for s in todo:
+        mine[s["name"].lower()] = dict(hash=s["hash"], dir=s["dir"], files=s["files"], layer=s["layer"], at=time.strftime("%Y-%m-%d %H:%M"))
+    save_json(skill_approvals_path(), led)
+    print("  [APPROVED] %s for this project; a change to any of their files asks you again" % ", ".join(s["name"] for s in todo))
+    return 0
 
 
 def skill_check(folder_name, meta, text, folder):
@@ -13730,7 +13815,8 @@ def skills_all():
                 continue
             meta, body = skill_front(text)
             md = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
-            found[key] = dict(name=n, layer=layer, dir=folder, desc=meta.get("description") or "", meta=meta, md=md, body=body, warn=skill_check(n, meta, text, folder), hash=skill_hash(folder))
+            fh = skill_file_hashes(folder)
+            found[key] = dict(name=n, layer=layer, dir=folder, desc=meta.get("description") or "", meta=meta, md=md, body=body, warn=skill_check(n, meta, text, folder), files=fh, hash=skill_hash(folder, fh))
             order.append(key)
     hidden = {}
     for k in order:
@@ -13770,6 +13856,17 @@ def open_skill(key, skills):
     r = next((s for s in skills if s["name"].lower() == nm.lower()), None)
     if not r:
         return False
+    st, ch = skill_state(r)
+    if st != "approved":
+        # Comment (decision): an unapproved or changed skill shows only its name, description and check notes (docs/plan-library.md decision 9): its instructions reach a chat only after the owner read them at the terminal
+        print("--- skill %s (%s layer, %s): %s ---" % (r["name"], r["layer"], r["dir"], "not approved for this project yet" if st == "unapproved" else "changed since the owner approved it"))
+        print("  description: %s" % (r["desc"] or "(none)"))
+        if ch:
+            print("  what changed: %s" % "; ".join(ch[:12]))
+        for w in r["warn"]:
+            print("  [SKILL CHECK] %s" % w)
+        print("  [SKILL NOT APPROVED] only the owner approves a skill, at their terminal, after seeing its files and scripts: python \"%s\" --skills \"%s\" approve %s -> tell the user in one line and go on without it" % (os.path.join(home_dir(), "harness.py"), os.getcwd(), r["name"]))
+        return True
     if rest:
         root = os.path.realpath(r["dir"])
         full = os.path.realpath(os.path.join(root, rest))
@@ -13808,7 +13905,8 @@ def print_skills(skills, notes):
     fit = [s for s in skills if not tagged or library_match(stags, skill_tags(s)) is not None]
     print("  skills%s (open one with @PLAYBOOK <name>):" % (" that fit this session's tags (%s)" % tags_text(stags) if tagged else ""))
     for s in fit:
-        print("    %-22s %-8s %s%s" % (s["name"], s["layer"], s["desc"][:200], "  [%d check note(s): open it to see them]" % len(s["warn"]) if s["warn"] else ""))
+        st = skill_state(s)[0]
+        print("    %-22s %-8s %s%s%s" % (s["name"], s["layer"], s["desc"][:200], "" if st == "approved" else "  [%s]" % ("not approved yet" if st == "unapproved" else "changed since approved"), "  [%d check note(s): open it to see them]" % len(s["warn"]) if s["warn"] else ""))
     rest = [s["name"] for s in skills if s not in fit]
     if rest:
         print("    (%d more do not fit these tags: %s)" % (len(rest), ", ".join(rest[:12])))
@@ -13857,14 +13955,16 @@ def skills_cli():
         os.makedirs(os.path.dirname(skills_config_path()) or ".", exist_ok=True)
         save_json(skills_config_path(), cfg)
         print("  [SKILLS] %s %s for this project" % ("the %s layer" % what if key == "layers_off" else what, "switched off" if off else "switched on"))
+    elif len(args) == 2 and args[0].lower() in ("approve", "revoke"):
+        return skills_approve(args[0].lower(), args[1])
     elif args:
-        print("  usage: --skills [<project folder>] [off|on <global skill name>|personal|harness]")
+        print("  usage: --skills [<project folder>] [off|on <global skill name>|personal|harness] [approve|revoke <name>|project|all]")
         return 1
     skills, notes = skills_all()
     cfg = skills_config()
     print("=== SKILLS for %s (layers switched off: %s) ===" % (os.getcwd(), ", ".join(cfg["layers_off"]) or "none"))
     for s in skills:
-        print("  %-22s %-8s %s" % (s["name"], s["layer"], s["dir"]))
+        print("  %-22s %-8s %-16s %s" % (s["name"], s["layer"], skill_state(s)[0], s["dir"]))
         for w in s["warn"]:
             print("      [SKILL CHECK] %s" % w)
     if not skills:
