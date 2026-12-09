@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): `@SESSION_END <worker> | discard` drops a worker's unwanted work (worktree and branch), naming its last commit so it can be brought back
+
 - feat(swarm): closing a worker removes its worktree and branch when they hold nothing beyond the leader's checkout (work on a branch still stays for the merge), and `@SESSION_END` on a worker closed before tidies it the same way instead of ending the leader's own session
 
 - feat(swarm): a leader pauses its own worker with `@BRAKE <worker> | <reason>` (its run stops, messages to it wait) and resumes it with `@BRAKE <worker> | resume`; `@SESSION_END` also closes a paused worker

@@ -5524,10 +5524,12 @@ def apply_scope_change(P):
         reg = load_json(sessions_path(), {})
         # Comment (decision): closing a worker reuses @SESSION_END (decision 8 of docs/plan.md, no new command); it is decided here against the roster, never at parse time, so '@SESSION_END done' and the like still end the sender's own session as before
         word = P["session_end"].strip() if isinstance(P["session_end"], str) else ""
+        word, _, opt = word.partition("|")
+        word = word.strip()
         worker = (load_json(swarm_path(), {}) or {}).get(word) if word else None
         # Comment (decision): a worker closed before is still this leader's worker: '@SESSION_END <it>' tidies its worktree and branch (swarm_close) and would otherwise fall through and end the leader's own session
         if worker and worker.get("leader") == me and worker.get("state") in ("running", "paused", "closed"):
-            swarm_close(reg, me, word)
+            swarm_close(reg, me, word, discard=opt.strip().lower() == "discard")
             P["session_end"] = None
             # Comment (invariant): with no @SCOPE or @SCOPE_END in the script there is nothing more to do here; going on reached the @SCOPE branch with no scope and crashed (the owner's first real close, 2026-12-08)
             if not P["scope_end"] and not P.get("scope"):
@@ -6225,7 +6227,7 @@ def swarm_pause(me, name, text):
     print("  [WORKER PAUSED] %s: %s; messages to it wait until '@BRAKE %s | resume', which resumes its host session; @SESSION_END %s closes it" % (name, "its run was stopped" if was else "its run had already ended", name, name))
 
 
-def swarm_tidy(w):
+def swarm_tidy(w, discard=False):
     """For a closed worker: its worktree and branch are removed when they hold nothing beyond this checkout (no commits, no changed files besides the harness's own memory); otherwise they stay for the merge. -> the words for the close message."""
     path, br = w.get("worktree") or "", w.get("branch") or ""
     if not br or run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] != 0:
@@ -6238,8 +6240,9 @@ def swarm_tidy(w):
         # Comment (decision): the worker's harness keeps its own memory (.llm_harness, token counts) in the worktree; that is not work for the merge
         dirty = [l for l in st.splitlines() if l.strip() and not l[3:].strip().strip('"').startswith(".llm_harness/")]
     why = (["%s commit(s) not in this checkout" % ahead] if ahead != "0" else []) + (["%d changed file(s)" % len(dirty)] if dirty else [])
-    if why:
-        return "its branch %s and worktree %s hold %s, so they stay for the merge (@GIT_MERGE %s)" % (br, path, " and ".join(why), br)
+    if why and not discard:
+        return "its branch %s and worktree %s hold %s, so they stay for the merge (@GIT_MERGE %s), or '@SESSION_END %s | discard' drops them" % (br, path, " and ".join(why), br, w.get("name") or "<worker>")
+    tip = run_git(["rev-parse", "--short", br])[1].strip()
     # Comment (decision): the owner asked why the leftovers of finished workers were theirs to delete (2026-12-09); the harness made this branch and worktree itself (swarm_worktree), and one that holds nothing new loses nothing when it goes, while work on a branch still waits for a merge or the user
     swarm_worktree_remove({"path": path, "branch": br})
     try:
@@ -6247,15 +6250,19 @@ def swarm_tidy(w):
     except OSError:
         pass
     w["tidied"] = time.time()
+    if why:
+        # Comment (decision): dropping a worker's work is the leader's explicit choice ('| discard', the owner agreed for a test worker, 2026-12-09); the last commit is named so git branch can bring it back until git prunes it
+        return "discarded what it held (%s): its worktree and branch %s were removed (last commit %s; git branch %s %s brings it back until git prunes it)" % (" and ".join(why), br, tip, br, tip)
     return "it left nothing beyond this checkout, so its worktree and branch %s were removed" % br
 
 
-def swarm_close(reg, me, name):
+def swarm_close(reg, me, name, discard=False):
     """@SESSION_END <worker> from its leader: stop the worker's run, free its scope and end its session here; its worktree and branch go when they hold nothing new (swarm_tidy), else stay for the merge. A worker closed before is only tidied. Call inside state_lock."""
     roster = load_json(swarm_path(), {}) or {}
     w = roster[name]
+    w["name"] = name
     if w.get("state") == "closed":
-        tidy = swarm_tidy(w)
+        tidy = swarm_tidy(w, discard)
         save_json(swarm_path(), roster)
         print("  [WORKER ALREADY CLOSED] %s: %s" % (name, tidy))
         return
@@ -6270,7 +6277,7 @@ def swarm_close(reg, me, name):
         if c and c != sandbox_name() and docker_installed():
             docker_run(["rm", "-f", c], 60)
             docker_run(["network", "rm", c + "-net"], 60)
-    tidy = swarm_tidy(w)
+    tidy = swarm_tidy(w, discard)
     save_json(swarm_path(), roster)
     freed = ((reg.get(name) or {}).get("scope") or {}).get("paths", [])
     reg.pop(name, None)
