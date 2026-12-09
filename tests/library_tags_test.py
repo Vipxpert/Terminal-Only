@@ -12,6 +12,7 @@ KB = {
     "py.txt": "# tech: python-core\n# detect: *.py\n# stack: python\n\n## p-one\n" + ENTRY % ("python", "s"),
     "general.txt": "# tech: general\n# detect: *\n# workflow: debugging\n\n## g-debug\n" + ENTRY % ("bisect", "s"),
     "hosting.txt": "# tech: hosting\n# detect: *\n# area: frontend\n\n## g-front\n" + ENTRY % ("hosting", "s"),
+    "godot.txt": "# tech: godot\n# detect: *.gd\n" + "".join("\n## gd-%d\n" % i + ENTRY % ("godot", "s%d" % i) for i in range(10)),
 }
 
 
@@ -93,6 +94,8 @@ def main():
     check("the same stack is not suggested twice in one rules window", "[TAGS CHECK]" not in out, out)
     out = run(ws, env, "s6", "python tool", None, "".join("@NEW_FILE /views/%s.vue\n<template></template>\n@END_NEW_FILE\n" % n for n in "cde"))
     check("a tagged stack none of the last files belongs to is named for dropping", "none of the 5 files of a known stack it changed since then is a python file" in out and "'| tags: vue, debugging'" in out, out)
+    outs = [lib(run(ws, env, "s8", "godot game", "godot" if i == 0 else None)) for i in range(3)]
+    check("a long list comes in batches: eight now, the rest on the next script, then nothing", outs[0].count("(godot)") == 8 and "the other 4 follow on the next scripts" in outs[0] and outs[1].count("(godot)") == 2 and "g-debug" in outs[1] and outs[2] == "", outs)
     agent = dict(env, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h-lib")
     subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "lib-e1"], env=agent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     run(ws, agent, "s7", "agent work", None)

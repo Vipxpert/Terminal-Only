@@ -13017,6 +13017,7 @@ def tag_proposal(rec):
 
 
 TAGS_STALE_AFTER = 5
+LIBRARY_BATCH = 8
 
 
 def session_changed_files(since=0):
@@ -13112,14 +13113,18 @@ def library_hint():
     for _, e in rel:
         iid, h = "kb:" + e["id"], kb_item_hash(e)
         if seen.get(iid) != h:
-            fresh.append("%s (%s%s)" % (e["id"], e["tech"], ", updated" if iid in seen else ""))
-            seen[iid] = h
+            fresh.append((iid, h, "%s (%s%s)" % (e["id"], e["tech"], ", updated" if iid in seen else "")))
+    # Comment (decision): only the ids a line names count as seen, so a long list comes in batches over the next scripts; marking the whole list seen hid all but the first eight for good (seen live, review 2026-12-09)
+    named = fresh[:LIBRARY_BATCH]
+    for iid, h, _ in named:
+        seen[iid] = h
     shown = tags_text(stags)
     if fresh or mine.get("tags_shown") != shown:
         if not rel:
             what = "nothing on file for these tags, so there is nothing to search"
         elif fresh:
-            what = "%d relevant, %d new to this chat: %s; read one with @KB <id>; the rest stay quiet until they change" % (len(rel), len(fresh), ", ".join(fresh[:8]) + (", ..." if len(fresh) > 8 else ""))
+            rest = len(fresh) - len(named)
+            what = "%d relevant, %d new to this chat: %s; read one with @KB <id>; %s" % (len(rel), len(fresh), ", ".join(t for _, _, t in named), ("the other %d follow on the next scripts" % rest) if rest else "the rest stay quiet until they change")
         else:
             what = "%d relevant, all already shown in this chat" % len(rel)
         print("[LIBRARY] %s -> knowledge: %s" % (shown, what))

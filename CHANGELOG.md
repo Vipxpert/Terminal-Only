@@ -6,6 +6,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 - feat(library): a session's tags follow its work: once its aim changes, the footer's [TAGS CHECK] asks for the tags again on every script until they are sent again (even unchanged); it also names, once per rules window, a stack whose files the session changed but did not tag and a tagged stack none of its recent files belongs to, with the tag list to send (file patterns in knowledge/tags.list); an untagged session is asked again when its aim changes
 - fix(library): the [TAGS] and [LIBRARY] lines also print on an agent turn's later runs, which had swallowed them
+- fix(library): a [LIBRARY] list longer than eight comes in batches over the next scripts; the ids past the first eight had been marked seen without ever being named
 
 - feat(library): one official tag list (knowledge/tags.list: stack, area and workflow tags, each with one official name and the other names it understands); a session tags its task by ending its @SESSION line with '| tags: ...', the harness answers with the official names, says which words were other names, only suggests for unknown ones, and proposes tags once to an untagged session; the footer's [LIBRARY] line names the knowledge those tags fit, the first time, again when the chat's rules window starts over (a compaction), and otherwise only what is new or changed in that chat; @KB tags lists the tags (docs/plan-library.md, milestone 1)
 
