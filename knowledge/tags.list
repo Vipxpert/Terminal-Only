@@ -1,0 +1,103 @@
+# /llm_harness/knowledge/tags.list
+# The official tags of the library (knowledge now, skills next; docs/plan-library.md). A session's '| tags:' line, a knowledge file's '# stack:', '# area:' and '# workflow:' lines and a skill's tags use these names.
+# One tag per line: <kind> <official name> = <other ways to write exactly the same name, comma-separated>.
+# Kinds: stack (a language, framework, engine, library, database, service or tool), area (a part or subject of a system), workflow (the kind of work).
+# Other names are true equivalents and spellings only (c# for csharp, postgresql for postgres), never related ideas: psql is a client of postgres, ui is not the same as frontend.
+# The harness stores and shows only the official name; a new tag or other name is added only with the owner's OK.
+
+stack python = py, python3
+stack javascript = js, ecmascript
+stack typescript = ts
+stack nodejs = node, node.js
+stack csharp = c#, c-sharp
+stack cpp = c++, cplusplus
+stack c
+stack java
+stack kotlin
+stack go = golang
+stack rust
+stack php
+stack ruby
+stack swift
+stack dart
+stack lua
+stack sql
+stack bash
+stack powershell = pwsh
+stack html
+stack css
+stack react = reactjs, react.js
+stack vue = vuejs, vue.js
+stack angular
+stack svelte
+stack nextjs = next.js
+stack nuxt = nuxtjs, nuxt.js
+stack vite = vitejs
+stack quasar
+stack tailwind = tailwindcss
+stack ag-grid = aggrid
+stack nicegui
+stack fastapi
+stack django
+stack flask
+stack express = expressjs, express.js
+stack asyncio
+stack dotnet = .net
+stack aspnet = asp.net
+stack unity = unity3d
+stack godot
+stack unreal = unreal-engine
+stack flutter
+stack electron
+stack pandas
+stack polars
+stack numpy
+stack postgres = postgresql
+stack mysql
+stack sqlite = sqlite3
+stack mongodb
+stack redis
+stack duckdb
+stack docker
+stack kubernetes = k8s
+stack git
+stack github-actions
+stack nginx
+stack playwright
+stack pytest
+stack jest
+stack vitest
+stack discord
+stack google-api
+stack google-oauth
+
+area frontend = front-end
+area backend = back-end
+area database
+area api
+area auth
+area devops
+area data
+area ml = machine-learning
+area ai-agents
+area gamedev = game-development
+area mobile
+area desktop
+area cli = command-line
+area security
+area creative
+
+workflow planning
+workflow setup
+workflow implementation
+workflow debugging = debug
+workflow testing = test
+workflow refactoring = refactor
+workflow review = code-review
+workflow performance = perf
+workflow migration
+workflow release
+workflow deployment = deploy
+workflow documentation = docs
+workflow research
+workflow writing

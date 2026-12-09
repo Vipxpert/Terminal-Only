@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/spa-hosting.txt
 # tech: spa-hosting
 # detect: vite, webpack, react-scripts, vue-cli-service
+# area: frontend, devops
 # Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
 
 ## spa-stale-index-html

@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/python-asyncio.txt
 # tech: python-asyncio
 # detect: asyncio, aiohttp, fastapi, starlette, nicegui, uvicorn
+# stack: python, asyncio
 # Pitfalls an AI keeps repeating. One entry per pitfall: id, tags, symptom, trap, fix, verified (+ versions, replaces, obsolete). Generic, no project names.
 
 ## py-thread-handoff-eager

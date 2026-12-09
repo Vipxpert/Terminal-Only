@@ -927,6 +927,11 @@ def parse_payload(txt):
         elif d == "SESSION":
             name, _, aim = arg.partition("|")
             P["session"] = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip("-") or None
+            # Comment (decision): a session tags its task at the end of its @SESSION line (docs/plan-library.md decision 4); None keeps the tags it has, an empty '| tags:' clears them
+            mt = re.search(r"(?:^|\|)\s*tags\s*:(.*)$", aim, re.I)
+            P["session_tags"] = mt.group(1) if mt else None
+            if mt:
+                aim = aim[:mt.start()]
             P["session_aim"] = aim.strip() or None
         elif d == "SCOPE":
             P["scope"] = arg
@@ -5130,6 +5135,8 @@ def touch_session(P):
         rec["idle_runs"] = rec.get("idle_runs", 0) + 1 if idle_script(P) else 0
         if P.get("session_aim"):
             rec["aim"] = P["session_aim"]
+        if P.get("session_tags") is not None:
+            TAG_LINES[:] = session_tags_set(rec, P["session_tags"])
         rec["used"] = sorted(set(rec.get("used", [])) | set(P.get("used", [])))
         reg[P["session"]] = rec
         save_json(sessions_path(), reg)
@@ -12061,7 +12068,8 @@ def print_footer_body(state):
         return
     if state is not None:
         try:
-            kb_hint()
+            if not library_hint():
+                kb_hint()
         except Exception:
             pass
     # Comment (decision): the [L1-Commands] list of every unused command went (2026-12-08): names with no 'when' never led a chat to a tool; a case or a full rule now prints the syntax of the commands it names (print_named_syntax)
@@ -12521,7 +12529,7 @@ def kb_entries(folder=None):
 
 def kb_parse_text(text, name):
     """The entries of one knowledge file's text (see kb_entries); name is the file name, the default technology."""
-    out, tech, detect, cur, key = [], os.path.splitext(os.path.basename(name))[0], [], None, None
+    out, tech, detect, cur, key, cls = [], os.path.splitext(os.path.basename(name))[0], [], None, None, {}
     for line in text.split("\n"):
         line = line.rstrip("\r")
         m = re.match(r"^#\s*tech:\s*(\S.*)$", line)
@@ -12532,9 +12540,13 @@ def kb_parse_text(text, name):
         if m:
             detect = [w.strip().lower() for w in m.group(1).split(",") if w.strip()]
             continue
+        m = re.match(r"^#\s*(stack|area|workflow):\s*(\S.*)$", line)
+        if m:
+            cls[m.group(1)] = [w.strip() for w in m.group(2).split(",") if w.strip()]
+            continue
         m = re.match(r"^##\s+(\S+)\s*$", line)
         if m:
-            cur, key = {"tech": tech, "id": m.group(1), "file": name, "detect": detect}, None
+            cur, key = {"tech": tech, "id": m.group(1), "file": name, "detect": detect, "cls": dict(cls)}, None
             out.append(cur)
             continue
         if cur is None:
@@ -12829,6 +12841,212 @@ def kb_active(entries, facts=None):
                 break
     return active
 
+TAG_KINDS = ("stack", "area", "workflow")
+_TAG_REGISTRY = []
+TAG_LINES = []
+
+
+def tag_norm(word):
+    """A tag word as the tag list writes it: lower case, spaces and underscores as hyphens, surrounding quotes and punctuation dropped (# + and . stay, for c#, c++ and .net)."""
+    w = (word or "").strip().strip(" ,;:!?'\"()[]{}").lower()
+    return re.sub(r"-{2,}", "-", re.sub(r"[\s_]+", "-", w)).strip("-")
+
+
+def tag_registry():
+    """The official tag list (knowledge/tags.list), read once per run: ({official name: kind}, {other name: official name}); both empty when the file is missing."""
+    if not _TAG_REGISTRY:
+        kinds, other = {}, {}
+        try:
+            with open(os.path.join(knowledge_dir(), "tags.list"), "r", encoding="utf-8") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            lines = []
+        for line in lines:
+            m = re.match(r"^\s*(stack|area|workflow)\s+([^\s=]+)\s*(?:=\s*(.*))?$", line)
+            if not m:
+                continue
+            name = tag_norm(m.group(2))
+            kinds[name] = m.group(1)
+            for a in (m.group(3) or "").split(","):
+                a = tag_norm(a)
+                if a and a != name:
+                    other[a] = name
+        _TAG_REGISTRY.append((kinds, other))
+    return _TAG_REGISTRY[0]
+
+
+def tag_resolve(word, suggest=True):
+    """One word to its official tag: (official name, kind, how), how being '' for the official name itself, 'other name' or 'plural'; a leading 'stack:', 'area:' or 'workflow:' picks the kind of an ambiguous word. Unknown: (None, None, the nearest official names), which are only suggestions."""
+    kinds, other = tag_registry()
+    q = re.match(r"^\s*(stack|area|workflow)\s*:\s*(.+)$", word or "", re.I)
+    want, w = (q.group(1).lower(), tag_norm(q.group(2))) if q else (None, tag_norm(word))
+    hit, how = None, ""
+    if w in kinds:
+        hit = w
+    elif w in other:
+        hit, how = other[w], "other name"
+    elif len(w) > 3 and w.endswith("s") and (w[:-1] in kinds or w[:-1] in other):
+        hit, how = (w[:-1] if w[:-1] in kinds else other[w[:-1]]), "plural"
+    if hit and (not want or kinds.get(hit) == want):
+        return hit, kinds[hit], how
+    near = []
+    if suggest and w:
+        import difflib
+        # Comment (decision): a misspelt tag is never assigned by a guess (docs/plan-library.md decision 3): the nearest names are only offered
+        for n in difflib.get_close_matches(w, list(kinds) + list(other), n=6, cutoff=0.7):
+            n = other.get(n, n)
+            if n not in near and (not want or kinds.get(n) == want):
+                near.append(n)
+    return None, None, near[:3]
+
+
+def tags_text(tags):
+    """'stack: a, b | area: c | workflow: d' for the kinds that have tags, 'none' when none has."""
+    return " | ".join("%s: %s" % (k, ", ".join(tags.get(k) or [])) for k in TAG_KINDS if tags.get(k)) or "none"
+
+
+def session_tags_set(rec, words):
+    """'| tags: ...' on a session's @SESSION line: each word to its official tag, kept in rec['tags'] by kind (an empty list clears them). -> the lines the footer prints: the tags when they changed, which words were other names, which were unknown."""
+    got, notes, unknown = dict((k, []) for k in TAG_KINDS), [], []
+    for raw in [x.strip() for x in (words or "").split(",") if x.strip()]:
+        hit, kind, how = tag_resolve(raw)
+        if hit:
+            if hit not in got[kind]:
+                got[kind].append(hit)
+            if how:
+                notes.append("%s -> %s" % (raw, hit))
+        else:
+            unknown.append("%s (nearest: %s)" % (raw, ", ".join(how) or "none"))
+    out = []
+    # Comment (decision): the owner wants one official name per tag (2026-12-09): the harness keeps and shows only that name, and says so whenever another name was written
+    if got != rec.get("tags") or notes or unknown:
+        out.append("[TAGS] this session's tags: %s" % tags_text(got))
+    if notes:
+        out.append("  [TAGS] %s: other names, understood this time; write the official name" % "; ".join(notes))
+    if unknown:
+        out.append("  [TAG UNKNOWN] %s: not set; use official names (@KB tags lists them), or propose a new tag to the user in one line" % "; ".join(unknown))
+    rec["tags"] = got
+    return out
+
+
+def item_tags(e):
+    """A knowledge entry's official tags by kind (docs/plan-library.md decision 6): its file's '# stack:', '# area:' and '# workflow:' lines, else its technology when that is an official tag, plus the words of its tags field that are official names or other names; nothing is guessed."""
+    cls = e.get("cls") or {}
+    words = [w for k in TAG_KINDS for w in cls.get(k, [])]
+    if not cls.get("stack"):
+        words.append(e.get("tech") or "")
+    words += (e.get("tags") or "").split(",")
+    got = dict((k, set()) for k in TAG_KINDS)
+    for w in words:
+        hit, kind, _ = tag_resolve(w, suggest=False)
+        if hit:
+            got[kind].add(hit)
+    return got
+
+
+def library_match(stags, itags):
+    """None when an item is out for a session's tags, else its rank (docs/plan-library.md decision 5): an item that names stacks needs one the session names, unless the session names none; an item without a stack needs a shared area or workflow, unless either side names none; shared areas and workflows count double, shared stacks once."""
+    ss = set(stags.get("stack") or [])
+    sa = set(stags.get("area") or []) | set(stags.get("workflow") or [])
+    ia = itags["area"] | itags["workflow"]
+    if itags["stack"]:
+        if ss and not ss & itags["stack"]:
+            return None
+    elif ia and sa and not ia & sa:
+        return None
+    return 2 * len(ia & sa) + len(ss & itags["stack"])
+
+
+def kb_item_hash(e):
+    """A knowledge entry's content hash for the library ledger: its technology and fields, never its file or inbox state, so an entry folded from the inbox into the library is not announced again."""
+    return hashlib.sha1(json.dumps([e.get("tech")] + [e.get(k) for k in KB_FIELDS]).encode("utf-8")).hexdigest()[:12]
+
+
+def tag_proposal(rec):
+    """Tags proposed for a session without any: stacks from the technologies the project uses (the knowledge library's detection, by each file's official tags), and any kind from the words of the session's aim that are official names or other names. -> {kind: [names]}."""
+    got = dict((k, []) for k in TAG_KINDS)
+    entries = kb_library()
+    active = kb_active(entries) if entries else {}
+    done = set()
+    for e in entries:
+        if e["tech"] in active and e["tech"] not in done:
+            done.add(e["tech"])
+            for t in sorted(item_tags(dict(e, tags=""))["stack"]):
+                if t not in got["stack"]:
+                    got["stack"].append(t)
+    # Comment (constraint): words under three letters are skipped, since aims are English and 'go' or 'c' would propose a language
+    for w in re.findall(r"[A-Za-z0-9#+.\-]{3,}", rec.get("aim") or ""):
+        hit, kind, _ = tag_resolve(w, suggest=False)
+        if hit and hit not in got[kind]:
+            got[kind].append(hit)
+    return got
+
+
+def library_hint():
+    """The footer's library lines (docs/plan-library.md decisions 4 and 7): this script's tag notes, then for a session with tags the knowledge its tags make relevant, printed the first time and afterwards only for what is new, changed or newly relevant, from a ledger per session and chat; a session without tags gets tags proposed once per chat. -> True when the session has tags, so the older knowledge hint is not printed."""
+    for line in TAG_LINES:
+        print(line)
+    del TAG_LINES[:]
+    if not CURRENT_SESSION:
+        return False
+    rec = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+    path = os.path.join(SHARED_DIR, "library_seen.json")
+    led = load_json(path, {}) or {}
+    # Comment (decision): the ledger is per session and chat: a new chat does not share the old one's context, so it hears everything relevant again
+    key = "%s/%s" % (CURRENT_SESSION, rec.get("host_session_id") or "-")
+    mine = led.get(key) or {}
+    stags = rec.get("tags") or {}
+    if not any(stags.values()):
+        if not mine.get("proposed") and tag_registry()[0]:
+            print("[TAGS] this session has no tags yet; proposed from the project and its aim: %s -> narrow them to this task and end your @SESSION line with '| tags: <official names, comma-separated>' (@KB tags lists them); the footer then names only the knowledge that fits, and only what is new" % tags_text(tag_proposal(rec)))
+            mine["proposed"] = True
+            led[key] = mine
+            save_json(path, led)
+        return False
+    rel = []
+    for e in kb_library():
+        if e.get("obsolete"):
+            continue
+        r = library_match(stags, item_tags(e))
+        if r is not None:
+            rel.append((r, e))
+    rel.sort(key=lambda t: -t[0])
+    seen, fresh = mine.get("seen") or {}, []
+    for _, e in rel:
+        iid, h = "kb:" + e["id"], kb_item_hash(e)
+        if seen.get(iid) != h:
+            fresh.append("%s (%s%s)" % (e["id"], e["tech"], ", updated" if iid in seen else ""))
+            seen[iid] = h
+    shown = tags_text(stags)
+    if fresh or mine.get("tags_shown") != shown:
+        if not rel:
+            what = "nothing on file for these tags, so there is nothing to search"
+        elif fresh:
+            what = "%d relevant, %d new to this chat: %s; read one with @KB <id>; the rest stay quiet until they change" % (len(rel), len(fresh), ", ".join(fresh[:8]) + (", ..." if len(fresh) > 8 else ""))
+        else:
+            what = "%d relevant, all already shown in this chat" % len(rel)
+        print("[LIBRARY] %s -> knowledge: %s" % (shown, what))
+    mine.update(seen=seen, tags_shown=shown)
+    led[key] = mine
+    save_json(path, led)
+    return True
+
+
+def print_tags():
+    """@KB tags: the official tag list by kind, each official name with the other names it understands."""
+    kinds, other = tag_registry()
+    print("\n=== OFFICIAL TAGS (knowledge/tags.list) ===")
+    if not kinds:
+        print("  no tag list is installed here (knowledge/tags.list next to harness.py is missing); run setup again from an up-to-date copy of the harness")
+        return
+    alias = {}
+    for a, n in other.items():
+        alias.setdefault(n, []).append(a)
+    for k in TAG_KINDS:
+        print("  %s: %s" % (k, ", ".join(n + (" (%s)" % ", ".join(sorted(alias[n])) if n in alias else "") for n in sorted(x for x in kinds if kinds[x] == k))))
+    print("  write the official name; the names in brackets are only understood. A session tags its task by ending its @SESSION line with '| tags: <official names, comma-separated>'; a new tag needs the user's OK.")
+
+
 def kb_hint():
     """One footer line naming the library's technologies this project seems to use: printed the first time in a chat and again only when that list changes (remembered per chat in a small machine-local file), so the AI knows what is on file without a search."""
     entries = kb_entries()
@@ -12919,6 +13137,9 @@ def kb_rank(words, entries, active):
 
 def print_kb(words):
     """@HELP KB [<technology or symptom words>]: without words, the technologies in the library and which of them this project seems to use; with words, the best matching entries of those technologies (at most 6, about 5000 characters), the rest as ids."""
+    if words.strip().lower() == "tags":
+        print_tags()
+        return
     entries = kb_entries()
     print("\n=== KNOWLEDGE ===")
     if not entries:
@@ -13258,7 +13479,7 @@ def print_card(shell, workspace):
   @GUIDE [off]                                    makes this session the project's guide (one at a time, optional): it claims only docs/ (plans, the tree, HTML prototypes), never code, and every other chat's footer names it for cross-worker, architecture, data-ownership and direction questions; @GUIDE off ends the role
   @NOTE_ADD <text>                                adds a persistent workspace note; '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
-  @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry; '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
+  @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
   @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded
   @RULE_DISCARD <id> | <why>                      drops an advisory rule from this session's rules print, with the reason (standing rules are refused)
   @RULES                                          lists the advisory rules with their state and reasons

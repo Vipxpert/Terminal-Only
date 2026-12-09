@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/google-api-python.txt
 # tech: google-api-python
 # detect: google-api-python-client, googleapiclient, httplib2
+# stack: python, google-api
 # Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
 
 ## gapi-httplib2-threads

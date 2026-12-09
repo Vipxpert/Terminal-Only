@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/chat-interfaces.txt
 # tech: chat-interfaces
 # detect: *
+# area: ai-agents
 # Pitfalls of the chat window itself, which rewrites what an AI writes. One entry per pitfall.
 
 ## chatui-triple-backticks

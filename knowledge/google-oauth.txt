@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/google-oauth.txt
 # tech: google-oauth
 # detect: authlib, google-auth-oauthlib, oauthlib, passport-google-oauth20, next-auth, flask-dance
+# area: auth
 # Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
 
 ## oauth-https-redirect-behind-proxy

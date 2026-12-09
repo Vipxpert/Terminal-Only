@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/python-core.txt
 # tech: python-core
 # detect: *.py
+# stack: python
 # Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
 
 ## py-getattr-default-eager

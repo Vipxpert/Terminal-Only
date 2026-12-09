@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/compactor.txt
 # tech: compactor
 # detect: *
+# area: ai-agents
 # Compaction detection signals, host behaviors, and confidence levels. One entry per pattern.
 
 ## compactor-summary-block

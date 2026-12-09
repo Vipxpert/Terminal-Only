@@ -1,6 +1,7 @@
 # /llm_harness/knowledge/starter.txt
 # tech: starter
 # detect: *
+# workflow: planning, setup
 # Starter practices for a new project or one about to scale: recommended defaults, not fixes proven by a failure, so 'verified' says where each comes from. Search with @KB starter <topic words>. One entry per practice.
 
 ## starter-mono-package
