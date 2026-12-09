@@ -1,5 +1,5 @@
 # /llm_harness/tests/swarm_worker_test.py
-"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed. The host is a fake. Runs the given harness."""
+"""Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed; closing removes a worker's worktree and branch when they hold nothing new and keeps them when they hold a commit, and @SESSION_END on a worker closed before only tidies it. The host is a fake. Runs the given harness."""
 import json, os, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -182,13 +182,19 @@ def main():
     out = run(["@SPLIT w2 | second | | do more | run claude-code"])
     out3 = run(["@SPLIT w3 | third | | do more | run claude-code"])
     check("a second worker opens and a third is refused (cap 2)", "[WORKER OPENED] w2" in out and "[WORKER REFUSED] w3" in out3 and "already runs 2" in out3, out + out3)
+    with open(os.path.join(wt, "w1.txt"), "w") as f:
+        f.write("w1\n")
+    for c in (["add", "w1.txt"], ["commit", "-q", "-m", "w1 work"]):
+        subprocess.run(["git"] + c, cwd=wt, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     out = run(["@SESSION_END w1"])
     time.sleep(0.5)
     check("@SESSION_END <worker> closes it: run stopped, roster closed, no crash after", "[WORKER CLOSED] w1" in out and "Traceback" not in out and not alive(pid1) and roster()["w1"]["state"] == "closed", out)
     check("closing frees the worker's session and keeps the leader's own", "w1" not in reg() and "lead" in reg(), list(reg()))
     check("closing drops the worker's trust entry", wkey not in trust(), list(trust()))
     br = subprocess.run(["git", "branch", "--list", "swarm/lead/w1"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()
-    check("its branch stays for the merge", "swarm/lead/w1" in br, br)
+    check("its branch, which holds a commit, stays for the merge with its worktree", "swarm/lead/w1" in br and os.path.isdir(wt) and "stay for the merge" in out, (br, out))
+    out = run(["@SESSION_END w1"])
+    check("@SESSION_END on a worker closed before only tidies it, and the leader keeps its own session", "[WORKER ALREADY CLOSED] w1" in out and "stay for the merge" in out and "lead" in reg(), out)
     run(["@SCOPE edit a | a.txt"])
     with open(os.path.join(proj, "a.txt"), "a") as f:
         f.write("two\n")
@@ -197,6 +203,8 @@ def main():
     out = run(["@BRAKE w2 | stop for now"])
     out2 = run(["@SESSION_END w2"])
     check("a paused worker can be closed", "[WORKER PAUSED] w2" in out and "[WORKER CLOSED] w2" in out2 and roster()["w2"]["state"] == "closed", out + out2)
+    br = subprocess.run(["git", "branch", "--list", "swarm/lead/w2"], cwd=proj, stdout=subprocess.PIPE).stdout.decode()
+    check("a worker that left nothing new loses its worktree and branch on close", "were removed" in out2 and not br.strip() and not os.path.exists(os.path.join(base, "proj.swarm", "w2")), (out2, br))
     for w in roster().values():
         if w.get("pid") and alive(w["pid"]):
             try:

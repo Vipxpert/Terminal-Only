@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): closing a worker removes its worktree and branch when they hold nothing beyond the leader's checkout (work on a branch still stays for the merge), and `@SESSION_END` on a worker closed before tidies it the same way instead of ending the leader's own session
+
 - feat(swarm): a leader pauses its own worker with `@BRAKE <worker> | <reason>` (its run stops, messages to it wait) and resumes it with `@BRAKE <worker> | resume`; `@SESSION_END` also closes a paused worker
 
 - fix(swarm): from the first real Claude Code worker: closing a worker no longer crashes the leader's script after it closes, a worker gets its own sandbox container rooted at its worktree (it ran its @RUN in the leader's), and the leader's footer no longer lists its worker as UNCLAIMED; a worker's sandboxed @RUN can use git (its container gets the main repository's git folder read-only and a .git file that points there); a sandboxed git no longer lists every file of a Windows checkout as changed (the container gets core.autocrlf as input when this machine sets it)
