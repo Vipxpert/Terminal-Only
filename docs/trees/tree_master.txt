@@ -39,6 +39,8 @@
     ├── fastapi.txt (large JSON encoded on the event loop, StaticFiles directory fixed at startup, SPA catch-all rejecting dotted paths, FastAPI as a dev-server proxy, webhook handlers that await long jobs)
     ├── docker.txt (container memory read as the host's, PID 1 ignoring SIGTERM, build-cache mounts and pip backtracking)
     ├── discord.txt (interactions must be acknowledged within 3 seconds, delete_original_response removes the whole message, persistent views need timeout=None, custom_ids and add_view)
+    ├── go.txt (encoding/json decodes arrays inside map[string]any as []any, never []string, so a type switch must handle []any)
+    ├── vercel.txt (Vercel's serverless runtime sets TZ=:UTC, so an empty-TZ fallback never fires; embed time/tzdata in Go)
     ├── starter.txt (starter practices, detected in every project and found with @KB starter: one workspace repository, extract on the third copy, pragmatic SOLID, CI before scaling, Docker runtime, preview hosting, object storage for files; recommended defaults, not tested fixes)
     ├── tags.list (the official tags of the library, one per line as '<kind> <official name> = <other names>' with kind stack, area or workflow; other names are true equivalents only; file patterns after a '|' let the footer notice a session changing files of a stack it has not tagged; @KB tags prints it; knowledge files classify themselves with '# stack:', '# area:' and '# workflow:' lines)
 ├── /playbooks (Planning procedures printed on demand with @PLAYBOOK and installed next to harness.py; each starts with a use-when line and stays short)

@@ -1,0 +1,15 @@
+# /llm_harness/knowledge/vercel.txt
+# tech: vercel
+# detect: vercel.json, .vercel
+# area: devops
+# Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
+
+## vercel-tz-colon-utc-go-tzdata
+tags: vercel, go, timezone, serverless, tzdata, medium-confidence
+symptom: Go serverless functions on Vercel keep logging and formatting time.Now() in UTC even after setting a fallback when os.Getenv("TZ") == "" and calling time.LoadLocation("Area/City").
+trap: Vercel/Lambda serverless runtimes pre-set TZ=:UTC (non-empty, with a leading colon), so an empty-string TZ fallback never triggers; additionally, minimal serverless images and slim Docker containers often omit /usr/share/zoneinfo, causing time.LoadLocation to fail silently unless tzdata is embedded or installed.
+fix: Import _ "time/tzdata" in Go (and install tzdata in slim Dockerfiles), check an explicit app timezone env var first, and on Vercel treat empty or platform-default UTC values ("", "UTC", ":UTC", "Etc/UTC", "GMT", ":GMT") as unset before setting time.Local (with a time.FixedZone fallback) and os.Setenv("TZ", ...).
+observed: Go HTTP serverless function on Vercel stayed in UTC after deploying an empty-TZ fallback; fixed by stripping leading ":" and overriding platform UTC values with embedded time/tzdata (2026-12-09).
+variables: Live post-deploy clock readout on Vercel serverless after overriding TZ=:UTC was not yet confirmed by the operator when recorded; Go unit tests passed locally.
+versions: Go 1.15+ (time/tzdata), Vercel serverless functions
+verified: UTC persistence with empty-TZ guard observed live on Vercel; override logic compiles and passes go test locally, awaiting live Vercel clock confirmation.

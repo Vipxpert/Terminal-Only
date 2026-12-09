@@ -1,0 +1,14 @@
+# /llm_harness/knowledge/go.txt
+# tech: go
+# detect: go.mod, go.sum
+# Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
+
+## go-json-any-slice-type-assertion
+tags: go, json, encoding/json, type-switch, []any, []string, unmarshal, map[string]any, fallback, high-confidence
+symptom: JSON array values posted in a payload decoded into map[string]any silently reset to a default value even though the HTTP endpoint returns 200 OK.
+trap: Go's encoding/json decodes JSON arrays inside any / map[string]any as []any ([]interface{}), never []string; a type switch handling only []string and string returns nil and triggers the empty-slice fallback.
+fix: Include case []any: (alongside []string, string, and database array types like bson.A) in any helper that normalizes dynamic map[string]any fields, and add a unit test passing []any{...}.
+observed: Decoded JSON schedule arrays in map[string]any fell through NormalizeScheduleList and reset saved schedule times to "00:00" (2026-12-08).
+variables: Isolated and proven at the Go helper level with []any inputs; end-to-end production UI verification pending next Vercel deployment.
+versions: Go 1.18+
+verified: Confirmed in code and verified with Go unit tests (go test -count=1 ./..., 2026-12-08).
