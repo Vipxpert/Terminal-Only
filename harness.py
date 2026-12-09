@@ -6155,6 +6155,12 @@ SWARM_LEAN = {"claude-code": {"mcp": {"mcpServers": {}}, "settings": {"disableCl
 
 def swarm_lean(template, host):
     """A worker's host command with the flags that keep unusable tools and skill lists out of its context, before the prompt. -> the new list."""
+    if host == "codex":
+        # Comment (decision): Codex's -c overrides belong to its top-level command, so they go right after the program, where they cover exec and exec resume alike (ChatGPT's reading of the Codex docs, 2026-12-09, not yet run here); a worktree is a project Codex has not trusted, so its project config would not count
+        extra = []
+        for kv in CODEX_LEAN + ["mcp_servers.%s.enabled=false" % s for s in codex_mcp_ids()]:
+            extra += ["-c", kv]
+        return template[:1] + extra + template[1:]
     spec = SWARM_LEAN.get(host)
     if not spec:
         return template
@@ -6259,6 +6265,10 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     exe = host_cli_path(template[0]) or template[0]
     cmd = [exe] + [prompt if a == "{prompt}" else a for a in template[1:]]
     env = swarm_env(me, name)
+    try:
+        host_context_trim(host, root=wt["path"])
+    except Exception:
+        pass
     import hashlib, uuid
     token = uuid.uuid4().hex + uuid.uuid4().hex
     lead = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
@@ -6385,7 +6395,7 @@ def swarm_close(reg, me, name, discard=False):
 
 
 # Comment (constraint): the resume form is recalled, not yet checked on this machine (docs/plan.md open question); like the conformance table, a wrong flag is a one-entry fix, and LLM_HARNESS_SWARM_RESUME_CMD replaces it, for tests
-SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{prompt}"]}
+SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{prompt}"], "codex": ["codex", "exec", "resume", "{session}", "{prompt}"], "opencode": ["opencode", "run", "--session", "{session}", "{prompt}"], "antigravity": ["agy", "-p", "--conversation", "{session}", "{prompt}"]}
 SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting. Send a harness script as session {name} (for example @LIST_DIR /) to read them in its footer, then go on with your task and report back with @MESSAGE {leader} | ... | wait none."
 
 
@@ -11036,91 +11046,194 @@ def record_host(P):
 def agent_turn_path():
     return os.path.join(HARNESS_DIR, "agent_turn.json")
 
-# Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09), not yet measured with /context here: in a Terminal-Only project the agent may use only its shell tool, so tool definitions and skill lists it can never use only cost context; the desktop app's own in-process connectors have no documented off switch, so their tools are denied (which also drops them from the context) rather than stopped. Other hosts get an entry once their settings are known
+# Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09), not yet measured with /context here: in a Terminal-Only project the agent may use only its shell tool, so tool definitions and skill lists it can never use only cost context; the desktop app's own in-process connectors have no documented off switch, so their tools are denied (which also drops them from the context) rather than stopped. Codex and OpenCode follow the same reading of their docs (2026-12-09); Antigravity has no blanket switch (its MCP tools load lazily already, and its manifests exclude only named items), so it gets none
 HOST_TRIM = {
     "claude-code": {"file": os.path.join(".claude", "settings.local.json"),
                     "keys": {"env.ENABLE_TOOL_SEARCH": "true", "disableClaudeAiConnectors": True, "disableBundledSkills": True, "syncClaudeAiSkills": False, "syncClaudeAiPlugins": False},
-                    "deny": ["mcp__*"]},
+                    "lists": {"permissions.deny": ["mcp__*"]},
+                    "says": "MCP tools deferred and denied, claude.ai connectors and bundled or synced skills off"},
+    # Comment (invariant): plugin.use stays allowed: the Terminal-Only guard is itself an OpenCode plugin, and denying plugins would switch it off
+    "opencode": {"file": os.path.join(".opencode", "opencode.json"), "keys": {},
+                 "lists": {"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}, {"action": "skill.use", "resource": "*", "effect": "deny"}]},
+                 "says": "MCP servers and skills denied by policy; plugins stay, since the Terminal-Only guard is one"},
+    "codex": {"file": os.path.join(".codex", "config.toml"), "toml": True,
+              "says": "apps, plugins, bundled skills, skill instructions and the MCP servers of your Codex config off; Codex reads this file only in a project you trusted"},
 }
+HOST_TRIM_MARK = ("# >>> llm_harness host trim: LLM_HARNESS_HOST_TRIM=0 removes this block", "# <<< llm_harness host trim")
+CODEX_LEAN = ["apps._default.enabled=false", "plugins._default.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false"]
 
 
-def host_context_trim(agent):
-    """In a Terminal-Only project (the new-turn hook runs only there): the host's local project settings keep tools and skill lists the agent cannot use here out of its context (HOST_TRIM). Only keys the user has not set are added, each recorded in host_trim.json, and LLM_HARNESS_HOST_TRIM=0 takes back exactly those; a settings file that is not valid JSON is left untouched. -> a line to print when the file changed, else None."""
-    spec = HOST_TRIM.get(agent)
-    rec_path = os.path.join(HARNESS_DIR, "host_trim.json")
-    rec = load_json(rec_path, {}) or {}
-    off = os.environ.get("LLM_HARNESS_HOST_TRIM") == "0"
-    mine = rec.get(agent) or {}
-    if not spec or (off and not mine):
+def codex_mcp_ids():
+    """The MCP server ids in the user's Codex config (CODEX_HOME, else ~/.codex), those that need no quoting. -> a sorted list, empty when there is no readable config."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    try:
+        import tomllib
+        with open(os.path.join(home, "config.toml"), "rb") as f:
+            servers = tomllib.load(f).get("mcp_servers") or {}
+    except Exception:
+        return []
+    return sorted(s for s in servers if re.match(r"^[A-Za-z0-9_-]+$", s))
+
+
+def trim_toml(text, off):
+    """Codex's project config with the harness's marked trim block taken out (off), or put in at the end without any table the user's own lines already name. -> the new text, or None when the result would not be valid TOML or Python cannot check it."""
+    a, b = HOST_TRIM_MARK
+    lines = text.split("\n")
+    if a in lines:
+        i = lines.index(a)
+        j = lines.index(b, i) if b in lines[i:] else len(lines) - 1
+        lines = lines[:i] + lines[j + 1:]
+    base = "\n".join(lines).strip("\n")
+    if off:
+        return base + "\n" if base else ""
+    tables = [(k.rsplit(".", 1)[0], k.rsplit(".", 1)[1].replace("=", " = ")) for k in CODEX_LEAN] + [("mcp_servers." + s, "enabled = false") for s in codex_mcp_ids()]
+    block, done = [], {}
+    for table, kv in tables:
+        if table.startswith("skills."):
+            table, kv = "skills", table[7:] + "." + kv
+        top = table if table.startswith("mcp_servers.") else table.split(".")[0]
+        if re.search(r"(?m)^\s*(\[\[?\s*)?%s\b" % re.escape(top), base) or (table.startswith("mcp_servers.") and re.search(r"(?m)^\s*\[\s*mcp_servers\s*\]", base)):
+            continue
+        done.setdefault(table, []).append(kv)
+    for table, kvs in done.items():
+        block += ["[%s]" % table] + kvs
+    if not block:
+        return base + "\n" if base else ""
+    new = (base + "\n\n" if base else "") + "\n".join([a] + block + [b]) + "\n"
+    try:
+        import tomllib
+        tomllib.loads(new)
+    except Exception:
         return None
-    path = os.path.join(os.path.abspath("."), spec["file"])
-    data = {}
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (ValueError, OSError):
-            return None
-        if not isinstance(data, dict):
-            return None
+    return new
+
+
+def _json_at(data, dotted, make):
+    box, parts = data, dotted.split(".")
+    for p in parts[:-1]:
+        if make and p not in box:
+            box[p] = {}
+        box = box.get(p)
+        if not isinstance(box, dict):
+            return None, parts[-1]
+    return box, parts[-1]
+
+
+def _json_prune(data, dotted):
+    parts = dotted.split(".")
+    for n in range(len(parts), 0, -1):
+        box, key = _json_at(data, ".".join(parts[:n]), False)
+        if isinstance(box, dict) and key in box and box[key] in ({}, []):
+            del box[key]
+
+
+def trim_json(data, spec, mine, off):
+    """Adds the spec's keys the user has not set and its list entries not there yet (or, off, removes exactly what the record says was added). -> (changed, the new record)."""
     changed = False
     if off:
         for k in mine.get("keys", []):
-            box, key = (data.get("env"), k[4:]) if k.startswith("env.") else (data, k)
-            if isinstance(box, dict) and key in box:
+            box, key = _json_at(data, k, False)
+            if box is not None and key in box:
                 del box[key]
                 changed = True
-        perms = data.get("permissions")
-        deny = perms.get("deny") if isinstance(perms, dict) else None
-        if isinstance(deny, list):
-            for r in mine.get("deny", []):
-                if r in deny:
-                    deny.remove(r)
-                    changed = True
-            if not deny:
-                del perms["deny"]
-        if isinstance(perms, dict) and not perms:
-            del data["permissions"]
-        if data.get("env") == {}:
-            del data["env"]
-        rec.pop(agent, None)
-    else:
-        keys, denies = list(mine.get("keys", [])), list(mine.get("deny", []))
-        for k, v in spec["keys"].items():
-            box, key = (data.setdefault("env", {}), k[4:]) if k.startswith("env.") else (data, k)
-            if isinstance(box, dict) and key not in box:
-                box[key] = v
-                keys.append(k)
+            _json_prune(data, k)
+        for path, items in (mine.get("lists") or {}).items():
+            box, key = _json_at(data, path, False)
+            lst = box.get(key) if box is not None else None
+            if isinstance(lst, list):
+                for it in items:
+                    if it in lst:
+                        lst.remove(it)
+                        changed = True
+            _json_prune(data, path)
+        return changed, None
+    keys, lists = list(mine.get("keys", [])), {p: list(v) for p, v in (mine.get("lists") or {}).items()}
+    for k, v in spec.get("keys", {}).items():
+        box, key = _json_at(data, k, True)
+        if box is not None and key not in box:
+            box[key] = v
+            keys.append(k)
+            changed = True
+    for path, items in spec.get("lists", {}).items():
+        box, key = _json_at(data, path, True)
+        lst = box.setdefault(key, []) if box is not None else None
+        if not isinstance(lst, list):
+            continue
+        for it in items:
+            if it not in lst:
+                lst.append(it)
+                lists.setdefault(path, []).append(it)
                 changed = True
-        perms = data.setdefault("permissions", {})
-        deny = perms.setdefault("deny", []) if isinstance(perms, dict) else None
-        if isinstance(deny, list):
-            for r in spec["deny"]:
-                if r not in deny:
-                    deny.append(r)
-                    denies.append(r)
-                    changed = True
-        rec[agent] = {"keys": sorted(set(keys)), "deny": sorted(set(denies))}
+    for path in list(spec.get("lists", {})) + list(spec.get("keys", {})):
+        _json_prune(data, path)
+    return changed, {"keys": sorted(set(keys)), "lists": lists}
+
+
+def host_context_trim(agent, root=None, rec_path=None):
+    """In a Terminal-Only project (the new-turn hook runs only there, and swarm_launch for a worker's worktree): the host's project settings keep tools and skill lists the agent cannot use here out of its context (HOST_TRIM). Only what the user has not set is added, recorded in host_trim.json (Codex: one marked block), and LLM_HARNESS_HOST_TRIM=0 takes back exactly that; a file git tracks, or one that does not parse, is left untouched. -> a line to print when something changed, else None."""
+    spec = HOST_TRIM.get(agent)
+    if not spec:
+        return None
+    root = os.path.abspath(root or ".")
+    rec_path = rec_path or os.path.abspath(os.path.join(HARNESS_DIR, "host_trim.json"))
+    rec = load_json(rec_path, {}) or {}
+    path = os.path.join(root, spec["file"])
+    rkey = os.path.normcase(path)
+    mine = rec.get(rkey) or {}
+    off = os.environ.get("LLM_HARNESS_HOST_TRIM") == "0"
+    rel = spec["file"].replace(os.sep, "/")
+    if (off and not mine) or (not off and mine.get("tracked")):
+        return None
+    text = ""
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            return None
+        # Comment (decision): a host file the project shares through git belongs to everyone who clones it, so the harness leaves it alone and says so once
+        if not off and MODE == "git" and subprocess.run(["git", "-C", root, "ls-files", "--", rel], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout.strip():
+            rec[rkey] = {"tracked": True}
+            save_json(rec_path, rec)
+            return "  HOST TRIM skipped: %s is shared through git, so the harness leaves it alone, and this host's unusable tools stay in the chat's context" % rel
+    if spec.get("toml"):
+        new = trim_toml(text, off)
+        changed, mine_new = new is not None and new != text, ({"block": True} if new is not None and not off else None)
+    else:
+        try:
+            data = json.loads(text) if text.strip() else {}
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        changed, mine_new = trim_json(data, spec, mine, off)
+        new = json.dumps(data, indent=2) + "\n"
+    if off:
+        rec.pop(rkey, None)
+        save_json(rec_path, rec)
     if not changed:
         return None
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(path + ".tmp", path)
+    if off and new.strip() in ("", "{}"):
+        os.remove(path)
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".tmp", path)
+    if off:
+        return "  HOST TRIM taken back (LLM_HARNESS_HOST_TRIM=0): %s holds only the user's own settings again; this applies from the next chat started here" % rel
+    rec[rkey] = mine_new
     save_json(rec_path, rec)
     # Comment (decision): a machine-local file the user never asked to share, so git ignores it through the repository's own exclude list, which every worktree shares
-    if MODE == "git" and not off:
+    if MODE == "git":
         excl = os.path.join(os.path.dirname(SHARED_DIR), "info", "exclude")
-        line = "/" + spec["file"].replace(os.sep, "/")
+        line = "/" + rel
         have = open(excl, encoding="utf-8").read() if os.path.isfile(excl) else ""
         if line not in have.split("\n"):
             os.makedirs(os.path.dirname(excl), exist_ok=True)
             with open(excl, "a", encoding="utf-8") as f:
                 f.write(("" if not have or have.endswith("\n") else "\n") + line + "\n")
-    if off:
-        return "  HOST TRIM taken back (LLM_HARNESS_HOST_TRIM=0): %s holds only the user's own settings again; this applies from the next chat started here" % spec["file"]
-    return "  HOST TRIM: %s now keeps what this host cannot use in a Terminal-Only project out of the chat's context (MCP tools deferred and denied, claude.ai connectors and bundled or synced skills off); it applies from the next chat started here, and LLM_HARNESS_HOST_TRIM=0 takes it back" % spec["file"]
+    return "  HOST TRIM: %s now keeps what this host cannot use in a Terminal-Only project out of the chat's context (%s); it applies from the next chat started here, and LLM_HARNESS_HOST_TRIM=0 takes it back" % (rel, spec["says"])
 
 
 def new_turn_cli():

@@ -1,5 +1,5 @@
 # /llm_harness/tests/host_trim_test.py
-"""Host trim test: a new turn in a Terminal-Only project adds to Claude Code's local project settings (.claude/settings.local.json) what keeps unusable tools and skill lists out of the chat's context: MCP tools denied and deferred, claude.ai connectors and bundled or synced skills off. The user's own values and rules stay, git ignores the file, a later turn changes nothing, LLM_HARNESS_HOST_TRIM=0 takes back exactly what was added, a file that is not JSON is left alone, and a host with no entry gets nothing. Runs the given harness."""
+"""Host trim test: a new turn in a Terminal-Only project adds to Claude Code's local project settings (.claude/settings.local.json) what keeps unusable tools and skill lists out of the chat's context: MCP tools denied and deferred, claude.ai connectors and bundled or synced skills off. The user's own values and rules stay, git ignores the file, a later turn changes nothing, LLM_HARNESS_HOST_TRIM=0 takes back exactly what was added, a file that is not JSON is left alone, and a host with no entry gets nothing. OpenCode gets deny policies for MCP and skills (never plugins, since the guard is one), Codex a marked block in .codex/config.toml, a file git tracks is left alone, and Antigravity gets nothing. Runs the given harness."""
 import json, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -59,9 +59,50 @@ def main():
         f.write("{not json")
     out = turn(bad, home, "claude-code", "b1")
     check("a settings file that is not JSON is left untouched", open(bfile).read() == "{not json" and "AGENT TURN" in out, out)
+    oc = project(base, "oc")
+    ofile = os.path.join(oc, ".opencode", "opencode.json")
+    os.makedirs(os.path.dirname(ofile))
+    own = {"policies": [{"action": "bash.use", "resource": "*", "effect": "allow"}], "theme": "x"}
+    with open(ofile, "w") as f:
+        json.dump(own, f)
+    out = turn(oc, home, "opencode", "o1")
+    d = json.load(open(ofile))
+    acts = [(p["action"], p["effect"]) for p in d["policies"]]
+    check("OpenCode: MCP servers and skills denied by policy, plugins left alone (the guard is a plugin), the user's own policy and keys kept", "HOST TRIM" in out and ("mcp.use", "deny") in acts and ("skill.use", "deny") in acts and not any(a == "plugin.use" for a, _ in acts) and ("bash.use", "allow") in acts and d.get("theme") == "x", (out, d))
+    turn(oc, home, "opencode", "o2", {"LLM_HARNESS_HOST_TRIM": "0"})
+    check("OpenCode: taking it back leaves the user's file as it was", json.load(open(ofile)) == own, open(ofile).read())
+    cx = project(base, "cx")
+    chome = os.path.join(base, "codexhome")
+    os.makedirs(chome)
+    with open(os.path.join(chome, "config.toml"), "w") as f:
+        f.write('[mcp_servers.github]\ncommand = "x"\n\n[mcp_servers."a.b"]\ncommand = "y"\n')
+    cfile = os.path.join(cx, ".codex", "config.toml")
+    os.makedirs(os.path.dirname(cfile))
+    mine_toml = "[skills]\nfoo = 1\n"
+    with open(cfile, "w") as f:
+        f.write(mine_toml)
+    out = turn(cx, home, "codex", "x1", {"CODEX_HOME": chome})
+    text = open(cfile).read()
+    import tomllib
+    parsed = tomllib.loads(text)
+    check("Codex: a marked block turns off apps, plugins and the user's MCP servers, and leaves out the [skills] table the user already has", "HOST TRIM" in out and parsed["apps"]["_default"]["enabled"] is False and parsed["plugins"]["_default"]["enabled"] is False and parsed["mcp_servers"]["github"]["enabled"] is False and "a.b" not in parsed["mcp_servers"] and parsed["skills"] == {"foo": 1}, (out, text))
+    out = turn(cx, home, "codex", "x2", {"CODEX_HOME": chome})
+    check("Codex: a later turn changes nothing", "HOST TRIM" not in out and open(cfile).read() == text, out)
+    turn(cx, home, "codex", "x3", {"CODEX_HOME": chome, "LLM_HARNESS_HOST_TRIM": "0"})
+    check("Codex: taking it back removes the block and keeps the user's lines", open(cfile).read() == mine_toml, open(cfile).read())
+    tr = project(base, "tracked")
+    tfile = os.path.join(tr, ".opencode", "opencode.json")
+    os.makedirs(os.path.dirname(tfile))
+    with open(tfile, "w") as f:
+        f.write('{"theme": "shared"}\n')
+    subprocess.run(["git", "-C", tr, "add", ".opencode"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["git", "-C", tr, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out = turn(tr, home, "opencode", "t1")
+    out2 = turn(tr, home, "opencode", "t2")
+    check("a host file git tracks is left alone, said once", open(tfile).read() == '{"theme": "shared"}\n' and "shared through git" in out and "HOST TRIM" not in out2, (out, out2))
     other = project(base, "other")
-    turn(other, home, "codex", "c1")
-    check("a host with no trim entry gets nothing", not os.path.exists(os.path.join(other, ".claude")))
+    turn(other, home, "antigravity", "c1")
+    check("Antigravity has no blanket switch, so it gets nothing", not os.path.exists(os.path.join(other, ".agents")) and not os.path.exists(os.path.join(other, ".claude")))
     sys.exit(0 if all(RESULTS) else 1)
 
 

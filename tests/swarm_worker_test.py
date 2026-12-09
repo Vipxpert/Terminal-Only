@@ -99,6 +99,7 @@ def main():
     argv = (got or {}).get("argv") or []
     lean = argv[argv.index("--mcp-config") + 1] if "--mcp-config" in argv else ""
     check("the worker starts with no MCP server (strict, empty config) and its lean settings, before the prompt", "--strict-mcp-config" in argv and lean and json.load(open(lean)) == {"mcpServers": {}} and "--settings" in argv and argv.index("--settings") < len(argv) - 1, argv)
+    check("the worker's worktree gets the host trim too", os.path.isfile(os.path.join(base, "proj.swarm", "w1", ".claude", "settings.local.json")))
     wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "llm_harness", "sessions.json")))
     check("the worktree's own registry holds w1 UNCLAIMED for the worker to claim", (wreg.get("w1") or {}).get("unclaimed") is True, wreg)
     check("the brief does not carry the run part", "run claude-code" not in (reg().get("w1") or {}).get("brief", "x"), reg().get("w1"))
