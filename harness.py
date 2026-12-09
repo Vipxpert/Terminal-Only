@@ -5589,16 +5589,36 @@ def unfinished_work_lines(reg, current):
     return rows
 
 
-def unfinished_tail(text):
-    """The unfinished-work report for the end of a terminal command's output (--trust review and the like), which has no script footer to carry it: '' when the output already ends with a footer, outside a project or git mode, or when nothing is unfinished."""
-    # Comment (decision): owner 2026-12-09: the report printed only in a script's footer, so the user's own terminal commands ended at PASTE IT INTO without saying which sessions still hold, changed or wait on something
-    if "=== NEXT SCRIPT NUMBER" in text or MODE != "git" or not os.path.isdir(WORKSPACE_NOTES_DIR):
+UNFINISHED_NONE = "=== UNFINISHED WORK: none (no session holds changed files, waits or hand-outs, and nothing is left uncommitted or unmerged) ==="
+
+
+def unfinished_report(current=None):
+    """The unfinished-work report: the UNFINISHED_HEAD block of unfinished_work_lines, or UNFINISHED_NONE when nothing is unfinished; '' outside git mode or a project."""
+    # Comment (constraint): a project need not have a .llm_harness folder in it, so being inside a git work tree is what says this is a project to report on
+    if MODE != "git" or run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0:
         return ""
     try:
-        rows = unfinished_work_lines(load_json(sessions_path(), {}) or {}, CURRENT_SESSION)
+        rows = unfinished_work_lines(load_json(sessions_path(), {}) or {}, current)
     except Exception:
         return ""
-    return ("\n" + UNFINISHED_HEAD + "\n" + "\n".join(rows)) if rows else ""
+    return (UNFINISHED_HEAD + "\n" + "\n".join(rows)) if rows else UNFINISHED_NONE
+
+
+def print_unfinished_report():
+    """The footer's last block: printed after the rules, so it is the last thing above the copy and PASTE IT INTO."""
+    # Comment (decision): owner 2026-12-09: the report sat in the session lines above the whole rules print, about 30 KB above where the user looks, and a clean project printed nothing, so its absence looked like a missing feature; it now ends the footer and says none in one line
+    r = unfinished_report(CURRENT_SESSION)
+    if r:
+        print(r)
+
+
+def unfinished_tail(text):
+    """The unfinished-work report for the end of a terminal command's output (--trust review and the like), which has no script footer to carry it: '' when the output already has a footer (which ends with it), outside a project or outside git mode."""
+    # Comment (decision): owner 2026-12-09: the report printed only in a script's footer, so the user's own terminal commands ended at PASTE IT INTO without saying which sessions still hold, changed or wait on something
+    if "=== NEXT SCRIPT NUMBER" in text:
+        return ""
+    r = unfinished_report(CURRENT_SESSION)
+    return ("\n" + r) if r else ""
 
 
 def print_sessions(current, full=False):
@@ -5671,10 +5691,6 @@ def print_sessions(current, full=False):
             names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
             print("=== OTHER SESSIONS: %d (%d active): %s%s%s ===" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else ""))
             ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
-    rows = unfinished_work_lines(reg, current)
-    if rows:
-        print(UNFINISHED_HEAD)
-        print("\n".join(rows))
 
 CURRENT_SESSION = None
 SESSIONS_SHOWN = [False]
@@ -5696,7 +5712,7 @@ def print_footer(state):
     show_state_if_missing()
     _FOOTER_GIT[0] = {}
     try:
-        result = print_footer_body(state); print_wait_tail(); print_auto_line(state); print_context_ledger(); glossary_commit()
+        result = print_footer_body(state); print_unfinished_report(); print_wait_tail(); print_auto_line(state); print_context_ledger(); glossary_commit()
     finally:
         _FOOTER_GIT[0] = None
     return result

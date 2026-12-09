@@ -1,5 +1,5 @@
 # /llm_harness/tests/unfinished_tail_test.py
-"""Unfinished-work tail test: the output of a terminal command with no script footer (--trust review and the like) gets the unfinished-work report before it is copied and PASTE IT INTO is printed, naming a changed file no session made; an output that already ends with a script footer gets nothing more, and neither does a project with nothing unfinished, a project outside git mode, or a folder that is no project."""
+"""Unfinished-work tail test: the output of a terminal command with no script footer (--trust review and the like) gets the unfinished-work report before it is copied and PASTE IT INTO is printed, naming a changed file no session made; an output that already has a script footer (which ends with the report) gets nothing more, nor does a project outside git mode or a folder that is no project; a project with nothing unfinished gets the one-line none report."""
 import importlib.util, os, shutil, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -30,7 +30,7 @@ def main():
         check("a folder that is no project gets nothing", hh.unfinished_tail("some output") == "")
         os.chdir(repo)
         os.makedirs(hh.WORKSPACE_NOTES_DIR)
-        check("a project with nothing unfinished gets nothing", hh.unfinished_tail("some output") == "")
+        check("a project with nothing unfinished gets the one-line none report", hh.unfinished_tail("some output") == "\n" + hh.UNFINISHED_NONE, hh.unfinished_tail("some output"))
         with open("a.txt", "w") as f:
             f.write("x\n")
         t = hh.unfinished_tail("KEPT: something merged\n")
@@ -53,7 +53,7 @@ def main():
     env = dict((k, v) for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"))
     script = "@SCRIPT [C: run 1]\n@WORKSPACE %s\n@SESSION writer | writer work\n@SCOPE b work | b.txt\n@NEW_FILE /b.txt\nzzz\n@END_NEW_FILE\n" % ws
     p = subprocess.run([sys.executable, HARNESS], input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=env)
-    block = p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== UNFINISHED WORK")[-1].split("=== NEXT SCRIPT NUMBER")[0]
+    block = p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== UNFINISHED WORK")[-1]
     check("in the run that changes a file, the footer already lists it under the session that changed it", "writer" in block and "1 file(s) changed but not committed: /b.txt" in block and "changed by no session" not in block, block)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
