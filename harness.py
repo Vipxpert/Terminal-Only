@@ -2514,19 +2514,30 @@ def ci_checks(slug, sha, since):
 def _ci_key_wait(seconds):
     """Sleeps up to seconds. -> True when the user pressed a key (Enter where keys are line-buffered)."""
     end = time.time() + seconds
-    while time.time() < end:
-        if os.name == "nt":
-            import msvcrt
-            if msvcrt.kbhit():
-                msvcrt.getch()
-                return True
-        elif sys.stdin.isatty():
-            import select
-            if select.select([sys.stdin], [], [], 0)[0]:
-                sys.stdin.readline()
-                return True
-        time.sleep(min(0.2, max(0.0, end - time.time())))
-    return False
+    fd = None
+    if os.name != "nt":
+        # Comment (constraint): a pasted script arrives on stdin, so the keyboard is read from the terminal itself, as ask_key does
+        try:
+            fd = os.open("/dev/tty", os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            fd = None
+    try:
+        while time.time() < end:
+            if os.name == "nt":
+                import msvcrt
+                if msvcrt.kbhit():
+                    msvcrt.getwch()
+                    return True
+            elif fd is not None:
+                import select
+                if select.select([fd], [], [], 0)[0]:
+                    os.read(fd, 1024)
+                    return True
+            time.sleep(min(0.2, max(0.0, end - time.time())))
+        return False
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def ci_wait(remote, sha):
@@ -2540,8 +2551,8 @@ def ci_wait(remote, sha):
         return
     slug = "%s/%s" % (m.group(1), m.group(2))
     page = "https://github.com/%s/commit/%s/checks" % (slug, sha)
-    # Comment (constraint): a chat's run is a host tool call that no one can stop from a keyboard, and a pasted script still has the console on stdout, so the terminal test is on stdout
-    if mode != "1" and (agent_mode() or not sys.stdout.isatty()):
+    # Comment (constraint): a chat's run is a host tool call that no one can stop from a keyboard; the test is ask_key's, on file descriptor 1, since sys.stdout is an OutputTee that records the run and a pasted script has stdin piped
+    if mode != "1" and (os.environ.get("LLM_HARNESS_NO_PROMPT") or agent_mode() or not os.isatty(1)):
         print("  [CI] GitHub's checks for this push (CI and deployment) show at %s; not waited for here, since no one is at a terminal to stop the wait" % page)
         return
     num = lambda name, dflt: float(os.environ.get("LLM_HARNESS_CI_" + name) or dflt)
