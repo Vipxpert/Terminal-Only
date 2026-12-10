@@ -117,6 +117,22 @@ def main():
     ops_env["LLM_HARNESS_DESK"] = "0"
     shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show 2\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
     check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown[-1500:])
+    Pc = hh.parse_payload("@SESSION alpha | desk cmd\n@DESK --rules\n")
+    check("'@DESK <options>' is a harness command for the desk, not a whole-script @DESK", Pc.get("desk_cmds") == ["--rules"] and not Pc.get("desk"), Pc.get("desk_cmds"))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        bad1 = hh.desk_send_cmd(Pc, "--workspace /x --rules")
+        bad2 = hh.desk_send_cmd(Pc, "del /q x")
+    check("only the harness's own options go to the desk, never --workspace or another program", not bad1 and not bad2 and buf.getvalue().count("[REFUSED] @DESK") == 2, buf.getvalue())
+    check("a command that widens what the chat may do is marked in red, a review is not", hh.desk_widens(["--trust", "alpha"]) and hh.desk_widens(["--agent-allow", "npm"]) and not hh.desk_widens(["--trust", "review"]) and "widens" in "".join(hh.desk_cmd_rows({"ws": ws, "argv": ["--trust", "alpha"]})))
+    with contextlib.redirect_stdout(io.StringIO()):
+        sent_cmd = hh.desk_send_cmd(Pc, "--rules")
+    citem = [i for i in hh.desk_pending("alpha") if i.get("argv") == ["--rules"]]
+    hh.ask_key = lambda *a, **k: "y"
+    with contextlib.redirect_stdout(io.StringIO()):
+        cst = hh.desk_handle(citem[0], stdout=subprocess.DEVNULL) if citem else None
+    runs = (json.load(open(hh.user_runs_path())) or {}).get(os.path.normcase(os.path.realpath(ws))) or []
+    check("y runs the harness command in the desk as the user, and the chat gets its output", sent_cmd and cst == "ran" and (hh.desk_wait(citem[0], 0.1) or {}).get("exit") == 0 and any(r.get("session") == "alpha" and "approved with y" in r.get("what", "") and r.get("what", "").endswith("desk tab") for r in runs[-2:]), (sent_cmd, cst, runs[-2:]))
     hh.desk_open = lambda s, w: None
     with contextlib.redirect_stdout(io.StringIO()):
         sent2 = hh.desk_send(P, ok_script)

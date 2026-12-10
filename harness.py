@@ -1120,7 +1120,10 @@ def parse_payload(txt):
             else:
                 P["notes"].append({"action": "rule_" + d.split("_")[1].lower(), "id": rid, "why": why})
         elif d == "DESK":
-            P["desk"] = True
+            if arg.strip():
+                P.setdefault("desk_cmds", []).append(arg.strip())
+            else:
+                P["desk"] = True
         elif d == "RULE_GO":
             head, _sep, why = arg.partition("|")
             m = re.match(r"^\s*(\S+)\s+(\d+)\s*$", head)
@@ -6820,6 +6823,59 @@ def desk_send(P, raw_txt):
     return True
 
 
+def desk_widens(argv):
+    """True for a harness command that lets the chat do more on its own (trust, a grant, the allowlist, a skill approval), which the desk marks in red."""
+    return bool(argv) and ((argv[0] == "--trust" and len(argv) > 1 and argv[1] not in ("review", "off")) or argv[0] in ("--grant", "--agent-allow") or argv[:2] == ["--skills", "approve"])
+
+
+def desk_cmd_rows(item):
+    """The desk's view of a harness command: the whole command line, and a red warning when it widens what the chat may do."""
+    rows = [paint("  RUNS THE HARNESS AS YOU, at this console (its own questions are yours to answer):", "1;33"),
+            paint("  python harness.py --workspace '%s' %s" % (item.get("ws"), " ".join(item.get("argv") or [])), "1;35")]
+    if desk_widens(item.get("argv")):
+        rows.append(paint("  this widens what the chat may do on its own", "1;31"))
+    return rows
+
+
+def desk_send_cmd(P, args):
+    """@DESK <harness options>: a harness command the chat used to hand the user (--trust review, --trust <session>, --agent-allow and the like) opens in its desk tab, where the user runs it as them with y. -> True when it went there."""
+    import shlex
+    try:
+        argv = shlex.split(args)
+    except ValueError as e:
+        argv, err = [], str(e)
+    else:
+        err = ""
+    if err or not argv or not argv[0].startswith("--") or any(a.split("=")[0] in ("--workspace", "--desk") for a in argv):
+        print("  [REFUSED] @DESK %s: give the harness's own options, starting with -- and without --workspace (the desk adds this project)%s. Nothing was sent." % (args, (": " + err) if err else ""))
+        return False
+    session = P.get("session") or ""
+    if not session or not desk_available():
+        print("  [REFUSED] @DESK %s: no desk tab here (it needs Windows): hand the user the ready command %s --workspace '%s' %s" % (args, harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), args))
+        return False
+    name_session(P)
+    ws = os.getcwd()
+    os.makedirs(desk_dir(), exist_ok=True)
+    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(args.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "argv": argv, "script": "@DESK " + args, "at": time.time()}
+    save_json(desk_item_path(item), item)
+    if not desk_open(session, ws):
+        try:
+            os.remove(desk_item_path(item))
+        except OSError:
+            pass
+        print("  [REFUSED] @DESK %s: no desk tab could open: hand the user the ready command %s --workspace '%s' %s" % (args, harness_call("powershell" if os.name == "nt" else "sh"), ws, args))
+        return False
+    print("  [DESK] the harness command '%s' went to the tab 'chat %s' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console." % (args, session))
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    if res is None:
+        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command.")
+    elif res.get("state") == "ran":
+        print("  [DESK] the user ran it with y (exit %s); its output is in this footer under THE USER RAN AT THEIR TERMINAL" % res.get("exit"))
+    else:
+        print("  [DESK] the user cancelled it with n.")
+    return True
+
+
 def desk_send_run(cmd):
     """An off-list @RUN in untrusted auto-shell: that command alone goes to the chat's desk tab as a script of its own while the rest of this script goes on here; its output (or the cancel) reaches the chat in a later footer. -> True when it went there."""
     session = CURRENT_SESSION
@@ -7086,7 +7142,7 @@ def desk_handle(item, stdout=None):
     print("\n" + paint("=" * 72, "36"))
     print(paint("SCRIPT %s from chat %s%s, sent %s" % (item.get("id"), item.get("session"), (" (host %s)" % item["host"]) if item.get("host") else "", ("%d min ago" % mins) if mins else "just now"), "1;36"))
     print(paint("  red rows: what it replaces | green rows: what it writes | numbers: lines of the real file as it is now | purple: commands that run on this computer", "2"))
-    shown = desk_page(desk_preview(script, ws))
+    shown = desk_page(desk_cmd_rows(item) if item.get("argv") else desk_preview(script, ws))
     if shown is None:
         return None
     key = ask_key("\n" + paint("  y = run it here as you    n = cancel ", "1;7") + " ", "yn") if shown else "n"
@@ -7097,7 +7153,10 @@ def desk_handle(item, stdout=None):
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
         try:
-            rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
+            if item.get("argv"):
+                rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), env=env, cwd=ws, stdout=stdout, stdin=subprocess.DEVNULL if stdout is not None else None).returncode
+            else:
+                rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
         except OSError as e:
             print(paint("  could not start the harness: %s" % e, "1;31"))
             rc = -1
@@ -10975,7 +11034,7 @@ def checkpoint_highlight():
     seen = cp.get("seen_head")
     new = set(run_git(["log", "--format=%h", "%s..%s" % (seen, br)])[1].split()) if seen else {l.split()[0] for l in log}
     state = trust_state(t)
-    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: hand them the ready command, %s --workspace '%s' --trust review, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], state, harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd()))
+    print("=== UNREVIEWED TRUSTED WORK: %d commit(s) on branch %s since %s at %s (%s); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: %s, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===" % (len(log), br, cp["base_branch"], cp["base_sha"][:7], state, ready_command("--trust review")))
     for l in log[:10]:
         print("  %s %s" % ("NEW" if l.split()[0] in new else "   ", l))
     if len(log) > 10:
@@ -11711,14 +11770,22 @@ def trust_run_text(t, for_user=False):
 
 def trust_offer(session):
     """The ready command the user runs to trust this auto-shell chat, for refusals that would otherwise send its work to them; it carries the sandbox image that fits the project, or says why no container can build it."""
-    image, why = sandbox_hint()
+    image, why, sb = sandbox_hint() + ("",)
     if why:
-        tail = " (no --sandbox for this project: %s; trusted without one, its @RUN runs only what you allow with --agent-allow, on this machine)" % why
+        note = " (no --sandbox for this project: %s; trusted without one, its @RUN runs only what you allow with --agent-allow, on this machine)" % why
     elif image:
-        tail = " --sandbox %s (its @RUN then runs any command inside that container; --no-sandbox instead keeps its @RUN to your --agent-allow list on this machine)" % image
+        sb, note = " --sandbox %s" % image, " (its @RUN then runs any command inside that container; --no-sandbox instead keeps its @RUN to your --agent-allow list on this machine)"
     else:
-        tail = " (add --sandbox <docker image> so its @RUN can run any command inside a container)"
-    return "%s --workspace '%s' --trust %s%s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), session or "<session>", tail)
+        note = " (add --sandbox <docker image> so its @RUN can run any command inside a container)"
+    return ready_command("--trust %s%s" % (session or "<session>", sb)) + note
+
+
+def ready_command(args):
+    """A harness command for the user, as the chat should pass it on: with a desk, the '@DESK <args>' line to send, which opens it in the user's desk tab; without one, the ready command to hand them."""
+    # Comment (decision): the owner wanted no command handed out for pasting once the desk exists (2026-12-10), --trust review and --trust included
+    if agent_mode() and desk_available():
+        return "'@DESK %s' sent in a script (it opens in the user's desk tab, where they run it with y)" % args
+    return "%s --workspace '%s' %s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), args)
 
 # Comment (decision): the image follows the project's own build files and the first match wins, so a .NET solution with a package.json for its web assets still gets the .NET SDK
 SANDBOX_IMAGES = [
@@ -16990,6 +17057,11 @@ def main():
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
+    if agent_mode() and P.get("desk_cmds"):
+        for _args in P["desk_cmds"]:
+            desk_send_cmd(P, _args)
+        if not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P.get("git_status") or P.get("git_init") or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P.get("desk") or P.get("desk_ops")):
+            return print_footer(state)
     # Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
     if agent_mode() and (P.get("desk_ops") or P.get("desk") or (not trusted and desk_wanted(P) and not desk_trust_elsewhere(P))) and desk_send(P, raw_txt):
         return print_footer(state)
@@ -17006,9 +17078,9 @@ def main():
         _tr = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
         _hid = host_session_id()
         if _hid and P.get("session") and _tr.get("session") == P["session"] and _tr.get("host_session_id") not in (None, _hid):
-            print("  -> the user trusted session %s in an earlier chat: ask them to trust this chat first with the ready command %s, and send this script again once they have; only if they decline, hand them this script to paste in their terminal, with '@WORKSPACE %s' as its second line" % (P["session"], trust_offer(P["session"]), os.getcwd()))
+            print("  -> the user trusted session %s in an earlier chat: ask them to trust this chat first with %s, and send this script again once they have; only if they decline, hand them this script to paste in their terminal, with '@WORKSPACE %s' as its second line" % (P["session"], trust_offer(P["session"]), os.getcwd()))
         else:
-            print("  -> hand the user this script to paste in their terminal, with '@WORKSPACE %s' as its second line; or, so this chat applies its own edits and commits on a checkpoint branch they review later, hand them the ready command: %s" % (os.getcwd(), trust_offer(P["session"])))
+            print("  -> hand the user this script to paste in their terminal, with '@WORKSPACE %s' as its second line; or, so this chat applies its own edits and commits on a checkpoint branch they review later, use %s" % (os.getcwd(), trust_offer(P["session"])))
         return print_footer(state)
     name_session(P)
     if re.search(r"(?m)^@REDO\s+\d+\s*$", raw_txt):
@@ -17161,7 +17233,7 @@ def main():
         print("  -> resend the commit and the edits without those lines, and tell the user what waits for them.")
     elif (P["git"] or P["git_init"]) and agent_mode() and not trusted:
         print("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.")
-        print("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal, or let this chat commit itself with the ready command: %s" % trust_offer(P["session"]))
+        print("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal, or let this chat commit itself with %s" % trust_offer(P["session"]))
     elif P["git"] and MODE != "git":
         print("  [REFUSED] git directives in a no-git workspace. No changes were made.")
         print("  -> drop the @GIT_* lines, or start the script with @GIT_INIT to make this folder a git repository, and resend.")

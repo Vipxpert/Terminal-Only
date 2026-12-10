@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): `@DESK <options>` opens a harness command (`--trust review`, `--trust <session>`, `--agent-allow` and the like) in the chat's desk tab, run as the user on y with its questions answered at that console and its output back to the chat; the trust offers and the unreviewed-work line name commands this way when a desk exists, so nothing is handed out to paste
+
 - feat(auto-shell): the desk preview colours code with Pygments' parser when it is installed (some 500 languages, comments and strings that span lines included), falling back to the built-in colouring, and diffs each edit line by line so lines it keeps show as plain context, as in an editor
 
 - feat(auto-shell): `@DESK` on its own line sends a script to the chat's desk tab whatever the trust, so a trusted chat can show you a script before it runs when you ask; with no desk (outside Windows) such a script is refused whole
