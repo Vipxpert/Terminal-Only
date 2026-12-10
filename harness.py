@@ -3870,6 +3870,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         args, why = agent_run_args(cmd)
         if args is None:
             print("  [REFUSED] auto-shell runs only commands on this project's allowlist, as a program and its arguments with no shell: %s. Nothing was run." % why)
+            if desk_send_run(cmd):
+                return
             toks = cmd.split()
             print("  -> to allow it here, hand the user the ready command: %s --workspace '%s' --agent-allow %s%s ; for a one-off command, hand them a harness script with this @RUN instead (it runs at their terminal, without this restriction), never the bare command" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), toks[0] if toks else "<program>", (' "%s *"' % toks[1]) if len(toks) > 1 else ""))
             return
@@ -6816,6 +6818,24 @@ def desk_send(P, raw_txt):
     return True
 
 
+def desk_send_run(cmd):
+    """An off-list @RUN in untrusted auto-shell: that command alone goes to the chat's desk tab as a script of its own while the rest of this script goes on here; its output (or the cancel) reaches the chat in a later footer. -> True when it went there."""
+    session = CURRENT_SESSION
+    if not session or not desk_available():
+        return False
+    ws = os.getcwd()
+    aim = ((load_json(sessions_path(), {}) or {}).get(session) or {}).get("aim") or "a command the user runs"
+    item = desk_queue(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws)
+    if not desk_open(session, ws):
+        try:
+            os.remove(desk_item_path(item))
+        except OSError:
+            pass
+        return False
+    print("  [DESK] this command went on its own to the tab 'chat %s' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again." % session)
+    return True
+
+
 def desk_note_cancel(item):
     """Tell the chat, through the user-runs record its footer reads, that the user cancelled its script."""
     key = os.path.normcase(os.path.realpath(item.get("ws") or "."))
@@ -6858,17 +6878,70 @@ def desk_hunk_view(path, old, new, sep, body, text_mode):
         out.append(paint("  OLD is not found in %s as it is now: the harness may refuse this edit" % path, "1;33"))
     else:
         out.append(paint("  at line %d of %s%s" % (at + 1, path, " (matched ignoring indentation)" if loose else ""), "2"))
+    lang = code_lang(path)
     if text_mode and at is not None:
-        out.append(paint("  - " + body[at], "31"))
-        out.append(paint("  + " + body[at].replace("\n".join(old), "\n".join(new), 1), "32"))
+        out.append(diff_row(at + 1, "-", body[at], lang))
+        out.append(diff_row(at + 1, "+", body[at].replace("\n".join(old), "\n".join(new), 1), lang))
         return out
     if at is not None:
-        out.extend(paint("    " + l, "2") for l in body[max(0, at - 2):at])
-    out.extend(paint("  - " + l, "31") for l in old)
-    out.extend(paint("  + " + l, "32") for l in new)
+        out.extend(diff_row(n + 1, " ", body[n], lang) for n in range(max(0, at - 2), at))
+    out.extend(diff_row(None if at is None else at + 1 + k, "-", l, lang) for k, l in enumerate(old))
+    out.extend(diff_row(None if at is None else at + 1 + k, "+", l, lang) for k, l in enumerate(new))
     if at is not None:
-        out.extend(paint("    " + l, "2") for l in body[at + len(old):at + len(old) + 2])
+        e = at + len(old)
+        out.extend(diff_row(n + 1, " ", body[n], lang) for n in range(e, min(len(body), e + 2)))
     return out
+
+
+CODE_LANGS = {".py": "py", ".pyw": "py", ".sh": "sh", ".bash": "sh", ".yml": "sh", ".yaml": "sh", ".toml": "sh", ".rb": "sh", ".ps1": "ps", ".psm1": "ps", ".sql": "sql", ".lua": "sql"}
+CODE_C_EXTS = set(".js .jsx .ts .tsx .mjs .cjs .go .rs .java .cs .c .h .cpp .hpp .cc .kt .kts .swift .dart .php .scala .vue .json .css .scss".split())
+CODE_KEYWORDS = {
+    "py": set("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield self".split()),
+    "c": set("auto break case char const continue default do double else enum extern float for goto if int long return short signed sizeof static struct switch typedef union unsigned void volatile while class public private protected internal virtual new delete namespace using template typename this true false null nullptr undefined bool string var let const function async await import export from package func go defer interface type map chan range fn impl trait mut pub use mod match loop where crate self Self extends implements throws throw try catch finally final abstract override val fun object when is in as readonly static".split()),
+    "sh": set("if then else elif fi for while do done case esac function in return local export true false null".split()),
+    "ps": set("if else elseif foreach for while do switch function param return try catch finally throw begin process end".split()),
+    "sql": set("select from where insert into update delete create table alter drop join left right inner outer on group by order having limit and or not null as values set index primary key local function end then if else return".split()),
+}
+CODE_COLORS = {"kw": "38;5;176", "str": "38;5;173", "com": "38;5;71", "num": "38;5;151", "fn": "38;5;222", "type": "38;5;79"}
+
+
+def code_lang(path):
+    """The colour family of a file by its extension, or None for a file type the desk colours as plain text."""
+    ext = os.path.splitext(path or "")[1].lower()
+    return CODE_LANGS.get(ext) or ("c" if ext in CODE_C_EXTS else None)
+
+
+def code_paint(text, lang, bg=""):
+    """One line of code coloured the way an editor's dark theme roughly colours it (keywords, strings, comments, numbers, function names, types), on the diff's background; plain for a file type it does not know."""
+    # Comment (decision): the owner asked for the desk's code to look like an editor's view of the real file (2026-12-10); Pygments is not in the standard library, so a small tokenizer per language family does it line by line
+    head, tail = ("\x1b[%sm" % bg, "\x1b[0m") if bg else ("", "")
+    if not lang:
+        return head + text + tail
+    com = {"py": "#", "sh": "#", "ps": "#", "sql": "--"}.get(lang, "//")
+    kws = CODE_KEYWORDS.get(lang, set())
+    out, pos = [head], 0
+    for m in re.finditer(r"(?P<com>%s.*$)|(?P<str>\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?)|(?P<num>\b\d[\w.]*)|(?P<word>[A-Za-z_$][\w$]*)" % re.escape(com), text):
+        kind, word = m.lastgroup, m.group()
+        if kind == "word":
+            if word in kws or (lang == "sql" and word.lower() in kws):
+                kind = "kw"
+            elif text[m.end():].lstrip().startswith("("):
+                kind = "fn"
+            elif lang == "c" and word[:1].isupper():
+                kind = "type"
+            else:
+                continue
+        out.append(text[pos:m.start()])
+        out.append("\x1b[%sm%s\x1b[39m" % (CODE_COLORS[kind], word))
+        pos = m.end()
+    out.append(text[pos:] + tail)
+    return "".join(out)
+
+
+def diff_row(num, mark, text, lang):
+    """One row of the desk's diff, as an editor's diff view shows it: the real file's line number, - or +, and the code in its colours on a red (removed) or green (added) background."""
+    gutter = paint("%5s %s " % ("" if num is None else num, mark), {"-": "1;31", "+": "1;32"}.get(mark, "2"))
+    return gutter + code_paint(text, lang, {"-": "48;5;52", "+": "48;5;22"}.get(mark, ""))
 
 
 def desk_preview(script, ws):
@@ -6913,7 +6986,7 @@ def desk_preview(script, ws):
                 j += 1
             exists = body(rest) is not None
             out.append(paint(ln + ("   <- REPLACES the file that is there now" if exists else "   <- new file"), "1;31" if exists else "1;36"))
-            out.extend(paint("  + " + l, "32") for l in lines[i + 1:j])
+            out.extend(diff_row(k + 1, "+", l, code_lang(rest)) for k, l in enumerate(lines[i + 1:j]))
             out.extend(paint(l, "36") for l in lines[j:j + 1])
             i = j + 1
             continue
@@ -6959,7 +7032,7 @@ def desk_handle(item, stdout=None):
     mins = int(max(0.0, time.time() - float(item.get("at") or time.time())) // 60)
     print("\n" + paint("=" * 72, "36"))
     print(paint("SCRIPT %s from chat %s%s, sent %s" % (item.get("id"), item.get("session"), (" (host %s)" % item["host"]) if item.get("host") else "", ("%d min ago" % mins) if mins else "just now"), "1;36"))
-    print(paint("  red: what it replaces | green: what it writes | grey: the file around it as it is now | purple: commands that run on this computer", "2"))
+    print(paint("  red rows: what it replaces | green rows: what it writes | numbers: lines of the real file as it is now | purple: commands that run on this computer", "2"))
     shown = desk_page(desk_preview(script, ws))
     if shown is None:
         return None
@@ -16811,7 +16884,10 @@ def main():
         if _hit & {"@MESSAGE", "@BRAKE"}:
             _hit = _hit - {"@MESSAGE", "@BRAKE"}
             P["swarm_messages_only"] = True
-        if _hit:
+        # Comment (decision): the owner wanted no paste scripts at all once the desk exists (2026-12-10): with a desk, a script with session operations goes there after the project is known (nothing of it runs before), and only without one is it refused here
+        if _hit and desk_available() and P.get("session"):
+            P["desk_ops"] = sorted(_hit)
+        elif _hit:
             print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
             _hand = [ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in _hit]
             print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(_hand))
@@ -16861,7 +16937,11 @@ def main():
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
-    if agent_mode() and not trusted and desk_wanted(P) and not desk_trust_elsewhere(P) and desk_send(P, raw_txt):
+    if agent_mode() and (P.get("desk_ops") or (not trusted and desk_wanted(P) and not desk_trust_elsewhere(P))) and desk_send(P, raw_txt):
+        return print_footer(state)
+    if P.get("desk_ops"):
+        print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode, and no desk tab could open for it. Nothing was run, not even the other lines of this script." % ", ".join(P["desk_ops"]))
+        print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in P["desk_ops"]))
         return print_footer(state)
     if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")

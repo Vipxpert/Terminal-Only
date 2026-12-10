@@ -43,9 +43,11 @@ def main():
     v = hh.desk_preview(script, ws)
     p = [ANSI.sub("", l) for l in v]
     joined = "\n".join(p)
-    check("a hunk is placed against the file: its line number, the lines around it, red OLD and green NEW", "  at line 2 of /a.txt" in p and "    one" in p and "    four" in p and any("\x1b[31m  - two" in l for l in v) and any("\x1b[32m  + TWO" in l for l in v), joined)
+    check("a hunk is placed against the file like an editor's diff: the real line numbers, the lines around it, OLD rows on red and NEW rows on green", "  at line 2 of /a.txt" in p and "    1   one" in p and "    2 - two" in p and "    3 - three" in p and "    2 + TWO" in p and "    4   four" in p and any("48;5;52m" in l and "two" in l for l in v) and any("48;5;22m" in l and "TWO" in l for l in v), joined)
+    c = hh.code_paint("def f(x): return 'a' + 1  # hi", "py")
+    check("code is coloured as an editor colours it: keywords, function names, strings, numbers and comments, with the text itself unchanged", hh.CODE_COLORS["kw"] + "mdef" in c and hh.CODE_COLORS["fn"] + "mf" in c and hh.CODE_COLORS["str"] + "m'a'" in c and hh.CODE_COLORS["num"] + "m1" in c and hh.CODE_COLORS["com"] + "m# hi" in c and ANSI.sub("", c) == "def f(x): return 'a' + 1  # hi" and hh.code_lang("/x.ts") == "c" and hh.code_paint("plain", hh.code_lang("/x.md")) == "plain", repr(c))
     check("an OLD the file no longer has is flagged", "OLD is not found in /a.txt" in joined, joined)
-    check("a new file shows in green as new", "<- new file" in joined and "  + brand new" in p, joined)
+    check("a new file shows in green as new", "<- new file" in joined and "    1 + brand new" in p, joined)
     check("@RUN commands are marked as running on this computer outside any sandbox, and a push as publishing", "RUNS ON THIS COMPUTER AS YOU" in joined and "  del /q C:\\temp\\x" in p and "publishes" in joined, joined)
     check("the preview leaves no line of the script out", all(l.strip() in joined for l in script.split("\n") if l.strip() and not l.startswith("===")), joined)
 
@@ -81,6 +83,23 @@ def main():
     with contextlib.redirect_stdout(buf):
         sent = hh.desk_send(P, ok_script)
     check("desk_send queues the script, tells the chat, and says the answer comes later when the user has not answered", sent and "[DESK]" in buf.getvalue() and "has not answered yet" in buf.getvalue() and len(hh.desk_pending("alpha")) == 1, buf.getvalue())
+    hh.CURRENT_SESSION = "alpha"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        sent_run = hh.desk_send_run("npm test")
+    check("a command off the allowlist goes to the desk on its own, as a script with just that command", sent_run and "[DESK]" in buf.getvalue() and any("@RUN_BLOCK\nnpm test\n@END_RUN_BLOCK" in i["script"] for i in hh.desk_pending("alpha")), buf.getvalue())
+    for i in hh.desk_pending("alpha"):
+        if "npm test" in i["script"]:
+            os.remove(hh.desk_item_path(i))
+    ops_env = dict(os.environ, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
+    ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
+    queued_ops = [i for i in hh.desk_pending("alpha") if "@TAKEOVER beta" in i["script"]]
+    check("a session operation goes to the desk instead of a paste script", "[DESK]" in ops and "[REFUSED] session operation" not in ops and queued_ops, ops[-1500:])
+    for i in queued_ops:
+        os.remove(hh.desk_item_path(i))
+    ops_env["LLM_HARNESS_DESK"] = "0"
+    ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test 2\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
+    check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops[-1500:])
     hh.desk_open = lambda s, w: None
     with contextlib.redirect_stdout(io.StringIO()):
         sent2 = hh.desk_send(P, ok_script)
