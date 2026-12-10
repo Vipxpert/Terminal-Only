@@ -7195,11 +7195,17 @@ ANSI_TOKEN = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|.", re.S)
 
 def desk_code_stamp():
     """The harness file's modification time and size: a desk tab records it, and a tab whose file has changed since is running older code."""
-    try:
-        st = os.stat(os.path.abspath(__file__))
-        return "%d-%d" % (int(st.st_mtime), st.st_size)
-    except OSError:
-        return ""
+    # Comment (constraint): installed, harness.py is the launcher, which runs harness_core.py's code with its own __file__, so the core beside it is stamped too; an update replaces the core and keeps a launcher that seldom changes
+    me = os.path.abspath(__file__)
+    core = os.path.join(os.path.dirname(me), "harness_core.py")
+    out = []
+    for p in [me] + ([core] if os.path.exists(core) else []):
+        try:
+            st = os.stat(p)
+            out.append("%d-%d" % (int(st.st_mtime), st.st_size))
+        except OSError:
+            pass
+    return "/".join(out)
 
 
 def desk_run_output(item):
@@ -7279,8 +7285,9 @@ def desk_items(session):
     """Every script queued for this chat's desk tab, answered or not, oldest first, each with its result under _result."""
     d, pre = desk_dir(), desk_name(session) + "."
     out = []
-    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        if f.startswith(pre) and re.match(r"^\d+-[0-9a-f]{6}\.json$", f[len(pre):]):
+    names = [f for f in (sorted(os.listdir(d)) if os.path.isdir(d) else []) if f.startswith(pre) and re.match(r"^\d+-[0-9a-f]{6}\.json$", f[len(pre):])]
+    for f in names[-40:]:
+        if True:
             item = load_json(os.path.join(d, f), None)
             if isinstance(item, dict) and item.get("session") == session and item.get("id"):
                 item["_result"] = load_json(desk_result_path(item), None)
@@ -7420,16 +7427,26 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     waiting = [e for e in entries if e["waiting"]]
     height = max(3, lines - len(header) - 1)
     maxtop = max(0, len(rows) - height)
-    top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
+    top = maxtop if st["follow"] else max(0, min(len(rows) - 1, desk_find(rows, st.get("anchor"), shown)))
     body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
     if not rows:
         body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
-    if waiting:
-        bar = paint(" %d script(s) wait for you: y runs the oldest (%s) as you | n cancels it | g shows it " % (len(waiting), waiting[0]["item"]["id"]), "1;7;33")
+    ends, win = {}, set(r[0] for r in rows[top:top + height])
+    for n, r in enumerate(rows):
+        ends[r[0]] = n
+    # Comment (invariant): y and n act on the waiting script that owns the top row of the screen, else one whose first line is on screen, never one seen only by its tail; a script that arrives or g brings up is put at the top (the view may scroll past the end for it), and the bar names it
+    heads = set(r[0] for r in rows[top:top + height] if r[1] == 0)
+    waits = {e["key"]: e for e in shown if e["waiting"]}
+    target = waits.get(rows[top][0]) if rows else None
+    target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
+    if target:
+        bar = paint(" script %s waits for you: y runs it as you%s | n cancels it%s " % (target["item"]["id"], "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+    elif waiting:
+        bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
     else:
         bar = paint("  nothing waits for your answer", "2")
     text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K"
-    return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar}
+    return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar, "ends": ends, "win": win, "target": target}
 
 
 def desk_step(st, key, frame):
@@ -7456,7 +7473,7 @@ def desk_step(st, key, frame):
     elif move is None:
         return
     else:
-        new = max(0, min(maxtop, top + move))
+        new = max(0, min(max(maxtop, top), top + move))
     st["follow"] = bool(frame["rows"]) and new >= maxtop and key != "home"
     st["anchor"] = desk_anchor(frame["rows"], new, frame["shown"])
 
@@ -7524,7 +7541,7 @@ def desk_tui(session, ws, read_key=None, out=None):
     real = read_key is None
     read_key = read_key or desk_read_key
     out = out or sys.stdout
-    st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "seen": set(), "pyg": pygments_ready()}
+    st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "seen": set(), "seen_end": set(), "pyg": pygments_ready()}
     stamp, cache, saved = desk_code_stamp(), {}, None
 
     def raw(on):
@@ -7572,13 +7589,22 @@ def desk_tui(session, ws, read_key=None, out=None):
             frame = desk_frame(st, session, entries)
             out.write(frame["text"])
             out.flush()
+            st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
             key = read_key(0.4)
             if key is None:
                 continue
             if key == "q":
                 return "quit"
             if key in ("y", "n") and frame["waiting"]:
-                item = frame["waiting"][0]["item"]
+                # Comment (decision): y once took the oldest waiting script even when the view showed another one or none (found in review, 2026-12-10); it acts only on the script on screen, after its last line has been on screen, as the old desk paged through a preview before asking
+                target = frame["target"]
+                if target is None:
+                    desk_step(st, "g", frame)
+                    continue
+                if key == "y" and target["key"] not in st["seen_end"]:
+                    desk_step(st, "pgdn", frame)
+                    continue
+                item = target["item"]
                 if key == "n":
                     with contextlib.redirect_stdout(io.StringIO()):
                         desk_act(item, "n")
@@ -17306,6 +17332,7 @@ def conformance_host(host, template):
     # Comment (decision): a run started from inside a host chat's terminal would hand the workers that chat's session ids, so they are cleared and each worker names its own
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
     env["LLM_HARNESS_HOOK_LOG"] = log
+    env["LLM_HARNESS_DESK"] = "0"
     print("  %s, version %s, in the throwaway project %s" % (exe, version, proj))
     workers = []
     def log_entries():

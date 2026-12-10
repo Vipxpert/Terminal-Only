@@ -137,6 +137,45 @@ keys = iter(["1", "y", "x", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
-check("a script that waits is brought into view and y runs it", acts == [(item["id"], "y")] and "WAITS FOR YOU" in plain(buf.getvalue()) and "1 script(s) wait for you" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
+check("a script that waits is brought into view and y runs it", acts == [(item["id"], "y")] and "WAITS FOR YOU" in plain(buf.getvalue()) and "waits for you: y runs it" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
+for k in list(h.desk_pending("s1")):
+    h.save_json(h.desk_result_path(k), {"state": "cancelled", "exit": None})
+long_a = h.desk_queue("s1", "@SESSION s1 | long\n" + "\n".join("@PROBE /x%d | Lines | 1-1" % i for i in range(60)), os.getcwd())
+acts = []
+state = {"n": 0, "b": None}
+
+
+def keys_b(t):
+    state["n"] += 1
+    if state["n"] == 2:
+        state["b"] = h.desk_queue("s1", "@SESSION s1 | short\n@PROBE /y | Lines | 1-1", os.getcwd())
+        return None
+    return {3: "y"}.get(state["n"]) if state["n"] < 6 else "q"
+
+
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=keys_b, out=io.StringIO())
+check("when a second script arrives and the view goes to it, y runs the one on screen, not the older one", acts == [(state["b"]["id"], "y")], (acts, long_a["id"], state["b"] and state["b"]["id"]))
+h.save_json(h.desk_result_path(state["b"]), {"state": "ran", "exit": 0})
+acts = []
+keys = iter(["y", "q"])
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=io.StringIO())
+check("y on a script whose end has not been on screen scrolls into it instead of running it", acts == [], acts)
+acts = []
+keys = iter(["2", "y", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("in the view of the chat's own runs, y runs nothing and brings the waiting script up", acts == [] and "waits for you: y runs it" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-400:]))
+os.environ.pop("LLM_HARNESS_DESK_RESTART_WAIT", None)
+lw = os.path.join(WS, "inst")
+os.makedirs(lw)
+open(os.path.join(lw, "harness.py"), "w").write("x")
+open(os.path.join(lw, "harness_core.py"), "w").write("y")
+g.__file__ = os.path.join(lw, "harness.py")
+s1 = g.desk_code_stamp()
+open(os.path.join(lw, "harness_core.py"), "w").write("yy-longer")
+check("under the installed launcher, a new harness_core.py changes the stamp", s1 != g.desk_code_stamp() and "/" in s1, (s1, g.desk_code_stamp()))
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
