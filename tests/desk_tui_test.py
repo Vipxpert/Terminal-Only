@@ -216,5 +216,17 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("a --trust review in the tab lists the work and takes p as its answer, with no y first", acts == [(rv["id"], "y", "p")] and "CHECKPOINT listed here" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
+import subprocess
+spec3 = importlib.util.spec_from_file_location("hh_tui3", HARNESS)
+f = importlib.util.module_from_spec(spec3)
+spec3.loader.exec_module(f)
+f.enter_workspace(WS)
+os.chdir(WS)
+open(os.path.join(WS, "a.txt"), "w").write("hello\n")
+it = f.desk_queue("s9", "@SESSION s9 | look\n@PROBE /a.txt | Lines | 1-1", WS)
+with contextlib.redirect_stdout(io.StringIO()):
+    st9 = f.desk_act(it, "y", stdout=subprocess.PIPE)
+o9 = f.desk_run_output(it)
+check("a script run from the tab runs captured: its output is kept for the tab and the chat, none of it on the tab's screen", st9 == "ran" and any("hello" in l for l in o9), (st9, o9[-10:]))
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

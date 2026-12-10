@@ -7230,18 +7230,28 @@ def desk_act(item, key, stdout=None, choice=None):
     """Run a queued item as the user (y: piped into this harness like a pasted script, or the harness command it names, with the console for its questions) or cancel it (n), and record the result the chat waits for. -> "ran" or "cancelled"."""
     script = item.get("script") or ""
     ws = item.get("ws") or os.getcwd()
-    rc = None
+    rc, captured = None, None
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
         if choice:
             # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})
+        # Comment (decision): a run that leaves the tab's full screen and hands the console over froze in the owner's tab (2026-12-10), so scripts and one-key review answers run with their output captured (stdout=PIPE) and shown inside the tab; only a harness command with questions of its own gets the console, unbuffered so its prompts show
+        kw = {"env": env, "cwd": ws, "stdout": stdout}
+        if stdout is subprocess.PIPE:
+            kw["stderr"] = subprocess.STDOUT
+        elif stdout is None:
+            env["PYTHONUNBUFFERED"] = "1"
+        captured = None
         try:
             if item.get("argv"):
-                rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), env=env, cwd=ws, stdout=stdout, stdin=desk_console_in() if stdout is None else subprocess.DEVNULL).returncode
+                p = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), stdin=desk_console_in() if stdout is None else subprocess.DEVNULL, **kw)
             else:
-                rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
+                p = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), **kw)
+            rc = p.returncode
+            if stdout is subprocess.PIPE:
+                captured = (p.stdout or b"").decode("utf-8", "replace").replace("\r", "").split("\n")
         except OSError as e:
             print(paint("  could not start the harness: %s" % e, "1;31"))
             rc = -1
@@ -7251,7 +7261,7 @@ def desk_act(item, key, stdout=None, choice=None):
         desk_note_cancel(item)
         state = "cancelled"
         print(paint("  cancelled: nothing from it ran, and the chat is told", "33"))
-    save_json(desk_result_path(item), {"state": state, "exit": rc, "at": time.time()})
+    save_json(desk_result_path(item), dict({"state": state, "exit": rc, "at": time.time()}, **({"output": [l[:300] for l in captured if l.strip()][-400:]} if captured else {})))
     return state
 
 
@@ -7283,7 +7293,8 @@ def desk_run_output(item):
         for r in runs if isinstance(runs, list) else []:
             if isinstance(r, dict) and item.get("id") and item["id"] in (r.get("what") or ""):
                 return list(r.get("lines") or [])
-    return []
+    # Comment (decision): a run the tab captured keeps its output with its result too, for a run that recorded nothing of its own (one that failed before its output was kept)
+    return list((load_json(desk_result_path(item), {}) or {}).get("output") or [])
 
 
 def desk_run_recorded(item):
@@ -7548,7 +7559,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     target = waits.get(rows[top][0]) if rows else None
     target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
     if target:
-        bar = paint(" script %s waits for you: y runs it as you%s | n cancels it%s " % (target["item"]["id"], "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+        bar = paint(" script %s waits for you: %s%s | n cancels it%s " % (target["item"]["id"], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
     else:
@@ -7673,10 +7684,20 @@ def desk_tui(session, ws, read_key=None, out=None):
     def any_key(note):
         print(paint("  " + note, "1;7"))
         sys.stdout.flush()
-        raw(True)
-        # Comment (decision): "press any key to go back to the desk" froze on Enter and most letters (seen 2026-12-10): the wait read only the desk's own keys; it now takes any key
-        while (desk_read_key(1.0, True) if real else read_key(1.0)) is None:
+        # Comment (decision): "press any key to go back to the desk" froze in the owner's tab after a run that had the console (2026-12-10, twice; first it read only the desk's own letters, then even any key hung); a plain line read waits for Enter, and an input that has ended goes back at once instead of hanging
+        if real:
+            raw(False)
+            ask_line("")
+            return
+        while read_key(1.0) is None:
             pass
+
+    def run_here(item, choice=None):
+        out.write("\r\x1b[2K" + paint(" running %s from chat %s here; its output shows under it when it ends " % ("--trust review, answered with " + choice if choice else "script %s" % item.get("id"), session), "1;7;36"))
+        out.flush()
+        with contextlib.redirect_stdout(io.StringIO()):
+            desk_act(item, "y", stdout=subprocess.PIPE, choice=choice)
+        st["outputs"] = True
     if real and os.name != "nt":
         try:
             import termios
@@ -7710,17 +7731,17 @@ def desk_tui(session, ws, read_key=None, out=None):
                     desk_step(st, "pgdn", frame)
                     continue
                 choice = key
-                screen(False)
                 if key in ("r", "m", "x"):
+                    out.write("\r\x1b[2K\x1b[?25h")
+                    out.flush()
+                    raw(False)
                     ans = ask_line("  %s (%s; Enter cancels): " % ({"r": "roll back to commit", "m": "merge the earlier work", "x": "delete the earlier branch"}[key], "a number from the list" if key == "r" else "b1, b2 and so on"))
+                    out.write("\x1b[?25l")
+                    raw(True)
                     if not ans:
-                        screen(True)
                         continue
                     choice = key + " " + ans
-                print("\n" + paint("=== --trust review from chat %s, answered with %s ===" % (session, choice), "1;36"))
-                desk_act(target["item"], "y", choice=choice)
-                any_key("press any key to go back to the desk")
-                screen(True)
+                run_here(target["item"], choice)
                 continue
             if key in ("y", "n") and frame["waiting"]:
                 # Comment (decision): y once took the oldest waiting script even when the view showed another one or none (found in review, 2026-12-10); it acts only on the script on screen, after its last line has been on screen, as the old desk paged through a preview before asking
@@ -7736,10 +7757,13 @@ def desk_tui(session, ws, read_key=None, out=None):
                     with contextlib.redirect_stdout(io.StringIO()):
                         desk_act(item, "n")
                     continue
+                if not item.get("argv"):
+                    run_here(item)
+                    continue
                 screen(False)
-                print("\n" + paint("=== running script %s from chat %s as you ===" % (item.get("id"), session), "1;36"))
+                print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]), session), "1;36"))
                 desk_act(item, "y")
-                any_key("press any key to go back to the desk")
+                any_key("press Enter to go back to the desk")
                 screen(True)
                 continue
             if key == "i" and not st["pyg"]:
@@ -7747,7 +7771,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                 err = pygments_install()
                 st["pyg"] = pygments_ready()
                 cache.clear()
-                any_key(("Pygments was not installed: %s" % err if err else "Pygments installed") + "; press any key to go back to the desk")
+                any_key(("Pygments was not installed: %s" % err if err else "Pygments installed") + "; press Enter to go back to the desk")
                 screen(True)
                 continue
             desk_step(st, key, frame)
