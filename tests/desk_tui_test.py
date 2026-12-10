@@ -227,6 +227,9 @@ h.desk_step(sa, "down", fr)
 sb = {"follow": False, "anchor": None, "_mul": 99}
 h.desk_step(sb, "down", fr)
 check("a repeated arrow moves as many lines as its repeat count, never more than half a screen", sa["anchor"][1] == 56 and sb["anchor"][1] == 60, (sa["anchor"], sb["anchor"]))
+sm = h.desk_item_summary({"script": "@SESSION s1 | fix the parser\n@FILE /a.py\n@HUNK f | x\n@TEXT_REPLACE /b.py\n@RUN_BLOCK\npytest\n@END_RUN_BLOCK\n@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT\n@GIT_PUSH"})
+check("a waiting script is named by its aim and what it edits, runs, commits and pushes", sm.startswith("'fix the parser': edits /a.py, /b.py; runs a block of commands; 1 commit(s); a push"), sm)
+check("a harness command is named by its options", h.desk_item_summary({"argv": ["--trust", "review"]}) == "the harness command --trust review")
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)

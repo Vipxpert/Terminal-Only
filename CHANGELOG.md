@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a run in the desk tab shows its newest output lines on the screen as they come, instead of one bar line and then everything at once; a tab restarting on new code stays in its full screen (no black flash); a waiting script is named by its aim and what it edits, runs, commits and pushes, in its title and the bar, instead of its id
+
 - fix(tests): the suite runner sets LLM_HARNESS_NO_REAL_TABS, under which no desk tab or swarm window opens; a test run on Windows opened real tabs again and again
 - fix(auto-shell): a desk item runs once even when two tabs of the same chat take it: the first to claim it runs it
 

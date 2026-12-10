@@ -6852,6 +6852,33 @@ def desk_cmd_rows(item):
     return rows
 
 
+def desk_item_summary(item):
+    """A queued item in a few words, for the desk tab's title and bar: a harness command by its options, a script by its aim and what it edits, runs, commits and pushes."""
+    # Comment (decision): the owner could not tell which script waited before answering y, as the bar named only its id (2026-12-10)
+    if item.get("argv"):
+        return "the harness command " + " ".join(item["argv"])
+    script = item.get("script") or ""
+    first = next((l for l in script.splitlines() if l.strip().startswith("@SESSION")), "")
+    parts = [p.strip() for p in first.split("|")]
+    aim = parts[1] if len(parts) > 1 else ""
+    paths = []
+    for m in re.finditer(r"(?m)^\s*@(?:FILE|NEW_FILE|TEXT_REPLACE|DELETE_FILE|RENAME)\s+(\S+)", script):
+        if m.group(1) not in paths:
+            paths.append(m.group(1))
+    runs = [r.strip() for r in re.findall(r"(?m)^\s*@RUN(?:_BLOCK|_ALWAYS)?\b(.*)$", script)]
+    bits = []
+    if paths:
+        bits.append("edits " + ", ".join(paths[:3]) + (" and %d more" % (len(paths) - 3) if len(paths) > 3 else ""))
+    if runs:
+        bits.append("runs " + (runs[0] or "a block of commands")[:50] + (" and %d more" % (len(runs) - 1) if len(runs) > 1 else ""))
+    n = len(re.findall(r"(?m)^\s*@GIT_COMMIT\b", script))
+    if n:
+        bits.append("%d commit(s)" % n)
+    if re.search(r"(?m)^\s*@GIT_PUSH\b", script):
+        bits.append("a push")
+    return ("'%s': " % aim if aim else "") + ("; ".join(bits) or "reads only")
+
+
 def desk_is_review(item):
     """True for a queued --trust review, whose choices the desk tab takes as single keys."""
     return list(item.get("argv") or [])[:2] == ["--trust", "review"]
@@ -7461,7 +7488,7 @@ def desk_entries(session, ws, cache):
         if (key, state) not in cache:
             cache[(key, state)] = ([paint_line("  " + l) for l in desk_run_output(item)] or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
-        title = {"waiting": paint("-- %s  WAITS FOR YOU  script %s " % (when, item["id"]), "1;7;33"),
+        title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
         out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "item": item, "cat": "change"})
     path = desk_feed_path(session)
@@ -7594,7 +7621,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     target = waits.get(rows[top][0]) if rows else None
     target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
     if target:
-        bar = paint(" script %s waits for you: %s%s | n cancels it%s " % (target["item"]["id"], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+        bar = paint(" %s waits for you: %s%s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
     else:
@@ -7741,17 +7768,30 @@ def desk_tui(session, ws, read_key=None, out=None):
         st["_rep"], st["_mul"] = (d, now, n), 1 + n
 
     def run_here(item, choice=None):
-        what = "--trust review (%s)" % choice if choice else "script %s" % item.get("id")
-        width = max(20, shutil.get_terminal_size((100, 30)).columns - 1)
-        out.write("\r\x1b[2K" + paint((" running %s here; its output shows under it when it ends " % what)[:width], "1;7;36"))
-        out.flush()
+        # Comment (decision): one bar line of progress, then the whole output at once, read as no live output to the owner (2026-12-10); the screen shows the run's newest lines as they come, at most 20 redraws a second
+        what = "--trust review (%s)" % choice if choice else desk_item_summary(item)
+        live, last = [], [0.0]
+
+        def draw():
+            cols, lines = shutil.get_terminal_size((100, 30))
+            width = max(20, cols - 1)
+            head = ansi_wrap(paint(" RUNNING %s, live; its output stays under it when it ends " % what, "1;7;36"), width)[:2]
+            rows = []
+            for l in live[-max(10, lines):]:
+                rows += ansi_wrap(l, width)
+            body = rows[-max(1, lines - len(head) - 1):]
+            out.write("\x1b[H" + "".join(r + "\x1b[0m\x1b[K\r\n" for r in head + body) + "\x1b[J")
+            out.flush()
 
         def show(line):
-            text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).strip()
-            out.write("\r\x1b[2K" + paint((" running %s: %s " % (what, text))[:width], "1;7;36"))
-            out.flush()
+            live.append(line)
+            if time.time() - last[0] >= 0.05:
+                last[0] = time.time()
+                draw()
+        draw()
         with contextlib.redirect_stdout(io.StringIO()):
             desk_act(item, "y", stdout=subprocess.PIPE, choice=choice, progress=show)
+        draw()
         st["outputs"] = True
     if real and os.name != "nt":
         try:
@@ -7763,6 +7803,8 @@ def desk_tui(session, ws, read_key=None, out=None):
         screen(True)
         while True:
             if real and desk_code_stamp() != stamp:
+                # Comment (decision): leaving the full screen before the new code takes it again flashed the tab black (2026-12-10); a restart keeps it
+                st["_restart"] = True
                 return "restart"
             entries = desk_entries(session, ws, cache)
             fresh = [e for e in entries if e["waiting"] and e["key"] not in st["seen"]]
@@ -7843,7 +7885,10 @@ def desk_tui(session, ws, read_key=None, out=None):
     except KeyboardInterrupt:
         return "quit"
     finally:
-        screen(False)
+        if st.get("_restart"):
+            raw(False)
+        else:
+            screen(False)
 
 
 def desk_cli():
