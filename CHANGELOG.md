@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): `@DESK --run <command>` sends one command that needs the user's console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) to the chat's desk tab, trusted or not; on y it runs at the tab's console as the user, and the chat gets its output
+
 - fix(auto-shell): a desk tab's beat survives a failed write (as on an sshfs drive), so an open tab is no longer taken for closed and opened again on each run; a state file whose replace fails with any error is written in place
 
 - fix(trust): a sandbox that starts but sees the project folder empty (a network drive Docker Desktop cannot reach) is stopped and refused with the way out (--no-sandbox), instead of reported started while every run fails with file not found

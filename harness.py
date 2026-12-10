@@ -1122,7 +1122,9 @@ def parse_payload(txt):
             else:
                 P["notes"].append({"action": "rule_" + d.split("_")[1].lower(), "id": rid, "why": why})
         elif d == "DESK":
-            if arg.strip():
+            if arg.strip().startswith("--run ") and arg.strip()[6:].strip():
+                P.setdefault("desk_runs", []).append(arg.strip()[6:].strip())
+            elif arg.strip():
                 P.setdefault("desk_cmds", []).append(arg.strip())
             else:
                 P["desk"] = True
@@ -7164,7 +7166,7 @@ DESK_NOT_APPLIED_RE = re.compile(r"^\s*\[(REFUSED|MISMATCH|MALFORMED)\b.*\| Scop
 def desk_runs_in_view(item):
     """Whether y runs an item as a process of its own whose output is appended under it in the view; only a whole review opened with y takes the console, for its questions."""
     # Comment (decision): --trust from the desk left the full screen and asked for Enter afterwards while a review ran live under its entry (2026-12-10); every script and harness command runs the same way, and a review's choices are its one keys
-    return not (item.get("argv") and desk_is_review(item))
+    return not (item.get("console") or (item.get("argv") and desk_is_review(item)))
 
 
 def desk_not_applied(lines):
@@ -7320,6 +7322,52 @@ def desk_send_cmd(P, args):
     return True
 
 
+def desk_put(session, raw, ws, extra=None):
+    """Queue a script for the chat's desk tab, or find the same one already waiting, and make sure the tab is open. -> the item, or None when no tab could open (a fresh item is then taken back)."""
+    item = desk_queued_same(session, desk_script(raw, ws))
+    fresh = item is None
+    if fresh:
+        item = desk_queue(session, raw, ws)
+        if extra:
+            item.update(extra)
+            save_json(desk_item_path(item), item)
+    else:
+        print(desk_same_note(item))
+    if not desk_open(session, ws):
+        if fresh:
+            try:
+                os.remove(desk_item_path(item))
+            except OSError:
+                pass
+        return None
+    return item
+
+
+def desk_run_cmd(P, cmd):
+    """@DESK --run <command>: one command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to the chat's desk tab, trusted or not; on y it runs there as the user, with the console, and the chat gets its output. -> True when it went there."""
+    # Comment (decision): a trusted chat on the owner's sshfs project could not restart a service on a board over ssh (no network in the sandbox, no console for the password) and asked the owner to run it by hand (2026-12-10)
+    session = P.get("session") or ""
+    if not session or not desk_available():
+        print("  [REFUSED] @DESK --run %s: no desk tab here (it needs Windows); nothing was sent." % cmd)
+        return False
+    name_session(P)
+    ws = os.getcwd()
+    aim = ((load_json(sessions_path(), {}) or {}).get(session) or {}).get("aim") or "a command the user runs"
+    item = desk_put(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws, {"console": True})
+    if item is None:
+        print("  [REFUSED] @DESK --run %s: no desk tab could open, so nothing was sent." % cmd)
+        return False
+    print("  [DESK] the command went to the tab 'chat %s' of this project's desk window; on y it runs there as the user, at their console (outside any sandbox: it may ask them for a password and reaches their network), or n cancels it." % session)
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    if res is None:
+        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command.")
+    elif res.get("state") == "ran":
+        print("  [DESK] the user ran it with y (exit %s); %s" % (res.get("exit"), "its output is in this footer under THE USER RAN AT THEIR TERMINAL" if desk_run_recorded(item) else "its output was not recorded: ask the user what it showed"))
+    else:
+        print("  [DESK] the user cancelled it with n.")
+    return True
+
+
 def desk_send_run(cmd):
     """An off-list @RUN in untrusted auto-shell: that command alone goes to the chat's desk tab as a script of its own while the rest of this script goes on here; its output (or the cancel) reaches the chat in a later footer. -> True when it went there."""
     session = CURRENT_SESSION
@@ -7327,12 +7375,7 @@ def desk_send_run(cmd):
         return False
     ws = os.getcwd()
     aim = ((load_json(sessions_path(), {}) or {}).get(session) or {}).get("aim") or "a command the user runs"
-    item = desk_queue(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws)
-    if not desk_open(session, ws):
-        try:
-            os.remove(desk_item_path(item))
-        except OSError:
-            pass
+    if desk_put(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws) is None:
         return False
     print("  [DESK] this command went on its own to the tab 'chat %s' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again." % session)
     return True
@@ -8276,7 +8319,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     run_here(item)
                     continue
                 screen(False)
-                print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]), session), "1;36"))
+                print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]) if item.get("argv") else "its command", session), "1;36"))
                 desk_act(item, "y")
                 any_key("press Enter to go back to the desk")
                 screen(True)
@@ -18368,9 +18411,11 @@ def main():
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
     for _pk in P.get("picks") or []:
         git_pick_directive(P, _pk)
-    if agent_mode() and P.get("desk_cmds"):
-        for _args in P["desk_cmds"]:
+    if agent_mode() and (P.get("desk_cmds") or P.get("desk_runs")):
+        for _args in P.get("desk_cmds") or []:
             desk_send_cmd(P, _args)
+        for _cmd in P.get("desk_runs") or []:
+            desk_run_cmd(P, _cmd)
         if not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P.get("git_status") or P.get("git_init") or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P.get("desk") or P.get("desk_ops")):
             return print_footer(state)
     # Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
