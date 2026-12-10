@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a desk tab's result reaches only the chat that sent the script, with the whole output (the scorecard included) rather than its last 40 lines; the tab counts as open only once it runs, a preview warns when OLD occurs more than once in the file, the desk tab records and copies nothing when it closes, and the agent rule tells the AI to wait for the desk instead of handing out a copy
+
 - feat(auto-shell): without trust, a script that changes files or git goes to the chat's desk tab on Windows instead of a hand-over to paste: one tab per chat in one desk window per project, the script shown in colour against the files as they are now (OLD red, NEW green, line numbers and the lines around them, stale OLD flagged, @RUN marked as running outside any sandbox), y runs it as the user with coloured output and n or Esc cancels; the chat hears either way (`--desk <session>`, `LLM_HARNESS_DESK=0` for the old text)
 
 - docs: the README lists layered rules and the unfinished-work report among the features and in "Several chats on one project"; the backlog and one code comment name other projects generically instead of by their names

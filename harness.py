@@ -2401,8 +2401,10 @@ def record_user_run():
     # Comment (invariant): user_runs.json is shared by every project and every chat on the machine, so it is re-read and saved under the home lock like trust.json (two test suites at once lost a run without it)
     with home_lock():
         data = load_json(user_runs_path(), {}) or {}
-        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
-        runs.append({"at": time.time(), "what": what, "lines": lines[-40:], "seen": []})
+        # Comment (decision): a run the desk tab started belongs to one chat and is that chat's only view of its own script's result, so it keeps its whole text (the scorecard sits near the top) and names its session; other runs keep their last 40 lines and go to every chat
+        desk = os.environ.get("LLM_HARNESS_DESK_SESSION")
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-8:]
+        runs.append(dict({"at": time.time(), "what": what, "lines": lines[-400:] if desk else lines[-40:], "seen": []}, **({"session": desk} if desk else {})))
         data[key] = runs
         save_json(user_runs_path(), data)
 
@@ -2425,7 +2427,7 @@ def user_runs_line():
             save_json(user_messages_path(), msgs)
         data = load_json(user_runs_path(), {}) or {}
         runs = data.get(trust_key()) or []
-        fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400]
+        fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400 and r.get("session") in (None, CURRENT_SESSION)]
         if fresh:
             show_user_runs(fresh, host)
             save_json(user_runs_path(), data)
@@ -6700,7 +6702,8 @@ def desk_result_path(item):
 
 def desk_available():
     """The desk works on Windows, where the user has a console to open a tab in; LLM_HARNESS_DESK=0 keeps the old hand-over text, and a swarm worker never opens one."""
-    return os.name == "nt" and os.environ.get("LLM_HARNESS_DESK") != "0" and not os.environ.get("LLM_HARNESS_SWARM_WORKER")
+    # Comment (constraint): LLM_HARNESS_DESK_TEST_TAB=1 is for the test suite only: it makes the desk available anywhere and opens no tab, so a test can answer the queue itself
+    return (os.name == "nt" or os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1") and os.environ.get("LLM_HARNESS_DESK") != "0" and not os.environ.get("LLM_HARNESS_SWARM_WORKER")
 
 
 def desk_wanted(P):
@@ -6762,6 +6765,8 @@ def desk_open(session, ws):
     rec = load_json(desk_tab_path(session), {}) or {}
     if rec.get("pid") and pid_alive(rec["pid"]):
         return rec["pid"]
+    if os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
+        return "test"
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
@@ -6769,9 +6774,13 @@ def desk_open(session, ws):
         group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
         try:
             subprocess.Popen([wt, "-w", group, "new-tab", "--title", "chat " + session] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
-            # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
-            time.sleep(1.5)
-            return "wt"
+            # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
+            end = time.time() + 8
+            while time.time() < end:
+                rec = load_json(desk_tab_path(session), {}) or {}
+                if rec.get("pid") and pid_alive(rec["pid"]):
+                    return "wt"
+                time.sleep(0.3)
         except OSError:
             pass
     try:
@@ -6785,6 +6794,8 @@ def desk_send(P, raw_txt):
     session = P.get("session") or ""
     if not session or not desk_available():
         return False
+    # Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
+    name_session(P)
     ws = os.getcwd()
     item = desk_queue(session, raw_txt, ws)
     if not desk_open(session, ws):
@@ -6810,8 +6821,8 @@ def desk_note_cancel(item):
     key = os.path.normcase(os.path.realpath(item.get("ws") or "."))
     with home_lock():
         data = load_json(user_runs_path(), {}) or {}
-        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
-        runs.append({"at": time.time(), "what": "the chat's script %s, CANCELLED in its desk tab" % item.get("id"), "lines": ["the user answered n (or Esc): nothing from that script ran"], "seen": []})
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-8:]
+        runs.append({"at": time.time(), "what": "the chat's script %s, CANCELLED in its desk tab" % item.get("id"), "lines": ["the user answered n (or Esc): nothing from that script ran"], "seen": [], "session": item.get("session")})
         data[key] = runs
         save_json(user_runs_path(), data)
 
@@ -6826,18 +6837,21 @@ def desk_hunk_view(path, old, new, sep, body, text_mode):
         out.extend(paint("  = " + l, "2") for l in old)
         out.extend(paint("  " + l, "33") for l in new)
         return out
-    at, loose = None, False
+    at, loose, hits = None, False, []
     if body is not None and old:
         if text_mode:
             needle = "\n".join(old)
-            at = next((n for n, l in enumerate(body) if needle in l), None)
+            hits = [n for n, l in enumerate(body) if needle in l]
         else:
             for cut in (lambda x: x.rstrip(), lambda x: x.strip()):
                 want, have = [cut(x) for x in old], [cut(x) for x in body]
-                at = next((n for n in range(len(have) - len(want) + 1) if have[n:n + len(want)] == want), None)
-                if at is not None:
+                hits = [n for n in range(len(have) - len(want) + 1) if have[n:n + len(want)] == want]
+                if hits:
                     loose = cut(" a") == "a"
                     break
+        at = hits[0] if hits else None
+    if len(hits) > 1:
+        out.append(paint("  OLD occurs %d times in %s (lines %s): the harness changes the one inside this @HUNK's scope, so the place shown below may not be it" % (len(hits), path, ", ".join(str(n + 1) for n in hits[:8])), "1;33"))
     if body is None:
         out.append(paint("  %s cannot be read now: this edit will be refused" % path, "1;31"))
     elif at is None:
@@ -6955,7 +6969,7 @@ def desk_handle(item, stdout=None):
     rc = None
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
-        env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
+        env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
         try:
             rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
         except OSError as e:
@@ -16728,7 +16742,9 @@ def main():
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
     if "--desk" in sys.argv[1:]:
-        return desk_cli()
+        # Comment (decision): the desk tab is no run of the user's to record or copy to the clipboard
+        desk_cli()
+        sys.exit(0)
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
     if "--rules" in sys.argv[1:]:

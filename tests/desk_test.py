@@ -2,7 +2,7 @@
 """Desk test: an untrusted auto-shell script that changes files or git goes to the chat's desk tab (Windows) instead of a hand-over; which scripts go there, the @WORKSPACE line the desk adds, the coloured preview placed against the file as it is now (line number, the lines around it, a warning when OLD is gone, new files, @RUN marked as running outside any sandbox, a push), that the preview leaves no line of the script out, the coloured output with a plain record, the queue, the user's y running the script as a paste runs and n cancelling, both reported to the chat, and desk_send's fallback when no tab opens. The tab and the key itself need Windows and a console. Runs the given harness."""
 import contextlib, importlib.util, io, json, os, re, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -85,6 +85,33 @@ def main():
     with contextlib.redirect_stdout(io.StringIO()):
         sent2 = hh.desk_send(P, ok_script)
     check("when no tab opens, desk_send leaves nothing queued and the old hand-over text is used", not sent2 and len(hh.desk_pending("alpha")) == 1)
+    with open(a, "w") as f:
+        f.write("one\ntwo\nthree\nfour\n")
+    key = os.path.normcase(os.path.realpath(ws))
+    data = json.load(open(hh.user_runs_path()))
+    data[key].append({"at": __import__("time").time(), "what": "beta's own desk run", "lines": ["x"], "seen": [], "session": "beta"})
+    json.dump(data, open(hh.user_runs_path(), "w"))
+    env = dict(os.environ, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="40")
+    env.pop("LLM_HARNESS_DESK_SESSION", None)
+    agent_script = ok_script.replace("@SESSION alpha | desk test", "@SESSION alpha | desk test\n@WORKSPACE " + ws).replace("two\n=== NEW ===\nTWO", "three\n=== NEW ===\nTHREE")
+    before = set(i["id"] for i in hh.desk_pending("alpha"))
+    t0 = __import__("time").time()
+    agent = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ws)
+    agent.stdin.write(agent_script.encode("utf-8"))
+    agent.stdin.close()
+    queued = []
+    while not queued and __import__("time").time() - t0 < 20:
+        queued = [i for i in hh.desk_pending("alpha") if i["id"] not in before]
+        __import__("time").sleep(0.2)
+    t_q = __import__("time").time() - t0
+    with contextlib.redirect_stdout(io.StringIO()):
+        st3 = hh.desk_handle(queued[-1], stdout=subprocess.DEVNULL) if queued else None
+    t_h = __import__("time").time() - t0
+    out = agent.stdout.read().decode("utf-8", "replace")
+    agent.wait()
+    took = __import__("time").time() - t0
+    check("an untrusted auto-shell run sends its edit to the desk and waits; the user's y there runs it at once (nothing holds the run back), and the waiting run reports it", st3 == "ran" and took < 30 and "[DESK] the user ran it with y" in out and "THREE" in open(a).read(), "%s | queued at %.1fs, handled at %.1fs, done at %.1fs, %s" % (out[:300], t_q, t_h, took, st3))
+    check("its footer shows the run's whole output to this chat (the scorecard included) and not another chat's desk run", "approved with y in its desk tab" in out and "  |   [OK" in out and "beta's own desk run" not in out, out[-2500:])
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
