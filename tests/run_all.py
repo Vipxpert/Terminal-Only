@@ -16,7 +16,7 @@ KINDS = ("PASS", "FAIL", "SKIP")
 
 
 HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
-SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"))
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1")
 
 
 import json, tempfile

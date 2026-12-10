@@ -6578,6 +6578,8 @@ def _watch_pid_path(name):
 def _watch_spawn(name, ws):
     """Starts a watcher (swarm_watch_cli): with Windows Terminal, a worker's as a tab of one window per project and the combined view in a window of its own; otherwise in a console window of its own. -> a true value when it started, else None."""
     import shutil, hashlib
+    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+        return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--swarm-watch"] + ([name] if name else [])
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_SWARM_WT") != "0" else None
     if wt:
@@ -6784,6 +6786,9 @@ def desk_open(session, ws):
         return None
     if os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
         return "test"
+    # Comment (decision): a test run on the owner's Windows machine (sent from the desk) opened real tabs again and again (2026-12-10); the suite runner sets LLM_HARNESS_NO_REAL_TABS, and no tab or window opens under it
+    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+        return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
@@ -7226,11 +7231,18 @@ def desk_console_in():
         return None
 
 
-def desk_act(item, key, stdout=None, choice=None):
+def desk_act(item, key, stdout=None, choice=None, progress=None):
     """Run a queued item as the user (y: piped into this harness like a pasted script, or the harness command it names, with the console for its questions) or cancel it (n), and record the result the chat waits for. -> "ran" or "cancelled"."""
     script = item.get("script") or ""
     ws = item.get("ws") or os.getcwd()
     rc, captured = None, None
+    # Comment (invariant): one queued item runs once even when two tabs of the same chat are open for a moment: the first to create its claim file runs it, any other leaves it
+    try:
+        os.close(os.open(desk_result_path(item) + ".claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        return "taken"
+    except OSError:
+        pass
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
@@ -7246,12 +7258,27 @@ def desk_act(item, key, stdout=None, choice=None):
         captured = None
         try:
             if item.get("argv"):
-                p = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), stdin=desk_console_in() if stdout is None else subprocess.DEVNULL, **kw)
+                cmd, data = [sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), None
             else:
-                p = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), **kw)
-            rc = p.returncode
+                cmd, data = [sys.executable, os.path.abspath(__file__)], script.encode("utf-8")
             if stdout is subprocess.PIPE:
-                captured = (p.stdout or b"").decode("utf-8", "replace").replace("\r", "").split("\n")
+                # Comment (decision): a keep's push waited on a sign-in while the tab showed only "running", so the owner took it for a hang and closed the window (2026-12-10); a captured run is read line by line and each line reaches progress as it comes
+                env["PYTHONUNBUFFERED"] = "1"
+                p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if data is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ws)
+                if data is not None:
+                    p.stdin.write(data)
+                    p.stdin.close()
+                captured = []
+                for raw_line in iter(p.stdout.readline, b""):
+                    line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                    captured.append(line)
+                    if progress and line.strip():
+                        progress(line)
+                rc = p.wait()
+            elif data is None:
+                rc = subprocess.run(cmd, stdin=desk_console_in() if stdout is None else subprocess.DEVNULL, **kw).returncode
+            else:
+                rc = subprocess.run(cmd, input=data, **kw).returncode
         except OSError as e:
             print(paint("  could not start the harness: %s" % e, "1;31"))
             rc = -1
@@ -7714,10 +7741,17 @@ def desk_tui(session, ws, read_key=None, out=None):
         st["_rep"], st["_mul"] = (d, now, n), 1 + n
 
     def run_here(item, choice=None):
-        out.write("\r\x1b[2K" + paint(" running %s from chat %s here; its output shows under it when it ends " % ("--trust review, answered with " + choice if choice else "script %s" % item.get("id"), session), "1;7;36"))
+        what = "--trust review (%s)" % choice if choice else "script %s" % item.get("id")
+        width = max(20, shutil.get_terminal_size((100, 30)).columns - 1)
+        out.write("\r\x1b[2K" + paint((" running %s here; its output shows under it when it ends " % what)[:width], "1;7;36"))
         out.flush()
+
+        def show(line):
+            text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).strip()
+            out.write("\r\x1b[2K" + paint((" running %s: %s " % (what, text))[:width], "1;7;36"))
+            out.flush()
         with contextlib.redirect_stdout(io.StringIO()):
-            desk_act(item, "y", stdout=subprocess.PIPE, choice=choice)
+            desk_act(item, "y", stdout=subprocess.PIPE, choice=choice, progress=show)
         st["outputs"] = True
     if real and os.name != "nt":
         try:

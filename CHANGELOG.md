@@ -4,6 +4,11 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(tests): the suite runner sets LLM_HARNESS_NO_REAL_TABS, under which no desk tab or swarm window opens; a test run on Windows opened real tabs again and again
+- fix(auto-shell): a desk item runs once even when two tabs of the same chat take it: the first to claim it runs it
+
+- fix(auto-shell): a run inside the desk tab shows each line of its output in the bar as it comes, so a keep's push waiting on a sign-in no longer looks like a hang (the owner closed the window at one)
+
 - fix(auto-shell): a desk tab restarting on new code keeps its record while the new code starts, so a chat's run in that moment no longer opens a second tab
 
 - perf(auto-shell): a held arrow key or the mouse wheel speeds up in the desk tab: each arrow that repeats the one before within 0.15 s moves one line more, up to half a screen, instead of one line a key

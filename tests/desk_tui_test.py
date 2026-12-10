@@ -155,7 +155,7 @@ why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("the full screen draws its pinned guide in the other screen buffer and closes on q", why == "quit" and "\x1b[?1049h" in buf.getvalue() and "DESK  chat s1" in plain(buf.getvalue()) and "2 thinking" in plain(buf.getvalue()) and "4 waits for you" in plain(buf.getvalue()), why)
 item = h.desk_queue("s1", "@SESSION s1 | edit\n@PROBE /harness.py | Lines | 1-1", os.getcwd())
 acts = []
-h.desk_act = lambda it, key, stdout=None, choice=None: acts.append((it["id"], key)) or "ran"
+h.desk_act = lambda it, key, stdout=None, choice=None, progress=None: acts.append((it["id"], key)) or "ran"
 keys = iter(["1", "y", "x", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
@@ -210,7 +210,7 @@ rv["argv"] = ["--trust", "review"]
 h.save_json(h.desk_item_path(rv), rv)
 h.desk_review_rows = lambda it: [h.paint("  CHECKPOINT listed here", "0")]
 acts = []
-h.desk_act = lambda it, key, stdout=None, choice=None: acts.append((it["id"], key, choice)) or "ran"
+h.desk_act = lambda it, key, stdout=None, choice=None, progress=None: acts.append((it["id"], key, choice)) or "ran"
 keys = iter(["p", "o", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
@@ -240,9 +240,16 @@ f.enter_workspace(WS)
 os.chdir(WS)
 open(os.path.join(WS, "a.txt"), "w").write("hello\n")
 it = f.desk_queue("s9", "@SESSION s9 | look\n@PROBE /a.txt | Lines | 1-1", WS)
+seen9 = []
 with contextlib.redirect_stdout(io.StringIO()):
-    st9 = f.desk_act(it, "y", stdout=subprocess.PIPE)
+    st9 = f.desk_act(it, "y", stdout=subprocess.PIPE, progress=seen9.append)
 o9 = f.desk_run_output(it)
 check("a script run from the tab runs captured: its output is kept for the tab and the chat, none of it on the tab's screen", st9 == "ran" and any("hello" in l for l in o9), (st9, o9[-10:]))
+check("each line of a captured run reaches the tab as it comes", any("hello" in l for l in seen9), seen9[-10:])
+with contextlib.redirect_stdout(io.StringIO()):
+    again = f.desk_act(it, "y", stdout=subprocess.PIPE)
+check("an item that already ran is not run a second time (two tabs of one chat)", again == "taken", again)
+os.environ["LLM_HARNESS_NO_REAL_TABS"] = "1"
+check("under the suite runner no real desk tab opens", f.desk_open("s10", WS) is None)
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
