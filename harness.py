@@ -7827,7 +7827,7 @@ def desk_cli():
     if os.name == "nt":
         os.system("")
     rec = load_json(desk_tab_path(session), {}) or {}
-    if rec.get("pid") and rec["pid"] != os.getpid() and pid_alive(rec["pid"]):
+    if rec.get("pid") and rec["pid"] != os.getpid() and str(rec["pid"]) != os.environ.get("LLM_HARNESS_DESK_PARENT") and pid_alive(rec["pid"]):
         print("the desk tab of chat %s is already open (process %s); this one closes." % (session, rec["pid"]))
         time.sleep(3)
         return
@@ -7838,10 +7838,8 @@ def desk_cli():
         desk_offer_pygments()
         if desk_tui(session, os.getcwd()) == "restart":
             # Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
-            rec = load_json(desk_tab_path(session), {}) or {}
-            rec.pop("pid", None)
-            save_json(desk_tab_path(session), rec)
-            sys.exit(subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:]))
+            # Comment (decision): the record lost its pid while the new code started, and a chat's run in that gap opened a second tab (seen 2026-12-10); the pid stays, and the child, told its parent, takes the record over
+            sys.exit(subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], env=dict(os.environ, LLM_HARNESS_DESK_PARENT=str(os.getpid()))))
         return
     print(paint("=== DESK: chat %s | %s ===" % (session, os.getcwd()), "1;36"))
     print(paint("  Each script this chat sends that changes files or git shows here first: y runs it as you, n (or Esc) cancels, and the chat hears either way. Close this tab when the chat is done.", "2"))
