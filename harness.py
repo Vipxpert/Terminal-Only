@@ -7266,6 +7266,7 @@ def desk_act(item, key, stdout=None, choice=None):
 
 
 DESK_FEED_KEEP = 60
+DESK_SCROLL_KEYS = ("up", "down", "k", "j", "pgup", "pgdn", "home", "end")
 DESK_WIN_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}
 DESK_VT_KEYS = {"[A": "up", "[B": "down", "[5~": "pgup", "[6~": "pgdn", "[H": "home", "[F": "end", "[1~": "home", "[4~": "end", "OH": "home", "OF": "end"}
 ANSI_TOKEN = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|.", re.S)
@@ -7541,7 +7542,14 @@ def desk_frame(st, session, entries, cols=None, lines=None):
         cols, lines = shutil.get_terminal_size((100, 30))
     width = max(20, cols - 1)
     shown = [e for e in entries if desk_in_view(e, st["view"])]
-    rows = desk_layout(shown, st["outputs"], width)
+    # Comment (decision): scrolling lagged in the owner's tab (2026-12-10): every key wrapped every line of every entry again; the rows are kept until the entries, the output toggle or the width change
+    sig = (st["outputs"], width, tuple((e["key"], e["title"], hash(tuple(e["body"])), hash(tuple(e["out"]))) for e in shown))
+    lay = st.get("_lay")
+    if lay and lay[0] == sig:
+        rows = lay[1]
+    else:
+        rows = desk_layout(shown, st["outputs"], width)
+        st["_lay"] = (sig, rows)
     header = desk_header(session, st, width)
     waiting = [e for e in entries if e["waiting"]]
     height = max(3, lines - len(header) - 1)
@@ -7614,14 +7622,16 @@ def desk_read_key(timeout, raw=False):
     end = time.time() + timeout
     if os.name == "nt":
         import msvcrt
-        while time.time() < end:
+        # Comment (constraint): the console is asked at least once, so a timeout of 0 reads a key that is already waiting (the desk takes queued scroll keys together)
+        while True:
             if msvcrt.kbhit():
                 ch = msvcrt.getwch()
                 if ch in ("\x00", "\xe0"):
                     ch += msvcrt.getwch()
                 return desk_key_decode(ch) or ("any" if raw else None)
-            time.sleep(0.03)
-        return None
+            if time.time() >= end:
+                return None
+            time.sleep(0.01)
     import select
     if not select.select([sys.stdin], [], [], timeout)[0]:
         return None
@@ -7720,7 +7730,7 @@ def desk_tui(session, ws, read_key=None, out=None):
             out.write(frame["text"])
             out.flush()
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
-            key = read_key(0.4)
+            key = st.pop("_next", None) or read_key(0.4)
             if key is None:
                 continue
             if key == "q":
@@ -7774,7 +7784,16 @@ def desk_tui(session, ws, read_key=None, out=None):
                 any_key(("Pygments was not installed: %s" % err if err else "Pygments installed") + "; press Enter to go back to the desk")
                 screen(True)
                 continue
-            desk_step(st, key, frame)
+            # Comment (decision): a held arrow key or the mouse wheel (three arrows a notch) queued one full redraw per key; the keys already waiting are applied together and the screen is drawn once
+            while True:
+                desk_step(st, key, frame)
+                nxt = read_key(0) if key in DESK_SCROLL_KEYS else None
+                if nxt is None:
+                    break
+                if nxt not in DESK_SCROLL_KEYS:
+                    st["_next"] = nxt
+                    break
+                key, frame = nxt, desk_frame(st, session, entries)
     except KeyboardInterrupt:
         return "quit"
     finally:

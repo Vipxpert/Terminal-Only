@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(auto-shell): the desk tab keeps up with a held arrow key and the mouse wheel: keys already waiting are applied together and drawn once, and the layout of the entries is kept until they, the output toggle or the width change, instead of wrapping every line again on every key
+
 - fix(auto-shell): a script or a one-key review answer run from the desk tab runs inside the tab with its output captured and shown under it, instead of leaving the full screen for the console, which froze in the owner's tab; only a harness command with questions of its own leaves the screen (unbuffered, so its prompts show), and Enter brings the tab back; the bar of a waiting review names k, c, p and d
 
 - feat(auto-shell): a chat's desk tab opens again on its next run whenever it is closed (never a second one while it is open), instead of staying closed for that chat; `--desk-follow off` (sent by the chat as `@DESK --desk-follow off` when the user asks) keeps it closed until a script needs an answer, `on` brings following back, `show` says which

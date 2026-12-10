@@ -216,6 +216,16 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("a --trust review in the tab lists the work and takes p as its answer, with no y first", acts == [(rv["id"], "y", "p")] and "CHECKPOINT listed here" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
+keys = iter(["down"] * 60 + ["o", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("sixty queued scroll keys are drawn once, and the key after them still counts", buf.getvalue().count("\x1b[H") <= 4 and next(keys, None) is None, buf.getvalue().count("\x1b[H"))
+st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
+ents5 = h.desk_entries("s1", os.getcwd(), {})
+f5a = h.desk_frame(st5, "s1", ents5, 80, 24)
+f5b = h.desk_frame(st5, "s1", ents5, 80, 24)
+check("the layout is kept between frames while nothing changes", f5a["rows"] is f5b["rows"])
 import subprocess
 spec3 = importlib.util.spec_from_file_location("hh_tui3", HARNESS)
 f = importlib.util.module_from_spec(spec3)
