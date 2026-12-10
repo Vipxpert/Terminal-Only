@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a harness command from the desk tab (--trust and the like) runs as a process of its own with its output appended live under its entry, like scripts and one-key review answers, instead of leaving the full screen and waiting for Enter; its own [REFUSED] lines no longer gray it as a script whose changes did not apply; the sandbox mounts a mapped network drive by its letter (realpath gave a \\server path docker refused) and names a share docker cannot reach as the cause
+
 - feat(harness): `@@HSEND@@` at a line's start stands for a PowerShell here-string's closing quote-at, so a script can write or run a here-string of its own without ending the script's wrapper; the hooks that refuse a line starting with quote-at now name it (a Gemini chat had left the harness over this)
 
 - fix(auto-shell): a desk tab restarting on new code waits until the installed harness.py stops changing and tries a start that fails within seconds again, so a keep that installs no longer leaves another project's tab ended with exit code 1; the pinned guide starts with t (tell the chat) so it shows on a narrow window; the tab is named after the chat's session

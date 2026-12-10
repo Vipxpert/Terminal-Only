@@ -7019,7 +7019,14 @@ def desk_run_cli(path, choice=None):
         desk_act(item, "y", stdout=subprocess.PIPE, choice=choice or None, progress=progress)
 
 
-DESK_NOT_APPLIED_RE = re.compile(r"^\s*\[(REFUSED|MISMATCH|MALFORMED)\b")
+# Comment (decision): a refused trust command's '[REFUSED] the sandbox did not start' grayed it as if its hunks had not applied (seen 2026-12-10); only a scorecard line, which names its file's scope, counts
+DESK_NOT_APPLIED_RE = re.compile(r"^\s*\[(REFUSED|MISMATCH|MALFORMED)\b.*\| Scope: ")
+
+
+def desk_runs_in_view(item):
+    """Whether y runs an item as a process of its own whose output is appended under it in the view; only a whole review opened with y takes the console, for its questions."""
+    # Comment (decision): --trust from the desk left the full screen and asked for Enter afterwards while a review ran live under its entry (2026-12-10); every script and harness command runs the same way, and a review's choices are its one keys
+    return not (item.get("argv") and desk_is_review(item))
 
 
 def desk_not_applied(lines):
@@ -7047,7 +7054,7 @@ def desk_feed_rows(e):
 
 def desk_ask_body(cache, key, state, item):
     """The body of a script sent for the user's answer: gray once it was cancelled or ran without its changes applying."""
-    if state not in ("ran", "cancelled"):
+    if state not in ("ran", "cancelled") or item.get("argv"):
         return cache[key]
     if (key, "gray") not in cache:
         bad = "cancelled" if state == "cancelled" else desk_not_applied(desk_run_output(item))
@@ -8111,7 +8118,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     with contextlib.redirect_stdout(io.StringIO()):
                         desk_act(item, "n")
                     continue
-                if not item.get("argv"):
+                if desk_runs_in_view(item):
                     run_here(item)
                     continue
                 screen(False)
@@ -12401,7 +12408,8 @@ def sandbox_start(image):
     up, why = docker_up(180)
     if not up:
         return "Docker is not running and could not be started here (%s): start Docker Desktop, wait until it is up, then switch trust on again" % why
-    name, root = sandbox_name(), os.path.realpath(".")
+    # Comment (decision): on a mapped network drive realpath gives the share's \\server path, which docker refuses as no valid Windows path (seen 2026-12-10, x: on an sshfs share); the drive letter is kept, and a share docker still cannot reach is named as the cause
+    name, root, real = sandbox_name(), os.path.abspath("."), os.path.realpath(".")
     docker_run(["rm", "-f", name], 60)
     # Comment (invariant): the container sits on its own internal network (no way out) and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks; only a dependency install joins Docker's bridge network, for that one command (run_command)
     docker_run(["network", "create", "--internal", name + "-net"], 60)
@@ -12417,7 +12425,8 @@ def sandbox_start(image):
         args += ["-v", "%s-%s:/work/%s" % (name, d.strip("."), d)]
     code, out = docker_run(args + ["--entrypoint", "sleep", image, "infinity"], 600)
     if code != 0:
-        return "the sandbox did not start: " + out[-300:]
+        share = real.startswith("\\\\") and not root.startswith("\\\\")
+        return "the sandbox did not start: " + out[-300:] + (" | this project is on a network drive (%s is %s), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (root[:2], real) if share else "")
     return None
 
 
