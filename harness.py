@@ -6860,9 +6860,10 @@ def desk_live_path(item):
 def desk_spawn_run(item, choice=None):
     """Start a queued item's run as a process of its own (harness.py --desk-run), detached from the tab, so it goes on and reports to the chat even when the tab or its window closes. -> True when it started."""
     # Comment (decision): the owner wanted a run's output appended under its script while the tab stays usable, and a run that a closed tab does not cut off (2026-12-10); the tab only follows the live file
+    # Comment (decision): a fully detached runner (DETACHED_PROCESS) has no console, so every console program it started (the harness, git, docker) opened an empty black window of its own (seen 2026-12-10); CREATE_NO_WINDOW gives it a hidden console of its own, which its programs share and which a closed tab does not end
     cmd = [sys.executable, os.path.abspath(__file__), "--desk-run", os.path.abspath(desk_item_path(item))] + ([choice] if choice else [])
     env = dict(os.environ, LLM_HARNESS_NO_RECORD="1", LLM_HARNESS_NO_COPY="1")
-    kw = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+    kw = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
     try:
         subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=item.get("ws") or os.getcwd(), **kw)
         return True
@@ -7845,6 +7846,8 @@ def desk_tui(session, ws, read_key=None, out=None):
     read_key = read_key or desk_read_key
     out = out or sys.stdout
     st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "seen": set(), "seen_end": set(), "pyg": pygments_ready()}
+    # Comment (decision): clearing on the first frame flashed a restarted tab black halfway through a run (2026-12-10); only a size that changes while the tab runs clears the screen
+    st["_size"] = tuple(shutil.get_terminal_size((100, 30)))
     stamp, cache, saved = desk_code_stamp(), {}, None
 
     def raw(on):

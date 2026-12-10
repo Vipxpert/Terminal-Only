@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a run from the desk tab opens no window: it gets a hidden console of its own (CREATE_NO_WINDOW) instead of none (DETACHED_PROCESS), under which each program it started opened an empty black window; a restarted tab no longer clears its screen on its first frame, which flashed it black halfway through a run
+
 - fix(auto-shell): the desk tab clears the screen when the window changes size and below its last row on every frame, so a resized window is redrawn clean at once instead of keeping the terminal's re-wrapped leftovers until a second resize
 
 - feat(auto-shell): `t` in the desk tab opens a line at the bottom whose text reaches the chat at its next harness run, through the same store as the menu's 9 and `--tell`; the pinned guide names it, and typing starts only after t so y and n stay single keys

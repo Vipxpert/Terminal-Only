@@ -250,7 +250,24 @@ keys = iter(["q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
-check("the first frame clears the screen, and each frame clears below its last row", "\x1b[2J" in buf.getvalue() and "\x1b[K\x1b[J" in buf.getvalue())
+check("the first frame does not clear the screen (a restarted tab would flash), and each frame clears below its last row", "\x1b[2J" not in buf.getvalue() and "\x1b[K\x1b[J" in buf.getvalue())
+size = [os.terminal_size((100, 30))]
+real_size = h.shutil.get_terminal_size
+h.shutil.get_terminal_size = lambda fallback=(100, 30): size[0]
+
+
+def keys_r(t):
+    if size[0].columns == 100:
+        size[0] = os.terminal_size((80, 24))
+        return "o"
+    return "q"
+
+
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=keys_r, out=buf)
+h.shutil.get_terminal_size = real_size
+check("a window that changes size while the tab runs is cleared before the next frame", "\x1b[2J" in buf.getvalue())
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)
