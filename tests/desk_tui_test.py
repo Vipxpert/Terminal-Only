@@ -114,12 +114,24 @@ runs = [e for e in ents if e["kind"] == "run"]
 check("a run shows its aim in its title, its directives, and its OLD and NEW as removed and added", runs and "look at things" in plain(runs[-1]["title"]) and any(plain(b).strip().startswith("@FILE") for b in runs[-1]["body"]) and any(plain(b).strip().endswith("- a = 1") for b in runs[-1]["body"]) and any(plain(b).strip().endswith("+ a = 2") for b in runs[-1]["body"]), runs[-1]["body"] if runs else ents)
 
 h.desk_open = lambda s, w: calls.append(s) or "wt"
-h.desk_track(P)
-h.desk_track(P)
-check("a chat's run opens its desk tab once, and a tab it opened and the user closed stays closed for that chat", calls == ["s1"], calls)
-h.host_session_id = lambda: "h2"
-h.desk_track(P)
-check("a new chat in the session opens it again", calls == ["s1", "s1"], calls)
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_track(P)
+    h.desk_track(P)
+check("with no tab open, each run of the chat opens it again", calls == ["s1", "s1"], calls)
+h.save_json(h.desk_tab_path("s1"), {"pid": os.getpid()})
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_track(P)
+check("a live tab is never opened a second time", calls == ["s1", "s1"], calls)
+h.save_json(h.desk_tab_path("s1"), {})
+fo = io.StringIO()
+with contextlib.redirect_stdout(fo):
+    h.desk_follow_cli("off")
+    h.desk_track(P)
+check("with following switched off for the project, a run opens no tab", calls == ["s1", "s1"] and "OFF" in fo.getvalue(), (calls, fo.getvalue()))
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_follow_cli("on")
+    h.desk_track(P)
+check("switched on again, the next run opens it", calls == ["s1", "s1", "s1"], calls)
 
 spec2 = importlib.util.spec_from_file_location("hh_tui2", HARNESS)
 g = importlib.util.module_from_spec(spec2)

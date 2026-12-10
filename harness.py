@@ -7310,22 +7310,42 @@ def desk_feed_add(P, raw_txt, body):
 
 
 def desk_track(P):
-    """Every chat with a session, trusted or not, follows in its desk tab: a chat's run opens the tab when none is open; a tab the user closed stays closed for that chat until a script needs their answer."""
+    """Every chat with a session, trusted or not, follows in its desk tab: each run opens the tab when it is not open (a live tab is never opened twice), unless the user switched following off for the project (--desk-follow off)."""
     # Comment (decision): the owner wanted trusted and untrusted chats alike to use the same desk window to follow their work (2026-12-10)
+    # Comment (decision): a closed tab stayed closed for the chat until a script needed an answer; the owner wanted it back on the next run by default, with an opt-out they ask for (2026-12-10)
     session = P.get("session")
-    if not (agent_mode() and session and desk_available()):
+    if not (agent_mode() and session and desk_available() and desk_follow_on()):
         return
-    path = desk_tab_path(session)
-    rec = load_json(path, {}) or {}
+    rec = load_json(desk_tab_path(session), {}) or {}
     if rec.get("pid") and pid_alive(rec["pid"]):
         return
-    hid = host_session_id() or ""
-    if rec.get("tracked_for") == hid:
-        return
     if desk_open(session, os.getcwd()):
-        rec = load_json(path, {}) or {}
-        rec["tracked_for"] = hid
-        save_json(path, rec)
+        print("  [DESK] opened the desk tab of chat %s; it opens again on each run while it is closed (if the user wants it to stay closed, send @DESK --desk-follow off; on brings it back)" % session)
+
+
+def desk_follow_path():
+    """Per project, whether the chats' runs open their desk tabs (missing: yes)."""
+    return os.path.join(home_dir(), "desk_follow.json")
+
+
+def desk_follow_on(ws=None):
+    """True unless the user switched desk-tab following off for this project."""
+    data = load_json(desk_follow_path(), {}) or {}
+    return data.get(os.path.normcase(os.path.realpath(ws or os.getcwd()))) is not False
+
+
+def desk_follow_cli(word):
+    """--desk-follow on|off|show: whether each chat's run in this project opens its desk tab when it is closed. Off, a tab opens only for a script or command that needs the user's answer."""
+    key = os.path.normcase(os.path.realpath(os.getcwd()))
+    with home_lock():
+        data = load_json(desk_follow_path(), {}) or {}
+        if word in ("on", "off"):
+            data[key] = word == "on"
+            save_json(desk_follow_path(), data)
+    if word not in ("on", "off", "show"):
+        print("usage: harness.py --workspace <project folder> --desk-follow on|off|show")
+    on = data.get(key) is not False
+    print("[DESK] following for %s: %s" % (os.getcwd(), "ON, each chat's run opens its desk tab when it is closed (never a second one)" if on else "OFF, a chat's desk tab opens only when a script or command needs your answer (--desk-follow on brings following back)"))
 
 
 def ansi_wrap(text, width):
@@ -7500,7 +7520,7 @@ def desk_header(session, st, width):
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
-    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | q closes this tab" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | q closes this tab (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
 
 
@@ -17605,6 +17625,12 @@ def main():
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
+    if "--desk-follow" in sys.argv[1:]:
+        err = enter_workspace(arg_value("--workspace"))
+        if err:
+            print("usage: harness.py --workspace <project folder> --desk-follow on|off|show | " + err)
+            return
+        return desk_follow_cli(arg_value("--desk-follow") or "show")
     if "--desk" in sys.argv[1:]:
         # Comment (decision): the desk tab is no run of the user's to record or copy to the clipboard
         desk_cli()

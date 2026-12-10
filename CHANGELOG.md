@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): a chat's desk tab opens again on its next run whenever it is closed (never a second one while it is open), instead of staying closed for that chat; `--desk-follow off` (sent by the chat as `@DESK --desk-follow off` when the user asks) keeps it closed until a script needs an answer, `on` brings following back, `show` says which
+
 - feat(auto-shell): a `--trust review` sent to the desk tab lists the trusted work in the tab and takes its choice as one key (k, c, p, d; r, m and x ask for the number), with no y first; the review given its choice this way acts once and ends
 - fix(auto-shell): "press any key to go back to the desk" takes any key; it froze on Enter and most letters, since it waited only for the desk's own keys
 
