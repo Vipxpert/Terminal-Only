@@ -6877,6 +6877,19 @@ def desk_queue(session, raw, ws):
     return item
 
 
+def desk_queued_same(session, script):
+    """The item already waiting in this chat's desk tab with this very script or command, or None; a resend then waits on it instead of queueing a second copy."""
+    # Comment (decision): the owner's desk tab showed the same --trust command twice, sent again by the chat when no tab appeared (2026-12-10)
+    for it in desk_pending(session):
+        if it.get("script") == script:
+            return it
+    return None
+
+
+def desk_same_note(item):
+    return "  [DESK] the same %s already waits in the desk tab (queued %s), so no second copy was queued: this run waits on that one" % ("command" if item.get("argv") else "script", time.strftime("%H:%M", time.localtime(float(item.get("at") or 0))))
+
+
 def desk_pending(session):
     """The scripts queued for this chat's desk tab that have no result yet, oldest first."""
     d, pre = desk_dir(), desk_name(session) + "."
@@ -7014,12 +7027,18 @@ def desk_send(P, raw_txt):
     # Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
     name_session(P)
     ws = os.getcwd()
-    item = desk_queue(session, raw_txt, ws)
+    item = desk_queued_same(session, desk_script(raw_txt, ws))
+    fresh = item is None
+    if fresh:
+        item = desk_queue(session, raw_txt, ws)
+    else:
+        print(desk_same_note(item))
     if not desk_open(session, ws):
-        try:
-            os.remove(desk_item_path(item))
-        except OSError:
-            pass
+        if fresh:
+            try:
+                os.remove(desk_item_path(item))
+            except OSError:
+                pass
         return False
     print("  [DESK] " + ("you asked to see this script first (@DESK)" if P.get("desk") else "auto-shell applies file and git changes only as the user") + ": this script went to the tab 'chat %s' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here." % session)
     # Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
@@ -7218,13 +7237,19 @@ def desk_send_cmd(P, args):
     name_session(P)
     ws = os.getcwd()
     os.makedirs(desk_dir(), exist_ok=True)
-    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(args.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "argv": argv, "script": "@DESK " + args, "at": time.time()}
-    save_json(desk_item_path(item), item)
+    item = desk_queued_same(session, "@DESK " + args)
+    fresh = item is None
+    if fresh:
+        item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(args.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "argv": argv, "script": "@DESK " + args, "at": time.time()}
+        save_json(desk_item_path(item), item)
+    else:
+        print(desk_same_note(item))
     if not desk_open(session, ws):
-        try:
-            os.remove(desk_item_path(item))
-        except OSError:
-            pass
+        if fresh:
+            try:
+                os.remove(desk_item_path(item))
+            except OSError:
+                pass
         print("  [REFUSED] @DESK %s: no desk tab could open: hand the user the ready command %s --workspace '%s' %s" % (args, harness_call("powershell" if os.name == "nt" else "sh"), ws, args))
         return False
     print("  [DESK] the harness command '%s' went to the tab 'chat %s' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console." % (args, session))
