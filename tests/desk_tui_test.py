@@ -275,6 +275,13 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 os.environ.pop("LLM_HARNESS_DESK_PARENT")
 check("a restarted tab does not enter the full screen again (Windows Terminal wipes it) and clears the old screen in the same write as its first frame", "\x1b[?1049h" not in buf.getvalue() and "\x1b[H\x1b[2J\x1b[H" in buf.getvalue(), repr(buf.getvalue()[:60]))
+g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
+check("the pinned guide names t before the line is cut at 80 columns", any("t tell the chat" in l for l in g80), g80)
+keys = iter(["q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("the tab takes the session's name as its title", "\x1b]0;s1\x07" in buf.getvalue())
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)

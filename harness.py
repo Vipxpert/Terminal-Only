@@ -6926,7 +6926,7 @@ def desk_open(session, ws):
     if wt:
         group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
         try:
-            subprocess.Popen([wt, "-w", group, "new-tab", "--title", "chat " + session] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
+            subprocess.Popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
             # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
             end = time.time() + 8
             while time.time() < end:
@@ -7831,7 +7831,7 @@ def desk_header(session, st, width):
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
-    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | t tells the chat something | q closes this tab (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  t tell the chat | g what waits | y/n answer | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
 
 
@@ -7999,7 +7999,8 @@ def desk_tui(session, ws, read_key=None, out=None):
     st["_clear"] = restarted
 
     def screen(on):
-        out.write(("\x1b[?25l" if restarted else "\x1b[?1049h\x1b[?25l") if on else "\x1b[?25h\x1b[?1049l")
+        # Comment (decision): the owner wanted the tab named after the chat's session (2026-12-10): the title is set here too, so a tab opened before this change takes the name on its next restart
+        out.write((("\x1b]0;%s\x07" % session) + ("\x1b[?25l" if restarted else "\x1b[?1049h\x1b[?25l")) if on else "\x1b[?25h\x1b[?1049l")
         out.flush()
         raw(on)
 
@@ -8172,7 +8173,25 @@ def desk_cli():
         if desk_tui(session, os.getcwd()) == "restart":
             # Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
             # Comment (decision): the record lost its pid while the new code started, and a chat's run in that gap opened a second tab (seen 2026-12-10); the pid stays, and the child, told its parent, takes the record over
-            sys.exit(subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], env=dict(os.environ, LLM_HARNESS_DESK_PARENT=str(os.getpid()))))
+            # Comment (decision): another project's tab ended with exit code 1 while a keep installed the harness (2026-12-10): the tab saw the new file while it was still being written; the restart waits until the file stops changing, and a start that fails within seconds is tried again
+            rc = 1
+            for _try in range(3):
+                last = None
+                for _ in range(20):
+                    now = desk_code_stamp()
+                    if now == last:
+                        break
+                    last = now
+                    time.sleep(0.5)
+                t0 = time.time()
+                rc = subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], env=dict(os.environ, LLM_HARNESS_DESK_PARENT=str(os.getpid())))
+                if rc == 0 or time.time() - t0 > 10:
+                    break
+            if rc:
+                sys.stdout.write("\x1b[?25h\x1b[?1049l")
+                print("the desk tab's new code did not start (exit %s); the chat's next run opens the tab again" % rc)
+                time.sleep(5)
+            sys.exit(rc)
         return
     print(paint("=== DESK: chat %s | %s ===" % (session, os.getcwd()), "1;36"))
     print(paint("  Each script this chat sends that changes files or git shows here first: y runs it as you, n (or Esc) cancels, and the chat hears either way. Close this tab when the chat is done.", "2"))
