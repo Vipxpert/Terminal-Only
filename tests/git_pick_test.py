@@ -93,10 +93,30 @@ with contextlib.redirect_stdout(buf):
     ok3 = h.pick_onto("main", [X])
 check("a commit the branch already has is no change", ok3 and "already has" in buf.getvalue() and git(bare, "rev-parse", "main") == remote_main, buf.getvalue())
 
+git(other, "fetch", "-q", "origin")
+git(other, "reset", "-q", "--hard", "origin/main")
+write(os.path.join(other, "c.txt"), "c\n")
+git(other, "add", "c.txt")
+git(other, "commit", "-q", "-m", "feat: c")
+Z = git(other, "rev-parse", "HEAD")
+git(other, "push", "-q", "origin", "main")
+git(ws, "fetch", "-q", "origin")
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    ok4 = h.pick_onto("feature", [X])
-check("a branch checked out in a folder is refused", not ok4 and "checked out" in buf.getvalue(), buf.getvalue())
+    ok4 = h.pick_onto("feature", [Z])
+check("a pick onto the branch checked out here moves this folder with it, keeping its uncommitted files", ok4 and git(ws, "rev-parse", "--abbrev-ref", "HEAD") == "feature" and read(os.path.join(ws, "c.txt")) == "c\n" and read(os.path.join(ws, "b.txt")) == "x\ny\nuncommitted\n" and len(git(ws, "worktree", "list").splitlines()) == 1, buf.getvalue())
+side = os.path.join(root, "side")
+git(ws, "branch", "side", X)
+git(ws, "worktree", "add", "-q", side, "side")
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ok5 = h.pick_onto("side", [Z])
+check("a branch checked out in another folder is refused", not ok5 and "checked out" in buf.getvalue(), buf.getvalue())
+h.print_help("GIT_PICK", "powershell") if False else None
+hb = io.StringIO()
+with contextlib.redirect_stdout(hb):
+    h.print_help("GIT_PICK", "powershell")
+check("@HELP GIT_PICK prints its syntax", "onto <branch>" in hb.getvalue(), hb.getvalue()[-400:])
 
 sent, ran = [], []
 h.desk_send_cmd = lambda P, a: sent.append(a) or True

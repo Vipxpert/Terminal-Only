@@ -3273,7 +3273,9 @@ def pick_onto(branch, commits, push=True):
     if local and rref and run_git(["merge-base", "--is-ancestor", local, rref])[0] != 0:
         print("  [PICK REFUSED] the local %s has commits %s lacks, which a push would publish with the pick: push or drop them first. Nothing changed." % (branch, rref[len("refs/remotes/"):]))
         return False
-    if ("branch refs/heads/" + branch) in run_git(["worktree", "list", "--porcelain"])[1].splitlines():
+    # Comment (decision): another project's chat had commits stranded on a trust branch while its folder was back on main, and the pick onto main was refused as checked out (2026-12-10): the branch checked out in this very folder is picked onto in a temporary worktree as usual, and this folder then fast-forwards to the result
+    in_here = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip() == branch
+    if not in_here and ("branch refs/heads/" + branch) in run_git(["worktree", "list", "--porcelain"])[1].splitlines():
         print("  [PICK REFUSED] %s is checked out in a folder (git worktree list), whose files a pick would leave behind: commit there instead. Nothing changed." % branch)
         return False
     base = rref or local
@@ -3318,7 +3320,12 @@ def pick_onto(branch, commits, push=True):
         if failed:
             print("  [PICK REFUSED] %s with the pick fails the project's check. Nothing changed." % branch)
             return False
-        if local:
+        if in_here:
+            rc, out, err = run_git(["merge", "--ff-only", "-q", head])
+            if rc:
+                print("  [PICK REFUSED] %s is checked out here and could not move to the pick: %s. Nothing changed: commit or set aside the uncommitted changes to the picked files, then pick again." % (branch, ((err or out).strip().splitlines() or ["git refused"])[-1]))
+                return False
+        elif local:
             run_git(["update-ref", "refs/heads/" + branch, head, local])
         print("  [PICKED] %d commit(s) onto %s: %s" % (len(todo), branch, ", ".join(s[:7] for s in todo)))
         if push and remote and rref:
@@ -15398,6 +15405,7 @@ GIT_CARD = """  @GIT_STATUS
   @GIT_PUSH [tag <name>]                          publishes the current branch's commits to its upstream (origin the first time), or one tag; never forced, never a protected branch (git.json); a rejected push is reported, not overridden
   @GIT_PULL [rebase | merge | --continue | --abort]  fast-forwards a clean checkout to its upstream by default; when diverged, refuses until the user chooses 'rebase' or 'merge', then applies that choice with a backup bookmark, tokens.json parking, and conflict recovery (--continue / --abort)
   @GIT_MERGE [<ref> | --continue | --abort]       merges <ref> (default @{u}) into the current branch with a backup bookmark and tokens.json parking; stops cleanly on conflicts listing conflicted files so hunks can resolve them; --continue finishes the merge commit, --abort restores pre-merge state
+  @GIT_PICK <commit> [<commit> ...] onto <branch>  copies commits onto another branch (or the one checked out here) in a temporary worktree, runs the project's checks there, moves the branch and pushes it; commits it already has are skipped, a conflict changes nothing; onto a protected branch, and in auto-shell, it goes to the desk where the user picks and pushes with one key
   @GIT_ACCOUNT [<account> | clear]                lists the accounts signed in for this remote's host (GitHub through Git Credential Manager, else the gh CLI, whose active account is then switched too) and, at a terminal, lets the user press a number to pin one for this project, or A to sign in another account first; '@GIT_ACCOUNT <account>' pins by name, 'clear' removes the pin (kept in this clone's git config, so git stops asking which account)
   @GIT_REMOTE [<name> [<url>]]                    lists the remotes, shows one, or adds it / changes its address (an https:// or ssh address with no password or token in it; a remote is never removed or renamed); '@GIT_REMOTE origin <url>' prints the old and the new address, and @GIT_PUSH then publishes there
 """
