@@ -246,6 +246,11 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("t in the tab sends a line to the chat through the same store as --tell", "please also check the README" in str(h.load_json(h.user_messages_path(), {})) and h.desk_key_decode("t") == "t", h.load_json(h.user_messages_path(), {}))
+keys = iter(["q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("the first frame clears the screen, and each frame clears below its last row", "\x1b[2J" in buf.getvalue() and "\x1b[K\x1b[J" in buf.getvalue())
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): the desk tab clears the screen when the window changes size and below its last row on every frame, so a resized window is redrawn clean at once instead of keeping the terminal's re-wrapped leftovers until a second resize
+
 - feat(auto-shell): `t` in the desk tab opens a line at the bottom whose text reaches the chat at its next harness run, through the same store as the menu's 9 and `--tell`; the pinned guide names it, and typing starts only after t so y and n stay single keys
 
 - feat(auto-shell): in the desk tab, a script whose changes did not apply (its scorecard shows a refused, mismatched or malformed change) or that the user cancelled shows its hunks in gray under a NOT APPLIED line, instead of red and green like changes that landed

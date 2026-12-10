@@ -7744,7 +7744,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
         bar = paint(" " + st["note"] + " ", "1;32")
     else:
         bar = paint("  nothing waits for your answer", "2")
-    text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K"
+    text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K\x1b[J"
     return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar, "ends": ends, "win": win, "target": target}
 
 
@@ -7910,6 +7910,11 @@ def desk_tui(session, ws, read_key=None, out=None):
                 st["view"] = "both" if st["view"] == "read" else st["view"]
                 st["follow"], st["anchor"] = False, (fresh[0]["key"], 0, 0, fresh[0]["at"])
             frame = desk_frame(st, session, entries)
+            # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
+            size = tuple(shutil.get_terminal_size((100, 30)))
+            if st.get("_size") != size:
+                st["_size"] = size
+                out.write("\x1b[2J")
             out.write(frame["text"])
             out.flush()
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
