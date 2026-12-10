@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(menu): the project screen's entry 8 names the review of trusted work (r inside), which the menu had hidden under "trust"
+
 - fix(auto-shell): a harness command run from the desk tab (--trust review and the like) reads its questions from the console itself, emptied of keys typed before, so its menu waits for the user instead of ending at once
 
 - feat(auto-shell): the desk tab's views go by what a script does, the same trusted or not: 1 changes (edits, git, session operations, whether sent for approval or applied by a trusted chat), 2 thinking (reads, probes, checks), 3 both, 4 only what waits for the user now

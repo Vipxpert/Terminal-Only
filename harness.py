@@ -16887,7 +16887,7 @@ def menu_project(path, shell):
         print("  5) status: goal and git")
         print("  6) auto-shell: the programs it may run")
         print("  7) settings: compaction, auto line, steward")
-        print("  8) trust: let one chat apply its own edits and commits while you are away")
+        print("  8) trust and review: let one chat apply its own edits and commits while you are away; r inside reviews its work (keep, discard, roll back)")
         print("  9) tell a session's chat: a message it sees at its next step, without waiting for it to stop")
         print("  10) unfinished: sessions holding files or with work not committed, reviewed or pushed, and where to continue each")
         print("  b) back to the projects     q) quit")
