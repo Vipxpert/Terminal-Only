@@ -7864,7 +7864,7 @@ def desk_tui(session, ws, read_key=None, out=None):
             pass
 
     # Comment (decision): the restarted tab entered the full screen again, which Windows Terminal answers by wiping it, so it stayed black until the new code built its first frame and then kept rows of the old size (seen 2026-12-10, twice): a restarted tab only hides the cursor, and its first frame clears the old screen in the same write
-    restarted = bool(os.environ.get("LLM_HARNESS_DESK_PARENT"))
+    restarted = bool(os.environ.get("LLM_HARNESS_DESK_PARENT"))  # set by desk_cli for the child that runs the new code
     st["_clear"] = restarted
 
     def screen(on):
