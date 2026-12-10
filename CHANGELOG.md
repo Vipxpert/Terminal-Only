@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a closed desk tab is seen as closed even when Windows gave its process id to another program (tabs beat every 5 seconds and a stale beat counts as closed), so a chat's next command opens the tab again; a run that died with its tab no longer leaves its claim holding the item (the claim names its process), so the item waits for y again instead of showing RUNNING for ever while the chat waits
+
 - fix(auto-shell): a harness command from the desk tab (--trust and the like) runs as a process of its own with its output appended live under its entry, like scripts and one-key review answers, instead of leaving the full screen and waiting for Enter; its own [REFUSED] lines no longer gray it as a script whose changes did not apply; the sandbox mounts a mapped network drive by its letter (realpath gave a \\server path docker refused) and names a share docker cannot reach as the cause
 
 - feat(harness): `@@HSEND@@` at a line's start stands for a PowerShell here-string's closing quote-at, so a script can write or run a here-string of its own without ending the script's wrapper; the hooks that refuse a line starting with quote-at now name it (a Gemini chat had left the harness over this)

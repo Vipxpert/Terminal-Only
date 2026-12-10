@@ -284,6 +284,25 @@ with contextlib.redirect_stdout(io.StringIO()):
 check("the tab takes the session's name as its title", "\x1b]0;s1\x07" in buf.getvalue())
 check("a harness command such as --trust runs in the view; only a whole review opened with y takes the console", h.desk_runs_in_view({"argv": ["--trust", "s1", "--no-sandbox"]}) and h.desk_runs_in_view({"script": "@SESSION s1 | x"}) and not h.desk_runs_in_view({"argv": ["--trust", "review"]}))
 check("a refused harness command's own [REFUSED] line is no failed change", h.desk_not_applied(["  [REFUSED] the sandbox did not start: docker: Error"]) is None and h.desk_not_applied(["  [REFUSED (held back)] /y.py | Scope: TOP | h"]) == "refused")
+import time as _t
+_spec = importlib.util.spec_from_file_location("hh_live", HARNESS)
+h = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(h)
+check("a tab counts as open only while its process lives and its beat is fresh", h.desk_tab_alive({"pid": os.getpid(), "beat": _t.time()}) and not h.desk_tab_alive({"pid": os.getpid(), "beat": _t.time() - 60}) and h.desk_tab_alive({"pid": os.getpid()}) and not h.desk_tab_alive({"pid": 999999, "beat": _t.time()}))
+itx = h.desk_queue("s7", "@SESSION s7 | x\n@PROBE /a.txt | Lines | 1-1", os.getcwd())
+with open(h.desk_result_path(itx) + ".claim", "w") as fh:
+    fh.write("999999")
+with open(h.desk_live_path(itx), "w") as fh:
+    fh.write("half a run\n")
+ents = h.desk_entries("s7", os.getcwd(), {})
+check("an item whose run died with its tab waits for y again instead of showing RUNNING for ever", ents and ents[-1]["waiting"] and not ents[-1].get("running"), [(e.get("title"), e.get("waiting")) for e in ents])
+with contextlib.redirect_stdout(io.StringIO()):
+    r = h.desk_act(itx, "n")
+check("y or n takes over a stale claim instead of saying nothing", r != "taken" and (h.load_json(h.desk_result_path(itx), {}) or {}).get("state") == "cancelled", r)
+ity = h.desk_queue("s7", "@SESSION s7 | y\n@PROBE /a.txt | Lines | 1-1", os.getcwd())
+with open(h.desk_result_path(ity) + ".claim", "w") as fh:
+    fh.write(str(os.getpid()))
+check("a claim whose run still goes keeps the item", h.desk_act(ity, "n") == "taken")
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)
@@ -316,6 +335,7 @@ live2 = open(f.desk_live_path(it2), encoding="utf-8").read() if os.path.exists(f
 check("a run from the tab is a process of its own (it outlives the tab): its output goes to a live file as it comes, and its result is recorded for the chat", ok2 and (f.load_json(f.desk_result_path(it2), {}) or {}).get("state") == "ran" and "hello" in live2, (ok2, live2[-300:]))
 it3 = f.desk_queue("s9", "@SESSION s9 | slow one\n@PROBE /a.txt | Lines | 1-1", WS)
 open(f.desk_live_path(it3), "w", encoding="utf-8").write("first line\n")
+open(f.desk_result_path(it3) + ".claim", "w", encoding="utf-8").write(str(os.getpid()))
 e3 = [e for e in f.desk_entries("s9", WS, {}) if e["key"] == "a:" + it3["id"]]
 check("a run going shows as RUNNING with its output so far under it, and waits for no key", e3 and e3[0]["running"] and not e3[0]["waiting"] and "RUNNING" in plain(e3[0]["title"]) and any("first line" in plain(l) for l in e3[0]["out"]), e3 and (e3[0]["title"], e3[0]["out"]))
 fr3 = f.desk_frame({"view": "both", "outputs": True, "follow": True, "anchor": None}, "s9", f.desk_entries("s9", WS, {}), 100, 30)

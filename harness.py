@@ -6902,10 +6902,50 @@ def desk_wait(item, secs):
         time.sleep(0.3)
 
 
+def desk_tab_alive(rec):
+    """Whether a desk tab's record belongs to a tab that still runs: its process lives and, once it beats, its last beat is under 20 seconds old."""
+    # Comment (decision): after the owner closed every window, a chat's --trust opened no tab (2026-12-10): Windows reuses process ids, so a closed tab's id could name another program; a tab now beats every 5 seconds and a stale beat counts as closed
+    if not (rec.get("pid") and pid_alive(rec["pid"])):
+        return False
+    return "beat" not in rec or time.time() - float(rec.get("beat") or 0) < 20
+
+
+def desk_beat(session):
+    """Keep this tab's record beating every 5 seconds while it is the record's process (a restarted child takes the record and the beat over)."""
+    def loop():
+        while True:
+            time.sleep(5)
+            rec = load_json(desk_tab_path(session), {}) or {}
+            if rec.get("pid") == os.getpid():
+                rec["beat"] = time.time()
+                save_json(desk_tab_path(session), rec)
+    __import__("threading").Thread(target=loop, daemon=True).start()
+
+
+def desk_claim_live(item, cache=None):
+    """Whether the run that claimed an item still goes: the claim names its process; a claim with no process older than 30 minutes, or whose process ended, is stale."""
+    # Comment (decision): closing the tab during a run that had the console left its claim behind, so y said nothing and the chat waited for ever (2026-12-10); a stale claim no longer holds the item, which waits for y again
+    path = desk_result_path(item) + ".claim"
+    now = time.time()
+    if cache is not None and cache.get(("claim", item["id"]), (0,))[0] > now - 3:
+        return cache[("claim", item["id"])][1]
+    try:
+        with open(path, encoding="utf-8") as fh:
+            pid = fh.read().strip()
+        age = now - os.path.getmtime(path)
+    except OSError:
+        live = False
+    else:
+        live = pid_alive(int(pid)) if pid.isdigit() else age < 1800
+    if cache is not None:
+        cache[("claim", item["id"])] = (now, live)
+    return live
+
+
 def desk_open(session, ws):
     """Open the chat's desk tab, or find it open: with Windows Terminal a tab titled 'chat <session>' in this project's desk window (llm-desk-<hash>, apart from the swarm's llm-swarm-<hash> windows), else a console window of its own. -> a true value when one runs or started, else None."""
     rec = load_json(desk_tab_path(session), {}) or {}
-    if rec.get("pid") and pid_alive(rec["pid"]):
+    if desk_tab_alive(rec):
         if rec.get("code") == desk_code_stamp() or os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
             return rec["pid"]
         # Comment (decision): a tab opened before the user's keep installed new code ran the old desk, which took a '@DESK --trust' it did not know as an empty script and reported it run (seen 2026-12-10); an idle tab now restarts itself when the harness changes, and a tab that does not (older, or busy with a run) is never handed a script
@@ -7474,12 +7514,22 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
     ws = item.get("ws") or os.getcwd()
     rc, captured = None, None
     # Comment (invariant): one queued item runs once even when two tabs of the same chat are open for a moment: the first to create its claim file runs it, any other leaves it
-    try:
-        os.close(os.open(desk_result_path(item) + ".claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        return "taken"
-    except OSError:
-        pass
+    claim = desk_result_path(item) + ".claim"
+    for _try in range(2):
+        try:
+            fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+            break
+        except FileExistsError:
+            if _try or desk_claim_live(item):
+                return "taken"
+            try:
+                os.remove(claim)
+            except OSError:
+                return "taken"
+        except OSError:
+            break
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
@@ -7595,7 +7645,7 @@ def desk_track(P):
     if not (agent_mode() and session and desk_available() and desk_follow_on()):
         return
     rec = load_json(desk_tab_path(session), {}) or {}
-    if rec.get("pid") and pid_alive(rec["pid"]):
+    if desk_tab_alive(rec):
         return
     if desk_open(session, os.getcwd()):
         print("  [DESK] opened the desk tab of chat %s; it opens again on each run while it is closed (if the user wants it to stay closed, send @DESK --desk-follow off; on brings it back)" % session)
@@ -7726,7 +7776,7 @@ def desk_entries(session, ws, cache):
         res = item.get("_result") or {}
         key, state = "a:" + item["id"], (item.get("_result") or {}).get("state") or "waiting"
         live = desk_live_path(item)
-        if state == "waiting" and os.path.exists(live):
+        if state == "waiting" and os.path.exists(live) and desk_claim_live(item, cache):
             state = "running"
             try:
                 size = os.path.getsize(live)
@@ -8170,13 +8220,14 @@ def desk_cli():
     if os.name == "nt":
         os.system("")
     rec = load_json(desk_tab_path(session), {}) or {}
-    if rec.get("pid") and rec["pid"] != os.getpid() and str(rec["pid"]) != os.environ.get("LLM_HARNESS_DESK_PARENT") and pid_alive(rec["pid"]):
+    if rec.get("pid") and rec["pid"] != os.getpid() and str(rec["pid"]) != os.environ.get("LLM_HARNESS_DESK_PARENT") and desk_tab_alive(rec):
         print("the desk tab of chat %s is already open (process %s); this one closes." % (session, rec["pid"]))
         time.sleep(3)
         return
     os.makedirs(desk_dir(), exist_ok=True)
-    rec.update({"pid": os.getpid(), "at": time.time(), "code": desk_code_stamp()})
+    rec.update({"pid": os.getpid(), "at": time.time(), "code": desk_code_stamp(), "beat": time.time()})
     save_json(desk_tab_path(session), rec)
+    desk_beat(session)
     if sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("LLM_HARNESS_DESK_PLAIN") != "1":
         desk_offer_pygments()
         if desk_tui(session, os.getcwd()) == "restart":
