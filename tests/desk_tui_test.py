@@ -70,6 +70,17 @@ check("a view without the anchored entry shows the next entry after it in time",
 h.desk_step(st, "3", f)
 f, r = frame(st)
 check("switching back returns to the anchored entry", r[:2] == ("a1", 0), r)
+chg = dict(entry("c1", "run", 2.5, 2, 0), cat="change")
+wait = dict(entry("w1", "ask", 2.7, 2, 0), cat="change", waiting=True, item={"id": "w1"})
+E3 = E + [chg, wait]
+views = {}
+for k in "1234":
+    s3 = {"view": "both", "outputs": True, "follow": True, "anchor": None, "pyg": True}
+    h.desk_step(s3, k, {})
+    views[k] = [e["key"] for e in h.desk_frame(s3, "s", E3, 80, 12)["shown"]]
+check("views go by what a script does, trusted or not: a change a trusted chat made alone shows with the changes, not the thinking", "c1" in views["1"] and "a1" in views["1"] and "c1" not in views["2"] and "r1" in views["2"] and "a1" not in views["2"], views)
+check("view 4 shows only what waits for the user's answer now, and 3 shows everything", views["4"] == ["w1"] and len(views["3"]) == len(E3), views)
+check("a script is a change by its directives: edits, git (not @GIT_STATUS) and session operations", h.desk_script_cat("@SESSION a | b\n@FILE /x.py") == "change" and h.desk_script_cat("@GIT_COMMIT m") == "change" and h.desk_script_cat("@GIT_STATUS\n@PROBE /x | Lines | 1-2\n@RUN pytest") == "read" and h.desk_script_cat("@TAKEOVER beta") == "change")
 st["anchor"] = ("r4", 1, 0, 4)
 f, r = frame(st)
 tops = [f["top"]]
@@ -129,7 +140,7 @@ os.environ["COLUMNS"], os.environ["LINES"] = "90", "20"
 keys = iter(["2", "o", "3", "q"])
 buf = io.StringIO()
 why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
-check("the full screen draws its pinned guide in the other screen buffer and closes on q", why == "quit" and "\x1b[?1049h" in buf.getvalue() and "DESK  chat s1" in plain(buf.getvalue()) and "the chat's own runs" in plain(buf.getvalue()), why)
+check("the full screen draws its pinned guide in the other screen buffer and closes on q", why == "quit" and "\x1b[?1049h" in buf.getvalue() and "DESK  chat s1" in plain(buf.getvalue()) and "2 thinking" in plain(buf.getvalue()) and "4 waits for you" in plain(buf.getvalue()), why)
 item = h.desk_queue("s1", "@SESSION s1 | edit\n@PROBE /harness.py | Lines | 1-1", os.getcwd())
 acts = []
 h.desk_act = lambda it, key, stdout=None: acts.append((it["id"], key)) or "ran"

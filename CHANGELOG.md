@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): the desk tab's views go by what a script does, the same trusted or not: 1 changes (edits, git, session operations, whether sent for approval or applied by a trusted chat), 2 thinking (reads, probes, checks), 3 both, 4 only what waits for the user now
+
 - fix(auto-shell): in the desk tab y and n act only on the waiting script on screen (y after its last line has been on screen; otherwise the key brings it up), the code stamp covers harness_core.py beside the installed launcher so tabs restart after an update, and conformance workers never open desk tabs
 
 - feat(auto-shell): the desk tab is a full screen with its guide pinned at the top left and views of the scripts waiting for the user (1), the chat's own runs while it works (2) or both (3); o toggles outputs, and scrolling and toggles keep the line in view; every chat opens its tab on its first run, trusted or not; a tab restarts itself on new code, and a tab on older code is never handed a script (an old tab had taken '@DESK --trust' as an empty script and reported it run)

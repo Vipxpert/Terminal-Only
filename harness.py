@@ -7336,7 +7336,7 @@ def desk_entries(session, ws, cache):
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
         title = {"waiting": paint("-- %s  WAITS FOR YOU  script %s " % (when, item["id"]), "1;7;33"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
-        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "item": item})
+        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "item": item, "cat": "change"})
     path = desk_feed_path(session)
     try:
         mt = os.path.getmtime(path)
@@ -7352,9 +7352,29 @@ def desk_entries(session, ws, cache):
         parts = [p.strip() for p in first.split("|")]
         aim = parts[1] if first.startswith("@SESSION") and len(parts) > 1 else ""
         when = time.strftime("%H:%M:%S", time.localtime(float(e.get("at") or 0)))
-        out.append({"key": key, "kind": "run", "at": float(e.get("at") or 0), "title": paint("-- %s  the chat ran %s%s" % (when, e.get("id") or "a script", ("  | " + aim) if aim else ""), "1;36"), "body": cache[key][0], "out": cache[key][1], "waiting": False, "item": None})
+        out.append({"key": key, "kind": "run", "cat": desk_script_cat(e.get("script") or ""), "at": float(e.get("at") or 0), "title": paint("-- %s  the chat %s %s%s" % (when, "made this change on its own (trusted)" if desk_script_cat(e.get("script") or "") == "change" else "ran", e.get("id") or "a script", ("  | " + aim) if aim else ""), "1;36"), "body": cache[key][0], "out": cache[key][1], "waiting": False, "item": None})
     out.sort(key=lambda x: x["at"])
     return out
+
+
+DESK_CHANGE_RE = re.compile(r"(?m)^\s*@(FILE|NEW_FILE|DELETE_FILE|RENAME|TEXT_REPLACE|GIT_(?!STATUS\b)[A-Z_]+|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE|SESSIONS)\b")
+
+
+def desk_script_cat(script):
+    """What a script does, for the desk's views: "change" when it holds what an untrusted chat needs the user's approval for (file edits, git changes, session operations), else "read" (the chat's thinking: reads, probes, searches, checks)."""
+    # Comment (decision): the owner wanted a script in the same view whether the chat is trusted or not, by what it does: a file edit is a change even when a trusted chat applied it alone (2026-12-10)
+    return "change" if DESK_CHANGE_RE.search(script or "") else "read"
+
+
+def desk_in_view(e, view):
+    """Whether an entry shows in a view: change (1) every script that changes files, git or sessions, sent for approval or applied by a trusted chat; read (2) the chat's thinking; both (3); wait (4) only what waits for the user's answer now."""
+    if view == "both":
+        return True
+    if view == "wait":
+        return bool(e.get("waiting"))
+    if view == "change":
+        return e.get("cat") == "change" or e["kind"] == "ask"
+    return e["kind"] == "run" and e.get("cat", "read") == "read"
 
 
 def desk_layout(entries, outputs, width):
@@ -7411,7 +7431,7 @@ def desk_header(session, st, width):
     """The guide pinned at the top left of the desk tab: the views, the output switch and the keys."""
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
-    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "waiting for you", "ask") + tab("2", "the chat's own runs", "run") + tab("3", "both", "both") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
+    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
     l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | q closes this tab" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
 
@@ -7421,7 +7441,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     if cols is None:
         cols, lines = shutil.get_terminal_size((100, 30))
     width = max(20, cols - 1)
-    shown = [e for e in entries if st["view"] == "both" or e["kind"] == st["view"]]
+    shown = [e for e in entries if desk_in_view(e, st["view"])]
     rows = desk_layout(shown, st["outputs"], width)
     header = desk_header(session, st, width)
     waiting = [e for e in entries if e["waiting"]]
@@ -7451,8 +7471,8 @@ def desk_frame(st, session, entries, cols=None, lines=None):
 
 def desk_step(st, key, frame):
     """Apply one key to the desk's view state: 1, 2, 3 pick the view, o shows or hides outputs, g goes to what waits, and the scroll keys move the anchor (End follows new scripts again)."""
-    if key in ("1", "2", "3"):
-        st["view"] = {"1": "ask", "2": "run", "3": "both"}[key]
+    if key in ("1", "2", "3", "4"):
+        st["view"] = {"1": "change", "2": "read", "3": "both", "4": "wait"}[key]
         return
     if key == "o":
         st["outputs"] = not st["outputs"]
@@ -7460,7 +7480,7 @@ def desk_step(st, key, frame):
     if key == "g":
         w = frame["waiting"]
         if w:
-            st["view"] = "both" if st["view"] == "run" else st["view"]
+            st["view"] = "both" if st["view"] == "read" else st["view"]
             st["follow"], st["anchor"] = False, (w[0]["key"], 0, 0, w[0]["at"])
         return
     if key == "end":
@@ -7487,7 +7507,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {"k": "up", "j": "down", " ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "123oyngqi" else None)
+    return {"k": "up", "j": "down", " ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqi" else None)
 
 
 def desk_read_key(timeout):
@@ -7584,7 +7604,7 @@ def desk_tui(session, ws, read_key=None, out=None):
             st["seen"].update(e["key"] for e in fresh)
             if fresh:
                 # Comment (invariant): y runs only a script the user has had in view: a new one brings the view to it
-                st["view"] = "both" if st["view"] == "run" else st["view"]
+                st["view"] = "both" if st["view"] == "read" else st["view"]
                 st["follow"], st["anchor"] = False, (fresh[0]["key"], 0, 0, fresh[0]["at"])
             frame = desk_frame(st, session, entries)
             out.write(frame["text"])
