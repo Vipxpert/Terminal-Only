@@ -17083,6 +17083,19 @@ def home_dir():
 def projects_path():
     return os.path.join(home_dir(), "projects.json")
 
+def merge_project_entries(projects, norm=None):
+    """The project list with one entry per folder: spellings that differ only in letter case (Windows ignores it) merge into the most recently used one, with its drive letter in capitals, keeping the latest use."""
+    # Comment (decision): the owner's menu listed x:\ and X:\, d:\ and D:\ for the same folders (2026-12-10): each tool that started the harness spelled the path its own way
+    norm = norm or os.path.normcase
+    merged = {}
+    for p, r in sorted((projects or {}).items(), key=lambda kv: -float((kv[1] or {}).get("last_used") or 0)):
+        name = p[0].upper() + p[1:] if len(p) > 1 and p[1] == ":" else p
+        key = norm(name)
+        if key not in merged:
+            merged[key] = (name, dict(r or {}))
+    return dict(merged.values())
+
+
 def record_project(path):
     """Remember a project folder for the menu's project list. Folders under the system temp folder are skipped, so tests and scratch runs never fill the list; a folder seen in the last minute is not written again."""
     import tempfile
@@ -17095,11 +17108,12 @@ def record_project(path):
         pass
     try:
         data = load_json(projects_path(), {}) or {}
-        seen = float(((data.get("projects") or {}).get(full) or {}).get("last_used") or 0)
+        seen = max([float((r or {}).get("last_used") or 0) for p, r in (data.get("projects") or {}).items() if os.path.normcase(p) == os.path.normcase(full)] + [0])
         if time.time() - seen < 60:
             return
         os.makedirs(home_dir(), exist_ok=True)
         data.setdefault("projects", {})[full] = {"last_used": time.time()}
+        data["projects"] = merge_project_entries(data["projects"])
         save_json(projects_path(), data)
     except OSError:
         pass
@@ -17201,7 +17215,7 @@ def dirs_reachable(paths, wait=1.5):
 def menu_projects():
     """The project list: -> the folder the user chose or pasted, or None to quit."""
     while True:
-        listed = (load_json(projects_path(), {}) or {}).get("projects") or {}
+        listed = merge_project_entries((load_json(projects_path(), {}) or {}).get("projects") or {})
         # Comment (decision): the owner's menu stayed black for minutes, stuck in os.path.isdir on one listed folder (traceback, 2026-12-09); a folder that does not answer in time stays listed, marked, instead of holding the whole menu
         reach = dirs_reachable(list(listed))
         known = sorted(((p, r) for p, r in listed.items() if reach.get(p) is not False), key=lambda kv: -float(kv[1].get("last_used") or 0))

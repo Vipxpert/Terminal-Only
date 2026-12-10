@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(launcher): the menu's project list keeps one entry per folder: spellings that differ only in letter case (x:\ and X:\, d:\ and D:\, as different tools started the harness) merge into the most recent one, with a capital drive letter
+
 - fix(auto-shell): a closed desk tab is seen as closed even when Windows gave its process id to another program (tabs beat every 5 seconds and a stale beat counts as closed), so a chat's next command opens the tab again; a run that died with its tab no longer leaves its claim holding the item (the claim names its process), so the item waits for y again instead of showing RUNNING for ever while the chat waits
 
 - fix(auto-shell): a harness command from the desk tab (--trust and the like) runs as a process of its own with its output appended live under its entry, like scripts and one-key review answers, instead of leaving the full screen and waiting for Enter; its own [REFUSED] lines no longer gray it as a script whose changes did not apply; the sandbox mounts a mapped network drive by its letter (realpath gave a \\server path docker refused) and names a share docker cannot reach as the cause
