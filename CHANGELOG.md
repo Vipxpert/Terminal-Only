@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): in the desk tab, a script whose changes did not apply (its scorecard shows a refused, mismatched or malformed change) or that the user cancelled shows its hunks in gray under a NOT APPLIED line, instead of red and green like changes that landed
+
 - fix(auto-shell): a long line in the desk tab keeps its colours, its background above all, on every row it wraps to; only the last six colour codes were carried over, and a line with many coloured tokens lost its green or red background
 
 - feat(auto-shell): a run started in the desk tab is a process of its own (`--desk-run`): its output is added under its script as it comes while the view follows the bottom (unless the user scrolled away), the tab stays usable meanwhile (y and n wait until it ends), and closing the tab or its window no longer stops it; it replaces the screen that took over the tab during a run

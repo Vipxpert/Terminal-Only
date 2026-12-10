@@ -6885,6 +6885,42 @@ def desk_run_cli(path, choice=None):
         desk_act(item, "y", stdout=subprocess.PIPE, choice=choice or None, progress=progress)
 
 
+DESK_NOT_APPLIED_RE = re.compile(r"^\s*\[(REFUSED|MISMATCH|MALFORMED)\b")
+
+
+def desk_not_applied(lines):
+    """Why a script's changes did not apply, from its output's scorecard (a script's changes apply together, so one refused, mismatched or malformed change means none applied), or None."""
+    for l in lines or []:
+        m = DESK_NOT_APPLIED_RE.match(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", l))
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def desk_gray(rows, why):
+    """A script's rows in gray, under a line saying its changes did not apply."""
+    # Comment (decision): the owner saw old hunks that never applied drawn in red and green like applied ones (2026-12-10); they show as stale gray
+    return [paint("  NOT APPLIED (%s): its changes are shown in gray" % why, "33")] + [paint(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r), "90") for r in rows]
+
+
+def desk_feed_rows(e):
+    """A run the chat made itself, for the desk: its script's rows (gray when its changes did not apply) and its output rows."""
+    outl = [l for l in (e.get("output") or "").split("\n") if l.strip()]
+    rows = desk_script_rows(e.get("script") or "")
+    bad = desk_not_applied(outl)
+    return (desk_gray(rows, bad) if bad else rows), [paint_line("  " + l) for l in outl]
+
+
+def desk_ask_body(cache, key, state, item):
+    """The body of a script sent for the user's answer: gray once it was cancelled or ran without its changes applying."""
+    if state not in ("ran", "cancelled"):
+        return cache[key]
+    if (key, "gray") not in cache:
+        bad = "cancelled" if state == "cancelled" else desk_not_applied(desk_run_output(item))
+        cache[(key, "gray")] = desk_gray(cache[key], bad) if bad else cache[key]
+    return cache[(key, "gray")]
+
+
 def desk_item_summary(item):
     """A queued item in a few words, for the desk tab's title and bar: a harness command by its options, a script by its aim and what it edits, runs, commits and pushes."""
     # Comment (decision): the owner could not tell which script waited before answering y, as the bar named only its id (2026-12-10)
@@ -7567,7 +7603,7 @@ def desk_entries(session, ws, cache):
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
         title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"), "running": paint("-- %s  RUNNING, live  %s " % (when, desk_item_summary(item)), "1;7;36"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
-        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "running": state == "running", "item": item, "cat": "change"})
+        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": desk_ask_body(cache, key, state, item), "out": cache[(key, state)], "waiting": state == "waiting", "running": state == "running", "item": item, "cat": "change"})
     path = desk_feed_path(session)
     try:
         mt = os.path.getmtime(path)
@@ -7578,7 +7614,7 @@ def desk_entries(session, ws, cache):
     for e in cache["_feed"]:
         key = "r:%s:%s" % (e.get("id"), e.get("at"))
         if key not in cache:
-            cache[key] = (desk_script_rows(e.get("script") or ""), [paint_line("  " + l) for l in (e.get("output") or "").split("\n") if l.strip()])
+            cache[key] = desk_feed_rows(e)
         first = (e.get("script") or "").strip().split("\n")[0]
         parts = [p.strip() for p in first.split("|")]
         aim = parts[1] if first.startswith("@SESSION") and len(parts) > 1 else ""

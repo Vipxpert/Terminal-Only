@@ -235,6 +235,11 @@ check("a repeated arrow moves as many lines as its repeat count, never more than
 sm = h.desk_item_summary({"script": "@SESSION s1 | fix the parser\n@FILE /a.py\n@HUNK f | x\n@TEXT_REPLACE /b.py\n@RUN_BLOCK\npytest\n@END_RUN_BLOCK\n@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT\n@GIT_PUSH"})
 check("a waiting script is named by its aim and what it edits, runs, commits and pushes", sm.startswith("'fix the parser': edits /a.py, /b.py; runs a block of commands; 1 commit(s); a push"), sm)
 check("a harness command is named by its options", h.desk_item_summary({"argv": ["--trust", "review"]}) == "the harness command --trust review")
+hk = "@SESSION s1 | edit\n@FILE /x.py\n@HUNK f | g\n=== OLD ===\na = 1\n=== NEW ===\na = 2\n=== END ==="
+gb, _ = h.desk_feed_rows({"script": hk, "output": "  [MISMATCH] /x.py | Scope: f | g | Check: -\n  [REFUSED (held back)] /y.py | Scope: TOP | h"})
+check("a run whose changes did not apply shows its hunks in gray under a NOT APPLIED line", "NOT APPLIED (mismatch)" in plain(gb[0]) and all("\x1b[90m" in r for r in gb[1:]) and not any("\x1b[41" in r or "\x1b[42" in r for r in gb), [r[:30] for r in gb[:4]])
+ok_b, _ = h.desk_feed_rows({"script": hk, "output": "  [OK] /x.py | Scope: f | g | Check: PASS\n  [RELEASE REFUSED] this session's changes are not committed yet"})
+check("a run whose changes applied keeps its colours (a refused scope release is no failed change)", "NOT APPLIED" not in plain(ok_b[0]), plain(ok_b[0]))
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)
