@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a desk tab that fails no longer ends with only an exit code: its error stays on screen until Enter, and the chat's next run is told its last line
+
 - fix(auto-shell): a desk command or script the chat sends again while its first copy still waits is not queued a second time; the run waits on the first copy and says so
 
 - fix(auto-shell): when a Windows Terminal process runs with no visible window (it took every new tab and console unseen, a double-clicked run.cmd included), a desk tab opens in a window of its own and the chat's run names that process for the user to end

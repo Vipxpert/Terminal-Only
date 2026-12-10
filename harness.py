@@ -6973,8 +6973,54 @@ def wt_hidden_pids(text=None):
     return out
 
 
+def desk_crash_path(session):
+    return os.path.join(desk_dir(), "_crash_%s.txt" % desk_name(session))
+
+
+def desk_crash_show(session, text, wait=True):
+    """A desk tab that fails: its error goes to a file the chat's next run reports, and stays on screen, out of the full-screen view, until the user presses Enter, instead of the tab ending with only an exit code."""
+    # Comment (decision): another project's tab ended with '[process exited with code 1]' and no error to read (2026-12-10): a restarted tab's error was drawn on the full-screen view, which the exit wiped
+    try:
+        os.makedirs(desk_dir(), exist_ok=True)
+        with open(desk_crash_path(session), "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+    sys.stdout.write("\x1b[?25h\x1b[?1049l")
+    print("\n".join(text.rstrip().splitlines()[-25:]))
+    print("this error is saved for the chat in %s" % desk_crash_path(session))
+    if wait:
+        try:
+            input("press Enter to close this tab ")
+        except (EOFError, KeyboardInterrupt):
+            pass
+
+
+def desk_crash_since(session, t):
+    try:
+        return os.path.getmtime(desk_crash_path(session)) >= t
+    except OSError:
+        return False
+
+
+def desk_crash_note(session):
+    """The error of this chat's desk tab that failed, told once to the chat's next run. -> the line to print, or None."""
+    p = desk_crash_path(session)
+    try:
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        os.replace(p, p + ".told")
+    except OSError:
+        return None
+    last = [l.strip() for l in text.splitlines() if l.strip()]
+    return "  [DESK] the desk tab of chat %s failed: %s (the whole error: %s); the tab opens again now" % (session, last[-1] if last else "no message", p + ".told")
+
+
 def desk_open(session, ws):
     """Open the chat's desk tab, or find it open: with Windows Terminal a tab titled 'chat <session>' in this project's desk window (llm-desk-<hash>, apart from the swarm's llm-swarm-<hash> windows), else a console window of its own. -> a true value when one runs or started, else None."""
+    note = desk_crash_note(session)
+    if note:
+        print(note)
     rec = load_json(desk_tab_path(session), {}) or {}
     if desk_tab_alive(rec):
         if rec.get("code") == desk_code_stamp() or os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
@@ -8276,8 +8322,13 @@ def desk_cli():
     save_json(desk_tab_path(session), rec)
     desk_beat(session)
     if sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("LLM_HARNESS_DESK_PLAIN") != "1":
-        desk_offer_pygments()
-        if desk_tui(session, os.getcwd()) == "restart":
+        try:
+            desk_offer_pygments()
+            outcome = desk_tui(session, os.getcwd())
+        except Exception:
+            desk_crash_show(session, __import__("traceback").format_exc())
+            sys.exit(1)
+        if outcome == "restart":
             # Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
             # Comment (decision): the record lost its pid while the new code started, and a chat's run in that gap opened a second tab (seen 2026-12-10); the pid stays, and the child, told its parent, takes the record over
             # Comment (decision): another project's tab ended with exit code 1 while a keep installed the harness (2026-12-10): the tab saw the new file while it was still being written; the restart waits until the file stops changing, and a start that fails within seconds is tried again
@@ -8294,10 +8345,8 @@ def desk_cli():
                 rc = subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], env=dict(os.environ, LLM_HARNESS_DESK_PARENT=str(os.getpid())))
                 if rc == 0 or time.time() - t0 > 10:
                     break
-            if rc:
-                sys.stdout.write("\x1b[?25h\x1b[?1049l")
-                print("the desk tab's new code did not start (exit %s); the chat's next run opens the tab again" % rc)
-                time.sleep(5)
+            if rc and not desk_crash_since(session, t0):
+                desk_crash_show(session, "the desk tab's new code did not start (exit %s); the chat's next run opens the tab again" % rc)
             sys.exit(rc)
         return
     print(paint("=== DESK: chat %s | %s ===" % (session, os.getcwd()), "1;36"))
