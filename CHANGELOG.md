@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a desk tab restarted on new code no longer enters the full screen a second time, which Windows Terminal answered by wiping it (black until the first frame, then rows of the old size); its first frame clears the old screen in the same write
+
 ## 3.20 (2026-12-10)
 
 - fix(auto-shell): a run from the desk tab opens no window: it gets a hidden console of its own (CREATE_NO_WINDOW) instead of none (DETACHED_PROCESS), under which each program it started opened an empty black window; a restarted tab no longer clears its screen on its first frame, which flashed it black halfway through a run

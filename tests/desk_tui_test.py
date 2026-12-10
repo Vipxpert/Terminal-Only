@@ -268,6 +268,13 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=keys_r, out=buf)
 h.shutil.get_terminal_size = real_size
 check("a window that changes size while the tab runs is cleared before the next frame", "\x1b[2J" in buf.getvalue())
+os.environ["LLM_HARNESS_DESK_PARENT"] = "1"
+keys = iter(["q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+os.environ.pop("LLM_HARNESS_DESK_PARENT")
+check("a restarted tab does not enter the full screen again (Windows Terminal wipes it) and clears the old screen in the same write as its first frame", "\x1b[?1049h" not in buf.getvalue() and "\x1b[H\x1b[2J\x1b[H" in buf.getvalue(), repr(buf.getvalue()[:60]))
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)

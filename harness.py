@@ -7863,8 +7863,12 @@ def desk_tui(session, ws, read_key=None, out=None):
         except Exception:
             pass
 
+    # Comment (decision): the restarted tab entered the full screen again, which Windows Terminal answers by wiping it, so it stayed black until the new code built its first frame and then kept rows of the old size (seen 2026-12-10, twice): a restarted tab only hides the cursor, and its first frame clears the old screen in the same write
+    restarted = bool(os.environ.get("LLM_HARNESS_DESK_PARENT"))
+    st["_clear"] = restarted
+
     def screen(on):
-        out.write("\x1b[?1049h\x1b[?25l" if on else "\x1b[?25h\x1b[?1049l")
+        out.write(("\x1b[?25l" if restarted else "\x1b[?1049h\x1b[?25l") if on else "\x1b[?25h\x1b[?1049l")
         out.flush()
         raw(on)
 
@@ -7915,9 +7919,9 @@ def desk_tui(session, ws, read_key=None, out=None):
             frame = desk_frame(st, session, entries)
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
-            if st.get("_size") != size:
+            if st.get("_size") != size or st.pop("_clear", False):
                 st["_size"] = size
-                out.write("\x1b[2J")
+                frame["text"] = "\x1b[H\x1b[2J" + frame["text"]
             out.write(frame["text"])
             out.flush()
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
