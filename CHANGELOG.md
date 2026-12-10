@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): when a Windows Terminal process runs with no visible window (it took every new tab and console unseen, a double-clicked run.cmd included), a desk tab opens in a window of its own and the chat's run names that process for the user to end
+
 - fix(launcher): the menu's project list keeps one entry per folder: spellings that differ only in letter case (x:\ and X:\, d:\ and D:\, as different tools started the harness) merge into the most recent one, with a capital drive letter
 
 - fix(auto-shell): a closed desk tab is seen as closed even when Windows gave its process id to another program (tabs beat every 5 seconds and a stale beat counts as closed), so a chat's next command opens the tab again; a run that died with its tab no longer leaves its claim holding the item (the claim names its process), so the item waits for y again instead of showing RUNNING for ever while the chat waits

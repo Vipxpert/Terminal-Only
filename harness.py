@@ -6942,6 +6942,24 @@ def desk_claim_live(item, cache=None):
     return live
 
 
+def wt_hidden_pids(text=None):
+    """Ids of Windows Terminal processes that run with no visible window (their main window handle is 0), from 'id handle' lines; on Windows the lines come from PowerShell's Get-Process."""
+    # Comment (decision): the owner's desk tabs and even a double-clicked run.cmd opened nowhere: one WindowsTerminal.exe ran with no window and took every new tab and console (process listing, 2026-12-10)
+    if text is None:
+        if os.name != "nt":
+            return []
+        try:
+            text = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.Id, [int64]$_.MainWindowHandle }"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+    out = []
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1] == "0":
+            out.append(int(parts[0]))
+    return out
+
+
 def desk_open(session, ws):
     """Open the chat's desk tab, or find it open: with Windows Terminal a tab titled 'chat <session>' in this project's desk window (llm-desk-<hash>, apart from the swarm's llm-swarm-<hash> windows), else a console window of its own. -> a true value when one runs or started, else None."""
     rec = load_json(desk_tab_path(session), {}) or {}
@@ -6967,6 +6985,10 @@ def desk_open(session, ws):
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
     if wt:
         group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
+        hidden = wt_hidden_pids()
+        if hidden:
+            group = "new"
+            print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
         try:
             subprocess.Popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
             # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name

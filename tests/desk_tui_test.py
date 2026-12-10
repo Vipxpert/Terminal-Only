@@ -285,6 +285,7 @@ check("the tab takes the session's name as its title", "\x1b]0;s1\x07" in buf.ge
 check("a harness command such as --trust runs in the view; only a whole review opened with y takes the console", h.desk_runs_in_view({"argv": ["--trust", "s1", "--no-sandbox"]}) and h.desk_runs_in_view({"script": "@SESSION s1 | x"}) and not h.desk_runs_in_view({"argv": ["--trust", "review"]}))
 check("a refused harness command's own [REFUSED] line is no failed change", h.desk_not_applied(["  [REFUSED] the sandbox did not start: docker: Error"]) is None and h.desk_not_applied(["  [REFUSED (held back)] /y.py | Scope: TOP | h"]) == "refused")
 import time as _t
+check("a Windows Terminal with no visible window is found from its id and handle", h.wt_hidden_pids("23560 0\n4410 132498\nnoise\n") == [23560] and h.wt_hidden_pids("4410 132498\n") == [])
 _spec = importlib.util.spec_from_file_location("hh_live", HARNESS)
 h = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(h)
