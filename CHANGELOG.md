@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): a `--trust review` sent to the desk tab lists the trusted work in the tab and takes its choice as one key (k, c, p, d; r, m and x ask for the number), with no y first; the review given its choice this way acts once and ends
+- fix(auto-shell): "press any key to go back to the desk" takes any key; it froze on Enter and most letters, since it waited only for the desk's own keys
+
 - docs(readme): a section on the desk tab (what waits for you, the four views, scrolling, the preview, answering, waiting, updates) replaces the one long paragraph, which still said y answers the oldest waiting script; the feature list adds the desk tab, telling a working chat something, your terminal runs in its footer, the menu's 10, and the checks before a merge and the PARKED line
 
 - fix(menu): the project screen's entry 8 names the review of trusted work (r inside), which the menu had hidden under "trust"

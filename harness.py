@@ -2391,7 +2391,7 @@ def record_user_run():
     # Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
     where = globals().get("RUN_WORKSPACE") or arg_value("--workspace")
     # Comment (decision): the push of a keep runs in a child harness (push_after_keep), whose output belongs to the review's record; recorded on its own it showed as a '--push-kept' run the user seemed to have typed (2026-12-09)
-    if agent_mode() or not callable(text) or not where or not os.path.isdir(where) or "--tell" in sys.argv[1:] or "--push-kept" in sys.argv[1:]:
+    if agent_mode() or not callable(text) or not where or not os.path.isdir(where) or "--tell" in sys.argv[1:] or "--push-kept" in sys.argv[1:] or os.environ.get("LLM_HARNESS_NO_RECORD"):
         return
     key = os.path.normcase(os.path.realpath(where))
     lines = []
@@ -6847,6 +6847,54 @@ def desk_cmd_rows(item):
     return rows
 
 
+def desk_is_review(item):
+    """True for a queued --trust review, whose choices the desk tab takes as single keys."""
+    return list(item.get("argv") or [])[:2] == ["--trust", "review"]
+
+
+DESK_REVIEW_KEYS = ("k", "c", "p", "d", "r", "m", "x")
+
+
+def desk_review_choices(text):
+    """The choices a listing-only --trust review names on its line '-> run --trust review at your terminal to choose: k keep it; ...', as (key, what) pairs."""
+    m = re.search(r"to choose: (.*)$", text, re.M)
+    if not m:
+        return []
+    # Comment (constraint): a choice's own text holds a semicolon ('discard it (back to main; the work stays on ...)'), so the line splits only where a choice key follows
+    out = []
+    for part in re.split(r"; (?=(?:[kcpd]|[rmx] b?<n>) )", m.group(1).strip()):
+        words = part.split(" ")
+        n = 2 if len(words) > 1 and words[1] in ("<n>", "b<n>") else 1
+        out.append((" ".join(words[:n]), " ".join(words[n:])))
+    return out
+
+
+def desk_review_rows(item):
+    """A waiting --trust review in the desk tab: its listing, made by a run that only lists, and the keys that answer it right there."""
+    # Comment (decision): the owner found y and then p at the review's own prompt one step too many (2026-12-10); the tab lists the review itself and takes the choice as one key
+    ws = item.get("ws") or os.getcwd()
+    env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
+    env.update({"LLM_HARNESS_NO_PROMPT": "1", "LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_NO_RECORD": "1", "PYTHONIOENCODING": "utf-8"})
+    try:
+        text = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws, "--trust", "review"], env=env, cwd=ws, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [paint("  (the review could not be listed here: %s; y runs it and asks at this console)" % e, "33")]
+    rows = []
+    for line in text.replace("\r", "").splitlines():
+        if "to choose:" in line or line.startswith("=== THIS SESSION"):
+            break
+        if line.strip() and not line.startswith("==="):
+            rows.append(paint_line("  " + line))
+    choices = desk_review_choices(text)
+    if not choices:
+        return rows + [paint("  (nothing to choose here: y runs the review, n drops it)", "2")]
+    rows.append(paint("  ANSWER HERE WITH ONE KEY (no y first):", "1;33"))
+    for k, what in choices:
+        rows.append(paint("    %-6s %s%s" % (k, what, "  (asks for the number)" if " " in k else ""), "1;36"))
+    rows.append(paint("    y      the whole review at this console, as before; n drops it", "2"))
+    return rows
+
+
 def desk_send_cmd(P, args):
     """@DESK <harness options>: a harness command the chat used to hand the user (--trust review, --trust <session>, --agent-allow and the like) opens in its desk tab, where the user runs it as them with y. -> True when it went there."""
     import shlex
@@ -7178,7 +7226,7 @@ def desk_console_in():
         return None
 
 
-def desk_act(item, key, stdout=None):
+def desk_act(item, key, stdout=None, choice=None):
     """Run a queued item as the user (y: piped into this harness like a pasted script, or the harness command it names, with the console for its questions) or cancel it (n), and record the result the chat waits for. -> "ran" or "cancelled"."""
     script = item.get("script") or ""
     ws = item.get("ws") or os.getcwd()
@@ -7186,6 +7234,9 @@ def desk_act(item, key, stdout=None):
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
+        if choice:
+            # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
+            env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})
         try:
             if item.get("argv"):
                 rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), env=env, cwd=ws, stdout=stdout, stdin=desk_console_in() if stdout is None else subprocess.DEVNULL).returncode
@@ -7347,7 +7398,7 @@ def desk_entries(session, ws, cache):
         res = item.get("_result") or {}
         key, state = "a:" + item["id"], (item.get("_result") or {}).get("state") or "waiting"
         if key not in cache:
-            cache[key] = desk_cmd_rows(item) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
+            cache[key] = (desk_cmd_rows(item) + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
         if (key, state) not in cache:
             cache[(key, state)] = ([paint_line("  " + l) for l in desk_run_output(item)] or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
@@ -7504,7 +7555,7 @@ def desk_step(st, key, frame):
         st["follow"] = True
         return
     h, top, maxtop = frame["height"], frame["top"], frame["maxtop"]
-    move = {"up": -1, "down": 1, "pgup": -(h - 1), "pgdn": h - 1}.get(key)
+    move = {"up": -1, "down": 1, "k": -1, "j": 1, "pgup": -(h - 1), "pgdn": h - 1}.get(key)
     if key == "home":
         new = 0
     elif move is None:
@@ -7524,10 +7575,10 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {"k": "up", "j": "down", " ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqi" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmx" else None)
 
 
-def desk_read_key(timeout):
+def desk_read_key(timeout, raw=False):
     """One key for the desk within timeout seconds (desk_key_decode), or None."""
     end = time.time() + timeout
     if os.name == "nt":
@@ -7537,7 +7588,7 @@ def desk_read_key(timeout):
                 ch = msvcrt.getwch()
                 if ch in ("\x00", "\xe0"):
                     ch += msvcrt.getwch()
-                return desk_key_decode(ch)
+                return desk_key_decode(ch) or ("any" if raw else None)
             time.sleep(0.03)
         return None
     import select
@@ -7548,7 +7599,7 @@ def desk_read_key(timeout):
         if not select.select([sys.stdin], [], [], 0.05)[0]:
             break
         seq += os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
-    return desk_key_decode(seq)
+    return desk_key_decode(seq) or ("any" if raw else None)
 
 
 def desk_offer_pygments():
@@ -7603,7 +7654,8 @@ def desk_tui(session, ws, read_key=None, out=None):
         print(paint("  " + note, "1;7"))
         sys.stdout.flush()
         raw(True)
-        while read_key(1.0) is None:
+        # Comment (decision): "press any key to go back to the desk" froze on Enter and most letters (seen 2026-12-10): the wait read only the desk's own keys; it now takes any key
+        while (desk_read_key(1.0, True) if real else read_key(1.0)) is None:
             pass
     if real and os.name != "nt":
         try:
@@ -7632,6 +7684,24 @@ def desk_tui(session, ws, read_key=None, out=None):
                 continue
             if key == "q":
                 return "quit"
+            target = frame["target"] if frame["waiting"] else None
+            if target and desk_is_review(target["item"]) and key in DESK_REVIEW_KEYS:
+                if target["key"] not in st["seen_end"]:
+                    desk_step(st, "pgdn", frame)
+                    continue
+                choice = key
+                screen(False)
+                if key in ("r", "m", "x"):
+                    ans = ask_line("  %s (%s; Enter cancels): " % ({"r": "roll back to commit", "m": "merge the earlier work", "x": "delete the earlier branch"}[key], "a number from the list" if key == "r" else "b1, b2 and so on"))
+                    if not ans:
+                        screen(True)
+                        continue
+                    choice = key + " " + ans
+                print("\n" + paint("=== --trust review from chat %s, answered with %s ===" % (session, choice), "1;36"))
+                desk_act(target["item"], "y", choice=choice)
+                any_key("press any key to go back to the desk")
+                screen(True)
+                continue
             if key in ("y", "n") and frame["waiting"]:
                 # Comment (decision): y once took the oldest waiting script even when the view showed another one or none (found in review, 2026-12-10); it acts only on the script on screen, after its last line has been on screen, as the old desk paged through a preview before asking
                 target = frame["target"]
@@ -11594,6 +11664,9 @@ def trust_old_act(word, branch, count, cp):
 
 def checkpoint_review(data, key):
     """--trust review, the user's one screen for trusted work: it lists the checkpoint (commits, changed files, uncommitted files) and earlier discarded trust branches, then asks: keep, discard, roll back to a listed commit, merge or delete earlier work, or quit; it asks again after each choice."""
+    # Comment (decision): the desk tab answers a review with one key, passed in LLM_HARNESS_REVIEW_CHOICE: it is the first answer, and the review ends after acting on it instead of asking again
+    pre = os.environ.pop("LLM_HARNESS_REVIEW_CHOICE", None)
+    once = pre is not None
     while True:
         cp = (data.get(key) or {}).get("checkpoint")
         cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
@@ -11638,7 +11711,11 @@ def checkpoint_review(data, key):
         print("  choose one:")
         for key_, what in choices + [("q", "quit")]:
             print("    %-6s %s" % (key_, what))
-        ans = ask_line("choose: ")
+        if pre is not None:
+            ans, pre = pre, None
+            print("choose: " + ans)
+        else:
+            ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("", "q", "quit"):
             return
         parts = ans.lower().split()
@@ -11663,6 +11740,8 @@ def checkpoint_review(data, key):
             print("  [NOT UNDERSTOOD] %s: type one of the choices above" % ans)
         data = load_json(trust_path(), {}) or {}
         print("")
+        if once:
+            return
 
 
 def keep_and_trust(data, key, push=False, trust_again=True):

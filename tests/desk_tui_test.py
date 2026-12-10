@@ -143,7 +143,7 @@ why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("the full screen draws its pinned guide in the other screen buffer and closes on q", why == "quit" and "\x1b[?1049h" in buf.getvalue() and "DESK  chat s1" in plain(buf.getvalue()) and "2 thinking" in plain(buf.getvalue()) and "4 waits for you" in plain(buf.getvalue()), why)
 item = h.desk_queue("s1", "@SESSION s1 | edit\n@PROBE /harness.py | Lines | 1-1", os.getcwd())
 acts = []
-h.desk_act = lambda it, key, stdout=None: acts.append((it["id"], key)) or "ran"
+h.desk_act = lambda it, key, stdout=None, choice=None: acts.append((it["id"], key)) or "ran"
 keys = iter(["1", "y", "x", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
@@ -188,5 +188,21 @@ g.__file__ = os.path.join(lw, "harness.py")
 s1 = g.desk_code_stamp()
 open(os.path.join(lw, "harness_core.py"), "w").write("yy-longer")
 check("under the installed launcher, a new harness_core.py changes the stamp", s1 != g.desk_code_stamp() and "/" in s1, (s1, g.desk_code_stamp()))
+for k in list(h.desk_pending("s1")):
+    h.save_json(h.desk_result_path(k), {"state": "cancelled", "exit": None})
+check("k and j stay scroll keys, the review's letters reach the tab, and Enter alone is no desk key", h.desk_key_decode("k") == "k" and h.desk_key_decode("p") == "p" and h.desk_key_decode("\r") is None)
+ch = h.desk_review_choices("  -> run --trust review at your terminal to choose: k keep it (merge into main); c keep it and go on trusting s1 (a new checkpoint from main); p keep it and push main, then go on trusting s1; d discard it (back to main; the work stays on trust/x); r <n> roll back to commit n (later ones go to a backup branch); m b<n> merge that work into main (after k or d); x b<n> delete that branch")
+check("the review's choices are read from its listing line, a choice's own semicolon included", [c[0] for c in ch] == ["k", "c", "p", "d", "r <n>", "m b<n>", "x b<n>"] and ch[3][1].endswith("trust/x)"), ch)
+rv = h.desk_queue("s1", "--trust review", os.getcwd())
+rv["argv"] = ["--trust", "review"]
+h.save_json(h.desk_item_path(rv), rv)
+h.desk_review_rows = lambda it: [h.paint("  CHECKPOINT listed here", "0")]
+acts = []
+h.desk_act = lambda it, key, stdout=None, choice=None: acts.append((it["id"], key, choice)) or "ran"
+keys = iter(["p", "o", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("a --trust review in the tab lists the work and takes p as its answer, with no y first", acts == [(rv["id"], "y", "p")] and "CHECKPOINT listed here" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
