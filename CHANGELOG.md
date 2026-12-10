@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a long line in the desk tab keeps its colours, its background above all, on every row it wraps to; only the last six colour codes were carried over, and a line with many coloured tokens lost its green or red background
+
+- feat(auto-shell): a run started in the desk tab is a process of its own (`--desk-run`): its output is added under its script as it comes while the view follows the bottom (unless the user scrolled away), the tab stays usable meanwhile (y and n wait until it ends), and closing the tab or its window no longer stops it; it replaces the screen that took over the tab during a run
+
 - fix(auto-shell): a run in the desk tab shows its newest output lines on the screen as they come, instead of one bar line and then everything at once; a tab restarting on new code stays in its full screen (no black flash); a waiting script is named by its aim and what it edits, runs, commits and pushes, in its title and the bar, instead of its id
 
 - fix(tests): the suite runner sets LLM_HARNESS_NO_REAL_TABS, under which no desk tab or swarm window opens; a test run on Windows opened real tabs again and again

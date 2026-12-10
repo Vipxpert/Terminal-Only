@@ -31,6 +31,9 @@ def plain(s):
     return ANSI.sub("", s)
 
 
+line = "\x1b[42m" + "".join("\x1b[3%dm%s\x1b[39m" % (i % 7 + 1, "ab") for i in range(20))
+wr = h.ansi_wrap(line, 10)
+check("a long line with many coloured tokens keeps its background on every row it wraps to", len(wr) >= 4 and all("42" in r.split("m")[0] or r.startswith("\x1b[42") or "\x1b[42" in r[:12] for r in wr[1:]), [r[:20] for r in wr])
 rows = h.ansi_wrap("\x1b[31m" + "x" * 25, 10)
 check("a coloured line is cut by visible width, never inside an escape sequence, and each row carries its colour on", len(rows) == 3 and "".join(plain(r) for r in rows) == "x" * 25 and all(len(plain(r)) <= 10 for r in rows) and rows[1].startswith("\x1b[31m"), rows)
 check("keys decode from Windows pairs, escape sequences and letters", [h.desk_key_decode(s) for s in ("\xe0H", "\x00Q", "\x1b[5~", "\x1b[F", "o", "Z", "3")] == ["up", "pgdn", "pgup", "end", "o", None, "3"])
@@ -156,6 +159,7 @@ check("the full screen draws its pinned guide in the other screen buffer and clo
 item = h.desk_queue("s1", "@SESSION s1 | edit\n@PROBE /harness.py | Lines | 1-1", os.getcwd())
 acts = []
 h.desk_act = lambda it, key, stdout=None, choice=None, progress=None: acts.append((it["id"], key)) or "ran"
+h.desk_spawn_run = lambda it, choice=None: h.desk_act(it, "y", choice=choice) or True
 keys = iter(["1", "y", "x", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
@@ -211,6 +215,7 @@ h.save_json(h.desk_item_path(rv), rv)
 h.desk_review_rows = lambda it: [h.paint("  CHECKPOINT listed here", "0")]
 acts = []
 h.desk_act = lambda it, key, stdout=None, choice=None, progress=None: acts.append((it["id"], key, choice)) or "ran"
+h.desk_spawn_run = lambda it, choice=None: h.desk_act(it, "y", choice=choice) or True
 keys = iter(["p", "o", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
@@ -252,6 +257,20 @@ check("each line of a captured run reaches the tab as it comes", any("hello" in 
 with contextlib.redirect_stdout(io.StringIO()):
     again = f.desk_act(it, "y", stdout=subprocess.PIPE)
 check("an item that already ran is not run a second time (two tabs of one chat)", again == "taken", again)
+import time as _t
+it2 = f.desk_queue("s9", "@SESSION s9 | look again\n@PROBE /a.txt | Lines | 1-1", WS)
+ok2 = f.desk_spawn_run(it2)
+end2 = _t.time() + 90
+while _t.time() < end2 and not os.path.exists(f.desk_result_path(it2)):
+    _t.sleep(0.3)
+live2 = open(f.desk_live_path(it2), encoding="utf-8").read() if os.path.exists(f.desk_live_path(it2)) else ""
+check("a run from the tab is a process of its own (it outlives the tab): its output goes to a live file as it comes, and its result is recorded for the chat", ok2 and (f.load_json(f.desk_result_path(it2), {}) or {}).get("state") == "ran" and "hello" in live2, (ok2, live2[-300:]))
+it3 = f.desk_queue("s9", "@SESSION s9 | slow one\n@PROBE /a.txt | Lines | 1-1", WS)
+open(f.desk_live_path(it3), "w", encoding="utf-8").write("first line\n")
+e3 = [e for e in f.desk_entries("s9", WS, {}) if e["key"] == "a:" + it3["id"]]
+check("a run going shows as RUNNING with its output so far under it, and waits for no key", e3 and e3[0]["running"] and not e3[0]["waiting"] and "RUNNING" in plain(e3[0]["title"]) and any("first line" in plain(l) for l in e3[0]["out"]), e3 and (e3[0]["title"], e3[0]["out"]))
+fr3 = f.desk_frame({"view": "both", "outputs": True, "follow": True, "anchor": None}, "s9", f.desk_entries("s9", WS, {}), 100, 30)
+check("the bar says a run is going and that y and n wait for it", "y and n wait until it ends" in plain(fr3["bar"]), plain(fr3["bar"]))
 os.environ["LLM_HARNESS_NO_REAL_TABS"] = "1"
 check("under the suite runner no real desk tab opens", f.desk_open("s10", WS) is None)
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))

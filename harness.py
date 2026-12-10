@@ -6852,6 +6852,39 @@ def desk_cmd_rows(item):
     return rows
 
 
+def desk_live_path(item):
+    """The file a run started from the desk tab writes its output to as it comes, which the tab follows."""
+    return desk_result_path(item) + ".live"
+
+
+def desk_spawn_run(item, choice=None):
+    """Start a queued item's run as a process of its own (harness.py --desk-run), detached from the tab, so it goes on and reports to the chat even when the tab or its window closes. -> True when it started."""
+    # Comment (decision): the owner wanted a run's output appended under its script while the tab stays usable, and a run that a closed tab does not cut off (2026-12-10); the tab only follows the live file
+    cmd = [sys.executable, os.path.abspath(__file__), "--desk-run", os.path.abspath(desk_item_path(item))] + ([choice] if choice else [])
+    env = dict(os.environ, LLM_HARNESS_NO_RECORD="1", LLM_HARNESS_NO_COPY="1")
+    kw = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+    try:
+        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=item.get("ws") or os.getcwd(), **kw)
+        return True
+    except OSError:
+        return False
+
+
+def desk_run_cli(path, choice=None):
+    """--desk-run <item file> [choice]: run one queued item as the user, its output written line by line to its live file, its result recorded for the chat (desk_act)."""
+    item = load_json(path, None)
+    if not isinstance(item, dict) or not item.get("id"):
+        return
+    # Comment (constraint): the desk's folder is found from the project, so the runner enters the item's project before it writes anything
+    if enter_workspace(item.get("ws") or os.getcwd()):
+        return
+    with open(desk_live_path(item), "a", encoding="utf-8") as fh:
+        def progress(line):
+            fh.write(line + "\n")
+            fh.flush()
+        desk_act(item, "y", stdout=subprocess.PIPE, choice=choice or None, progress=progress)
+
+
 def desk_item_summary(item):
     """A queued item in a few words, for the desk tab's title and bar: a harness command by its options, a script by its aim and what it edits, runs, commits and pushes."""
     # Comment (decision): the owner could not tell which script waited before answering y, as the bar named only its id (2026-12-10)
@@ -7273,6 +7306,8 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
+        # Comment (constraint): the detached runner itself records nothing (LLM_HARNESS_NO_RECORD), but the run it starts is the user's and is recorded for the chat
+        env.pop("LLM_HARNESS_NO_RECORD", None)
         if choice:
             # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})
@@ -7414,21 +7449,51 @@ def desk_follow_cli(word):
     print("[DESK] following for %s: %s" % (os.getcwd(), "ON, each chat's run opens its desk tab when it is closed (never a second one)" if on else "OFF, a chat's desk tab opens only when a script or command needs your answer (--desk-follow on brings following back)"))
 
 
+def sgr_apply(state, params):
+    """Apply one colour code's parameters to a colour state (foreground, background, attributes), so a cut line can reopen exactly the colours in force."""
+    i = 0
+    params = [p for p in params] or ["0"]
+    while i < len(params):
+        p = params[i] or "0"
+        n = int(p) if p.isdigit() else -1
+        if n == 0:
+            state.clear()
+        elif n in (38, 48):
+            take = 3 if params[i + 1:i + 2] == ["5"] else 5 if params[i + 1:i + 2] == ["2"] else 1
+            state["fg" if n == 38 else "bg"] = ";".join(params[i:i + take])
+            i += take - 1
+        elif 30 <= n <= 37 or 90 <= n <= 97:
+            state["fg"] = p
+        elif n == 39:
+            state.pop("fg", None)
+        elif 40 <= n <= 47 or 100 <= n <= 107:
+            state["bg"] = p
+        elif n == 49:
+            state.pop("bg", None)
+        elif n in (22, 23, 24, 25, 27, 28, 29):
+            for a in {22: ("1", "2"), 23: ("3",), 24: ("4",), 25: ("5",), 27: ("7",), 28: ("8",), 29: ("9",)}[n]:
+                state.pop("a" + a, None)
+        elif n > 0:
+            state["a" + p] = p
+        i += 1
+
+
 def ansi_wrap(text, width):
     """Cut one coloured line into rows of at most width visible characters, never inside an escape sequence: each row ends with a reset and the next starts with the colours still open; cursor moves and other control characters are dropped."""
     width = max(10, width)
-    rows, cur, vis, active = [], [], 0, []
+    # Comment (decision): a long added line lost its green background on the rows after the first (seen 2026-12-10): only the last 6 colour codes were carried, and a line with many coloured tokens pushed the background out; the colour state itself is carried now
+    rows, cur, vis, sgr = [], [], 0, {}
     for tok in ANSI_TOKEN.findall((text or "").replace("\t", "    ")):
         if tok.startswith("\x1b["):
             if tok.endswith("m"):
                 cur.append(tok)
-                active = [] if tok in ("\x1b[0m", "\x1b[m") else (active + [tok])[-6:]
+                sgr_apply(sgr, tok[2:-1].split(";"))
             continue
         if ord(tok) < 32:
             continue
         if vis >= width:
             rows.append("".join(cur) + "\x1b[0m")
-            cur, vis = list(active), 0
+            cur, vis = (["\x1b[" + ";".join(sgr.values()) + "m"] if sgr else []), 0
         cur.append(tok)
         vis += 1
     rows.append("".join(cur) + ("\x1b[0m" if any(t.startswith("\x1b[") for t in cur) else ""))
@@ -7483,20 +7548,32 @@ def desk_entries(session, ws, cache):
     for item in desk_items(session)[-40:]:
         res = item.get("_result") or {}
         key, state = "a:" + item["id"], (item.get("_result") or {}).get("state") or "waiting"
+        live = desk_live_path(item)
+        if state == "waiting" and os.path.exists(live):
+            state = "running"
+            try:
+                size = os.path.getsize(live)
+            except OSError:
+                size = -1
+            if cache.get(("live", key), (None,))[0] != size:
+                with open(live, encoding="utf-8", errors="replace") as fh:
+                    got = fh.read().splitlines()
+                cache[("live", key)] = (size, [paint_line("  " + l) for l in got[-400:]] or [paint("  (starting...)", "2")])
+            cache[(key, state)] = cache[("live", key)][1]
         if key not in cache:
             cache[key] = (desk_cmd_rows(item) + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
         if (key, state) not in cache:
             cache[(key, state)] = ([paint_line("  " + l) for l in desk_run_output(item)] or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
-        title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"),
+        title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"), "running": paint("-- %s  RUNNING, live  %s " % (when, desk_item_summary(item)), "1;7;36"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
-        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "item": item, "cat": "change"})
+        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "running": state == "running", "item": item, "cat": "change"})
     path = desk_feed_path(session)
     try:
         mt = os.path.getmtime(path)
     except OSError:
         mt = None
-    if cache.get("_feed_mt") != mt:
+    if "_feed" not in cache or cache.get("_feed_mt") != mt:
         cache["_feed_mt"], cache["_feed"] = mt, [e for e in (load_json(path, []) or []) if isinstance(e, dict)]
     for e in cache["_feed"]:
         key = "r:%s:%s" % (e.get("id"), e.get("at"))
@@ -7620,7 +7697,10 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     waits = {e["key"]: e for e in shown if e["waiting"]}
     target = waits.get(rows[top][0]) if rows else None
     target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
-    if target:
+    running = next((e for e in entries if e.get("running")), None)
+    if running:
+        bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
+    elif target:
         bar = paint(" %s waits for you: %s%s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
@@ -7768,31 +7848,9 @@ def desk_tui(session, ws, read_key=None, out=None):
         st["_rep"], st["_mul"] = (d, now, n), 1 + n
 
     def run_here(item, choice=None):
-        # Comment (decision): one bar line of progress, then the whole output at once, read as no live output to the owner (2026-12-10); the screen shows the run's newest lines as they come, at most 20 redraws a second
-        what = "--trust review (%s)" % choice if choice else desk_item_summary(item)
-        live, last = [], [0.0]
-
-        def draw():
-            cols, lines = shutil.get_terminal_size((100, 30))
-            width = max(20, cols - 1)
-            head = ansi_wrap(paint(" RUNNING %s, live; its output stays under it when it ends " % what, "1;7;36"), width)[:2]
-            rows = []
-            for l in live[-max(10, lines):]:
-                rows += ansi_wrap(l, width)
-            body = rows[-max(1, lines - len(head) - 1):]
-            out.write("\x1b[H" + "".join(r + "\x1b[0m\x1b[K\r\n" for r in head + body) + "\x1b[J")
-            out.flush()
-
-        def show(line):
-            live.append(line)
-            if time.time() - last[0] >= 0.05:
-                last[0] = time.time()
-                draw()
-        draw()
-        with contextlib.redirect_stdout(io.StringIO()):
-            desk_act(item, "y", stdout=subprocess.PIPE, choice=choice, progress=show)
-        draw()
-        st["outputs"] = True
+        # Comment (decision): the owner wanted a run's output appended under its script in the normal view, followed at the bottom, with the tab usable meanwhile (2026-12-10): the run is a process of its own and the tab follows its live file
+        if desk_spawn_run(item, choice):
+            st["outputs"], st["follow"] = True, True
     if real and os.name != "nt":
         try:
             import termios
@@ -7817,11 +7875,13 @@ def desk_tui(session, ws, read_key=None, out=None):
             out.write(frame["text"])
             out.flush()
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
-            key = st.pop("_next", None) or read_key(0.4)
+            key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
                 continue
             if key == "q":
                 return "quit"
+            if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
+                continue
             target = frame["target"] if frame["waiting"] else None
             if target and desk_is_review(target["item"]) and key in DESK_REVIEW_KEYS:
                 if target["key"] not in st["seen_end"]:
@@ -17757,6 +17817,11 @@ def main():
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
+    if "--desk-run" in sys.argv[1:]:
+        i = sys.argv.index("--desk-run")
+        if len(sys.argv) > i + 1:
+            desk_run_cli(sys.argv[i + 1], sys.argv[i + 2] if len(sys.argv) > i + 2 else None)
+        sys.exit(0)
     if "--desk-follow" in sys.argv[1:]:
         err = enter_workspace(arg_value("--workspace"))
         if err:
