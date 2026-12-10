@@ -7699,7 +7699,7 @@ def desk_header(session, st, width):
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
-    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | q closes this tab (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | t tells the chat something | q closes this tab (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
 
 
@@ -7740,6 +7740,8 @@ def desk_frame(st, session, entries, cols=None, lines=None):
         bar = paint(" %s waits for you: %s%s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
+    elif st.get("note"):
+        bar = paint(" " + st["note"] + " ", "1;32")
     else:
         bar = paint("  nothing waits for your answer", "2")
     text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K"
@@ -7786,7 +7788,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {" ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmx" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxt" else None)
 
 
 def desk_read_key(timeout, raw=False):
@@ -7916,6 +7918,19 @@ def desk_tui(session, ws, read_key=None, out=None):
                 continue
             if key == "q":
                 return "quit"
+            st.pop("note", None)
+            if key == "t":
+                # Comment (decision): the owner wanted to type something to the chat from the tab, reusing the menu's tell (2026-12-10): t opens a line at the bottom, so y and n stay single keys; the chat sees it at its next run, as with --tell
+                out.write("\r\x1b[2K\x1b[?25h")
+                out.flush()
+                raw(False)
+                msg = ask_line("  tell chat %s (Enter sends it, an empty line cancels): " % session)
+                out.write("\x1b[?25l")
+                raw(True)
+                if msg:
+                    tell_chat(session, msg)
+                    st["note"] = "told chat %s; it sees this at its next harness run" % session
+                continue
             if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
                 continue
             target = frame["target"] if frame["waiting"] else None

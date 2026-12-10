@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): `t` in the desk tab opens a line at the bottom whose text reaches the chat at its next harness run, through the same store as the menu's 9 and `--tell`; the pinned guide names it, and typing starts only after t so y and n stay single keys
+
 - feat(auto-shell): in the desk tab, a script whose changes did not apply (its scorecard shows a refused, mismatched or malformed change) or that the user cancelled shows its hunks in gray under a NOT APPLIED line, instead of red and green like changes that landed
 
 - fix(auto-shell): a long line in the desk tab keeps its colours, its background above all, on every row it wraps to; only the last six colour codes were carried over, and a line with many coloured tokens lost its green or red background

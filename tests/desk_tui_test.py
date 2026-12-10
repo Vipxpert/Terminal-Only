@@ -240,6 +240,12 @@ gb, _ = h.desk_feed_rows({"script": hk, "output": "  [MISMATCH] /x.py | Scope: f
 check("a run whose changes did not apply shows its hunks in gray under a NOT APPLIED line", "NOT APPLIED (mismatch)" in plain(gb[0]) and all("\x1b[90m" in r for r in gb[1:]) and not any("\x1b[41" in r or "\x1b[42" in r for r in gb), [r[:30] for r in gb[:4]])
 ok_b, _ = h.desk_feed_rows({"script": hk, "output": "  [OK] /x.py | Scope: f | g | Check: PASS\n  [RELEASE REFUSED] this session's changes are not committed yet"})
 check("a run whose changes applied keeps its colours (a refused scope release is no failed change)", "NOT APPLIED" not in plain(ok_b[0]), plain(ok_b[0]))
+h.ask_line = lambda prompt: "please also check the README"
+keys = iter(["t", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("t in the tab sends a line to the chat through the same store as --tell", "please also check the README" in str(h.load_json(h.user_messages_path(), {})) and h.desk_key_decode("t") == "t", h.load_json(h.user_messages_path(), {}))
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)
