@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs: the README lists layered rules and the unfinished-work report among the features and in "Several chats on one project"; the backlog and one code comment name other projects generically instead of by their names
+
 - fix(sessions): the unfinished-work report ends the footer, after the rules print, so it is the last thing above the copy and PASTE IT INTO instead of about 30 KB higher; a clean project says "UNFINISHED WORK: none" in one line instead of printing nothing; and the report (in the footer and after a terminal command) counts any git work tree as a project, where it used to need a .llm_harness folder in it
 
 - fix(sessions): the output of the user's own terminal commands (--trust review and the like) ends with the unfinished-work report before PASTE IT INTO, as a script's footer does, so the chat it is pasted into sees which sessions still hold, changed or wait on something; and in the run that changes a file, the footer lists it under the session that changed it instead of "changed by no session" (a git status cached before the script's edits)

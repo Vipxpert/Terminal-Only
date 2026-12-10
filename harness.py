@@ -5498,7 +5498,7 @@ def link_cli():
 
 def unanswered_reply_waits(reg):
     """(waiter, recipient, message) for each message a session still waits on for a reply the recipient has not sent, judged as _wait_status judges a reply."""
-    # Comment (decision): @MSG_ACK hides a message from its recipient while a sender that waits for a reply stays blocked, so the recipient saw nothing and the sender waited for good (halagames-tools M-025, 2026-12-07); the recipient's footer, its acks and the deadlock check read this
+    # Comment (decision): @MSG_ACK hides a message from its recipient while a sender that waits for a reply stays blocked, so the recipient saw nothing and the sender waited for good (seen in another project, 2026-12-07); the recipient's footer, its acks and the deadlock check read this
     store = load_json(messages_path(), {"seq": 0, "msgs": []})
     by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
     out = []
