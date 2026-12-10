@@ -2397,7 +2397,7 @@ def record_user_run():
             lines.append(line[:300])
     if not lines:
         return
-    what = " ".join(a for i, a in enumerate(sys.argv[1:]) if a != "--workspace" and (i == 0 or sys.argv[i] != "--workspace")) or "a script"
+    what = os.environ.get("LLM_HARNESS_RUN_LABEL") or " ".join(a for i, a in enumerate(sys.argv[1:]) if a != "--workspace" and (i == 0 or sys.argv[i] != "--workspace")) or "a script"
     # Comment (invariant): user_runs.json is shared by every project and every chat on the machine, so it is re-read and saved under the home lock like trust.json (two test suites at once lost a run without it)
     with home_lock():
         data = load_json(user_runs_path(), {}) or {}
@@ -5103,12 +5103,24 @@ class OutputTee:
     """Copies everything printed during a run, so the output can be replayed when the same script is pasted again."""
     def __init__(self, stream):
         self.stream, self.parts = stream, []
+        # Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
+        self.color, self.pending = os.environ.get("LLM_HARNESS_COLOR") == "1", ""
 
     def write(self, s):
         self.parts.append(s)
-        return self.stream.write(s)
+        if not self.color:
+            return self.stream.write(s)
+        self.pending += s
+        done = self.pending.split("\n")
+        self.pending = done.pop()
+        for line in done:
+            self.stream.write(paint_line(line) + "\n")
+        return len(s)
 
     def flush(self):
+        if self.color and self.pending:
+            self.stream.write(paint_line(self.pending))
+            self.pending = ""
         self.stream.flush()
 
     def text(self):
@@ -6641,6 +6653,364 @@ def swarm_watch_all_open(roster):
     if rec.get("pid") and pid_alive(rec["pid"]):
         return rec["pid"]
     return _watch_spawn("", os.path.abspath("."))
+
+
+DESK_AGENT_ENV = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_TOKEN")
+
+
+def paint(text, code):
+    """ANSI colour, for the desk tab only: nothing a chat reads carries it."""
+    return "\x1b[%sm%s\x1b[0m" % (code, text) if code else text
+
+
+def paint_line(line):
+    """The colour of one line of harness output in the desk tab: headers cyan, results green, refusals and failures red, next steps yellow."""
+    s = line.lstrip()
+    if s.startswith("==="):
+        return paint(line, "1;36")
+    if re.match(r"(\[(REFUSED|ERROR|FAIL|FAILED|MALFORMED|CONFLICT|RULE ERROR|SKIPPED)\b|FAIL\b)", s) or re.search(r"\[exit [1-9]", s):
+        return paint(line, "1;31")
+    if re.match(r"(\[(OK|COMMITTED|PUSHED|PASS|KEPT|SCOPE|ASSIGNED|NOTE EDITED)\b|PASS\b)", s) or "[exit 0" in s:
+        return paint(line, "32")
+    if s.startswith("->"):
+        return paint(line, "33")
+    return line
+
+
+def desk_dir():
+    """Queue, results and tab records of the desk tabs (one per chat), apart from the swarm's files."""
+    return os.path.join(SHARED_DIR, "desk")
+
+
+def desk_name(session):
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", session or "chat")[:60]
+
+
+def desk_tab_path(session):
+    return os.path.join(desk_dir(), "_tab_%s.json" % desk_name(session))
+
+
+def desk_item_path(item):
+    return os.path.join(desk_dir(), "%s.%s.json" % (desk_name(item["session"]), item["id"]))
+
+
+def desk_result_path(item):
+    return os.path.join(desk_dir(), "%s.%s.done.json" % (desk_name(item["session"]), item["id"]))
+
+
+def desk_available():
+    """The desk works on Windows, where the user has a console to open a tab in; LLM_HARNESS_DESK=0 keeps the old hand-over text, and a swarm worker never opens one."""
+    return os.name == "nt" and os.environ.get("LLM_HARNESS_DESK") != "0" and not os.environ.get("LLM_HARNESS_SWARM_WORKER")
+
+
+def desk_wanted(P):
+    """True for an untrusted auto-shell script the harness would refuse for the user to paste: it changes files or git (@GIT_STATUS is only a read)."""
+    edits = {"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())
+    return bool(edits or P.get("git") or P.get("git_init"))
+
+
+def desk_trust_elsewhere(P):
+    """True when the user trusted this session in an earlier chat: the refusal then leads with the --trust offer, as before."""
+    tr = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    hid = host_session_id()
+    return bool(hid and P.get("session") and tr.get("session") == P["session"] and tr.get("host_session_id") not in (None, hid))
+
+
+def desk_script(raw, ws):
+    """The text the desk shows and runs: the chat's script as it came, with '@WORKSPACE <project>' as its second line when it has none (as a pasted hand-over needed)."""
+    lines = raw.replace("\r", "").split("\n")
+    if not any(re.match(r"^\s*@WORKSPACE\b", l) for l in lines):
+        lines.insert(1 if lines and lines[0].strip() else 0, "@WORKSPACE " + ws)
+    return "\n".join(lines)
+
+
+def desk_queue(session, raw, ws):
+    """Put a chat's script in its desk queue. -> the queued item."""
+    os.makedirs(desk_dir(), exist_ok=True)
+    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "script": desk_script(raw, ws), "at": time.time()}
+    save_json(desk_item_path(item), item)
+    return item
+
+
+def desk_pending(session):
+    """The scripts queued for this chat's desk tab that have no result yet, oldest first."""
+    d, pre = desk_dir(), desk_name(session) + "."
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not (f.startswith(pre) and re.match(r"^\d+-[0-9a-f]{6}\.json$", f[len(pre):])):
+            continue
+        item = load_json(os.path.join(d, f), None)
+        if isinstance(item, dict) and item.get("session") == session and item.get("id") and not os.path.exists(desk_result_path(item)):
+            out.append(item)
+    return out
+
+
+def desk_wait(item, secs):
+    """Wait up to secs for the user's answer in the desk tab. -> the result ({"state": "ran" or "cancelled", "exit": ...}) or None."""
+    end = time.time() + secs
+    while True:
+        r = load_json(desk_result_path(item), None)
+        if isinstance(r, dict) and r.get("state"):
+            return r
+        if time.time() >= end:
+            return None
+        time.sleep(0.3)
+
+
+def desk_open(session, ws):
+    """Open the chat's desk tab, or find it open: with Windows Terminal a tab titled 'chat <session>' in this project's desk window (llm-desk-<hash>, apart from the swarm's llm-swarm-<hash> windows), else a console window of its own. -> a true value when one runs or started, else None."""
+    rec = load_json(desk_tab_path(session), {}) or {}
+    if rec.get("pid") and pid_alive(rec["pid"]):
+        return rec["pid"]
+    cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
+    env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
+    wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
+    if wt:
+        group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
+        try:
+            subprocess.Popen([wt, "-w", group, "new-tab", "--title", "chat " + session] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
+            # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
+            time.sleep(1.5)
+            return "wt"
+        except OSError:
+            pass
+    try:
+        return subprocess.Popen(cmd, env=env, creationflags=0x00000010 | 0x00000200).pid
+    except OSError:
+        return None
+
+
+def desk_send(P, raw_txt):
+    """Untrusted auto-shell on Windows: a script that changes files or git goes to the chat's desk tab instead of being handed to the user to paste; the run waits a while for their answer. -> True when it went there (the caller ends the run), False to keep the old hand-over text."""
+    session = P.get("session") or ""
+    if not session or not desk_available():
+        return False
+    ws = os.getcwd()
+    item = desk_queue(session, raw_txt, ws)
+    if not desk_open(session, ws):
+        try:
+            os.remove(desk_item_path(item))
+        except OSError:
+            pass
+        return False
+    print("  [DESK] auto-shell applies file and git changes only as the user: this script went to the tab 'chat %s' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here." % session)
+    # Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    if res is None:
+        print("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste.")
+    elif res.get("state") == "ran":
+        print("  [DESK] the user ran it with y (exit %s); its output is in this footer under THE USER RAN AT THEIR TERMINAL" % res.get("exit"))
+    else:
+        print("  [DESK] the user cancelled it with n: nothing from this script ran. Ask them what to change.")
+    return True
+
+
+def desk_note_cancel(item):
+    """Tell the chat, through the user-runs record its footer reads, that the user cancelled its script."""
+    key = os.path.normcase(os.path.realpath(item.get("ws") or "."))
+    with home_lock():
+        data = load_json(user_runs_path(), {}) or {}
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-2:]
+        runs.append({"at": time.time(), "what": "the chat's script %s, CANCELLED in its desk tab" % item.get("id"), "lines": ["the user answered n (or Esc): nothing from that script ran"], "seen": []})
+        data[key] = runs
+        save_json(user_runs_path(), data)
+
+
+def desk_hunk_view(path, old, new, sep, body, text_mode):
+    """One OLD/NEW pair of a script placed against the file as it is now (see desk_preview)."""
+    out, old = [], list(old)
+    while old and not old[-1].strip():
+        old.pop()
+    if sep == "=== LINE EDITS ===":
+        out.append(paint("  line edits by line number in %s, after these lines:" % path, "33"))
+        out.extend(paint("  = " + l, "2") for l in old)
+        out.extend(paint("  " + l, "33") for l in new)
+        return out
+    at, loose = None, False
+    if body is not None and old:
+        if text_mode:
+            needle = "\n".join(old)
+            at = next((n for n, l in enumerate(body) if needle in l), None)
+        else:
+            for cut in (lambda x: x.rstrip(), lambda x: x.strip()):
+                want, have = [cut(x) for x in old], [cut(x) for x in body]
+                at = next((n for n in range(len(have) - len(want) + 1) if have[n:n + len(want)] == want), None)
+                if at is not None:
+                    loose = cut(" a") == "a"
+                    break
+    if body is None:
+        out.append(paint("  %s cannot be read now: this edit will be refused" % path, "1;31"))
+    elif at is None:
+        out.append(paint("  OLD is not found in %s as it is now: the harness may refuse this edit" % path, "1;33"))
+    else:
+        out.append(paint("  at line %d of %s%s" % (at + 1, path, " (matched ignoring indentation)" if loose else ""), "2"))
+    if text_mode and at is not None:
+        out.append(paint("  - " + body[at], "31"))
+        out.append(paint("  + " + body[at].replace("\n".join(old), "\n".join(new), 1), "32"))
+        return out
+    if at is not None:
+        out.extend(paint("    " + l, "2") for l in body[max(0, at - 2):at])
+    out.extend(paint("  - " + l, "31") for l in old)
+    out.extend(paint("  + " + l, "32") for l in new)
+    if at is not None:
+        out.extend(paint("    " + l, "2") for l in body[at + len(old):at + len(old) + 2])
+    return out
+
+
+def desk_preview(script, ws):
+    """The desk's view of a script, every line of it: each OLD/NEW pair as red and green lines placed against the file as it is now (its line number and the lines around it, or a warning when OLD is no longer there), new files in green, @RUN commands marked as running on this computer outside any sandbox, git lines in blue and a push in red. Nothing is left out."""
+    lines = script.replace("\r", "").split("\n")
+    out, i, cur, text_mode = [], 0, None, False
+
+    def body(path):
+        if not path:
+            return None
+        try:
+            with open(os.path.join(ws, path.strip().lstrip("/\\")), "r", encoding="utf-8", errors="replace") as f:
+                return f.read().replace("\r", "").split("\n")
+        except OSError:
+            return None
+    while i < len(lines):
+        ln = lines[i]
+        s = ln.strip()
+        word = s.split(None, 1)[0] if s else ""
+        rest = s.split(None, 1)[1].strip() if len(s.split(None, 1)) > 1 else ""
+        if word in ("@FILE", "@TEXT_REPLACE"):
+            cur, text_mode = rest, word == "@TEXT_REPLACE"
+            out.append(paint(ln, "1;36"))
+        elif word == "@DELETE_FILE":
+            out.append(paint(ln + "   <- deletes this file", "1;31"))
+        elif s == "=== OLD ===":
+            j = i + 1
+            while j < len(lines) and lines[j].strip() not in ("=== NEW ===", "=== LINE EDITS ===", "=== END ==="):
+                j += 1
+            sep = lines[j].strip() if j < len(lines) else ""
+            k = j
+            if sep in ("=== NEW ===", "=== LINE EDITS ==="):
+                k = j + 1
+                while k < len(lines) and lines[k].strip() != "=== END ===":
+                    k += 1
+            out.extend(desk_hunk_view(cur, lines[i + 1:j], lines[j + 1:k], sep, body(cur), text_mode))
+            i = k + 1
+            continue
+        elif word == "@NEW_FILE":
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != "@END_NEW_FILE":
+                j += 1
+            exists = body(rest) is not None
+            out.append(paint(ln + ("   <- REPLACES the file that is there now" if exists else "   <- new file"), "1;31" if exists else "1;36"))
+            out.extend(paint("  + " + l, "32") for l in lines[i + 1:j])
+            out.extend(paint(l, "36") for l in lines[j:j + 1])
+            i = j + 1
+            continue
+        elif word in ("@RUN", "@RUN_BLOCK"):
+            j = i
+            if word == "@RUN_BLOCK":
+                j = i + 1
+                while j < len(lines) and lines[j].strip() != "@END_RUN_BLOCK":
+                    j += 1
+            out.append(paint("  RUNS ON THIS COMPUTER AS YOU, outside any sandbox:", "1;33"))
+            out.extend(paint("  " + l, "1;35") for l in lines[i:j + 1])
+            i = j + 1
+            continue
+        elif word.startswith("@GIT_"):
+            out.append(paint(ln + ("   <- publishes to the remote" if word == "@GIT_PUSH" else ""), "1;31" if word == "@GIT_PUSH" else "1;34"))
+        elif word.startswith("@"):
+            out.append(paint(ln, "36"))
+        else:
+            out.append(ln)
+        i += 1
+    return out
+
+
+def desk_page(lines):
+    """Print the preview whole; at a console a long one stops each screenful (Space or Enter for more, n cancels). -> True when all of it was shown, False when cancelled, None when no one can answer."""
+    rows = (shutil.get_terminal_size((100, 40)).lines - 3) if sys.stdout.isatty() else 0
+    for n, l in enumerate(lines):
+        if rows > 5 and n and n % rows == 0:
+            k = ask_key(paint("  -- more: Space or Enter, n cancels --", "7"), "mn", {" ": "m", "\r": "m", "\n": "m"})
+            if k is None:
+                return None
+            if k != "m":
+                return False
+        print(l)
+    return True
+
+
+def desk_handle(item, stdout=None):
+    """Show one queued script and act on the user's key: y runs it as a pasted script runs (piped into this harness, as the user, with the console for its questions), n or Esc cancels. -> "ran", "cancelled", or None when no one can answer (the script stays queued)."""
+    # Comment (invariant): the preview and the run both use this one string, read once from the queue file, so what the user approves is exactly what runs
+    script = item.get("script") or ""
+    ws = item.get("ws") or os.getcwd()
+    mins = int(max(0.0, time.time() - float(item.get("at") or time.time())) // 60)
+    print("\n" + paint("=" * 72, "36"))
+    print(paint("SCRIPT %s from chat %s%s, sent %s" % (item.get("id"), item.get("session"), (" (host %s)" % item["host"]) if item.get("host") else "", ("%d min ago" % mins) if mins else "just now"), "1;36"))
+    print(paint("  red: what it replaces | green: what it writes | grey: the file around it as it is now | purple: commands that run on this computer", "2"))
+    shown = desk_page(desk_preview(script, ws))
+    if shown is None:
+        return None
+    key = ask_key("\n" + paint("  y = run it here as you    n = cancel ", "1;7") + " ", "yn") if shown else "n"
+    if key is None:
+        return None
+    rc = None
+    if key == "y":
+        env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
+        env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
+        try:
+            rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
+        except OSError as e:
+            print(paint("  could not start the harness: %s" % e, "1;31"))
+            rc = -1
+        state = "ran"
+        print(paint("  done (exit %s): the chat sees this output at its next harness run" % rc, "2"))
+    else:
+        desk_note_cancel(item)
+        state = "cancelled"
+        print(paint("  cancelled: nothing from it ran, and the chat is told", "33"))
+    save_json(desk_result_path(item), {"state": state, "exit": rc, "at": time.time()})
+    return state
+
+
+def desk_cli():
+    """User side, opened by the harness: harness.py --workspace <folder> --desk <session>, the desk tab of one chat. It shows each script the chat sends that changes files or git and runs it as the user on y."""
+    # Comment (decision): the owner found the pasted hand-over scripts of untrusted auto-shell hard to read with no colour (2026-12-10) and asked for a terminal tab per chat that shows them and takes a key instead; the tab is the user's, so it drops the host's agent variables, which would make the harness refuse its own questions
+    for k in DESK_AGENT_ENV:
+        os.environ.pop(k, None)
+    args = sys.argv[1:]
+    i = args.index("--desk")
+    session = args[i + 1] if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    err = enter_workspace(arg_value("--workspace"))
+    if err or not session:
+        print("usage: harness.py --workspace <project folder> --desk <session>" + ((" | " + err) if err else ""))
+        return
+    if os.name == "nt":
+        os.system("")
+    rec = load_json(desk_tab_path(session), {}) or {}
+    if rec.get("pid") and rec["pid"] != os.getpid() and pid_alive(rec["pid"]):
+        print("the desk tab of chat %s is already open (process %s); this one closes." % (session, rec["pid"]))
+        time.sleep(3)
+        return
+    os.makedirs(desk_dir(), exist_ok=True)
+    save_json(desk_tab_path(session), {"pid": os.getpid(), "at": time.time()})
+    print(paint("=== DESK: chat %s | %s ===" % (session, os.getcwd()), "1;36"))
+    print(paint("  Each script this chat sends that changes files or git shows here first: y runs it as you, n (or Esc) cancels, and the chat hears either way. Close this tab when the chat is done.", "2"))
+    idle = False
+    try:
+        while True:
+            items = desk_pending(session)
+            if not items:
+                if not idle:
+                    print(paint("\n  waiting for the next script from chat %s ..." % session, "2"))
+                    idle = True
+                time.sleep(0.5)
+                continue
+            idle = False
+            for item in items:
+                if desk_handle(item) is None:
+                    print(paint("  no console to answer in; the script stays queued", "1;31"))
+                    return
+    except KeyboardInterrupt:
+        return
 
 
 def _watch_short(status):
@@ -16357,6 +16727,8 @@ def main():
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
+    if "--desk" in sys.argv[1:]:
+        return desk_cli()
     if "--agent-allow" in sys.argv[1:]:
         return agent_allow_cli()
     if "--rules" in sys.argv[1:]:
@@ -16472,6 +16844,9 @@ def main():
     trusted = trust_for(P["session"])
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
+    # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
+    if agent_mode() and not trusted and desk_wanted(P) and not desk_trust_elsewhere(P) and desk_send(P, raw_txt):
+        return print_footer(state)
     if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
         # Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line

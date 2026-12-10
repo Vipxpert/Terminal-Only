@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-10: the desk tab (untrusted auto-shell scripts shown in colour and run on y) is tested only in the Linux sandbox, where no tab opens and no key is pressed: the Windows Terminal tab and window grouping, the key prompts, the colours in a real console and the 90-second wait inside Claude Code are untried; a live check needs a chat with trust off.
+
 - 2026-12-09: layered rules are tested only in the Linux sandbox: --context-import and a layered skill's approval on Windows (CRLF in layers.json and SKILL.md, backslash folder paths in the approval record) are untried, and in a live chat (Claude Code, auto-shell, 2026-12-09) @RULE_GO has only been seen parsing and refusing (an unknown rule, a standing rule); a real move needs an approved layered skill in a project.
 
 - 2026-12-07: the menu's 9 (tell one session) and 10 (unfinished sessions) are tested only through --tell and --unfinished in the Linux sandbox; neither menu screen has been used at a real Windows terminal, and a message reaching a chat mid-task has not been seen in a live chat. The user-run record itself was seen working on Windows on 2026-12-07 (two --trust review runs showed in the chat's footer).

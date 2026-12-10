@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): without trust, a script that changes files or git goes to the chat's desk tab on Windows instead of a hand-over to paste: one tab per chat in one desk window per project, the script shown in colour against the files as they are now (OLD red, NEW green, line numbers and the lines around them, stale OLD flagged, @RUN marked as running outside any sandbox), y runs it as the user with coloured output and n or Esc cancels; the chat hears either way (`--desk <session>`, `LLM_HARNESS_DESK=0` for the old text)
+
 - docs: the README lists layered rules and the unfinished-work report among the features and in "Several chats on one project"; the backlog and one code comment name other projects generically instead of by their names
 
 - fix(sessions): the unfinished-work report ends the footer, after the rules print, so it is the last thing above the copy and PASTE IT INTO instead of about 30 KB higher; a clean project says "UNFINISHED WORK: none" in one line instead of printing nothing; and the report (in the footer and after a terminal command) counts any git work tree as a project, where it used to need a .llm_harness folder in it
