@@ -9173,7 +9173,7 @@ GLOSSARY = {
     "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits",
     "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
     "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c .\run.cmd --install-only (sh run.sh --install-only)",
-    "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line, never move it yourself",
+    "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line and pass on the --trust offer as the line names it (through @DESK when there is a desk), never move it yourself",
     "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
     "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",
 }
@@ -10792,7 +10792,7 @@ def trust_elsewhere_line():
     if raw.get("until") is not None and float(raw["until"]) <= time.time():
         return
     sb = (raw.get("sandbox") or {}).get("image")
-    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted, they run %s --workspace '%s' --trust %s%s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), CURRENT_SESSION, (" --sandbox " + sb) if sb else "", ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else ""))
+    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted: %s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], ready_command("--trust %s%s" % (CURRENT_SESSION, (" --sandbox " + sb) if sb else "")), ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else ""))
 
 
 def worker_trust(t, hid, session):
@@ -11611,7 +11611,7 @@ def user_path_add(d):
 CLAUDE_CLI_INSTALL = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"] if os.name == "nt" else ["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
 
 
-def offer_claude_cli():
+def offer_claude_cli(assume_yes=False):
     """Optional setup step for the Claude Code command-line program (claude), which --conformance claude-code and swarm workers run: for a person at the terminal, an install offered when it is missing, and its folder offered for the user's PATH when its installer left it off. Each question is asked once. -> None"""
     # Comment (decision): the owner wants it as an optional step of the install (2026-12-08); nothing else needs it, so a failure is a printed line, never a failed setup, and LLM_SKIP_CLAUDE=1 skips it, for tests and offline installs
     if os.environ.get("LLM_SKIP_CLAUDE") == "1" or not setup_interactive():
@@ -11638,7 +11638,7 @@ def offer_claude_cli():
         if "install" in asked:
             return None
         remember("install")
-        if not setup_ask("Optional: install the Claude Code command-line program (claude)? --conformance claude-code and swarm workers run it; it signs in with a Claude account."):
+        if not assume_yes and not setup_ask("Optional: install the Claude Code command-line program (claude)? --conformance claude-code and swarm workers run it; it signs in with a Claude account."):
             print("  (not asked again; to install it later run: %s)" % CLAUDE_CLI_INSTALL[-1])
             return None
         print("  installing Claude Code with its own installer...")
@@ -11666,6 +11666,82 @@ def offer_claude_cli():
     if fresh:
         print("  sign in to Claude Code once: open a new terminal, run claude and follow its sign-in")
     return None
+
+
+def setup_profile():
+    """How setup treats the optional tools (Docker Desktop, the Claude Code command-line program, Pygments): "full" installs them all now, "minimal" offers each one only when something first needs it, "existing" (an install from before this choice, or no one to ask) keeps the steps setup always ran. A fresh install asks once and remembers the answer; an update never asks."""
+    # Comment (decision): the owner wanted a fresh install to choose between installing the whole suite now and installing each tool on first need, and the update flow left as it was (2026-12-10)
+    mark = os.path.join(home_dir(), "setup_profile.json")
+    rec = load_json(mark, None)
+    if isinstance(rec, dict) and rec.get("profile") in ("full", "minimal"):
+        return rec["profile"]
+    if os.path.exists(os.path.join(home_dir(), "harness.py")) or not setup_interactive():
+        return "existing"
+    try:
+        sys.stdout.write("  Optional tools: Docker Desktop (the sandbox trusted chats test in), the Claude Code command-line program (swarm workers, conformance runs) and Pygments (code colours in the desk tab).\n  f = install them all now (full), m = offer each one only when something first needs it (minimal) [f/M] ")
+        sys.stdout.flush()
+        answer = input().strip().lower()
+    except EOFError:
+        answer = ""
+    profile = "full" if answer.startswith("f") else "minimal"
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(mark, {"profile": profile, "at": time.time()})
+    except OSError:
+        pass
+    return profile
+
+
+def setup_extras():
+    """Setup's optional-tools step, run by run.cmd and run.sh: by setup_profile, everything now (full), nothing until first needed (minimal), or Docker and the Claude Code offer as before (existing)."""
+    profile = setup_profile()
+    if profile == "minimal":
+        print("  minimal install: Docker Desktop is offered when you first trust a chat with a sandbox, the Claude Code program when a conformance run needs it, and Pygments when the desk tab first opens")
+        return profile
+    w = ensure_docker()
+    if w:
+        print("WARNING: " + w + " (the --sandbox option and its tests need Docker)")
+    offer_claude_cli(assume_yes=(profile == "full"))
+    if profile == "full" and setup_interactive() and not pygments_ready():
+        err = pygments_install()
+        if err:
+            print("  WARNING: Pygments was not installed (%s); the desk tab uses its simpler colours and offers it again" % err)
+    return profile
+
+
+def pygments_ready():
+    """True when Pygments imports in this Python (the desk tab colours code with it)."""
+    try:
+        import pygments  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def pygments_install():
+    """Install Pygments with this Python's pip, for the user unless it runs in a virtual environment. -> None, or why it is still missing."""
+    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "pygments"]
+    if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
+        cmd.insert(4, "--user")
+    print("  installing Pygments with pip (the desk tab colours code with it)...")
+    sys.stdout.flush()
+    try:
+        code = subprocess.run(cmd).returncode
+    except OSError as e:
+        return str(e)
+    if code:
+        return "pip exited with %s" % code
+    import importlib
+    import site
+    # Comment (constraint): a user site folder that did not exist when Python started is not on sys.path, so a first --user install would not import until a restart
+    try:
+        up = site.getusersitepackages()
+        if up and up not in sys.path:
+            sys.path.append(up)
+    except Exception:
+        pass
+    importlib.invalidate_caches()
+    return None if pygments_ready() else "pip finished, but Pygments does not import in this Python yet"
 
 
 def docker_disk_free():
@@ -11932,6 +12008,11 @@ def trust_cli():
         if not image and not no_sb and os.environ.get("LLM_SKIP_DOCKER") != "1":
             fit = sandbox_hint()[0]
             if fit:
+                # Comment (decision): a minimal install offers Docker Desktop here, where it is first needed (the owner, 2026-12-10)
+                if not docker_installed() and setup_interactive() and setup_ask("Docker is not installed, and the %s sandbox for this chat needs it. Install Docker Desktop now?" % fit):
+                    w = ensure_docker()
+                    if w:
+                        print("  WARNING: " + w)
                 up, down = docker_up(180) if docker_installed() else (False, "Docker is not installed")
                 if up:
                     image, auto = fit, True
@@ -16761,6 +16842,9 @@ def conformance_host(host, template):
     """One host's conformance run: two headless workers, one after the other, in a new throwaway project; returns the verdict record."""
     import tempfile
     exe = host_cli_path(template[0])
+    if not exe and template[0] == "claude" and setup_interactive():
+        offer_claude_cli()
+        exe = host_cli_path(template[0])
     print("\n=== CONFORMANCE: %s ===" % host)
     if not exe:
         print("  VERDICT: NOT INSTALLED (%s is not on PATH or in ~/.local/bin; nothing was run)" % template[0])

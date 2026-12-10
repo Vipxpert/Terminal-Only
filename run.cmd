@@ -119,7 +119,7 @@ echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%
 if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && (
     echo The installed harness is up to date with %SOURCE_DIR%
     rem Comment (decision): a run by hand with nothing to install still gets the Docker step and the optional Claude Code step, or they ran only in installs, and those are --install-only runs that skip them (seen 2026-12-06); the same call follows the git check below
-    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_docker(); w and print('WARNING: '+w+' (the --sandbox option and its tests need Docker)'); m.offer_claude_cli()" "%SOURCE_DIR%harness.py" 2>nul
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
     goto :end
 )
 for /f %%I in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%I"
@@ -178,7 +178,7 @@ if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
 :: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
 python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
 :: Comment (decision): the owner wants setup to install Docker Desktop when Docker is missing and start it when it is stopped, so --sandbox and its tests work with no step by hand; only they need Docker, so a failure is only a warning; LLM_SKIP_DOCKER=1 skips it, for tests and offline installs; then the optional Claude Code step (LLM_SKIP_CLAUDE=1 skips it)
-python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_docker(); w and print('WARNING: '+w+' (the --sandbox option and its tests need Docker)'); m.offer_claude_cli()" "%SOURCE_DIR%harness.py" 2>nul
+python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul
