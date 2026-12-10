@@ -7161,6 +7161,23 @@ def desk_handle(item, stdout=None):
     return desk_act(item, key, stdout)
 
 
+def desk_console_in():
+    """The input a harness command run from the desk tab answers its questions from: on Windows the console itself (CONIN$), with keys typed before it dropped; elsewhere the tab's own input (None)."""
+    # Comment (decision): --trust review run from the desk tab ended at its 'choose:' with no answer, so the user could not keep (seen 2026-12-10): its input hit an end or a key left over from the approval at once; the console's own input, emptied first, waits for what the user types
+    if os.name != "nt":
+        return None
+    try:
+        import msvcrt
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+    except Exception:
+        pass
+    try:
+        return open("CONIN$", "r")
+    except OSError:
+        return None
+
+
 def desk_act(item, key, stdout=None):
     """Run a queued item as the user (y: piped into this harness like a pasted script, or the harness command it names, with the console for its questions) or cancel it (n), and record the result the chat waits for. -> "ran" or "cancelled"."""
     script = item.get("script") or ""
@@ -7171,7 +7188,7 @@ def desk_act(item, key, stdout=None):
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
         try:
             if item.get("argv"):
-                rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), env=env, cwd=ws, stdout=stdout, stdin=subprocess.DEVNULL if stdout is not None else None).returncode
+                rc = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws] + list(item["argv"]), env=env, cwd=ws, stdout=stdout, stdin=desk_console_in() if stdout is None else subprocess.DEVNULL).returncode
             else:
                 rc = subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=env, cwd=ws, stdout=stdout).returncode
         except OSError as e:
