@@ -221,6 +221,12 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 check("sixty queued scroll keys are drawn once, and the key after them still counts", buf.getvalue().count("\x1b[H") <= 4 and next(keys, None) is None, buf.getvalue().count("\x1b[H"))
+fr = {"height": 20, "top": 50, "maxtop": 500, "rows": [("e", i, "x") for i in range(520)], "shown": [{"key": "e", "at": 0}]}
+sa = {"follow": False, "anchor": None, "_mul": 6}
+h.desk_step(sa, "down", fr)
+sb = {"follow": False, "anchor": None, "_mul": 99}
+h.desk_step(sb, "down", fr)
+check("a repeated arrow moves as many lines as its repeat count, never more than half a screen", sa["anchor"][1] == 56 and sb["anchor"][1] == 60, (sa["anchor"], sb["anchor"]))
 st5 = {"view": "both", "outputs": True, "follow": False, "anchor": None}
 ents5 = h.desk_entries("s1", os.getcwd(), {})
 f5a = h.desk_frame(st5, "s1", ents5, 80, 24)

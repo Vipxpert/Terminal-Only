@@ -7595,6 +7595,8 @@ def desk_step(st, key, frame):
         return
     h, top, maxtop = frame["height"], frame["top"], frame["maxtop"]
     move = {"up": -1, "down": 1, "k": -1, "j": 1, "pgup": -(h - 1), "pgdn": h - 1}.get(key)
+    if key in ("up", "down", "k", "j"):
+        move *= max(1, min(int(st.get("_mul") or 1), h // 2))
     if key == "home":
         new = 0
     elif move is None:
@@ -7702,6 +7704,15 @@ def desk_tui(session, ws, read_key=None, out=None):
         while read_key(1.0) is None:
             pass
 
+    def accel(key):
+        # Comment (decision): smooth but capped at one line a key, scrolling still crawled for the owner (2026-12-10): an arrow that repeats the one before within 0.15 s (a held key, or the wheel's three arrows a notch) moves one line more each time, up to half a screen
+        if key not in ("up", "down", "k", "j"):
+            st["_mul"], st["_rep"] = 1, None
+            return
+        now, d, last = time.time(), ("up" if key in ("up", "k") else "down"), st.get("_rep")
+        n = last[2] + 1 if last and last[0] == d and now - last[1] < 0.15 else 0
+        st["_rep"], st["_mul"] = (d, now, n), 1 + n
+
     def run_here(item, choice=None):
         out.write("\r\x1b[2K" + paint(" running %s from chat %s here; its output shows under it when it ends " % ("--trust review, answered with " + choice if choice else "script %s" % item.get("id"), session), "1;7;36"))
         out.flush()
@@ -7786,6 +7797,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                 continue
             # Comment (decision): a held arrow key or the mouse wheel (three arrows a notch) queued one full redraw per key; the keys already waiting are applied together and the screen is drawn once
             while True:
+                accel(key)
                 desk_step(st, key, frame)
                 nxt = read_key(0) if key in DESK_SCROLL_KEYS else None
                 if nxt is None:
