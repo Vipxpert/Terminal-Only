@@ -44,6 +44,14 @@ def main():
     p = [ANSI.sub("", l) for l in v]
     joined = "\n".join(p)
     check("a hunk is placed against the file like an editor's diff: the real line numbers, the lines around it, OLD rows on red and NEW rows on green", "  at line 2 of /a.txt" in p and "    1   one" in p and "    2 - two" in p and "    3 - three" in p and "    2 + TWO" in p and "    4   four" in p and any("48;5;52m" in l and "two" in l for l in v) and any("48;5;22m" in l and "TWO" in l for l in v), joined)
+    rows = [ANSI.sub("", r) for r in hh.desk_hunk_view("/a.txt", ["one", "two"], ["one", "# hi", "two"], "=== NEW ===", ["one", "two", "three", "four", ""], False)]
+    check("lines a hunk keeps show as plain context, as in an editor's diff, and only the inserted line as added", "    1   one" in rows and "    2 + # hi" in rows and "    2   two" in rows and not any(r.startswith("    1 -") for r in rows), rows)
+    try:
+        import pygments
+        pc = hh.code_lines(['x = """first', 'second line"""', "y = 1"], "/m.py")
+        check("with Pygments installed, a string that spans lines is coloured on each of them, and the text is unchanged", hh.CODE_COLORS["str"] in pc[1] and [ANSI.sub("", l) for l in pc] == ['x = """first', 'second line"""', "y = 1"], pc)
+    except ImportError:
+        print("SKIP Pygments is not installed here, so only the built-in colouring is tested")
     c = hh.code_paint("def f(x): return 'a' + 1  # hi", "py")
     check("code is coloured as an editor colours it: keywords, function names, strings, numbers and comments, with the text itself unchanged", hh.CODE_COLORS["kw"] + "mdef" in c and hh.CODE_COLORS["fn"] + "mf" in c and hh.CODE_COLORS["str"] + "m'a'" in c and hh.CODE_COLORS["num"] + "m1" in c and hh.CODE_COLORS["com"] + "m# hi" in c and ANSI.sub("", c) == "def f(x): return 'a' + 1  # hi" and hh.code_lang("/x.ts") == "c" and hh.code_paint("plain", hh.code_lang("/x.md")) == "plain", repr(c))
     check("an OLD the file no longer has is flagged", "OLD is not found in /a.txt" in joined, joined)

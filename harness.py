@@ -6880,19 +6880,69 @@ def desk_hunk_view(path, old, new, sep, body, text_mode):
         out.append(paint("  OLD is not found in %s as it is now: the harness may refuse this edit" % path, "1;33"))
     else:
         out.append(paint("  at line %d of %s%s" % (at + 1, path, " (matched ignoring indentation)" if loose else ""), "2"))
-    lang = code_lang(path)
-    if text_mode and at is not None:
-        out.append(diff_row(at + 1, "-", body[at], lang))
-        out.append(diff_row(at + 1, "+", body[at].replace("\n".join(old), "\n".join(new), 1), lang))
+    if at is None:
+        out.extend(diff_row(None, "-", c) for c in code_lines(old, path))
+        out.extend(diff_row(None, "+", c) for c in code_lines(new, path))
         return out
-    if at is not None:
-        out.extend(diff_row(n + 1, " ", body[n], lang) for n in range(max(0, at - 2), at))
-    out.extend(diff_row(None if at is None else at + 1 + k, "-", l, lang) for k, l in enumerate(old))
-    out.extend(diff_row(None if at is None else at + 1 + k, "+", l, lang) for k, l in enumerate(new))
-    if at is not None:
-        e = at + len(old)
-        out.extend(diff_row(n + 1, " ", body[n], lang) for n in range(e, min(len(body), e + 2)))
+    e = at + (1 if text_mode else len(old))
+    after = body[:at] + ([body[at].replace("\n".join(old), "\n".join(new), 1)] if text_mode else list(new)) + body[e:]
+    # Comment (constraint): the parser colours a window around the change rather than the whole file, since a long file lexed twice per hunk slowed the desk; 300 lines before it are enough for a docstring or comment that opens above the change
+    w0 = max(0, at - 300)
+    bc = dict(enumerate(code_lines(body[w0:e + 300], path), w0))
+    ac = dict(enumerate(code_lines(after[w0:at + (e - at if text_mode else len(new)) + 300], path), w0))
+    out.extend(diff_row(n + 1, " ", bc[n]) for n in range(max(0, at - 2), at))
+    import difflib
+    # Comment (decision): the owner saw unchanged lines of a hunk shown as removed and added again (2026-12-10); an editor shows them as plain context, so the rows come from a line diff of the file's text and the new text
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, body[at:e], after[at:at + len(after) - len(body) + (e - at)], autojunk=False).get_opcodes():
+        if tag == "equal":
+            out.extend(diff_row(at + i + 1, " ", bc[at + i]) for i in range(i1, i2))
+            continue
+        out.extend(diff_row(at + i + 1, "-", bc[at + i]) for i in range(i1, i2))
+        out.extend(diff_row(at + j + 1, "+", ac[at + j]) for j in range(j1, j2))
+    out.extend(diff_row(n + 1, " ", bc[n]) for n in range(e, min(len(body), e + 2)))
     return out
+
+
+def pyg_color(ttype):
+    """The desk's colour for a Pygments token type, close to an editor's dark theme."""
+    from pygments.token import Comment, String, Number, Keyword, Name, Operator
+    if ttype in Comment:
+        return CODE_COLORS["com"]
+    if ttype in String:
+        return CODE_COLORS["str"]
+    if ttype in Number:
+        return CODE_COLORS["num"]
+    if ttype in Keyword.Type or ttype in Name.Class or ttype in Name.Builtin or ttype in Name.Namespace:
+        return CODE_COLORS["type"]
+    if ttype in Keyword or ttype in Operator.Word or ttype in Name.Tag:
+        return CODE_COLORS["kw"]
+    if ttype in Name.Function or ttype in Name.Decorator:
+        return CODE_COLORS["fn"]
+    if ttype in Name.Attribute or ttype in Name.Variable or ttype in Name.Label or ttype in Name.Property:
+        return "38;5;117"
+    return ""
+
+
+def code_lines(lines, path):
+    """Lines of a file coloured as an editor colours them, each with only foreground colours (so a diff row's background stays): with Pygments installed, its parser for the file's type over all the lines together, so a comment or string that spans lines is coloured on each of them; without it, or for a type it does not know, code_paint line by line."""
+    lines = list(lines)
+    try:
+        from pygments.lexers import get_lexer_for_filename
+        lexer = get_lexer_for_filename(path or "", stripnl=False, ensurenl=False)
+    except Exception:
+        lang = code_lang(path)
+        return [code_paint(l, lang) for l in lines]
+    out, cur = [], []
+    for ttype, value in lexer.get_tokens("\n".join(lines)):
+        code = pyg_color(ttype)
+        for k, part in enumerate(value.split("\n")):
+            if k:
+                out.append("".join(cur))
+                cur = []
+            if part:
+                cur.append("\x1b[%sm%s\x1b[39m" % (code, part) if code else part)
+    out.append("".join(cur))
+    return (out + [""] * len(lines))[:len(lines)]
 
 
 CODE_LANGS = {".py": "py", ".pyw": "py", ".sh": "sh", ".bash": "sh", ".yml": "sh", ".yaml": "sh", ".toml": "sh", ".rb": "sh", ".ps1": "ps", ".psm1": "ps", ".sql": "sql", ".lua": "sql"}
@@ -6940,10 +6990,11 @@ def code_paint(text, lang, bg=""):
     return "".join(out)
 
 
-def diff_row(num, mark, text, lang):
-    """One row of the desk's diff, as an editor's diff view shows it: the real file's line number, - or +, and the code in its colours on a red (removed) or green (added) background."""
+def diff_row(num, mark, colored):
+    """One row of the desk's diff, as an editor's diff view shows it: the real file's line number, - or +, and the code (already coloured by code_lines) on a red (removed) or green (added) background."""
     gutter = paint("%5s %s " % ("" if num is None else num, mark), {"-": "1;31", "+": "1;32"}.get(mark, "2"))
-    return gutter + code_paint(text, lang, {"-": "48;5;52", "+": "48;5;22"}.get(mark, ""))
+    bg = {"-": "48;5;52", "+": "48;5;22"}.get(mark, "")
+    return gutter + ("\x1b[%sm%s\x1b[0m" % (bg, colored) if bg else colored)
 
 
 def desk_preview(script, ws):
@@ -6988,7 +7039,7 @@ def desk_preview(script, ws):
                 j += 1
             exists = body(rest) is not None
             out.append(paint(ln + ("   <- REPLACES the file that is there now" if exists else "   <- new file"), "1;31" if exists else "1;36"))
-            out.extend(diff_row(k + 1, "+", l, code_lang(rest)) for k, l in enumerate(lines[i + 1:j]))
+            out.extend(diff_row(k + 1, "+", c) for k, c in enumerate(code_lines(lines[i + 1:j], rest)))
             out.extend(paint(l, "36") for l in lines[j:j + 1])
             i = j + 1
             continue
