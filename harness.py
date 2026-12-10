@@ -879,7 +879,7 @@ def check_files(changed, pre):
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
-              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
+              "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -1119,6 +1119,8 @@ def parse_payload(txt):
                 P["warnings"].append("expected '@%s <rule id> | <why>': the reason is required, since the rule print shows it" % d)
             else:
                 P["notes"].append({"action": "rule_" + d.split("_")[1].lower(), "id": rid, "why": why})
+        elif d == "DESK":
+            P["desk"] = True
         elif d == "RULE_GO":
             head, _sep, why = arg.partition("|")
             m = re.match(r"^\s*(\S+)\s+(\d+)\s*$", head)
@@ -6806,7 +6808,7 @@ def desk_send(P, raw_txt):
         except OSError:
             pass
         return False
-    print("  [DESK] auto-shell applies file and git changes only as the user: this script went to the tab 'chat %s' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here." % session)
+    print("  [DESK] " + ("you asked to see this script first (@DESK)" if P.get("desk") else "auto-shell applies file and git changes only as the user") + ": this script went to the tab 'chat %s' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here." % session)
     # Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
     res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
     if res is None:
@@ -16937,7 +16939,11 @@ def main():
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
-    if agent_mode() and (P.get("desk_ops") or (not trusted and desk_wanted(P) and not desk_trust_elsewhere(P))) and desk_send(P, raw_txt):
+    # Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
+    if agent_mode() and (P.get("desk_ops") or P.get("desk") or (not trusted and desk_wanted(P) and not desk_trust_elsewhere(P))) and desk_send(P, raw_txt):
+        return print_footer(state)
+    if agent_mode() and P.get("desk"):
+        print("  [REFUSED] @DESK: no desk tab could open here (it needs Windows), so nothing of this script ran. Drop the @DESK line to run it as usual.")
         return print_footer(state)
     if P.get("desk_ops"):
         print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode, and no desk tab could open for it. Nothing was run, not even the other lines of this script." % ", ".join(P["desk_ops"]))

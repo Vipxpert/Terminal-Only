@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): `@DESK` on its own line sends a script to the chat's desk tab whatever the trust, so a trusted chat can show you a script before it runs when you ask; with no desk (outside Windows) such a script is refused whole
+
 - feat(auto-shell): the desk tab also takes session operations and a command off the allowlist (that command alone), so untrusted auto-shell hands out no paste script on Windows; its preview reads like an editor's diff: the real file's line numbers, removed and added rows on red and green, and the code coloured by language (keywords, strings, comments, numbers, function names)
 
 - fix(auto-shell): a desk tab's result reaches only the chat that sent the script, with the whole output (the scorecard included) rather than its last 40 lines; the tab counts as open only once it runs, a preview warns when OLD occurs more than once in the file, the desk tab records and copies nothing when it closes, and the agent rule tells the AI to wait for the desk instead of handing out a copy

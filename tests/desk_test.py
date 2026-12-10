@@ -100,6 +100,15 @@ def main():
     ops_env["LLM_HARNESS_DESK"] = "0"
     ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test 2\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
     check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops[-1500:])
+    ops_env["LLM_HARNESS_DESK"] = "1"
+    shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
+    check("@DESK sends a script the chat could run itself to the desk, to show it first", "[DESK] you asked to see this script first (@DESK)" in shown and "On-Disk Lines" not in shown and any("@DESK" in i["script"] for i in hh.desk_pending("alpha")), shown[-1500:])
+    for i in hh.desk_pending("alpha"):
+        if "@DESK" in i["script"]:
+            os.remove(hh.desk_item_path(i))
+    ops_env["LLM_HARNESS_DESK"] = "0"
+    shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show 2\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
+    check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown[-1500:])
     hh.desk_open = lambda s, w: None
     with contextlib.redirect_stdout(io.StringIO()):
         sent2 = hh.desk_send(P, ok_script)
