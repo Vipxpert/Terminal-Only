@@ -28,6 +28,8 @@ GREP_CAP, RUN_HEAD, RUN_TAIL, RUN_TIMEOUT = 150, 40, 120, 300
 SKIP_DIRS = {".git", ".llm_harness", "venv", ".venv", "node_modules", "__pycache__", "dist", "build", "target", ".next"}
 BT3 = chr(96) * 3
 SENT_BT3 = "@@" + "BT3" + "@@"
+# Comment (decision): a Gemini chat left the harness to write a file holding a PowerShell here-string, whose closing quote-at line ends the script's own here-string (2026-12-10); this token stands for that closing pair and is decoded like the backticks
+SENT_HSEND = "@@" + "HSEND" + "@@"
 T_MID = chr(0x251c) + chr(0x2500) * 2 + " "
 T_END = chr(0x2514) + chr(0x2500) * 2 + " "
 T_BAR = chr(0x2502)
@@ -232,7 +234,7 @@ def decode_payload(raw):
     txt = re.sub(r"([A-Za-z][A-Za-z0-9+.\-]*)@@://", r"\1://", txt)
     # Comment (decision): a PowerShell pipe turns non-ASCII text into '?', so a script spells such a character as a code between double angle brackets (U+ and 4 or 5 hex digits) and the harness decodes it here, before any text is matched
     txt = re.sub(r"<<U\+([0-9A-Fa-f]{4,5})>>", lambda m: chr(int(m.group(1), 16)), txt)
-    return txt.replace(SENT_BT3, BT3)
+    return txt.replace(SENT_BT3, BT3).replace(SENT_HSEND, "'@")
 
 # ---------------------------------------------------------------- Stage: Line-1 header and tree glyphs
 
@@ -16800,7 +16802,7 @@ Every script runs in this order: commit, file changes or undo, notes, @RUN, then
 A script with no directives is valid: it just prints the footer (next number, goal, standing rules).
 Tree files: write |-- and \\-- connectors; they are stored as box glyphs. Every file gets a '/<project>/<path>' comment as its first line automatically.""")
     print("Notes are the user's: add, edit or remove them only when the user explicitly asks. They are stored in .llm_harness/notes.md, may ride along with any script, and are not reversed by @UNDO.")
-    print("Inside a fence write %s for three consecutive backticks and https%s for a URL scheme; both are decoded before matching." % (SENT_BT3, "@@" + "://"))
+    print("Inside a fence write %s for three consecutive backticks, %s for a line's leading quote-at (a PowerShell here-string's end, which would end the script's own) and https%s for a URL scheme; all are decoded before matching." % (SENT_BT3, SENT_HSEND, "@@" + "://"))
     print("Lines beginning with '->' in harness output are instructions for your next turn.")
 
 def print_rules_file():

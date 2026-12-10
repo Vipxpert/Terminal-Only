@@ -40,7 +40,7 @@ def allowed_command(cmd, prefix=""):
     body, exe, path = m.groups()
     # Comment (invariant): a line starting with '@ ends a PowerShell here-string early, and whatever follows would run as a second command
     if any(line.lstrip("\r").startswith("'@") for line in body.split("\n")):
-        return "a line inside the script starts with '@, which would end the here-string early"
+        return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write @@HSEND@@ at that line's start: the harness turns it back into '@)"
     if exe.lower() not in ("python", "python3"):
         return "Python must be named python (found on the PATH), not given by path"
     if os.path.normcase(os.path.abspath(path)) != os.path.normcase(os.path.abspath(HARNESS)):

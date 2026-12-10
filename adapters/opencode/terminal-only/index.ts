@@ -84,7 +84,7 @@ function harnessCallProblem(cmd: string): string {
   if (!m) return "the command is not one here-string piped into the harness";
   const body = m[1], exe = m[2], target = m[3];
   // Comment (invariant): a line starting with '@ ends a PowerShell here-string early, and whatever follows would run as a second command
-  if (body.split("\n").some((l) => l.replace(/\r$/, "").startsWith("'@"))) return "a line inside the script starts with '@, which would end the here-string early";
+  if (body.split("\n").some((l) => l.replace(/\r$/, "").startsWith("'@"))) return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write @@HSEND@@ at that line's start: the harness turns it back into '@)";
   if (["python", "python3"].indexOf(exe.toLowerCase()) < 0) return "Python must be named python (found on the PATH), not given by path";
   if (path.resolve(target).toLowerCase() !== path.resolve(HARNESS).toLowerCase()) return "that is not the installed harness";
   // Comment (invariant): mirror harness.py's agent_mode session-op block at the plugin boundary so blocked directives fail fast before spawning Python
