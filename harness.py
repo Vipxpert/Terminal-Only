@@ -12548,6 +12548,16 @@ def docker_installed():
     return False
 
 
+def sandbox_mount_missing(root, listing):
+    """The project's top-level entries that the container does not see in /work, from 'ls -A /work' output; all of them when it sees an empty folder. -> a list, [] when the mount looks right."""
+    try:
+        host = [e for e in os.listdir(root) if not e.startswith(".")]
+    except OSError:
+        return []
+    seen = set((listing or "").split())
+    return [e for e in host if e not in seen][:5]
+
+
 def sandbox_start(image):
     """Start this project's sandbox container for a trusted chat. -> error text, or None once it runs."""
     if not docker_installed():
@@ -12574,6 +12584,13 @@ def sandbox_start(image):
     if code != 0:
         share = real.startswith("\\\\") and not root.startswith("\\\\")
         return "the sandbox did not start: " + out[-300:] + (" | this project is on a network drive (%s is %s), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (root[:2], real) if share else "")
+    # Comment (decision): on the owner's x: drive (an sshfs share) docker started the container with an empty /work, and every run then failed with file not found (2026-12-10): the start checks that the container sees the project
+    code, seen = docker_run(["exec", name, "ls", "-A", "/work"], 60)
+    # Comment (invariant): the guarded folders are mounted on their own, so a real /work always lists them: a listing that is empty or failed says nothing, and the start goes on
+    missing = sandbox_mount_missing(root, seen) if code == 0 and seen.strip() else []
+    if missing:
+        sandbox_stop()
+        return "the sandbox started but does not see this project's files (%s missing in /work)%s: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (", ".join(missing), " | this project is on a network drive (%s is %s), which Docker Desktop cannot see" % (root[:2], real) if real.startswith("\\\\") else "")
     return None
 
 

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a sandbox that starts but sees the project folder empty (a network drive Docker Desktop cannot reach) is stopped and refused with the way out (--no-sandbox), instead of reported started while every run fails with file not found
+
 - fix(auto-shell): a desk tab that fails no longer ends with only an exit code: its error stays on screen until Enter, and the chat's next run is told its last line
 
 - fix(auto-shell): a desk command or script the chat sends again while its first copy still waits is not queued a second time; the run waits on the first copy and says so

@@ -31,6 +31,8 @@ def main():
 
     def fake(args, timeout=60):
         log.append(list(args))
+        if args[:1] == ["exec"] and args[-2:] == ["-A", "/work"]:
+            return 0, "\n".join(os.listdir("."))
         return answers.get(args[0] + " " + (args[1] if len(args) > 1 else ""), (0, "ok"))
 
     real = (h.docker_run, h.docker_up, h.sandbox_args)
