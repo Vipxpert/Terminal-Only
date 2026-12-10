@@ -4041,7 +4041,9 @@ def run_command(cmd, timeout, shell, explicit=True):
     start = time.time()
     try:
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=run_env(),
+        # Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10): a run the desk gives the console reads the console and shows its prompts there; only its standard output is recorded for the chat
+        console = os.environ.get("LLM_HARNESS_CONSOLE_RUN") == "1"
+        proc = subprocess.Popen(args, stdin=None if console else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=None if console else subprocess.STDOUT, env=run_env(),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
         print("  [FAILED] could not start the shell: %s" % e)
@@ -7333,6 +7335,15 @@ def desk_send_cmd(P, args):
     return True
 
 
+DESK_CONSOLE_PROGRAMS = ("ssh", "scp", "sftp", "sudo", "su", "runas")
+
+
+def desk_needs_console(cmd):
+    """Whether a command sent to the desk asks the user something at the console (a password), so it runs at the tab's console instead of in the background."""
+    words = (cmd or "").split()
+    return bool(words) and os.path.splitext(words[0].strip("'\"").replace("\\", "/").rsplit("/", 1)[-1])[0].lower() in DESK_CONSOLE_PROGRAMS
+
+
 def desk_put(session, raw, ws, extra=None):
     """Queue a script for the chat's desk tab, or find the same one already waiting, and make sure the tab is open. -> the item, or None when no tab could open (a fresh item is then taken back)."""
     item = desk_queued_same(session, desk_script(raw, ws))
@@ -7386,7 +7397,7 @@ def desk_send_run(cmd):
         return False
     ws = os.getcwd()
     aim = ((load_json(sessions_path(), {}) or {}).get(session) or {}).get("aim") or "a command the user runs"
-    if desk_put(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws) is None:
+    if desk_put(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws, {"console": True} if desk_needs_console(cmd) else None) is None:
         return False
     print("  [DESK] this command went on its own to the tab 'chat %s' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again." % session)
     return True
@@ -7693,6 +7704,8 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
         # Comment (constraint): the detached runner itself records nothing (LLM_HARNESS_NO_RECORD), but the run it starts is the user's and is recorded for the chat
         env.pop("LLM_HARNESS_NO_RECORD", None)
+        if item.get("console"):
+            env["LLM_HARNESS_CONSOLE_RUN"] = "1"
         if choice:
             # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})

@@ -40,5 +40,12 @@ check("it waits once in the desk tab, as a run of that command", sent and len(it
 check("on y it takes the tab's console instead of running unseen in the background", items and items[0].get("console") is True and not h.desk_runs_in_view(items[0]), items)
 check("the chat's run waits on it, and a resend waits on the same one", len(waited) == 2 and waited[0] == waited[1] == items[0]["id"], waited)
 check("an ordinary script still runs in the view", h.desk_runs_in_view({"script": "@RUN_BLOCK\nx\n@END_RUN_BLOCK"}))
+check("ssh, scp and sudo ask at the console; other commands do not", h.desk_needs_console("ssh -t pi@10.0.0.5 sudo reboot") and h.desk_needs_console("C:\\Windows\\System32\\OpenSSH\\scp.exe a b") and h.desk_needs_console("sudo ls") and not h.desk_needs_console("npm test") and not h.desk_needs_console(""))
+h.CURRENT_SESSION = "dr"
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_send_run("ssh pi@10.0.0.5 uptime")
+    h.desk_send_run("cargo build")
+byc = dict((("ssh" in i["script"]) and "ssh" or ("cargo" in i["script"]) and "cargo" or "x", i.get("console")) for i in h.desk_pending("dr"))
+check("an off-allowlist ssh sent to the desk runs at its console, a build in the background", byc.get("ssh") is True and not byc.get("cargo"), byc)
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

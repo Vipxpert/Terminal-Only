@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a desk run that takes the console (`@DESK --run`, or an ssh, scp, sftp, sudo or runas command sent to the desk) reads the console, so ssh can ask for the password there; only its standard output is recorded for the chat
+
 - fix(trust): while the folder is on a trusted chat's checkpoint branch, another session's commit is refused, naming the branch and the way out (keep or discard it in --trust review, or a worktree of its own), instead of landing unseen in that chat's unreviewed work
 
 - fix(git): `@GIT_PICK` onto the branch checked out in this folder picks in a temporary worktree and fast-forwards the folder, instead of refusing it as checked out; `@HELP GIT_PICK` prints its syntax
