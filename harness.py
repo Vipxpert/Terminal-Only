@@ -878,7 +878,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1240,6 +1240,9 @@ def parse_payload(txt):
             P["git"].append({"kind": "pull", "arg": arg.strip()})
         elif d == "GIT_MERGE":
             P["git"].append({"kind": "merge", "arg": arg.strip()})
+        elif d == "GIT_PICK":
+            m = re.match(r"^(.+?)\s+onto\s+(\S+)\s*$", arg.strip())
+            P.setdefault("picks", []).append({"commits": m.group(1).split() if m else [], "branch": m.group(2) if m else ""})
         elif d == "GIT_ACCOUNT":
             P["git"].append({"kind": "account", "arg": arg.strip()})
         elif d == "GIT_REMOTE":
@@ -3206,6 +3209,134 @@ def run_repo_ops(ops):
                 break
     return True
 
+def pick_protected(branch):
+    """Whether a pick onto branch is the user's to confirm: main, master, or a branch .llm_harness/git.json protects."""
+    return branch in ("main", "master") or branch in (git_policy().get("protected") or [])
+
+
+def git_pick_directive(P, pk):
+    """@GIT_PICK <commit> [<commit> ...] onto <branch>: commits copied onto another branch without leaving this one. In auto-shell, or onto a protected branch, it goes to the chat's desk tab as the user's --pick; otherwise it runs here."""
+    # Comment (decision): a Gemini chat wanted one commit on main while another session's files sat uncommitted in the checkout, and wrote raw git (a worktree in %TEMP%, cherry-pick, push) that the run guard refuses (2026-12-10); the owner chose a directive that picks in a temporary worktree, and onto a protected branch picks and pushes on one key in the desk
+    commits, branch = pk.get("commits") or [], pk.get("branch") or ""
+    bad_ref = lambda s: not re.match(r"^[0-9A-Za-z._/~^-]+$", s or "") or s.startswith("-") or ".." in s
+    if not commits or bad_ref(branch) or any(bad_ref(c) for c in commits):
+        print("  [PICK REFUSED] expected '@GIT_PICK <commit> [<commit> ...] onto <branch>'. Nothing changed.")
+        return False
+    if agent_mode() or pick_protected(branch):
+        return desk_send_cmd(P, "--pick %s %s" % (branch, " ".join(commits)))
+    return pick_onto(branch, commits)
+
+
+def pick_cli():
+    """User's command, which the desk runs on y: harness.py --workspace <folder> --pick <branch> <commit> [<commit> ...]."""
+    args = sys.argv[1:]
+    rest = []
+    for a in args[args.index("--pick") + 1:]:
+        if a.startswith("--"):
+            break
+        rest.append(a)
+    err = enter_workspace(arg_value("--workspace"))
+    if err or len(rest) < 2:
+        print("usage: harness.py --workspace <project folder> --pick <branch> <commit> [<commit> ...]" + ((" | " + err) if err else ""))
+        return
+    pick_onto(rest[0], rest[1:])
+
+
+def pick_onto(branch, commits, push=True):
+    """Copy commits onto branch in a temporary worktree of it (up to date with its remote), so this checkout, its branch and its uncommitted files stay as they are; the project's checks run on the result, then the branch moves and is pushed. A conflict or a failing check changes nothing. -> True when the branch has the commits."""
+    print("\n=== PICK: %s onto %s ===" % (", ".join(commits), branch))
+    shas = []
+    for c in commits:
+        rc, sha, _ = run_git(["rev-parse", "--verify", "-q", c + "^{commit}"])
+        if rc:
+            print("  [PICK REFUSED] there is no commit %s here. Nothing changed." % c)
+            return False
+        shas.append(sha.strip())
+    remotes = run_git(["remote"])[1].split()
+    remote = "origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else "")
+    rref = ""
+    if remote:
+        offer_account_pin()
+        announce_account()
+        run_git_network(["fetch", "--quiet", remote, branch], timeout=60)
+        if run_git(["rev-parse", "--verify", "-q", "refs/remotes/%s/%s" % (remote, branch)])[0] == 0:
+            rref = "refs/remotes/%s/%s" % (remote, branch)
+    rc, local, _ = run_git(["rev-parse", "--verify", "-q", "refs/heads/" + branch])
+    local = local.strip() if rc == 0 else ""
+    if not local and not rref:
+        print("  [PICK REFUSED] there is no branch %s here or on the remote. Nothing changed." % branch)
+        return False
+    if local and rref and run_git(["merge-base", "--is-ancestor", local, rref])[0] != 0:
+        print("  [PICK REFUSED] the local %s has commits %s lacks, which a push would publish with the pick: push or drop them first. Nothing changed." % (branch, rref[len("refs/remotes/"):]))
+        return False
+    if ("branch refs/heads/" + branch) in run_git(["worktree", "list", "--porcelain"])[1].splitlines():
+        print("  [PICK REFUSED] %s is checked out in a folder (git worktree list), whose files a pick would leave behind: commit there instead. Nothing changed." % branch)
+        return False
+    base = rref or local
+    # Comment (invariant): a picked commit is a copy with a new id, so a commit counts as on the branch when it is an ancestor or git cherry finds the same change there (a line starting with '-')
+    todo = [s for s in shas if run_git(["merge-base", "--is-ancestor", s, base])[0] != 0 and not run_git(["cherry", base, s, s + "^"])[1].startswith("-")]
+    if not todo:
+        print("  [PICK] %s already has %s" % (branch, ", ".join(s[:7] for s in shas)))
+        return True
+    path = __import__("tempfile").mkdtemp(prefix="llm-harness-pick-")
+    try:
+        rc, out, err = run_git(["worktree", "add", "--detach", path, base])
+        if rc:
+            print("  [PICK FAILED] could not make a temporary worktree: %s. Nothing changed." % ((err or out).splitlines()[-1] if (err or out) else rc))
+            return False
+        rc, out, err = run_git(["-C", path, "cherry-pick", "-x"] + todo)
+        if rc:
+            conflicts = [p for p in run_git(["-C", path, "diff", "--name-only", "--diff-filter=U"])[1].splitlines() if p.strip()]
+            run_git(["-C", path, "cherry-pick", "--abort"])
+            print("  [PICK REFUSED] %s onto %s %s. Nothing changed: bring %s up to date with %s on a branch of its own, then pick again." % (", ".join(s[:7] for s in todo), branch, ("conflicts in: " + ", ".join(conflicts[:8])) if conflicts else "failed: " + ((err or out).splitlines()[-1] if (err or out) else str(rc)), branch, "it"))
+            return False
+        head = run_git(["-C", path, "rev-parse", "HEAD"])[1].strip()
+        checks = project_checks()
+        cmds = []
+        for rel in run_git(["-C", path, "diff", "--name-only", base, head])[1].splitlines():
+            cmd = checks.get(os.path.splitext(rel)[1].lower())
+            if cmd and cmd not in cmds:
+                cmds.append(cmd)
+        if not cmds:
+            print("  (no check command is set for the file types the pick changes, so the result was not tested: --check .<ext> <command> sets one)")
+        here, failed = os.getcwd(), False
+        for cmd in cmds:
+            os.chdir(path)
+            try:
+                crc, cout = run_check_command(cmd)
+            finally:
+                os.chdir(here)
+            if crc in (0, "timeout", None):
+                print("  [CHECK %s] %s on %s with the pick" % ("PASSED" if crc == 0 else "UNCHECKED", cmd, branch))
+            else:
+                failed = True
+                print("\n=== PICKED RESULT FAILS THE CHECK: %s (exit %s) ===\n%s\n" % (cmd, crc, "\n".join(cout.splitlines()[-40:])))
+        if failed:
+            print("  [PICK REFUSED] %s with the pick fails the project's check. Nothing changed." % branch)
+            return False
+        if local:
+            run_git(["update-ref", "refs/heads/" + branch, head, local])
+        print("  [PICKED] %d commit(s) onto %s: %s" % (len(todo), branch, ", ".join(s[:7] for s in todo)))
+        if push and remote and rref:
+            # Comment (invariant): the harness builds the refspec from the picked commit and the branch it was fetched from, so the push only fast-forwards; a rejection is reported, never forced
+            rc, out, err = run_git_network(["push", remote, "%s:refs/heads/%s" % (head, branch)])
+            text = "\n".join(x for x in (out, err) if x)
+            if rc:
+                if re.search(r"rejected|non-fast-forward|fetch first", text):
+                    print("  [PUSH REJECTED] someone pushed to %s meanwhile; nothing was forced: pick again." % branch)
+                else:
+                    print("  [PUSH FAILED] %s" % (text.splitlines()[-1] if text else "exit code %d" % rc))
+                return False
+            print("  [PUSHED] %s -> %s/%s" % (head[:7], remote, branch))
+            print("  -> published; take it back with a revert commit, never a forced push")
+            ci_wait(remote, head)
+        return True
+    finally:
+        run_git(["worktree", "remove", "--force", path])
+        shutil.rmtree(path, ignore_errors=True)
+        run_git(["worktree", "prune"])
+
+
 def git_policy():
     """The project's optional branch and commit policy, .llm_harness/git.json ({} when absent). A harness safety rule, not a security boundary: GitHub branch protection is the real enforcement."""
     path = os.path.join(WORKSPACE_NOTES_DIR, "git.json")
@@ -3856,7 +3987,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict)\b", cmd, re.I):
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
@@ -17916,6 +18047,8 @@ def main():
         return inspect_cli()
     if "--link" in sys.argv[1:]:
         return link_cli()
+    if "--pick" in sys.argv[1:]:
+        return pick_cli()
     if "--tell" in sys.argv[1:]:
         return tell_cli()
     if "--unfinished" in sys.argv[1:]:
@@ -18005,7 +18138,7 @@ def main():
             print("  (no @SESSION line: continuing this chat's session %s)" % known)
     if INSPECT_DIR:
         print("  INSPECT MODE: nothing is written in this project; the harness keeps its state in %s" % INSPECT_DIR)
-        blocked = [k for k in ("ops", "runs", "git", "undo", "git_init") if P.get(k)]
+        blocked = [k for k in ("ops", "runs", "git", "undo", "git_init", "picks") if P.get(k)]
         if blocked:
             print("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.")
             return print_footer(None)
@@ -18014,6 +18147,8 @@ def main():
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
+    for _pk in P.get("picks") or []:
+        git_pick_directive(P, _pk)
     if agent_mode() and P.get("desk_cmds"):
         for _args in P["desk_cmds"]:
             desk_send_cmd(P, _args)

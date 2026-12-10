@@ -76,7 +76,7 @@ State drift and hallucination are almost impossible. It works stably even on the
 
 ### Some other features
 
-- Automated git actions, with commit-lint standards and an automatic conflict resolver; a merge (`@GIT_MERGE`) and the keep of trusted work run the project's checks on the merged result first, and a PARKED line names unfinished work pushed from another machine
+- Automated git actions, with commit-lint standards and an automatic conflict resolver; `@GIT_PICK <commit> [<commit> ...] onto <branch>` copies commits onto another branch in a temporary worktree (this checkout, its branch and anyone's uncommitted files stay as they are; a conflict or a failing check changes nothing; onto main, master or a protected branch, and always in auto-shell, it opens in your desk tab, where one key picks and pushes); a merge (`@GIT_MERGE`) and the keep of trusted work run the project's checks on the merged result first, and a PARKED line names unfinished work pushed from another machine
 - Session coordination, session borrowing when a chat breaks, and an advisor session mode that builds prototypes and explores another tech stack without overwhelming the other session
 - Safe mode, which adds no docs or Terminal Only state to the project's git tracking but still applies code normally
 - Undo, and a recycle bin for deleted files

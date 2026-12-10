@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): `@GIT_PICK <commit> [<commit> ...] onto <branch>` copies commits onto another branch in a temporary worktree, up to date with its remote, runs the project's checks on the result, then moves and pushes the branch; this checkout and anyone's uncommitted files stay as they are, a conflict or failing check changes nothing, and no worktree is left behind. Onto main, master or a protected branch, and always in auto-shell, it opens in the desk tab as the user's `--pick`, where one key picks and pushes (a Gemini chat had written raw git in %TEMP% for this, which the run guard refuses)
+
 - fix(auto-shell): a desk tab restarted on new code no longer enters the full screen a second time, which Windows Terminal answered by wiping it (black until the first frame, then rows of the old size); its first frame clears the old screen in the same write
 
 ## 3.20 (2026-12-10)
