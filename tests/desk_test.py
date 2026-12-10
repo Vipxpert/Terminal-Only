@@ -8,6 +8,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def check(name, ok, out=""):
+    """Record one check: PASS or FAIL with its name, and the end of its output when it failed."""
     RESULTS.append(bool(ok))
     print("%s %s" % ("PASS" if ok else "FAIL", name))
     if not ok and out:

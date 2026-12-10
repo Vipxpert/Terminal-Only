@@ -6771,7 +6771,17 @@ def desk_open(session, ws):
     """Open the chat's desk tab, or find it open: with Windows Terminal a tab titled 'chat <session>' in this project's desk window (llm-desk-<hash>, apart from the swarm's llm-swarm-<hash> windows), else a console window of its own. -> a true value when one runs or started, else None."""
     rec = load_json(desk_tab_path(session), {}) or {}
     if rec.get("pid") and pid_alive(rec["pid"]):
-        return rec["pid"]
+        if rec.get("code") == desk_code_stamp() or os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
+            return rec["pid"]
+        # Comment (decision): a tab opened before the user's keep installed new code ran the old desk, which took a '@DESK --trust' it did not know as an empty script and reported it run (seen 2026-12-10); an idle tab now restarts itself when the harness changes, and a tab that does not (older, or busy with a run) is never handed a script
+        end = time.time() + float(os.environ.get("LLM_HARNESS_DESK_RESTART_WAIT") or 10)
+        while time.time() < end:
+            time.sleep(0.25)
+            rec = load_json(desk_tab_path(session), {}) or {}
+            if rec.get("pid") and pid_alive(rec["pid"]) and rec.get("code") == desk_code_stamp():
+                return rec["pid"]
+        print("  [DESK] the desk tab of chat %s runs an older harness and did not restart by itself (a tab from before restarts, or one busy with a run): ask the user to close it; the next script opens a new one" % session)
+        return None
     if os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
         return "test"
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
@@ -6817,7 +6827,7 @@ def desk_send(P, raw_txt):
     if res is None:
         print("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste.")
     elif res.get("state") == "ran":
-        print("  [DESK] the user ran it with y (exit %s); its output is in this footer under THE USER RAN AT THEIR TERMINAL" % res.get("exit"))
+        print("  [DESK] the user ran it with y (exit %s); %s" % (res.get("exit"), "its output is in this footer under THE USER RAN AT THEIR TERMINAL" if desk_run_recorded(item) else "its output was not recorded: ask the user what it showed"))
     else:
         print("  [DESK] the user cancelled it with n: nothing from this script ran. Ask them what to change.")
     return True
@@ -6870,7 +6880,7 @@ def desk_send_cmd(P, args):
     if res is None:
         print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command.")
     elif res.get("state") == "ran":
-        print("  [DESK] the user ran it with y (exit %s); its output is in this footer under THE USER RAN AT THEIR TERMINAL" % res.get("exit"))
+        print("  [DESK] the user ran it with y (exit %s); %s" % (res.get("exit"), "its output is in this footer under THE USER RAN AT THEIR TERMINAL" if desk_run_recorded(item) else "its output was not recorded: ask the user what it showed"))
     else:
         print("  [DESK] the user cancelled it with n.")
     return True
@@ -7148,6 +7158,13 @@ def desk_handle(item, stdout=None):
     key = ask_key("\n" + paint("  y = run it here as you    n = cancel ", "1;7") + " ", "yn") if shown else "n"
     if key is None:
         return None
+    return desk_act(item, key, stdout)
+
+
+def desk_act(item, key, stdout=None):
+    """Run a queued item as the user (y: piped into this harness like a pasted script, or the harness command it names, with the console for its questions) or cancel it (n), and record the result the chat waits for. -> "ran" or "cancelled"."""
+    script = item.get("script") or ""
+    ws = item.get("ws") or os.getcwd()
     rc = None
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
@@ -7170,6 +7187,423 @@ def desk_handle(item, stdout=None):
     return state
 
 
+DESK_FEED_KEEP = 60
+DESK_WIN_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}
+DESK_VT_KEYS = {"[A": "up", "[B": "down", "[5~": "pgup", "[6~": "pgdn", "[H": "home", "[F": "end", "[1~": "home", "[4~": "end", "OH": "home", "OF": "end"}
+ANSI_TOKEN = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|.", re.S)
+
+
+def desk_code_stamp():
+    """The harness file's modification time and size: a desk tab records it, and a tab whose file has changed since is running older code."""
+    try:
+        st = os.stat(os.path.abspath(__file__))
+        return "%d-%d" % (int(st.st_mtime), st.st_size)
+    except OSError:
+        return ""
+
+
+def desk_run_output(item):
+    """The output of a script the user ran from the desk tab, as user_runs.json keeps it (its label names the item's id), or []."""
+    data = load_json(user_runs_path(), {}) or {}
+    for runs in data.values():
+        for r in runs if isinstance(runs, list) else []:
+            if isinstance(r, dict) and item.get("id") and item["id"] in (r.get("what") or ""):
+                return list(r.get("lines") or [])
+    return []
+
+
+def desk_run_recorded(item):
+    return bool(desk_run_output(item))
+
+
+def desk_feed_path(session):
+    return os.path.join(desk_dir(), "_feed_%s.json" % desk_name(session))
+
+
+def desk_feed_add(P, raw_txt, body):
+    """Keep one run the chat made itself (its script and its output without the footer) for the desk tab's view of the chat's own runs; the newest DESK_FEED_KEEP runs of a session, 300 lines of output each."""
+    session = P.get("session")
+    if not (agent_mode() and session and desk_available()):
+        return
+    lines = (body or "").replace("\r", "").split("\n")
+    if len(lines) > 300:
+        lines = lines[:300] + ["... %d more lines (the chat saw them all)" % (len(lines) - 300)]
+    os.makedirs(desk_dir(), exist_ok=True)
+    with home_lock():
+        feed = [e for e in (load_json(desk_feed_path(session), []) or []) if isinstance(e, dict)]
+        feed.append({"id": str(P.get("id") or ""), "at": time.time(), "host": host_session_id() or "", "script": (raw_txt or "")[:30000], "output": "\n".join(l[:400] for l in lines)})
+        save_json(desk_feed_path(session), feed[-DESK_FEED_KEEP:])
+
+
+def desk_track(P):
+    """Every chat with a session, trusted or not, follows in its desk tab: a chat's run opens the tab when none is open; a tab the user closed stays closed for that chat until a script needs their answer."""
+    # Comment (decision): the owner wanted trusted and untrusted chats alike to use the same desk window to follow their work (2026-12-10)
+    session = P.get("session")
+    if not (agent_mode() and session and desk_available()):
+        return
+    path = desk_tab_path(session)
+    rec = load_json(path, {}) or {}
+    if rec.get("pid") and pid_alive(rec["pid"]):
+        return
+    hid = host_session_id() or ""
+    if rec.get("tracked_for") == hid:
+        return
+    if desk_open(session, os.getcwd()):
+        rec = load_json(path, {}) or {}
+        rec["tracked_for"] = hid
+        save_json(path, rec)
+
+
+def ansi_wrap(text, width):
+    """Cut one coloured line into rows of at most width visible characters, never inside an escape sequence: each row ends with a reset and the next starts with the colours still open; cursor moves and other control characters are dropped."""
+    width = max(10, width)
+    rows, cur, vis, active = [], [], 0, []
+    for tok in ANSI_TOKEN.findall((text or "").replace("\t", "    ")):
+        if tok.startswith("\x1b["):
+            if tok.endswith("m"):
+                cur.append(tok)
+                active = [] if tok in ("\x1b[0m", "\x1b[m") else (active + [tok])[-6:]
+            continue
+        if ord(tok) < 32:
+            continue
+        if vis >= width:
+            rows.append("".join(cur) + "\x1b[0m")
+            cur, vis = list(active), 0
+        cur.append(tok)
+        vis += 1
+    rows.append("".join(cur) + ("\x1b[0m" if any(t.startswith("\x1b[") for t in cur) else ""))
+    return rows
+
+
+def desk_items(session):
+    """Every script queued for this chat's desk tab, answered or not, oldest first, each with its result under _result."""
+    d, pre = desk_dir(), desk_name(session) + "."
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.startswith(pre) and re.match(r"^\d+-[0-9a-f]{6}\.json$", f[len(pre):]):
+            item = load_json(os.path.join(d, f), None)
+            if isinstance(item, dict) and item.get("session") == session and item.get("id"):
+                item["_result"] = load_json(desk_result_path(item), None)
+                out.append(item)
+    return out
+
+
+def desk_script_rows(script):
+    """A script the chat ran itself, as the desk shows it: directive lines cyan, OLD text on red and NEW text on green in the colours of the file's language (it already ran, so it is not placed against the file)."""
+    rows, mode, path, block = [], None, "", []
+
+    def flush():
+        if block:
+            rows.extend(diff_row(None, "-" if mode == "old" else "+", c) for c in code_lines(block, path))
+            del block[:]
+    for l in (script or "").replace("\r", "").split("\n"):
+        s = l.strip()
+        if s in ("=== OLD ===", "=== NEW ===", "=== END ===", "=== LINE EDITS ===", "@END_NEW_FILE"):
+            flush()
+            mode = {"=== OLD ===": "old", "=== NEW ===": "new"}.get(s)
+            rows.append(paint("  " + l, "2" if s.startswith("===") else "1;36"))
+            continue
+        if mode:
+            block.append(l)
+            continue
+        m = re.match(r"^\s*@(FILE|NEW_FILE|TEXT_REPLACE|DELETE_FILE)\s+(\S+)", l)
+        if m:
+            path = m.group(2)
+        rows.append(paint("  " + l, "1;36") if s.startswith("@") else "  " + l)
+        if m and m.group(1) == "NEW_FILE":
+            mode = "new"
+    flush()
+    return rows
+
+
+def desk_entries(session, ws, cache):
+    """The desk's feed, oldest first: each script sent for the user's answer (kind "ask") and each run the chat made itself (kind "run"); previews are made once, when first seen, and kept in cache."""
+    out = []
+    for item in desk_items(session)[-40:]:
+        res = item.get("_result") or {}
+        key, state = "a:" + item["id"], (item.get("_result") or {}).get("state") or "waiting"
+        if key not in cache:
+            cache[key] = desk_cmd_rows(item) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
+        if (key, state) not in cache:
+            cache[(key, state)] = ([paint_line("  " + l) for l in desk_run_output(item)] or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
+        when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
+        title = {"waiting": paint("-- %s  WAITS FOR YOU  script %s " % (when, item["id"]), "1;7;33"),
+                 "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
+        out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": cache[key], "out": cache[(key, state)], "waiting": state == "waiting", "item": item})
+    path = desk_feed_path(session)
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        mt = None
+    if cache.get("_feed_mt") != mt:
+        cache["_feed_mt"], cache["_feed"] = mt, [e for e in (load_json(path, []) or []) if isinstance(e, dict)]
+    for e in cache["_feed"]:
+        key = "r:%s:%s" % (e.get("id"), e.get("at"))
+        if key not in cache:
+            cache[key] = (desk_script_rows(e.get("script") or ""), [paint_line("  " + l) for l in (e.get("output") or "").split("\n") if l.strip()])
+        first = (e.get("script") or "").strip().split("\n")[0]
+        parts = [p.strip() for p in first.split("|")]
+        aim = parts[1] if first.startswith("@SESSION") and len(parts) > 1 else ""
+        when = time.strftime("%H:%M:%S", time.localtime(float(e.get("at") or 0)))
+        out.append({"key": key, "kind": "run", "at": float(e.get("at") or 0), "title": paint("-- %s  the chat ran %s%s" % (when, e.get("id") or "a script", ("  | " + aim) if aim else ""), "1;36"), "body": cache[key][0], "out": cache[key][1], "waiting": False, "item": None})
+    out.sort(key=lambda x: x["at"])
+    return out
+
+
+def desk_layout(entries, outputs, width):
+    """The rows the desk draws: (entry key, line number in the entry, text cut to the width)."""
+    rows = []
+    for e in entries:
+        lines = [e["title"]] + list(e["body"])
+        if e["out"]:
+            lines += list(e["out"]) if outputs else [paint("  (output hidden: o shows outputs)", "2")]
+        lines.append("")
+        for j, l in enumerate(lines):
+            for piece in ansi_wrap(l, width):
+                rows.append((e["key"], j, piece))
+    return rows
+
+
+def desk_anchor(rows, top, entries):
+    """What is at the top of the view, kept across redraws: (entry key, line in the entry, row within that line, the entry's time)."""
+    if not rows:
+        return None
+    top = max(0, min(top, len(rows) - 1))
+    key, j = rows[top][0], rows[top][1]
+    first = top
+    while first > 0 and rows[first - 1][0] == key and rows[first - 1][1] == j:
+        first -= 1
+    return (key, j, top - first, next((e["at"] for e in entries if e["key"] == key), 0))
+
+
+def desk_find(rows, anchor, entries):
+    """The top row for an anchor: its line again; the entry's hidden-output line when the line was in an output now hidden; the first entry after it in time when its entry is not in this view."""
+    # Comment (decision): the owner wanted toggles not to move the view from where they are (2026-12-10), so the view keeps an entry and a line in it, never a row number
+    if not anchor or not rows:
+        return 0
+    key, j, k, at = anchor
+    firsts, counts = {}, {}
+    for n, r in enumerate(rows):
+        if r[0] == key:
+            firsts.setdefault(r[1], n)
+            counts[r[1]] = counts.get(r[1], 0) + 1
+    if firsts:
+        if j not in firsts:
+            last = max(firsts)
+            cands = [l for l in firsts if l <= j and (l != last or len(firsts) == 1)]
+            j, k = (max(cands) if cands else min(firsts)), 0
+        return firsts[j] + min(k, counts[j] - 1)
+    ats = {e["key"]: e["at"] for e in entries}
+    for n, r in enumerate(rows):
+        if ats.get(r[0], 0) >= at:
+            return n
+    return len(rows) - 1
+
+
+def desk_header(session, st, width):
+    """The guide pinned at the top left of the desk tab: the views, the output switch and the keys."""
+    def tab(k, name, v):
+        return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
+    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "waiting for you", "ask") + tab("2", "the chat's own runs", "run") + tab("3", "both", "both") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
+    l2 = paint("  Up/Down PgUp/PgDn Home/End scroll | End follows new scripts | g goes to what waits | q closes this tab" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
+
+
+def desk_frame(st, session, entries, cols=None, lines=None):
+    """One screen of the desk tab for state st: the pinned guide, the rows of the view from the anchored line (or the bottom when following), and the bar saying what waits for the user."""
+    if cols is None:
+        cols, lines = shutil.get_terminal_size((100, 30))
+    width = max(20, cols - 1)
+    shown = [e for e in entries if st["view"] == "both" or e["kind"] == st["view"]]
+    rows = desk_layout(shown, st["outputs"], width)
+    header = desk_header(session, st, width)
+    waiting = [e for e in entries if e["waiting"]]
+    height = max(3, lines - len(header) - 1)
+    maxtop = max(0, len(rows) - height)
+    top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
+    body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
+    if not rows:
+        body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
+    if waiting:
+        bar = paint(" %d script(s) wait for you: y runs the oldest (%s) as you | n cancels it | g shows it " % (len(waiting), waiting[0]["item"]["id"]), "1;7;33")
+    else:
+        bar = paint("  nothing waits for your answer", "2")
+    text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K"
+    return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar}
+
+
+def desk_step(st, key, frame):
+    """Apply one key to the desk's view state: 1, 2, 3 pick the view, o shows or hides outputs, g goes to what waits, and the scroll keys move the anchor (End follows new scripts again)."""
+    if key in ("1", "2", "3"):
+        st["view"] = {"1": "ask", "2": "run", "3": "both"}[key]
+        return
+    if key == "o":
+        st["outputs"] = not st["outputs"]
+        return
+    if key == "g":
+        w = frame["waiting"]
+        if w:
+            st["view"] = "both" if st["view"] == "run" else st["view"]
+            st["follow"], st["anchor"] = False, (w[0]["key"], 0, 0, w[0]["at"])
+        return
+    if key == "end":
+        st["follow"] = True
+        return
+    h, top, maxtop = frame["height"], frame["top"], frame["maxtop"]
+    move = {"up": -1, "down": 1, "pgup": -(h - 1), "pgdn": h - 1}.get(key)
+    if key == "home":
+        new = 0
+    elif move is None:
+        return
+    else:
+        new = max(0, min(maxtop, top + move))
+    st["follow"] = bool(frame["rows"]) and new >= maxtop and key != "home"
+    st["anchor"] = desk_anchor(frame["rows"], new, frame["shown"])
+
+
+def desk_key_decode(seq):
+    """A key the desk acts on, from what the console gave: a Windows pair (prefix \\x00 or \\xe0 and a code), an escape sequence, or one character."""
+    if not seq:
+        return None
+    if seq[0] in ("\x00", "\xe0"):
+        return DESK_WIN_KEYS.get(seq[1:2])
+    if seq[0] == "\x1b":
+        return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
+    ch = seq.lower()
+    return {"k": "up", "j": "down", " ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "123oyngqi" else None)
+
+
+def desk_read_key(timeout):
+    """One key for the desk within timeout seconds (desk_key_decode), or None."""
+    end = time.time() + timeout
+    if os.name == "nt":
+        import msvcrt
+        while time.time() < end:
+            if msvcrt.kbhit():
+                ch = msvcrt.getwch()
+                if ch in ("\x00", "\xe0"):
+                    ch += msvcrt.getwch()
+                return desk_key_decode(ch)
+            time.sleep(0.03)
+        return None
+    import select
+    if not select.select([sys.stdin], [], [], timeout)[0]:
+        return None
+    seq = os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
+    while seq == "\x1b" or (seq.startswith("\x1b") and len(seq) < 5 and not seq[-1].isalpha() and seq[-1] != "~"):
+        if not select.select([sys.stdin], [], [], 0.05)[0]:
+            break
+        seq += os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
+    return desk_key_decode(seq)
+
+
+def desk_offer_pygments():
+    """At a desk tab's first opening without Pygments: offer once to install it (a minimal install's first need); i in the tab offers it again later."""
+    if pygments_ready():
+        return
+    mark = os.path.join(home_dir(), "pygments_asked.json")
+    if os.path.exists(mark):
+        return
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(mark, {"at": time.time()})
+    except OSError:
+        pass
+    k = ask_key(paint("  Pygments colours the code here the way an editor does (some 500 languages); without it the desk uses simpler colours. Install it now with pip? y/n ", "1;33"), "yn")
+    if k == "y":
+        err = pygments_install()
+        print(paint("  " + ("Pygments was not installed: " + err if err else "Pygments installed"), "1;31" if err else "32"))
+        time.sleep(1.5)
+
+
+def desk_tui(session, ws, read_key=None, out=None):
+    """The desk tab as a full screen: a guide pinned at the top left, views of the scripts waiting for the user, the chat's own runs, or both, outputs shown or hidden, scrolling that stays on its line, and y or n for the oldest script that waits. A y run gets the normal screen and the console for its questions. -> "quit", or "restart" when the harness file changed (the caller starts the new code)."""
+    # Comment (decision): the owner wanted the guide fixed at the top left, keys to switch between what needs their approval, what the chat ran while it worked, or both, and outputs toggled without losing their place (2026-12-10); a scrolling print stream cannot pin a line, so the tab draws its own screen
+    import contextlib
+    import io
+    real = read_key is None
+    read_key = read_key or desk_read_key
+    out = out or sys.stdout
+    st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "seen": set(), "pyg": pygments_ready()}
+    stamp, cache, saved = desk_code_stamp(), {}, None
+
+    def raw(on):
+        if not real or os.name == "nt":
+            return
+        try:
+            import termios
+            import tty
+            if on:
+                tty.setcbreak(sys.stdin.fileno())
+            elif saved is not None:
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
+        except Exception:
+            pass
+
+    def screen(on):
+        out.write("\x1b[?1049h\x1b[?25l" if on else "\x1b[?25h\x1b[?1049l")
+        out.flush()
+        raw(on)
+
+    def any_key(note):
+        print(paint("  " + note, "1;7"))
+        sys.stdout.flush()
+        raw(True)
+        while read_key(1.0) is None:
+            pass
+    if real and os.name != "nt":
+        try:
+            import termios
+            saved = termios.tcgetattr(sys.stdin.fileno())
+        except Exception:
+            saved = None
+    try:
+        screen(True)
+        while True:
+            if real and desk_code_stamp() != stamp:
+                return "restart"
+            entries = desk_entries(session, ws, cache)
+            fresh = [e for e in entries if e["waiting"] and e["key"] not in st["seen"]]
+            st["seen"].update(e["key"] for e in fresh)
+            if fresh:
+                # Comment (invariant): y runs only a script the user has had in view: a new one brings the view to it
+                st["view"] = "both" if st["view"] == "run" else st["view"]
+                st["follow"], st["anchor"] = False, (fresh[0]["key"], 0, 0, fresh[0]["at"])
+            frame = desk_frame(st, session, entries)
+            out.write(frame["text"])
+            out.flush()
+            key = read_key(0.4)
+            if key is None:
+                continue
+            if key == "q":
+                return "quit"
+            if key in ("y", "n") and frame["waiting"]:
+                item = frame["waiting"][0]["item"]
+                if key == "n":
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        desk_act(item, "n")
+                    continue
+                screen(False)
+                print("\n" + paint("=== running script %s from chat %s as you ===" % (item.get("id"), session), "1;36"))
+                desk_act(item, "y")
+                any_key("press any key to go back to the desk")
+                screen(True)
+                continue
+            if key == "i" and not st["pyg"]:
+                screen(False)
+                err = pygments_install()
+                st["pyg"] = pygments_ready()
+                cache.clear()
+                any_key(("Pygments was not installed: %s" % err if err else "Pygments installed") + "; press any key to go back to the desk")
+                screen(True)
+                continue
+            desk_step(st, key, frame)
+    except KeyboardInterrupt:
+        return "quit"
+    finally:
+        screen(False)
+
+
 def desk_cli():
     """User side, opened by the harness: harness.py --workspace <folder> --desk <session>, the desk tab of one chat. It shows each script the chat sends that changes files or git and runs it as the user on y."""
     # Comment (decision): the owner found the pasted hand-over scripts of untrusted auto-shell hard to read with no colour (2026-12-10) and asked for a terminal tab per chat that shows them and takes a key instead; the tab is the user's, so it drops the host's agent variables, which would make the harness refuse its own questions
@@ -7190,7 +7624,17 @@ def desk_cli():
         time.sleep(3)
         return
     os.makedirs(desk_dir(), exist_ok=True)
-    save_json(desk_tab_path(session), {"pid": os.getpid(), "at": time.time()})
+    rec.update({"pid": os.getpid(), "at": time.time(), "code": desk_code_stamp()})
+    save_json(desk_tab_path(session), rec)
+    if sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("LLM_HARNESS_DESK_PLAIN") != "1":
+        desk_offer_pygments()
+        if desk_tui(session, os.getcwd()) == "restart":
+            # Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
+            rec = load_json(desk_tab_path(session), {}) or {}
+            rec.pop("pid", None)
+            save_json(desk_tab_path(session), rec)
+            sys.exit(subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:]))
+        return
     print(paint("=== DESK: chat %s | %s ===" % (session, os.getcwd()), "1;36"))
     print(paint("  Each script this chat sends that changes files or git shows here first: y runs it as you, n (or Esc) cancels, and the chat hears either way. Close this tab when the chat is done.", "2"))
     idle = False
@@ -17419,6 +17863,11 @@ def main():
     auto_commit_memory(P)
     save_state(state)
     save_run(P, raw_txt, tee.text()[start:])
+    try:
+        desk_feed_add(P, raw_txt, tee.text()[start:])
+        desk_track(P)
+    except Exception:
+        pass
     if P["git"] and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"]
                          or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"]):
         print("\n  -> this script only did git work: put the next known change, test or probe in the same script as the commit, so no turn is spent on git alone.")

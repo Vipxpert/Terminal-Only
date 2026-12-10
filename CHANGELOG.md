@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(auto-shell): the desk tab is a full screen with its guide pinned at the top left and views of the scripts waiting for the user (1), the chat's own runs while it works (2) or both (3); o toggles outputs, and scrolling and toggles keep the line in view; every chat opens its tab on its first run, trusted or not; a tab restarts itself on new code, and a tab on older code is never handed a script (an old tab had taken '@DESK --trust' as an empty script and reported it run)
+
 - feat(setup): a fresh install asks once whether to install the optional tools now (full: Docker Desktop, the Claude Code command-line program, Pygments) or each on first need (minimal: Docker when a chat is first trusted with a sandbox, Claude Code when a conformance run needs it, Pygments when the desk tab opens); updates never ask and keep their steps
 - fix(auto-shell): the TRUST NOT CARRIED OVER line names the --trust offer through @DESK when there is a desk, instead of a command to paste
 

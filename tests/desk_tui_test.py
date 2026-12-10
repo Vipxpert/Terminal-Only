@@ -1,0 +1,142 @@
+# /llm_harness/tests/desk_tui_test.py
+"""Desk tab views test: rows cut by visible width; keys decoded; the view keeps its entry and line across output toggles, view switches and new entries, follows at the bottom, scrolls through wrapped lines; the chat's own runs are kept for the tab; a chat's run opens its tab once; a tab on older code is not reused; the full screen draws its pinned guide and acts on y."""
+import contextlib
+import importlib.util
+import io
+import os
+import re
+import sys
+import tempfile
+
+HARNESS = os.path.abspath(sys.argv[1])
+os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="desk-tui-")
+os.environ.pop("LLM_HARNESS_DESK_TEST_TAB", None)
+spec = importlib.util.spec_from_file_location("hh_tui", HARNESS)
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+WS = os.path.realpath(tempfile.mkdtemp(prefix="desk-tui-ws-"))
+os.chdir(WS)
+h.enter_workspace(WS)
+os.chdir(WS)
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else "\n  " + str(out)[-800:]))
+
+
+def plain(s):
+    return ANSI.sub("", s)
+
+
+rows = h.ansi_wrap("\x1b[31m" + "x" * 25, 10)
+check("a coloured line is cut by visible width, never inside an escape sequence, and each row carries its colour on", len(rows) == 3 and "".join(plain(r) for r in rows) == "x" * 25 and all(len(plain(r)) <= 10 for r in rows) and rows[1].startswith("\x1b[31m"), rows)
+check("keys decode from Windows pairs, escape sequences and letters", [h.desk_key_decode(s) for s in ("\xe0H", "\x00Q", "\x1b[5~", "\x1b[F", "o", "Z", "3")] == ["up", "pgdn", "pgup", "end", "o", None, "3"])
+
+
+def entry(key, kind, at, body, out, long=False):
+    b = ["  %s body %d" % (key, i) for i in range(body)]
+    if long:
+        b = ["  " + "w" * 200] + b
+    return {"key": key, "kind": kind, "at": at, "title": "T " + key, "body": b, "out": ["  %s out %d" % (key, i) for i in range(out)], "waiting": False, "item": None}
+
+
+E = [entry("r1", "run", 1, 3, 5), entry("a1", "ask", 2, 2, 0), entry("r2", "run", 3, 2, 4), entry("r4", "run", 4, 2, 0, True), entry("r3", "run", 5, 30, 0)]
+
+
+def frame(st, entries=E):
+    f = h.desk_frame(st, "s", entries, 80, 12)
+    return f, f["rows"][f["top"]]
+
+
+st = {"view": "both", "outputs": True, "follow": False, "anchor": ("r2", 0, 0, 3), "pyg": True}
+f, r = frame(st)
+check("the anchor puts its entry's line at the top", r[:2] == ("r2", 0), r)
+h.desk_step(st, "o", f)
+f, r = frame(st)
+check("hiding outputs keeps the same line at the top", r[:2] == ("r2", 0) and not st["outputs"], r)
+st["outputs"], st["anchor"] = True, ("r1", 6, 0, 1)
+f, r = frame(st)
+check("a line inside an output can be the top", r[:2] == ("r1", 6), r)
+h.desk_step(st, "o", f)
+f, r = frame(st)
+check("when that output is hidden, the top is its entry's hidden-output line", r[0] == "r1" and "output hidden" in plain(r[2]), r)
+st["outputs"], st["anchor"] = True, ("a1", 0, 0, 2)
+h.desk_step(st, "2", f)
+f, r = frame(st)
+check("a view without the anchored entry shows the next entry after it in time", r[0] == "r2" and all(e["kind"] == "run" for e in f["shown"]), r)
+h.desk_step(st, "3", f)
+f, r = frame(st)
+check("switching back returns to the anchored entry", r[:2] == ("a1", 0), r)
+st["anchor"] = ("r4", 1, 0, 4)
+f, r = frame(st)
+tops = [f["top"]]
+for _ in range(3):
+    h.desk_step(st, "down", f)
+    f, r = frame(st)
+    tops.append(f["top"])
+check("Down moves one row at a time, also through a line cut into several rows", tops == [tops[0] + i for i in range(4)], tops)
+st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "pyg": True}
+f1, _ = frame(st)
+E2 = E + [entry("r9", "run", 9, 2, 0)]
+f2, _ = frame(st, E2)
+check("at the bottom the view follows new entries", f2["top"] == f2["maxtop"] and f2["rows"][-2][0] == "r9" and f2["top"] > f1["top"], (f1["top"], f2["top"]))
+h.desk_step(st, "home", f2)
+f3, r = frame(st, E2 + [entry("r10", "run", 10, 2, 0)])
+check("scrolled up, new entries leave the view where it is", f3["top"] == 0 and not st["follow"], f3["top"])
+h.desk_step(st, "end", f3)
+check("End follows again", st["follow"])
+
+calls = []
+h.agent_mode = lambda: True
+h.desk_available = lambda: True
+h.host_session_id = lambda: "h1"
+P = {"session": "s1", "id": "S-7"}
+for n in range(65):
+    h.desk_feed_add(P, "@SESSION s1 | look at things\n@FILE /x.py\n@HUNK f | g\n=== OLD ===\na = 1\n=== NEW ===\na = 2\n=== END ===", "line\n" * 400)
+feed = h.load_json(h.desk_feed_path("s1"), [])
+check("the chat's own runs are kept for the tab, the newest 60, output cut to 300 lines", len(feed) == 60 and len(feed[-1]["output"].split("\n")) <= 301, (len(feed), len(feed[-1]["output"].split("\n"))))
+ents = h.desk_entries("s1", os.getcwd(), {})
+runs = [e for e in ents if e["kind"] == "run"]
+check("a run shows its aim in its title, its directives, and its OLD and NEW as removed and added", runs and "look at things" in plain(runs[-1]["title"]) and any(plain(b).strip().startswith("@FILE") for b in runs[-1]["body"]) and any(plain(b).strip().endswith("- a = 1") for b in runs[-1]["body"]) and any(plain(b).strip().endswith("+ a = 2") for b in runs[-1]["body"]), runs[-1]["body"] if runs else ents)
+
+h.desk_open = lambda s, w: calls.append(s) or "wt"
+h.desk_track(P)
+h.desk_track(P)
+check("a chat's run opens its desk tab once, and a tab it opened and the user closed stays closed for that chat", calls == ["s1"], calls)
+h.host_session_id = lambda: "h2"
+h.desk_track(P)
+check("a new chat in the session opens it again", calls == ["s1", "s1"], calls)
+
+spec2 = importlib.util.spec_from_file_location("hh_tui2", HARNESS)
+g = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(g)
+g.enter_workspace(WS)
+os.chdir(WS)
+os.environ["LLM_HARNESS_DESK_RESTART_WAIT"] = "0.5"
+os.makedirs(g.desk_dir(), exist_ok=True)
+g.save_json(g.desk_tab_path("s2"), {"pid": os.getpid(), "code": "old"})
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    got = g.desk_open("s2", os.getcwd())
+check("a live tab on older code is never handed a script, and the chat is told to have it closed", got is None and "older harness" in buf.getvalue(), (got, buf.getvalue()))
+g.save_json(g.desk_tab_path("s2"), {"pid": os.getpid(), "code": g.desk_code_stamp()})
+check("a live tab on this code is reused", g.desk_open("s2", os.getcwd()) == os.getpid())
+
+os.environ["COLUMNS"], os.environ["LINES"] = "90", "20"
+keys = iter(["2", "o", "3", "q"])
+buf = io.StringIO()
+why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("the full screen draws its pinned guide in the other screen buffer and closes on q", why == "quit" and "\x1b[?1049h" in buf.getvalue() and "DESK  chat s1" in plain(buf.getvalue()) and "the chat's own runs" in plain(buf.getvalue()), why)
+item = h.desk_queue("s1", "@SESSION s1 | edit\n@PROBE /harness.py | Lines | 1-1", os.getcwd())
+acts = []
+h.desk_act = lambda it, key, stdout=None: acts.append((it["id"], key)) or "ran"
+keys = iter(["1", "y", "x", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    why = h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+check("a script that waits is brought into view and y runs it", acts == [(item["id"], "y")] and "WAITS FOR YOU" in plain(buf.getvalue()) and "1 script(s) wait for you" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-600:]))
+print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
+sys.exit(0 if all(RESULTS) else 1)
