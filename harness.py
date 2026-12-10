@@ -3420,6 +3420,10 @@ def run_git_ops(ops):
             print("  [RESTORED] HEAD is back at %s; working tree untouched; nothing is staged. -> fix the cause above and resend under the next script number." % orig[:10])
         return False
 
+    why = checkpoint_commit_refusal(CURRENT_SESSION) if any(op["kind"] in ("commit", "fold") for op in ops) else None
+    if why:
+        print("  [COMMIT REFUSED] " + why)
+        return False
     folded = committed = False
     fold_paths = []
     for op in ops:
@@ -11989,6 +11993,16 @@ def save_trust(key, entry):
         else:
             data[key] = entry
         save_json(path, data)
+
+
+def checkpoint_commit_refusal(session):
+    """Why a commit of this session must not land here: this folder is on another chat's trust checkpoint branch, whose work the user has not reviewed. -> the refusal text, or None."""
+    # Comment (decision): in the owner's tools project a trusted chat's checkpoint was checked out in the shared folder, 19 commits of a manual chat landed on it unseen, and they were stranded when the folder went back to main (2026-12-10)
+    t = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+    cp = (t.get("checkpoint") or {}).get("branch")
+    if not cp or t.get("session") == session or run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip() != cp:
+        return None
+    return "this folder is on %s, the trust checkpoint of chat %s, which the user has not reviewed yet, so a commit of session %s here would land in that chat's work and be left behind when the folder goes back to main. Nothing was committed. -> tell the user: they keep or discard that checkpoint in --trust review (the folder then returns to main), or you work in a worktree of your own (@GIT_WORKTREE add <branch>); your changes stay uncommitted meanwhile" % (cp, t.get("session") or "?", session or "?")
 
 
 def trust_state(t):
