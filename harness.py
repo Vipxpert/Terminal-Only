@@ -108,8 +108,8 @@ def save_json(path, obj):
         try:
             os.replace(tmp, path)
             return
-        except PermissionError:
-            # Comment (workaround): on Windows the replace fails while a reader has the file open; wait for it to finish
+        except OSError:
+            # Comment (workaround): on Windows the replace fails while a reader has the file open; wait for it to finish (a network drive such as sshfs may refuse it with another error, and then the in-place write below is used)
             time.sleep(0.05)
     # Comment (workaround): after about three seconds of a reader holding the file open, an in-place write beats crashing the run; the half-written window is then back, but only under that much contention
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -6928,11 +6928,22 @@ def desk_beat(session):
     def loop():
         while True:
             time.sleep(5)
-            rec = load_json(desk_tab_path(session), {}) or {}
-            if rec.get("pid") == os.getpid():
-                rec["beat"] = time.time()
-                save_json(desk_tab_path(session), rec)
+            desk_beat_once(session)
     __import__("threading").Thread(target=loop, daemon=True).start()
+
+
+def desk_beat_once(session):
+    """One beat of the tab's record; a failed read or write is skipped, so the next beat tries again."""
+    # Comment (decision): another project's chat (on an sshfs drive) opened its desk tab again on every run (2026-12-10): one error in the beat ended its thread for good, the beat went stale, and the open tab looked closed
+    try:
+        rec = load_json(desk_tab_path(session), {}) or {}
+        if rec.get("pid") == os.getpid():
+            rec["beat"] = time.time()
+            save_json(desk_tab_path(session), rec)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def desk_claim_live(item, cache=None):
