@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(hooks): `--new-turn` now delivers unseen `THE USER RAN AT THEIR TERMINAL` runs (such as `--trust review` approvals) and `THE USER SAYS` desk messages directly into the prompt-start briefing, so the AI sees your terminal actions immediately even on plain conversational turns without running a harness script first
+
 - feat(rules): updated `[L1-Notes]` in `workflow_commands.txt` so standing user directives like *"whenever you..."*, *"from now on..."*, or *"always..."* immediately signal the AI to pin an `own` note to the current session
 
 - feat(rules): added `[L1-Routines]` to `workflow_commands.txt` — when the user types out a long multi-step routine, the AI reassures them with its short trigger only if an active layered rule already covers it, and otherwise offers in one line to save a repeatable routine as a new layered rule

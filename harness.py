@@ -15040,6 +15040,13 @@ def new_turn_cli():
         checkpoint_highlight()
     except Exception:
         pass
+    # Comment (decision): when the user approves a --trust review (p/k/c) or runs a desk item and then sends a plain chat message, the AI should see it right at prompt start instead of waiting for a later harness script footer (2026-12-11)
+    if t.get("session"):
+        globals()["CURRENT_SESSION"] = t["session"]
+        try:
+            user_runs_line()
+        except Exception:
+            pass
 
 def agent_quiet(rules, briefs):
     """Agent mode only: the tags of standing rules this prompt turn already briefed and that have not changed or newly triggered since, so the footer does not repeat them. The first run of a turn for a session records the briefing (rule fingerprint and why it is expanded) and hides nothing; the chat flow always gets an empty set."""

@@ -44,6 +44,16 @@ def main():
     out = run(ws, AGENT)
     mapped = turn(ws, "e3")
     check("the session line shows the host session, and a new turn names the harness session it maps to", "| host: test-host session h1" in out and "harness session: alpha" in mapped, (out[-1500:], mapped))
+    # Verify an unseen terminal run (e.g. --trust review answered with p) is delivered immediately by --new-turn and not duplicated on the next run
+    import json, time as _t
+    hh_home = tempfile.mkdtemp(prefix="at-home-")
+    user_runs_file = os.path.join(hh_home, "user_runs.json")
+    with open(user_runs_file, "w", encoding="utf-8") as fh:
+        json.dump({os.path.normcase(os.path.realpath(ws)): [{"at": _t.time(), "what": "--trust review (p)", "lines": ["KEPT: merged into main"], "seen": [], "session": "alpha"}]}, fh)
+    env_home = dict(AGENT, LLM_HARNESS_HOME=hh_home)
+    nt_run = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "e4"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env_home).stdout.decode("utf-8", "replace")
+    after_run = run(ws, env_home)
+    check("--new-turn delivers unseen user terminal runs immediately at prompt start and marks them seen", "THE USER RAN AT THEIR TERMINAL" in nt_run and "KEPT: merged into main" in nt_run and "KEPT: merged into main" not in after_run, (nt_run, after_run[-800:]))
     oc = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_HOST_SESSION", "LLM_HARNESS_HOST", "CLAUDE_CODE_SESSION_ID")}
     oc.update(LLM_HARNESS_AGENT="1", OPENCODE_SESSION_ID="oc1")
     out = run(ws, oc)
