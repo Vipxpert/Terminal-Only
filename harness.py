@@ -8839,12 +8839,111 @@ def desk_guide_toggle():
     return prefs["guide"]
 
 
+def desk_focus_on(cache=None):
+    """Whether the desk auto-surfaces its terminal window when a new script waits for approval (default True), cached by prefs file mtime."""
+    p = desk_prefs_path()
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        mt = None
+    if cache is not None and "_focus_mt" in cache and cache["_focus_mt"] == mt:
+        return cache["_focus_on"]
+    val = bool((load_json(p, {}) or {}).get("focus", True)) if mt is not None else True
+    if cache is not None:
+        cache["_focus_mt"], cache["_focus_on"] = mt, val
+    return val
+
+
+def desk_focus_toggle():
+    """Flip the shared auto-surface preference on disk across all open desk tabs. -> new bool."""
+    p = desk_prefs_path()
+    prefs = load_json(p, {}) or {}
+    prefs["focus"] = not bool(prefs.get("focus", True))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    save_json(p, prefs)
+    return prefs["focus"]
+
+
+def desk_raise_window(session, out=None):
+    """Bring this desk tab's terminal window to the foreground on Windows (and ring the terminal bell) when a new prompt awaits approval so the user does not miss pressing y."""
+    if out is not None:
+        try:
+            out.write("\a")
+            out.flush()
+        except Exception:
+            pass
+    if os.name != "nt":
+        return False
+    try:
+        if terminal_has_focus()[0]:
+            return True
+        import ctypes
+        from ctypes import wintypes
+        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        k32.GetConsoleWindow.restype = wintypes.HWND
+        hwnd = None
+        if os.environ.get("WT_SESSION"):
+            ancs = set(ancestors(os.getpid(), process_parents()))
+            found, fallback = [], []
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def _enum_cb(h, _lp):
+                if not u32.IsWindowVisible(h) or u32.GetWindow(h, 4):
+                    return True
+                pid = wintypes.DWORD(0)
+                u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                if pid.value in ancs:
+                    found.append(h)
+                else:
+                    n = u32.GetWindowTextLengthW(h)
+                    if n > 0:
+                        buf = ctypes.create_unicode_buffer(n + 1)
+                        u32.GetWindowTextW(h, buf, n + 1)
+                        if session and session in buf.value:
+                            fallback.append(h)
+                return True
+            u32.EnumWindows(_enum_cb, 0)
+            hwnd = (found or fallback or [None])[0]
+        if not hwnd:
+            hwnd = k32.GetConsoleWindow()
+        if not hwnd:
+            return False
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, 9)
+        else:
+            u32.ShowWindow(hwnd, 5)
+        u32.SetForegroundWindow(hwnd)
+        if u32.GetForegroundWindow() != hwnd:
+            fg = u32.GetForegroundWindow()
+            cur_tid = k32.GetCurrentThreadId()
+            fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+            attached = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
+            try:
+                u32.BringWindowToTop(hwnd)
+                u32.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    u32.AttachThreadInput(cur_tid, fg_tid, False)
+        if u32.GetForegroundWindow() != hwnd:
+            # Comment (decision): if Windows still denies focus (e.g. an elevated foreground window), briefly toggle topmost and flash the taskbar so the prompt is unmistakable
+            u32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            u32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            class _FLASHWINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD), ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+            fi = _FLASHWINFO(ctypes.sizeof(_FLASHWINFO), hwnd, 0x00000003 | 0x0000000C, 3, 0)
+            u32.FlashWindowEx(ctypes.byref(fi))
+        return True
+    except Exception:
+        return False
+
+
 def desk_header(session, st, width):
     """The guide pinned at the top left of the desk tab: the views, the output switch, the collapsible keybinding guide (default open), and the keys."""
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     guide_on = st.get("guide", True)
-    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35") + "  " + paint(" h guide %s " % ("on" if guide_on else "off"), "1;7;34" if guide_on else "34")
+    focus_on = st.get("focus", True)
+    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35") + "  " + paint(" f pop %s " % ("on" if focus_on else "off"), "1;7;32" if focus_on else "32") + "  " + paint(" h guide %s " % ("on" if guide_on else "off"), "1;7;34" if guide_on else "34")
     if not guide_on:
         if not st["follow"]:
             l1 += paint("  [scrolled]", "33")
@@ -8951,7 +9050,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxth+-0" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthf+-0" else None)
 
 
 def desk_read_key(timeout, raw=False):
@@ -9131,6 +9230,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if st.get("guide") is not None and st.get("guide") != guide_now:
                     st["_clear"] = True
                 st["guide"] = guide_now
+                st["focus"] = desk_focus_on(cache)
                 entries = desk_entries(session, ws, cache)
             except OSError:
                 # Comment (decision): a momentary SSHFS/network glitch in desk_entries crashed the tab cleanly between prompts (2026-12-11); keep the tab alive and retry on the next tick
@@ -9142,6 +9242,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                 # Comment (invariant): y runs only a script the user has had in view: a new one brings the view to it
                 st["view"] = "both" if st["view"] == "read" else st["view"]
                 st["follow"], st["anchor"] = False, (fresh[0]["key"], 0, 0, fresh[0]["at"])
+                if real and st.get("focus", True):
+                    desk_raise_window(session, out)
             frame = desk_frame(st, session, entries)
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
@@ -9165,6 +9267,10 @@ def desk_tui(session, ws, read_key=None, out=None):
                 st["guide"] = desk_guide_toggle()
                 cache.pop("_prefs_mt", None)
                 st["_clear"] = True
+                continue
+            if key == "f":
+                st["focus"] = desk_focus_toggle()
+                cache.pop("_focus_mt", None)
                 continue
             if key in ("+", "-", "0"):
                 resize_text(key)

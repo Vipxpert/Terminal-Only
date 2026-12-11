@@ -337,6 +337,9 @@ check("the pinned guide names t and +/-/0 text resize and wraps the rest of the 
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
 check("when collapsed, the top bar hides the guide line and shows h guide off", not any("t tell the chat" in l for l in g_collapsed) and any("h guide off" in l for l in g_collapsed), g_collapsed)
 check("shared guide defaults to open and h toggles it across tabs via desk_prefs.json", h.desk_guide_open({}) is True and h.desk_guide_toggle() is False and h.desk_guide_open({}) is False and h.desk_guide_toggle() is True and h.desk_key_decode("h") == "h")
+bell_buf = io.StringIO()
+h.desk_raise_window("s1", bell_buf)
+check("auto-surface defaults to on, f toggles it across tabs via desk_prefs.json, and desk_raise_window rings bell", h.desk_focus_on({}) is True and h.desk_focus_toggle() is False and h.desk_focus_on({}) is False and h.desk_focus_toggle() is True and h.desk_key_decode("f") == "f" and "\a" in bell_buf.getvalue() and any("f pop on" in l for l in g80), g80)
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
 check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
 toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])

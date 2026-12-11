@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): desk tabs now automatically surface their terminal window (restoring if minimized, bringing to the foreground with taskbar flash + bell fallback) whenever a new prompt arrives waiting for `y`/`n`/review approval; toggleable across all open tabs with `f` (`f pop on/off`, stored in `desk_prefs.json`, default on)
+
 - fix(desk): clamped anchored viewport `top` to `maxtop` in `desk_frame` (with anchored waiting target preference) so newly arriving waiting scripts append below existing scrolling history instead of pushing history off-screen; live console/SSH runs now append directly below existing history rows without wiping the screen (`\x1b[2J`), save/restore Windows `CONIN$`/`CONOUT$` console modes and re-assert alt-screen around `ssh.exe` (plus assemble VT arrow sequences in `desk_read_key` so scrolling and fixed guides never break on return), and return with `follow=True`; capped `.done.json` fallback delivery window to 15 minutes
 
 - fix(desk,trust): fixed `@DESK --run` output loss near/after wait timeout (`desk_wait` now extends while an approved run's claim is live, and `user_runs_line` falls back to unseen `*.done.json` files in `desk_dir()`), kept desk tabs alive across `Ctrl+C` in console runs and transient SSHFS `OSError`s, tightened `sandbox_start` empty/stub `/work` detection for virtual/SSHFS drives, and fixed `park_tokens`/`checkpoint_act` to reset staged and working-tree `.llm_harness/tokens.json` before switching to `main` during `--trust review`
