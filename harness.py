@@ -7343,12 +7343,51 @@ def desk_gray(rows, why):
     return [paint("  NOT APPLIED (%s): its changes are shown in gray" % why, "33")] + [paint(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r), "90") for r in rows]
 
 
+def desk_color_output(lines):
+    """Colour harness output lines for the desk tab, syntax-highlighting @PROBE code blocks with code_lines for the probed file's type."""
+    out, probe_path, in_code, buf = [], None, False, []
+
+    def flush():
+        nonlocal in_code
+        if buf:
+            for cl in code_lines(buf, probe_path):
+                out.append("  " + cl)
+            buf.clear()
+        in_code = False
+
+    for raw in lines:
+        s = raw.strip()
+        m_file = re.match(r"^===\s*FILE:\s*(/\S+?)\s*\(", s)
+        if m_file:
+            flush()
+            probe_path = m_file.group(1)
+            out.append(paint_line("  " + raw))
+            continue
+        if probe_path and re.match(r"^---\s*\[On-Disk Lines\b", s):
+            flush()
+            out.append(paint("  " + raw, "2"))
+            in_code = True
+            continue
+        if in_code and (s.startswith("===") or re.match(r"^---\s*\[", s) or re.match(r"^\(\d+\.\d+s\)$", s) or s.startswith("[REVISIT] ")):
+            flush()
+            if s.startswith("==="):
+                probe_path = None
+            out.append(paint_line("  " + raw))
+            continue
+        if in_code:
+            buf.append(raw)
+        else:
+            out.append(paint_line("  " + raw))
+    flush()
+    return out
+
+
 def desk_feed_rows(e):
     """A run the chat made itself, for the desk: its script's rows (gray when its changes did not apply) and its output rows."""
     outl = [l for l in (e.get("output") or "").split("\n") if l.strip()]
     rows = desk_script_rows(e.get("script") or "")
     bad = desk_not_applied(outl)
-    return (desk_gray(rows, bad) if bad else rows), [paint_line("  " + l) for l in outl]
+    return (desk_gray(rows, bad) if bad else rows), desk_color_output(outl)
 
 
 def desk_ask_body(cache, key, state, item):
@@ -8226,7 +8265,7 @@ def desk_entries(session, ws, cache):
         if key not in cache:
             cache[key] = (desk_cmd_rows(item) + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
         if (key, state) not in cache:
-            cache[(key, state)] = ([paint_line("  " + l) for l in desk_run_output(item)] or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
+            cache[(key, state)] = (desk_color_output(desk_run_output(item)) or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
         title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"), "running": paint("-- %s  RUNNING, live  %s " % (when, desk_item_summary(item)), "1;7;36"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
@@ -8247,7 +8286,8 @@ def desk_entries(session, ws, cache):
         aim = parts[1] if first.startswith("@SESSION") and len(parts) > 1 else ""
         when = time.strftime("%H:%M:%S", time.localtime(float(e.get("at") or 0)))
         out.append({"key": key, "kind": "run", "cat": desk_script_cat(e.get("script") or ""), "at": float(e.get("at") or 0), "title": paint("-- %s  the chat %s %s%s" % (when, "made this change on its own (trusted)" if desk_script_cat(e.get("script") or "") == "change" else "ran", e.get("id") or "a script", ("  | " + aim) if aim else ""), "1;36"), "body": cache[key][0], "out": cache[key][1], "waiting": False, "item": None})
-    out.sort(key=lambda x: x["at"])
+    # Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting items stay at the bottom
+    out.sort(key=lambda x: (1 if x["waiting"] else 0, x["at"]))
     return out
 
 
@@ -8401,7 +8441,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     elif target:
         bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
-        bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
+        bar = paint(" %d script(s) wait for you (off-screen) — press g to jump to it " % len(waiting), "1;7;33")
     elif st.get("note"):
         bar = paint(" " + st["note"] + " ", "1;32")
     else:

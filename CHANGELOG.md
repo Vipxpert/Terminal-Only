@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): printed `@PROBE` code blocks in desk run outputs are now syntax-highlighted using the probed file's language; waiting items sort at the bottom after completed runs so a `--trust review` queued mid-run is never buried above the run's output, and the off-screen waiting bar points clearly to `g`
+
 - feat(desk): the top fixed bar now wraps its full keybinding guide and can be collapsed/expanded with `h` (default open), persisted in `desk_prefs.json` so toggling it updates all open desk tabs together; extracted shared `win_launch_tab` so swarm watchers and desk tabs reuse the same `explorer.exe` COM / job-breakaway launcher
 
 - fix(desk): on Windows, `desk_open` now delegates launching Windows Terminal (and the console fallback) to `explorer.exe`'s desktop shell (`SWC_DESKTOP` `ShellExecute`), so desk tabs opened from a host tool whose job object forbids breakaway still open in Windows Terminal and survive after the host command exits

@@ -298,6 +298,14 @@ check("the pinned guide names t and +/-/0 text resize and wraps the rest of the 
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
 check("when collapsed, the top bar hides the guide line and shows h guide off", not any("t tell the chat" in l for l in g_collapsed) and any("h guide off" in l for l in g_collapsed), g_collapsed)
 check("shared guide defaults to open and h toggles it across tabs via desk_prefs.json", h.desk_guide_open({}) is True and h.desk_guide_toggle() is False and h.desk_guide_open({}) is False and h.desk_guide_toggle() is True and h.desk_key_decode("h") == "h")
+probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
+check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
+h.save_json(h.desk_feed_path("s_sort"), [{"id": "S-1", "at": 100.0, "script": "@SESSION s_sort | run\n@PROBE /a.py | Lines | 1-1", "output": "ok"}])
+w_sort = h.desk_queue("s_sort", "@SESSION s_sort | ask\n@FILE /a.py", os.getcwd())
+w_sort["at"] = 1.0
+h.save_json(h.desk_item_path(w_sort), w_sort)
+ents_sort = h.desk_entries("s_sort", os.getcwd(), {})
+check("waiting items stay at the bottom after completed runs even with an earlier timestamp", ents_sort and ents_sort[-1]["waiting"] and ents_sort[-1]["key"] == "a:" + w_sort["id"], [(e["key"], e["waiting"]) for e in ents_sort])
 check("+/-/0 and = decode as text resize keys", h.desk_key_decode("+") == "+" and h.desk_key_decode("=") == "+" and h.desk_key_decode("-") == "-" and h.desk_key_decode("0") == "0")
 keys = iter(["q"])
 buf = io.StringIO()
