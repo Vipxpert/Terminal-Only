@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): keys left at the console by a console run (ssh -t's terminal answers, keys typed during it) are dropped before the desk view returns, instead of switching its view and opening its 'tell the chat' prompt
+
 - fix(auto-shell): the desk starts Windows Terminal with its window shown explicitly, so a chat's run that itself runs hidden does not leave a desk window with no window
 
 - feat(auto-shell): a desk console run returns to the view by itself when it ends, its output appended under its entry; a failed one still waits for Enter; its prompts and errors go to the console itself, so a password prompt shows while its output is captured; each end of a desk tab is logged next to its record

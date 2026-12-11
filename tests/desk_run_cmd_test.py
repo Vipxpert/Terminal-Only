@@ -51,6 +51,7 @@ check("a console run's failure is seen in its output, a clean run is not", h.DES
 os.makedirs(h.desk_dir(), exist_ok=True)
 h.desk_exit_log("dr", "the view ended: None")
 check("a tab's end is logged next to its record", "the view ended: None" in open(os.path.join(h.desk_dir(), "_tab_%s.log" % h.desk_name("dr"))).read())
+check("dropping leftover keys never fails, with or without a console", isinstance(h.desk_flush_keys(), int))
 cin = h.run_console_input()
 check("the console is opened as a file, or None when there is none, never the harness's own input", cin is None or (hasattr(cin, "fileno") and cin is not sys.stdin), cin)
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))

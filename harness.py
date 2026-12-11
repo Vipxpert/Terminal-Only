@@ -7686,6 +7686,24 @@ def desk_exit_log(session, why):
         pass
 
 
+def desk_flush_keys():
+    """Drop every key waiting at the console: what a console run left behind (the terminal's answers to ssh -t's queries, keys typed during it) must not reach the view as keys. -> how many were dropped."""
+    # Comment (decision): after an ssh -t run the owner's tab came back on view 4 with its 'tell the chat' prompt open, so it showed nothing and took the scroll keys (2026-12-11): leftover console input was read as the keys 4 and t
+    n = 0
+    try:
+        if os.name == "nt":
+            import msvcrt
+            while msvcrt.kbhit() and n < 10000:
+                msvcrt.getwch()
+                n += 1
+        else:
+            import termios
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:
+        pass
+    return n
+
+
 def run_console_output():
     """For a run the desk gave the console: the console itself for the command's error output and prompts (CONOUT$ on Windows, /dev/tty elsewhere), so a password prompt shows while the standard output is captured; None when there is none."""
     try:
@@ -8396,6 +8414,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                 else:
                     desk_act(item, "y")
                     any_key("press Enter to go back to the desk")
+                desk_flush_keys()
                 screen(True)
                 continue
             if key == "i" and not st["pyg"]:
