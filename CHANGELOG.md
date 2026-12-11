@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): updated `[L1-Notes]` in `workflow_commands.txt` so standing user directives like *"whenever you..."*, *"from now on..."*, or *"always..."* immediately signal the AI to pin an `own` note to the current session
+
 - feat(rules): added `[L1-Routines]` to `workflow_commands.txt` — when the user types out a long multi-step routine, the AI reassures them with its short trigger only if an active layered rule already covers it, and otherwise offers in one line to save a repeatable routine as a new layered rule
 
 - feat(desk): failed console/SSH runs (such as a missed password or `sshd` `LoginGraceTime` disconnect) now offer an instant **`r`** (or **`y`**) + `Enter` retry right in the desk tab, clearing the failed result and re-running the script immediately without waiting for the chat to resend it
