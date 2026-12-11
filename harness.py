@@ -6840,8 +6840,43 @@ def paint_line(line):
     return line
 
 
+NETWORK_FS = ("fuse.sshfs", "sshfs", "nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "fuse.rclone")
+_NETWORK_SEEN = {}
+
+
+def path_on_network(path):
+    """Whether a folder is on a network drive (a mapped or UNC drive on Windows, an sshfs, nfs or smb mount elsewhere); LLM_HARNESS_DESK_NETWORK=1 or 0 decides it, for the tests."""
+    forced = os.environ.get("LLM_HARNESS_DESK_NETWORK")
+    if forced in ("0", "1"):
+        return forced == "1"
+    full = os.path.abspath(path)
+    if full in _NETWORK_SEEN:
+        return _NETWORK_SEEN[full]
+    remote = False
+    try:
+        if os.name == "nt":
+            drive = os.path.splitdrive(full)[0]
+            remote = drive.startswith("\\\\") or (bool(drive) and __import__("ctypes").windll.kernel32.GetDriveTypeW(drive + "\\") == 4)
+        else:
+            best = ("", "")
+            with open("/proc/mounts") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) > 2 and (full == parts[1] or full.startswith(parts[1].rstrip("/") + "/")) and len(parts[1]) >= len(best[0]):
+                        best = (parts[1], parts[2])
+            remote = best[1] in NETWORK_FS
+    except Exception:
+        remote = False
+    _NETWORK_SEEN[full] = remote
+    return remote
+
+
 def desk_dir():
-    """Queue, results and tab records of the desk tabs (one per chat), apart from the swarm's files."""
+    """Queue, results and tab records of the desk tabs (one per chat), apart from the swarm's files: in the project's shared folder, or, for a project on a network drive, in a folder of its own on this computer."""
+    # Comment (decision): another project on an sshfs drive had a laggy desk tab and duplicated tabs (2026-12-11): the view reads this folder several times a second and its beat arrived late over the network, so a chat's run took the open tab for closed and opened another; the desk only serves this computer's own tabs, so its records stay local
+    if path_on_network(SHARED_DIR):
+        full = os.path.normcase(os.path.abspath(SHARED_DIR))
+        return os.path.join(home_dir(), "desk", re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(os.path.dirname(os.path.abspath(SHARED_DIR))) or "project")[:30] + "-" + hashlib.sha1(full.encode("utf-8")).hexdigest()[:10])
     return os.path.join(SHARED_DIR, "desk")
 
 

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a project on a network drive keeps its desk queue and tab records on this computer (under the harness home), so its tab no longer lags reading them over the network, and a late beat no longer makes a chat's run open a second tab
+
 - feat(trust): a trusted chat's commit queues a --trust review in its desk tab by itself (once; it shows every commit until the user answers), and the rules tell trusted chats to commit verified steps without asking; a keep is no longer refused for the user's uncommitted changes to files the checkpoint does not touch, which stay as they are
 
 - fix(auto-shell): while a Windows Terminal process with no window is around, a project's desk tabs open together in one window of their own instead of a new window for each
