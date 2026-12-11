@@ -77,5 +77,18 @@ check("console run captures both stdout and stderr and mirrors stderr live to co
 fake_item = {"id": "9999-test-fallback", "session": "dr"}
 h.desk_ensure_user_run(fake_item, ws, ["\x1b[1;36m=== RUN: ssh pi ===\x1b[0m", "  [Bluetooth Daemon] active", "=== THIS SESSION: dr ==="], "the chat's script 9999-test-fallback, approved with y in its desk tab")
 check("desk_ensure_user_run records ANSI-stripped output before footer headers into user_runs.json", h.desk_run_recorded(fake_item) and "[Bluetooth Daemon] active" in "\n".join(h.desk_run_output(fake_item)) and "THIS SESSION" not in "\n".join(h.desk_run_output(fake_item)), h.desk_run_output(fake_item))
+# Verify desk_deliver_done_runs delivers completed .done.json output when user_runs.json missed it, and only once per host
+done_it = {"id": "8888-fallback-only", "session": "dr"}
+h.save_json(h.desk_result_path(done_it), {"state": "ran", "exit": 0, "at": h.time.time(), "output": ["\x1b[32m  [Bluetooth Daemon] ok\x1b[0m", "=== THIS SESSION: dr ==="]})
+h.CURRENT_SESSION = "dr"
+fb1, fb2 = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(fb1):
+    h.desk_deliver_done_runs("host-1", set())
+with contextlib.redirect_stdout(fb2):
+    h.desk_deliver_done_runs("host-1", set())
+check("desk_deliver_done_runs delivers unseen .done.json output once per host and skips footer headers", "[Bluetooth Daemon] ok" in fb1.getvalue() and "THIS SESSION" not in fb1.getvalue() and fb2.getvalue() == "", (fb1.getvalue(), fb2.getvalue()))
+# Verify sandbox_mount_missing flags projects when /work only has empty mount stubs or is empty
+open(os.path.join(ws, "README.md"), "w", encoding="utf-8").write("hi\n")
+check("sandbox_mount_missing catches empty /work and stub-only /work (.git/.llm_harness/.venv)", "README.md" in h.sandbox_mount_missing(ws, "") and "README.md" in h.sandbox_mount_missing(ws, ".git\n.llm_harness\n.venv\n") and h.sandbox_mount_missing(ws, ".git\nREADME.md\n") == [], h.sandbox_mount_missing(ws, ".git\n.llm_harness\n.venv\n"))
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

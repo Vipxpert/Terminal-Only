@@ -2117,10 +2117,14 @@ def park_tokens(incoming):
     except OSError:
         return None
     rc, base, _ = run_git(["show", "HEAD:" + rel])
-    if status.lstrip().startswith("??"):
-        os.remove(rel)
+    if status.lstrip().startswith("??") or rc != 0:
+        if rc != 0:
+            run_git(["rm", "-f", "--cached", rel])
+        if os.path.exists(rel):
+            os.remove(rel)
     else:
-        run_git(["checkout", "--", rel])
+        # Comment (decision): git checkout -- only restores the worktree from the index, leaving a staged tokens.json dirty and aborting --trust review's switch to main (2026-12-11); checkout HEAD resets both index and worktree
+        run_git(["checkout", "HEAD", "--", rel])
     return local, (base if rc == 0 else "")
 
 def unpark_tokens(parked, moved):
@@ -2490,13 +2494,64 @@ def user_runs_line():
         if alt_key not in keys:
             keys.append(alt_key)
         fresh = []
+        seen_ids = set()
         for k in keys:
             for r in data.get(k) or []:
-                if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400 and r.get("session") in (None, CURRENT_SESSION):
+                if not isinstance(r, dict) or r.get("session") not in (None, CURRENT_SESSION):
+                    continue
+                if host in (r.get("seen") or []):
+                    m_id = re.search(r"script (\d+-[0-9a-f]+)", r.get("what") or "")
+                    if m_id:
+                        seen_ids.add(m_id.group(1))
+                elif time.time() - float(r.get("at") or 0) < 86400:
                     fresh.append(r)
+                    m_id = re.search(r"script (\d+-[0-9a-f]+)", r.get("what") or "")
+                    if m_id:
+                        seen_ids.add(m_id.group(1))
         if fresh:
             show_user_runs(fresh, host)
             save_json(user_runs_path(), data)
+    # Comment (decision): when y is answered near/after desk_wait's timeout on SSHFS, a completed desk run could miss user_runs.json and be permanently lost (2026-12-11); fall back to unseen *.done.json results for this session in desk_dir()
+    if CURRENT_SESSION:
+        desk_deliver_done_runs(host, seen_ids)
+
+
+def desk_deliver_done_runs(host, already_ids):
+    """Fallback footer delivery: print any completed desk *.done.json for CURRENT_SESSION from the last day that this host has not seen yet (and was not already delivered via user_runs.json)."""
+    try:
+        ddir = desk_dir()
+        if not os.path.isdir(ddir):
+            return
+        prefix = desk_name(CURRENT_SESSION) + "."
+        names = sorted(f for f in os.listdir(ddir) if f.startswith(prefix) and f.endswith(".done.json"))
+    except OSError:
+        return
+    now = time.time()
+    for name in names[-24:]:
+        item_id = name[len(prefix):-len(".done.json")]
+        if not item_id or item_id in already_ids:
+            continue
+        p = os.path.join(ddir, name)
+        done = load_json(p, None)
+        if not isinstance(done, dict) or done.get("state") != "ran":
+            continue
+        if host in (done.get("seen") or []) or now - float(done.get("at") or 0) >= 86400:
+            continue
+        raw_lines = done.get("output") or []
+        plain = []
+        for line in raw_lines:
+            clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", str(line)).replace("\r", "")
+            if clean.startswith(("=== THIS SESSION", "=== L1 CONTRACT", "=== RUN TIME", "=== NEXT SCRIPT NUMBER")):
+                break
+            if clean.strip():
+                plain.append(clean[:300])
+        if not plain:
+            continue
+        mins = int((now - float(done.get("at") or now)) // 60)
+        print("=== THE USER RAN AT THEIR TERMINAL, %s: the chat's script %s, approved with y in its desk tab (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", item_id))
+        print("\n".join("  | " + l for l in plain[-400:]))
+        done["seen"] = (done.get("seen") or []) + [host]
+        save_json(p, done)
 
 
 def show_user_runs(fresh, host):
@@ -7336,14 +7391,18 @@ def desk_pending(session):
 
 
 def desk_wait(item, secs):
-    """Wait up to secs for the user's answer in the desk tab. -> the result ({"state": "ran" or "cancelled", "exit": ...}) or None."""
+    """Wait up to secs for the user's answer in the desk tab, extending up to +60s if the user already pressed y and the command is actively running. -> the result ({"state": "ran" or "cancelled", "exit": ...}) or None."""
     end = time.time() + secs
+    claim_end = end + min(60.0, max(10.0, float(secs)))
     while True:
         r = load_json(desk_result_path(item), None)
         if isinstance(r, dict) and r.get("state"):
             return r
-        if time.time() >= end:
-            return None
+        now = time.time()
+        if now >= end:
+            # Comment (decision): when the user pressed y near the 90s timeout and ssh was still finishing, desk_wait returned None and falsely reported 'not answered yet' (2026-12-11); keep waiting while its claim is live
+            if now >= claim_end or not desk_claim_live(item):
+                return None
         time.sleep(0.3)
 
 
@@ -9056,11 +9115,16 @@ def desk_tui(session, ws, read_key=None, out=None):
                 # Comment (decision): leaving the full screen before the new code takes it again flashed the tab black (2026-12-10); a restart keeps it
                 st["_restart"] = True
                 return "restart"
-            guide_now = desk_guide_open(cache)
-            if st.get("guide") is not None and st.get("guide") != guide_now:
-                st["_clear"] = True
-            st["guide"] = guide_now
-            entries = desk_entries(session, ws, cache)
+            try:
+                guide_now = desk_guide_open(cache)
+                if st.get("guide") is not None and st.get("guide") != guide_now:
+                    st["_clear"] = True
+                st["guide"] = guide_now
+                entries = desk_entries(session, ws, cache)
+            except OSError:
+                # Comment (decision): a momentary SSHFS/network glitch in desk_entries crashed the tab cleanly between prompts (2026-12-11); keep the tab alive and retry on the next tick
+                time.sleep(0.5)
+                continue
             fresh = [e for e in entries if e["waiting"] and e["key"] not in st["seen"]]
             st["seen"].update(e["key"] for e in fresh)
             if fresh:
@@ -9152,6 +9216,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                         desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
                         if any(DESK_RUN_FAILED_RE.search(l) for l in shown):
                             any_key("the command failed: press Enter to return to the tracking view (its output stays under it)")
+                    except KeyboardInterrupt:
+                        # Comment (decision): pressing Ctrl+C during an SSH/console run delivered SIGINT to the tab process and closed the desk tab (2026-12-11); stay in the tracking view
+                        print(paint("\n  interrupted (Ctrl+C): returning to the tracking view", "33"), flush=True)
                     finally:
                         out.write("\x1b[r\x1b[?25l")
                         out.flush()
@@ -9164,8 +9231,11 @@ def desk_tui(session, ws, read_key=None, out=None):
                     continue
                 screen(False)
                 print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]) if item.get("argv") else "its command", session), "1;36"))
-                desk_act(item, "y")
-                any_key("press Enter to go back to the desk")
+                try:
+                    desk_act(item, "y")
+                    any_key("press Enter to go back to the desk")
+                except KeyboardInterrupt:
+                    print(paint("\n  interrupted (Ctrl+C): returning to the desk", "33"), flush=True)
                 desk_flush_keys()
                 last_frame = None
                 screen(True)
@@ -13388,7 +13458,7 @@ def checkpoint_act(data, key, word, args):
                 run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
         if left:
             print("  (left in place, the user's own and not part of the discarded work: %s%s)" % (", ".join(left[:8]), " and %d more" % (len(left) - 8) if len(left) > 8 else ""))
-        parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
+        parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines() + [WORKSPACE_NOTES_DIR + "/tokens.json"])
         code, out, err = run_git(["switch", base])
         if code != 0:
             if parked:
@@ -13520,13 +13590,13 @@ def sandbox_start(image):
     if code != 0:
         share = real.startswith("\\\\") and not root.startswith("\\\\")
         return "the sandbox did not start: " + out[-300:] + (" | this project is on a network drive (%s is %s), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (root[:2], real) if share else "")
-    # Comment (decision): on the owner's x: drive (an sshfs share) docker started the container with an empty /work, and every run then failed with file not found (2026-12-10): the start checks that the container sees the project
+    # Comment (decision): on the owner's x: drive (an sshfs share) docker started the container with only empty mount stubs (.git/.llm_harness/.venv) or an empty /work, and every run then failed with file not found (2026-12-10, 2026-12-11): always verify host files appear inside /work whenever ls -A succeeds
     code, seen = docker_run(["exec", name, "ls", "-A", "/work"], 60)
-    # Comment (invariant): the guarded folders are mounted on their own, so a real /work always lists them: a listing that is empty or failed says nothing, and the start goes on
-    missing = sandbox_mount_missing(root, seen) if code == 0 and seen.strip() else []
+    missing = sandbox_mount_missing(root, seen) if code == 0 else []
     if missing:
         sandbox_stop()
-        return "the sandbox started but does not see this project's files (%s missing in /work)%s: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (", ".join(missing), " | this project is on a network drive (%s is %s), which Docker Desktop cannot see" % (root[:2], real) if real.startswith("\\\\") else "")
+        drive_note = (" | this project is on a network drive (%s is %s), which Docker Desktop cannot see" % (root[:2], real)) if real.startswith("\\\\") else ((" | %s may be a virtual/SSHFS drive that Docker Desktop cannot bind-mount" % root[:2]) if (os.name == "nt" and len(root) >= 2 and root[1] == ":" and root[0].upper() != "C") else "")
+        return "the sandbox started but does not see this project's files (%s missing in /work)%s: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (", ".join(missing), drive_note)
     return None
 
 

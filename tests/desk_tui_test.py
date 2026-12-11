@@ -307,6 +307,21 @@ finally:
     h.desk_act = orig_act
 ssh_out = buf.getvalue()
 check("a console/SSH run stays in the tracking view with the pinned top guide and VT scroll region instead of leaving the alt screen", "DESK  chat s_ssh" in ssh_out and "\x1b[r" in ssh_out and ssh_out.count("\x1b[?1049l") == 1, repr(ssh_out[:200]))
+it_int = h.desk_queue("s_int", "@SESSION s_int | ctrl-c test\n@RUN_BLOCK\nssh pi@10.0.0.5 sleep 10\n@END_RUN_BLOCK\n", os.getcwd())
+it_int["console"] = True
+h.save_json(h.desk_item_path(it_int), it_int)
+orig_act = h.desk_act
+def _raise_ki(item, k, **kw):
+    raise KeyboardInterrupt()
+h.desk_act = _raise_ki
+keys = iter(["y", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        res_int = h.desk_tui("s_int", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.desk_act = orig_act
+check("Ctrl+C during a console/SSH run returns to the tracking view instead of crashing the desk tab", res_int == "quit" and "\x1b[r" in buf.getvalue(), (res_int, repr(buf.getvalue()[:120])))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
 check("the pinned guide names t and +/-/0 text resize and wraps the rest of the guide at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80) and any("q close" in l for l in g80), g80)
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
