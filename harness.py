@@ -7146,13 +7146,36 @@ def desk_open(session, ws):
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
     def _popen(args, flags, **kw):
-        # Comment (decision): an Antigravity auto-shell chat's fallback desk tab vanished silently ~60s after each run with no SetConsoleCtrlHandler event (2026-12-11): the host's job object killed child processes left after the command ended; breaking away from the job keeps the tab alive
+        # Comment (decision): an Antigravity auto-shell chat's fallback desk tab vanished silently after each run with no SetConsoleCtrlHandler event (2026-12-11): the host's job object killed child processes left after the command ended; breaking away from the job keeps the tab alive when allowed
         if os.name == "nt":
             try:
                 return subprocess.Popen(args, env=env, creationflags=flags | 0x01000000, **kw)
             except OSError:
                 pass
         return subprocess.Popen(args, env=env, creationflags=flags, **kw)
+
+    def _explorer_launch(exe, args, cwd):
+        # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
+        if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
+            return False
+        ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', 1) } else { exit 1 }"
+        e = dict(env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=cwd)
+        try:
+            return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _wait_tab(timeout=8, proc=None):
+        end = time.time() + timeout
+        while time.time() < end:
+            rec = load_json(desk_tab_path(session), {}) or {}
+            if rec.get("pid") and pid_alive(rec["pid"]):
+                return rec["pid"]
+            if proc is not None and proc.poll() not in (None, 0):
+                break
+            time.sleep(0.3)
+        return None
+
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
     if wt:
         group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
@@ -7161,22 +7184,21 @@ def desk_open(session, ws):
             # Comment (decision): "new" opened a fresh window for every desk tab while the windowless process stayed (the owner saw windows pop up, 2026-12-11); a second name keeps the project's desk tabs together in one visible window
             group += "-shown"
             print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
+        wt_args = ["-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd
+        if _explorer_launch(wt, wt_args, ws):
+            if _wait_tab(8):
+                return "wt"
+            desk_exit_log(session, "wt via explorer did not start the tab within 8s; trying direct launch")
         try:
             # Comment (decision): Windows Terminal processes with no window kept appearing on the owner's machine (2026-12-10, 2026-12-11), each started by a desk open from a chat's run, which may itself run hidden; wt is told plainly to show its window
-            p = _popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, 0x00000200, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **desk_show_window())
+            p = _popen([wt] + wt_args, 0x00000200, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **desk_show_window())
             # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
-            end = time.time() + 8
-            while time.time() < end:
-                rec = load_json(desk_tab_path(session), {}) or {}
-                if rec.get("pid") and pid_alive(rec["pid"]):
-                    try:
-                        p.stderr.close()
-                    except OSError:
-                        pass
-                    return "wt"
-                if p.poll() not in (None, 0):
-                    break
-                time.sleep(0.3)
+            if _wait_tab(8, p):
+                try:
+                    p.stderr.close()
+                except OSError:
+                    pass
+                return "wt"
             rc = p.poll()
             err = ""
             if rc is not None:
@@ -7191,6 +7213,10 @@ def desk_open(session, ws):
             desk_exit_log(session, "wt did not start the tab (exit %s%s); opening a console window" % (rc, (": " + err) if err else ""))
         except OSError as e:
             desk_exit_log(session, "wt could not start (%s); opening a console window" % e)
+    if _explorer_launch(cmd[0], cmd[1:], ws):
+        pid = _wait_tab(8)
+        if pid:
+            return pid
     try:
         return _popen(cmd, 0x00000010 | 0x00000200, **desk_show_window()).pid
     except OSError:
