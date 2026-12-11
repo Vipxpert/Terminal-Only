@@ -6983,6 +6983,16 @@ def desk_claim_live(item, cache=None):
     return live
 
 
+def desk_show_window():
+    """Popen arguments that start a program with its window shown (SW_SHOWNORMAL), whatever the starting process's own window; {} off Windows."""
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= 0x00000001
+    si.wShowWindow = 1
+    return {"startupinfo": si}
+
+
 def wt_hidden_pids(text=None):
     """Ids of Windows Terminal processes that run with no visible window (their main window handle is 0), from 'id handle' lines; on Windows the lines come from PowerShell's Get-Process."""
     # Comment (decision): the owner's desk tabs and even a double-clicked run.cmd opened nowhere: one WindowsTerminal.exe ran with no window and took every new tab and console (process listing, 2026-12-10)
@@ -7077,7 +7087,8 @@ def desk_open(session, ws):
             group = "new"
             print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
         try:
-            subprocess.Popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
+            # Comment (decision): Windows Terminal processes with no window kept appearing on the owner's machine (2026-12-10, 2026-12-11), each started by a desk open from a chat's run, which may itself run hidden; wt is told plainly to show its window
+            subprocess.Popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200, **desk_show_window())
             # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
             end = time.time() + 8
             while time.time() < end:

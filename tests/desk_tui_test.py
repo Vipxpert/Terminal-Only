@@ -286,6 +286,7 @@ check("a harness command such as --trust runs in the view; only a whole review o
 check("a refused harness command's own [REFUSED] line is no failed change", h.desk_not_applied(["  [REFUSED] the sandbox did not start: docker: Error"]) is None and h.desk_not_applied(["  [REFUSED (held back)] /y.py | Scope: TOP | h"]) == "refused")
 import time as _t
 check("a Windows Terminal with no visible window is found from its id and handle", h.wt_hidden_pids("23560 0\n4410 132498\nnoise\n") == [23560] and h.wt_hidden_pids("4410 132498\n") == [])
+check("wt is started with its window shown (nothing to add off Windows)", h.desk_show_window() == {} if os.name != "nt" else h.desk_show_window()["startupinfo"].wShowWindow == 1)
 _spec = importlib.util.spec_from_file_location("hh_live", HARNESS)
 h = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(h)

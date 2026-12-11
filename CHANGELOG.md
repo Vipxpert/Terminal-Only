@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): the desk starts Windows Terminal with its window shown explicitly, so a chat's run that itself runs hidden does not leave a desk window with no window
+
 - feat(auto-shell): a desk console run returns to the view by itself when it ends, its output appended under its entry; a failed one still waits for Enter; its prompts and errors go to the console itself, so a password prompt shows while its output is captured; each end of a desk tab is logged next to its record
 
 - fix(auto-shell): a desk console run gives its command the console itself (CONIN$), not the harness's input, which is the piped script, so ssh sees a terminal and asks for the password; closing a desk tab's window is no longer reported to the chat as a failed start
