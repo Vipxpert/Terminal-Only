@@ -340,6 +340,19 @@ check("shared guide defaults to open and h toggles it across tabs via desk_prefs
 bell_buf = io.StringIO()
 h.desk_raise_window("s1", bell_buf)
 check("auto-surface defaults to on, f toggles it across tabs via desk_prefs.json, and desk_raise_window rings bell", h.desk_focus_on({}) is True and h.desk_focus_toggle() is False and h.desk_focus_on({}) is False and h.desk_focus_toggle() is True and h.desk_key_decode("f") == "f" and "\a" in bell_buf.getvalue() and any("f pop on" in l for l in g80), g80)
+# Verify c copies the full ANSI-stripped on-screen entry to the clipboard when no review is waiting
+h.save_json(h.desk_feed_path("s_copy"), [{"id": "S-99", "at": 100.0, "script": "@SESSION s_copy | copy check\n@PROBE /a.py | Lines | 1-1", "output": "LINE_ONE\nLINE_TWO\nLINE_THREE"}])
+copied_box = []
+orig_clip = h.copy_to_clipboard
+h.copy_to_clipboard = lambda txt, **kw: (copied_box.append(txt), (True, "test clipboard"))[1]
+keys = iter(["c", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        h.desk_tui("s_copy", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.copy_to_clipboard = orig_clip
+check("c copies the full ANSI-stripped entry (including multi-line output) to the clipboard", copied_box and "LINE_ONE" in copied_box[0] and "LINE_THREE" in copied_box[0] and "\x1b[" not in copied_box[0] and "copied entry" in plain(buf.getvalue()), (copied_box, plain(buf.getvalue())[-200:]))
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
 check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
 toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])

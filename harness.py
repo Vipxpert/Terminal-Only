@@ -8984,7 +8984,7 @@ def desk_header(session, st, width):
         if not st["follow"]:
             l1 += paint("  [scrolled]", "33")
         return ansi_wrap(l1, width)
-    l2 = paint("  t tell the chat | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  t tell the chat | c copy entry | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return ansi_wrap(l1, width) + ansi_wrap(l2, width)
 
 
@@ -9044,6 +9044,12 @@ def desk_frame(st, session, entries, cols=None, lines=None):
         win = set(r[0] for r in rows[top:top + height])
     text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body + bar_rows[:-1]) + bar_rows[-1] + "\x1b[0m\x1b[K\x1b[J"
     return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar, "ends": ends, "win": win, "target": target}
+
+
+def desk_entry_plain(entry):
+    """Plain-text (ANSI-stripped) representation of one desk entry (title, body, and full output) for one-key clipboard copy."""
+    raw_lines = [entry.get("title") or ""] + list(entry.get("body") or []) + list(entry.get("out") or [])
+    return "\n".join(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", str(l)).replace("\r", "") for l in raw_lines).strip()
 
 
 def desk_step(st, key, frame):
@@ -9404,6 +9410,16 @@ def desk_tui(session, ws, read_key=None, out=None):
                 desk_flush_keys()
                 last_frame = None
                 screen(True)
+                continue
+            if key == "c" and frame["rows"]:
+                # Comment (decision): Windows Terminal alt-screen drag-selection cannot scroll past the viewport to copy long outputs (2026-12-11); c copies the full entry (bottom visible entry when following, else top visible entry) straight to the clipboard
+                rows_f, top_f, h_f = frame["rows"], frame["top"], frame["height"]
+                pick_row = rows_f[min(len(rows_f) - 1, top_f + h_f - 1)] if st["follow"] else rows_f[top_f]
+                ent = next((e for e in frame["shown"] if e["key"] == pick_row[0]), None)
+                if ent:
+                    txt = desk_entry_plain(ent)
+                    ok, how = copy_to_clipboard(txt)
+                    st["note"] = ("copied entry (%d lines, %d chars) to %s" % (txt.count("\n") + 1, len(txt), how)) if ok else ("could not copy: %s" % how)
                 continue
             if key == "i" and not st["pyg"]:
                 screen(False)
