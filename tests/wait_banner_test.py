@@ -25,6 +25,19 @@ def main():
         hh.wait_banner("ui-advisor", w)
     out = buf.getvalue()
     check("the banner says what it waits for and how to stop", "WAITING NOW: session ui-advisor waits for sidebar-tooltips to reply to M-014" in out and "type BREAK M-014" in out, out)
+    ws = tempfile.mkdtemp(prefix="harness-waitb-ws-")
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(ws)
+        hh.save_json(hh.sessions_path(), {"ui-advisor": {"link": "https://claude.ai/chat/ui-adv-1"}})
+        w2 = {"mids": ["M-031"], "targets": ["ui-advisor"], "rules": {"M-031": "reply"}}
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            hh.wait_banner("sidebar-tooltips", w2)
+        out2 = buf2.getvalue()
+        check("the banner includes the target session's chat URL when on file", "WAITING NOW: session sidebar-tooltips waits for ui-advisor (https://claude.ai/chat/ui-adv-1) to reply to M-031" in out2, out2)
+    finally:
+        os.chdir(old_cwd)
     hh.CURRENT_SESSION = None
     hh.wait_done(w, "answered by M-015")
     buf = io.StringIO()

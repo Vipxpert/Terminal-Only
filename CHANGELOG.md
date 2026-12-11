@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(wait): `WAITING NOW` and `STILL WAITING` banners now include the referred target session's chat URL in parentheses when one is on file
+
 - fix(desk): desk tabs now spawn with `CREATE_BREAKAWAY_FROM_JOB` on Windows (and log `wt` exit codes/stderr on failure) so a host tool's command job object no longer kills fallback tabs silently after a run; `wt_hidden_pids` now checks a system-wide visible-window canary (`ANY 0/1`) so UI-isolated shells no longer falsely flag a visible Windows Terminal as windowless
 
 - fix(desk): a script sent to the desk whose @RUN starts ssh, sudo or another program that asks at the console now runs at the tab's console (it ran in the background, where ssh read empty passwords and quit with 255); the tab's log notes each start and, on Windows, the console event that ends it (window closed, Ctrl+C, sign-out)

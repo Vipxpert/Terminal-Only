@@ -9812,9 +9812,21 @@ WAIT_LOG = []
 
 
 def wait_plain(w):
-    """One plain sentence of what a message wait is for: whose answer, to which message, and that message's first words."""
+    """One plain sentence of what a message wait is for: whose answer (with its chat URL when on file), to which message, and that message's first words."""
     mids = w.get("mids") or []
-    who = w.get("to_alias") or ", ".join(t for t in (w.get("targets") or []) if t) or "any session"
+    targets = [t for t in (w.get("targets") or []) if t]
+    if w.get("to_alias"):
+        who = w["to_alias"]
+    elif targets:
+        reg = {}
+        if not w.get("peer"):
+            try:
+                reg = load_json(sessions_path(), {}) or {}
+            except Exception:
+                reg = {}
+        who = ", ".join(("%s (%s)" % (t, (reg.get(t) or {}).get("link").strip())) if valid_link((reg.get(t) or {}).get("link")) else t for t in targets)
+    else:
+        who = "any session"
     rule = ((w.get("rules") or {}).get(mids[0]) if mids else None) or w.get("rule") or w.get("target_state") or "ack"
     want = {"reply": "to reply to", "both": "to acknowledge and reply to", "ack": "to acknowledge or reply to"}.get(rule, "to mark as %s" % rule)
     text = ""
