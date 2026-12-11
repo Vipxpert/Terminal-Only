@@ -308,7 +308,7 @@ CSS_RULE = re.compile(r"^\s*[^\s{}/*;][^{};]*\{\s*$")
 CSS_EXTS = (".css", ".scss", ".less")
 DATA_DEF = re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*[\[{]\s*$")
 # Comment (decision): harness.py's own stage comments carry a run of dashes ("# ----- Stage: IO helpers") and workflow_commands.txt sections are "#* Heading" lines; the plain pattern never matched either, so every tree node for them read as stale
-ANCHOR_RE = re.compile(r"^\s*(?:(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*(?:Stage|Step)\b|#\*\s+\S)")
+ANCHOR_RE = re.compile(r"^\s*(?:(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*(?:(?:Stage|Step)\b|(?:stage|step)\s*(?::|\d+\b))|#\*\s+\S)")
 TOC_EXTRA = re.compile(r"^\s*@\w|\b(?:HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\(|\b(?:app|router)\.(?:get|post|put|patch|delete|use)\(")
 IDENT = re.compile(r"^[A-Za-z_$][\w$]*(?:\(\))?$")
 DOTTED = re.compile(r"^[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)+(?:\(\))?$")
@@ -1344,7 +1344,7 @@ def tree_sync_reminder(changed, pre):
     notes = []
     tree_text = "\n".join(read_text(t) for t in sorted(glob.glob(os.path.join("docs", "trees", "*.txt"))))
     def in_trees(anchor):
-        name = re.sub(r"^\W*#?\s*(?:Stage|Step)\b\s*:?\s*", "", anchor).split(" (")[0].strip()
+        name = re.sub(r"^\W*#?\s*(?:Stage|Step)\b\s*:?\s*", "", anchor, flags=re.I).split(" (")[0].strip()
         return bool(name) and name in tree_text
     def documented(x):
         if ANCHOR_RE.match(x):
@@ -4254,6 +4254,47 @@ def print_footer_campaigns():
         n = sum(1 for v in verdicts.values() if v.get("campaign") == name)
         print("=== CAMPAIGN %s (%d area(s) with a verdict): %s ===" % (name, n, "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())))
 
+def tree_branch_skeleton(rel, lines, scope=""):
+    """Build a nested tree skeleton from a code file's definitions and layered # Stage / # Step comments, ready to paste into docs/trees/*.txt."""
+    lo, hi = 0, len(lines)
+    if scope:
+        lo, hi, note = resolve_code_scope(lines, scope)
+        if note:
+            return ["--- [SCOPE NOT RESOLVED: %s] ---" % note]
+    root = {"label": os.path.basename(rel), "start": lo, "end": hi, "ind": -1, "children": []}
+    stack = [root]
+    for i in range(lo, hi):
+        ln = lines[i]
+        info = def_info(ln)
+        if info:
+            label = info[0]
+            _, end = block_bounds(lines, i, False)
+            ind = indent_of(ln)
+        elif ANCHOR_RE.match(ln):
+            label = "# " + norm_ws(re.sub(r"^\s*(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*", "", ln))
+            _, end = block_bounds(lines, i, True)
+            ind = indent_of(ln)
+        else:
+            continue
+        end = min(end, hi)
+        while len(stack) > 1 and (i >= stack[-1]["end"] or ind <= stack[-1]["ind"]):
+            stack.pop()
+        node = {"label": label, "start": i, "end": end, "ind": ind, "children": []}
+        stack[-1]["children"].append(node)
+        stack.append(node)
+    out = [root["label"]]
+
+    def emit(children, prefix):
+        for idx, ch in enumerate(children):
+            last = idx == len(children) - 1
+            branch = T_END if last else T_MID
+            out.append("%s%s%s (L%d-L%d)" % (prefix, branch, ch["label"], ch["start"] + 1, max(ch["start"] + 1, ch["end"])))
+            emit(ch["children"], prefix + ("    " if last else "    "))
+
+    emit(root["children"], "")
+    return out
+
+
 def probe_tree(lines, target, depth, vf=None):
     """Print a tree node and its descendants down to a relative depth; deeper levels collapse to a count. With '| skip' or '| only <verdict words>' a node is left out when its covering verdict filters it and no node shown below it is kept."""
     if target.strip().upper() in ("", "TOP"):
@@ -4314,19 +4355,17 @@ def tree_file_name(p, here):
 TREE_HASHES_PATH = os.path.join(".llm_harness", "tree_hashes.json")
 
 def stage_hash(body, anchor):
-    """Hash of the lines of one # Stage node: from its anchor comment to the next anchor comment (or the end of the file); None when the anchor is missing."""
-    lines, start = body.split("\n"), None
+    """Hash of the lines of one # Stage node using indentation-aware block_bounds so nested # Stage blocks inside functions hash their own scope cleanly; None when the anchor is missing."""
+    # Comment (decision): stopping at the very next ANCHOR_RE broke nested/indented # Stage blocks inside large functions (2026-12-11); block_bounds(lines, n, True) respects indentation so outer stages include inner stages and stop at dedent or same-level siblings
+    lines = body.split("\n")
     for n, l in enumerate(lines):
         if not ANCHOR_RE.match(l):
             continue
-        if start is not None:
-            return hashlib.sha1("\n".join(lines[start:n]).encode("utf-8", "surrogateescape")).hexdigest()
         a = norm_ws(re.sub(r"^\s*(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*", "", l))
         if a == anchor or (a.startswith(anchor) and a[len(anchor)] in " (:"):
-            start = n
-    if start is None:
-        return None
-    return hashlib.sha1("\n".join(lines[start:]).encode("utf-8", "surrogateescape")).hexdigest()
+            start, end = block_bounds(lines, n, True)
+            return hashlib.sha1("\n".join(lines[start:end]).encode("utf-8", "surrogateescape")).hexdigest()
+    return None
 
 def load_tree_hashes():
     """The confirmed node hashes in .llm_harness/tree_hashes.json, or None when no baseline exists yet."""
@@ -5189,10 +5228,14 @@ def run_probe(spec):
         print("--- [On-Disk Lines 1-%d of %d | Signature TOC] ---" % (tot, tot))
         print_toc(lines, rel)
     elif mode == "tree":
-        extra = parts[3:]
-        depth = next((int(x) for x in extra if x.isdigit()), 2)
-        vf = next((f for f in (split_verdict_filter("| " + x)[1] for x in extra) if f), None)
-        probe_tree(lines, target, depth, vf)
+        if not is_tree_file(rel):
+            print("--- [Tree skeleton from /%s%s] ---" % (rel, (" | Scope: " + target) if target else ""))
+            print("\n".join(tree_branch_skeleton(rel, lines, target)))
+        else:
+            extra = parts[3:]
+            depth = next((int(x) for x in extra if x.isdigit()), 2)
+            vf = next((f for f in (split_verdict_filter("| " + x)[1] for x in extra) if f), None)
+            probe_tree(lines, target, depth, vf)
     elif mode == "check":
         check_tree(rel, lines, target)
     elif mode == "unused":

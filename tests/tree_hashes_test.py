@@ -58,6 +58,35 @@ def main():
     check("editing the description makes it count as reviewed: refreshed, not CHANGED", "[REFRESHED] 1 node(s)" in out and "CHANGED:" not in out, out)
     out = run("@PROBE %s | Check" % TREE)
     check("the refresh was saved: nothing changed and no second refresh", "0 changed since confirmed" in out and "[REFRESHED]" not in out, out)
+    nested_src = """# /demo/nested.py
+def chunky():
+    # stage 1 looping fun
+    for i in range(3):
+        # stage 1 first step of fun
+        x = i + 1
+        # stage 1 second step of fun
+        y = x * 2
+    return 0
+"""
+    with open(os.path.join(WS, "nested.py"), "w", encoding="utf-8") as f:
+        f.write(nested_src)
+    out_skel = run("@PROBE /nested.py | Tree")
+    check("code @PROBE | Tree builds nested skeleton for layered # stage comments",
+          "chunky" in out_skel and "# stage 1 looping fun" in out_skel and "    " in out_skel and "# stage 1 first step of fun" in out_skel, out_skel)
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location("hh_th", HARNESS)
+    _hh = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(_hh)
+    h_outer1 = _hh.stage_hash(nested_src, "stage 1 looping fun")
+    h_inner1 = _hh.stage_hash(nested_src, "stage 1 first step of fun")
+    h_inner2 = _hh.stage_hash(nested_src, "stage 1 second step of fun")
+    nested_mod = nested_src.replace("x = i + 1", "x = i + 99")
+    check("nested stage_hash updates outer and modified inner stage while leaving sibling inner stage unchanged",
+          h_outer1 and h_inner1 and h_inner2
+          and _hh.stage_hash(nested_mod, "stage 1 looping fun") != h_outer1
+          and _hh.stage_hash(nested_mod, "stage 1 first step of fun") != h_inner1
+          and _hh.stage_hash(nested_mod, "stage 1 second step of fun") == h_inner2,
+          (h_outer1, h_inner1, h_inner2))
     sys.exit(0 if all(RESULTS) else 1)
 
 
