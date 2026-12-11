@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): `+`/`=` (larger), `-` (smaller), and `0` (reset) in a desk tab now resize text (via Windows Terminal zoom or `SetCurrentConsoleFontEx` in standalone Windows consoles)
+
 - fix(desk): `y`/`n` and review keys now confirm a waiting script on the first press instead of requiring a second press to scroll to its end (`g` stays the separate key to jump to what waits); the bottom status bar now wraps across lines on narrow windows instead of truncating
 
 - fix(desk): a restarted desk tab now re-enters the alternate screen (`?1049h`) after a console run leaves it, instead of drawing on the main scrollback buffer without its pinned guide

@@ -8290,7 +8290,7 @@ def desk_header(session, st, width):
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
-    l2 = paint("  t tell the chat | g what waits | y/n answer | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  t tell the chat | g what waits | y/n answer | +/-/0 text | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
 
 
@@ -8389,7 +8389,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {" ": "pgdn", "b": "pgup", "\x03": "q"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxt" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxt+-0" else None)
 
 
 def desk_read_key(timeout, raw=False):
@@ -8500,6 +8500,41 @@ def desk_tui(session, ws, read_key=None, out=None):
         n = last[2] + 1 if last and last[0] == d and now - last[1] < 0.15 else 0
         st["_rep"], st["_mul"] = (d, now, n), 1 + n
 
+    base_font = [None]
+
+    def resize_text(key):
+        # Comment (decision): the owner asked for +/-/0 text resizing inside the desk tab (2026-12-11); Windows Terminal handles Ctrl+=/Ctrl+-/Ctrl+0 natively (triggered via keybd_event while focused), and standalone conhost resizes directly via SetCurrentConsoleFontEx
+        if not real or os.name != "nt":
+            return False
+        try:
+            import ctypes
+            if os.environ.get("WT_SESSION"):
+                vk = {"+": 0xBB, "-": 0xBD, "0": 0x30}[key]
+                u32 = ctypes.windll.user32
+                u32.keybd_event(0x11, 0, 0, 0)
+                u32.keybd_event(vk, 0, 0, 0)
+                u32.keybd_event(vk, 0, 2, 0)
+                u32.keybd_event(0x11, 0, 2, 0)
+                return True
+            class _COORD(ctypes.Structure):
+                _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+            class _FONT(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_ulong), ("nFont", ctypes.c_ulong), ("dwFontSize", _COORD), ("FontFamily", ctypes.c_uint), ("FontWeight", ctypes.c_uint), ("FaceName", ctypes.c_wchar * 32)]
+            k32 = ctypes.windll.kernel32
+            h_out = k32.GetStdHandle(-11)
+            info = _FONT()
+            info.cbSize = ctypes.sizeof(_FONT)
+            if not k32.GetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)):
+                return False
+            if base_font[0] is None:
+                base_font[0] = info.dwFontSize.Y or 16
+            new_y = base_font[0] if key == "0" else max(8, min(48, (info.dwFontSize.Y or 16) + (2 if key == "+" else -2)))
+            info.dwFontSize.X = 0
+            info.dwFontSize.Y = new_y
+            return bool(k32.SetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)))
+        except Exception:
+            return False
+
     def run_here(item, choice=None):
         # Comment (decision): the owner wanted a run's output appended under its script in the normal view, followed at the bottom, with the tab usable meanwhile (2026-12-10): the run is a process of its own and the tab follows its live file
         if desk_spawn_run(item, choice):
@@ -8539,6 +8574,10 @@ def desk_tui(session, ws, read_key=None, out=None):
             if key == "q":
                 return "quit"
             st.pop("note", None)
+            if key in ("+", "-", "0"):
+                resize_text(key)
+                st["_clear"] = True
+                continue
             if key == "t":
                 # Comment (decision): the owner wanted to type something to the chat from the tab, reusing the menu's tell (2026-12-10): t opens a line at the bottom, so y and n stay single keys; the chat sees it at its next run, as with --tell
                 out.write("\r\x1b[2K\x1b[?25h")
