@@ -87,6 +87,32 @@ def chunky():
           and _hh.stage_hash(nested_mod, "stage 1 first step of fun") != h_inner1
           and _hh.stage_hash(nested_mod, "stage 1 second step of fun") == h_inner2,
           (h_outer1, h_inner1, h_inner2))
+    put("docs/trees/tree_master.txt", "\n".join([
+        "# /%s/docs/trees/tree_master.txt" % proj,
+        "/%s (Root)" % proj,
+        "|-- app.py (App)",
+        "|-- nested.py (Nested demo)",
+        "    |-- chunky (Carefully written description of chunky)",
+        "        |-- # stage 1 looping fun (Custom outer stage note)",
+        "        |-- # stage 1 frist step of fun (Old typo branch that must not be deleted)",
+        "",
+    ]))
+    out_sync = run("@SESSION th | sync nested tree", "@SCOPE sync nested tree | /docs/trees/tree_master.txt", "@TREE_SYNC /nested.py")
+    tree_after = open(os.path.join(WS, "docs/trees/tree_master.txt"), encoding="utf-8").read()
+    check("@TREE_SYNC preserves existing descriptions, adds missing nested branches, keeps typo branch intact, and reports closest match",
+          "Carefully written description of chunky" in tree_after
+          and "Custom outer stage note" in tree_after
+          and "# stage 1 first step of fun (L" in tree_after
+          and "# stage 1 second step of fun (L" in tree_after
+          and "# stage 1 frist step of fun (Old typo branch that must not be deleted)" in tree_after
+          and "[UNMATCHED KEPT]" in out_sync
+          and "closest new code node: # stage 1 first step of fun" in out_sync,
+          out_sync + "\n---TREE---\n" + tree_after)
+    out_sync2 = run("@SESSION th | sync nested tree", "@TREE_SYNC /nested.py")
+    tree_after2 = open(os.path.join(WS, "docs/trees/tree_master.txt"), encoding="utf-8").read()
+    check("@TREE_SYNC is idempotent on repeat run (no duplicate branches)",
+          tree_after2.count("# stage 1 second step of fun") == 1 and tree_after2.count("# stage 1 frist step of fun") == 1,
+          out_sync2 + "\n---TREE---\n" + tree_after2)
     sys.exit(0 if all(RESULTS) else 1)
 
 

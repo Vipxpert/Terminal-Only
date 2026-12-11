@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(tree): added safe programmatic `@TREE_SYNC /code_file [| /docs/trees/tree_x.txt]` to auto-fill, sort, and nest missing definitions and layered `# stage` branches into `docs/trees/*.txt` while preserving every existing description verbatim, never deleting unmatched/typo branches, and reporting `[UNMATCHED KEPT]` with fuzzy closest-match hints
+
 - feat(tree): layered `# stage 1 ...` / `# Stage: ...` comments inside large functions now hash with indentation-aware `block_bounds` in `stage_hash`, and `@PROBE /file.py | Tree [| scope]` auto-generates a nested tree branch skeleton from existing code definitions and layered stages
 
 - feat(kb): project-relevant knowledge is now tracked inside each project at `.llm_harness/knowledge/<tech>.txt` (always active for that project), while the full global library stays in `llm_harness/knowledge/`; only a Terminal-Only owner or contributor can contribute to global knowledge (`@KB add global <tech>`, or `@KB add <tech>` inside the harness repo), and non-contributors always save project-specific entries

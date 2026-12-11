@@ -880,7 +880,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE_SYNC @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1014,6 +1014,14 @@ def parse_payload(txt):
                 path = "docs/debug/bug_%s.txt" % slug
                 P["ops"].append({"type": "new_file", "file": path, "scope": "TOP", "label": "Init debug ledger", "replace": DEBUG_SKELETON, "init": True})
                 P["probes"].append("/%s | Lines | 1-200" % path)
+        elif d == "TREE_SYNC":
+            parts = [x.strip() for x in arg.split("|") if x.strip()]
+            src = parts[0].lstrip("/") if parts else ""
+            tf = parts[1].lstrip("/") if len(parts) > 1 else ""
+            if not src:
+                P["warnings"].append("@TREE_SYNC needs a code file path, e.g. '@TREE_SYNC /src/app.py'")
+            else:
+                P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "scope": "TOP", "label": "Sync tree branch for /" + src})
         elif d == "FILE":
             cur_file = arg
         elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*(\|.*)?$", arg):
@@ -1547,6 +1555,24 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "OK", "%d line(s) removed, from line %d" % (len(gone), gone[0] + 1)
             else:
                 op["status"], op["detail"] = "OK", "line %d now: %s" % (at[0] + 1, shown if len(shown) <= 110 else shown[:110] + "...")
+        elif op["type"] == "tree_sync":
+            src = safe_rel(op.get("src") or "")
+            stext = load(src) if src else None
+            if text is None:
+                op["status"], op["detail"] = "MISMATCH", "tree file does not exist: /" + rel
+            elif stext is None:
+                op["status"], op["detail"] = "MISMATCH", "code file does not exist: /" + (op.get("src") or "?")
+            else:
+                merged, added, preserved, unmatched, err = tree_sync_branch(text.split("\n"), src, stext.split("\n"))
+                if err:
+                    op["status"], op["detail"] = "MISMATCH", err
+                else:
+                    cur[rel] = "\n".join(merged)
+                    touch(rel)
+                    op["status"] = "OK"
+                    op["detail"] = "+%d added, %d preserved, %d unmatched kept" % (len(added), preserved, len(unmatched))
+                    if unmatched:
+                        op["detail"] += "\n" + "\n".join("    " + u for u in unmatched)
         elif op["type"] == "new_file" and op.get("copy_from"):
             src = safe_rel(op["copy_from"])
             stext = load(src) if src else None
@@ -4254,14 +4280,20 @@ def print_footer_campaigns():
         n = sum(1 for v in verdicts.values() if v.get("campaign") == name)
         print("=== CAMPAIGN %s (%d area(s) with a verdict): %s ===" % (name, n, "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())))
 
-def tree_branch_skeleton(rel, lines, scope=""):
-    """Build a nested tree skeleton from a code file's definitions and layered # Stage / # Step comments, ready to paste into docs/trees/*.txt."""
+def _tree_norm_key(head):
+    h = (head or "").strip()
+    if h.startswith("#"):
+        return "#" + norm_ws(h.lstrip("#").lstrip("*-= ").strip()).lower()
+    return h.split("(")[0].strip()
+
+
+def _code_struct_tree(rel, lines, scope=""):
     lo, hi = 0, len(lines)
     if scope:
         lo, hi, note = resolve_code_scope(lines, scope)
         if note:
-            return ["--- [SCOPE NOT RESOLVED: %s] ---" % note]
-    root = {"label": os.path.basename(rel), "start": lo, "end": hi, "ind": -1, "children": []}
+            return None, note
+    root = {"label": os.path.basename(rel), "key": "", "start": lo, "end": hi, "ind": -1, "children": []}
     stack = [root]
     for i in range(lo, hi):
         ln = lines[i]
@@ -4279,9 +4311,136 @@ def tree_branch_skeleton(rel, lines, scope=""):
         end = min(end, hi)
         while len(stack) > 1 and (i >= stack[-1]["end"] or ind <= stack[-1]["ind"]):
             stack.pop()
-        node = {"label": label, "start": i, "end": end, "ind": ind, "children": []}
+        node = {"label": label, "key": _tree_norm_key(label), "start": i, "end": end, "ind": ind, "children": []}
         stack[-1]["children"].append(node)
         stack.append(node)
+    return root, None
+
+
+def tree_find_file(rel):
+    """Find the docs/trees/*.txt file that lists code file rel, or None."""
+    target = rel.replace("\\", "/").lstrip("/")
+    for t in sorted(glob.glob(os.path.join("docs", "trees", "*.txt"))):
+        lines = read_text(t).split("\n")
+        paths = tree_node_paths(lines)
+        if any(p == target for p in paths.values()):
+            return t.replace("\\", "/")
+    return None
+
+
+def tree_sync_branch(tree_lines, rel, code_lines_list):
+    """Safely merge a code file's definitions and layered # stage comments into its branch in tree_lines: preserves every existing description on matched nodes, inserts missing branches sorted in code order, and NEVER deletes unmatched/typo nodes (keeps them intact and reports them with fuzzy typo hints). -> (new_tree_lines, added, preserved_count, unmatched_reports, err)."""
+    target = rel.replace("\\", "/").lstrip("/")
+    paths = tree_node_paths(tree_lines)
+    matches = [i for i, p in paths.items() if p == target]
+    if not matches:
+        return None, [], 0, [], "file /%s has no node in this tree file yet" % target
+    file_idx = matches[0]
+    file_ind = indent_of(tree_lines[file_idx])
+    sub_end = file_idx + 1
+    while sub_end < len(tree_lines):
+        ln = tree_lines[sub_end]
+        if ln.strip() and indent_of(ln) <= file_ind:
+            break
+        sub_end += 1
+    while sub_end > file_idx + 1 and not tree_lines[sub_end - 1].strip():
+        sub_end -= 1
+
+    # Parse existing children under file_idx into a tree preserving verbatim descriptions
+    ex_root = {"ind": file_ind, "children": []}
+    ex_stack = [ex_root]
+    ex_by_key = {}
+    for i in range(file_idx + 1, sub_end):
+        ln = tree_lines[i]
+        if not ln.strip():
+            continue
+        ind = indent_of(ln)
+        _, label = tree_split(ln)
+        if not label:
+            continue
+        if " (" in label:
+            head, rest = label.split(" (", 1)
+            desc = "(" + rest
+        else:
+            head, desc = label, ""
+        key = _tree_norm_key(head)
+        en = {"label": label, "head": head.strip(), "desc": desc, "key": key, "ind": ind, "children": [], "matched": False}
+        while len(ex_stack) > 1 and ind <= ex_stack[-1]["ind"]:
+            ex_stack.pop()
+        ex_stack[-1]["children"].append(en)
+        ex_stack.append(en)
+        if key and key not in ex_by_key:
+            ex_by_key[key] = en
+
+    code_root, err = _code_struct_tree(target, code_lines_list)
+    if err:
+        return None, [], 0, [], err
+
+    added, unmatched_nodes = [], []
+    preserved = [0]
+
+    def keep_unmatched(en):
+        unmatched_nodes.append(en)
+        return {"text": en["label"], "children": [keep_unmatched(c) for c in en["children"]]}
+
+    def merge_children(code_children, ex_parent_children):
+        out_nodes = []
+        for cn in code_children:
+            ex = ex_by_key.get(cn["key"])
+            if ex is not None and not ex["matched"]:
+                ex["matched"] = True
+                preserved[0] += 1
+                text = (cn["label"] + " " + ex["desc"]).strip() if ex["desc"] else cn["label"]
+                kids = merge_children(cn["children"], ex["children"])
+            else:
+                added.append(cn)
+                text = "%s (L%d-L%d)" % (cn["label"], cn["start"] + 1, max(cn["start"] + 1, cn["end"]))
+                kids = merge_children(cn["children"], [])
+            out_nodes.append({"text": text, "children": kids})
+        for ex_c in ex_parent_children:
+            if not ex_c["matched"]:
+                out_nodes.append(keep_unmatched(ex_c))
+        return out_nodes
+
+    merged_kids = merge_children(code_root["children"], ex_root["children"])
+    # Also retain any deeply nested unmatched existing nodes whose parent wasn't walked
+    def collect_strays(nodes):
+        for en in nodes:
+            if not en["matched"] and en not in unmatched_nodes:
+                merged_kids.append(keep_unmatched(en))
+            else:
+                collect_strays(en["children"])
+    collect_strays(ex_root["children"])
+
+    rendered = []
+    base_prefix = " " * (file_ind + 4)
+
+    def emit(children, prefix):
+        for idx, ch in enumerate(children):
+            last = idx == len(children) - 1
+            branch = T_END if last else T_MID
+            rendered.append("%s%s%s" % (prefix, branch, ch["text"]))
+            emit(ch["children"], prefix + "    ")
+
+    emit(merged_kids, base_prefix)
+
+    import difflib
+    added_keys = {a["key"]: a["label"] for a in added if a["key"]}
+    unmatched_reports = []
+    for u in unmatched_nodes:
+        close = difflib.get_close_matches(u["key"], list(added_keys.keys()), n=1, cutoff=0.55) if u["key"] and added_keys else []
+        hint = "; closest new code node: %s" % added_keys[close[0]] if close else "; check for typo or remove manually"
+        unmatched_reports.append("[UNMATCHED KEPT] %s (not found in /%s — kept intact%s)" % (u["label"], target, hint))
+
+    new_lines = tree_lines[:file_idx + 1] + rendered + tree_lines[sub_end:]
+    return new_lines, [a["label"] for a in added], preserved[0], unmatched_reports, None
+
+
+def tree_branch_skeleton(rel, lines, scope=""):
+    """Build a nested tree skeleton from a code file's definitions and layered # Stage / # Step comments, ready to paste into docs/trees/*.txt."""
+    root, err = _code_struct_tree(rel, lines, scope)
+    if err:
+        return ["--- [SCOPE NOT RESOLVED: %s] ---" % err]
     out = [root["label"]]
 
     def emit(children, prefix):
@@ -4289,7 +4448,7 @@ def tree_branch_skeleton(rel, lines, scope=""):
             last = idx == len(children) - 1
             branch = T_END if last else T_MID
             out.append("%s%s%s (L%d-L%d)" % (prefix, branch, ch["label"], ch["start"] + 1, max(ch["start"] + 1, ch["end"])))
-            emit(ch["children"], prefix + ("    " if last else "    "))
+            emit(ch["children"], prefix + "    ")
 
     emit(root["children"], "")
     return out
@@ -5229,8 +5388,21 @@ def run_probe(spec):
         print_toc(lines, rel)
     elif mode == "tree":
         if not is_tree_file(rel):
-            print("--- [Tree skeleton from /%s%s] ---" % (rel, (" | Scope: " + target) if target else ""))
-            print("\n".join(tree_branch_skeleton(rel, lines, target)))
+            tf = None if target else tree_find_file(rel)
+            if tf:
+                merged, added, preserved, unmatched, err = tree_sync_branch(read_text(tf).split("\n"), rel, lines)
+                if not err:
+                    print("--- [Tree merge preview for /%s against /%s (+%d added, %d preserved, %d unmatched kept)] ---" % (rel, tf, len(added), preserved, len(unmatched)))
+                    print("\n".join(tree_branch_skeleton(rel, lines, target)))
+                    for u in unmatched:
+                        print("  " + u)
+                    print("  -> apply programmatically with: @TREE_SYNC /%s" % rel)
+                else:
+                    print("--- [Tree skeleton from /%s] ---" % rel)
+                    print("\n".join(tree_branch_skeleton(rel, lines, target)))
+            else:
+                print("--- [Tree skeleton from /%s%s] ---" % (rel, (" | Scope: " + target) if target else ""))
+                print("\n".join(tree_branch_skeleton(rel, lines, target)))
         else:
             extra = parts[3:]
             depth = next((int(x) for x in extra if x.isdigit()), 2)
@@ -19066,6 +19238,9 @@ def main():
         return
     print("  Workspace: %s | %s" % (os.path.abspath("."), mode_label()))
     globals()["RUN_WORKSPACE"] = os.path.abspath(".")
+    for _op in P["ops"]:
+        if _op.get("type") == "tree_sync" and _op.get("auto_tree") and not _op.get("file"):
+            _op["file"] = tree_find_file(_op["src"]) or "docs/trees/tree_master.txt"
     # Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
     if agent_mode() and not P.get("session") and not P.get("side"):
         hid = host_session_id()
