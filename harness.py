@@ -8965,6 +8965,13 @@ def desk_read_key(timeout, raw=False):
                 ch = msvcrt.getwch()
                 if ch in ("\x00", "\xe0"):
                     ch += msvcrt.getwch()
+                elif ch == "\x1b":
+                    # Comment (decision): ssh.exe on Windows can leave ENABLE_VIRTUAL_TERMINAL_INPUT on CONIN$, turning arrow keys into ESC[A instead of 0xE0 pairs (2026-12-11); read full VT sequences here too
+                    while len(ch) < 6 and msvcrt.kbhit():
+                        nxt = msvcrt.getwch()
+                        ch += nxt
+                        if nxt.isalpha() or nxt == "~":
+                            break
                 return desk_key_decode(ch) or ("any" if raw else None)
             if time.time() >= end:
                 return None
@@ -9221,6 +9228,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                     out.write("\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, cur_row))
                     out.write(banner + "\r\n")
                     out.flush()
+                    # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
+                    win_modes = win_console_modes() if real else None
                     raw(False)
                     shown = []
                     try:
@@ -9231,7 +9240,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                         # Comment (decision): pressing Ctrl+C during an SSH/console run delivered SIGINT to the tab process and closed the desk tab (2026-12-11); stay in the tracking view
                         print(paint("\n  interrupted (Ctrl+C): returning to the tracking view", "33"), flush=True)
                     finally:
-                        out.write("\x1b[r\x1b[?25l")
+                        if win_modes is not None:
+                            win_restore_console_modes(win_modes)
+                        out.write("\x1b[?1049h\x1b[r\x1b[?25l")
                         out.flush()
                         raw(True)
                     desk_flush_keys()
@@ -9365,6 +9376,36 @@ def _watch_short(status):
     word = "thinking" if "thinking" in status else status.split(":")[0].split(" ")[0]
     m = re.search(r"(\d+)s", status)
     return word + (" %ss" % m.group(1) if m else "")
+
+
+def win_console_modes():
+    """Snapshot Windows STD_INPUT_HANDLE and STD_OUTPUT_HANDLE console modes so an interactive child like ssh.exe cannot leave VT input/output broken. -> (in_mode, out_mode) or None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        m_in, m_out = ctypes.c_uint32(), ctypes.c_uint32()
+        ok_in = k32.GetConsoleMode(k32.GetStdHandle(-10), ctypes.byref(m_in))
+        ok_out = k32.GetConsoleMode(k32.GetStdHandle(-11), ctypes.byref(m_out))
+        return (m_in.value if ok_in else None, m_out.value if ok_out else None)
+    except Exception:
+        return None
+
+
+def win_restore_console_modes(modes):
+    """Restore Windows console input/output modes saved by win_console_modes() and re-enable VT processing."""
+    if os.name != "nt" or not modes:
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        if modes[0] is not None:
+            k32.SetConsoleMode(k32.GetStdHandle(-10), modes[0])
+        if modes[1] is not None:
+            k32.SetConsoleMode(k32.GetStdHandle(-11), modes[1] | 0x0004)
+    except Exception:
+        pass
 
 
 def _vt_on():
