@@ -7035,16 +7035,20 @@ def desk_show_window():
 def wt_hidden_pids(text=None):
     """Ids of Windows Terminal processes that run with no visible window (their main window handle is 0), from 'id handle' lines; on Windows the lines come from PowerShell's Get-Process."""
     # Comment (decision): the owner's desk tabs and even a double-clicked run.cmd opened nowhere: one WindowsTerminal.exe ran with no window and took every new tab and console (process listing, 2026-12-10)
+    # Comment (decision): an Antigravity auto-shell chat saw a visible Windows Terminal (MainWindowHandle != 0 in the owner's PowerShell) as handle 0 because a UI-isolated job/sandbox hides every process's MainWindowHandle (2026-12-11); an 'ANY 0/1' canary line skips the check when no process on the machine has a visible window handle
     if text is None:
         if os.name != "nt":
             return []
         try:
-            text = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.Id, [int64]$_.MainWindowHandle }"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
+            ps_cmd = "$p = Get-Process -ErrorAction SilentlyContinue; if ($p | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1) { 'ANY 1' } else { 'ANY 0' }; $p | Where-Object { $_.ProcessName -eq 'WindowsTerminal' } | ForEach-Object { '{0} {1}' -f $_.Id, [int64]$_.MainWindowHandle }"
+            text = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
         except (OSError, subprocess.SubprocessError):
             return []
     out = []
     for line in (text or "").splitlines():
         parts = line.split()
+        if parts == ["ANY", "0"]:
+            return []
         if len(parts) == 2 and parts[0].isdigit() and parts[1] == "0":
             out.append(int(parts[0]))
     return out
@@ -7141,6 +7145,14 @@ def desk_open(session, ws):
         return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
+    def _popen(args, flags, **kw):
+        # Comment (decision): an Antigravity auto-shell chat's fallback desk tab vanished silently ~60s after each run with no SetConsoleCtrlHandler event (2026-12-11): the host's job object killed child processes left after the command ended; breaking away from the job keeps the tab alive
+        if os.name == "nt":
+            try:
+                return subprocess.Popen(args, env=env, creationflags=flags | 0x01000000, **kw)
+            except OSError:
+                pass
+        return subprocess.Popen(args, env=env, creationflags=flags, **kw)
     wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
     if wt:
         group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
@@ -7151,18 +7163,36 @@ def desk_open(session, ws):
             print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
         try:
             # Comment (decision): Windows Terminal processes with no window kept appearing on the owner's machine (2026-12-10, 2026-12-11), each started by a desk open from a chat's run, which may itself run hidden; wt is told plainly to show its window
-            subprocess.Popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200, **desk_show_window())
+            p = _popen([wt, "-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd, 0x00000200, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **desk_show_window())
             # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
             end = time.time() + 8
             while time.time() < end:
                 rec = load_json(desk_tab_path(session), {}) or {}
                 if rec.get("pid") and pid_alive(rec["pid"]):
+                    try:
+                        p.stderr.close()
+                    except OSError:
+                        pass
                     return "wt"
+                if p.poll() not in (None, 0):
+                    break
                 time.sleep(0.3)
-        except OSError:
-            pass
+            rc = p.poll()
+            err = ""
+            if rc is not None:
+                try:
+                    err = (p.stderr.read() or b"").decode("utf-8", "replace").strip().replace("\r\n", " ").replace("\n", " ")[:200]
+                except OSError:
+                    pass
+            try:
+                p.stderr.close()
+            except OSError:
+                pass
+            desk_exit_log(session, "wt did not start the tab (exit %s%s); opening a console window" % (rc, (": " + err) if err else ""))
+        except OSError as e:
+            desk_exit_log(session, "wt could not start (%s); opening a console window" % e)
     try:
-        return subprocess.Popen(cmd, env=env, creationflags=0x00000010 | 0x00000200).pid
+        return _popen(cmd, 0x00000010 | 0x00000200, **desk_show_window()).pid
     except OSError:
         return None
 

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): desk tabs now spawn with `CREATE_BREAKAWAY_FROM_JOB` on Windows (and log `wt` exit codes/stderr on failure) so a host tool's command job object no longer kills fallback tabs silently after a run; `wt_hidden_pids` now checks a system-wide visible-window canary (`ANY 0/1`) so UI-isolated shells no longer falsely flag a visible Windows Terminal as windowless
+
 - fix(desk): a script sent to the desk whose @RUN starts ssh, sudo or another program that asks at the console now runs at the tab's console (it ran in the background, where ssh read empty passwords and quit with 255); the tab's log notes each start and, on Windows, the console event that ends it (window closed, Ctrl+C, sign-out)
 
 - feat(desk): `@DESK --take-back [<id>|all]` lets a chat take back a script or harness command still waiting in its desk tab for y or n (the newest by default); one the user has started stays, and the tab never runs a script that was taken back
