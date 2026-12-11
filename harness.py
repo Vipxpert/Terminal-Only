@@ -4043,7 +4043,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
         # Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10): a run the desk gives the console reads the console and shows its prompts there; only its standard output is recorded for the chat
         console = os.environ.get("LLM_HARNESS_CONSOLE_RUN") == "1"
-        proc = subprocess.Popen(args, stdin=None if console else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=None if console else subprocess.STDOUT, env=run_env(),
+        cin = run_console_input() if console else None
+        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=None if console else subprocess.STDOUT, env=run_env(),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
         print("  [FAILED] could not start the shell: %s" % e)
@@ -7660,6 +7661,15 @@ def desk_handle(item, stdout=None):
     return desk_act(item, key, stdout)
 
 
+def run_console_input():
+    """For a run the desk gave the console: the console itself as the command's input (CONIN$ on Windows, /dev/tty elsewhere), never the harness's own input, which is the piped script; None when there is no console to open."""
+    # Comment (decision): @DESK --run ssh to the owner's board still said 'stdin is not a terminal' (2026-12-11): the desk pipes the script into the harness, so the input the command inherited was that pipe, already at its end
+    try:
+        return open("CONIN$" if os.name == "nt" else "/dev/tty", "r")
+    except OSError:
+        return None
+
+
 def desk_console_in():
     """The input a harness command run from the desk tab answers its questions from: on Windows the console itself (CONIN$), with keys typed before it dropped; elsewhere the tab's own input (None)."""
     # Comment (decision): --trust review run from the desk tab ended at its 'choose:' with no answer, so the user could not keep (seen 2026-12-10): its input hit an end or a key left over from the approval at once; the console's own input, emptied first, waits for what the user types
@@ -8423,7 +8433,8 @@ def desk_cli():
                 rc = subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], env=dict(os.environ, LLM_HARNESS_DESK_PARENT=str(os.getpid())))
                 if rc == 0 or time.time() - t0 > 10:
                     break
-            if rc and not desk_crash_since(session, t0):
+            # Comment (decision): closing the tab's window ended its restarted code with 0x40010004, which was then reported to the chat as a failed start (2026-12-11); a closed window or Ctrl+C is no failure
+            if rc and rc not in (0x40010004, 0xC000013A, -1073741510) and not desk_crash_since(session, t0):
                 desk_crash_show(session, "the desk tab's new code did not start (exit %s); the chat's next run opens the tab again" % rc)
             sys.exit(rc)
         return

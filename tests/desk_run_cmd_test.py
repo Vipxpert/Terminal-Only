@@ -47,5 +47,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_send_run("cargo build")
 byc = dict((("ssh" in i["script"]) and "ssh" or ("cargo" in i["script"]) and "cargo" or "x", i.get("console")) for i in h.desk_pending("dr"))
 check("an off-allowlist ssh sent to the desk runs at its console, a build in the background", byc.get("ssh") is True and not byc.get("cargo"), byc)
+cin = h.run_console_input()
+check("the console is opened as a file, or None when there is none, never the harness's own input", cin is None or (hasattr(cin, "fileno") and cin is not sys.stdin), cin)
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

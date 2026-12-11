@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): a desk console run gives its command the console itself (CONIN$), not the harness's input, which is the piped script, so ssh sees a terminal and asks for the password; closing a desk tab's window is no longer reported to the chat as a failed start
+
 - fix(auto-shell): a desk run that takes the console (`@DESK --run`, or an ssh, scp, sftp, sudo or runas command sent to the desk) reads the console, so ssh can ask for the password there; only its standard output is recorded for the chat
 
 - fix(trust): while the folder is on a trusted chat's checkpoint branch, another session's commit is refused, naming the branch and the way out (keep or discard it in --trust review, or a worktree of its own), instead of landing unseen in that chat's unreviewed work
