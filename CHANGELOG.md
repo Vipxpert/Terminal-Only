@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): added two scroll-select copy modes in desk tabs — **`s`** switches to the terminal's native scrollback buffer so holding left-mouse + scrolling extends the highlight trail naturally (`Ctrl+C`/right-click to copy, `Enter` to return), and **`v`** starts in-TUI visual line selection (Up/Down/PgUp/PgDn/mouse-wheel extends the highlight across any scroll range, **`c`** copies only the selected lines, `Esc` cancels)
+
 - feat(desk): added one-key **`c`** copy in desk tabs (when not answering a `--trust review`) to copy the full ANSI-stripped on-screen entry (title, script, and complete output) straight to the clipboard without fighting alt-screen drag-selection
 
 - fix(desk): disabled Windows Terminal Alternate Scroll Mode (`?1007l`) during console/SSH runs (restored via `?1007h` on return) so touching the mouse wheel no longer injects `^[[A` arrow sequences into `ssh`/`sudo` password prompts, and skipped the discarded `print_footer()` on `LLM_HARNESS_DESK_SESSION` child runs so SSH commands return immediately to the tracking view instead of spamming L1 rules and stalling on SSHFS `git status`

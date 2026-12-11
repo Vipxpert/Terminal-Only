@@ -333,7 +333,8 @@ fr_h = h.desk_frame(st_h, "s_hist", ents_h, cols=100, lines=30)
 body_txt = "\n".join(plain(l) for l in fr_h["body"])
 check("a waiting script at the bottom keeps prior scrolling history visible above it and remains the y/n target", fr_h["top"] <= fr_h["maxtop"] and "hist 7" in body_txt and fr_h["target"] and fr_h["target"]["key"] == "a:" + w_hist["id"], (fr_h["top"], fr_h["maxtop"], fr_h["target"] and fr_h["target"]["key"]))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
-check("the pinned guide names t and +/-/0 text resize and wraps the rest of the guide at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80) and any("q close" in l for l in g80), g80)
+g80_txt = "\n".join(g80)
+check("the pinned guide names t, v/s scroll-select, +/-/0 text resize, and wraps at 80 columns", "t tell the chat" in g80_txt and "v select+scroll" in g80_txt and "s mouse-scrollback" in g80_txt and "+/-/0 text" in g80_txt and "q close" in g80_txt, g80)
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
 check("when collapsed, the top bar hides the guide line and shows h guide off", not any("t tell the chat" in l for l in g_collapsed) and any("h guide off" in l for l in g_collapsed), g_collapsed)
 check("shared guide defaults to open and h toggles it across tabs via desk_prefs.json", h.desk_guide_open({}) is True and h.desk_guide_toggle() is False and h.desk_guide_open({}) is False and h.desk_guide_toggle() is True and h.desk_key_decode("h") == "h")
@@ -353,6 +354,25 @@ try:
 finally:
     h.copy_to_clipboard = orig_clip
 check("c copies the full ANSI-stripped entry (including multi-line output) to the clipboard", copied_box and "LINE_ONE" in copied_box[0] and "LINE_THREE" in copied_box[0] and "\x1b[" not in copied_box[0] and "copied entry" in plain(buf.getvalue()), (copied_box, plain(buf.getvalue())[-200:]))
+# Verify v visual scroll-select extends across Up/Down and c copies only the selected lines
+sel_box = []
+orig_clip = h.copy_to_clipboard
+h.copy_to_clipboard = lambda txt, **kw: (sel_box.append(txt), (True, "test clipboard"))[1]
+keys = iter(["v", "up", "up", "c", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        h.desk_tui("s_copy", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.copy_to_clipboard = orig_clip
+check("v starts visual line selection, Up extends across rows, and c copies only the selected range", sel_box and "LINE_TWO" in sel_box[0] and "LINE_THREE" in sel_box[0] and "SELECTING" in plain(buf.getvalue()) and "selected line(s)" in plain(buf.getvalue()), (sel_box, plain(buf.getvalue())[-200:]))
+# Verify s dumps the view to native scrollback (leaving alt screen) and returns cleanly on Enter
+keys = iter(["s", "any", "q"])
+buf = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_tui("s_copy", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+s_out = buf.getvalue()
+check("s enters native scrollback (?1049l) with full rendered rows for mouse drag-select and returns (?1049h)", "\x1b[?1049l" in s_out and s_out.count("\x1b[?1049h") >= 2 and "LINE_THREE" in s_out, repr(s_out[:200]))
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
 check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
 toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])

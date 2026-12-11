@@ -8984,7 +8984,7 @@ def desk_header(session, st, width):
         if not st["follow"]:
             l1 += paint("  [scrolled]", "33")
         return ansi_wrap(l1, width)
-    l2 = paint("  t tell the chat | c copy entry | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  t tell the chat | v select+scroll | s mouse-scrollback | c copy | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close" + ("" if st.get("pyg") else " | i installs Pygments"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return ansi_wrap(l1, width) + ansi_wrap(l2, width)
 
 
@@ -9008,9 +9008,15 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     maxtop = max(0, len(rows) - height)
     # Comment (decision): allowing top > maxtop pushed all scrolling history off-screen into blank rows whenever a short waiting script arrived at the bottom (2026-12-11); clamp to maxtop so history stays visible above it while still scrolling up to the start of a tall script
     top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
-    body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
-    if not rows:
-        body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
+    sel = st.get("sel")
+    lo, hi = (min(sel), max(sel)) if (sel and rows) else (-1, -1)
+    def _render_body(t, h):
+        if not rows:
+            b = [""] * h
+            b[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
+            return b
+        return [("\x1b[7m" + re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", rows[t + i][2]) + "\x1b[0m") if (t + i < len(rows) and lo <= t + i <= hi) else (rows[t + i][2] if t + i < len(rows) else "") for i in range(h)]
+    body = _render_body(top, height)
     ends, win = {}, set(r[0] for r in rows[top:top + height])
     for n, r in enumerate(rows):
         ends[r[0]] = n
@@ -9022,7 +9028,9 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     target = target or (waits.get(rows[top][0]) if rows else None)
     target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
     running = next((e for e in entries if e.get("running")), None)
-    if running:
+    if sel and rows:
+        bar = paint(" SELECTING %d line(s): Up/Down/wheel extends | c copies selection | Esc or v cancels " % (hi - lo + 1), "1;7;35")
+    elif running:
         bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
     elif target:
         bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
@@ -9038,9 +9046,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
         height = max(3, lines - len(header) - len(bar_rows))
         maxtop = max(0, len(rows) - height)
         top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
-        body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
-        if not rows:
-            body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
+        body = _render_body(top, height)
         win = set(r[0] for r in rows[top:top + height])
     text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body + bar_rows[:-1]) + bar_rows[-1] + "\x1b[0m\x1b[K\x1b[J"
     return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar, "ends": ends, "win": win, "target": target}
@@ -9092,7 +9098,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthf+-0" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthfsv+-0" else None)
 
 
 def desk_read_key(timeout, raw=False):
@@ -9411,15 +9417,49 @@ def desk_tui(session, ws, read_key=None, out=None):
                 last_frame = None
                 screen(True)
                 continue
+            if key == "v" and frame["rows"]:
+                # Comment (decision): the owner wanted scroll-select copy inside the desk tab (2026-12-11); v starts/cancels visual line selection extending across scrolling, and c copies the highlighted range
+                if st.get("sel"):
+                    st["sel"] = None
+                else:
+                    cur = min(len(frame["rows"]) - 1, frame["top"] + frame["height"] - 1) if st["follow"] else frame["top"]
+                    st["sel"] = (cur, cur)
+                continue
+            if key == "esc" and st.get("sel"):
+                st["sel"] = None
+                continue
+            if key == "s" and frame["rows"]:
+                # Comment (decision): alt-screen disables native Windows Terminal mouse drag-scroll selection (2026-12-11); s dumps the view to the real main scrollback buffer so left-mouse drag + scroll works natively, then Enter returns
+                st["sel"] = None
+                screen(False)
+                out.write("\x1b[H\x1b[2J")
+                for r in frame["rows"][-2000:]:
+                    out.write(r[2] + "\x1b[0m\r\n")
+                out.flush()
+                try:
+                    any_key("native scrollback: hold left-mouse + scroll to select & copy (Ctrl+C / right-click), then press Enter to return to the desk")
+                except KeyboardInterrupt:
+                    pass
+                desk_flush_keys()
+                last_frame = None
+                screen(True)
+                continue
             if key == "c" and frame["rows"]:
-                # Comment (decision): Windows Terminal alt-screen drag-selection cannot scroll past the viewport to copy long outputs (2026-12-11); c copies the full entry (bottom visible entry when following, else top visible entry) straight to the clipboard
                 rows_f, top_f, h_f = frame["rows"], frame["top"], frame["height"]
-                pick_row = rows_f[min(len(rows_f) - 1, top_f + h_f - 1)] if st["follow"] else rows_f[top_f]
-                ent = next((e for e in frame["shown"] if e["key"] == pick_row[0]), None)
-                if ent:
-                    txt = desk_entry_plain(ent)
+                if st.get("sel"):
+                    lo, hi = min(st["sel"]), max(st["sel"])
+                    lo, hi = max(0, lo), min(len(rows_f) - 1, hi)
+                    txt = "\n".join(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", rows_f[i][2]).replace("\r", "") for i in range(lo, hi + 1))
                     ok, how = copy_to_clipboard(txt)
-                    st["note"] = ("copied entry (%d lines, %d chars) to %s" % (txt.count("\n") + 1, len(txt), how)) if ok else ("could not copy: %s" % how)
+                    st["sel"] = None
+                    st["note"] = ("copied %d selected line(s) (%d chars) to %s" % (hi - lo + 1, len(txt), how)) if ok else ("could not copy: %s" % how)
+                else:
+                    pick_row = rows_f[min(len(rows_f) - 1, top_f + h_f - 1)] if st["follow"] else rows_f[top_f]
+                    ent = next((e for e in frame["shown"] if e["key"] == pick_row[0]), None)
+                    if ent:
+                        txt = desk_entry_plain(ent)
+                        ok, how = copy_to_clipboard(txt)
+                        st["note"] = ("copied entry (%d lines, %d chars) to %s" % (txt.count("\n") + 1, len(txt), how)) if ok else ("could not copy: %s" % how)
                 continue
             if key == "i" and not st["pyg"]:
                 screen(False)
@@ -9432,7 +9472,25 @@ def desk_tui(session, ws, read_key=None, out=None):
             # Comment (decision): a held arrow key or the mouse wheel (three arrows a notch) queued one full redraw per key; the keys already waiting are applied together and the screen is drawn once
             while True:
                 accel(key)
-                desk_step(st, key, frame)
+                if st.get("sel") and key in DESK_SCROLL_KEYS and frame["rows"]:
+                    h_s, rows_s = frame["height"], frame["rows"]
+                    a_s, b_s = st["sel"]
+                    step = {"up": -1, "down": 1, "k": -1, "j": 1, "pgup": -(h_s - 1), "pgdn": h_s - 1}.get(key)
+                    if key in ("up", "down", "k", "j"):
+                        step *= max(1, min(int(st.get("_mul") or 1), h_s // 2))
+                    nb = 0 if key == "home" else (len(rows_s) - 1 if key == "end" else max(0, min(len(rows_s) - 1, b_s + (step or 0))))
+                    st["sel"] = (a_s, nb)
+                    if nb < frame["top"]:
+                        st["follow"], st["anchor"] = False, desk_anchor(rows_s, nb, frame["shown"])
+                    elif nb >= frame["top"] + h_s:
+                        nt = max(0, nb - h_s + 1)
+                        st["follow"] = nt >= frame["maxtop"]
+                        if not st["follow"]:
+                            st["anchor"] = desk_anchor(rows_s, nt, frame["shown"])
+                else:
+                    if key in ("1", "2", "3", "4", "o", "g"):
+                        st["sel"] = None
+                    desk_step(st, key, frame)
                 nxt = read_key(0) if key in DESK_SCROLL_KEYS else None
                 if nxt is None:
                     break
