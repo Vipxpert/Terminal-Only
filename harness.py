@@ -8456,10 +8456,17 @@ def desk_tui(session, ws, read_key=None, out=None):
     # Comment (decision): the restarted tab entered the full screen again, which Windows Terminal answers by wiping it, so it stayed black until the new code built its first frame and then kept rows of the old size (seen 2026-12-10, twice): a restarted tab only hides the cursor, and its first frame clears the old screen in the same write
     restarted = bool(os.environ.get("LLM_HARNESS_DESK_PARENT"))  # desk_cli sets it for the child that runs the new code
     st["_clear"] = restarted
+    keep_alt = [restarted]
 
     def screen(on):
         # Comment (decision): the owner wanted the tab named after the chat's session (2026-12-10): the title is set here too, so a tab opened before this change takes the name on its next restart
-        out.write((("\x1b]0;%s\x07" % session) + ("\x1b[?25l" if restarted else "\x1b[?1049h\x1b[?25l")) if on else "\x1b[?25h\x1b[?1049l")
+        # Comment (decision): skipping ?1049h on every screen(True) of a restarted tab left it on the main screen buffer after any console run (2026-12-11); only the initial entry skips ?1049h
+        if on:
+            enter = "\x1b[?25l" if keep_alt[0] else "\x1b[?1049h\x1b[?25l"
+            keep_alt[0] = False
+            out.write(("\x1b]0;%s\x07" % session) + enter)
+        else:
+            out.write("\x1b[?25h\x1b[?1049l")
         out.flush()
         raw(on)
 

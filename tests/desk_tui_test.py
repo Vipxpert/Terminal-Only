@@ -275,6 +275,21 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 os.environ.pop("LLM_HARNESS_DESK_PARENT")
 check("a restarted tab does not enter the full screen again (Windows Terminal wipes it) and clears the old screen in the same write as its first frame", "\x1b[?1049h" not in buf.getvalue() and "\x1b[H\x1b[2J\x1b[H" in buf.getvalue(), repr(buf.getvalue()[:60]))
+os.environ["LLM_HARNESS_DESK_PARENT"] = "1234"
+it_con = h.desk_queue("s_alt", "@SESSION s_alt | x\n@PROBE /a.txt | Lines | 1-1", os.getcwd())
+it_con["console"] = True
+h.save_json(h.desk_item_path(it_con), it_con)
+orig_act = h.desk_act
+h.desk_act = lambda item, k, **kw: "ran"
+keys = iter(["y", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        h.desk_tui("s_alt", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.desk_act = orig_act
+    os.environ.pop("LLM_HARNESS_DESK_PARENT", None)
+check("a restarted tab re-enters the full screen (?1049h) after a console run leaves it", "\x1b[?1049l" in buf.getvalue() and "\x1b[?1049h" in buf.getvalue(), repr(buf.getvalue()[:120]))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
 check("the pinned guide names t before the line is cut at 80 columns", any("t tell the chat" in l for l in g80), g80)
 keys = iter(["q"])

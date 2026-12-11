@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a restarted desk tab now re-enters the alternate screen (`?1049h`) after a console run leaves it, instead of drawing on the main scrollback buffer without its pinned guide
+
 - feat(wait): `WAITING NOW` and `STILL WAITING` banners now include the referred target session's chat URL in parentheses when one is on file
 
 - fix(desk): desk tabs now spawn with `CREATE_BREAKAWAY_FROM_JOB` on Windows (and log `wt` exit codes/stderr on failure) so a host tool's command job object no longer kills fallback tabs silently after a run; `wt_hidden_pids` now checks a system-wide visible-window canary (`ANY 0/1`) so UI-isolated shells no longer falsely flag a visible Windows Terminal as windowless
