@@ -6729,29 +6729,101 @@ def _watch_pid_path(name):
     return os.path.join(SHARED_DIR, "swarm", (name or "_all") + ".watch.json")
 
 
+def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None, log_fn=None):
+    """Shared Windows tab launcher for both desk tabs and swarm watchers: opens a Windows Terminal tab in 'group' via explorer.exe COM (escaping non-breakaway host job objects) with CREATE_BREAKAWAY_FROM_JOB and standalone console fallbacks. -> 'wt', pid, or None."""
+    env = dict(os.environ) if env is None else env
+
+    def _popen(args, flags, **kw):
+        # Comment (decision): an Antigravity auto-shell chat's fallback desk tab vanished silently after each run with no SetConsoleCtrlHandler event (2026-12-11): the host's job object killed child processes left after the command ended; breaking away from the job keeps the tab alive when allowed
+        if os.name == "nt":
+            try:
+                return subprocess.Popen(args, env=env, creationflags=flags | 0x01000000, **kw)
+            except OSError:
+                pass
+        return subprocess.Popen(args, env=env, creationflags=flags, **kw)
+
+    def _explorer_launch(exe, args):
+        # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
+        if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
+            return False
+        ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', 1) } else { exit 1 }"
+        e = dict(env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=ws)
+        try:
+            return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    wt = shutil.which("wt") if allow_wt else None
+    if wt:
+        hidden = wt_hidden_pids()
+        if hidden:
+            # Comment (decision): "new" opened a fresh window for every desk tab while the windowless process stayed (the owner saw windows pop up, 2026-12-11); a second name keeps the project's tabs together in one visible window
+            group += "-shown"
+            print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
+        wt_args = ["-w", group, "new-tab", "--title", title, "--suppressApplicationTitle"] + cmd
+        if _explorer_launch(wt, wt_args):
+            if wait_fn is None:
+                # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
+                time.sleep(1.5)
+                return "wt"
+            if wait_fn(8, None):
+                return "wt"
+            if log_fn:
+                log_fn("wt via explorer did not start the tab within 8s; trying direct launch")
+        try:
+            # Comment (decision): Windows Terminal processes with no window kept appearing on the owner's machine (2026-12-10, 2026-12-11), each started by a tab open from a chat's run, which may itself run hidden; wt is told plainly to show its window
+            p = _popen([wt] + wt_args, 0x00000200, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **desk_show_window())
+            if wait_fn is None:
+                time.sleep(1.5)
+                try:
+                    p.stderr.close()
+                except OSError:
+                    pass
+                return "wt"
+            if wait_fn(8, p):
+                try:
+                    p.stderr.close()
+                except OSError:
+                    pass
+                return "wt"
+            rc = p.poll()
+            err = ""
+            if rc is not None:
+                try:
+                    err = (p.stderr.read() or b"").decode("utf-8", "replace").strip().replace("\r\n", " ").replace("\n", " ")[:200]
+                except OSError:
+                    pass
+            try:
+                p.stderr.close()
+            except OSError:
+                pass
+            if log_fn:
+                log_fn("wt did not start the tab (exit %s%s); opening a console window" % (rc, (": " + err) if err else ""))
+        except OSError as e:
+            if log_fn:
+                log_fn("wt could not start (%s); opening a console window" % e)
+    if _explorer_launch(cmd[0], cmd[1:]):
+        if wait_fn is None:
+            return "explorer"
+        pid = wait_fn(8, None)
+        if pid:
+            return pid
+    try:
+        # Comment (constraint): CREATE_NEW_CONSOLE gives it a visible window; CREATE_NEW_PROCESS_GROUP keeps it alive after the caller's harness run ends
+        return _popen(cmd, 0x00000010 | 0x00000200, **desk_show_window()).pid
+    except OSError:
+        return None
+
+
 def _watch_spawn(name, ws):
     """Starts a watcher (swarm_watch_cli): with Windows Terminal, a worker's as a tab of one window per project and the combined view in a window of its own; otherwise in a console window of its own. -> a true value when it started, else None."""
-    import shutil, hashlib
     if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
         return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--swarm-watch"] + ([name] if name else [])
-    wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_SWARM_WT") != "0" else None
-    if wt:
-        # Comment (decision): the owner asked for every worker's watcher grouped in one window, as their own run.cmd groups its services with 'wt -w <window> new-tab --title', and the all-workers view kept apart (2026-12-09); the window name is per project, so two projects' swarms do not share a window
-        group = "llm-swarm-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8] + ("" if name else "-all")
-        try:
-            subprocess.Popen([wt, "-w", group, "new-tab", "--title", ("swarm worker " + name) if name else "swarm: all workers"] + cmd,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x00000200)
-            # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
-            time.sleep(1.5)
-            return "wt"
-        except OSError:
-            pass
-    try:
-        # Comment (constraint): CREATE_NEW_CONSOLE gives it a visible window; CREATE_NEW_PROCESS_GROUP, as for the worker itself, keeps it alive after the leader's harness run ends
-        return subprocess.Popen(cmd, creationflags=0x00000010 | 0x00000200).pid
-    except OSError:
-        return None
+    # Comment (decision): the owner asked for every worker's watcher grouped in one window, as their own run.cmd groups its services with 'wt -w <window> new-tab --title', and the all-workers view kept apart (2026-12-09); the window name is per project, so two projects' swarms do not share a window
+    group = "llm-swarm-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8] + ("" if name else "-all")
+    title = ("swarm worker " + name) if name else "swarm: all workers"
+    return win_launch_tab(group, title, cmd, ws, allow_wt=os.environ.get("LLM_HARNESS_SWARM_WT") != "0")
 
 
 def swarm_watch_open(name, w):
@@ -7145,27 +7217,8 @@ def desk_open(session, ws):
         return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
-    def _popen(args, flags, **kw):
-        # Comment (decision): an Antigravity auto-shell chat's fallback desk tab vanished silently after each run with no SetConsoleCtrlHandler event (2026-12-11): the host's job object killed child processes left after the command ended; breaking away from the job keeps the tab alive when allowed
-        if os.name == "nt":
-            try:
-                return subprocess.Popen(args, env=env, creationflags=flags | 0x01000000, **kw)
-            except OSError:
-                pass
-        return subprocess.Popen(args, env=env, creationflags=flags, **kw)
-
-    def _explorer_launch(exe, args, cwd):
-        # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
-        if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
-            return False
-        ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', 1) } else { exit 1 }"
-        e = dict(env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=cwd)
-        try:
-            return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-
     def _wait_tab(timeout=8, proc=None):
+        # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
         end = time.time() + timeout
         while time.time() < end:
             rec = load_json(desk_tab_path(session), {}) or {}
@@ -7176,51 +7229,8 @@ def desk_open(session, ws):
             time.sleep(0.3)
         return None
 
-    wt = shutil.which("wt") if os.environ.get("LLM_HARNESS_DESK_WT") != "0" else None
-    if wt:
-        group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
-        hidden = wt_hidden_pids()
-        if hidden:
-            # Comment (decision): "new" opened a fresh window for every desk tab while the windowless process stayed (the owner saw windows pop up, 2026-12-11); a second name keeps the project's desk tabs together in one visible window
-            group += "-shown"
-            print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
-        wt_args = ["-w", group, "new-tab", "--title", session, "--suppressApplicationTitle"] + cmd
-        if _explorer_launch(wt, wt_args, ws):
-            if _wait_tab(8):
-                return "wt"
-            desk_exit_log(session, "wt via explorer did not start the tab within 8s; trying direct launch")
-        try:
-            # Comment (decision): Windows Terminal processes with no window kept appearing on the owner's machine (2026-12-10, 2026-12-11), each started by a desk open from a chat's run, which may itself run hidden; wt is told plainly to show its window
-            p = _popen([wt] + wt_args, 0x00000200, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **desk_show_window())
-            # Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
-            if _wait_tab(8, p):
-                try:
-                    p.stderr.close()
-                except OSError:
-                    pass
-                return "wt"
-            rc = p.poll()
-            err = ""
-            if rc is not None:
-                try:
-                    err = (p.stderr.read() or b"").decode("utf-8", "replace").strip().replace("\r\n", " ").replace("\n", " ")[:200]
-                except OSError:
-                    pass
-            try:
-                p.stderr.close()
-            except OSError:
-                pass
-            desk_exit_log(session, "wt did not start the tab (exit %s%s); opening a console window" % (rc, (": " + err) if err else ""))
-        except OSError as e:
-            desk_exit_log(session, "wt could not start (%s); opening a console window" % e)
-    if _explorer_launch(cmd[0], cmd[1:], ws):
-        pid = _wait_tab(8)
-        if pid:
-            return pid
-    try:
-        return _popen(cmd, 0x00000010 | 0x00000200, **desk_show_window()).pid
-    except OSError:
-        return None
+    group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
+    return win_launch_tab(group, session, cmd, ws, env=env, allow_wt=os.environ.get("LLM_HARNESS_DESK_WT") != "0", wait_fn=_wait_tab, log_fn=lambda msg: desk_exit_log(session, msg))
 
 
 def desk_send(P, raw_txt):
@@ -8311,13 +8321,48 @@ def desk_find(rows, anchor, entries):
     return len(rows) - 1
 
 
+def desk_prefs_path():
+    """Shared desk UI preferences under the harness home (applies across all open desk tabs)."""
+    return os.path.join(home_dir(), "desk_prefs.json")
+
+
+def desk_guide_open(cache=None):
+    """Whether the desk's top keybinding guide is expanded (default True), cached by file mtime."""
+    p = desk_prefs_path()
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        mt = None
+    if cache is not None and "_prefs_mt" in cache and cache["_prefs_mt"] == mt:
+        return cache["_prefs_guide"]
+    val = bool((load_json(p, {}) or {}).get("guide", True)) if mt is not None else True
+    if cache is not None:
+        cache["_prefs_mt"], cache["_prefs_guide"] = mt, val
+    return val
+
+
+def desk_guide_toggle():
+    """Flip the shared desk guide preference on disk so every open desk tab collapses or expands together. -> new bool."""
+    p = desk_prefs_path()
+    prefs = load_json(p, {}) or {}
+    prefs["guide"] = not bool(prefs.get("guide", True))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    save_json(p, prefs)
+    return prefs["guide"]
+
+
 def desk_header(session, st, width):
-    """The guide pinned at the top left of the desk tab: the views, the output switch and the keys."""
+    """The guide pinned at the top left of the desk tab: the views, the output switch, the collapsible keybinding guide (default open), and the keys."""
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
-    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35")
-    l2 = paint("  t tell the chat | g what waits | y/n answer | +/-/0 text | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
-    return [ansi_wrap(l1, width)[0], ansi_wrap(l2, width)[0]]
+    guide_on = st.get("guide", True)
+    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35") + "  " + paint(" h guide %s " % ("on" if guide_on else "off"), "1;7;34" if guide_on else "34")
+    if not guide_on:
+        if not st["follow"]:
+            l1 += paint("  [scrolled]", "33")
+        return ansi_wrap(l1, width)
+    l2 = paint("  t tell the chat | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll, End follows | q close (the chat's next run reopens it)" + ("" if st.get("pyg") else " | i installs Pygments (editor colours)"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    return ansi_wrap(l1, width) + ansi_wrap(l2, width)
 
 
 def desk_frame(st, session, entries, cols=None, lines=None):
@@ -8415,7 +8460,7 @@ def desk_key_decode(seq):
     if seq[0] == "\x1b":
         return DESK_VT_KEYS.get(seq[1:]) if len(seq) > 1 else "esc"
     ch = seq.lower()
-    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxt+-0" else None)
+    return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxth+-0" else None)
 
 
 def desk_read_key(timeout, raw=False):
@@ -8578,6 +8623,10 @@ def desk_tui(session, ws, read_key=None, out=None):
                 # Comment (decision): leaving the full screen before the new code takes it again flashed the tab black (2026-12-10); a restart keeps it
                 st["_restart"] = True
                 return "restart"
+            guide_now = desk_guide_open(cache)
+            if st.get("guide") is not None and st.get("guide") != guide_now:
+                st["_clear"] = True
+            st["guide"] = guide_now
             entries = desk_entries(session, ws, cache)
             fresh = [e for e in entries if e["waiting"] and e["key"] not in st["seen"]]
             st["seen"].update(e["key"] for e in fresh)
@@ -8600,6 +8649,11 @@ def desk_tui(session, ws, read_key=None, out=None):
             if key == "q":
                 return "quit"
             st.pop("note", None)
+            if key == "h":
+                st["guide"] = desk_guide_toggle()
+                cache.pop("_prefs_mt", None)
+                st["_clear"] = True
+                continue
             if key in ("+", "-", "0"):
                 resize_text(key)
                 st["_clear"] = True

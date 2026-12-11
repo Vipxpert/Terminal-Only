@@ -294,7 +294,10 @@ finally:
     os.environ.pop("LLM_HARNESS_DESK_PARENT", None)
 check("a restarted tab re-enters the full screen (?1049h) after a console run leaves it", "\x1b[?1049l" in buf.getvalue() and "\x1b[?1049h" in buf.getvalue(), repr(buf.getvalue()[:120]))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
-check("the pinned guide names t and +/-/0 text resize before the line is cut at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80), g80)
+check("the pinned guide names t and +/-/0 text resize and wraps the rest of the guide at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80) and any("q close" in l for l in g80), g80)
+g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
+check("when collapsed, the top bar hides the guide line and shows h guide off", not any("t tell the chat" in l for l in g_collapsed) and any("h guide off" in l for l in g_collapsed), g_collapsed)
+check("shared guide defaults to open and h toggles it across tabs via desk_prefs.json", h.desk_guide_open({}) is True and h.desk_guide_toggle() is False and h.desk_guide_open({}) is False and h.desk_guide_toggle() is True and h.desk_key_decode("h") == "h")
 check("+/-/0 and = decode as text resize keys", h.desk_key_decode("+") == "+" and h.desk_key_decode("=") == "+" and h.desk_key_decode("-") == "-" and h.desk_key_decode("0") == "0")
 keys = iter(["q"])
 buf = io.StringIO()
