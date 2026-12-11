@@ -113,6 +113,18 @@ def chunky():
     check("@TREE_SYNC is idempotent on repeat run (no duplicate branches)",
           tree_after2.count("# stage 1 second step of fun") == 1 and tree_after2.count("# stage 1 frist step of fun") == 1,
           out_sync2 + "\n---TREE---\n" + tree_after2)
+    agent_env = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h-prune")
+    p_ref = subprocess.run([sys.executable, HARNESS], input=("\n".join(["@SCRIPT [P: prune-guard]", "@WORKSPACE " + WS, "@SESSION th | prune", "@TREE_SYNC /nested.py | prune", ""])).encode("utf-8"), env=agent_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    out_guard = p_ref.stdout.decode("utf-8", "replace")
+    tree_guard = open(os.path.join(WS, "docs/trees/tree_master.txt"), encoding="utf-8").read()
+    check("@TREE_SYNC | prune in auto-shell requires user confirmation and deletes nothing on its own",
+          "TREE PRUNE CONFIRMATION" in out_guard and "[REFUSED]" in out_guard and "# stage 1 frist step of fun" in tree_guard,
+          out_guard)
+    out_prune = run("@SESSION th | prune confirmed", "@TREE_SYNC /nested.py | prune")
+    tree_pruned = open(os.path.join(WS, "docs/trees/tree_master.txt"), encoding="utf-8").read()
+    check("@TREE_SYNC | prune removes confirmed-gone unmatched nodes while preserving matched descriptions",
+          "[PRUNED]" in out_prune and "# stage 1 frist step of fun" not in tree_pruned and "Carefully written description of chunky" in tree_pruned and "Custom outer stage note" in tree_pruned,
+          out_prune + "\n---TREE---\n" + tree_pruned)
     sys.exit(0 if all(RESULTS) else 1)
 
 

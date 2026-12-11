@@ -1017,11 +1017,14 @@ def parse_payload(txt):
         elif d == "TREE_SYNC":
             parts = [x.strip() for x in arg.split("|") if x.strip()]
             src = parts[0].lstrip("/") if parts else ""
-            tf = parts[1].lstrip("/") if len(parts) > 1 else ""
+            rest = parts[1:]
+            prune = any(x.lower() == "prune" for x in rest)
+            tf_parts = [x.lstrip("/") for x in rest if x.lower() != "prune"]
+            tf = tf_parts[0] if tf_parts else ""
             if not src:
                 P["warnings"].append("@TREE_SYNC needs a code file path, e.g. '@TREE_SYNC /src/app.py'")
             else:
-                P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "scope": "TOP", "label": "Sync tree branch for /" + src})
+                P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "prune": prune, "scope": "TOP", "label": ("Prune & sync" if prune else "Sync") + " tree branch for /" + src})
         elif d == "FILE":
             cur_file = arg
         elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*(\|.*)?$", arg):
@@ -1563,16 +1566,22 @@ def execute_ops(ops):
             elif stext is None:
                 op["status"], op["detail"] = "MISMATCH", "code file does not exist: /" + (op.get("src") or "?")
             else:
-                merged, added, preserved, unmatched, err = tree_sync_branch(text.split("\n"), src, stext.split("\n"))
+                do_prune = bool(op.get("prune"))
+                merged, added, preserved, unmatched, err = tree_sync_branch(text.split("\n"), src, stext.split("\n"), prune=do_prune)
                 if err:
                     op["status"], op["detail"] = "MISMATCH", err
                 else:
                     cur[rel] = "\n".join(merged)
                     touch(rel)
                     op["status"] = "OK"
-                    op["detail"] = "+%d added, %d preserved, %d unmatched kept" % (len(added), preserved, len(unmatched))
+                    if do_prune:
+                        op["detail"] = "+%d added, %d preserved, %d pruned" % (len(added), preserved, len(unmatched))
+                    else:
+                        op["detail"] = "+%d added, %d preserved, %d unmatched kept" % (len(added), preserved, len(unmatched))
                     if unmatched:
                         op["detail"] += "\n" + "\n".join("    " + u for u in unmatched)
+                        if not do_prune:
+                            op["detail"] += "\n    -> to delete confirmed-gone nodes (asks the user to confirm): @TREE_SYNC /%s | prune" % src
         elif op["type"] == "new_file" and op.get("copy_from"):
             src = safe_rel(op["copy_from"])
             stext = load(src) if src else None
@@ -4328,8 +4337,8 @@ def tree_find_file(rel):
     return None
 
 
-def tree_sync_branch(tree_lines, rel, code_lines_list):
-    """Safely merge a code file's definitions and layered # stage comments into its branch in tree_lines: preserves every existing description on matched nodes, inserts missing branches sorted in code order, and NEVER deletes unmatched/typo nodes (keeps them intact and reports them with fuzzy typo hints). -> (new_tree_lines, added, preserved_count, unmatched_reports, err)."""
+def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False):
+    """Safely merge a code file's definitions and layered # stage comments into its branch in tree_lines: preserves every existing description on matched nodes, inserts missing branches sorted in code order, and keeps unmatched/typo nodes intact unless prune=True (confirmed by the user). -> (new_tree_lines, added, preserved_count, unmatched_reports, err)."""
     target = rel.replace("\\", "/").lstrip("/")
     paths = tree_node_paths(tree_lines)
     matches = [i for i, p in paths.items() if p == target]
@@ -4399,15 +4408,19 @@ def tree_sync_branch(tree_lines, rel, code_lines_list):
             out_nodes.append({"text": text, "children": kids})
         for ex_c in ex_parent_children:
             if not ex_c["matched"]:
-                out_nodes.append(keep_unmatched(ex_c))
+                kept = keep_unmatched(ex_c)
+                if not prune:
+                    out_nodes.append(kept)
         return out_nodes
 
     merged_kids = merge_children(code_root["children"], ex_root["children"])
-    # Also retain any deeply nested unmatched existing nodes whose parent wasn't walked
+    # Also collect any deeply nested unmatched existing nodes whose parent wasn't walked
     def collect_strays(nodes):
         for en in nodes:
             if not en["matched"] and en not in unmatched_nodes:
-                merged_kids.append(keep_unmatched(en))
+                kept = keep_unmatched(en)
+                if not prune:
+                    merged_kids.append(kept)
             else:
                 collect_strays(en["children"])
     collect_strays(ex_root["children"])
@@ -4428,9 +4441,12 @@ def tree_sync_branch(tree_lines, rel, code_lines_list):
     added_keys = {a["key"]: a["label"] for a in added if a["key"]}
     unmatched_reports = []
     for u in unmatched_nodes:
-        close = difflib.get_close_matches(u["key"], list(added_keys.keys()), n=1, cutoff=0.55) if u["key"] and added_keys else []
-        hint = "; closest new code node: %s" % added_keys[close[0]] if close else "; check for typo or remove manually"
-        unmatched_reports.append("[UNMATCHED KEPT] %s (not found in /%s — kept intact%s)" % (u["label"], target, hint))
+        if prune:
+            unmatched_reports.append("[PRUNED] %s (removed from /%s branch)" % (u["label"], target))
+        else:
+            close = difflib.get_close_matches(u["key"], list(added_keys.keys()), n=1, cutoff=0.55) if u["key"] and added_keys else []
+            hint = "; closest new code node: %s" % added_keys[close[0]] if close else "; check for typo or remove manually"
+            unmatched_reports.append("[UNMATCHED KEPT] %s (not found in /%s — kept intact%s)" % (u["label"], target, hint))
 
     new_lines = tree_lines[:file_idx + 1] + rendered + tree_lines[sub_end:]
     return new_lines, [a["label"] for a in added], preserved[0], unmatched_reports, None
@@ -19270,6 +19286,28 @@ def main():
             desk_run_cmd(P, _cmd)
         if not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P.get("git_status") or P.get("git_init") or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P.get("desk") or P.get("desk_ops")):
             return print_footer(state)
+    prune_hits = []
+    for _op in P["ops"]:
+        if _op.get("type") == "tree_sync" and _op.get("prune"):
+            _tf, _src = safe_rel(_op.get("file") or ""), safe_rel(_op.get("src") or "")
+            if _tf and _src and os.path.isfile(_tf) and os.path.isfile(_src):
+                _, _, _, _unm, _err = tree_sync_branch(read_text(_tf).split("\n"), _src, read_text(_src).split("\n"), prune=True)
+                if not _err and _unm:
+                    prune_hits.extend(_unm)
+    if prune_hits:
+        print("\n=== TREE PRUNE CONFIRMATION (%d node(s) to delete) ===" % len(prune_hits))
+        for _u in prune_hits:
+            print("  " + _u)
+        if agent_mode():
+            if desk_send(P, raw_txt):
+                return print_footer(state)
+            print("  [REFUSED] @TREE_SYNC | prune deletes %d unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run." % len(prune_hits))
+            return print_footer(state)
+        elif sys.stdin is not None and sys.stdin.isatty() and not os.environ.get("LLM_HARNESS_DESK_SESSION"):
+            _ans = ask_line("Delete these %d unmatched tree node(s)? [y/N]: " % len(prune_hits))
+            if not _ans or _ans.strip().lower() not in ("y", "yes"):
+                print("  [CANCELLED] tree prune cancelled; nothing was deleted.")
+                return print_footer(state)
     # Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
     if agent_mode() and (P.get("desk_ops") or P.get("desk") or (not trusted and desk_wanted(P) and not desk_trust_elsewhere(P))) and desk_send(P, raw_txt):
         return print_footer(state)
@@ -19280,7 +19318,7 @@ def main():
         print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode, and no desk tab could open for it. Nothing was run, not even the other lines of this script." % ", ".join(P["desk_ops"]))
         print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in P["desk_ops"]))
         return print_footer(state)
-    if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())):
+    if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE", "@TREE_SYNC"} & (P.get("seen") or set())):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
         # Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
         _tr = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
