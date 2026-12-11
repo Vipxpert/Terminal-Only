@@ -880,7 +880,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE_SYNC @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1014,17 +1014,25 @@ def parse_payload(txt):
                 path = "docs/debug/bug_%s.txt" % slug
                 P["ops"].append({"type": "new_file", "file": path, "scope": "TOP", "label": "Init debug ledger", "replace": DEBUG_SKELETON, "init": True})
                 P["probes"].append("/%s | Lines | 1-200" % path)
-        elif d == "TREE_SYNC":
-            parts = [x.strip() for x in arg.split("|") if x.strip()]
-            src = parts[0].lstrip("/") if parts else ""
-            rest = parts[1:]
-            prune = any(x.lower() == "prune" for x in rest)
-            tf_parts = [x.lstrip("/") for x in rest if x.lower() != "prune"]
-            tf = tf_parts[0] if tf_parts else ""
-            if not src:
-                P["warnings"].append("@TREE_SYNC needs a code file path, e.g. '@TREE_SYNC /src/app.py'")
-            else:
+        elif d == "TREE":
+            raw_arg = arg.strip()
+            m_sub = re.match(r"^(sync|check)\s+(.*)$", raw_arg, re.I)
+            sub = m_sub.group(1).lower() if m_sub else ""
+            body = m_sub.group(2).strip() if m_sub else raw_arg
+            parts = [x.strip() for x in body.split("|") if x.strip()]
+            if not parts:
+                P["warnings"].append("@TREE needs a path or subcommand: '@TREE /file.py', '@TREE sync /file.py [| prune]', or '@TREE check /docs/trees/tree_master.txt'")
+            elif sub == "sync":
+                src = parts[0].lstrip("/")
+                rest = parts[1:]
+                prune = any(x.lower() == "prune" for x in rest)
+                tf_parts = [x.lstrip("/") for x in rest if x.lower() != "prune"]
+                tf = tf_parts[0] if tf_parts else ""
                 P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "prune": prune, "scope": "TOP", "label": ("Prune & sync" if prune else "Sync") + " tree branch for /" + src})
+            elif sub == "check":
+                P["probes"].append(" | ".join([parts[0], "Check"] + parts[1:]))
+            else:
+                P["probes"].append(" | ".join([parts[0], "Tree"] + parts[1:]))
         elif d == "FILE":
             cur_file = arg
         elif d == "NEW_FILE" and re.match(r"^\S+\s+from\s+\S+\s*(\|.*)?$", arg):
@@ -1581,7 +1589,7 @@ def execute_ops(ops):
                     if unmatched:
                         op["detail"] += "\n" + "\n".join("    " + u for u in unmatched)
                         if not do_prune:
-                            op["detail"] += "\n    -> to delete confirmed-gone nodes (asks the user to confirm): @TREE_SYNC /%s | prune" % src
+                            op["detail"] += "\n    -> to delete confirmed-gone nodes (asks the user to confirm): @TREE sync /%s | prune" % src
         elif op["type"] == "new_file" and op.get("copy_from"):
             src = safe_rel(op["copy_from"])
             stext = load(src) if src else None
@@ -5412,7 +5420,7 @@ def run_probe(spec):
                     print("\n".join(tree_branch_skeleton(rel, lines, target)))
                     for u in unmatched:
                         print("  " + u)
-                    print("  -> apply programmatically with: @TREE_SYNC /%s" % rel)
+                    print("  -> apply programmatically with: @TREE sync /%s" % rel)
                 else:
                     print("--- [Tree skeleton from /%s] ---" % rel)
                     print("\n".join(tree_branch_skeleton(rel, lines, target)))
@@ -19301,7 +19309,7 @@ def main():
         if agent_mode():
             if desk_send(P, raw_txt):
                 return print_footer(state)
-            print("  [REFUSED] @TREE_SYNC | prune deletes %d unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run." % len(prune_hits))
+            print("  [REFUSED] @TREE sync | prune deletes %d unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run." % len(prune_hits))
             return print_footer(state)
         elif sys.stdin is not None and sys.stdin.isatty() and not os.environ.get("LLM_HARNESS_DESK_SESSION"):
             _ans = ask_line("Delete these %d unmatched tree node(s)? [y/N]: " % len(prune_hits))
@@ -19318,7 +19326,7 @@ def main():
         print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode, and no desk tab could open for it. Nothing was run, not even the other lines of this script." % ", ".join(P["desk_ops"]))
         print("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: %s" % " ; ".join(ln.strip() for ln in raw_txt.splitlines() if ln.strip().split(" ", 1)[0] in P["desk_ops"]))
         return print_footer(state)
-    if agent_mode() and not trusted and ({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE", "@TREE_SYNC"} & (P.get("seen") or set())):
+    if agent_mode() and not trusted and (({"@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"} & (P.get("seen") or set())) or any(op.get("type") == "tree_sync" for op in P["ops"])):
         print("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.")
         # Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
         _tr = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}

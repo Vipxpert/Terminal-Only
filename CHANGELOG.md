@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(tree): added safe programmatic `@TREE_SYNC /code_file [| /docs/trees/tree_x.txt] [| prune]` to auto-fill, sort, and nest missing definitions and layered `# stage` branches into `docs/trees/*.txt` while preserving every existing description verbatim; unmatched/typo branches are kept and reported as `[UNMATCHED KEPT]` with fuzzy hints by default, and `| prune` deletes confirmed-gone nodes only after user confirmation (via desk tab in auto-shell even when trusted, or `y/N` at the terminal)
+- feat(tree): unified tree operations under `@TREE` (`@TREE /file.py` skeleton/preview, `@TREE check /docs/trees/tree_x.txt`, and `@TREE sync /code_file [| /docs/trees/tree_x.txt] [| prune]`); `sync` auto-fills, sorts, and nests missing definitions and layered `# stage` branches while preserving every existing description verbatim, keeping unmatched/typo branches intact as `[UNMATCHED KEPT]` with fuzzy hints, and requiring user confirmation before `| prune` deletes confirmed-gone nodes
 
 - feat(tree): layered `# stage 1 ...` / `# Stage: ...` comments inside large functions now hash with indentation-aware `block_bounds` in `stage_hash`, and `@PROBE /file.py | Tree [| scope]` auto-generates a nested tree branch skeleton from existing code definitions and layered stages
 
