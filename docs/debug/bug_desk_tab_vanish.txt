@@ -1,0 +1,12 @@
+# /llm_harness/docs/debug/bug_desk_tab_vanish.txt
+# Stage: Symptom & Target Invariant
+(replace: exact discrepancy between observed behavior and required state)
+
+# Stage: Functionality & Prerequisite Checklist
+(replace: one line per atomic prerequisite, each marked [PASS], [FAIL] or [UNVERIFIED - TEST NEXT])
+
+# Stage: Eliminated Approaches & Touched Scopes
+(replace: one line per attempt: [<ACT>-XX] | /path/file (Scope) | Hypothesis | Observed Result. Never retry anything listed here.)
+
+# Stage: Isolation & Telemetry Plan
+(replace: next diagnostic action: @XREF on a suspect symbol, @PROBE on an uninspected scope, a minimal reproduction, or a debug-log injection)
