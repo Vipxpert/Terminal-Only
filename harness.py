@@ -9367,7 +9367,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                     kept = hist_rows[-avail:] if len(hist_rows) > avail else hist_rows
                     cur_row = min(rows_n, len(hdr) + len(kept) + 1)
                     out.write("\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in hdr + kept) + "\x1b[J")
-                    out.write("\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, cur_row))
+                    # Comment (decision): in Windows Terminal's alt screen, mouse-wheel scrolling injects ^[[A/^[[B into CONIN$ via Alternate Scroll Mode (?1007h), corrupting ssh/sudo password prompts (2026-12-11); disable ?1007l during console runs and restore ?1007h on return
+                    out.write("\x1b[?1007l\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, cur_row))
                     out.write(banner + "\r\n")
                     out.flush()
                     # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
@@ -9384,7 +9385,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     finally:
                         if win_modes is not None:
                             win_restore_console_modes(win_modes)
-                        out.write("\x1b[?1049h\x1b[r\x1b[?25l")
+                        out.write("\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
                         out.flush()
                         raw(True)
                     desk_flush_keys()
@@ -19998,7 +19999,9 @@ def main():
         print_card(machine_shell((state or {}).get("shell")), os.path.abspath("."))
         print_rules_file()
     print("\n=== RUN TIME: %.1fs ===" % (time.time() - t_start))
-    print_footer(state)
+    # Comment (decision): desk-approved child runs discard everything from === THIS SESSION / === L1 CONTRACT onward when recording for the chat, and print_footer's git status stalled SSH returns for 10-30s on SSHFS while spamming L1 rules into the desk view (2026-12-11); skip it under LLM_HARNESS_DESK_SESSION
+    if not os.environ.get("LLM_HARNESS_DESK_SESSION"):
+        print_footer(state)
 
 if __name__ == "__main__":
     try:

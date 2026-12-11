@@ -98,6 +98,6 @@ for k in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION"):
     rep_env.pop(k, None)
 r1 = subprocess.run([sys.executable, HARNESS], input=rep_script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=rep_env, cwd=ws).stdout.decode("utf-8", "replace")
 r2 = subprocess.run([sys.executable, HARNESS], input=rep_script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=rep_env, cwd=ws).stdout.decode("utf-8", "replace")
-check("identical desk-approved runs execute fresh on y instead of returning manual-paste [REPLAY]", "FRESH_RUN" in r1 and "FRESH_RUN" in r2 and "[REPLAY]" not in r2, r2[-400:])
+check("identical desk-approved runs execute fresh on y instead of returning manual-paste [REPLAY] and skip discarded L1 footer", "FRESH_RUN" in r1 and "FRESH_RUN" in r2 and "[REPLAY]" not in r2 and "=== L1 CONTRACT" not in r2, r2[-400:])
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

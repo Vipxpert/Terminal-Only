@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): disabled Windows Terminal Alternate Scroll Mode (`?1007l`) during console/SSH runs (restored via `?1007h` on return) so touching the mouse wheel no longer injects `^[[A` arrow sequences into `ssh`/`sudo` password prompts, and skipped the discarded `print_footer()` on `LLM_HARNESS_DESK_SESSION` child runs so SSH commands return immediately to the tracking view instead of spamming L1 rules and stalling on SSHFS `git status`
+
 - fix(desk): desk-approved runs (`LLM_HARNESS_DESK_SESSION`) now bypass manual-paste `[REPLAY]` deduplication so pressing `y` on a repeated `@DESK --run` command (such as restarting a remote service again) always executes fresh
 
 - fix(desk): `desk_raise_window` now matches the exact session's Windows Terminal window (instead of any window sharing `WindowsTerminal.exe`'s PID), declares explicit 64-bit `HWND` `ctypes` signatures, and unlocks Windows 11 foreground focus (`VK_MENU` + `SetForegroundWindow` + `TOPMOST`/`NOTOPMOST` pop + taskbar flash) so buried desk terminals reliably surface when confirmation is needed

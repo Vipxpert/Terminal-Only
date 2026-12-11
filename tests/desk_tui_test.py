@@ -306,7 +306,7 @@ try:
 finally:
     h.desk_act = orig_act
 ssh_out = buf.getvalue()
-check("a console/SSH run stays in the tracking view with the pinned top guide and VT scroll region instead of leaving the alt screen", "DESK  chat s_ssh" in ssh_out and "\x1b[r" in ssh_out and ssh_out.count("\x1b[?1049l") == 1, repr(ssh_out[:200]))
+check("a console/SSH run stays in the tracking view with the pinned top guide, VT scroll region, and ?1007l/?1007h alt-scroll guard", "DESK  chat s_ssh" in ssh_out and "\x1b[r" in ssh_out and "\x1b[?1007l" in ssh_out and "\x1b[?1007h" in ssh_out and ssh_out.count("\x1b[?1049l") == 1, repr(ssh_out[:200]))
 it_int = h.desk_queue("s_int", "@SESSION s_int | ctrl-c test\n@RUN_BLOCK\nssh pi@10.0.0.5 sleep 10\n@END_RUN_BLOCK\n", os.getcwd())
 it_int["console"] = True
 h.save_json(h.desk_item_path(it_int), it_int)
