@@ -322,6 +322,16 @@ try:
 finally:
     h.desk_act = orig_act
 check("Ctrl+C during a console/SSH run returns to the tracking view instead of crashing the desk tab", res_int == "quit" and "\x1b[r" in buf.getvalue(), (res_int, repr(buf.getvalue()[:120])))
+# Verify a short waiting script arriving at the bottom keeps existing scrolling history visible above it (top clamped to maxtop)
+h.save_json(h.desk_feed_path("s_hist"), [{"id": "S-%d" % i, "at": float(i), "script": "@SESSION s_hist | hist %d\n@PROBE /a.py | Lines | 1-1" % i, "output": "ok"} for i in range(1, 8)])
+w_hist = h.desk_queue("s_hist", "@SESSION s_hist | ssh check\n@RUN_BLOCK\nssh pi@10.0.0.5 uptime\n@END_RUN_BLOCK\n", os.getcwd())
+w_hist["console"] = True
+h.save_json(h.desk_item_path(w_hist), w_hist)
+ents_h = h.desk_entries("s_hist", os.getcwd(), {})
+st_h = {"view": "both", "outputs": False, "follow": False, "anchor": ("a:" + w_hist["id"], 0, 0, float(w_hist["at"])), "pyg": True, "guide": True}
+fr_h = h.desk_frame(st_h, "s_hist", ents_h, cols=100, lines=30)
+body_txt = "\n".join(plain(l) for l in fr_h["body"])
+check("a waiting script at the bottom keeps prior scrolling history visible above it and remains the y/n target", fr_h["top"] <= fr_h["maxtop"] and "hist 7" in body_txt and fr_h["target"] and fr_h["target"]["key"] == "a:" + w_hist["id"], (fr_h["top"], fr_h["maxtop"], fr_h["target"] and fr_h["target"]["key"]))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
 check("the pinned guide names t and +/-/0 text resize and wraps the rest of the guide at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80) and any("q close" in l for l in g80), g80)
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]

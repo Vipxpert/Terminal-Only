@@ -2535,7 +2535,8 @@ def desk_deliver_done_runs(host, already_ids):
         done = load_json(p, None)
         if not isinstance(done, dict) or done.get("state") != "ran":
             continue
-        if host in (done.get("seen") or []) or now - float(done.get("at") or 0) >= 86400:
+        # Comment (decision): a 24h fallback replayed hours-old .done.json runs from before this feature existed (2026-12-11); 15m covers any desk_wait timeout/follow-up without replaying stale history
+        if host in (done.get("seen") or []) or now - float(done.get("at") or 0) >= 900:
             continue
         raw_lines = done.get("output") or []
         plain = []
@@ -8870,17 +8871,20 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     waiting = [e for e in entries if e["waiting"]]
     height = max(3, lines - len(header) - 1)
     maxtop = max(0, len(rows) - height)
-    top = maxtop if st["follow"] else max(0, min(len(rows) - 1, desk_find(rows, st.get("anchor"), shown)))
+    # Comment (decision): allowing top > maxtop pushed all scrolling history off-screen into blank rows whenever a short waiting script arrived at the bottom (2026-12-11); clamp to maxtop so history stays visible above it while still scrolling up to the start of a tall script
+    top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
     body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
     if not rows:
         body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
     ends, win = {}, set(r[0] for r in rows[top:top + height])
     for n, r in enumerate(rows):
         ends[r[0]] = n
-    # Comment (invariant): y and n act on the waiting script that owns the top row of the screen, else one whose first line is on screen, never one seen only by its tail; a script that arrives or g brings up is put at the top (the view may scroll past the end for it), and the bar names it
+    # Comment (invariant): y and n act on the anchored waiting script when its first line is on screen, else the one owning the top row, else one whose first line is on screen, never one seen only by its tail; the bar names it
     heads = set(r[0] for r in rows[top:top + height] if r[1] == 0)
     waits = {e["key"]: e for e in shown if e["waiting"]}
-    target = waits.get(rows[top][0]) if rows else None
+    anc_key = (st.get("anchor") or (None,))[0] if not st["follow"] else None
+    target = waits.get(anc_key) if (anc_key and anc_key in heads) else None
+    target = target or (waits.get(rows[top][0]) if rows else None)
     target = target or next((e for e in shown if e["waiting"] and e["key"] in heads), None)
     running = next((e for e in entries if e.get("running")), None)
     if running:
@@ -8898,7 +8902,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     if len(bar_rows) > 1:
         height = max(3, lines - len(header) - len(bar_rows))
         maxtop = max(0, len(rows) - height)
-        top = maxtop if st["follow"] else max(0, min(len(rows) - 1, desk_find(rows, st.get("anchor"), shown)))
+        top = maxtop if st["follow"] else max(0, min(maxtop, desk_find(rows, st.get("anchor"), shown)))
         body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
         if not rows:
             body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
@@ -9202,13 +9206,20 @@ def desk_tui(session, ws, read_key=None, out=None):
                     run_here(item)
                     continue
                 if item.get("console"):
-                    # Comment (decision): leaving the alt screen via screen(False) dropped the fixed top guide and snapped back without showing the result (2026-12-11); keep console/SSH runs inside the tracking view below the pinned guide via a VT scroll region, then expand outputs and anchor on the completed entry so its output stays appended in view
+                    # Comment (decision): wiping the screen with \x1b[2J hid all scrolling history during a console/SSH run (2026-12-11); keep the pinned header and existing body rows in view, append the running banner and live output directly below them inside the VT scroll region, and follow the bottom on return so history and output stay together
                     cols, rows_n = shutil.get_terminal_size((100, 30))
-                    hdr = desk_header(session, st, max(20, cols - 1))
+                    hdr = frame["header"]
+                    hist_rows = list(frame["body"])
+                    while hist_rows and not hist_rows[-1].strip():
+                        hist_rows.pop()
                     banner = paint("=== running %s from chat %s as you; answer any prompt here ===" % (desk_item_summary(item), session), "1;36")
-                    scroll_top = min(rows_n, len(hdr) + 2)
-                    out.write("\x1b[H\x1b[2J" + "\r\n".join(hdr + [banner]) + "\r\n")
-                    out.write("\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, scroll_top))
+                    scroll_top = min(rows_n, len(hdr) + 1)
+                    avail = max(1, rows_n - len(hdr) - 1)
+                    kept = hist_rows[-avail:] if len(hist_rows) > avail else hist_rows
+                    cur_row = min(rows_n, len(hdr) + len(kept) + 1)
+                    out.write("\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in hdr + kept) + "\x1b[J")
+                    out.write("\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, cur_row))
+                    out.write(banner + "\r\n")
                     out.flush()
                     raw(False)
                     shown = []
@@ -9225,7 +9236,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                         raw(True)
                     desk_flush_keys()
                     st["outputs"] = True
-                    st["follow"], st["anchor"] = False, (target["key"], 0, 0, float(item.get("at") or 0))
+                    st["follow"] = True
                     st["_clear"] = True
                     last_frame = None
                     continue
