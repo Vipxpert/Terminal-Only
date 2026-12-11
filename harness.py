@@ -4044,7 +4044,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         # Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10): a run the desk gives the console reads the console and shows its prompts there; only its standard output is recorded for the chat
         console = os.environ.get("LLM_HARNESS_CONSOLE_RUN") == "1"
         cin = run_console_input() if console else None
-        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=None if console else subprocess.STDOUT, env=run_env(),
+        cout = run_console_output() if console else None
+        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=cout if console else subprocess.STDOUT, env=run_env(),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
         print("  [FAILED] could not start the shell: %s" % e)
@@ -7661,6 +7662,27 @@ def desk_handle(item, stdout=None):
     return desk_act(item, key, stdout)
 
 
+DESK_RUN_FAILED_RE = re.compile(r"-> exited with code|\[(FAILED|REFUSED)\]")
+
+
+def desk_exit_log(session, why):
+    """One line per end of a desk tab (its process, the time, why), kept next to its record, so an end that shows no error can still be traced."""
+    # Comment (decision): another project's tab ended with '[process exited with code 1]' right after a console run, leaving no error and no crash file (2026-12-11)
+    try:
+        with open(os.path.join(desk_dir(), "_tab_%s.log" % desk_name(session)), "a", encoding="utf-8") as f:
+            f.write("%s pid %s: %s\n" % (time.strftime("%m-%d %H:%M:%S"), os.getpid(), why))
+    except OSError:
+        pass
+
+
+def run_console_output():
+    """For a run the desk gave the console: the console itself for the command's error output and prompts (CONOUT$ on Windows, /dev/tty elsewhere), so a password prompt shows while the standard output is captured; None when there is none."""
+    try:
+        return open("CONOUT$" if os.name == "nt" else "/dev/tty", "w")
+    except OSError:
+        return None
+
+
 def run_console_input():
     """For a run the desk gave the console: the console itself as the command's input (CONIN$ on Windows, /dev/tty elsewhere), never the harness's own input, which is the piped script; None when there is no console to open."""
     # Comment (decision): @DESK --run ssh to the owner's board still said 'stdin is not a terminal' (2026-12-11): the desk pipes the script into the harness, so the input the command inherited was that pipe, already at its end
@@ -8354,8 +8376,15 @@ def desk_tui(session, ws, read_key=None, out=None):
                     continue
                 screen(False)
                 print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]) if item.get("argv") else "its command", session), "1;36"))
-                desk_act(item, "y")
-                any_key("press Enter to go back to the desk")
+                if item.get("console"):
+                    # Comment (decision): the owner wanted a console run in a space of its own that returns to the view by itself when it ends, its output appended under it (2026-12-11); a failed run still waits for Enter, so its error can be read
+                    shown = []
+                    desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l), shown.append(l)))
+                    if any(DESK_RUN_FAILED_RE.search(l) for l in shown):
+                        any_key("the command failed: press Enter to go back to the desk, where its output stays under it")
+                else:
+                    desk_act(item, "y")
+                    any_key("press Enter to go back to the desk")
                 screen(True)
                 continue
             if key == "i" and not st["pyg"]:
@@ -8414,8 +8443,13 @@ def desk_cli():
             desk_offer_pygments()
             outcome = desk_tui(session, os.getcwd())
         except Exception:
+            desk_exit_log(session, "error: " + __import__("traceback").format_exc().strip().splitlines()[-1])
             desk_crash_show(session, __import__("traceback").format_exc())
             sys.exit(1)
+        except BaseException as e:
+            desk_exit_log(session, "ended by %r" % e)
+            raise
+        desk_exit_log(session, "the view ended: %s" % outcome)
         if outcome == "restart":
             # Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
             # Comment (decision): the record lost its pid while the new code started, and a chat's run in that gap opened a second tab (seen 2026-12-10); the pid stays, and the child, told its parent, takes the record over
@@ -8434,6 +8468,7 @@ def desk_cli():
                 if rc == 0 or time.time() - t0 > 10:
                     break
             # Comment (decision): closing the tab's window ended its restarted code with 0x40010004, which was then reported to the chat as a failed start (2026-12-11); a closed window or Ctrl+C is no failure
+            desk_exit_log(session, "the restarted code ended with exit %s" % rc)
             if rc and rc not in (0x40010004, 0xC000013A, -1073741510) and not desk_crash_since(session, t0):
                 desk_crash_show(session, "the desk tab's new code did not start (exit %s); the chat's next run opens the tab again" % rc)
             sys.exit(rc)
