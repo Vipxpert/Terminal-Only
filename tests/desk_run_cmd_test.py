@@ -72,7 +72,7 @@ finally:
     os.environ.pop("LLM_HARNESS_CONSOLE_RUN", None)
     h.run_console_input, h.run_console_output = orig_cin, orig_cout
 mirrored_txt = "".join(mirrored_parts)
-check("console run captures both stdout and stderr and mirrors stderr live to console output", "OUT_LINE" in cap.getvalue() and "ERR_LINE" in cap.getvalue() and "ERR_LINE" in mirrored_txt, (cap.getvalue(), mirrored_txt))
+check("console run captures both stdout and stderr and mirrors both live to console output (so remote sudo prompts show immediately)", "OUT_LINE" in cap.getvalue() and "ERR_LINE" in cap.getvalue() and "OUT_LINE" in mirrored_txt and "ERR_LINE" in mirrored_txt, (cap.getvalue(), mirrored_txt))
 # Verify desk_ensure_user_run records captured output into user_runs.json so user_runs_line and desk_run_recorded both see it
 fake_item = {"id": "9999-test-fallback", "session": "dr"}
 h.desk_ensure_user_run(fake_item, ws, ["\x1b[1;36m=== RUN: ssh pi ===\x1b[0m", "  [Bluetooth Daemon] active", "=== THIS SESSION: dr ==="], "the chat's script 9999-test-fallback, approved with y in its desk tab")

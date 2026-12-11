@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): `LLM_HARNESS_CONSOLE_RUN` now mirrors `stdout` as well as `stderr` live to `CONOUT$` so remote PTY prompts from `ssh -t` (such as `[sudo] password for ...:`) appear immediately instead of hanging silently while the desk tab waits for the command to finish; hardened 64-bit `HANDLE` console mode restoration and input buffer flush on Windows
+
 - fix(desk): `desk_act` now kills the child process and removes its `.claim` file on `Ctrl+C` (`KeyboardInterrupt`), preventing a zombie `RUNNING` lock that blocks `y`/`n` on subsequent queued scripts
 
 - feat(desk): desk tabs now automatically surface their terminal window (restoring if minimized, bringing to the foreground with taskbar flash + bell fallback) whenever a new prompt arrives waiting for `y`/`n`/review approval; toggleable across all open tabs with `f` (`f pop on/off`, stored in `desk_prefs.json`, default on)

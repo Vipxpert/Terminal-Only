@@ -4170,7 +4170,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         return
     try:
         if console:
-            out_chunks, err_chunks = [], []
+            import threading
+            out_chunks, err_chunks, cout_lock = [], [], threading.Lock()
             def _drain_stream(stream, chunks, mirror):
                 fd = stream.fileno()
                 while True:
@@ -4182,13 +4183,14 @@ def run_command(cmd, timeout, shell, explicit=True):
                         break
                     chunks.append(chunk)
                     if mirror is not None:
-                        try:
-                            mirror.write(chunk.decode("utf-8", "replace"))
-                            mirror.flush()
-                        except OSError:
-                            pass
-            import threading
-            t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, out_chunks, None), daemon=True)
+                        with cout_lock:
+                            try:
+                                mirror.write(chunk.decode("utf-8", "replace"))
+                                mirror.flush()
+                            except OSError:
+                                pass
+            # Comment (decision): ssh -t forwards remote PTY prompts like '[sudo] password for ...:' over stdout, not stderr (2026-12-11); mirroring stdout live to CONOUT$ shows them immediately instead of hanging silently while desk_tui appears frozen
+            t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, out_chunks, cout), daemon=True)
             t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, err_chunks, cout), daemon=True)
             t_out.start()
             t_err.start()
@@ -9502,26 +9504,33 @@ def win_console_modes():
         return None
     try:
         import ctypes
+        from ctypes import wintypes
         k32 = ctypes.windll.kernel32
-        m_in, m_out = ctypes.c_uint32(), ctypes.c_uint32()
-        ok_in = k32.GetConsoleMode(k32.GetStdHandle(-10), ctypes.byref(m_in))
-        ok_out = k32.GetConsoleMode(k32.GetStdHandle(-11), ctypes.byref(m_out))
+        k32.GetStdHandle.restype = wintypes.HANDLE
+        m_in, m_out = wintypes.DWORD(), wintypes.DWORD()
+        ok_in = k32.GetConsoleMode(wintypes.HANDLE(k32.GetStdHandle(-10)), ctypes.byref(m_in))
+        ok_out = k32.GetConsoleMode(wintypes.HANDLE(k32.GetStdHandle(-11)), ctypes.byref(m_out))
         return (m_in.value if ok_in else None, m_out.value if ok_out else None)
     except Exception:
         return None
 
 
 def win_restore_console_modes(modes):
-    """Restore Windows console input/output modes saved by win_console_modes() and re-enable VT processing."""
+    """Restore Windows console input/output modes saved by win_console_modes(), clear stale VT input flags, flush console input, and re-enable VT output processing."""
     if os.name != "nt" or not modes:
         return
     try:
         import ctypes
+        from ctypes import wintypes
         k32 = ctypes.windll.kernel32
+        k32.GetStdHandle.restype = wintypes.HANDLE
+        h_in = wintypes.HANDLE(k32.GetStdHandle(-10))
+        h_out = wintypes.HANDLE(k32.GetStdHandle(-11))
         if modes[0] is not None:
-            k32.SetConsoleMode(k32.GetStdHandle(-10), modes[0])
+            k32.SetConsoleMode(h_in, modes[0] & ~0x0200)
+            k32.FlushConsoleInputBuffer(h_in)
         if modes[1] is not None:
-            k32.SetConsoleMode(k32.GetStdHandle(-11), modes[1] | 0x0004)
+            k32.SetConsoleMode(h_out, modes[1] | 0x0004)
     except Exception:
         pass
 
