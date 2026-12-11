@@ -7402,7 +7402,7 @@ def desk_send_cmd(P, args):
     print("  [DESK] the harness command '%s' went to the tab 'chat %s' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console." % (args, session))
     res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
     if res is None:
-        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command.")
+        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back).")
     elif res.get("state") == "ran":
         print("  [DESK] the user ran it with y (exit %s); %s" % (res.get("exit"), "its output is in this footer under THE USER RAN AT THEIR TERMINAL" if desk_run_recorded(item) else "its output was not recorded: ask the user what it showed"))
     else:
@@ -7497,7 +7497,7 @@ def desk_run_cmd(P, cmd):
     print("  [DESK] the command went to the tab 'chat %s' of this project's desk window; on y it runs there as the user, at their console (outside any sandbox: it may ask them for a password and reaches their network), or n cancels it." % session)
     res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
     if res is None:
-        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command.")
+        print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back).")
     elif res.get("state") == "ran":
         print("  [DESK] the user ran it with y (exit %s); %s" % (res.get("exit"), "its output is in this footer under THE USER RAN AT THEIR TERMINAL" if desk_run_recorded(item) else "its output was not recorded: ask the user what it showed"))
     else:
@@ -7514,7 +7514,7 @@ def desk_send_run(cmd):
     aim = ((load_json(sessions_path(), {}) or {}).get(session) or {}).get("aim") or "a command the user runs"
     if desk_put(session, "@SESSION %s | %s\n@RUN_BLOCK\n%s\n@END_RUN_BLOCK\n" % (session, aim, cmd), ws, {"console": True} if desk_needs_console(cmd) else None) is None:
         return False
-    print("  [DESK] this command went on its own to the tab 'chat %s' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again." % session)
+    print("  [DESK] this command went on its own to the tab 'chat %s' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again (to take it back before the user answers: @DESK --take-back)." % session)
     return True
 
 
