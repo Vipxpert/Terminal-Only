@@ -9386,11 +9386,30 @@ def desk_tui(session, ws, read_key=None, out=None):
                     # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
                     win_modes = win_console_modes() if real else None
                     raw(False)
-                    shown = []
                     try:
-                        desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
-                        if any(DESK_RUN_FAILED_RE.search(l) for l in shown):
-                            any_key("the command failed: press Enter to return to the tracking view (its output stays under it)")
+                        while True:
+                            shown = []
+                            desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
+                            if not any(DESK_RUN_FAILED_RE.search(l) for l in shown):
+                                break
+                            # Comment (decision): missed SSH passwords or 120s sshd LoginGraceTime disconnects left the user waiting for the chat to resend the script (2026-12-11); offer instant r/y retry right here
+                            print(paint("  the command failed (e.g. missed password / SSH timeout): type r (or y) + Enter to retry now, or Enter to return to the desk", "1;7"))
+                            sys.stdout.flush()
+                            if real:
+                                raw(False)
+                                ans = (ask_line("  retry? [r/Enter]: ") or "").strip().lower()
+                                retry = ans in ("r", "y")
+                            else:
+                                k_ret = read_key(1.0)
+                                retry = k_ret in ("r", "y")
+                            if not retry:
+                                break
+                            for _p in (desk_result_path(item), desk_result_path(item) + ".claim"):
+                                try:
+                                    os.remove(_p)
+                                except OSError:
+                                    pass
+                            print("\n" + paint("=== retrying %s from chat %s ===" % (desk_item_summary(item), session), "1;36"), flush=True)
                     except KeyboardInterrupt:
                         # Comment (decision): pressing Ctrl+C during an SSH/console run delivered SIGINT to the tab process and closed the desk tab (2026-12-11); stay in the tracking view
                         print(paint("\n  interrupted (Ctrl+C): returning to the tracking view", "33"), flush=True)

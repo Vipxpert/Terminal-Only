@@ -373,6 +373,27 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s_copy", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
 s_out = buf.getvalue()
 check("s enters native scrollback (?1049l) with full rendered rows for mouse drag-select and returns (?1049h)", "\x1b[?1049l" in s_out and s_out.count("\x1b[?1049h") >= 2 and "LINE_THREE" in s_out, repr(s_out[:200]))
+# Verify r on a failed console/SSH run immediately retries desk_act without waiting for the chat to resend
+it_ret = h.desk_queue("s_retry", "@SESSION s_retry | ssh retry\n@RUN_BLOCK\nssh -t pi@10.0.0.5 uptime\n@END_RUN_BLOCK\n", os.getcwd())
+it_ret["console"] = True
+h.save_json(h.desk_item_path(it_ret), it_ret)
+attempts = []
+orig_act = h.desk_act
+def _flaky_act(item, k, **kw):
+    attempts.append(k)
+    prog = kw.get("progress")
+    if prog:
+        prog("  -> exited with code 255: Connection closed" if len(attempts) == 1 else "  [exit 0 | 1.0s]")
+    return "ran"
+h.desk_act = _flaky_act
+keys = iter(["y", "r", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        h.desk_tui("s_retry", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.desk_act = orig_act
+check("r on a failed console/SSH run immediately retries desk_act", len(attempts) == 2, attempts)
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
 check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
 toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])

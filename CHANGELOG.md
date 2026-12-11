@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): failed console/SSH runs (such as a missed password or `sshd` `LoginGraceTime` disconnect) now offer an instant **`r`** (or **`y`**) + `Enter` retry right in the desk tab, clearing the failed result and re-running the script immediately without waiting for the chat to resend it
+
 - feat(desk): added two scroll-select copy modes in desk tabs — **`s`** switches to the terminal's native scrollback buffer so holding left-mouse + scrolling extends the highlight trail naturally (`Ctrl+C`/right-click to copy, `Enter` to return), and **`v`** starts in-TUI visual line selection (Up/Down/PgUp/PgDn/mouse-wheel extends the highlight across any scroll range, **`c`** copies only the selected lines, `Esc` cancels)
 
 - feat(desk): added one-key **`c`** copy in desk tabs (when not answering a `--trust review`) to copy the full ANSI-stripped on-screen entry (title, script, and complete output) straight to the clipboard without fighting alt-screen drag-selection
