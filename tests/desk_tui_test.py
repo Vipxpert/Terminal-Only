@@ -300,6 +300,8 @@ check("when collapsed, the top bar hides the guide line and shows h guide off", 
 check("shared guide defaults to open and h toggles it across tabs via desk_prefs.json", h.desk_guide_open({}) is True and h.desk_guide_toggle() is False and h.desk_guide_open({}) is False and h.desk_guide_toggle() is True and h.desk_key_decode("h") == "h")
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
 check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
+toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])
+check("Signature TOC lines (L4104: def ...) are syntax-highlighted in desk output", any("L4104:" in l and "\x1b[" in l and "def" in l and "wsl_launcher" in l for l in toc_colored), toc_colored)
 h.save_json(h.desk_feed_path("s_sort"), [{"id": "S-1", "at": 100.0, "script": "@SESSION s_sort | run\n@PROBE /a.py | Lines | 1-1", "output": "ok"}])
 w_sort = h.desk_queue("s_sort", "@SESSION s_sort | ask\n@FILE /a.py", os.getcwd())
 w_sort["at"] = 1.0

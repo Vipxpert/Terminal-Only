@@ -7368,6 +7368,10 @@ def desk_color_output(lines):
             out.append(paint("  " + raw, "2"))
             in_code = True
             continue
+        if probe_path and re.match(r"^---\s*\[(?:SCOPE NOT RESOLVED|Signature TOC)", s):
+            flush()
+            out.append(paint("  " + raw, "33"))
+            continue
         if in_code and (s.startswith("===") or re.match(r"^---\s*\[", s) or re.match(r"^\(\d+\.\d+s\)$", s) or s.startswith("[REVISIT] ")):
             flush()
             if s.startswith("==="):
@@ -7376,7 +7380,16 @@ def desk_color_output(lines):
             continue
         if in_code:
             buf.append(raw)
+        elif probe_path and not s.startswith("==="):
+            m_toc = re.match(r"^(\s*)(L\d+:)(\s+)(.*)$", raw)
+            if m_toc:
+                sig = code_lines([m_toc.group(4)], probe_path)[0]
+                out.append("  " + m_toc.group(1) + paint(m_toc.group(2), "2;33") + m_toc.group(3) + sig)
+                continue
+            out.append(paint_line("  " + raw))
         else:
+            if s.startswith("==="):
+                probe_path = None
             out.append(paint_line("  " + raw))
     flush()
     return out
@@ -17846,44 +17859,76 @@ def dirs_reachable(paths, wait=1.5):
     return dict((p, got.get(p)) for p in paths)
 
 
+def menu_page(title, subtitle="", detail=""):
+    """Draw a clean page header for the interactive run.cmd/run.sh menu, clearing the terminal when interactive so each screen feels page-like like the desk tab."""
+    width = max(40, min(88, shutil.get_terminal_size((88, 30))[0] - 2))
+    if sys.stdout.isatty():
+        sys.stdout.write("\x1b]0;llm_harness - %s\x07\x1b[H\x1b[2J" % title)
+        sys.stdout.flush()
+    print(paint(" LLM_HARNESS  %s " % title, "1;7") + (("  " + paint(subtitle, "36")) if subtitle else ""))
+    if detail:
+        print(paint("  " + detail, "2"))
+    print(paint("-" * width, "2"))
+
+
+def menu_pause():
+    """Pause after a menu action's output when running interactively so the user can read it before the menu page redraws."""
+    if sys.stdout.isatty():
+        ask_line(paint("\n  press Enter to return to the menu ", "2"))
+
+
 def menu_projects():
     """The project list: -> the folder the user chose or pasted, or None to quit."""
+    notice = ""
     while True:
         listed = merge_project_entries((load_json(projects_path(), {}) or {}).get("projects") or {})
         # Comment (decision): the owner's menu stayed black for minutes, stuck in os.path.isdir on one listed folder (traceback, 2026-12-09); a folder that does not answer in time stays listed, marked, instead of holding the whole menu
         reach = dirs_reachable(list(listed))
         known = sorted(((p, r) for p, r in listed.items() if reach.get(p) is not False), key=lambda kv: -float(kv[1].get("last_used") or 0))
-        print("\nllm_harness v%s | projects" % VERSION)
+        menu_page("v%s | projects" % VERSION, "%d project(s)" % len(known) if known else "no projects yet")
+        if notice:
+            print("  " + notice + "\n")
+            notice = ""
+        print(paint("  PROJECTS", "1;36"))
         if known:
             for i, (p, r) in enumerate(known, 1):
-                print("  %d) %s   (last used %s)%s" % (i, p, ago_text(r.get("last_used")), "" if reach.get(p) else "   [not reachable right now: a network, sleeping or removed drive?]"))
+                warn = "" if reach.get(p) else ("   " + paint("[not reachable right now: a network, sleeping or removed drive?]", "33"))
+                print("  %s %s  %s%s" % (paint("%2d)" % i, "1;36"), p, paint("(last used %s)" % ago_text(r.get("last_used")), "2"), warn))
         else:
-            print("  no project used yet: paste a project folder path to start")
-        print("  p) paste a project folder path     s) paste mode, for windows that cannot paste a script     u) pull and update the harness     q) quit")
+            print(paint("  no project used yet: paste a project folder path to start", "2"))
+        print("\n" + paint("  ACTIONS", "1;35"))
+        print("  %s paste a project folder path" % paint(" p)", "1;33"))
+        print("  %s paste mode, for windows that cannot paste a script" % paint(" s)", "1;33"))
+        print("  %s pull and update the harness" % paint(" u)", "1;33"))
+        print("  %s quit\n" % paint(" q)", "1;31"))
         if _LAUNCH_WATCH:
             import faulthandler
             faulthandler.cancel_dump_traceback_later()
             del _LAUNCH_WATCH[:]
-        ans = ask_line("choose: ")
+        ans = ask_line(paint("choose: ", "1;36"))
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return None
         if ans.lower() == "s":
             run_clipboard_script()
+            menu_pause()
             continue
         if ans.lower() == "u":
             if update_install() == 0:
                 # Comment (constraint): this menu is the code loaded before the update; chats load harness.py afresh on every call, so only the menu needs a restart
-                print("  UPDATED: chats run the new harness from their next call; restart run.cmd (run.sh) for the new menu")
+                print(paint("  UPDATED: chats run the new harness from their next call; restart run.cmd (run.sh) for the new menu", "32"))
+            menu_pause()
             continue
         if ans.isdigit() and 1 <= int(ans) <= len(known):
             pick = known[int(ans) - 1][0]
             if not dirs_reachable([pick]).get(pick):
-                print("  %s does not answer right now (its drive may be disconnected or asleep); connect it and choose it again" % pick)
+                msg = "%s does not answer right now (its drive may be disconnected or asleep); connect it and choose it again" % pick
+                print("  " + paint(msg, "33"))
+                notice = paint(msg, "33")
                 continue
             return pick
         path = ans
         if ans.lower() == "p":
-            path = ask_line("project folder path: ")
+            path = ask_line(paint("project folder path: ", "1;36"))
             if path is None:
                 return None
         path = path.strip().strip('"')
@@ -17892,7 +17937,8 @@ def menu_projects():
         full = os.path.abspath(os.path.expanduser(path))
         if os.path.isdir(full):
             return full
-        print("  not a folder: %s" % full)
+        notice = paint("not a folder: %s" % full, "1;31")
+        print("  " + notice)
 
 def menu_sessions():
     """Print this project's sessions, newest first, with the chat URL of each. -> their names in the order printed."""
@@ -18089,55 +18135,79 @@ def menu_project(path, shell):
     """One project's screen. -> 'back' or 'quit'."""
     err = enter_workspace(path)
     if err:
-        print("  " + err)
+        print("  " + paint(err, "1;31"))
         return "back"
     while True:
         st = load_state()
-        print("\n%s | %s | last script: %s | sessions: %d" % (os.path.abspath("."), mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {}))))
-        print("  1) initialize project: print what a new chat needs; paste it into a new chat session")
-        print("  2) sessions: aim, write scope and chat URL")
-        print("  3) set a session's chat URL")
-        print("  4) notes")
-        print("  5) status: goal and git")
-        print("  6) auto-shell: the programs it may run")
-        print("  7) settings: compaction, auto line, steward")
-        print("  8) trust and review: let one chat apply its own edits and commits while you are away; r inside reviews its work (keep, discard, roll back)")
-        print("  9) tell a session's chat: a message it sees at its next step, without waiting for it to stop")
-        print("  10) unfinished: sessions holding files or with work not committed, reviewed or pushed, and where to continue each")
-        print("  b) back to the projects     q) quit")
-        ans = ask_line("choose: ")
+        proj_abs = os.path.abspath(".")
+        proj_name = os.path.basename(proj_abs) or proj_abs
+        sub = "%s | last script: %s | sessions: %d" % (mode_label(), ("[%s]" % st["last_id"]) if st.get("last_id") else "none", len(load_json(sessions_path(), {})))
+        menu_page(proj_name, sub, proj_abs)
+        print(paint("  WORKSPACE & CHATS", "1;36"))
+        print("  %s initialize project  %s" % (paint(" 1)", "1;36"), paint("- print what a new chat needs; paste it into a new chat", "2")))
+        print("  %s sessions            %s" % (paint(" 2)", "1;36"), paint("- aim, write scope and chat URL", "2")))
+        print("  %s set chat URL        %s" % (paint(" 3)", "1;36"), paint("- update a session's chat address", "2")))
+        print("  %s notes               %s" % (paint(" 4)", "1;36"), paint("- project notes", "2")))
+        print("  %s status              %s" % (paint(" 5)", "1;36"), paint("- goal and git", "2")))
+        print("  %s unfinished          %s" % (paint("10)", "1;36"), paint("- sessions holding files or work not committed, reviewed or pushed", "2")))
+        print("\n" + paint("  CONTROL & AUTOMATION", "1;35"))
+        print("  %s auto-shell          %s" % (paint(" 6)", "1;35"), paint("- the programs auto-shell may run", "2")))
+        print("  %s settings            %s" % (paint(" 7)", "1;35"), paint("- compaction, auto line, steward", "2")))
+        print("  %s trust and review    %s" % (paint(" 8)", "1;35"), paint("- let a chat edit/commit while away; r reviews (keep/discard/rollback)", "2")))
+        print("  %s tell a chat         %s" % (paint(" 9)", "1;35"), paint("- send a message seen at the chat's next step", "2")))
+        print("\n  %s back to projects     %s quit\n" % (paint(" b)", "1;33"), paint("q)", "1;31")))
+        ans = ask_line(paint("choose: ", "1;36"))
         if ans is None or ans.lower() in ("q", "quit", "exit"):
             return "quit"
         if ans.lower() in ("b", "back"):
             return "back"
         if ans == "1":
+            menu_page(proj_name, "initialize project")
             menu_handshake(shell)
+            menu_pause()
         elif ans == "2":
+            menu_page(proj_name, "sessions")
             menu_sessions()
+            menu_pause()
         elif ans == "3":
+            menu_page(proj_name, "set chat URL")
             menu_set_link()
+            menu_pause()
         elif ans == "4":
+            menu_page(proj_name, "notes")
             print_workspace_notes()
+            menu_pause()
         elif ans == "5":
+            menu_page(proj_name, "status")
             menu_status()
+            menu_pause()
         elif ans == "6":
+            menu_page(proj_name, "auto-shell allowlist")
             menu_allowlist()
         elif ans == "7":
+            menu_page(proj_name, "settings")
             menu_settings()
         elif ans == "8":
+            menu_page(proj_name, "trust and review")
             menu_trust()
         elif ans == "9":
+            menu_page(proj_name, "tell a chat")
             names = menu_sessions()
-            pick = ask_line("which session (number or name, Enter cancels): ") if names else None
+            pick = ask_line(paint("which session (number or name, Enter cancels): ", "1;36")) if names else None
             sess = names[int(pick) - 1] if pick and pick.isdigit() and 0 < int(pick) <= len(names) else (pick if pick in names else None)
-            text = ask_line("message for %s (Enter cancels): " % sess) if sess else None
+            text = ask_line(paint("message for %s (Enter cancels): " % sess, "1;36")) if sess else None
             if text and tell_chat(sess, text):
-                print("  TOLD: the chat working as %s sees it at its next step" % sess)
+                print(paint("  TOLD: the chat working as %s sees it at its next step" % sess, "32"))
+            menu_pause()
         elif ans == "10":
+            menu_page(proj_name, "unfinished work")
             menu_unfinished()
+            menu_pause()
 
 def menu_cli():
     """The interactive menu: pick or paste a project, then work with it by number."""
+    if os.name == "nt":
+        os.system("")
     shell = (arg_value("--shell") or ("powershell" if os.name == "nt" else "bash")).lower()
     while True:
         path = menu_projects()

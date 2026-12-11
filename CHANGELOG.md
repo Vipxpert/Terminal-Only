@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(ui): Signature TOC probe lines (`L4104: def ...`) are now syntax-highlighted in desk outputs; the interactive `run.cmd`/`run.sh` menu now renders as coloured, grouped, page-like screens matching the desk tab
+
 - feat(desk): printed `@PROBE` code blocks in desk run outputs are now syntax-highlighted using the probed file's language; waiting items sort at the bottom after completed runs so a `--trust review` queued mid-run is never buried above the run's output, and the off-screen waiting bar points clearly to `g`
 
 - feat(desk): the top fixed bar now wraps its full keybinding guide and can be collapsed/expanded with `h` (default open), persisted in `desk_prefs.json` so toggling it updates all open desk tabs together; extracted shared `win_launch_tab` so swarm watchers and desk tabs reuse the same `explorer.exe` COM / job-breakaway launcher
