@@ -315,7 +315,7 @@ keys = iter(["q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
-check("the tab takes the session's name as its title", "\x1b]0;s1\x07" in buf.getvalue())
+check("the tab takes the session's name as its title and wraps frames in synchronized output (?2026h/?2026l)", "\x1b]0;s1\x07" in buf.getvalue() and "\x1b[?2026h" in buf.getvalue() and "\x1b[?2026l" in buf.getvalue())
 check("a harness command such as --trust runs in the view; only a whole review opened with y takes the console", h.desk_runs_in_view({"argv": ["--trust", "s1", "--no-sandbox"]}) and h.desk_runs_in_view({"script": "@SESSION s1 | x"}) and not h.desk_runs_in_view({"argv": ["--trust", "review"]}))
 check("a refused harness command's own [REFUSED] line is no failed change", h.desk_not_applied(["  [REFUSED] the sandbox did not start: docker: Error"]) is None and h.desk_not_applied(["  [REFUSED (held back)] /y.py | Scope: TOP | h"]) == "refused")
 import time as _t

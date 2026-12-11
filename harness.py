@@ -8708,6 +8708,7 @@ def desk_tui(session, ws, read_key=None, out=None):
             saved = termios.tcgetattr(sys.stdin.fileno())
         except Exception:
             saved = None
+    last_frame = None
     try:
         screen(True)
         while True:
@@ -8729,11 +8730,15 @@ def desk_tui(session, ws, read_key=None, out=None):
             frame = desk_frame(st, session, entries)
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
-            if st.get("_size") != size or st.pop("_clear", False):
+            cleared = st.get("_size") != size or st.pop("_clear", False)
+            if cleared:
                 st["_size"] = size
                 frame["text"] = "\x1b[H\x1b[2J" + frame["text"]
-            out.write(frame["text"])
-            out.flush()
+            # Comment (decision): writing rows without synchronized output caused a visible flash on y confirmation in Windows Terminal (2026-12-11); DEC Mode 2026 (?2026h/?2026l) swaps the frame atomically and unchanged frames skip redraw
+            if cleared or frame["text"] != last_frame:
+                out.write("\x1b[?2026h" + frame["text"] + "\x1b[?2026l")
+                out.flush()
+                last_frame = frame["text"]
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
             key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
@@ -8804,6 +8809,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     desk_act(item, "y")
                     any_key("press Enter to go back to the desk")
                 desk_flush_keys()
+                last_frame = None
                 screen(True)
                 continue
             if key == "i" and not st["pyg"]:
@@ -15958,8 +15964,12 @@ def kb_entries(folder=None):
             continue
         out += kb_parse_text(text, name)
     if lib:
-        # Comment (invariant): an entry folded into the library keeps its id, so the inbox copy drops out here instead of showing twice or tripping the repeated-id check
+        # Comment (invariant): global library lives in llm_harness/knowledge; project-specific knowledge lives tracked in .llm_harness/knowledge; an entry folded into global drops out of project/inbox copies instead of showing twice
         have = set(e["id"] for e in out)
+        for e in kb_entries(kb_project_dir()):
+            if e["id"] not in have:
+                out.append(dict(e, project=True))
+                have.add(e["id"])
         out += [dict(e, inbox=True) for e in kb_entries(kb_inbox_dir()) if e["id"] not in have]
     return out
 
@@ -16168,16 +16178,56 @@ def kb_library():
     return _KB_LIBRARY[0]
 
 
+def kb_project_dir():
+    """Project-specific knowledge tracked inside the project (.llm_harness/knowledge, or the clone's home folder when CLONE_ROLE == 'user')."""
+    return os.path.join(WORKSPACE_NOTES_DIR, "knowledge")
+
+
+def kb_can_contribute_global():
+    """Whether this machine's user is an owner or contributor of Terminal-Only, allowed to contribute to global knowledge (llm_harness/knowledge via kb_inbox)."""
+    if os.environ.get("LLM_HARNESS_KB_GLOBAL") == "1":
+        return True
+    if os.environ.get("LLM_HARNESS_KB_GLOBAL") == "0":
+        return False
+    if is_harness_clone("."):
+        return clone_role(".") == "contributor"
+    roles = load_json(roles_path(), {}) or {}
+    if any(v == "contributor" for v in roles.values()):
+        return True
+    src = install_source()
+    if src and is_harness_clone(src):
+        cur = os.getcwd()
+        try:
+            os.chdir(src)
+            return clone_role(".") == "contributor"
+        except OSError:
+            return False
+        finally:
+            try:
+                os.chdir(cur)
+            except OSError:
+                pass
+    return False
+
+
 def kb_inbox_dir():
-    """Entries added with '@KB add' from any project wait here, under the harness home, until the harness repository's chat folds them into knowledge/<technology>.txt (LLM_HARNESS_KB_INBOX moves it)."""
+    """Global knowledge entries added by a Terminal-Only owner or contributor wait here, under the harness home, until the harness repository's chat folds them into knowledge/<technology>.txt (LLM_HARNESS_KB_INBOX moves it)."""
     return os.environ.get("LLM_HARNESS_KB_INBOX") or os.path.join(home_dir(), "kb_inbox")
 
 
 def kb_add(tech, text):
-    """'@KB add <technology>', the entry, @END_KB: check the entries and keep them in that technology's inbox file, searchable at once; nothing is written when any problem shows."""
-    # Comment (decision): a chat in another project had no way to write into the harness repository's knowledge folder and fell back to a copy-paste block (2026-12-08); the inbox lives in the harness home, so no project's git or scope is touched, and the harness repository's chat folds it in and commits it
-    name = re.sub(r"[^a-z0-9_.+-]+", "-", tech.lower()).strip("-.")
+    """'@KB add [global] <technology>', the entry, @END_KB: check the entries and save project-specific knowledge in .llm_harness/knowledge/<tech>.txt (tracked in the project), or global knowledge in kb_inbox when requested by a Terminal-Only owner/contributor."""
+    # Comment (decision): project-relevant knowledge should be tracked inside each project (.llm_harness/knowledge), while full global knowledge stays in llm_harness and only Terminal-Only owners/contributors may contribute globally (2026-12-11)
+    raw_tech = (tech or "").strip()
+    want_global = bool(re.match(r"^global\s+", raw_tech, re.I))
+    if want_global:
+        raw_tech = re.sub(r"^global\s+", "", raw_tech, flags=re.I).strip()
+    name = re.sub(r"[^a-z0-9_.+-]+", "-", raw_tech.lower()).strip("-.")
     print("\n=== KB ADD: %s ===" % (tech or "?"))
+    can_global = kb_can_contribute_global()
+    if want_global and not can_global:
+        print("  [KB REFUSED] only a contributor or owner of Terminal-Only can contribute to global knowledge; use '@KB add %s' to save project-specific knowledge in .llm_harness/knowledge/%s.txt" % (name or "<technology>", name or "<technology>"))
+        return
     new = kb_parse_text(text, (name or "unknown") + ".txt")
     probs = [] if name else ["no technology: '@KB add <technology>' names the library file it belongs to (vite, python, unity ...)"]
     probs += [] if new else ["no entry: start it with a line '## <id>' (lowercase words joined by hyphens), then one 'field: value' line per field"]
@@ -16188,14 +16238,18 @@ def kb_add(tech, text):
         print("  [KB REFUSED] nothing was added: %s" % " | ".join(probs[:8]))
         return
     lib_tech = next((e["tech"] for e in kb_entries(knowledge_dir()) if e["file"] == name + ".txt"), name)
-    folder = kb_inbox_dir()
+    to_global = want_global or (is_harness_clone(".") and can_global)
+    folder = kb_inbox_dir() if to_global else kb_project_dir()
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name + ".txt")
     with open(path, "a", encoding="utf-8") as f:
         f.write(("" if os.path.getsize(path) else "# tech: %s\n" % lib_tech) + "\n" + text.strip("\n") + "\n")
     del _KB_LIBRARY[:]
     working_set_add("kb", [e["id"] for e in new])
-    print("  [KB ADDED] %s, kept in %s and searchable now with @KB; a chat in the harness repository folds it into knowledge/%s.txt and commits it, which is how it reaches other machines" % (", ".join(e["id"] for e in new), path, name))
+    if to_global:
+        print("  [KB ADDED] %s, kept in %s (global inbox) and searchable now with @KB; a chat in the harness repository folds it into knowledge/%s.txt and commits it, which is how it reaches other machines" % (", ".join(e["id"] for e in new), path, name))
+    else:
+        print("  [KB ADDED] %s, tracked in %s (project-specific) and searchable now with @KB" % (", ".join(e["id"] for e in new), path))
 
 
 def kb_touch(rels):
@@ -16253,6 +16307,8 @@ def kb_active(entries, facts=None):
     exts, names, manifests, imports = facts or kb_project_facts()
     words, active = {}, {}
     for e in entries:
+        if e.get("project") and e["tech"] not in active:
+            active[e["tech"]] = "project knowledge (.llm_harness/knowledge)"
         words.setdefault(e["tech"], set()).update(e.get("detect") or [])
     for tech, ws in words.items():
         for w in sorted(ws):

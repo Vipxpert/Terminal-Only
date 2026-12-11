@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(kb): project-relevant knowledge is now tracked inside each project at `.llm_harness/knowledge/<tech>.txt` (always active for that project), while the full global library stays in `llm_harness/knowledge/`; only a Terminal-Only owner or contributor can contribute to global knowledge (`@KB add global <tech>`, or `@KB add <tech>` inside the harness repo), and non-contributors always save project-specific entries
+
+- fix(desk): wrapped desk TUI frames in DEC Synchronized Output (`?2026h`/`?2026l`) and skipped redundant unchanged repaints to eliminate the flash on `y` confirmation
+
 - perf(desk): eliminated desk TUI confirmation lags and freezes — confirming (`y`/`p`/`k`/`c`/`d`) now flips immediately to `RUNNING (starting...)` and flushes buffered keypresses, `--trust review` listings load asynchronously in a background thread, and Signature TOC highlighting batches into one cached Pygments lexer pass
 
 - feat(ui): Signature TOC probe lines (`L4104: def ...`) are now syntax-highlighted in desk outputs; the interactive `run.cmd`/`run.sh` menu now renders as coloured, grouped, page-like screens matching the desk tab
