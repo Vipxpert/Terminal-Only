@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): desk-approved runs (`LLM_HARNESS_DESK_SESSION`) now bypass manual-paste `[REPLAY]` deduplication so pressing `y` on a repeated `@DESK --run` command (such as restarting a remote service again) always executes fresh
+
 - fix(desk): `desk_raise_window` now matches the exact session's Windows Terminal window (instead of any window sharing `WindowsTerminal.exe`'s PID), declares explicit 64-bit `HWND` `ctypes` signatures, and unlocks Windows 11 foreground focus (`VK_MENU` + `SetForegroundWindow` + `TOPMOST`/`NOTOPMOST` pop + taskbar flash) so buried desk terminals reliably surface when confirmation is needed
 
 - fix(desk): `LLM_HARNESS_CONSOLE_RUN` now mirrors `stdout` as well as `stderr` live to `CONOUT$` so remote PTY prompts from `ssh -t` (such as `[sudo] password for ...:`) appear immediately instead of hanging silently while the desk tab waits for the command to finish; hardened 64-bit `HANDLE` console mode restoration and input buffer flush on Windows

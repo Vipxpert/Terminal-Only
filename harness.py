@@ -19743,11 +19743,13 @@ def main():
     globals()["CURRENT_SESSION"], globals()["CURRENT_PART"] = P["session"], P.get("part")
     if P["repeatable"]:
         print("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed")
+    # Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
+    no_replay = P["repeatable"] or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
     if P["side"]:
         if not side_allowed(P):
             print("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.")
             return print_footer(state)
-        prior = None if P["repeatable"] else load_json(side_run_path(raw_txt), None)
+        prior = None if no_replay else load_json(side_run_path(raw_txt), None)
         if prior:
             print("  [REPLAY] this @SIDE script already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:")
             AUTO_COPY.append(True)
@@ -19755,7 +19757,7 @@ def main():
             return print_footer(state)
         print("  [SIDE] runs outside the numbering: no script number used, nothing journaled")
     elif P["num"] is None:
-        prior = None if P["repeatable"] else find_run_by_key(payload_key(raw_txt))
+        prior = None if no_replay else find_run_by_key(payload_key(raw_txt))
         choice = repaste_choice(prior.get("id"), P["session"]) if prior else "R"
         if prior and choice == "U":
             m = re.search(r"-(\d+)$", prior.get("id") or "")
@@ -19772,7 +19774,7 @@ def main():
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
             return print_footer(state)
         # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
-        held = None if P["repeatable"] else claim_inflight(payload_key(raw_txt), raw_txt)
+        held = None if no_replay else claim_inflight(payload_key(raw_txt), raw_txt)
         if held:
             print("  [DUPLICATE PASTE: STILL RUNNING] this identical script has been running since %s (process %d), so this paste was not run. Pasting it again after the first run has finished replays that run's saved output." % (time.strftime("%H:%M:%S", time.localtime(held.get("started") or 0)), int(held.get("pid") or 0)))
             print("  -> for the AI: this is not a result; the script is still running, so wait for the user to paste its output.")

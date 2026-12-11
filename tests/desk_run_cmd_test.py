@@ -90,5 +90,14 @@ check("desk_deliver_done_runs delivers unseen .done.json output once per host an
 # Verify sandbox_mount_missing flags projects when /work only has empty mount stubs or is empty
 open(os.path.join(ws, "README.md"), "w", encoding="utf-8").write("hi\n")
 check("sandbox_mount_missing catches empty /work and stub-only /work (.git/.llm_harness/.venv)", "README.md" in h.sandbox_mount_missing(ws, "") and "README.md" in h.sandbox_mount_missing(ws, ".git\n.llm_harness\n.venv\n") and h.sandbox_mount_missing(ws, ".git\nREADME.md\n") == [], h.sandbox_mount_missing(ws, ".git\n.llm_harness\n.venv\n"))
+# Verify identical scripts approved in the desk tab (LLM_HARNESS_DESK_SESSION) run fresh instead of [REPLAY]
+import subprocess
+rep_script = "@SESSION dr | repeat restart\n@WORKSPACE %s\n@RUN_BLOCK\necho FRESH_RUN\n@END_RUN_BLOCK\n" % ws
+rep_env = dict(os.environ, LLM_HARNESS_DESK_SESSION="dr", LLM_HARNESS_NO_COPY="1")
+for k in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION"):
+    rep_env.pop(k, None)
+r1 = subprocess.run([sys.executable, HARNESS], input=rep_script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=rep_env, cwd=ws).stdout.decode("utf-8", "replace")
+r2 = subprocess.run([sys.executable, HARNESS], input=rep_script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=rep_env, cwd=ws).stdout.decode("utf-8", "replace")
+check("identical desk-approved runs execute fresh on y instead of returning manual-paste [REPLAY]", "FRESH_RUN" in r1 and "FRESH_RUN" in r2 and "[REPLAY]" not in r2, r2[-400:])
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
