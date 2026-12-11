@@ -2460,7 +2460,8 @@ def record_user_run():
         data = load_json(user_runs_path(), {}) or {}
         # Comment (decision): a run the desk tab started belongs to one chat and is that chat's only view of its own script's result, so it keeps its whole text (the scorecard sits near the top) and names its session; other runs keep their last 40 lines and go to every chat
         desk = os.environ.get("LLM_HARNESS_DESK_SESSION")
-        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-8:]
+        # Comment (decision): 8 runs shared across all sessions evicted an unread desk run on busy multi-session projects (2026-12-11); keep 24
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)][-24:]
         runs.append(dict({"at": time.time(), "what": what, "lines": lines[-400:] if desk else lines[-40:], "seen": []}, **({"session": desk} if desk else {})))
         data[key] = runs
         save_json(user_runs_path(), data)
@@ -2483,8 +2484,16 @@ def user_runs_line():
         if mine:
             save_json(user_messages_path(), msgs)
         data = load_json(user_runs_path(), {}) or {}
-        runs = data.get(trust_key()) or []
-        fresh = [r for r in runs if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400 and r.get("session") in (None, CURRENT_SESSION)]
+        # Comment (constraint): on Windows mapped/SSHFS drives (e.g. X:\proj), os.path.realpath can differ from abspath between the desk tab and the chat shell (2026-12-11); check both keys
+        keys = [trust_key()]
+        alt_key = os.path.normcase(os.path.abspath("."))
+        if alt_key not in keys:
+            keys.append(alt_key)
+        fresh = []
+        for k in keys:
+            for r in data.get(k) or []:
+                if isinstance(r, dict) and host not in (r.get("seen") or []) and time.time() - float(r.get("at") or 0) < 86400 and r.get("session") in (None, CURRENT_SESSION):
+                    fresh.append(r)
         if fresh:
             show_user_runs(fresh, host)
             save_json(user_runs_path(), data)
@@ -4088,25 +4097,81 @@ def run_command(cmd, timeout, shell, explicit=True):
     start = time.time()
     try:
         # Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
-        # Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10): a run the desk gives the console reads the console and shows its prompts there; only its standard output is recorded for the chat
+        # Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10), and redirecting stderr directly to CONOUT$ lost all ssh/remote stderr output from the chat's footer (2026-12-11): console runs read CONIN$ and tee stderr live to CONOUT$ (so password prompts show immediately) while capturing both stdout and stderr for the chat
         console = os.environ.get("LLM_HARNESS_CONSOLE_RUN") == "1"
         cin = run_console_input() if console else None
         cout = run_console_output() if console else None
-        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=cout if console else subprocess.STDOUT, env=run_env(),
+        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE if console else subprocess.STDOUT, env=run_env(),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
+        for _fh in (cin, cout):
+            if _fh is not None:
+                try:
+                    _fh.close()
+                except OSError:
+                    pass
         print("  [FAILED] could not start the shell: %s" % e)
         return
     try:
-        raw, _ = proc.communicate(timeout=timeout)
-        code = proc.returncode
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
-        try:
-            raw, _ = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            raw = b""
-        code = "TIMEOUT"
+        if console:
+            out_chunks, err_chunks = [], []
+            def _drain_stream(stream, chunks, mirror):
+                fd = stream.fileno()
+                while True:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    if mirror is not None:
+                        try:
+                            mirror.write(chunk.decode("utf-8", "replace"))
+                            mirror.flush()
+                        except OSError:
+                            pass
+            import threading
+            t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, out_chunks, None), daemon=True)
+            t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, err_chunks, cout), daemon=True)
+            t_out.start()
+            t_err.start()
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(proc)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                code = "TIMEOUT"
+            t_out.join(2)
+            t_err.join(2)
+            for _s in (proc.stdout, proc.stderr):
+                try:
+                    _s.close()
+                except OSError:
+                    pass
+            raw_out, raw_err = b"".join(out_chunks), b"".join(err_chunks)
+            raw = (raw_out + (b"" if not raw_out or raw_out.endswith(b"\n") else b"\n") + raw_err) if raw_err else raw_out
+        else:
+            try:
+                raw, _ = proc.communicate(timeout=timeout)
+                code = proc.returncode
+            except subprocess.TimeoutExpired:
+                kill_tree(proc)
+                try:
+                    raw, _ = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    raw = b""
+                code = "TIMEOUT"
+    finally:
+        for _fh in (cin, cout):
+            if _fh is not None:
+                try:
+                    _fh.close()
+                except OSError:
+                    pass
     if online:
         left, why = sandbox_network(sandbox, False)
         if not left:
@@ -8321,8 +8386,36 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         desk_note_cancel(item)
         state = "cancelled"
         print(paint("  cancelled: nothing from it ran, and the chat is told", "33"))
+    if key == "y" and captured:
+        desk_ensure_user_run(item, ws, captured, env.get("LLM_HARNESS_RUN_LABEL") or ("the chat's script %s, approved with y in its desk tab" % item.get("id")))
     save_json(desk_result_path(item), dict({"state": state, "exit": rc, "at": time.time()}, **({"output": [l[:300] for l in captured if l.strip()][-400:]} if captured else {})))
     return state
+
+
+def desk_ensure_user_run(item, ws, captured, label):
+    """Fallback recorder: if the child harness run did not already record this desk item into user_runs.json, store its captured output (ANSI-stripped, before footer headers) so the chat's footer never misses it."""
+    if not (item.get("id") and captured):
+        return
+    plain_lines = []
+    for line in captured:
+        clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).replace("\r", "")
+        if clean.startswith(("=== THIS SESSION", "=== L1 CONTRACT", "=== RUN TIME", "=== NEXT SCRIPT NUMBER")):
+            break
+        if clean.strip():
+            plain_lines.append(clean[:300])
+    if not plain_lines:
+        return
+    key = os.path.normcase(os.path.realpath(ws))
+    with home_lock():
+        data = load_json(user_runs_path(), {}) or {}
+        runs = [r for r in data.get(key, []) if isinstance(r, dict)]
+        if any(item["id"] in (r.get("what") or "") for r in runs):
+            return
+        runs = runs[-24:]
+        desk = item.get("session") or ""
+        runs.append(dict({"at": time.time(), "what": label, "lines": plain_lines[-400:], "seen": []}, **({"session": desk} if desk else {})))
+        data[key] = runs
+        save_json(user_runs_path(), data)
 
 
 DESK_FEED_KEEP = 60
@@ -8359,7 +8452,15 @@ def desk_run_output(item):
 
 
 def desk_run_recorded(item):
-    return bool(desk_run_output(item))
+    """Whether this desk item's output is recorded in user_runs.json where the chat's footer will print it."""
+    if not item.get("id"):
+        return False
+    data = load_json(user_runs_path(), {}) or {}
+    for runs in data.values():
+        for r in runs if isinstance(runs, list) else []:
+            if isinstance(r, dict) and item["id"] in (r.get("what") or "") and (r.get("lines") or []):
+                return True
+    return False
 
 
 def desk_feed_path(session):
@@ -9036,17 +9137,35 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if desk_runs_in_view(item):
                     run_here(item)
                     continue
+                if item.get("console"):
+                    # Comment (decision): leaving the alt screen via screen(False) dropped the fixed top guide and snapped back without showing the result (2026-12-11); keep console/SSH runs inside the tracking view below the pinned guide via a VT scroll region, then expand outputs and anchor on the completed entry so its output stays appended in view
+                    cols, rows_n = shutil.get_terminal_size((100, 30))
+                    hdr = desk_header(session, st, max(20, cols - 1))
+                    banner = paint("=== running %s from chat %s as you; answer any prompt here ===" % (desk_item_summary(item), session), "1;36")
+                    scroll_top = min(rows_n, len(hdr) + 2)
+                    out.write("\x1b[H\x1b[2J" + "\r\n".join(hdr + [banner]) + "\r\n")
+                    out.write("\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, scroll_top))
+                    out.flush()
+                    raw(False)
+                    shown = []
+                    try:
+                        desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
+                        if any(DESK_RUN_FAILED_RE.search(l) for l in shown):
+                            any_key("the command failed: press Enter to return to the tracking view (its output stays under it)")
+                    finally:
+                        out.write("\x1b[r\x1b[?25l")
+                        out.flush()
+                        raw(True)
+                    desk_flush_keys()
+                    st["outputs"] = True
+                    st["follow"], st["anchor"] = False, (target["key"], 0, 0, float(item.get("at") or 0))
+                    st["_clear"] = True
+                    last_frame = None
+                    continue
                 screen(False)
                 print("\n" + paint("=== running %s from chat %s as you; answer its questions here ===" % (" ".join(item["argv"]) if item.get("argv") else "its command", session), "1;36"))
-                if item.get("console"):
-                    # Comment (decision): the owner wanted a console run in a space of its own that returns to the view by itself when it ends, its output appended under it (2026-12-11); a failed run still waits for Enter, so its error can be read
-                    shown = []
-                    desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l), shown.append(l)))
-                    if any(DESK_RUN_FAILED_RE.search(l) for l in shown):
-                        any_key("the command failed: press Enter to go back to the desk, where its output stays under it")
-                else:
-                    desk_act(item, "y")
-                    any_key("press Enter to go back to the desk")
+                desk_act(item, "y")
+                any_key("press Enter to go back to the desk")
                 desk_flush_keys()
                 last_frame = None
                 screen(True)

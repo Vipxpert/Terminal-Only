@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): console/SSH runs (`@DESK --run` and `ssh`/`sudo` scripts) now stay inside the desk tracking view beneath the pinned top guide via a VT scroll region and expand/anchor their output on completion instead of leaving the alt screen and vanishing; `LLM_HARNESS_CONSOLE_RUN` now captures `stderr` alongside `stdout` while mirroring `stderr` live to the console, and `desk_act` guarantees captured output is recorded in `user_runs.json` (with mapped/SSHFS workspace key fallback and 24-run retention) so the chat footer never misses desk run output
+
 - feat(tree): unified tree operations under `@TREE` (`@TREE /file.py` skeleton/preview, `@TREE check /docs/trees/tree_x.txt`, and `@TREE sync /code_file [| /docs/trees/tree_x.txt] [| prune]`); `sync` auto-fills, sorts, and nests missing definitions and layered `# stage` branches while preserving every existing description verbatim, keeping unmatched/typo branches intact as `[UNMATCHED KEPT]` with fuzzy hints, and requiring user confirmation before `| prune` deletes confirmed-gone nodes
 
 - feat(tree): layered `# stage 1 ...` / `# Stage: ...` comments inside large functions now hash with indentation-aware `block_bounds` in `stage_hash`, and `@PROBE /file.py | Tree [| scope]` auto-generates a nested tree branch skeleton from existing code definitions and layered stages

@@ -54,5 +54,28 @@ check("a tab's end is logged next to its record", "the view ended: None" in open
 check("dropping leftover keys never fails, with or without a console", isinstance(h.desk_flush_keys(), int))
 cin = h.run_console_input()
 check("the console is opened as a file, or None when there is none, never the harness's own input", cin is None or (hasattr(cin, "fileno") and cin is not sys.stdin), cin)
+# Verify console run captures stderr alongside stdout while mirroring stderr to run_console_output
+mirrored_parts = []
+class _Mirror:
+    def write(self, s): mirrored_parts.append(s)
+    def flush(self): pass
+    def close(self): pass
+orig_cin, orig_cout = h.run_console_input, h.run_console_output
+h.run_console_input = lambda: None
+h.run_console_output = lambda: _Mirror()
+os.environ["LLM_HARNESS_CONSOLE_RUN"] = "1"
+cap = io.StringIO()
+try:
+    with contextlib.redirect_stdout(cap):
+        h.run_command('python3 -c "import sys; print(\'OUT_LINE\'); sys.stderr.write(\'ERR_LINE\\n\')"', 30, "bash")
+finally:
+    os.environ.pop("LLM_HARNESS_CONSOLE_RUN", None)
+    h.run_console_input, h.run_console_output = orig_cin, orig_cout
+mirrored_txt = "".join(mirrored_parts)
+check("console run captures both stdout and stderr and mirrors stderr live to console output", "OUT_LINE" in cap.getvalue() and "ERR_LINE" in cap.getvalue() and "ERR_LINE" in mirrored_txt, (cap.getvalue(), mirrored_txt))
+# Verify desk_ensure_user_run records captured output into user_runs.json so user_runs_line and desk_run_recorded both see it
+fake_item = {"id": "9999-test-fallback", "session": "dr"}
+h.desk_ensure_user_run(fake_item, ws, ["\x1b[1;36m=== RUN: ssh pi ===\x1b[0m", "  [Bluetooth Daemon] active", "=== THIS SESSION: dr ==="], "the chat's script 9999-test-fallback, approved with y in its desk tab")
+check("desk_ensure_user_run records ANSI-stripped output before footer headers into user_runs.json", h.desk_run_recorded(fake_item) and "[Bluetooth Daemon] active" in "\n".join(h.desk_run_output(fake_item)) and "THIS SESSION" not in "\n".join(h.desk_run_output(fake_item)), h.desk_run_output(fake_item))
 print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

@@ -279,12 +279,12 @@ with contextlib.redirect_stdout(io.StringIO()):
 os.environ.pop("LLM_HARNESS_DESK_PARENT")
 check("a restarted tab does not enter the full screen again (Windows Terminal wipes it) and clears the old screen in the same write as its first frame", "\x1b[?1049h" not in buf.getvalue() and "\x1b[H\x1b[2J\x1b[H" in buf.getvalue(), repr(buf.getvalue()[:60]))
 os.environ["LLM_HARNESS_DESK_PARENT"] = "1234"
-it_con = h.desk_queue("s_alt", "@SESSION s_alt | x\n@PROBE /a.txt | Lines | 1-1", os.getcwd())
-it_con["console"] = True
-h.save_json(h.desk_item_path(it_con), it_con)
+it_rev = h.desk_queue("s_alt", "@DESK --trust review", os.getcwd())
+it_rev["argv"] = ["--trust", "review"]
+h.save_json(h.desk_item_path(it_rev), it_rev)
 orig_act = h.desk_act
 h.desk_act = lambda item, k, **kw: "ran"
-keys = iter(["y", "q"])
+keys = iter(["y", "any", "q"])
 buf = io.StringIO()
 try:
     with contextlib.redirect_stdout(io.StringIO()):
@@ -292,7 +292,21 @@ try:
 finally:
     h.desk_act = orig_act
     os.environ.pop("LLM_HARNESS_DESK_PARENT", None)
-check("a restarted tab re-enters the full screen (?1049h) after a console run leaves it", "\x1b[?1049l" in buf.getvalue() and "\x1b[?1049h" in buf.getvalue(), repr(buf.getvalue()[:120]))
+check("a restarted tab re-enters the full screen (?1049h) after a review console run leaves it", "\x1b[?1049l" in buf.getvalue() and "\x1b[?1049h" in buf.getvalue(), repr(buf.getvalue()[:120]))
+it_ssh = h.desk_queue("s_ssh", "@SESSION s_ssh | board check\n@RUN_BLOCK\nssh pi@10.0.0.5 uptime\n@END_RUN_BLOCK\n", os.getcwd())
+it_ssh["console"] = True
+h.save_json(h.desk_item_path(it_ssh), it_ssh)
+orig_act = h.desk_act
+h.desk_act = lambda item, k, **kw: (kw.get("progress") and kw["progress"]("  up 3 days"), "ran")[1]
+keys = iter(["y", "q"])
+buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        h.desk_tui("s_ssh", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
+finally:
+    h.desk_act = orig_act
+ssh_out = buf.getvalue()
+check("a console/SSH run stays in the tracking view with the pinned top guide and VT scroll region instead of leaving the alt screen", "DESK  chat s_ssh" in ssh_out and "\x1b[r" in ssh_out and ssh_out.count("\x1b[?1049l") == 1, repr(ssh_out[:200]))
 g80 = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True}, 80)]
 check("the pinned guide names t and +/-/0 text resize and wraps the rest of the guide at 80 columns", any("t tell the chat" in l and "+/-/0 text" in l for l in g80) and any("q close" in l for l in g80), g80)
 g_collapsed = [plain(l) for l in h.desk_header("s1", {"view": "both", "outputs": True, "pyg": True, "follow": True, "guide": False}, 80)]
