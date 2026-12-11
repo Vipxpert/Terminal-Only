@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(desk): eliminated desk TUI confirmation lags and freezes — confirming (`y`/`p`/`k`/`c`/`d`) now flips immediately to `RUNNING (starting...)` and flushes buffered keypresses, `--trust review` listings load asynchronously in a background thread, and Signature TOC highlighting batches into one cached Pygments lexer pass
+
 - feat(ui): Signature TOC probe lines (`L4104: def ...`) are now syntax-highlighted in desk outputs; the interactive `run.cmd`/`run.sh` menu now renders as coloured, grouped, page-like screens matching the desk tab
 
 - feat(desk): printed `@PROBE` code blocks in desk run outputs are now syntax-highlighted using the probed file's language; waiting items sort at the bottom after completed runs so a `--trust review` queued mid-run is never buried above the run's output, and the off-screen waiting bar points clearly to `g`

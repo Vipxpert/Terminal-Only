@@ -7344,8 +7344,8 @@ def desk_gray(rows, why):
 
 
 def desk_color_output(lines):
-    """Colour harness output lines for the desk tab, syntax-highlighting @PROBE code blocks with code_lines for the probed file's type."""
-    out, probe_path, in_code, buf = [], None, False, []
+    """Colour harness output lines for the desk tab, syntax-highlighting @PROBE code blocks and Signature TOC blocks in batched code_lines calls."""
+    out, probe_path, in_code, buf, toc_buf = [], None, False, [], []
 
     def flush():
         nonlocal in_code
@@ -7353,6 +7353,12 @@ def desk_color_output(lines):
             for cl in code_lines(buf, probe_path):
                 out.append("  " + cl)
             buf.clear()
+        if toc_buf:
+            # Comment (perf): batch all consecutive TOC lines into one code_lines call so a 500-line TOC lexes once (~5ms) instead of 500 separate Pygments runs (~3s)
+            colored = code_lines([sig for _, sig in toc_buf], probe_path)
+            for (prefix, _), cl in zip(toc_buf, colored):
+                out.append(prefix + cl)
+            toc_buf.clear()
         in_code = False
 
     for raw in lines:
@@ -7383,11 +7389,12 @@ def desk_color_output(lines):
         elif probe_path and not s.startswith("==="):
             m_toc = re.match(r"^(\s*)(L\d+:)(\s+)(.*)$", raw)
             if m_toc:
-                sig = code_lines([m_toc.group(4)], probe_path)[0]
-                out.append("  " + m_toc.group(1) + paint(m_toc.group(2), "2;33") + m_toc.group(3) + sig)
+                toc_buf.append(("  " + m_toc.group(1) + paint(m_toc.group(2), "2;33") + m_toc.group(3), m_toc.group(4)))
                 continue
+            flush()
             out.append(paint_line("  " + raw))
         else:
+            flush()
             if s.startswith("==="):
                 probe_path = None
             out.append(paint_line("  " + raw))
@@ -7749,13 +7756,23 @@ def pyg_color(ttype):
     return ""
 
 
+_PYG_LEXERS = {}
+
+
 def code_lines(lines, path):
     """Lines of a file coloured as an editor colours them, each with only foreground colours (so a diff row's background stays): with Pygments installed, its parser for the file's type over all the lines together, so a comment or string that spans lines is coloured on each of them; without it, or for a type it does not know, code_paint line by line."""
     lines = list(lines)
-    try:
-        from pygments.lexers import get_lexer_for_filename
-        lexer = get_lexer_for_filename(path or "", stripnl=False, ensurenl=False)
-    except Exception:
+    key = os.path.basename(path or "").lower()
+    ext = os.path.splitext(key)[1] or key
+    lexer = _PYG_LEXERS.get(ext, False)
+    if lexer is False:
+        try:
+            from pygments.lexers import get_lexer_for_filename
+            lexer = get_lexer_for_filename(path or "", stripnl=False, ensurenl=False)
+        except Exception:
+            lexer = None
+        _PYG_LEXERS[ext] = lexer
+    if lexer is None:
         lang = code_lang(path)
         return [code_paint(l, lang) for l in lines]
     out, cur = [], []
@@ -8264,8 +8281,13 @@ def desk_entries(session, ws, cache):
         res = item.get("_result") or {}
         key, state = "a:" + item["id"], (item.get("_result") or {}).get("state") or "waiting"
         live = desk_live_path(item)
-        if state == "waiting" and os.path.exists(live) and desk_claim_live(item, cache):
+        starting = cache.get("_starting") or {}
+        if state == "waiting" and item["id"] in starting and time.time() - starting[item["id"]] < 15:
             state = "running"
+            cache[(key, state)] = [paint("  (starting...)", "2")]
+        if state in ("waiting", "running") and os.path.exists(live) and desk_claim_live(item, cache):
+            state = "running"
+            starting.pop(item["id"], None)
             try:
                 size = os.path.getsize(live)
             except OSError:
@@ -8275,8 +8297,21 @@ def desk_entries(session, ws, cache):
                     got = fh.read().splitlines()
                 cache[("live", key)] = (size, [paint_line("  " + l) for l in got[-400:]] or [paint("  (starting...)", "2")])
             cache[(key, state)] = cache[("live", key)][1]
+        elif state != "waiting":
+            starting.pop(item["id"], None)
         if key not in cache:
-            cache[key] = (desk_cmd_rows(item) + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])) if item.get("argv") else desk_preview(item.get("script") or "", item.get("ws") or ws)
+            if item.get("argv"):
+                base_rows = desk_cmd_rows(item)
+                if state == "waiting" and desk_is_review(item) and cache.get("_async_review"):
+                    # Comment (decision): desk_review_rows runs a git subprocess (1-3s) which froze the desk TUI on arrival/restart (2026-12-11); load it in a background thread so keys stay responsive
+                    cache[key] = base_rows + [paint("  (loading review...)", "2")]
+                    def _load_rev(k=key, it=item, br=base_rows):
+                        cache[k] = br + desk_review_rows(it)
+                    __import__("threading").Thread(target=_load_rev, daemon=True).start()
+                else:
+                    cache[key] = base_rows + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])
+            else:
+                cache[key] = desk_preview(item.get("script") or "", item.get("ws") or ws)
         if (key, state) not in cache:
             cache[(key, state)] = (desk_color_output(desk_run_output(item)) or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
@@ -8299,8 +8334,8 @@ def desk_entries(session, ws, cache):
         aim = parts[1] if first.startswith("@SESSION") and len(parts) > 1 else ""
         when = time.strftime("%H:%M:%S", time.localtime(float(e.get("at") or 0)))
         out.append({"key": key, "kind": "run", "cat": desk_script_cat(e.get("script") or ""), "at": float(e.get("at") or 0), "title": paint("-- %s  the chat %s %s%s" % (when, "made this change on its own (trusted)" if desk_script_cat(e.get("script") or "") == "change" else "ran", e.get("id") or "a script", ("  | " + aim) if aim else ""), "1;36"), "body": cache[key][0], "out": cache[key][1], "waiting": False, "item": None})
-    # Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting items stay at the bottom
-    out.sort(key=lambda x: (1 if x["waiting"] else 0, x["at"]))
+    # Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting and running items stay at the bottom
+    out.sort(key=lambda x: (1 if (x["waiting"] or x.get("running")) else 0, x["at"]))
     return out
 
 
@@ -8572,7 +8607,7 @@ def desk_tui(session, ws, read_key=None, out=None):
     st = {"view": "both", "outputs": True, "follow": True, "anchor": None, "seen": set(), "seen_end": set(), "pyg": pygments_ready()}
     # Comment (decision): clearing on the first frame flashed a restarted tab black halfway through a run (2026-12-10); only a size that changes while the tab runs clears the screen
     st["_size"] = tuple(shutil.get_terminal_size((100, 30)))
-    stamp, cache, saved = desk_code_stamp(), {}, None
+    stamp, cache, saved = desk_code_stamp(), {"_starting": {}, "_async_review": real}, None
 
     def raw(on):
         if not real or os.name == "nt":
@@ -8661,8 +8696,12 @@ def desk_tui(session, ws, read_key=None, out=None):
 
     def run_here(item, choice=None):
         # Comment (decision): the owner wanted a run's output appended under its script in the normal view, followed at the bottom, with the tab usable meanwhile (2026-12-10): the run is a process of its own and the tab follows its live file
+        # Comment (decision): spawning python --desk-run took ~1s before .live appeared, leaving WAITS FOR YOU on screen and causing accidental double-presses/scrolls (2026-12-11); mark it starting immediately and flush buffered keys
         if desk_spawn_run(item, choice):
+            cache.setdefault("_starting", {})[item["id"]] = time.time()
             st["outputs"], st["follow"] = True, True
+            if real:
+                desk_flush_keys()
     if real and os.name != "nt":
         try:
             import termios

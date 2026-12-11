@@ -308,6 +308,8 @@ w_sort["at"] = 1.0
 h.save_json(h.desk_item_path(w_sort), w_sort)
 ents_sort = h.desk_entries("s_sort", os.getcwd(), {})
 check("waiting items stay at the bottom after completed runs even with an earlier timestamp", ents_sort and ents_sort[-1]["waiting"] and ents_sort[-1]["key"] == "a:" + w_sort["id"], [(e["key"], e["waiting"]) for e in ents_sort])
+ents_starting = h.desk_entries("s_sort", os.getcwd(), {"_starting": {w_sort["id"]: __import__("time").time()}})
+check("an item marked starting shows as running immediately before its .live file appears", ents_starting and ents_starting[-1].get("running") and not ents_starting[-1]["waiting"], [(e["key"], e.get("running"), e["waiting"]) for e in ents_starting])
 check("+/-/0 and = decode as text resize keys", h.desk_key_decode("+") == "+" and h.desk_key_decode("=") == "+" and h.desk_key_decode("-") == "-" and h.desk_key_decode("0") == "0")
 keys = iter(["q"])
 buf = io.StringIO()
