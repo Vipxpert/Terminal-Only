@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(auto-shell): while a Windows Terminal process with no window is around, a project's desk tabs open together in one window of their own instead of a new window for each
+
 - fix(auto-shell): keys left at the console by a console run (ssh -t's terminal answers, keys typed during it) are dropped before the desk view returns, instead of switching its view and opening its 'tell the chat' prompt
 
 - fix(auto-shell): the desk starts Windows Terminal with its window shown explicitly, so a chat's run that itself runs hidden does not leave a desk window with no window
