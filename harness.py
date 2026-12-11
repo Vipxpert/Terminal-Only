@@ -7179,6 +7179,10 @@ def desk_send(P, raw_txt):
     fresh = item is None
     if fresh:
         item = desk_queue(session, raw_txt, ws)
+        # Comment (decision): another project's chat sent a script whose @RUN was ssh (2026-12-11); only @DESK --run checked for a console program, so it ran in the background with no keyboard, ssh read empty passwords and quit with 255
+        if desk_script_console(P):
+            item["console"] = True
+            save_json(desk_item_path(item), item)
     else:
         print(desk_same_note(item))
     if not desk_open(session, ws):
@@ -7411,6 +7415,30 @@ def desk_send_cmd(P, args):
 
 
 DESK_CONSOLE_PROGRAMS = ("ssh", "scp", "sftp", "sudo", "su", "runas")
+
+
+def desk_script_console(P):
+    """Whether a script sent to the desk runs a program that asks the user at the console (ssh, sudo...) in any of its @RUN lines."""
+    return any(desk_needs_console(line) for r in (P.get("runs") or []) for line in (r.get("cmd") or "").splitlines())
+
+
+def desk_watch_close(session):
+    """On Windows, note in the tab's log the console event that ends it (its window or tab closed, Ctrl+C, sign-out, shutdown) before Windows ends the process, which runs none of Python's own exit code."""
+    # Comment (decision): another project's tab vanished again and again with nothing in its log (2026-12-11): closing a console ends the process without an exception, so only a console handler can say it was a close and not a kill
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        names = {0: "Ctrl+C", 1: "Ctrl+Break", 2: "its window or tab was closed", 5: "the user signed out", 6: "Windows shut down"}
+
+        def on_event(ev):
+            desk_exit_log(session, "console event: %s" % names.get(ev, ev))
+            return 0
+        cb = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)(on_event)
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(cb, 1)
+        globals()["_DESK_CLOSE_CB"] = cb
+    except Exception:
+        pass
 
 
 def desk_needs_console(cmd):
@@ -8578,6 +8606,8 @@ def desk_cli():
     rec.update({"pid": os.getpid(), "at": time.time(), "code": desk_code_stamp(), "beat": time.time()})
     save_json(desk_tab_path(session), rec)
     desk_beat(session)
+    desk_exit_log(session, "started%s" % ((" as the restart of process %s" % os.environ["LLM_HARNESS_DESK_PARENT"]) if os.environ.get("LLM_HARNESS_DESK_PARENT") else ""))
+    desk_watch_close(session)
     if sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("LLM_HARNESS_DESK_PLAIN") != "1":
         try:
             desk_offer_pygments()

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a script sent to the desk whose @RUN starts ssh, sudo or another program that asks at the console now runs at the tab's console (it ran in the background, where ssh read empty passwords and quit with 255); the tab's log notes each start and, on Windows, the console event that ends it (window closed, Ctrl+C, sign-out)
+
 - feat(desk): `@DESK --take-back [<id>|all]` lets a chat take back a script or harness command still waiting in its desk tab for y or n (the newest by default); one the user has started stays, and the tab never runs a script that was taken back
 
 - fix(desk): a project on a network drive keeps its desk queue and tab records on this computer (under the harness home), so its tab no longer lags reading them over the network, and a late beat no longer makes a chat's run open a second tab
