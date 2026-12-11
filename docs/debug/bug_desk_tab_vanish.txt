@@ -1,12 +1,37 @@
 # /llm_harness/docs/debug/bug_desk_tab_vanish.txt
 # Stage: Symptom & Target Invariant
-(replace: exact discrepancy between observed behavior and required state)
+Observed (2026-12-11, owner's Windows 11 machine, Windows Terminal): the desk tab of chat hybrid_gray_m2-review (project x:\vipxpert_minimal_os, a Gemini/Antigravity auto-shell chat) disappears by itself, often right after a run finishes (e.g. after S-2195, an ssh run that exited 255 at 12:21). The next harness run of that chat opens a new tab. The owner also saw duplicated tabs and a very laggy tab earlier the same day.
+Required: a desk tab stays open until the user closes it; if it ends, its log says why.
+Facts measured:
+- X: is a network drive: DriveType 4, FileSystem FUSE-SSHFS, \\sshfs\vipxpert@192.168.50.30 (sshfs-win). Python GetDriveTypeW('X:\\') returns 4.
+- The pwm tab's process changed twice in two minutes: python 36416 created 12:25:10, then the tab record named pid 37508 at 12:27:04, same code stamp (no install in between, so not a restart for new code).
+- Before f30ab97 there was no _tab_*.log entry at all for these ends: desk_exit_log (written on error, BaseException and view end) never ran, so the process ended without Python's own exit path (window/tab closed, or killed).
+- Windows Terminal 8256 (the one Gemini called hidden) has a visible window (MainWindowHandle 31132390) at 12:22.
+- Two old ssh.exe processes (30440 from 08:37, 33756 from 10:13) were still alive at 12:22; their parents unknown. Not started by this chat: leave them.
+- 4 python --desk msg-visibility processes were alive (11:34, 11:37, 11:51, 11:53): each keep that installs restarts an idle tab as a child of the old one (subprocess.call, by design, since a WT tab closes when its first process ends), so the chain grows by one per keep.
+Where things are:
+- Desk records of a network-drive project: C:\Users\Admin\.llm_harness\desk\.git-1d70eb1377\ (the name should be the project's; it is '.git' because SHARED_DIR is <repo>\.git\llm_harness). bash globs skip this dot-named folder: list it from PowerShell.
+- Tab log: _tab_hybrid_gray_m2-review.log there; tab record _tab_hybrid_gray_m2-review.json (pid, at, code, beat); crash file _crash_<s>.txt.
+- Old records from before 5d52845: X:\vipxpert_minimal_os\.git\llm_harness\desk\ (no longer used).
 
 # Stage: Functionality & Prerequisite Checklist
-(replace: one line per atomic prerequisite, each marked [PASS], [FAIL] or [UNVERIFIED - TEST NEXT])
+[PASS] desk records of a network-drive project are local (5d52845): the .git-1d70eb1377 folder fills with hybrid items since 11:57.
+[PASS] the beat survives a failed write (2c0ac8e) and save_json falls back on OSError.
+[PASS] a crash inside desk_tui is shown and logged (3f28b31, 0e58e79).
+[PASS] a whole desk script whose @RUN starts ssh/sudo/scp/sftp/su/runas runs at the tab's console (f30ab97, desk_script_console); before it, such a script ran in the background (desk_spawn_run, CREATE_NO_WINDOW, stdin DEVNULL) and ssh read empty passwords: exit 255 in 2.2s with no output. Kept, installed and pushed 12:31.
+[UNVERIFIED - TEST NEXT] each tab start and, on Windows, the console event that ends it are logged (f30ab97: desk_exit_log 'started ...' in desk_cli after desk_beat, desk_watch_close via SetConsoleCtrlHandler: 'console event: its window or tab was closed' / Ctrl+C / Ctrl+Break / signed out / shut down). Only tabs opened after the 12:31 install have it; an idle tab restarts into the new code by itself on the next chat run.
+[UNVERIFIED - TEST NEXT] whether the vanish is a close event (then something closes the tab: wt, the user, a console program) or a kill (no event logged).
+[UNVERIFIED] whether desk_open's wt call (-w llm-desk-<hash>, or '-shown' group when wt_hidden_pids sees a windowless WT) can replace or close an existing tab.
 
 # Stage: Eliminated Approaches & Touched Scopes
-(replace: one line per attempt: [<ACT>-XX] | /path/file (Scope) | Hypothesis | Observed Result. Never retry anything listed here.)
+[E-01] | harness.py (desk_beat) | the beat thread died on one sshfs error, so runs took the open tab for closed and opened another | fixed in 2c0ac8e; tabs still vanished
+[E-02] | harness.py (desk_dir) | reading the desk folder over sshfs several times a second lagged the tab and made beats late (>20s), so a run opened a duplicate tab | fixed in 5d52845 (local folder); lag and duplicates gone per records, vanishing remains
+[E-03] | Gemini's claim | a hidden WindowsTerminal.exe 8256 makes the harness close and reopen desk windows per run | 8256 has a visible window; desk_open never closes a tab; not the cause
+[E-04] | harness.py (desk_cli restart) | the tab ends when new code is installed | the 12:25 -> 12:27 change had the same code stamp; restarts keep the tab (child process)
+[E-05] | harness.py (desk_tui) | an exception in the view ends the tab | it would print the crash and wait for Enter, and log 'error: ...'; no log line existed
 
 # Stage: Isolation & Telemetry Plan
-(replace: next diagnostic action: @XREF on a suspect symbol, @PROBE on an uninspected scope, a minimal reproduction, or a debug-log injection)
+1. Wait for the pwm tab to vanish once more (ask the owner when), then have the desk show the log. Use a .ps1 file written first in one script and run with '@DESK --run powershell -NoProfile -ExecutionPolicy Bypass -File <file>' in the next script (a @DESK --run in the same script runs BEFORE that script's own edits; an identical @DESK --run replays its old output instead of running, so give each probe a new file name; delete the probe files afterwards). Read: Get-Content "$env:USERPROFILE\.llm_harness\desk\.git-1d70eb1377\_tab_hybrid_gray_m2-review.log" -Tail 40, the _tab_*.json, and Get-CimInstance Win32_Process for python --desk processes with their creation times and ParentProcessId.
+2. If the log shows 'console event: its window or tab was closed': find what closes it (the wt command in desk_open for that chat's next run; a console program run at the tab, e.g. ssh -t, that ends the console; the owner closing it).
+3. If the log shows 'started' for a new pid and nothing for the old one: the old process was killed; list who could (taskkill in harness.py lines near 3988 and 6643 stop only a run's or a worker's own tree; check whether the old pid was inside such a tree, e.g. a tab started by a worker or by a run).
+4. Side issues to fix once the cause is known: name the local desk folder after the project, not '.git'; stop the restart chain growing (one child per keep).
