@@ -8328,14 +8328,24 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     if running:
         bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
     elif target:
-        bar = paint(" %s waits for you: %s%s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", "" if ends[target["key"]] < top + height else " (scroll to its end first)", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+        bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you: g shows the oldest, then y runs it or n cancels it " % len(waiting), "1;7;33")
     elif st.get("note"):
         bar = paint(" " + st["note"] + " ", "1;32")
     else:
         bar = paint("  nothing waits for your answer", "2")
-    text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body) + ansi_wrap(bar, width)[0] + "\x1b[0m\x1b[K\x1b[J"
+    # Comment (decision): truncating the bottom bar with [0] hid keys like 'n cancels it' on narrow windows (2026-12-11); wrap it and shrink body height to keep the pinned header fixed
+    bar_rows = ansi_wrap(bar, width)
+    if len(bar_rows) > 1:
+        height = max(3, lines - len(header) - len(bar_rows))
+        maxtop = max(0, len(rows) - height)
+        top = maxtop if st["follow"] else max(0, min(len(rows) - 1, desk_find(rows, st.get("anchor"), shown)))
+        body = [rows[top + i][2] if top + i < len(rows) else "" for i in range(height)]
+        if not rows:
+            body[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2")
+        win = set(r[0] for r in rows[top:top + height])
+    text = "\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in header + body + bar_rows[:-1]) + bar_rows[-1] + "\x1b[0m\x1b[K\x1b[J"
     return {"text": text, "rows": rows, "top": top, "height": height, "maxtop": maxtop, "shown": shown, "waiting": waiting, "body": body, "header": header, "bar": bar, "ends": ends, "win": win, "target": target}
 
 
@@ -8545,9 +8555,6 @@ def desk_tui(session, ws, read_key=None, out=None):
                 continue
             target = frame["target"] if frame["waiting"] else None
             if target and desk_is_review(target["item"]) and key in DESK_REVIEW_KEYS:
-                if target["key"] not in st["seen_end"]:
-                    desk_step(st, "pgdn", frame)
-                    continue
                 choice = key
                 if key in ("r", "m", "x"):
                     out.write("\r\x1b[2K\x1b[?25h")
@@ -8562,13 +8569,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                 run_here(target["item"], choice)
                 continue
             if key in ("y", "n") and frame["waiting"]:
-                # Comment (decision): y once took the oldest waiting script even when the view showed another one or none (found in review, 2026-12-10); it acts only on the script on screen, after its last line has been on screen, as the old desk paged through a preview before asking
+                # Comment (decision): y once required a second press to scroll through long scripts or jump to a waiting script (2026-12-11); y/n now act immediately on the script on screen, and g stays the separate key to jump to what waits
                 target = frame["target"]
                 if target is None:
-                    desk_step(st, "g", frame)
-                    continue
-                if key == "y" and target["key"] not in st["seen_end"]:
-                    desk_step(st, "pgdn", frame)
                     continue
                 item = target["item"]
                 if key == "n":

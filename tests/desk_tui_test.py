@@ -188,13 +188,16 @@ acts = []
 keys = iter(["y", "q"])
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=io.StringIO())
-check("y on a script whose end has not been on screen scrolls into it instead of running it", acts == [], acts)
+check("y confirms a long waiting script on the first press without requiring a second press to scroll", acts == [(long_a["id"], "y")], acts)
 acts = []
-keys = iter(["2", "y", "q"])
+keys = iter(["2", "y", "g", "q"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_tui("s1", os.getcwd(), read_key=lambda t: next(keys, "q"), out=buf)
-check("in the view of the chat's own runs, y runs nothing and brings the waiting script up", acts == [] and "waits for you: y runs it" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-400:]))
+check("in the view of the chat's own runs, y does not jump or run and g is the separate key that brings the waiting script up", acts == [] and "waits for you: y runs it" in plain(buf.getvalue()), (acts, plain(buf.getvalue())[-400:]))
+narrow = h.desk_frame({"view": "both", "outputs": True, "follow": False, "anchor": ("a:" + long_a["id"], 0, 0, long_a["at"]), "pyg": True}, "s1", h.desk_entries("s1", os.getcwd(), {}), 45, 20)
+narrow_plain = plain(narrow["text"])
+check("the bottom status bar wraps across lines on narrow terminals instead of truncating", "n cancels it" in narrow_plain and len(narrow["header"]) + len(narrow["body"]) + len(h.ansi_wrap(narrow["bar"], 44)) == 20, narrow_plain[-200:])
 os.environ.pop("LLM_HARNESS_DESK_RESTART_WAIT", None)
 lw = os.path.join(WS, "inst")
 os.makedirs(lw)
