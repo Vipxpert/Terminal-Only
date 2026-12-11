@@ -8437,6 +8437,18 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
                 rc = subprocess.run(cmd, stdin=desk_console_in() if stdout is None else subprocess.DEVNULL, **kw).returncode
             else:
                 rc = subprocess.run(cmd, input=data, **kw).returncode
+        except KeyboardInterrupt:
+            # Comment (decision): Ctrl+C during a synchronous console run left .claim holding the still-alive desk tab's own PID, permanently showing RUNNING and blocking y/n (2026-12-11); stop the child and drop the claim so the item waits for y/n again
+            try:
+                if "p" in locals() and p.poll() is None:
+                    kill_tree(p)
+            except Exception:
+                pass
+            try:
+                os.remove(claim)
+            except OSError:
+                pass
+            raise
         except OSError as e:
             print(paint("  could not start the harness: %s" % e, "1;31"))
             rc = -1
