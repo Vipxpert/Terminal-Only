@@ -8889,59 +8889,81 @@ def desk_raise_window(session, out=None):
     if os.name != "nt":
         return False
     try:
-        if terminal_has_focus()[0]:
-            return True
         import ctypes
         from ctypes import wintypes
         u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        # Comment (constraint): explicit 64-bit HWND/HANDLE argtypes prevent silent ctypes truncation or ArgumentError on HWND_TOPMOST (-1) on 64-bit Windows
         u32.GetForegroundWindow.restype = wintypes.HWND
         k32.GetConsoleWindow.restype = wintypes.HWND
+        u32.IsWindowVisible.argtypes, u32.IsWindowVisible.restype = [wintypes.HWND], wintypes.BOOL
+        u32.GetWindow.argtypes, u32.GetWindow.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+        u32.GetWindowThreadProcessId.argtypes, u32.GetWindowThreadProcessId.restype = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD
+        u32.GetWindowTextLengthW.argtypes, u32.GetWindowTextLengthW.restype = [wintypes.HWND], ctypes.c_int
+        u32.GetWindowTextW.argtypes, u32.GetWindowTextW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
+        u32.IsIconic.argtypes, u32.IsIconic.restype = [wintypes.HWND], wintypes.BOOL
+        u32.ShowWindow.argtypes, u32.ShowWindow.restype = [wintypes.HWND, ctypes.c_int], wintypes.BOOL
+        u32.SetForegroundWindow.argtypes, u32.SetForegroundWindow.restype = [wintypes.HWND], wintypes.BOOL
+        u32.BringWindowToTop.argtypes, u32.BringWindowToTop.restype = [wintypes.HWND], wintypes.BOOL
+        u32.AttachThreadInput.argtypes, u32.AttachThreadInput.restype = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL], wintypes.BOOL
+        u32.SetWindowPos.argtypes, u32.SetWindowPos.restype = [wintypes.HWND, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT], wintypes.BOOL
+        u32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
         hwnd = None
         if os.environ.get("WT_SESSION"):
+            # Comment (decision): all Windows Terminal windows share one WindowsTerminal.exe PID (2026-12-11); prefer the visible WT window whose title matches this session so we surface the right desk window instead of an unrelated PowerShell window
             ancs = set(ancestors(os.getpid(), process_parents()))
-            found, fallback = [], []
+            exact, same_pid, title_only = [], [], []
             @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
             def _enum_cb(h, _lp):
                 if not u32.IsWindowVisible(h) or u32.GetWindow(h, 4):
                     return True
                 pid = wintypes.DWORD(0)
                 u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                n = u32.GetWindowTextLengthW(h)
+                title = ""
+                if n > 0:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    u32.GetWindowTextW(h, buf, n + 1)
+                    title = buf.value
+                matched_title = bool(session and session in title)
                 if pid.value in ancs:
-                    found.append(h)
-                else:
-                    n = u32.GetWindowTextLengthW(h)
-                    if n > 0:
-                        buf = ctypes.create_unicode_buffer(n + 1)
-                        u32.GetWindowTextW(h, buf, n + 1)
-                        if session and session in buf.value:
-                            fallback.append(h)
+                    if matched_title:
+                        exact.append(h)
+                    else:
+                        same_pid.append(h)
+                elif matched_title:
+                    title_only.append(h)
                 return True
             u32.EnumWindows(_enum_cb, 0)
-            hwnd = (found or fallback or [None])[0]
+            hwnd = (exact or title_only or same_pid or [None])[0]
         if not hwnd:
             hwnd = k32.GetConsoleWindow()
         if not hwnd:
             return False
+        if u32.GetForegroundWindow() == hwnd:
+            return True
         if u32.IsIconic(hwnd):
             u32.ShowWindow(hwnd, 9)
         else:
             u32.ShowWindow(hwnd, 5)
+        # Comment (decision): Windows 11 blocks SetForegroundWindow from a buried background terminal; pulsing extended Alt (VK_MENU) unlocks foreground activation cleanly before SetForegroundWindow, with AttachThreadInput + TOPMOST pop + taskbar flash as fallbacks
+        u32.keybd_event(0x12, 0, 0x0001, 0)
+        u32.keybd_event(0x12, 0, 0x0003, 0)
         u32.SetForegroundWindow(hwnd)
+        u32.BringWindowToTop(hwnd)
         if u32.GetForegroundWindow() != hwnd:
             fg = u32.GetForegroundWindow()
             cur_tid = k32.GetCurrentThreadId()
             fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
             attached = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
             try:
+                u32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                u32.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
                 u32.BringWindowToTop(hwnd)
                 u32.SetForegroundWindow(hwnd)
             finally:
                 if attached:
                     u32.AttachThreadInput(cur_tid, fg_tid, False)
         if u32.GetForegroundWindow() != hwnd:
-            # Comment (decision): if Windows still denies focus (e.g. an elevated foreground window), briefly toggle topmost and flash the taskbar so the prompt is unmistakable
-            u32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-            u32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
             class _FLASHWINFO(ctypes.Structure):
                 _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD), ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
             fi = _FLASHWINFO(ctypes.sizeof(_FLASHWINFO), hwnd, 0x00000003 | 0x0000000C, 3, 0)
