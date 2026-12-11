@@ -3469,6 +3469,8 @@ def run_git_ops(ops):
                 return fail("git commit '%s': %s" % (op["msg"], ((err or out).strip().splitlines() or ["error"])[-1]))
             committed = True
             print("  [COMMITTED] %s %s (%d path(s))" % (run_git(["rev-parse", "--short", "HEAD"])[1], op["msg"], len(paths)))
+            if TRUSTED and agent_mode():
+                desk_queue_review()
             kind = re.match(r"^(feat|fix|perf)\b", op["msg"])
             if kind and os.path.isfile("CHANGELOG.md") and "CHANGELOG.md" not in paths and not all(p.replace("\\", "/").lstrip("/").startswith(("tests/", "test/")) for p in paths):
                 print("  -> CHANGELOG.md was not in this %s commit: add a line under '## Unreleased' and commit it with the next change" % kind.group(1))
@@ -7011,6 +7013,29 @@ def wt_hidden_pids(text=None):
     return out
 
 
+def desk_cmd_item(session, ws, argv, args):
+    """A desk item for a harness command (argv), saved in the queue. -> the item."""
+    os.makedirs(desk_dir(), exist_ok=True)
+    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(args.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "argv": argv, "script": "@DESK " + args, "at": time.time()}
+    save_json(desk_item_path(item), item)
+    return item
+
+
+def desk_queue_review():
+    """After a trusted chat's commit: '--trust review' waits in its desk tab, queued once (one already waiting stays the one, and shows every commit made until the user answers), with no wait; the user decides when to keep, discard or roll back."""
+    # Comment (decision): trusted chats asked the owner before each commit, as the git rule says for every chat, and the owner wanted them to commit and leave a review for later (2026-12-11); the harness queues it, so no chat has to remember
+    session = CURRENT_SESSION
+    if not session or not desk_available():
+        return None
+    ws = os.getcwd()
+    item = desk_queued_same(session, "@DESK --trust review")
+    if item is None:
+        item = desk_cmd_item(session, ws, ["--trust", "review"], "--trust review")
+        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself" % session)
+    desk_open(session, ws)
+    return item
+
+
 def desk_crash_path(session):
     return os.path.join(desk_dir(), "_crash_%s.txt" % desk_name(session))
 
@@ -7326,8 +7351,7 @@ def desk_send_cmd(P, args):
     item = desk_queued_same(session, "@DESK " + args)
     fresh = item is None
     if fresh:
-        item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(args.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "argv": argv, "script": "@DESK " + args, "at": time.time()}
-        save_json(desk_item_path(item), item)
+        item = desk_cmd_item(session, ws, argv, args)
     else:
         print(desk_same_note(item))
     if not desk_open(session, ws):
@@ -10482,7 +10506,7 @@ def session_l1_anchor(state=None, rotate=False, bump_turn=False, pop_compacted=F
 
 # Comment (decision): the owner's design (2026-12-06): footer lines that repeat on every run (checkpoint, trust, install state, this chat's scope, the session list, the reread hint) explain themselves once per rules window, the stretch between two full rules prints that the L1 anchor marks; after that they print their tag and specifics only, and a full print (refresh, compaction, a new chat) explains them again, so an explanation a summary dropped comes back with the rules; refusals and failures always print in full
 GLOSSARY = {
-    "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message: each commit is a point they can return to",
+    "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message, without asking the user first (each commit queues a --trust review in their desk tab by itself, and that review is their confirmation): each commit is a point they can return to",
     "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits; a command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to them as '@DESK --run <command>', never handed to them to type",
     "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
     "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c .\run.cmd --install-only (sh run.sh --install-only)",
@@ -12637,7 +12661,12 @@ def checkpoint_act(data, key, word, args):
         return
     # Comment (decision): a leftover untracked file (a run's output) refused the keep although git merges past it; only changes to tracked files, which would ride into the merge unreviewed, and untracked files the merge would overwrite refuse it, and the rest stay in place
     loose = [l[3:].strip().strip('"') for l in dirty if l.startswith("??")]
-    tracked = [l for l in dirty if not l.startswith("??")]
+    # Comment (decision): another project's keep was refused for two files the owner had changed by hand before the chat began (2026-12-11); a change to a file the checkpoint's commits do not touch stays as it is through the switch and the merge, and only a change to a file they touch refuses
+    touched = set(run_git(["diff", "--name-only", "%s...%s" % (base, br)])[1].splitlines())
+    tracked = [l for l in dirty if not l.startswith("??") and (l[3:].strip().strip('"').split(" -> ")[-1] in touched)]
+    aside = [l[3:].strip() for l in dirty if not l.startswith("??") and l not in tracked]
+    if aside:
+        print("  (left as they are, not part of the keep: uncommitted changes to %s, which the checkpoint does not touch)" % ", ".join(aside))
     if tracked:
         print("  [REFUSED] there are uncommitted changes to tracked files on %s (--trust review lists them): commit them in the chat or remove them first, so only reviewed commits are merged. Nothing changed." % br)
         return

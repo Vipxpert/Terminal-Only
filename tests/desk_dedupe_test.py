@@ -44,6 +44,12 @@ with contextlib.redirect_stdout(io.StringIO()):
     h.desk_send(P, script)
 scripts = [i for i in h.desk_pending("dd") if not i.get("argv")]
 check("the same script sent twice waits once", len(scripts) == 1 and waited[-1] == waited[-2] == scripts[0]["id"], (scripts, waited))
+h.CURRENT_SESSION = "rv"
+with contextlib.redirect_stdout(io.StringIO()):
+    h.desk_queue_review()
+    h.desk_queue_review()
+rv = h.desk_pending("rv")
+check("a trusted commit queues one --trust review, however many commits follow", len(rv) == 1 and rv[0].get("argv") == ["--trust", "review"], rv)
 h.desk_open = lambda s, w: None
 with contextlib.redirect_stdout(io.StringIO()):
     h.desk_send(P, script)

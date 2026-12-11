@@ -76,6 +76,7 @@ def main():
     out = trust("c\nq\n", "review")
     check("c ends the review instead of asking about the new, empty checkpoint", out.count("choose:") == 1, out)
     check("c keeps the work and trusts the chat again on a new checkpoint", "KEPT:" in out and "TRUST for" in out and "fix: again 1" in git("log", base, "--format=%s") and git("rev-parse", "--abbrev-ref", "HEAD").strip().startswith("trust/alpha-"), out)
+    work(1, "touched")
     with open(os.path.join(tw, "a.txt"), "a") as f:
         f.write("not committed\n")
     with open(os.path.join(tw, "stray.txt"), "w") as f:
