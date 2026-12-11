@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): added `[L1-Routines]` to `workflow_commands.txt` — when the user types out a long multi-step routine, the AI reassures them with its short trigger only if an active layered rule already covers it, and otherwise offers in one line to save a repeatable routine as a new layered rule
+
 - feat(desk): failed console/SSH runs (such as a missed password or `sshd` `LoginGraceTime` disconnect) now offer an instant **`r`** (or **`y`**) + `Enter` retry right in the desk tab, clearing the failed result and re-running the script immediately without waiting for the chat to resend it
 
 - feat(desk): added two scroll-select copy modes in desk tabs — **`s`** switches to the terminal's native scrollback buffer so holding left-mouse + scrolling extends the highlight trail naturally (`Ctrl+C`/right-click to copy, `Enter` to return), and **`v`** starts in-TUI visual line selection (Up/Down/PgUp/PgDn/mouse-wheel extends the highlight across any scroll range, **`c`** copies only the selected lines, `Esc` cancels)
