@@ -2523,8 +2523,8 @@ def record_user_run():
         save_json(user_runs_path(), data)
 
 
-def user_runs_line():
-    """In a chat's footer: each run the user made at their terminal in the last day that this chat has not been shown yet, printed once."""
+def user_runs_line(mark_seen=True):
+    """In a chat's footer: each run the user made at their terminal in the last day that this chat has not been shown yet, printed once (when mark_seen=False, e.g. from --new-turn, prints without marking seen so hosts that drop hook injections never swallow output)."""
     host = host_session_id()
     if not agent_mode() or not host:
         return
@@ -2536,8 +2536,9 @@ def user_runs_line():
         for m in mine:
             mins = int((time.time() - float(m["at"])) // 60)
             print("=== THE USER SAYS, from their terminal %s: %s === (their words to you while you work: answer them in your reply, and change course now if they ask you to)" % ("%d min ago" % mins if mins else "just now", m.get("text")))
-            m["seen"] = (m.get("seen") or []) + [host]
-        if mine:
+            if mark_seen:
+                m["seen"] = (m.get("seen") or []) + [host]
+        if mine and mark_seen:
             save_json(user_messages_path(), msgs)
         data = load_json(user_runs_path(), {}) or {}
         # Comment (constraint): on Windows mapped/SSHFS drives (e.g. X:\proj), os.path.realpath can differ from abspath between the desk tab and the chat shell (2026-12-11); check both keys
@@ -2561,10 +2562,11 @@ def user_runs_line():
                     if m_id:
                         seen_ids.add(m_id.group(1))
         if fresh:
-            show_user_runs(fresh, host)
-            save_json(user_runs_path(), data)
+            show_user_runs(fresh, host if mark_seen else None)
+            if mark_seen:
+                save_json(user_runs_path(), data)
     # Comment (decision): when y is answered near/after desk_wait's timeout on SSHFS, a completed desk run could miss user_runs.json and be permanently lost (2026-12-11); fall back to unseen *.done.json results for this session in desk_dir()
-    if CURRENT_SESSION:
+    if CURRENT_SESSION and mark_seen:
         desk_deliver_done_runs(host, seen_ids)
 
 
@@ -2614,7 +2616,8 @@ def show_user_runs(fresh, host):
         mins = int((time.time() - float(r["at"])) // 60)
         print("=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what")))
         print("\n".join("  | " + l for l in r.get("lines") or []))
-        r["seen"] = (r.get("seen") or []) + [host]
+        if host:
+            r["seen"] = (r.get("seen") or []) + [host]
 
 
 def parked_rows():
@@ -15999,7 +16002,8 @@ def new_turn_cli():
     if t.get("session"):
         globals()["CURRENT_SESSION"] = t["session"]
         try:
-            user_runs_line()
+            # Comment (decision): Antigravity's PreInvocation hook does not always surface injectSteps.systemMessage to the model (seen live 2026-12-11); preview with mark_seen=False so hosts that do render it see it at prompt start while hosts that drop it still receive it in the next script footer
+            user_runs_line(mark_seen=False)
         except Exception:
             pass
 

@@ -53,7 +53,8 @@ def main():
     env_home = dict(AGENT, LLM_HARNESS_HOME=hh_home)
     nt_run = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "e4"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env_home).stdout.decode("utf-8", "replace")
     after_run = run(ws, env_home)
-    check("--new-turn delivers unseen user terminal runs immediately at prompt start and marks them seen", "THE USER RAN AT THEIR TERMINAL" in nt_run and "KEPT: merged into main" in nt_run and "KEPT: merged into main" not in after_run, (nt_run, after_run[-800:]))
+    after_run2 = run(ws, env_home)
+    check("--new-turn previews unseen terminal runs at prompt start without swallowing them, and the next script footer marks them seen", "THE USER RAN AT THEIR TERMINAL" in nt_run and "KEPT: merged into main" in nt_run and "KEPT: merged into main" in after_run and "KEPT: merged into main" not in after_run2, (nt_run, after_run[-400:], after_run2[-400:]))
     oc = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_HOST_SESSION", "LLM_HARNESS_HOST", "CLAUDE_CODE_SESSION_ID")}
     oc.update(LLM_HARNESS_AGENT="1", OPENCODE_SESSION_ID="oc1")
     out = run(ws, oc)
