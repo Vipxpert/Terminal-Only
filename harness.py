@@ -1124,6 +1124,8 @@ def parse_payload(txt):
         elif d == "DESK":
             if arg.strip().startswith("--run ") and arg.strip()[6:].strip():
                 P.setdefault("desk_runs", []).append(arg.strip()[6:].strip())
+            elif arg.strip().split(" ", 1)[0] == "--take-back":
+                P.setdefault("desk_takebacks", []).append(arg.strip()[len("--take-back"):].strip())
             elif arg.strip():
                 P.setdefault("desk_cmds", []).append(arg.strip())
             else:
@@ -7438,6 +7440,46 @@ def desk_put(session, raw, ws, extra=None):
     return item
 
 
+def desk_take_back(P, arg):
+    """@DESK --take-back [<id>|all]: the chat takes back its own script (or harness command) still waiting in its desk tab for y or n, the newest one by default; one the user has started is not taken back. -> the ids taken back."""
+    # Comment (decision): the owner wanted a chat to take back a prompt it sent by mistake (2026-12-11), rather than leave it waiting until they answer n
+    session = P.get("session") or ""
+    waiting = desk_pending(session) if session else []
+    if arg == "all":
+        chosen = waiting
+    elif arg:
+        chosen = [i for i in waiting if i["id"] == arg or i["id"].startswith(arg)]
+    else:
+        chosen = waiting[-1:]
+    if not chosen:
+        print("  [DESK] nothing to take back: %s" % ("no script of chat %s waits in its desk tab" % session if not waiting else "no waiting script has the id %s (waiting: %s)" % (arg, ", ".join(i["id"] for i in waiting))))
+        return []
+    done = []
+    for item in chosen:
+        claim = desk_result_path(item) + ".claim"
+        try:
+            fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+        except FileExistsError:
+            if desk_claim_live(item):
+                print("  [DESK] %s (%s) is already running in the tab, so it was not taken back; its result reaches you as usual" % (item["id"], desk_item_summary(item)))
+                continue
+        except OSError:
+            pass
+        try:
+            os.remove(desk_item_path(item))
+            done.append(item["id"])
+            print("  [DESK] took back %s (%s): it no longer waits in the tab 'chat %s', and nothing from it ran" % (item["id"], desk_item_summary(item), session))
+        except OSError as e:
+            print("  [DESK] could not take back %s: %s" % (item["id"], e))
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
+    return done
+
+
 def desk_run_cmd(P, cmd):
     """@DESK --run <command>: one command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to the chat's desk tab, trusted or not; on y it runs there as the user, with the console, and the chat gets its output. -> True when it went there."""
     # Comment (decision): a trusted chat on the owner's sshfs project could not restart a service on a board over ssh (no network in the sandbox, no console for the password) and asked the owner to run it by hand (2026-12-10)
@@ -7820,6 +7862,14 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
                 return "taken"
         except OSError:
             break
+    # Comment (invariant): the chat may take an item back while the tab still shows it; once the tab holds the claim, an item whose file is gone was taken back, and nothing of it runs
+    if not os.path.exists(desk_item_path(item)):
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
+        print(paint("  the chat took this script back: nothing from it ran", "33"))
+        return "taken"
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
         env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
@@ -18587,7 +18637,9 @@ def main():
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
     for _pk in P.get("picks") or []:
         git_pick_directive(P, _pk)
-    if agent_mode() and (P.get("desk_cmds") or P.get("desk_runs")):
+    if agent_mode() and (P.get("desk_cmds") or P.get("desk_runs") or P.get("desk_takebacks")):
+        for _tb in P.get("desk_takebacks") or []:
+            desk_take_back(P, _tb)
         for _args in P.get("desk_cmds") or []:
             desk_send_cmd(P, _args)
         for _cmd in P.get("desk_runs") or []:
