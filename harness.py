@@ -3989,6 +3989,10 @@ def path_filter(pattern):
             print("  [WARNING] invalid path regex: %s" % e)
             return lambda rel: False
         return lambda rel: rx.search(rel) is not None
+    # Comment (decision): '| in *.py,*.sh' matched nothing and said nothing, so a symbol that exists looked missing (Gemini, 2026-12-12); a comma list is any of its patterns
+    if "," in pattern:
+        preds = [path_filter(part) for part in pattern.split(",") if part.strip()]
+        return lambda rel: any(f(rel) for f in preds)
     p = pattern.strip().replace("\\", "/").lstrip("/").lower()
     if any(c in p for c in "*?["):
         if "/" in p:
@@ -9367,8 +9371,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if desk_runs_in_view(item):
                     run_here(item)
                     continue
-                if item.get("console"):
+                if item.get("console") or item.get("argv"):
                     # Comment (decision): wiping the screen with \x1b[2J hid all scrolling history during a console/SSH run (2026-12-11); keep the pinned header and existing body rows in view, append the running banner and live output directly below them inside the VT scroll region, and follow the bottom on return so history and output stay together
+                    # Comment (decision): a whole review opened with y left for a screen of its own and asked for Enter to come back; the owner wants only the live output appended (2026-12-12), so it runs here too, with the console for its questions
                     cols, rows_n = shutil.get_terminal_size((100, 30))
                     hdr = frame["header"]
                     hist_rows = list(frame["body"])
@@ -9390,6 +9395,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                     try:
                         while True:
                             shown = []
+                            if not item.get("console"):
+                                desk_act(item, "y")
+                                break
                             desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
                             if not any(DESK_RUN_FAILED_RE.search(l) for l in shown):
                                 break
@@ -16101,7 +16109,7 @@ def print_footer_body(state):
             if proof_host and not proof_known and not compact_hidden:
                 print("[L1-Compact] this host (%s) has no entry in the compactor knowledge yet, so it runs the anchor mode as an experiment: tell the user in Talk whether a summary block appeared and whether recent turns stayed word for word, and record the finding with the normal @KB rule" % proof_host)
             if not compact_hidden:
-                print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
+                print("[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob[,glob]  |  @SCOPE <aim> | /path, /path  |  @FILE /path, then @HUNK <symbol or TOP> | <label> with lines === OLD ===, the whole old lines, === NEW ===, the new lines, === END ===  |  @NEW_FILE /path, its lines, @END_NEW_FILE  |  @GIT_COMMIT type(scope): subject, one /path per line, @END_GIT_COMMIT  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS")
     # Comment (decision): the library lines print on every run, an agent turn's quiet runs included: they carry the reply to this script's '| tags:' and say only what changed; the quiet return used to swallow them (seen live 2026-12-09)
     tagged = True
     if state is not None:
@@ -18093,7 +18101,7 @@ def case_index(cases):
     return ("when one of these holds, first send @HELP CASE <name> and follow what it prints (a case may list sub-cases the same way): " + " | ".join(top)) if top else ""
 
 # Comment (decision): commands every chat already uses (the [L1-Syntax] reads, the script frame and @RUN) are left out of a case's syntax, or a case that only says "never ... in @RUN" would print @RUN's card line
-SYNTAX_LINE_DIRECTIVES = ("@PROBE", "@XREF", "@GREP", "@HELP", "@SCRIPT", "@SESSION", "@WORKSPACE", "@RUN")
+SYNTAX_LINE_DIRECTIVES = ("@PROBE", "@XREF", "@GREP", "@HELP", "@SCRIPT", "@SESSION", "@WORKSPACE", "@RUN", "@SCOPE", "@FILE", "@HUNK", "@NEW_FILE", "@GIT_COMMIT")
 
 def working_set_get(kind):
     """What the working set holds of one kind since the last full rules print ([] without a session)."""
@@ -18402,7 +18410,8 @@ def checkpoint_unreviewed(src, cp):
     before, changed = cp.get("dirty") or {}, []
     for l in status.splitlines():
         p = l[3:].strip().strip('"').split(" -> ")[-1].replace("\\", "/")
-        if not p or p.startswith(WORKSPACE_NOTES_DIR + "/"):
+        # Comment (constraint): in a user's own clone of the harness WORKSPACE_NOTES_DIR points to the memory kept outside it, so the folder's own .llm_harness (tokens.json) is named literally
+        if not p or p.startswith(".llm_harness/") or p.startswith(WORKSPACE_NOTES_DIR + "/"):
             continue
         try:
             with open(os.path.join(src, p), "rb") as f:

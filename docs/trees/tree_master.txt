@@ -332,6 +332,7 @@
     ├── session_end_unread_test.py (a session that ends with a message it never saw shows it in its last run as UNREAD AT END, and the sender's receipt leaves queued; temp folder)
     ├── reply_wait_visible_test.py (a chat waited on for a reply keeps WAITING ON YOU after an ack until it replies, its ack warns the sender is still blocked, and a file wait plus a reply wait in a circle show as DEADLOCK; temp folders)
     ├── not_a_script_test.py (code piped in with no directive line runs nothing, takes no number, and gets the script form back; temp folder)
+    ├── path_filter_list_test.py (a comma list of patterns in '| in' matches what any of them matches; a single glob and a substring as before)
     ├── session_default_test.py (an auto-shell script with no @SESSION continues its own host chat's last session without reprinting the rules; another chat's script takes none; temp project and home)
     ├── session_merge_test.py (--merge <from> <into> absorbs a dead or released session's scope, grants, uncommitted history ownership, pinned notes, verdicts, and delegations into an active session)
     ├── setup_profile_test.py (a fresh install asks full or minimal once and remembers it; an existing install is never asked; setup_extras installs Docker, Claude Code and Pygments now, or nothing until first needed)

@@ -4,6 +4,11 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a whole --trust review opened with y no longer leaves for a screen of its own that waits for Enter: it runs in the tracking view, its output appended live under the pinned guide, its questions answered at the same console
+- fix(grep): '| in *.py,*.sh' takes a comma list of patterns (any of them); it found nothing and said nothing
+- feat(rules): [L1-Syntax] gives the one-line forms of @SCOPE, @FILE with @HUNK, @NEW_FILE and @GIT_COMMIT, which fresh chats (Gemini, Claude) spent @HELP turns finding
+- fix(update): the folder's own .llm_harness files no longer count as unreviewed work in a user's clone, where the memory is kept elsewhere
+
 - fix(update): the menu's u and run.cmd/run.sh refuse to install the harness folder only while trusted work there really waits for review (commits on the checkpoint branch, or files changed since trust began); an empty checkpoint, which every review that goes on trusting starts, no longer blocks every update; the menu's u offers the review at once (Enter = yes) and then goes on with the update, and the refusal is three short lines instead of one dense one
 - fix(grep): @GREP skipped files over 1 MB with no word, and harness.py itself had passed 1 MB, so searching the harness code found nothing; the cap is 8 MB
 
