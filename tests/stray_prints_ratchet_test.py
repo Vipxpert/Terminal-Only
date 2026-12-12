@@ -4,8 +4,8 @@ import importlib.util, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "harness.py")
-# the counts after each batch moved onto footer rules: 2026-12-12 install and trust lines (state 28 -> 24)
-LIMITS = {"state": 24, "guidance": 178}
+# the counts after each batch moved onto footer rules: 2026-12-12 install and trust lines (state 28 -> 24); the git and loop lines (state 23, guidance 176)
+LIMITS = {"state": 23, "guidance": 176}
 
 
 def main():

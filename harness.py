@@ -14800,6 +14800,24 @@ def _foot_trusted(why):
 TRUST_FOOTER = ("TRUST NOT CARRIED OVER", "NOT TRUSTED", "CHECKPOINT", "TRUSTED BY THE USER")
 
 
+@footer_rule("NO GIT HERE", "no-git")
+def _foot_no_git(why):
+    return "NO GIT HERE: @GIT_* directives are off and the git rules do not apply; use @GIT_INIT only if the user asks for git"
+
+
+@footer_rule("GIT POLICY", "git-policy")
+def _foot_git_policy(why):
+    pol = git_policy()
+    _, br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    prot = pol.get("protected") or []
+    return "GIT POLICY: on branch %s%s | protected: %s%s" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else "")
+
+
+@footer_rule("LOOP CHECK", "loop")
+def _foot_loop(why):
+    return "LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next" % LOOP_AT
+
+
 def trust_cli():
     """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image> | --no-sandbox] | off | show | review. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; its @RUN gets a sandbox by default when the project has an image that fits it and Docker answers; kept outside the project, and refused when a chat or a script runs it."""
     args = sys.argv[1:]
@@ -15660,6 +15678,22 @@ def _sig_untrusted():
     if trust_for(CURRENT_SESSION) or not (agent_mode() and CURRENT_SESSION) or trust_record().get("session") == CURRENT_SESSION:
         return ""
     return "this chat is not trusted"
+
+
+@signal("no-git", "this project does not use git")
+def _sig_no_git():
+    return "this project does not use git" if MODE != "git" else ""
+
+
+@signal("git-policy", "this project has a git policy (protected branches, branch names)")
+def _sig_git_policy():
+    return "this project has a git policy" if MODE == "git" and os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")) and git_policy() else ""
+
+
+@signal("loop", "this chat's last scripts in a row did nothing but print the footer")
+def _sig_loop():
+    n = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) if CURRENT_SESSION else 0
+    return ("%d footer-only scripts in a row" % n) if n >= LOOP_AT else ""
 LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
 LAYER_GO = ("next", "back", "first", "discard")
 
@@ -16436,14 +16470,7 @@ def print_footer_body(state):
         rules += layered_skill_rules()
     except Exception as e:
         print("  [LAYERED RULES skipped: %s]" % e)
-    if MODE != "git":
-        print("=== NO GIT HERE: @GIT_* directives are off and the git rules do not apply; use @GIT_INIT only if the user asks for git ===")
-    elif os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")):
-        pol = git_policy()
-        if pol:
-            _, br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
-            prot = pol.get("protected") or []
-            print("=== GIT POLICY: on branch %s%s | protected: %s%s ===" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else ""))
+    footer_rules_print("NO GIT HERE", "GIT POLICY")
     if rules:
         user_runs_line()
         upstream_line(CURRENT_SESSION)
@@ -16452,8 +16479,7 @@ def print_footer_body(state):
         hooks_missing_line()
         unpushed_age_line()
         account_hint()
-    if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) >= LOOP_AT:
-        print("=== LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next ===" % LOOP_AT)
+    footer_rules_print("LOOP CHECK")
     # Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks
     quiet_turn = False
     if rules and repeat:
