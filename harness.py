@@ -14839,6 +14839,12 @@ def swarm_hosts_setup(hosts=None, recheck=False):
         prog, s = CONFORMANCE_HOSTS[host][0], SWARM_HOST_SETUP.get(host) or {}
         print("\n=== SWARM HOST: %s (%s) ===" % (host, prog))
         exe = host_cli_path(prog)
+        if exe:
+            broken = host_cli_broken(exe)
+            if broken:
+                # Comment (decision): the owner's opencode install ran out of disk space and left an npm shim behind (2026-12-13); the check then ran a program that could not start and called it INCONCLUSIVE, so a program that does not answer --version counts as not installed
+                print("  %s is there but does not start (%s): an unfinished install, so it is offered again" % (exe, broken))
+                exe = None
         if not exe:
             inst = s.get("install")
             if not inst:
@@ -14849,6 +14855,11 @@ def swarm_hosts_setup(hosts=None, recheck=False):
                 print("  not installed, and its install needs npm (Node.js), which is not here either: install Node.js, then run --swarm-hosts %s" % host)
                 out[host] = "NOT INSTALLED"
                 continue
+            free = docker_disk_free()
+            if free is not None and free < HOST_INSTALL_FREE:
+                print("  not installed: only %.1f GB is free on the system drive, and an install needs about %d GB; free some space, then run --swarm-hosts %s" % (free / 1e9, HOST_INSTALL_FREE // 10 ** 9, host))
+                out[host] = "NOT INSTALLED"
+                continue
             if not setup_ask("%s is not installed. Install it now (%s)?" % (prog, " ".join(inst))):
                 out[host] = "NOT INSTALLED"
                 continue
@@ -14857,8 +14868,10 @@ def swarm_hosts_setup(hosts=None, recheck=False):
             except OSError as e:
                 code = str(e)
             exe = host_cli_path(prog)
-            if not exe:
-                print("  WARNING: the install left no %s program (exit %s); to try by hand: %s" % (prog, code, " ".join(inst)))
+            broken = host_cli_broken(exe) if exe else "no program"
+            if code or broken:
+                undo = "; first remove what it left: npm uninstall -g %s" % inst[-1] if inst[0] == "npm" else ""
+                print("  WARNING: the install failed (exit %s%s): its own messages above say why%s; to try again: --swarm-hosts %s" % (code, ", " + broken if broken else "", undo, host))
                 out[host] = "NOT INSTALLED"
                 continue
         if not recheck and (results.get(host) or {}).get("verdict") == "PASS":
@@ -14885,6 +14898,22 @@ def swarm_hosts_setup(hosts=None, recheck=False):
         print("  %-12s %s" % (host, verdict))
     print("  a leader chat opens workers only on a host marked PASS (kept in %s)" % conformance_path())
     return out
+
+
+# Comment (constraint): Codex's standalone package with its voice runtime, OpenCode's native binary and agy each take a few hundred MB while unpacking; the owner's drive had less and all three failed half way (2026-12-13)
+HOST_INSTALL_FREE = 2 * 10 ** 9
+
+
+def host_cli_broken(exe):
+    """None when the host program answers --version, else a short reason (a leftover shim of a failed install does not)."""
+    try:
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)[:120]
+    if getattr(r, "returncode", 0):
+        said = ((getattr(r, "stderr", "") or "") + (getattr(r, "stdout", "") or "")).strip().splitlines()
+        return "exit %s%s" % (r.returncode, ": " + said[-1][:120] if said else "")
+    return None
 
 
 def swarm_hosts_cli():

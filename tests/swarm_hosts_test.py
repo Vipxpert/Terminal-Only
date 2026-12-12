@@ -48,6 +48,32 @@ def main():
     ran.clear()
     out = hh.swarm_hosts_setup(["codex"])
     check("without npm an npm install is not tried", out["codex"] == "NOT INSTALLED" and not ran, (out, ran))
+    class Fail:
+        returncode = 1
+        stdout, stderr = "", "The system cannot find the path specified."
+
+    hh.shutil.which = lambda name: "/bin/npm" if name == "npm" else installed.get(name)
+    hh.docker_disk_free = lambda: 5 * 10 ** 8
+    ran.clear()
+    out = hh.swarm_hosts_setup(["codex"])
+    check("with too little disk space no install is tried", out["codex"] == "NOT INSTALLED" and not ran, (out, ran))
+    hh.docker_disk_free = lambda: 50 * 10 ** 9
+
+    def leaves_shim(cmd, *a, **k):
+        ran.append(cmd)
+        if cmd[1:3] == ["install", "-g"]:
+            installed["codex"] = "/bin/codex.cmd"
+            return Fail()
+        return Fail() if cmd[0] == "/bin/codex.cmd" else Done()
+
+    hh.subprocess.run = leaves_shim
+    hh.conformance_host = lambda host, t: ran.append(["conformance", host]) or {"verdict": "INCONCLUSIVE"}
+    out = hh.swarm_hosts_setup(["codex"])
+    check("a failed install that leaves a shim is not installed, and not checked", out["codex"] == "NOT INSTALLED" and ["conformance", "codex"] not in ran, (out, ran))
+    ran.clear()
+    out = hh.swarm_hosts_setup(["codex"])
+    check("a program that does not start is offered for install again", any(c[1:3] == ["install", "-g"] for c in ran), ran)
+    hh.subprocess.run = fake_run
     hh.setup_interactive = lambda: True
     setups, answers = [], []
     hh.swarm_hosts_setup = lambda hosts=None, recheck=False: setups.append(hosts)

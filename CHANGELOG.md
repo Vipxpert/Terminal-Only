@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): swarm host setup checks the system drive's free space before an install (about 2 GB), counts a non-zero installer exit as a failed install even when it left a program behind, and treats a host program that does not answer --version as not installed, offering the install again, instead of running its check on it (the owner's three installs all ran out of disk space, and OpenCode's leftover npm shim was checked as INCONCLUSIVE)
+
 - fix(swarm): the swarm hosts' commands follow their makers' docs (relayed 2026-12-12): Codex and agy install with their own Windows installers and agy is signed in by starting it; OpenCode installs as @opencode/cli (V2, not the V1 opencode-ai); Codex workers run with -c sandbox_mode=workspace-write and approval_policy=never, since exec starts read-only, and OpenCode workers with --auto; agy's resume gives -p the prompt (agy -p <prompt> --conversation <id>); host programs are also found in agy's, Codex's and npm's own folders before a new terminal has them on PATH; MultiEdit, which newer Claude Code no longer has, is gone from the denied tools.
 
 - feat(setup): every update at the terminal (run.cmd, run.sh, the menu's u) shows each swarm host's verdict and offers the ones not ready, instead of asking once ever; a declined list is not offered again until it changes. The menu's new o switches between the full and minimal install after installing and runs the optional tools again. Setup asks only with both input and output at a console, so an install whose output is captured (a keep's install in the desk tab) no longer uses up its questions unseen.
