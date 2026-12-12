@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(setup): every update at the terminal (run.cmd, run.sh, the menu's u) shows each swarm host's verdict and offers the ones not ready, instead of asking once ever; a declined list is not offered again until it changes. The menu's new o switches between the full and minimal install after installing and runs the optional tools again. Setup asks only with both input and output at a console, so an install whose output is captured (a keep's install in the desk tab) no longer uses up its questions unseen.
+
 - feat(swarm): every swarm host is made ready in one pass: setup (run.cmd, run.sh) offers it once, and the user's --swarm-hosts [<host> ...] [--recheck] runs it any time. For each host it installs a missing program when asked (Claude Code's own installer; codex and opencode by npm; agy is named as Antigravity's and not installed), runs the conformance check, and on NOT SIGNED IN opens the program's sign-in in place and checks again; a host that passed is skipped. The leader's refusal for an unchecked host now hands '@DESK --swarm-hosts <host>'. The leader role's text says a worker whose run ended wakes on its @MESSAGE, resumed in its own host session with its state kept. The install and sign-in commands are recalled, not yet run on this machine.
 
 - docs(readme): roles (worker, advisor, leader, @ROLE, --session-role), how far the AI goes on its own (the default pace and --step), what a first swarm needs (trust kept with c or p, @ROLE leader, a signed-in host that passed --conformance), and the rule engine's new parts (standing rules' layer positions, cases opening on signals, footer rules including the knowledge lines)

@@ -48,6 +48,29 @@ def main():
     ran.clear()
     out = hh.swarm_hosts_setup(["codex"])
     check("without npm an npm install is not tried", out["codex"] == "NOT INSTALLED" and not ran, (out, ran))
+    hh.setup_interactive = lambda: True
+    setups, answers = [], []
+    hh.swarm_hosts_setup = lambda hosts=None, recheck=False: setups.append(hosts)
+    hh.setup_ask = lambda q: answers.pop(0) if answers else False
+    hh.save_json(hh.conformance_path(), {"claude-code": {"verdict": "PASS"}, "codex": {"verdict": "NOT SIGNED IN"}})
+    answers[:] = [True]
+    hh.offer_swarm_hosts()
+    check("an update offers the hosts not ready and sets up only those", setups == [["codex", "opencode", "antigravity"]], setups)
+    answers[:] = [False]
+    hh.offer_swarm_hosts()
+    answers[:] = [True]
+    hh.offer_swarm_hosts()
+    check("a declined set is not offered again", len(setups) == 1, setups)
+    hh.save_json(hh.conformance_path(), {"claude-code": {"verdict": "PASS"}, "codex": {"verdict": "PASS"}})
+    hh.offer_swarm_hosts()
+    check("a changed set is offered again", setups[-1] == ["opencode", "antigravity"], setups)
+    answers[:] = [False]
+    hh.offer_swarm_hosts()
+    hh.ask_line = lambda prompt: "m"
+    hh.setup_ask = lambda q: True
+    hh.setup_tools_menu()
+    prof = hh.load_json(os.path.join(hh.home_dir(), "setup_profile.json"), {})
+    check("the menu's o switches the install profile and offers the declined hosts again", prof.get("profile") == "minimal" and setups[-1] == ["opencode", "antigravity"] and len(setups) == 3, (prof, setups))
     print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

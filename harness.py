@@ -14705,8 +14705,9 @@ def docker_desktop_launch():
 
 
 def setup_interactive():
-    """Whether a person runs this setup at a terminal: not --install-only (how chats install after a commit) and stdin is a console."""
-    return os.environ.get("LLM_INSTALL_ONLY") != "1" and sys.stdin is not None and sys.stdin.isatty()
+    """Whether a person runs this setup at a terminal: not --install-only (how chats install after a commit), and both stdin and stdout are a console."""
+    # Comment (decision): stdout too, 2026-12-12: an install whose output is captured (a keep's install in the desk tab) cannot show its questions, yet used up the ask-once marks, so the owner's next update at the terminal offered nothing
+    return os.environ.get("LLM_INSTALL_ONLY") != "1" and sys.stdin is not None and sys.stdin.isatty() and sys.stdout is not None and sys.stdout.isatty()
 
 
 def setup_ask(question):
@@ -14893,24 +14894,61 @@ def swarm_hosts_cli():
     swarm_hosts_setup(hosts or None, recheck="--recheck" in args)
 
 
-def offer_swarm_hosts():
-    """Setup's step for the swarm's hosts: asked once, since each check runs two short headless workers of that program."""
+def offer_swarm_hosts(force=False):
+    """Setup's and each update's step for the swarm's hosts: shows each host's verdict and offers to set up those not ready; a set the user declined is not offered again until it changes (force, from the menu's o, offers it anyway)."""
+    # Comment (decision): the owner, 2026-12-12: an update should go through the hosts too, so this is no longer asked once; remembering the declined set keeps a host the user never wants from being offered at every update
     if os.environ.get("LLM_SKIP_CLAUDE") == "1" or not setup_interactive():
         return None
+    results = load_json(conformance_path(), {}) or {}
+    print("  swarm hosts: " + ", ".join("%s %s" % (h, (results.get(h) or {}).get("verdict") or "not checked") for h in CONFORMANCE_HOSTS))
+    todo = [h for h in CONFORMANCE_HOSTS if (results.get(h) or {}).get("verdict") != "PASS"]
+    if not todo:
+        return None
     mark = os.path.join(home_dir(), "swarm_hosts_asked.json")
-    if os.path.isfile(mark):
+    rec = load_json(mark, {}) or {}
+    if not force and sorted(rec.get("declined") or []) == sorted(todo):
+        print("  (you declined setting these up; the menu's o or --swarm-hosts does it any time)")
         return None
-    try:
-        os.makedirs(home_dir(), exist_ok=True)
-        with open(mark, "w") as f:
-            json.dump({"asked": time.time()}, f)
-    except OSError:
-        pass
-    if not setup_ask("Optional: set up the AI command-line programs that swarm workers run (%s)? Each missing one is offered for install, then signed in and checked; a check takes a minute or two per program." % ", ".join(CONFORMANCE_HOSTS)):
-        print("  (not asked again; later: python harness.py --swarm-hosts)")
+    if not setup_ask("Set up the swarm hosts not ready yet (%s) now? A missing program is offered for install, then signed in and checked; a check takes a minute or two per program." % ", ".join(todo)):
+        try:
+            os.makedirs(home_dir(), exist_ok=True)
+            save_json(mark, {"declined": sorted(todo), "at": time.time()})
+        except OSError:
+            pass
+        print("  (not offered again until that list changes; the menu's o or --swarm-hosts does it any time)")
         return None
-    swarm_hosts_setup()
+    swarm_hosts_setup(todo)
     return None
+
+
+def setup_tools_menu():
+    """The menu's o: shows the install profile and lets the user switch between full and minimal, then runs the optional-tools step again with its earlier answers forgotten, swarm hosts included."""
+    # Comment (decision): the owner, 2026-12-12: once installed there was no way back to the full or minimal choice, which a fresh install asks only once
+    mark = os.path.join(home_dir(), "setup_profile.json")
+    rec = load_json(mark, None)
+    cur = rec.get("profile") if isinstance(rec, dict) and rec.get("profile") in ("full", "minimal") else None
+    print("  Optional tools: Docker Desktop (the sandbox trusted chats test in), the AI command-line programs swarm workers run (%s) and Pygments (code colours in the desk tab)." % ", ".join(CONFORMANCE_HOSTS))
+    print("  install profile now: %s" % (cur or "from before the full or minimal choice: Docker and the Claude Code offer at each setup"))
+    ans = ask_line("  f = full (install them all now), m = minimal (offer each one when first needed), Enter = keep it: ")
+    if ans is None:
+        return None
+    a = ans.strip().lower()
+    if a[:1] in ("f", "m"):
+        cur = "full" if a.startswith("f") else "minimal"
+        try:
+            os.makedirs(home_dir(), exist_ok=True)
+            save_json(mark, {"profile": cur, "at": time.time()})
+        except OSError:
+            pass
+        print("  install profile: %s (updates follow it)" % cur)
+    for name in ("claude_cli_asked.json", "swarm_hosts_asked.json"):
+        try:
+            os.remove(os.path.join(home_dir(), name))
+        except OSError:
+            pass
+    if setup_extras() == "minimal":
+        offer_swarm_hosts(force=True)
+    return cur
 
 
 def setup_profile():
@@ -19986,6 +20024,7 @@ def menu_projects():
         print("  %s paste a project folder path" % paint(" p)", "1;33"))
         print("  %s paste mode, for windows that cannot paste a script" % paint(" s)", "1;33"))
         print("  %s pull and update the harness" % paint(" u)", "1;33"))
+        print("  %s optional tools: full or minimal install, swarm hosts" % paint(" o)", "1;33"))
         print("  %s quit\n" % paint(" q)", "1;31"))
         if _LAUNCH_WATCH:
             import faulthandler
@@ -19996,6 +20035,10 @@ def menu_projects():
             return None
         if ans.lower() == "s":
             run_clipboard_script()
+            menu_pause()
+            continue
+        if ans.lower() == "o":
+            setup_tools_menu()
             menu_pause()
             continue
         if ans.lower() == "u":
