@@ -6394,7 +6394,7 @@ def print_footer(state):
     show_state_if_missing()
     _FOOTER_GIT[0] = {}
     try:
-        result = print_footer_body(state); print_unfinished_report(); print_wait_tail(); print_auto_line(state); print_context_ledger(); glossary_commit()
+        result = print_footer_body(state); cases_auto_open(state); print_unfinished_report(); print_wait_tail(); print_auto_line(state); print_context_ledger(); glossary_commit()
     finally:
         _FOOTER_GIT[0] = None
     return result
@@ -18970,7 +18970,18 @@ def l1_cases(rules_text=None):
                 rules_text = f.read()
         except OSError:
             return []
-    return [(n.lower(), p.lower(), t.strip(), b.strip()) for n, p, t, b in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)\)\s+when (.+?):\*\*\s*`(.*)`\s*$", rules_text)]
+    return [(n.lower(), p.lower(), t.strip(), b.strip()) for n, p, t, b in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)(?:;\s*opens on:[^)]*)?\)\s+when (.+?):\*\*\s*`(.*)`\s*$", rules_text)]
+
+
+def case_signals(rules_text=None):
+    """{case: [signals]} from the '; opens on: <signal>, ...' part of a case line's parenthesis: the signals of the signal table on which the harness opens that case by itself."""
+    if rules_text is None:
+        try:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
+                rules_text = f.read()
+        except OSError:
+            return {}
+    return {n.lower(): [s.strip().lower() for s in sigs.split(",") if s.strip()] for n, sigs in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\([\w-]+;\s*opens on:\s*([^)]*)\)", rules_text)}
 
 def case_index(cases):
     """The one footer line that names every top-level case by its trigger, so a rule's detail costs nothing until its case comes up."""
@@ -19054,6 +19065,26 @@ def print_case(name, shell=None):
     kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0]]
     if kids:
         print("  sub-cases (when one holds, send @HELP CASE <name>): " + " | ".join(kids))
+
+
+def cases_auto_open(state):
+    """After the footer: open each case whose 'opens on' signals hold and that is not open in this rules window yet, as @HELP CASE would, so the AI need not notice the trigger itself."""
+    # Comment (decision): owner 2026-12-12 ("the AI doesn't hold the decision"): a case waited for the AI to send @HELP CASE even where the harness could tell it applied; a case line may now name signals of the signal table, and the harness opens it while one holds; the working set keeps it open until the next full rules print, so it prints once per rules window and comes back after a compaction
+    if not CURRENT_SESSION or not HARNESS_DIR:
+        return
+    sigs = case_signals()
+    if not sigs:
+        return
+    opened = set(working_set_get("cases"))
+    for name, conds in sigs.items():
+        if name in opened:
+            continue
+        why = brief_reason(conds)
+        if not why:
+            continue
+        print("\n  [CASE OPENED] the harness opened case %s, since %s; it prints once per rules window (@HELP CASE %s prints it again)" % (name, why, name))
+        ctx("case", name, "opened", why)
+        print_case(name, machine_shell((state or {}).get("shell") or ""))
 
 def print_help(name, shell):
     """@HELP <directive>: the syntax-card lines for one directive, taken from the card itself so the two never disagree."""
