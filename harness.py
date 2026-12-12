@@ -9121,6 +9121,46 @@ def desk_focus_toggle():
     return prefs["focus"]
 
 
+NOTIFY_PS = ("$m=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];"
+             "$x=[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]::new();"
+             "$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text></text><text></text></binding></visual></toast>');"
+             "$n=$x.GetElementsByTagName('text');[void]$n.Item(0).AppendChild($x.CreateTextNode($env:_LH_TITLE));[void]$n.Item(1).AppendChild($x.CreateTextNode($env:_LH_BODY));"
+             "$m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+
+
+def desk_notify_cmd(title, body):
+    """The Windows PowerShell command that shows a native notification; the texts go in through the environment, never into the script, so nothing in them can run. -> (args, env)."""
+    env = dict(os.environ, _LH_TITLE=str(title)[:120], _LH_BODY=str(body)[:240])
+    return ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", NOTIFY_PS], env
+
+
+def desk_notify_on():
+    """Whether the desk sends native notifications: on unless desk_prefs.json says "notify": false, and never under the test runner."""
+    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+        return False
+    return bool((load_json(desk_prefs_path(), {}) or {}).get("notify", True))
+
+
+def desk_notify(session, item):
+    """A native Windows notification that a script of chat <session> waits for the user's y or n, unless its desk window is already in front. -> True when one was sent."""
+    # Comment (decision): the owner asked for an OS notification each time the desk needs a confirmation (2026-12-12): the bell and the raised window are missed when they are away from the window or the window cannot come to the front
+    if os.name != "nt" or not desk_notify_on():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd, titled = desk_find_window(session)
+        if hwnd and titled and u32.GetForegroundWindow() == hwnd:
+            return False
+        args, env = desk_notify_cmd("chat %s waits for you" % session, "%s: y runs it, n cancels (in its desk tab)" % desk_item_summary(item))
+        subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        return True
+    except Exception:
+        return False
+
+
 def desk_raise_window(session, out=None):
     """Bring this desk tab's terminal window to the foreground on Windows (and ring the terminal bell) when a new prompt awaits approval so the user does not miss pressing y."""
     if out is not None:
@@ -9555,6 +9595,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                 # Comment (invariant): y runs only a script the user has had in view: a new one brings the view to it
                 st["view"] = "both" if st["view"] == "read" else st["view"]
                 st["follow"], st["anchor"] = False, (fresh[0]["key"], 0, 0, fresh[0]["at"])
+                if real:
+                    desk_notify(session, fresh[0]["item"])
                 if real and st.get("focus", True):
                     desk_raise_window(session, out)
             frame = desk_frame(st, session, entries)
