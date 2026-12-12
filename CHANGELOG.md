@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): the desk header shows whether its chat is working (a turning mark and how long its turn has run) or done and waiting for you (how long ago), like the swarm watcher's live status line; Claude Code's new Stop hook (turn_end_hook.py, --turn-end) marks the end of a turn, so run setup once to register it; hosts with no end-of-turn hook show only when the turn began
+
 - fix(desk): a whole --trust review opened with y no longer leaves for a screen of its own that waits for Enter: it runs in the tracking view, its output appended live under the pinned guide, its questions answered at the same console
 - fix(grep): '| in *.py,*.sh' takes a comma list of patterns (any of them); it found nothing and said nothing
 - feat(rules): [L1-Syntax] gives the one-line forms of @SCOPE, @FILE with @HUNK, @NEW_FILE and @GIT_COMMIT, which fresh chats (Gemini, Claude) spent @HELP turns finding

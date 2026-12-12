@@ -52,6 +52,8 @@ function Block([string]$why) {
         [Console]::Error.WriteLine("llm_harness: $why, so the compaction was not recorded; ask the chat to send @L1_REFRESH.")
         exit 0
     }
+    # Comment (constraint): a Stop hook that fails with exit 2 or answers block makes Claude Code go on working, so the end-of-turn mark fails silently
+    if ($Mode -eq 'stop') { exit 0 }
     if ($Mode -eq 'prompt') {
         $msg = "llm_harness: $why, so this prompt is held back in the Terminal-Only project $root; other projects are not affected."
         # Comment (decision): Antigravity ignores a failing hook exit (it fails open), so there the prompt is stopped by its terminate answer
@@ -69,7 +71,7 @@ function Block([string]$why) {
     exit 0
 }
 
-$hook = Join-Path $PSScriptRoot $(if ($Mode -eq 'prompt') { 'new_turn_hook.py' } elseif ($Mode -eq 'compact') { 'compact_hook.py' } else { 'pretooluse_hook.py' })
+$hook = Join-Path $PSScriptRoot $(if ($Mode -eq 'prompt') { 'new_turn_hook.py' } elseif ($Mode -eq 'compact') { 'compact_hook.py' } elseif ($Mode -eq 'stop') { 'turn_end_hook.py' } else { 'pretooluse_hook.py' })
 $pyName = if ($env:LLM_HARNESS_PYTHON) { $env:LLM_HARNESS_PYTHON } else { 'python' }
 $py = Get-Command $pyName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $py) { Block "Python ($pyName) could not be found" }

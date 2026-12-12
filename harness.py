@@ -8978,13 +8978,44 @@ def desk_raise_window(session, out=None):
         return False
 
 
+def desk_chat_state(session):
+    """What the chat behind a desk tab is doing, from the turn record the host hooks keep: ("working", seconds since its prompt began) while a prompt turn runs, ("done", seconds since it ended) once the host's end-of-turn hook (Claude Code's Stop) marked it, ("turn", seconds since it began) for a host that has never marked an end (no such hook), None when no turn is known."""
+    try:
+        hosts = (load_json(agent_turn_path(), {}) or {}).get("hosts") or {}
+    except Exception:
+        return None
+    mine = [h for h in hosts.values() if isinstance(h, dict) and h.get("session") == session and h.get("turn_at")]
+    if not mine:
+        return None
+    h = max(mine, key=lambda x: x["turn_at"])
+    now = time.time()
+    if h.get("ended_at") and h["ended_at"] >= h["turn_at"]:
+        return ("done", int(now - h["ended_at"]))
+    return ("working" if any(x.get("ended_at") for x in mine) else "turn", int(now - h["turn_at"]))
+
+
+def desk_chat_chip(session):
+    """The desk header's sign of the chat's state: a turning mark while it works, a plain done mark once its turn ended and it waits for the user."""
+    # Comment (decision): the owner could not tell from the tab whether the chat was still thinking or had finished (2026-12-12); the swarm watcher's live status line already did this for workers, so the desk shows the same for its chat
+    s = desk_chat_state(session)
+    if not s:
+        return ""
+    word, secs = s
+    ago = ("%dm %02ds" % (secs // 60, secs % 60)) if secs >= 60 else "%ds" % secs
+    if word == "working":
+        return "  " + paint(" %s CHAT WORKING %s " % ("|/-\\"[int(time.time() * 2.5) % 4], ago), "1;7;32")
+    if word == "done":
+        return "  " + paint(" CHAT DONE: your turn (%s ago) " % ago, "1;7;37")
+    return "  " + paint(" chat's turn began %s ago " % ago, "2")
+
+
 def desk_header(session, st, width):
     """The guide pinned at the top left of the desk tab: the views, the output switch, the collapsible keybinding guide (default open), and the keys."""
     def tab(k, name, v):
         return paint(" %s %s " % (k, name), "1;7;36" if st["view"] == v else "36")
     guide_on = st.get("guide", True)
     focus_on = st.get("focus", True)
-    l1 = paint(" DESK  chat %s " % session, "1;7") + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35") + "  " + paint(" f pop %s " % ("on" if focus_on else "off"), "1;7;32" if focus_on else "32") + "  " + paint(" h guide %s " % ("on" if guide_on else "off"), "1;7;34" if guide_on else "34")
+    l1 = paint(" DESK  chat %s " % session, "1;7") + desk_chat_chip(session) + " " + tab("1", "changes", "change") + tab("2", "thinking", "read") + tab("3", "both", "both") + tab("4", "waits for you", "wait") + "  " + paint(" o outputs %s " % ("on" if st["outputs"] else "off"), "1;7;35" if st["outputs"] else "35") + "  " + paint(" f pop %s " % ("on" if focus_on else "off"), "1;7;32" if focus_on else "32") + "  " + paint(" h guide %s " % ("on" if guide_on else "off"), "1;7;34" if guide_on else "34")
     if not guide_on:
         if not st["follow"]:
             l1 += paint("  [scrolled]", "33")
@@ -15034,6 +15065,7 @@ def new_turn_cli():
             print("AGENT TURN %d continues (event %s was already counted)" % (t.get("turn", 0), event))
             return
         t["turn"] = t.get("turn", 0) + 1
+        t["turn_at"] = time.time()
         if event:
             t["events"] = (t.get("events", []) + [event])[-50:]
         save_json(agent_turn_path(), data)
@@ -15056,6 +15088,25 @@ def new_turn_cli():
             user_runs_line()
         except Exception:
             pass
+
+def turn_end_cli():
+    """Host-hook command: harness.py --workspace <folder> --turn-end. The host's end-of-turn hook (Claude Code's Stop) marks the chat's prompt turn ended, so its desk tab shows it done and waiting for the user instead of working."""
+    err = enter_workspace(arg_value("--workspace"))
+    if err:
+        print("usage: harness.py --workspace <project folder> --turn-end | " + err)
+        return
+    hid = host_session_id()
+    if not hid:
+        print("TURN END skipped: no host session to mark")
+        return
+    os.makedirs(HARNESS_DIR, exist_ok=True)
+    with state_lock():
+        data = load_json(agent_turn_path(), {}) or {}
+        t = data.setdefault("hosts", {}).setdefault(hid, {"turn": 0, "events": []})
+        t["ended_at"] = time.time()
+        save_json(agent_turn_path(), data)
+    print("TURN ENDED for host session %s" % hid)
+
 
 def agent_quiet(rules, briefs):
     """Agent mode only: the tags of standing rules this prompt turn already briefed and that have not changed or newly triggered since, so the footer does not repeat them. The first run of a turn for a session records the briefing (rule fingerprint and why it is expanded) and hides nothing; the chat flow always gets an empty set."""
@@ -19682,6 +19733,8 @@ def main():
         return conformance_cli()
     if "--new-turn" in sys.argv[1:]:
         return new_turn_cli()
+    if "--turn-end" in sys.argv[1:]:
+        return turn_end_cli()
     if "--push-kept" in sys.argv[1:]:
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
