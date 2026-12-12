@@ -11,6 +11,37 @@ def command(launcher, mode):
     return 'cmd /d /q /c ""%s" %s antigravity"' % (launcher, mode)
 
 
+def cli_allow(path, rule, remove=False):
+    """Add the sandbox Allow rule for the harness folder to the Antigravity CLI's settings.json permissions.allow (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
+    data, existed = {}, os.path.exists(path)
+    if existed:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+        except (ValueError, OSError) as e:
+            return "WARNING: Antigravity CLI: %s could not be read as JSON (%s); it was left untouched: add %s to its permissions.allow yourself." % (path, e, rule)
+    elif remove:
+        return ""
+    perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+    old = perms.get("allow") if isinstance(perms.get("allow"), list) else []
+    new = [r for r in old if r != rule] + ([] if remove else [rule])
+    if existed and new == old:
+        return "" if remove else "Antigravity CLI: the sandbox Allow rule %s is already in %s." % (rule, path)
+    if existed:
+        shutil.copy2(path, path + ".llm_harness-backup")
+    data["permissions"] = dict(perms, allow=new)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    if remove:
+        return "Antigravity CLI: the sandbox Allow rule %s was removed from %s." % (rule, path)
+    return "Antigravity CLI: the sandbox Allow rule %s was added to %s, so harness calls there reach the harness folder with the sandbox still on." % (rule, path)
+
+
 def entry(hooks_dir):
     launcher = os.path.join(hooks_dir, MARK)
     hook = lambda mode: {"type": "command", "command": command(launcher, mode)}
@@ -56,13 +87,17 @@ def main(argv):
         json.dump(data, f, indent=2)
         f.write("\n")
     os.replace(tmp, target)
+    # Comment (constraint): Antigravity's Windows terminal sandbox may refuse folders outside the workspace, so harness.py under the user profile failed with Errno 13 (seen 2026-12-07, and on a fresh chat's turn 1 on 2026-12-12); its docs (relayed) give a write_file(<folder>) Allow rule; the CLI's settings.json is a known file, so setup writes it there, while the app keeps its permissions in its own settings screen
+    rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
+    cli = os.path.join(gemini, "antigravity-cli", "settings.json")
+    note = cli_allow(cli, rule, uninstall) if os.path.isdir(os.path.dirname(cli)) else ""
     if uninstall:
         print("Antigravity auto-shell: hooks removed from %s." % target)
     else:
         print("Antigravity auto-shell: hooks registered in %s. In a Terminal-Only project the first reply should mention MODE: auto-shell; if it does not, the hooks are not running." % target)
-        # Comment (constraint): Antigravity's Windows terminal sandbox may refuse folders outside the workspace, so harness.py under the user profile failed with Errno 13 (seen 2026-12-07); its docs (relayed) give a write_file(<folder>) Allow rule, set in the app's project or global permissions or in the CLI's settings.json permissions.allow, and the hooks cannot set it themselves
-        rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
-        print("  If harness calls fail in Antigravity with PermissionError [Errno 13], let its terminal sandbox reach the harness folder: add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions); for the Antigravity CLI add it to permissions.allow in ~/.gemini/antigravity-cli/settings.json. Keep the sandbox on." % rule)
+        print("  If harness calls fail in the Antigravity app with PermissionError [Errno 13], let its terminal sandbox reach the harness folder: add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions). Keep the sandbox on." % rule)
+    if note:
+        print("  " + note)
     return 0
 
 

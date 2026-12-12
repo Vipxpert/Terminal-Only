@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity): a fresh chat no longer deadlocks on turn 1: setup writes the sandbox Allow rule for the harness folder into the Antigravity CLI's settings.json, and the turn briefing tells the chat to name that rule to the user on Errno 13 instead of retrying; the tool guard lets update_steps (the chat's checklist) through, and view_file on the .system_generated/steps/<N>/output.txt where Antigravity saves an output it clipped in the middle (Gemini's report, points 1 to 3)
+
 - fix(desk): after y the bottom bar went yellow, blue, yellow, blue while the run started: the run's live file came before its claim, the tab dropped its starting mark and showed WAITS FOR YOU again for up to 3 seconds; it now stays RUNNING
 
 - feat(desk): the desk tab remembers its window's place and size (or that it was maximised) and the text size set with + - 0, and a new tab opens with them; Windows Terminal's text size is replayed with its own Ctrl+= keys only while the tab's window is in front, and a window another desk tab shares is not moved

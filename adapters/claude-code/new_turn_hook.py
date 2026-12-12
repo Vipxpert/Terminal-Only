@@ -52,6 +52,10 @@ def main():
         sys.stderr.write(why + "\n")
         return 2
     context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix). Every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one: the harness script does that work, and @WORKSPACE may be left out, since the harness takes the project this chat runs in. Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
+    if AGENT == "antigravity":
+        # Comment (decision): a fresh Gemini chat on Antigravity deadlocked on turn 1: its sandbox refused harness.py (Errno 13) and the guard refused everything else, and it could not say why (2026-12-12); the briefing names the one fix and the two things allowed besides the harness call
+        rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
+        context += "\nANTIGRAVITY: if the harness call fails with PermissionError [Errno 13], Antigravity's terminal sandbox cannot reach the harness folder: stop and tell the user to add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions), keeping the sandbox on; never retry it, bypass the sandbox or work around it. When a run's output is clipped in the middle, read it whole with view_file on the .system_generated/steps/<N>/output.txt Antigravity names. update_steps (your checklist) is allowed." % rule
     if AGENT == "codex":
         from python_check import sandbox_python_risk
         risk = sandbox_python_risk()

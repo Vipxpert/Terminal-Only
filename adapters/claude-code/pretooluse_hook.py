@@ -59,6 +59,24 @@ def task_output(path):
 
 
 PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "directory", "absolutepath", "targetfile", "directorypath", "searchpath")
+# Comment (decision): a fresh Gemini chat on Antigravity found update_steps, its own checklist, refused (2026-12-12); it touches no file and gains the harness nothing to block
+ANTIGRAVITY_OWN = {"update_steps"}
+STEP_OUTPUT = re.compile(r"(^|[\\/])\.system_generated[\\/]steps[\\/]\d+[\\/]output\.txt$", re.I)
+
+
+def step_output_read(tool, tool_input):
+    """Whether an Antigravity call only reads the file where Antigravity saved a run output it clipped in the middle: a viewing tool whose every path is a .system_generated/steps/<N>/output.txt under ~/.gemini, resolved through any links."""
+    name = str(tool or "").lower()
+    if not ("view" in name or "read" in name) or any(w in name for w in ("write", "edit", "replace", "delete", "run")):
+        return False
+    tin = tool_input if isinstance(tool_input, dict) else {}
+    paths = [v for k, v in tin.items() if str(k).lower() in PATH_KEYS and isinstance(v, str) and v.strip()]
+    gem = os.path.normcase(os.path.realpath(os.path.join(os.path.expanduser("~"), ".gemini")))
+    for p in paths:
+        full = os.path.normcase(os.path.realpath(p))
+        if not (full.startswith(gem + os.sep) and STEP_OUTPUT.search(full)):
+            return False
+    return bool(paths)
 
 
 def strings(value):
@@ -137,6 +155,11 @@ def main():
         if AGENT == "claude-code" and tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
             # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
             return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
+        if AGENT == "antigravity" and tool in ANTIGRAVITY_OWN:
+            return decide("allow", "Terminal-Only auto-shell: Antigravity's own checklist")
+        # Comment (decision): Antigravity keeps only the head and tail of an output over about 10 KB and saves the whole under .system_generated, which the guard refused to read, so the middle of a long harness output was lost (Gemini, 2026-12-12)
+        if AGENT == "antigravity" and step_output_read(tool, f["tool_input"]):
+            return decide("allow", "Terminal-Only auto-shell: Antigravity's saved copy of a clipped output")
         if tool == SHELL_TOOL:
             prefix = ""
             if AGENT == "antigravity":
@@ -148,7 +171,8 @@ def main():
                 # Comment (decision): in Antigravity's hook docs (relayed 2026-12-07) allow only means not blocked and still leaves the approval prompt of the default mode, so every harness call waited for a click unless the user ran Turbo, which also drops the sandbox; auto_approve skips that prompt and still honours the user's own Ask and Deny rules, and only a call that passed every check above gets it
                 return decide("auto_approve" if AGENT == "antigravity" else "allow", "Terminal-Only auto-shell: the harness call")
             return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, call))
-        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s" % (tool or "requested", root, call))
+        extra = " (allowed besides: update_steps, and view_file on the .system_generated/steps/<N>/output.txt that holds a clipped output in full)" if AGENT == "antigravity" else ""
+        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s%s" % (tool or "requested", root, call, extra))
     except Exception as e:
         if root:
             # Comment (decision): Antigravity ignores a failing hook exit (it fails open), so there a failed check answers deny
