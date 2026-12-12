@@ -102,6 +102,11 @@ def main():
     check("codex runs and resumes able to write, never stopping for an approval", all("sandbox_mode=workspace-write" in t and "approval_policy=never" in t and t.index("-c") < t.index("exec") for t in (hh.CONFORMANCE_HOSTS["codex"], hh.SWARM_RESUME["codex"])), hh.SWARM_RESUME["codex"])
     check("opencode runs and resumes with --auto, from its V2 package", "--auto" in hh.CONFORMANCE_HOSTS["opencode"] and "--auto" in hh.SWARM_RESUME["opencode"] and "@opencode/cli" in hh.SWARM_HOST_SETUP["opencode"]["install"], hh.SWARM_HOST_SETUP["opencode"])
     check("no Claude tool that newer versions lack is denied", "MultiEdit" not in hh.CLAUDE_TOOLS_DENY, hh.CLAUDE_TOOLS_DENY)
+    home = tempfile.mkdtemp(prefix="harness-agy-home-")
+    os.environ["HOME"] = os.environ["USERPROFILE"] = home
+    note = hh.agy_allow_harness()
+    cli = hh.load_json(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), {})
+    check("agy's sandbox gets the Allow rule for the harness folder, its folder made when missing", ("write_file(%s/.llm_harness)" % home.replace("\\", "/")) in ((cli.get("permissions") or {}).get("allow") or []), (note, cli))
     print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

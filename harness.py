@@ -7583,15 +7583,21 @@ def desk_pending(session):
     return out
 
 
-def desk_wait(item, secs):
-    """Wait up to secs for the user's answer in the desk tab, extending up to +60s if the user already pressed y and the command is actively running. -> the result ({"state": "ran" or "cancelled", "exit": ...}) or None."""
+def desk_wait(item, secs, ws=None):
+    """Wait up to secs for the user's answer in the desk tab, extending up to +60s if the user already pressed y and the command is actively running; with ws, a tab the user closed while the item waits is opened again. -> the result ({"state": "ran" or "cancelled", "exit": ...}) or None."""
+    # Comment (decision): the owner closed the tab while a '@DESK --trust' waited in it (2026-12-13), and the item sat unseen until the chat sent it again; a tab closed while something waits for an answer now comes back within a few seconds
     end = time.time() + secs
     claim_end = end + min(60.0, max(10.0, float(secs)))
+    look = time.time() + 2
     while True:
         r = load_json(desk_result_path(item), None)
         if isinstance(r, dict) and r.get("state"):
             return r
         now = time.time()
+        if ws and item.get("session") and now >= look:
+            look = now + 2
+            if not desk_tab_alive(load_json(desk_tab_path(item["session"]), {}) or {}) and not desk_claim_live(item):
+                desk_open(item["session"], ws)
         if now >= end:
             # Comment (decision): when the user pressed y near the 90s timeout and ssh was still finishing, desk_wait returned None and falsely reported 'not answered yet' (2026-12-11); keep waiting while its claim is live
             if now >= claim_end or not desk_claim_live(item):
@@ -7817,7 +7823,7 @@ def desk_send(P, raw_txt):
         return False
     print("  [DESK] " + ("you asked to see this script first (@DESK)" if P.get("desk") else "auto-shell applies file and git changes only as the user") + ": this script went to the tab 'chat %s' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here." % session)
     # Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
-    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90), ws)
     if res is None:
         print("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste.")
     elif res.get("state") == "ran":
@@ -8086,7 +8092,7 @@ def desk_send_cmd(P, args):
         print("  [REFUSED] @DESK %s: no desk tab could open: hand the user the ready command %s --workspace '%s' %s" % (args, harness_call("powershell" if os.name == "nt" else "sh"), ws, args))
         return False
     print("  [DESK] the harness command '%s' went to the tab 'chat %s' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console." % (args, session))
-    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90), ws)
     if res is None:
         print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back).")
     elif res.get("state") == "ran":
@@ -8205,7 +8211,7 @@ def desk_run_cmd(P, cmd):
         print("  [REFUSED] @DESK --run %s: no desk tab could open, so nothing was sent." % cmd)
         return False
     print("  [DESK] the command went to the tab 'chat %s' of this project's desk window; on y it runs there as the user, at their console (outside any sandbox: it may ask them for a password and reaches their network), or n cancels it." % session)
-    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90))
+    res = desk_wait(item, float(os.environ.get("LLM_HARNESS_DESK_WAIT") or 90), ws)
     if res is None:
         print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back).")
     elif res.get("state") == "ran":
@@ -14878,6 +14884,10 @@ def swarm_hosts_setup(hosts=None, recheck=False):
             print("  passed its conformance check before (version %s); --swarm-hosts %s --recheck checks it again" % ((results.get(host) or {}).get("version", "?"), host))
             out[host] = "PASS"
             continue
+        if host == "antigravity":
+            note = agy_allow_harness()
+            if note:
+                print("  " + note)
         for attempt in (1, 2):
             rec = conformance_host(host, CONFORMANCE_HOSTS[host])
             results[host] = rec
@@ -14928,6 +14938,27 @@ def swarm_hosts_cli():
         print("usage: harness.py --swarm-hosts [<host> ...] [--recheck]   hosts: %s" % ", ".join(CONFORMANCE_HOSTS))
         return
     swarm_hosts_setup(hosts or None, recheck="--recheck" in args)
+
+
+def agy_allow_harness():
+    """Put the sandbox Allow rule for the harness folder in the Antigravity CLI's settings.json, through the Antigravity adapter's own cli_allow, creating the CLI's folder when agy has not made it yet. -> a line to print, or ''."""
+    # Comment (decision): agy installed by setup failed its check with Errno 13 opening harness.py (2026-12-13): the adapter writes this rule only when the CLI's folder exists, and setup had registered the hooks before agy was installed
+    for base in (install_source(), os.path.dirname(SELF_PATH)):
+        path = os.path.join(base or "", "adapters", "antigravity", "install_antigravity_hooks.py")
+        if base and os.path.isfile(path):
+            break
+    else:
+        return "WARNING: the Antigravity adapter was not found, so agy's sandbox may refuse the harness folder"
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("llm_agy_adapter", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cli = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+        os.makedirs(os.path.dirname(cli), exist_ok=True)
+        return mod.cli_allow(cli, "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/"))
+    except Exception as e:
+        return "WARNING: agy's sandbox Allow rule for the harness folder was not written (%s)" % e
 
 
 def offer_swarm_hosts(force=False):

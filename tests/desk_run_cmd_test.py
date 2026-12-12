@@ -30,7 +30,7 @@ check("'@DESK --run <command>' is a console command, apart from harness options"
 waited = []
 h.desk_available = lambda: True
 h.desk_open = lambda s, w: True
-h.desk_wait = lambda item, secs: waited.append(item["id"])
+h.desk_wait = lambda item, secs, ws=None: waited.append(item["id"])
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     sent = h.desk_run_cmd(P, "ssh pi@10.0.0.5 sudo systemctl restart app")

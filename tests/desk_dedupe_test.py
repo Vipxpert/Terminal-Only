@@ -28,7 +28,7 @@ def check(name, ok, out=""):
 waited = []
 h.desk_available = lambda: True
 h.desk_open = lambda s, w: True
-h.desk_wait = lambda item, secs: waited.append(item["id"])
+h.desk_wait = lambda item, secs, ws=None: waited.append(item["id"])
 P = h.parse_payload("@SESSION dd | dedupe\n@DESK --rules\n")
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
