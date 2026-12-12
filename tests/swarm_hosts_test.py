@@ -41,7 +41,7 @@ def main():
     check("a host whose check says NOT SIGNED IN gets its sign-in opened, then passes", out["claude-code"] == "PASS" and ["/bin/claude"] in ran and any("not signed in" in q for q in asked), (out, ran))
     check("a missing npm program is installed when the user agrees, then checked", out["codex"] == "PASS" and any(c[1:4] == ["install", "-g", "@openai/codex"] for c in ran), (out, ran))
     check("a host that passed before is left alone", out["opencode"] == "PASS" and saved["opencode"]["version"] == "0.9", saved)
-    check("a host with no known install says so and is not tried", out["antigravity"] == "NOT INSTALLED" and not any("agy" in " ".join(map(str, c)) for c in ran), ran)
+    check("a host with no install known for this system says so and is not tried", out["antigravity"] == "NOT INSTALLED" and not any("antigravity.google" in " ".join(map(str, c)) for c in ran), ran)
     check("the verdicts are saved where the swarm gate reads them", saved["claude-code"]["verdict"] == "PASS" and saved["codex"]["verdict"] == "PASS", saved)
     hh.shutil.which = lambda name: None
     installed.pop("codex")
@@ -71,6 +71,11 @@ def main():
     hh.setup_tools_menu()
     prof = hh.load_json(os.path.join(hh.home_dir(), "setup_profile.json"), {})
     check("the menu's o switches the install profile and offers the declined hosts again", prof.get("profile") == "minimal" and setups[-1] == ["opencode", "antigravity"] and len(setups) == 3, (prof, setups))
+    agy = hh.SWARM_RESUME["antigravity"]
+    check("agy's resume gives -p the prompt as its value", agy[agy.index("-p") + 1] == "{prompt}" and "--conversation" in agy, agy)
+    check("codex runs and resumes able to write, never stopping for an approval", all("sandbox_mode=workspace-write" in t and "approval_policy=never" in t and t.index("-c") < t.index("exec") for t in (hh.CONFORMANCE_HOSTS["codex"], hh.SWARM_RESUME["codex"])), hh.SWARM_RESUME["codex"])
+    check("opencode runs and resumes with --auto, from its V2 package", "--auto" in hh.CONFORMANCE_HOSTS["opencode"] and "--auto" in hh.SWARM_RESUME["opencode"] and "@opencode/cli" in hh.SWARM_HOST_SETUP["opencode"]["install"], hh.SWARM_HOST_SETUP["opencode"])
+    check("no Claude tool that newer versions lack is denied", "MultiEdit" not in hh.CLAUDE_TOOLS_DENY, hh.CLAUDE_TOOLS_DENY)
     print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

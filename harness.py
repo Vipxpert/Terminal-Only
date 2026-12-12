@@ -10456,8 +10456,8 @@ def swarm_close(reg, me, name, discard=False):
     print("  [WORKER CLOSED] %s: %s; its scope (%s) is free; %s" % (name, "its run was stopped" if was else "its run had already ended", ", ".join("/" + p for p in freed) or "none", tidy))
 
 
-# Comment (constraint): the resume form is recalled, not yet checked on this machine (docs/plan.md open question); like the conformance table, a wrong flag is a one-entry fix, and LLM_HARNESS_SWARM_RESUME_CMD replaces it, for tests
-SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{prompt}"], "codex": ["codex", "exec", "resume", "{session}", "{prompt}"], "opencode": ["opencode", "run", "--session", "{session}", "{prompt}"], "antigravity": ["agy", "-p", "--conversation", "{session}", "{prompt}"]}
+# Comment (constraint): the resume forms are from the hosts' docs as relayed by the user (ChatGPT search, 2026-12-12: codex exec resume <id>, opencode run --session <id>, agy -p <prompt> --conversation <id>, where -p takes the prompt as its value), not yet run on this machine; like the conformance table, a wrong flag is a one-entry fix, and LLM_HARNESS_SWARM_RESUME_CMD replaces it, for tests
+SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{prompt}"], "codex": ["codex", "-c", "sandbox_mode=workspace-write", "-c", "approval_policy=never", "exec", "resume", "{session}", "{prompt}"], "opencode": ["opencode", "run", "--auto", "--session", "{session}", "{prompt}"], "antigravity": ["agy", "-p", "{prompt}", "--conversation", "{session}"]}
 SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting. Send a harness script as session {name} (for example @LIST_DIR /) to read them in its footer, then go on with your task and report back with @MESSAGE {leader} | ... | wait none."
 
 
@@ -14727,10 +14727,15 @@ def host_cli_path(name):
     if exe:
         return exe
     # Comment (workaround): Claude Code's Windows installer put claude.exe in %USERPROFILE%\.local\bin and left that folder off PATH (the owner's install of 2.1.339, 2026-12-08), so --conformance said NOT INSTALLED for an installed program
-    d = os.path.join(os.path.expanduser("~"), ".local", "bin")
-    for n in ((name + ".exe", name) if os.name == "nt" else (name,)):
-        if os.path.isfile(os.path.join(d, n)):
-            return os.path.join(d, n)
+    dirs = [os.path.join(os.path.expanduser("~"), ".local", "bin")]
+    # Comment (constraint): the agy and Codex installers add their folders to the user's PATH, which this already running setup does not see, and npm's global shims sit in %APPDATA%\npm (docs as relayed by the user, 2026-12-12)
+    if os.name == "nt":
+        local, roaming = os.environ.get("LOCALAPPDATA") or "", os.environ.get("APPDATA") or ""
+        dirs += [p for p in (local and os.path.join(local, "agy", "bin"), local and os.path.join(local, "Programs", "OpenAI", "Codex", "bin"), roaming and os.path.join(roaming, "npm")) if p]
+    for d in dirs:
+        for n in ((name + ".exe", name + ".cmd", name) if os.name == "nt" else (name,)):
+            if os.path.isfile(os.path.join(d, n)):
+                return os.path.join(d, n)
     return None
 
 
@@ -14814,12 +14819,14 @@ def offer_claude_cli(assume_yes=False):
     return None
 
 
-# Comment (constraint): the install and sign-in commands are recalled, not checked on this machine, like the conformance and resume tables; a wrong one is a one-entry fix, and a host with none known says so instead of guessing
+# Comment (constraint): install and sign-in commands from the hosts' docs as relayed by the user (ChatGPT search, 2026-12-12), not yet run on this machine except Claude Code's; a wrong one is a one-entry fix, and a host with none known for this system says so instead of guessing
+# Comment (decision): opencode-ai on npm is OpenCode's old V1 command-line program; @opencode/cli is V2, which the docs describe and which has run --auto. agy has no login command: its first start asks for a sign-in
 SWARM_HOST_SETUP = {
     "claude-code": {"install": CLAUDE_CLI_INSTALL, "signin": ["claude"], "signin_note": "sign in when it asks, then type /exit to come back here"},
-    "codex": {"install": ["npm", "install", "-g", "@openai/codex"], "signin": ["codex", "login"]},
-    "opencode": {"install": ["npm", "install", "-g", "opencode-ai"], "signin": ["opencode", "auth", "login"]},
-    "antigravity": {"install": None, "signin": None, "missing": "the agy program comes with Antigravity, and setup does not install it: put agy on PATH, then run --swarm-hosts antigravity"},
+    "codex": {"install": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://chatgpt.com/codex/install.ps1 | iex"] if os.name == "nt" else ["npm", "install", "-g", "@openai/codex"], "signin": ["codex", "login"], "signin_note": "it opens a browser for the sign-in"},
+    "opencode": {"install": ["npm", "install", "-g", "@opencode/cli"], "signin": ["opencode", "auth", "login"], "signin_note": "pick the provider whose account or API key it should use"},
+    "antigravity": {"install": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://antigravity.google/cli/install.ps1 | iex"] if os.name == "nt" else None, "signin": ["agy"], "signin_note": "pick a sign-in, finish it in the browser, then quit agy to come back here",
+                    "missing": "no install command is known for agy on this system: install the Antigravity command-line program (agy), then run --swarm-hosts antigravity"},
 }
 
 
@@ -15634,7 +15641,7 @@ def agent_turn_path():
 
 # Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09), not yet measured with /context here: in a Terminal-Only project the agent may use only its shell tool, so tool definitions and skill lists it can never use only cost context; the desktop app's own in-process connectors have no documented off switch, so their tools are denied (which also drops them from the context) rather than stopped. Codex and OpenCode follow the same reading of their docs (2026-12-09); Antigravity has no blanket switch (its MCP tools load lazily already, and its manifests exclude only named items), so it gets none
 # Comment (decision): Claude Code's docs (relayed by the user from ChatGPT, 2026-12-09) say a bare tool name in permissions.deny removes that tool from the chat's context, not only its use, and that the desktop app reads the same settings files; the PreToolUse hook already refuses every one of these in a Terminal-Only project, so their definitions (most of the about 39K of system tools /context showed) only cost context. The shell the harness call goes through stays: PowerShell on Windows, where Bash is denied, and both elsewhere. Deny is listed tool by tool, since a deny rule wins over any allow rule; EndConversation is never listed (the docs exempt it)
-CLAUDE_TOOLS_DENY = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "Skill", "ToolSearch", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "SendMessage", "ListAgents", "Workflow", "Artifact"] + (["Bash"] if os.name == "nt" else [])
+CLAUDE_TOOLS_DENY = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "Skill", "ToolSearch", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "SendMessage", "ListAgents", "Workflow", "Artifact"] + (["Bash"] if os.name == "nt" else [])
 HOST_TRIM = {
     "claude-code": {"file": os.path.join(".claude", "settings.local.json"),
                     "keys": {"env.ENABLE_TOOL_SEARCH": "true", "disableClaudeAiConnectors": True, "disableBundledSkills": True, "syncClaudeAiSkills": False, "syncClaudeAiPlugins": False},
@@ -20712,11 +20719,12 @@ def ensure_merge_drivers():
             run_git(["config", "--local", "merge.%s.driver" % name, want])
             run_git(["config", "--local", "merge.%s.name" % name, "llm_harness %s merge" % kind])
 
-# Comment (decision): headless forms from the hosts' docs as relayed by the user (ChatGPT search, 2026-12-08), not yet run on this machine; --host-cmd replaces one when an installed version differs
+# Comment (decision): headless forms from the hosts' docs as relayed by the user (ChatGPT search, 2026-12-08 and 2026-12-12), only claude-code run on this machine so far; --host-cmd replaces one when an installed version differs
+# Comment (constraint): codex exec starts in a read-only sandbox and opencode run without --auto has no one to answer its permission asks, so a worker could not run the harness; Codex's -c settings sit before exec so exec resume gets them too. Whether workspace-write lets the harness write its own state outside the project is what the conformance check shows
 CONFORMANCE_HOSTS = {
     "claude-code": ["claude", "-p", "{prompt}"],
-    "codex": ["codex", "exec", "{prompt}"],
-    "opencode": ["opencode", "run", "{prompt}"],
+    "codex": ["codex", "-c", "sandbox_mode=workspace-write", "-c", "approval_policy=never", "exec", "{prompt}"],
+    "opencode": ["opencode", "run", "--auto", "{prompt}"],
     "antigravity": ["agy", "-p", "{prompt}"],
 }
 # Comment (constraint): no double quotes and no percent signs in the prompt, since npm installs some hosts as .cmd shims and cmd.exe would mangle them
