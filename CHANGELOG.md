@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(scopes): a write scope whose holder has been idle 2 hours or more with none of its changes uncommitted (and nothing it waits on, handed out, borrowed or lent) lapses when another session claims it with @SCOPE, with a [SCOPE LAPSED] line and an event the holder sees; a session that had committed everything no longer blocks others for hours until released by hand (git mode only)
+
 - feat(desk): the desk header shows whether its chat is working (a turning mark and how long its turn has run) or done and waiting for you (how long ago), like the swarm watcher's live status line; Claude Code's new Stop hook (turn_end_hook.py, --turn-end) marks the end of a turn, so run setup once to register it; hosts with no end-of-turn hook show only when the turn began
 
 - fix(desk): a whole --trust review opened with y no longer leaves for a screen of its own that waits for Enter: it runs in the tracking view, its output appended live under the pinned guide, its questions answered at the same console

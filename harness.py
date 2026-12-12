@@ -6407,6 +6407,21 @@ def scope_overlap(paths_a, paths_b):
 def granted(session, path):
     return any(path_in(path, g) for g in load_json(grants_path(), {}).get(session or "", []))
 
+SCOPE_LAPSE_S = 2 * 3600
+
+
+def scope_lapsed(name, rec):
+    """Why session name's write scope no longer protects anything, so another session's @SCOPE may take it, or None: in git mode, idle for SCOPE_LAPSE_S or more with none of its own changes left uncommitted, and nothing it waits on, was handed or holds for another chat."""
+    last = float(rec.get("last_active") or 0)
+    if MODE != "git" or not last or time.time() - last < SCOPE_LAPSE_S:
+        return None
+    if rec.get("inherited") or rec.get("waiting") or rec.get("waiting_msg") or rec.get("delegated") or rec.get("borrowed") or rec.get("lent"):
+        return None
+    if own_uncommitted(name):
+        return None
+    return "last active %s with nothing uncommitted" % ago_text(last)
+
+
 def scope_owner(path, me, op=None):
     """(name, scope) of another session whose scope covers this change, unless the user granted this session that path; a definition entry only claims changes inside that definition."""
     for name, rec in load_json(sessions_path(), {}).items():
@@ -6516,6 +6531,25 @@ def apply_scope_change(P):
                         return
             clashes = [(name, x, y) for name, other in reg.items() if name != me and other.get("scope")
                        for x, y in scope_overlap(paths, other["scope"].get("paths", [])) if not granted(me, literal_base(scope_item(x)[0]))]
+            # Comment (decision): a session that committed everything and then went quiet kept its claim until someone released it by hand, so other chats were refused for hours over files nobody was changing (Gemini, 2026-12-12); such a claim lapses when another session asks for it
+            lapsed = []
+            for name in sorted({c[0] for c in clashes}):
+                why = scope_lapsed(name, reg[name])
+                if why:
+                    held = (reg[name].get("scope") or {}).get("paths", [])
+                    reg[name]["scope"] = None
+                    reg[name]["scope_lapsed"] = {"to": me, "time": time.time(), "paths": held}
+                    wake_waiters(reg, name, held)
+                    lapsed.append({"session": name, "kind": "scope lapsed (%s), taken by %s" % (why, me), "aim": "", "paths": held})
+                    print("  [SCOPE LAPSED] %s held %s but was %s, so its claim was released for this session; it claims again with @SCOPE when it resumes" % (name, ", ".join(held[:6]), why))
+            clashes = [c for c in clashes if c[0] not in {e["session"] for e in lapsed}]
+            if lapsed:
+                elog = load_json(events_path(), {"seq": 0, "events": []})
+                for e in lapsed:
+                    elog["seq"] += 1
+                    e["seq"], e["time"] = elog["seq"], time.time()
+                    elog["events"] = (elog["events"] + [e])[-200:]
+                save_json(events_path(), elog)
             if clashes:
                 print("  [SCOPE REFUSED] this scope overlaps another session's; scopes are unchanged:"); FAIL_KINDS.add("scope")
                 for name, x, y in clashes[:6]:
