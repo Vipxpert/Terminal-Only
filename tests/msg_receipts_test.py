@@ -6,7 +6,8 @@ HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser(
 RESULTS = []
 COUNT = [0]
 AGENT = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h1")
-CHAT = {k: v for k, v in os.environ.items() if k != "LLM_HARNESS_AGENT"}
+# Comment (workaround): run from a host chat the environment carries that chat's host markers, which other tests' run() drop; the chat flow here drops them too
+CHAT = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE"))}
 
 
 def check(name, ok, out=""):
@@ -24,12 +25,13 @@ def run(ws, session, env, *lines):
 
 
 def main():
+    # Comment (decision): a message waits for a reply by default since the reply-wait change (_queue_auto_wait), which made this test's first @MESSAGE wait out its 120s timeout; the messages here end with '| wait none', since the test drives the waits itself with @WAIT_MSG
     ws = tempfile.mkdtemp(prefix="harness-msgrec-")
     run(ws, "alpha", CHAT, "@LIST_DIR /")
     run(ws, "beta", CHAT, "@LIST_DIR /")
     run(ws, "gamma", CHAT, "@LIST_DIR /")
 
-    sent = run(ws, "alpha", CHAT, "@MESSAGE beta | please review")
+    sent = run(ws, "alpha", CHAT, "@MESSAGE beta | please review | wait none")
     m = re.search(r"\[M-\d+\]", sent)
     mid = m.group(0).strip("[]") if m else ""
     check("@MESSAGE assigns a stable M-### ID", bool(mid) and "[SENT] message [%s] to beta: please review" % mid in sent, sent)
@@ -43,7 +45,7 @@ def main():
     ping = run(ws, "alpha", CHAT, "@REPEATABLE", "@PING")
     check("@PING shows sent receipt and suppresses L1 footer", ("[%s]" % mid) in ping and "beta=accepted(on it)" in ping and "=== L1 CONTRACT" not in ping, ping)
 
-    bcast = run(ws, "alpha", CHAT, "@MESSAGE * | sync up")
+    bcast = run(ws, "alpha", CHAT, "@MESSAGE * | sync up | wait none")
     bm = re.search(r"broadcast \[(M-\d+)\]", bcast)
     bmid = bm.group(1) if bm else ""
     check("@MESSAGE * broadcasts to beta and gamma", bool(bmid) and "beta, gamma" in bcast, bcast)
@@ -74,18 +76,18 @@ def main():
                 pass
             time.sleep(0.1)
         stamps["reply_start"] = time.time()
-        stamps["reply_out"] = run(ws, "beta", CHAT, "@MESSAGE alpha | answer from beta")
+        stamps["reply_out"] = run(ws, "beta", CHAT, "@MESSAGE alpha | answer from beta | wait none")
         stamps["reply_end"] = time.time()
 
     stamps["alpha_start"] = time.time()
     t2 = threading.Thread(target=reply_later)
     t2.start()
     # Comment (workaround): beta's reply is a whole new harness process; during the full parallel run starting one can take seconds, so a 4s wait failed about one run in two; the wait returns on the reply, so a long limit costs nothing when it arrives fast
-    sw = run(ws, "alpha", CHAT, "@MESSAGE beta | quick question", "@WAIT_MSG last | done | 20")
+    sw = run(ws, "alpha", CHAT, "@MESSAGE beta | quick question | wait none", "@WAIT_MSG last | done | 20")
     t2.join()
     check("same-turn @MESSAGE + @WAIT_MSG last wakes on reply and delivers it", "[REPLY]" in sw and "answer from beta" in sw and "[WAIT_MSG] reached" in sw, "TIMING alpha_end=%.1f reply_start=%.1f reply_end=%.1f (seconds after alpha started)\nALPHA: %s\nBETA: %s" % (time.time() - stamps["alpha_start"], stamps.get("reply_start", 0) - stamps["alpha_start"], stamps.get("reply_end", 0) - stamps["alpha_start"], " / ".join(l.strip() for l in sw.splitlines() if re.search(r"WAIT|REPLY|M-\d|answer|SENT|reached|timed", l)), " / ".join(l.strip() for l in stamps.get("reply_out", "").splitlines() if re.search(r"M-\d|SENT|reply|REPLY", l))))
 
-    to_out = run(ws, "alpha", CHAT, "@MESSAGE beta | hang test", "@WAIT_MSG last | done | 0.2")
+    to_out = run(ws, "alpha", CHAT, "@MESSAGE beta | hang test | wait none", "@WAIT_MSG last | done | 0.2")
     hm = re.search(r"\[(M-\d+)\]", to_out)
     hmid = hm.group(1) if hm else ""
     check("timed-out @WAIT_MSG persists waiting_msg on session", bool(hmid) and "WAITING_MSG" in to_out, to_out)

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- test: msg_receipts_test no longer hangs: its messages say '| wait none', since a message waits for a reply by default and the test drives its waits with @WAIT_MSG; its chat flow drops the host chat's markers too; milestone_test and borrow_test take a relative harness path; the backlog drops three finished items and the layered-engine audit keeps only what is left
+
 - refactor(signals): UPSTREAM, PARKED, UNPUSHED, CAMPAIGN, CODEX HOOKS NOT RUNNING and UNSETTLED CLASH are footer rules on new signals (upstream-ahead, parked-work, unpushed-old, campaign-running, codex-hooks-off, clash-unsettled), printing as before, with each costly git lookup done once per rule (foot_memo); the print scan counts any conditional === line, also one after a guarded return, as a footer line, and the ratchet now allows none; advice printed with a refusal or a result stays beside it
 
 - refactor(signals): GOAL, GIT ACCOUNT, LINK (needs review / needs change) and STILL WAITING are footer rules too, on the new signals goal-set, goal-missing, link-due (a new project group) and git-account, printing as before; no hand-written conditional footer state line is left (the scan exempts, with reasons, directive outputs, one-time events and the notes engine)

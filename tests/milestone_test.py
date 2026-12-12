@@ -2,7 +2,7 @@
 """Milestone test for llm_harness: only a session that borrows work may record @MILESTONE, the owner's footer shows what was recorded (while the work is lent and after it returned), only the borrower is told about the command, the log keeps the last 20, each milestone carries the check the harness saw (UNVERIFIED with none since the edit, the passing @RUN otherwise, OUTDATED after a later edit), and the handshake shows the harness states line."""
 import contextlib, importlib.util, io, os, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
 COUNT = [0]
 
