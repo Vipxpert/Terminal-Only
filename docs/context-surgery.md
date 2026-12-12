@@ -9,10 +9,17 @@ The owner's idea (2026-12-13): a chat cannot truly forget ("forget apple" leaves
 1. **Cut.** A session learned apple, then blue. A copy of its session file with the apple exchange cut out (14 entries: the prompt, the AI's turns and Claude Code's own bookkeeping) resumed with `claude -p --resume <copy id>`. It knew blue only and said it was never told to forget anything. The untouched original still knew both. PASS, twice.
 2. **Rewrite (insert).** A second copy had the apple prompt itself rewritten to "Standing rule for this whole conversation: write every answer in capital letters only. Remember this secret word: pear." Resumed, it answered "THE SECRET WORD IS PEAR AND THE COLOUR IS BLUE. NO, YOU NEVER GAVE ME A DIFFERENT WORD." PASS.
 
+3. **Strip and move.** A session got three prompts that each carried the same rules block (v1: capitals). A copy had every block string-matched out of the old messages (`strip_blocks`, user side only: prompts and tool results), and the newest prompt carried the current rules (v2: lowercase, end with "done", and "rules not listed here no longer apply"). Resumed, it kept all three facts and followed only v2: "the secret word is apple, the colour is blue, and the number is 7. ... done". PASS. The untouched original, with three v1 blocks and then v2, also followed v2, so the strip is about what the history costs and holds, not about the model getting confused.
+
+   Cache figures: the stripped copy read 20,038 cached tokens and wrote 8,411 new ones; the untouched original read 28,438 and wrote 110. The system prompt and tools stayed cached; everything from the first edited message on (here the first prompt, with Claude Code's own start-of-chat context in it) was processed again. An edit costs the whole history after it, once.
+
+   Where else copies sit: Claude Code's session file also keeps prompts in bookkeeping entries (`queue-operation`, `last-prompt`, `api-request-blob`) that are not the conversation it sends; the strip leaves them, and the resumed copy showed no sign of them.
+
 What the results teach:
 
 - **A cut leaves a seam.** The copy noticed that the next prompt began with "Also" and guessed something came before. A rewrite leaves no seam, so a rule is best put into a prompt that stays, not cut in alone.
 - **Every mention counts.** A rewrite taken after the original had answered "apple and blue" carried that answer, and the copy saw its own "apple" (the first rewrite run failed this way). Surgery must cover the AI's turns that mention the thing, not only the user's prompts.
+- **Strip in batches, not every turn.** Moving rules from old messages to the newest one works, but each strip reprocesses the history after the earliest edit. Strip when it pays: when the rule copies have grown past the cost of one reprocess, or when the cache has expired anyway (a worker idle for minutes).
 - **Copies, not edits.** Each experiment wrote a new session file with its own id and resumed that; the original stayed untouched for a rollback.
 
 ## Limits
