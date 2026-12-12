@@ -8892,6 +8892,208 @@ def desk_guide_toggle():
     return prefs["guide"]
 
 
+def desk_pref_set(**kw):
+    """Merge values into the shared desk preferences (desk_prefs.json). -> the preferences after."""
+    p = desk_prefs_path()
+    prefs = load_json(p, {}) or {}
+    prefs.update(kw)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    save_json(p, prefs)
+    return prefs
+
+
+def desk_zoom_note(key, wt, font_y=None):
+    """Remember a text size change made with + - 0 in a desk tab: in Windows Terminal the net count of Ctrl+= and Ctrl+- steps (0 resets it), in a console window the font height. -> the preferences after."""
+    if wt:
+        z = int((load_json(desk_prefs_path(), {}) or {}).get("zoom") or 0)
+        return desk_pref_set(zoom=0 if key == "0" else max(-20, min(20, z + (1 if key == "+" else -1))))
+    return desk_pref_set(font_y=font_y)
+
+
+def desk_send_zoom(steps):
+    """Windows Terminal's own text size keys for the window in front: Ctrl+= steps times (steps > 0), Ctrl+- (steps < 0) or Ctrl+0 once (0)."""
+    import ctypes
+    u32 = ctypes.windll.user32
+    vk = 0x30 if steps == 0 else (0xBB if steps > 0 else 0xBD)
+    u32.keybd_event(0x11, 0, 0, 0)
+    for _ in range(max(1, abs(int(steps)))):
+        u32.keybd_event(vk, 0, 0, 0)
+        u32.keybd_event(vk, 0, 2, 0)
+    u32.keybd_event(0x11, 0, 2, 0)
+
+
+def desk_console_font(new_y=None):
+    """A standalone console window's font height (not Windows Terminal's); with new_y, set it. -> the height before, or None when it cannot be read or set."""
+    try:
+        import ctypes
+
+        class _COORD(ctypes.Structure):
+            _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+        class _FONT(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_ulong), ("nFont", ctypes.c_ulong), ("dwFontSize", _COORD), ("FontFamily", ctypes.c_uint), ("FontWeight", ctypes.c_uint), ("FaceName", ctypes.c_wchar * 32)]
+        k32 = ctypes.windll.kernel32
+        h_out = k32.GetStdHandle(-11)
+        info = _FONT()
+        info.cbSize = ctypes.sizeof(_FONT)
+        if not k32.GetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)):
+            return None
+        cur = info.dwFontSize.Y or 16
+        if new_y:
+            info.dwFontSize.X = 0
+            info.dwFontSize.Y = int(new_y)
+            if not k32.SetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)):
+                return None
+        return cur
+    except Exception:
+        return None
+
+
+def desk_find_window(session):
+    """The window this desk tab shows in: with Windows Terminal the visible window whose title names the session (the tab in front), else this console's own window. -> (hwnd, titled), titled False when only a guess (another window of the same process) was found; (None, False) off Windows."""
+    if os.name != "nt":
+        return None, False
+    import ctypes
+    from ctypes import wintypes
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GetConsoleWindow.restype = wintypes.HWND
+    u32.IsWindowVisible.argtypes, u32.IsWindowVisible.restype = [wintypes.HWND], wintypes.BOOL
+    u32.GetWindow.argtypes, u32.GetWindow.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    u32.GetWindowThreadProcessId.argtypes, u32.GetWindowThreadProcessId.restype = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD
+    u32.GetWindowTextLengthW.argtypes, u32.GetWindowTextLengthW.restype = [wintypes.HWND], ctypes.c_int
+    u32.GetWindowTextW.argtypes, u32.GetWindowTextW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
+    if not os.environ.get("WT_SESSION"):
+        h = k32.GetConsoleWindow()
+        return (h, True) if h else (None, False)
+    # Comment (decision): all Windows Terminal windows share one WindowsTerminal.exe PID (2026-12-11); prefer the visible WT window whose title matches this session so we surface the right desk window instead of an unrelated PowerShell window
+    ancs = set(ancestors(os.getpid(), process_parents()))
+    exact, same_pid, title_only = [], [], []
+
+    def _enum(h, _lp):
+        if not u32.IsWindowVisible(h) or u32.GetWindow(h, 4):
+            return True
+        pid = wintypes.DWORD(0)
+        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        n = u32.GetWindowTextLengthW(h)
+        title = ""
+        if n > 0:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(h, buf, n + 1)
+            title = buf.value
+        matched = bool(session and session in title)
+        if pid.value in ancs:
+            (exact if matched else same_pid).append(h)
+        elif matched:
+            title_only.append(h)
+        return True
+    u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(_enum), 0)
+    if exact or title_only:
+        return (exact or title_only)[0], True
+    if same_pid:
+        return same_pid[0], False
+    h = k32.GetConsoleWindow()
+    return (h, False) if h else (None, False)
+
+
+def desk_window_rect(hwnd):
+    """-> {"max": True} for a maximised window, {"max": False, "rect": [x, y, w, h]} for a normal one, or None when it is minimised or cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.windll.user32
+    u32.IsIconic.argtypes = u32.IsZoomed.argtypes = [wintypes.HWND]
+    u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    if u32.IsIconic(hwnd):
+        return None
+    if u32.IsZoomed(hwnd):
+        return {"max": True}
+    r = wintypes.RECT()
+    if not u32.GetWindowRect(hwnd, ctypes.byref(r)) or r.right - r.left < 100 or r.bottom - r.top < 60:
+        return None
+    return {"max": False, "rect": [r.left, r.top, r.right - r.left, r.bottom - r.top]}
+
+
+def desk_window_restore(hwnd, prefs):
+    """Put a desk window where the remembered preference says: maximised, or at the saved place and size when that still lies on a screen."""
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.windll.user32
+    u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    u32.IsZoomed.argtypes = [wintypes.HWND]
+    u32.MonitorFromRect.argtypes, u32.MonitorFromRect.restype = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD], ctypes.c_void_p
+    u32.SetWindowPos.argtypes, u32.SetWindowPos.restype = [wintypes.HWND, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT], wintypes.BOOL
+    if prefs.get("max"):
+        u32.ShowWindow(hwnd, 3)
+        return
+    r = prefs.get("rect")
+    if not (isinstance(r, list) and len(r) == 4):
+        return
+    x, y, w, h = (int(v) for v in r)
+    if not u32.MonitorFromRect(ctypes.byref(wintypes.RECT(x, y, x + w, y + h)), 0):
+        return
+    if u32.IsZoomed(hwnd):
+        u32.ShowWindow(hwnd, 9)
+    u32.SetWindowPos(hwnd, None, x, y, w, h, 0x0004 | 0x0010)
+
+
+def desk_other_tab_alive(session):
+    """Whether another chat's desk tab of this project is open, so this tab shares its window and must not move or resize it."""
+    try:
+        names = os.listdir(desk_dir())
+    except OSError:
+        return False
+    mine = os.path.basename(desk_tab_path(session))
+    return any(n.startswith("_tab_") and n.endswith(".json") and n != mine and desk_tab_alive(load_json(os.path.join(desk_dir(), n), {}) or {}) for n in names)
+
+
+def desk_window_remember(session):
+    """Save where this desk tab's window is and how big, or that it is maximised, as the shared desk preference when that changed; a minimised window, or one only guessed at, is left out. -> True when saved."""
+    try:
+        hwnd, titled = desk_find_window(session)
+        if not hwnd or not titled:
+            return False
+        geo = desk_window_rect(hwnd)
+        prefs = load_json(desk_prefs_path(), {}) or {}
+        if not geo or all(prefs.get(k) == v for k, v in geo.items()):
+            return False
+        desk_pref_set(**geo)
+        return True
+    except Exception:
+        return False
+
+
+def desk_restore_view(session, st, base_font):
+    """A desk tab that has just opened (not a restart) takes the remembered window place and size (only when no other desk tab of this project shares its window) and text size. Windows Terminal's text size is replayed as its Ctrl+= or Ctrl+- keys, sent only while this tab's window is in front and shows this tab, so no other program gets them. -> True when done, False to try again shortly."""
+    if os.name != "nt":
+        return True
+    try:
+        hwnd, titled = desk_find_window(session)
+        if not hwnd or not titled:
+            return False
+        prefs = load_json(desk_prefs_path(), {}) or {}
+        if not st.get("_win_done"):
+            st["_win_done"] = True
+            if not desk_other_tab_alive(session):
+                desk_window_restore(hwnd, prefs)
+        if not os.environ.get("WT_SESSION"):
+            cur = desk_console_font(prefs.get("font_y") or None)
+            if base_font[0] is None and cur:
+                base_font[0] = cur
+            return True
+        z = int(prefs.get("zoom") or 0)
+        if not z:
+            return True
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        if u32.GetForegroundWindow() != hwnd:
+            return False
+        desk_send_zoom(z)
+        return True
+    except Exception:
+        return True
+
+
 def desk_focus_on(cache=None):
     """Whether the desk auto-surfaces its terminal window when a new script waits for approval (default True), cached by prefs file mtime."""
     p = desk_prefs_path()
@@ -9253,6 +9455,7 @@ def desk_tui(session, ws, read_key=None, out=None):
     restarted = bool(os.environ.get("LLM_HARNESS_DESK_PARENT"))  # desk_cli sets it for the child that runs the new code
     st["_clear"] = restarted
     keep_alt = [restarted]
+    st["_restore"] = (time.time() + 5) if real and os.name == "nt" and not restarted else None
 
     def screen(on):
         # Comment (decision): the owner wanted the tab named after the chat's session (2026-12-10): the title is set here too, so a tab opened before this change takes the name on its next restart
@@ -9292,32 +9495,22 @@ def desk_tui(session, ws, read_key=None, out=None):
         # Comment (decision): the owner asked for +/-/0 text resizing inside the desk tab (2026-12-11); Windows Terminal handles Ctrl+=/Ctrl+-/Ctrl+0 natively (triggered via keybd_event while focused), and standalone conhost resizes directly via SetCurrentConsoleFontEx
         if not real or os.name != "nt":
             return False
+        # Comment (decision): the owner asked the desk to remember the window's size and the last text size (2026-12-12): each change is noted in desk_prefs.json, and desk_restore_view replays it in the next tab that opens
         try:
-            import ctypes
             if os.environ.get("WT_SESSION"):
-                vk = {"+": 0xBB, "-": 0xBD, "0": 0x30}[key]
-                u32 = ctypes.windll.user32
-                u32.keybd_event(0x11, 0, 0, 0)
-                u32.keybd_event(vk, 0, 0, 0)
-                u32.keybd_event(vk, 0, 2, 0)
-                u32.keybd_event(0x11, 0, 2, 0)
+                desk_send_zoom({"+": 1, "-": -1, "0": 0}[key])
+                desk_zoom_note(key, True)
                 return True
-            class _COORD(ctypes.Structure):
-                _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
-            class _FONT(ctypes.Structure):
-                _fields_ = [("cbSize", ctypes.c_ulong), ("nFont", ctypes.c_ulong), ("dwFontSize", _COORD), ("FontFamily", ctypes.c_uint), ("FontWeight", ctypes.c_uint), ("FaceName", ctypes.c_wchar * 32)]
-            k32 = ctypes.windll.kernel32
-            h_out = k32.GetStdHandle(-11)
-            info = _FONT()
-            info.cbSize = ctypes.sizeof(_FONT)
-            if not k32.GetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)):
+            cur = desk_console_font()
+            if not cur:
                 return False
             if base_font[0] is None:
-                base_font[0] = info.dwFontSize.Y or 16
-            new_y = base_font[0] if key == "0" else max(8, min(48, (info.dwFontSize.Y or 16) + (2 if key == "+" else -2)))
-            info.dwFontSize.X = 0
-            info.dwFontSize.Y = new_y
-            return bool(k32.SetCurrentConsoleFontEx(h_out, False, ctypes.byref(info)))
+                base_font[0] = cur
+            new_y = base_font[0] if key == "0" else max(8, min(48, cur + (2 if key == "+" else -2)))
+            if desk_console_font(new_y) is None:
+                return False
+            desk_zoom_note(key, False, new_y)
+            return True
         except Exception:
             return False
 
@@ -9374,6 +9567,12 @@ def desk_tui(session, ws, read_key=None, out=None):
                 out.write("\x1b[?2026h" + frame["text"] + "\x1b[?2026l")
                 out.flush()
                 last_frame = frame["text"]
+            if st.get("_restore"):
+                if desk_restore_view(session, st, base_font) or time.time() > st["_restore"]:
+                    st["_restore"] = None
+            elif real and os.name == "nt" and time.time() - st.get("_geo_at", 0) > 2:
+                st["_geo_at"] = time.time()
+                desk_window_remember(session)
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
             key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:

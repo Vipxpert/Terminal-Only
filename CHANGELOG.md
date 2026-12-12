@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): the desk tab remembers its window's place and size (or that it was maximised) and the text size set with + - 0, and a new tab opens with them; Windows Terminal's text size is replayed with its own Ctrl+= keys only while the tab's window is in front, and a window another desk tab shares is not moved
+
 - fix(trust): a chat's run waits for the user's keep before it reads its trust; it waited after, so it still ran as NOT TRUSTED and its @RUN went to the desk
 
 - fix(trust): a project on a network drive (sshfs, a mapped or UNC drive) gets no sandbox and Docker is not started, since Docker Desktop cannot mount it; trust used to start Docker, wait, and only then fall back (Gemini's report)
