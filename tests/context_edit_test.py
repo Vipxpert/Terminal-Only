@@ -36,5 +36,9 @@ check("the whole apple exchange is cut, tool call and result included", cut == 4
 check("the parent chain is joined over the gap", got[1]["parentUuid"] is None and got[2]["parentUuid"] == "u2", got)
 check("every session id is rewritten and no apple is left", all(g.get("sessionId", "new") == "new" for g in got) and "apple" not in "\n".join(kept).lower(), kept)
 check("a match in no prompt cuts nothing", probe.drop_exchanges(lines, "pear")[1] == 0)
+kept, n = probe.rewrite_prompt(lines, "apple", "Remember: pear.", "new")
+got = [json.loads(l) for l in kept]
+check("a rewrite replaces only the matching prompt's text, keeping every entry and the chain", n == 1 and [g.get("uuid") for g in got] == [None, "u1", "a1", "r1", "a2", "u2", "a3"] and got[1]["message"]["content"] == "Remember: pear." and got[5]["parentUuid"] == "a2", got[:2])
+check("a rewritten copy has no apple and its own session id", "apple" not in "\n".join(kept).lower().replace("ok, apple", "") and got[1]["sessionId"] == "new", kept)
 print("context edit: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

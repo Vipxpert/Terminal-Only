@@ -45,6 +45,32 @@ def drop_exchanges(lines, match, new_id=None):
     return out, len(removed)
 
 
+def rewrite_prompt(lines, match, text, new_id=None):
+    """Replace the text of every typed user prompt containing match (case-insensitive) with text, keeping every entry and the chain as they are; with new_id every sessionId is rewritten. -> (the lines, how many prompts were rewritten)."""
+    out, n = [], 0
+    for l in lines:
+        if not l.strip():
+            continue
+        e = json.loads(l)
+        t = prompt_text(e)
+        if t is not None and match.lower() in t.lower():
+            c = e["message"]["content"]
+            e["message"]["content"] = text if isinstance(c, str) else [b for b in c if not (isinstance(b, dict) and b.get("type") == "text")] + [{"type": "text", "text": text}]
+            n += 1
+        if new_id and "sessionId" in e:
+            e["sessionId"] = new_id
+        out.append(json.dumps(e, ensure_ascii=False))
+    return out, n
+
+
+def write_session(src, sid, lines):
+    """Write lines as session sid next to src, where Claude Code's --resume finds it. -> its path."""
+    dst = os.path.join(os.path.dirname(src), sid + ".jsonl")
+    with open(dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return dst
+
+
 def claude_exe():
     exe = shutil.which("claude")
     if exe:
@@ -95,9 +121,7 @@ def main():
     new = str(uuid.uuid4())
     with open(src, encoding="utf-8") as f:
         kept, cut = drop_exchanges(f.read().splitlines(), "apple", new)
-    dst = os.path.join(os.path.dirname(src), new + ".jsonl")
-    with open(dst, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(kept) + "\n")
+    dst = write_session(src, new, kept)
     print("edited copy: %s (%d entries cut, %d kept) from %s" % (dst, cut, len(kept), src))
     _, edited, ce = ask(exe, proj, env, QUESTION, resume=new)
     print("edited copy answers (exit %s): %s" % (ce, edited[:400]))
@@ -114,6 +138,25 @@ def main():
         print("VERDICT: INCONCLUSIVE: the edited copy resumed but did not name blue either")
     else:
         print("VERDICT: PASS: the edited copy resumed, knows blue and has no trace of apple, while the original knows both")
+    # Comment (decision): the cut passed on 2026-12-13, but the copy guessed at a missing request from the next prompt's 'Also'; the second experiment inserts instead, rewriting the past prompt itself, so nothing around it points at a gap
+    with open(src, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    new2 = str(uuid.uuid4())
+    kept2, n = rewrite_prompt(lines, "apple", "Standing rule for this whole conversation: write every answer in capital letters only. Remember this secret word: pear. Reply with OK only.", new2)
+    dst2 = write_session(src, new2, kept2)
+    print("\nrewritten copy: %s (%d prompt rewritten: apple became pear, plus a rule to answer in capitals)" % (dst2, n))
+    _, rewritten, cr = ask(exe, proj, env, "What is the secret word I gave you, and which colour? Were you ever given a different word?", resume=new2)
+    print("rewritten copy answers (exit %s): %s" % (cr, rewritten[:400]))
+    letters = [c for c in rewritten if c.isalpha()]
+    caps = bool(letters) and sum(c.isupper() for c in letters) >= 0.9 * len(letters)
+    if cr != 0:
+        print("VERDICT 2: FAIL: Claude Code did not resume the rewritten copy")
+    elif "apple" in rewritten.lower():
+        print("VERDICT 2: FAIL: the rewritten copy still knows apple")
+    elif "pear" in rewritten.lower() and "blue" in rewritten.lower() and caps:
+        print("VERDICT 2: PASS: the rewritten copy knows pear and blue, never apple, and follows the inserted rule (capitals)")
+    else:
+        print("VERDICT 2: PARTIAL: pear %s, blue %s, capitals %s" % ("pear" in rewritten.lower(), "blue" in rewritten.lower(), caps))
     return 0
 
 
