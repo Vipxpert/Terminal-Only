@@ -14604,6 +14604,11 @@ def trust_cli():
         # Comment (decision): owner 2026-12-06: trust gets a sandbox by default when the project has an image that fits it and Docker answers, so the trusted chat can run its own tests in the container; --no-sandbox keeps @RUN to the allowlist, Docker missing or down only warns and trust goes on without one, and LLM_SKIP_DOCKER=1 (the test runner) keeps tests off Docker
         if not image and not no_sb and os.environ.get("LLM_SKIP_DOCKER") != "1":
             fit = sandbox_hint()[0]
+            # Comment (decision): Docker Desktop cannot mount a network drive, so trust in a project on sshfs (Y:) started Docker, waited, and only then fell back (Gemini's report, 2026-12-12); a project on a network drive skips the sandbox before Docker is touched
+            if fit and path_on_network("."):
+                told = True
+                print("  [NO SANDBOX] this project is on a network drive (%s), which Docker Desktop cannot mount, so trust goes on without the %s sandbox and Docker is not started: its @RUN runs only what you allow with --agent-allow, on this machine" % (os.path.abspath("."), fit))
+                fit = None
             if fit:
                 # Comment (decision): a minimal install offers Docker Desktop here, where it is first needed (the owner, 2026-12-10)
                 if not docker_installed() and setup_interactive() and setup_ask("Docker is not installed, and the %s sandbox for this chat needs it. Install Docker Desktop now?" % fit):

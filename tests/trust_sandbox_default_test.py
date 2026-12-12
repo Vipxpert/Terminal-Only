@@ -1,5 +1,5 @@
 # /llm_harness/tests/trust_sandbox_default_test.py
-"""Trust sandbox default test: --trust <session> starts the sandbox image that fits the project when Docker answers; --no-sandbox and LLM_SKIP_DOCKER=1 keep it off; Docker down or a default container that does not start leave trust on without one; an explicit --sandbox that does not start still refuses. Imports the given harness and fakes Docker."""
+"""Trust sandbox default test: --trust <session> starts the sandbox image that fits the project when Docker answers; --no-sandbox, LLM_SKIP_DOCKER=1 and a project on a network drive keep it off; Docker down or a default container that does not start leave trust on without one; an explicit --sandbox that does not start still refuses. Imports the given harness and fakes Docker."""
 import contextlib, importlib.util, io, json, os, sys, tempfile, time
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -77,6 +77,12 @@ def main():
         check("loose .py files get the python image", h.sandbox_hint(tw) == ("python:3.12", None), h.sandbox_hint(tw))
         out, rec = trust("alpha")
         check("Docker up: trust starts the fitting sandbox by default", calls["start"] == ["python:3.12"] and (rec.get("sandbox") or {}).get("image") == "python:3.12" and rec.get("session") == "alpha", out)
+        os.environ["LLM_HARNESS_DESK_NETWORK"] = "1"
+        try:
+            out, rec = trust("alpha")
+        finally:
+            os.environ.pop("LLM_HARNESS_DESK_NETWORK", None)
+        check("a project on a network drive: Docker is not touched and trust goes on without a sandbox", calls["up"] == 0 and calls["start"] == [] and rec.get("sandbox") is None and rec.get("session") == "alpha" and "network drive" in out and out.count("[NO SANDBOX]") == 1, out)
         out, rec = trust("alpha", "--no-sandbox")
         check("--no-sandbox: no Docker check and no sandbox", calls["up"] == 0 and calls["start"] == [] and rec.get("sandbox") is None and rec.get("session") == "alpha", out)
         out, rec = trust("alpha", skip=True)
