@@ -4053,7 +4053,8 @@ def run_grep(arg):
             if not keep(rel):
                 continue
             try:
-                if os.path.getsize(rel) > 1000000:
+                # Comment (constraint): harness.py itself passed 1 MB, and a 1 MB cap made @GREP report 0 matches in it with no word that it was skipped
+                if os.path.getsize(rel) > 8000000:
                     continue
                 raw = read_bytes(rel)
             except OSError:
@@ -18385,13 +18386,47 @@ def install_changes(src, target):
     return out
 
 
+def checkpoint_unreviewed(src, cp):
+    """What the trust checkpoint cp in the harness folder src holds that the user has not reviewed: commits on its branch since it started, and files changed since then (what was already changed when trust began is the user's own) -> short reasons, [] when it holds nothing, None when git cannot tell."""
+    def git(*args):
+        try:
+            p = subprocess.run(["git", "-C", src] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
+    count = git("rev-list", "--count", "%s..refs/heads/%s" % (cp.get("base_sha") or cp.get("base_branch") or "HEAD", cp.get("branch") or ""))
+    status = git("status", "--porcelain", "-uall")
+    if count is None or status is None:
+        return None
+    work = ["%s commit(s) on %s" % (count.strip(), cp.get("branch"))] if count.strip() not in ("", "0") else []
+    before, changed = cp.get("dirty") or {}, []
+    for l in status.splitlines():
+        p = l[3:].strip().strip('"').split(" -> ")[-1].replace("\\", "/")
+        if not p or p.startswith(WORKSPACE_NOTES_DIR + "/"):
+            continue
+        try:
+            with open(os.path.join(src, p), "rb") as f:
+                h = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            h = ""
+        if before.get(p) != h:
+            changed.append(p)
+    if changed:
+        work.append("%d file(s) changed and not committed (%s)" % (len(changed), ", ".join(changed[:3]) + (", ..." if len(changed) > 3 else "")))
+    return work
+
+
 def install_blocked(src):
-    """Why the harness folder src must not be installed now, or None: a chat is trusted there, its trusted work waits for the user's review, or a trust branch is checked out; installing that work would run it with the user's rights."""
+    """Why the harness folder src must not be installed now, or None: its trusted work waits for the user's review (commits on the checkpoint branch or files changed since trust began), a chat is trusted there with no checkpoint to tell what it did, or a trust branch is checked out with no record; installing that work would run it with the user's rights."""
     t = (load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(src))) or {}
+    # Comment (decision): every review that goes on trusting starts a fresh, empty checkpoint, so refusing on the record alone refused every update of the harness folder while a chat was trusted there, with nothing to review; an empty checkpoint installs exactly what its base holds
+    if t.get("checkpoint"):
+        work = checkpoint_unreviewed(src, t["checkpoint"])
+        if work is None:
+            return "trusted work in %s waits for review (git could not say what it holds)" % os.path.normpath(src)
+        return ("trusted work in %s is not reviewed yet: %s" % (os.path.normpath(src), "; ".join(work))) if work else None
     if t.get("session") and (t.get("until") is None or float(t["until"]) > time.time()):
         return "a chat is trusted in %s right now" % os.path.normpath(src)
-    if t.get("checkpoint"):
-        return "the trusted work on branch %s in %s is not reviewed yet" % (t["checkpoint"].get("branch"), os.path.normpath(src))
     try:
         with open(os.path.join(src, ".git", "HEAD"), encoding="utf-8") as f:
             head = f.read().strip()
@@ -18407,7 +18442,7 @@ def install_refusal(src):
     why = install_blocked(src)
     if not why:
         return None
-    return "  [NOT UPDATED] %s, and installing it would run that work with your rights, so the installed harness stays as it is. Review it first: %s --workspace '%s' --trust review (keep or discard it there)" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
+    return "  [NOT UPDATED] %s.\n  Installing it would run that work with your rights, so the installed harness stays as it is. Review it (keep or discard), then update again:\n    %s --workspace '%s' --trust review" % (why, harness_call("powershell" if os.name == "nt" else "sh"), os.path.normpath(src))
 
 
 def install_source():
@@ -18430,13 +18465,20 @@ def install_run(src):
     return subprocess.call(["cmd.exe", "/d", "/c", script] if os.name == "nt" else ["sh", script], env=env)
 
 
-def update_install():
-    """Pull the harness folder this install came from and install from it (its launcher pulls with --ff-only), unless install_refusal says no; used by --install-only and by the menu's u. Returns 0 on success."""
+def update_install(ask=False):
+    """Pull the harness folder this install came from and install from it (its launcher pulls with --ff-only), unless install_refusal says no; used by --install-only and by the menu's u, which passes ask: trusted work waiting for review is then offered for review right there, and the update goes on once nothing is left to review. Returns 0 on success."""
     src = install_source()
     script = os.path.join(src, "run.cmd" if os.name == "nt" else "run.sh") if src else ""
     if not (src and os.path.isfile(os.path.join(src, "harness.py")) and os.path.isfile(script)):
         print("  [NOT UPDATED] no harness folder to update from (%s): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once" % (src or "none recorded"))
         return 1
+    why = install_blocked(src) if ask else None
+    if why:
+        # Comment (decision): the menu used to print the review command and stop, so the user had to leave the menu, type it, and choose u again; the same review runs here at their own console
+        print(paint("  Not updated yet: %s." % why, "33"))
+        ans = ask_line("  Review it now (keep or discard it), then update? Enter = yes, n = no: ")
+        if ans is not None and ans.strip().lower() in ("", "y", "yes"):
+            subprocess.call([sys.executable, os.path.abspath(__file__), "--workspace", src, "--trust", "review"])
     refusal = install_refusal(src)
     if refusal:
         print(refusal)
@@ -18738,7 +18780,7 @@ def menu_projects():
             menu_pause()
             continue
         if ans.lower() == "u":
-            if update_install() == 0:
+            if update_install(ask=True) == 0:
                 # Comment (constraint): this menu is the code loaded before the update; chats load harness.py afresh on every call, so only the menu needs a restart
                 print(paint("  UPDATED: chats run the new harness from their next call; restart run.cmd (run.sh) for the new menu", "32"))
             menu_pause()

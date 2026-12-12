@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(update): the menu's u and run.cmd/run.sh refuse to install the harness folder only while trusted work there really waits for review (commits on the checkpoint branch, or files changed since trust began); an empty checkpoint, which every review that goes on trusting starts, no longer blocks every update; the menu's u offers the review at once (Enter = yes) and then goes on with the update, and the refusal is three short lines instead of one dense one
+- fix(grep): @GREP skipped files over 1 MB with no word, and harness.py itself had passed 1 MB, so searching the harness code found nothing; the cap is 8 MB
+
 - feat(hooks): `--new-turn` now delivers unseen `THE USER RAN AT THEIR TERMINAL` runs (such as `--trust review` approvals) and `THE USER SAYS` desk messages directly into the prompt-start briefing, so the AI sees your terminal actions immediately even on plain conversational turns without running a harness script first
 
 - feat(rules): updated `[L1-Notes]` in `workflow_commands.txt` so standing user directives like *"whenever you..."*, *"from now on..."*, or *"always..."* immediately signal the AI to pin an `own` note to the current session
