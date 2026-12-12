@@ -1,0 +1,56 @@
+# /llm_harness/tests/swarm_hosts_test.py
+"""Swarm hosts set up in one pass (--swarm-hosts, and setup's step): a missing program is installed when the user agrees, a host whose check says NOT SIGNED IN gets its sign-in opened and is checked again, a host that passed before is left alone, a host with no known install says so, an npm install without npm is not tried, and the verdicts are saved where the swarm gate reads them. The host programs and checks are stand-ins, so nothing real is installed or run."""
+import os, sys, tempfile
+
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-hosts-home-")
+sys.path.insert(0, os.path.dirname(HARNESS))
+import harness as hh  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and out:
+        print("    ..." + str(out)[-1200:])
+
+
+def main():
+    installed = {"claude": "/bin/claude", "opencode": "/bin/opencode"}
+    ran, asked, checks = [], [], {"claude-code": ["NOT SIGNED IN", "PASS"], "codex": ["PASS"]}
+
+    class Done:
+        returncode = 0
+
+    def fake_run(cmd, *a, **k):
+        ran.append(cmd)
+        if cmd[1:3] == ["install", "-g"] and cmd[3] == "@openai/codex":
+            installed["codex"] = "/bin/codex"
+        return Done()
+
+    hh.host_cli_path = lambda name: installed.get(name)
+    hh.setup_ask = lambda q: asked.append(q) or True
+    hh.conformance_host = lambda host, t: {"verdict": checks[host].pop(0), "version": "1"}
+    hh.subprocess.run = fake_run
+    hh.shutil.which = lambda name: "/bin/npm" if name == "npm" else installed.get(name)
+    hh.save_json(hh.conformance_path(), {"opencode": {"verdict": "PASS", "version": "0.9"}})
+    out = hh.swarm_hosts_setup()
+    saved = hh.load_json(hh.conformance_path(), {})
+    check("a host whose check says NOT SIGNED IN gets its sign-in opened, then passes", out["claude-code"] == "PASS" and ["/bin/claude"] in ran and any("not signed in" in q for q in asked), (out, ran))
+    check("a missing npm program is installed when the user agrees, then checked", out["codex"] == "PASS" and any(c[1:4] == ["install", "-g", "@openai/codex"] for c in ran), (out, ran))
+    check("a host that passed before is left alone", out["opencode"] == "PASS" and saved["opencode"]["version"] == "0.9", saved)
+    check("a host with no known install says so and is not tried", out["antigravity"] == "NOT INSTALLED" and not any("agy" in " ".join(map(str, c)) for c in ran), ran)
+    check("the verdicts are saved where the swarm gate reads them", saved["claude-code"]["verdict"] == "PASS" and saved["codex"]["verdict"] == "PASS", saved)
+    hh.shutil.which = lambda name: None
+    installed.pop("codex")
+    ran.clear()
+    out = hh.swarm_hosts_setup(["codex"])
+    check("without npm an npm install is not tried", out["codex"] == "NOT INSTALLED" and not ran, (out, ran))
+    print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+    sys.exit(0 if all(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -4175,7 +4175,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|session-role|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
@@ -7213,7 +7213,7 @@ def swarm_gate(reg, me, host, paths):
         return "no host named %s (hosts: %s)" % (host, ", ".join(sorted(CONFORMANCE_HOSTS)))
     verdict = ((load_json(os.path.join(home_dir(), "conformance.json"), {}) or {}).get(host) or {}).get("verdict")
     if verdict != "PASS":
-        return "%s has not passed the conformance check on this machine (verdict: %s): the user runs --conformance %s first" % (host, verdict or "never run", host)
+        return "%s has not passed the conformance check on this machine (verdict: %s): send the user '@DESK --swarm-hosts %s', which installs it if needed, opens its sign-in and runs that check" % (host, verdict or "never run", host)
     roster = load_json(swarm_path(), {}) or {}
     live = [n for n, w in roster.items() if w.get("leader") == me and w.get("state") == "running" and pid_alive(w.get("pid"))]
     if len(live) >= SWARM_CAP:
@@ -14813,6 +14813,106 @@ def offer_claude_cli(assume_yes=False):
     return None
 
 
+# Comment (constraint): the install and sign-in commands are recalled, not checked on this machine, like the conformance and resume tables; a wrong one is a one-entry fix, and a host with none known says so instead of guessing
+SWARM_HOST_SETUP = {
+    "claude-code": {"install": CLAUDE_CLI_INSTALL, "signin": ["claude"], "signin_note": "sign in when it asks, then type /exit to come back here"},
+    "codex": {"install": ["npm", "install", "-g", "@openai/codex"], "signin": ["codex", "login"]},
+    "opencode": {"install": ["npm", "install", "-g", "opencode-ai"], "signin": ["opencode", "auth", "login"]},
+    "antigravity": {"install": None, "signin": None, "missing": "the agy program comes with Antigravity, and setup does not install it: put agy on PATH, then run --swarm-hosts antigravity"},
+}
+
+
+def swarm_hosts_setup(hosts=None, recheck=False):
+    """Make each swarm host ready in one pass, for a person at the terminal: install its command-line program when it is missing (asked first), run its conformance check, and when that says NOT SIGNED IN open the program's own sign-in right here and check again. A host that passed before is left alone unless recheck. -> {host: verdict}."""
+    # Comment (decision): the owner, 2026-12-12: a first swarm went install, conformance, NOT SIGNED IN, sign in by hand, conformance again, one host at a time through the chat; run.cmd's setup and --swarm-hosts now settle every host in one sitting
+    results = load_json(conformance_path(), {}) or {}
+    out = {}
+    for host in hosts or list(CONFORMANCE_HOSTS):
+        prog, s = CONFORMANCE_HOSTS[host][0], SWARM_HOST_SETUP.get(host) or {}
+        print("\n=== SWARM HOST: %s (%s) ===" % (host, prog))
+        exe = host_cli_path(prog)
+        if not exe:
+            inst = s.get("install")
+            if not inst:
+                print("  not installed: %s" % s.get("missing", "no install command is known for it"))
+                out[host] = "NOT INSTALLED"
+                continue
+            if inst[0] == "npm" and not shutil.which("npm"):
+                print("  not installed, and its install needs npm (Node.js), which is not here either: install Node.js, then run --swarm-hosts %s" % host)
+                out[host] = "NOT INSTALLED"
+                continue
+            if not setup_ask("%s is not installed. Install it now (%s)?" % (prog, " ".join(inst))):
+                out[host] = "NOT INSTALLED"
+                continue
+            try:
+                code = subprocess.run([shutil.which(inst[0]) or inst[0]] + inst[1:]).returncode
+            except OSError as e:
+                code = str(e)
+            exe = host_cli_path(prog)
+            if not exe:
+                print("  WARNING: the install left no %s program (exit %s); to try by hand: %s" % (prog, code, " ".join(inst)))
+                out[host] = "NOT INSTALLED"
+                continue
+        if not recheck and (results.get(host) or {}).get("verdict") == "PASS":
+            print("  passed its conformance check before (version %s); --swarm-hosts %s --recheck checks it again" % ((results.get(host) or {}).get("version", "?"), host))
+            out[host] = "PASS"
+            continue
+        for attempt in (1, 2):
+            rec = conformance_host(host, CONFORMANCE_HOSTS[host])
+            results[host] = rec
+            os.makedirs(os.path.dirname(conformance_path()), exist_ok=True)
+            save_json(conformance_path(), results)
+            out[host] = rec.get("verdict")
+            if rec.get("verdict") != "NOT SIGNED IN" or attempt == 2 or not s.get("signin"):
+                break
+            if not setup_ask("%s is not signed in. Open its sign-in here now (%s)%s?" % (prog, " ".join(s["signin"]), "; " + s["signin_note"] if s.get("signin_note") else "")):
+                break
+            try:
+                subprocess.run([exe] + s["signin"][1:])
+            except OSError as e:
+                print("  WARNING: could not start the sign-in (%s)" % e)
+                break
+    print("\n=== SWARM HOSTS ===")
+    for host, verdict in out.items():
+        print("  %-12s %s" % (host, verdict))
+    print("  a leader chat opens workers only on a host marked PASS (kept in %s)" % conformance_path())
+    return out
+
+
+def swarm_hosts_cli():
+    """User-only command: harness.py --swarm-hosts [<host> ...] [--recheck]. Installs, signs in and checks every swarm host (or those named) in one pass; a script can never run it."""
+    args = sys.argv[1:]
+    hosts = []
+    for a in args[args.index("--swarm-hosts") + 1:]:
+        if a.startswith("--"):
+            break
+        hosts.append(a)
+    if any(h not in CONFORMANCE_HOSTS for h in hosts):
+        print("usage: harness.py --swarm-hosts [<host> ...] [--recheck]   hosts: %s" % ", ".join(CONFORMANCE_HOSTS))
+        return
+    swarm_hosts_setup(hosts or None, recheck="--recheck" in args)
+
+
+def offer_swarm_hosts():
+    """Setup's step for the swarm's hosts: asked once, since each check runs two short headless workers of that program."""
+    if os.environ.get("LLM_SKIP_CLAUDE") == "1" or not setup_interactive():
+        return None
+    mark = os.path.join(home_dir(), "swarm_hosts_asked.json")
+    if os.path.isfile(mark):
+        return None
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        with open(mark, "w") as f:
+            json.dump({"asked": time.time()}, f)
+    except OSError:
+        pass
+    if not setup_ask("Optional: set up the AI command-line programs that swarm workers run (%s)? Each missing one is offered for install, then signed in and checked; a check takes a minute or two per program." % ", ".join(CONFORMANCE_HOSTS)):
+        print("  (not asked again; later: python harness.py --swarm-hosts)")
+        return None
+    swarm_hosts_setup()
+    return None
+
+
 def setup_profile():
     """How setup treats the optional tools (Docker Desktop, the Claude Code command-line program, Pygments): "full" installs them all now, "minimal" offers each one only when something first needs it, "existing" (an install from before this choice, or no one to ask) keeps the steps setup always ran. A fresh install asks once and remembers the answer; an update never asks."""
     # Comment (decision): the owner wanted a fresh install to choose between installing the whole suite now and installing each tool on first need, and the update flow left as it was (2026-12-10)
@@ -14847,6 +14947,7 @@ def setup_extras():
     if w:
         print("WARNING: " + w + " (the --sandbox option and its tests need Docker)")
     offer_claude_cli(assume_yes=(profile == "full"))
+    offer_swarm_hosts()
     if profile == "full" and setup_interactive() and not pygments_ready():
         err = pygments_install()
         if err:
@@ -20713,6 +20814,7 @@ def print_cli_help(shell, unknown=()):
                  "--workspace '%s' --trust off | show | review   end trust, or review its checkpoint (keep, discard or roll it back there)" % ws,
                  "--workspace '%s' --agent-allow <program> [<argument pattern>] | list | clear | defaults off|on   what an auto-shell chat's @RUN may run (a pattern is a * wildcard or a regular expression)" % ws,
                  "--conformance <host> [<host> ...] [--host-cmd \"<command with {prompt}>\"]   checks that a host's headless worker is guarded (hosts: %s); the swarm uses only hosts that pass" % ", ".join(CONFORMANCE_HOSTS),
+                 "--swarm-hosts [<host> ...] [--recheck]   makes every swarm host ready in one pass: installs a missing program (asked first), opens its sign-in when needed and runs its conformance check",
                  "--menu   the interactive menu (also a bare call at a terminal)",
                  "--version"):
         print("  %s %s" % (call, line))
@@ -20785,6 +20887,8 @@ def main():
         return step_cli()
     if "--session-role" in sys.argv[1:]:
         return session_role_cli()
+    if "--swarm-hosts" in sys.argv[1:]:
+        return swarm_hosts_cli()
     if "--auto" in sys.argv[1:]:
         return auto_cli()
     if "--compact" in sys.argv[1:]:
