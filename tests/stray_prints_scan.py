@@ -1,0 +1,68 @@
+# /llm_harness/tests/stray_prints_scan.py
+"""Inventory of 'if -> print' lines in harness.py, to move them onto the layered engine: every print() under an if, with its function, line, condition and text, sorted into guidance (tells the AI what to do: a rule in all but name), state (a === footer line with no instruction) and outcome (reports what a directive just did). python3 tests/stray_prints_scan.py [harness.py] [--list guidance|state|outcome]."""
+import ast, collections, os, re, sys
+
+GUIDE = re.compile(r"send @|@L1_REFRESH|for the AI|-> |tell the user|ask the user|\bnever\b|do not|don't|must|should|instead|first:|then send|reply in|answer the user", re.I)
+
+
+def text_of(node, src):
+    seg = ast.get_source_segment(src, node) or ""
+    m = re.search(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'", seg)
+    return (m.group(1) or m.group(2) or "") if m else seg[:120]
+
+
+def kind(text):
+    t = text.strip()
+    if GUIDE.search(t):
+        return "guidance"
+    if t.startswith("==="):
+        return "state"
+    return "outcome"
+
+
+def scan(path):
+    src = open(path, encoding="utf-8").read()
+    tree = ast.parse(src)
+    parent = {}
+    for p in ast.walk(tree):
+        for c in ast.iter_child_nodes(p):
+            parent[c] = p
+    out = []
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print" and n.args):
+            continue
+        cond, fn, p = None, "(module)", parent.get(n)
+        while p is not None:
+            if cond is None and isinstance(p, ast.If):
+                cond = ast.get_source_segment(src, p.test) or "?"
+            if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn = p.name
+                break
+            p = parent.get(p)
+        if cond is None:
+            continue
+        text = text_of(n.args[0], src)
+        out.append({"line": n.lineno, "fn": fn, "cond": " ".join(cond.split())[:90], "text": text[:140], "kind": kind(text)})
+    return out
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    path = args[0] if args else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.py")
+    rows = scan(path)
+    want = sys.argv[sys.argv.index("--list") + 1] if "--list" in sys.argv else None
+    if want:
+        for r in rows:
+            if r["kind"] == want:
+                print("%6d %-28s if %s\n        %s" % (r["line"], r["fn"][:28], r["cond"], r["text"]))
+        return
+    by = collections.Counter(r["kind"] for r in rows)
+    print("conditional prints: %d (guidance %d, state %d, outcome %d)" % (len(rows), by["guidance"], by["state"], by["outcome"]))
+    fns = collections.Counter(r["fn"] for r in rows if r["kind"] != "outcome")
+    print("functions holding the most guidance and state prints:")
+    for fn, n in fns.most_common(25):
+        print("  %4d  %s" % (n, fn))
+
+
+if __name__ == "__main__":
+    main()
