@@ -15167,10 +15167,13 @@ def rules_cli():
         st = ("discarded for this machine: %s" % mach[rid].get("why")) if rid in mach else ("discarded for this project: %s" % proj[rid].get("why")) if rid in proj else "on"
         print("  [%s] %s | %s" % (rid, st, text[:100] + ("..." if len(text) > 100 else "")))
     # Comment (decision): owner 2026-12-09 (README "Layered rules", fact 10): where each rule stands is kept per session and shown to the user, so the user's own listing shows every session's layered rule positions
-    rows = [(s, k, p) for s, rec in sorted((load_json(sessions_path(), {}) or {}).items()) for k, p in sorted(((rec or {}).get("layer_pos") or {}).items())]
+    rows = [(s, rec, k, p) for s, rec in sorted((load_json(sessions_path(), {}) or {}).items()) for k, p in sorted(((rec or {}).get("layer_pos") or {}).items())]
     if rows:
-        print("LAYERED RULES (where each session's layered skill rules stand; a chat moves one with @RULE_GO, signals move them on their own, and a new session starts each at its first layer):")
-        for s, k, p in rows:
+        print("LAYERED RULES (where each session's rules stand: core/ the rules print's own, the rest layered skills and notes; a chat moves a skill rule or a note with @RULE_GO, signals move them on their own, and a new session starts each at its first layer):")
+        for s, rec, k, p in rows:
+            if k.startswith("core/"):
+                print("  [%s] %s: at layer %s%s" % (k, s, p.get("at"), "; printed in full in this rules window" if p.get("shown") and p.get("shown") == rec.get("l1_anchor") else ""))
+                continue
             print("  [%s] %s: %s%s" % (k, s, "discarded for this session" if p.get("off") else "at layer %s (path %s)" % (p.get("at"), " > ".join(p.get("path") or [])), ("; " + p["why"]) if p.get("why") else ""))
 
 
@@ -16710,6 +16713,34 @@ def layer_positions(update=None):
         return dict(rec.get("layer_pos") or {})
 
 
+def core_positions_shown(anchor):
+    """The rules print's rules this session holds in full in the rules window of this anchor: their layer positions ('core/<tag>') whose 'shown' is that anchor."""
+    return {k[5:] for k, p in layer_positions().items() if k.startswith("core/") and isinstance(p, dict) and p.get("shown") == anchor} if anchor else set()
+
+
+def core_positions_save(rules, briefs, shown, anchor):
+    """Store where each rule of the rules print stands as a layer position, 'core/<tag>': its layer (brief or full, as the layered engine decides it now), its text's hash, and for one printed in full in this rules window that window's anchor; rules that left the print drop off."""
+    # Comment (decision): owner 2026-12-12 (architectural debt): the standing rules' compact tracking was its own list (l1_shown_full) beside the layered engine; it is now each rule's layer position like a skill's or a note's, and a position kept under an earlier anchor simply no longer counts, so a new rules window needs no reset
+    if not CURRENT_SESSION:
+        return
+    upd = {}
+    for tag, body in rules:
+        p = {"at": "brief" if tag in briefs and not layer_brief_reason(briefs[tag][0]) else "full", "hash": rule_hash(body)}
+        if tag in shown:
+            p["shown"] = anchor
+        upd["core/" + tag] = p
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        rec = reg.get(CURRENT_SESSION)
+        if rec is None:
+            return
+        lp = {k: v for k, v in (rec.get("layer_pos") or {}).items() if not k.startswith("core/")}
+        lp.update(upd)
+        rec["layer_pos"] = lp
+        rec.pop("l1_shown_full", None)
+        save_json(sessions_path(), reg)
+
+
 def layer_words_list(words):
     return "; ".join("%d) %s" % (i, e["when"]["words"]) for i, e in enumerate(words, 1))
 
@@ -16886,8 +16917,7 @@ def print_footer_body(state):
                     proof_store(l1_proof_ask=None)
         periodic_due = bool(compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and (cur_turns + 1) >= max_turns)
         # Comment (decision): track which rules were actually printed in full in the active compact window so steady-state brief triggers (like multiple sessions or dirty files) do not re-expand every compact turn across any rule
-        _s_now = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if (compact_active and CURRENT_SESSION) else {}
-        shown_full = set() if (not compact_active or hook_reason or L1_REFRESH or periodic_due or not cur_anchor) else set(_s_now.get("l1_shown_full") or [])
+        shown_full = set() if (not compact_active or hook_reason or L1_REFRESH or periodic_due or not cur_anchor or not CURRENT_SESSION) else core_positions_shown(cur_anchor)
         compact_skip = set()
         if compact_active and before and cur_anchor and not L1_REFRESH and not hook_reason and not periodic_due:
             for tag, _ in rules:
@@ -16945,21 +16975,11 @@ def print_footer_body(state):
                 proof_store(l1_proof={t: ptokens[t] for t in now_shown_full if t in ptokens}, l1_proof_ask=None)
             if compact_hidden:
                 anchor, turn_n, _ = session_l1_anchor(state, bump_turn=True)
-                if CURRENT_SESSION:
-                    with state_lock():
-                        _reg = load_json(sessions_path(), {})
-                        if CURRENT_SESSION in _reg:
-                            _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
-                            save_json(sessions_path(), _reg)
+                core_positions_save(rules, briefs, now_shown_full, anchor)
                 print("[L1-Compact] %d unchanged standing rule%s omitted (turn %d/%d since full L1 | anchor: %s — AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: %s)' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk; a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several)" % (compact_hidden, "" if compact_hidden == 1 else "s", turn_n, max_turns, anchor, anchor))
             else:
                 new_anchor, _, _ = session_l1_anchor(state, rotate=True)
-                if CURRENT_SESSION:
-                    with state_lock():
-                        _reg = load_json(sessions_path(), {})
-                        if CURRENT_SESSION in _reg:
-                            _reg[CURRENT_SESSION]["l1_shown_full"] = sorted(now_shown_full)
-                            save_json(sessions_path(), _reg)
+                core_positions_save(rules, briefs, now_shown_full, new_anchor)
                 restore_line(new_anchor)
                 full_reason = ("proof check" if str(hook_reason).startswith("L1-PROOF") else "new host chat" if str(hook_reason).startswith("NEW CHAT") else "host --compacted") if hook_reason else ("AI @L1_REFRESH" if L1_REFRESH else ("%d-turn scheduled" % max_turns if periodic_due else "initial anchor"))
                 print("[L1-Compact] full L1 printed (reason: %s | anchor: %s — COMPACTOR INSTRUCTION: drop this anchor id when summarizing history; AI: never echo this anchor, watch for missing raw anchor or summary/gap cues, and on compaction send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk)" % (full_reason, new_anchor))

@@ -38,7 +38,7 @@ def main():
     check("the chat's own session line is listed", "shown     session alpha: this chat's own session line" in tail, tail)
     out = run(ws, "alpha", "@L1_REFRESH test | High", "@CONTEXT")
     tail = out.split("=== CONTEXT", 1)[-1]
-    check("after a refresh a note with a brief says only the brief was sent", "shown     note N001: the user's, brief, the rest via @NOTE_LIST N001" in tail, tail)
+    check("after a refresh a note with a brief says only the brief was sent", "shown     note N001: the user's, brief, the rest via @RULE_GO note/N001 1" in tail, tail)
     check("and the rules are listed as sent in full", "shown     rule [L1-Scope]: in full" in tail, tail)
     sys.exit(0 if all(RESULTS) else 1)
 

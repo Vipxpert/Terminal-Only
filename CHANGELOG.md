@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(rules): compact L1's tracking of the rules printed in full is each rule's layer position ('core/<tag>': its layer, brief or full, its hash, and the anchor of the rules window it was printed in), kept with the skills' and notes' positions instead of the separate l1_shown_full list; a position under an earlier anchor no longer counts, so a new window needs no reset; --rules lists them; context_inspector_test expects a note's rest via @RULE_GO, as notes are layered rules
+
 - refactor(signals): the footer's knowledge lines, [KNOWLEDGE] and [KNOWLEDGE NEW], are footer rules on two new signals in a knowledge group of the signal table (knowledge-unseen, knowledge-new), with the same text, now indented as list lines; footer_rules_test checks that every wording takes its reason
 
 - feat(cases): the guide clause is its own sub-case, coordination-guide, opened on is-guide and has-guide, so a worker in a guided project gets those two lines instead of the whole coordination case, which now opens only on a clash, a deadlock or handed-over work
