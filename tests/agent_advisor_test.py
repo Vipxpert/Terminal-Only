@@ -23,7 +23,7 @@ def run(ws, line):
 def main():
     ws = tempfile.mkdtemp(prefix="harness-agadv-")
     out = run(ws, "@ADVISOR")
-    check("auto-shell refuses @ADVISOR like @GUIDE", "session operation @ADVISOR is not allowed in auto-shell" in out, out)
+    check("auto-shell lets a chat pick its role, once, with @ADVISOR (@ROLE advisor)", "[ROLE]" in out and "is now the advisor" in out and "not allowed in auto-shell" not in out, out)
     out = run(ws, "@SIDE")
     check("auto-shell refuses @SIDE and says it is not needed", "@SIDE" in out and "need no @SIDE" in out, out)
     sys.exit(0 if all(RESULTS) else 1)

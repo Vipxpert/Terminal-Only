@@ -24,6 +24,7 @@ OWN = {
     "@SCRIPT": "script grammar: the first line of every script, in the syntax card and every example",
     "@INSPECT": "the in-script form of the user's own --inspect switch; only the user turns a project read-only for chats",
     "@AGENT_ALLOW": "the in-script form of the user's own --agent-allow; a refused @RUN names the --agent-allow command for the user",
+    "@GUIDE": "the old spelling of @ROLE advisor, kept so older scripts still work; the rules teach @ROLE",
 }
 
 

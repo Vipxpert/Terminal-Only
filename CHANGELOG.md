@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): @ROLE replaces @GUIDE and @ADVISOR (kept as old spellings of @ROLE advisor). workflow_commands.txt defines the roles in a new Roles section: worker (the default, a session with no role), advisor (one per project, docs/ only, the limits the harness enforces) and leader (runs the swarm). A chat picks its role once, in auto-shell too; the rules print then carries that role's definition as [L1-Role] for good and never another role's, and a session with none is told it is a worker and which roles it may pick. Changing a picked role is the user's --session-role <session> <role> (a chat's change is refused with that command to send). '@SPLIT <name> as <role>' gives a new session its role, and a standing rule may name a role as its condition. A stored 'guide' reads as advisor.
+
 - refactor(rules): compact L1's tracking of the rules printed in full is each rule's layer position ('core/<tag>': its layer, brief or full, its hash, and the anchor of the rules window it was printed in), kept with the skills' and notes' positions instead of the separate l1_shown_full list; a position under an earlier anchor no longer counts, so a new window needs no reset; --rules lists them; context_inspector_test expects a note's rest via @RULE_GO, as notes are layered rules
 
 - refactor(signals): the footer's knowledge lines, [KNOWLEDGE] and [KNOWLEDGE NEW], are footer rules on two new signals in a knowledge group of the signal table (knowledge-unseen, knowledge-new), with the same text, now indented as list lines; footer_rules_test checks that every wording takes its reason

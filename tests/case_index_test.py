@@ -35,7 +35,7 @@ def main():
         out = run(ws, "@HELP CASE advisor")
         check("@HELP CASE advisor prints the case and its sub-case triggers", "=== CASE advisor: when" in out and "@SPLIT advisor" in out and "sub-cases" in out and "advisor-start:" in out, out[:2500])
         out = run(ws, "@HELP CASE advisor-start")
-        check("a sub-case expands the same way", "=== CASE advisor-start: when" in out and "@ADVISOR" in out, out[:2500])
+        check("a sub-case expands the same way", "=== CASE advisor-start: when" in out and "@ROLE advisor" in out, out[:2500])
         out = run(ws, "@HELP CASE coordination")
         check("the rare session situations moved out of [L1-Sessions] into the coordination case, with borrow and peer as sub-cases", "=== CASE coordination: when" in out and "UNSETTLED CLASH" in out and "@DELEGATE" in out and "coordination-borrow:" in out and "coordination-peer:" in out, out[:2500])
         out = run(ws, "@HELP CASE plan")

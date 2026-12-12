@@ -26,9 +26,9 @@ def main():
     ws = tempfile.mkdtemp(prefix="harness-advisor-")
     run(ws, "coder", "@LIST_DIR /")
     out = run(ws, "lead", "@ADVISOR")
-    check("@ADVISOR makes the session the project's guide", "[GUIDE] lead is now the project's guide" in out, out)
+    check("@ADVISOR makes the session the project's guide", "[ROLE] lead is now the advisor" in out, out)
     out = run(ws, "coder", "@ADVISOR")
-    check("a second session asking for @ADVISOR is refused while one exists", "[GUIDE REFUSED] lead is already" in out, out)
+    check("a second session asking for @ADVISOR is refused while one exists", "[ROLE REFUSED] lead is already the project's advisor" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 
