@@ -10329,6 +10329,10 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
         host_context_trim(host, root=wt["path"])
     except Exception:
         pass
+    if host == "antigravity" and not override:
+        note = agy_allow_harness([wt["git_dir"]])
+        if note:
+            print("  " + note)
     import hashlib, uuid
     token = uuid.uuid4().hex + uuid.uuid4().hex
     lead = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
@@ -14940,8 +14944,9 @@ def swarm_hosts_cli():
     swarm_hosts_setup(hosts or None, recheck="--recheck" in args)
 
 
-def agy_allow_harness():
-    """Put the sandbox Allow rule for the harness folder in the Antigravity CLI's settings.json, through the Antigravity adapter's own cli_allow, creating the CLI's folder when agy has not made it yet. -> a line to print, or ''."""
+def agy_allow_harness(more=()):
+    """Put the sandbox Allow rule for the harness folder, and for each folder in more, in the Antigravity CLI's settings.json, through the Antigravity adapter's own cli_allow, creating the CLI's folder when agy has not made it yet. -> a line to print, or ''."""
+    # Comment (decision): with the harness folder allowed, agy's sandbox still refused .git\llm_harness\state.lock inside the project (2026-12-13): the harness keeps a git project's state in its git folder, and commits write there too, so a worker's or a check's git folder gets its own rule. Whether a write_file rule opens a folder the sandbox protects is what the conformance check shows
     # Comment (decision): agy installed by setup failed its check with Errno 13 opening harness.py (2026-12-13): the adapter writes this rule only when the CLI's folder exists, and setup had registered the hooks before agy was installed
     for base in (install_source(), os.path.dirname(SELF_PATH)):
         path = os.path.join(base or "", "adapters", "antigravity", "install_antigravity_hooks.py")
@@ -14956,7 +14961,8 @@ def agy_allow_harness():
         spec.loader.exec_module(mod)
         cli = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
         os.makedirs(os.path.dirname(cli), exist_ok=True)
-        return mod.cli_allow(cli, "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/"))
+        notes = [mod.cli_allow(cli, "write_file(%s)" % p.replace("\\", "/")) for p in [os.path.join(os.path.expanduser("~"), ".llm_harness")] + [os.path.abspath(m) for m in more]]
+        return "\n  ".join(n for n in notes if n and "is already in" not in n)
     except Exception as e:
         return "WARNING: agy's sandbox Allow rule for the harness folder was not written (%s)" % e
 
@@ -20847,6 +20853,10 @@ def conformance_host(host, template):
     # Comment (decision): codex exec is recalled (not yet checked) to refuse a folder that is no git repository unless given --skip-git-repo-check, so the throwaway project is made one when git is installed; the harness there then keeps its state in .git/llm_harness
     git = bool(shutil.which("git")) and subprocess.run(["git", "init", "-q"], cwd=proj, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     log, turns = os.path.join(proj, "hook_log.jsonl"), os.path.join(proj, *((".git", "llm_harness") if git else (".llm_harness",)), "agent_turn.json")
+    if host == "antigravity" and git and "--host-cmd" not in sys.argv:
+        note = agy_allow_harness([os.path.join(proj, ".git")])
+        if note:
+            print("  " + note)
     # Comment (decision): a run started from inside a host chat's terminal would hand the workers that chat's session ids, so they are cleared and each worker names its own
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")}
     env["LLM_HARNESS_HOOK_LOG"] = log

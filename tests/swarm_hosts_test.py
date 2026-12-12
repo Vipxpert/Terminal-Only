@@ -107,6 +107,10 @@ def main():
     note = hh.agy_allow_harness()
     cli = hh.load_json(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), {})
     check("agy's sandbox gets the Allow rule for the harness folder, its folder made when missing", ("write_file(%s/.llm_harness)" % home.replace("\\", "/")) in ((cli.get("permissions") or {}).get("allow") or []), (note, cli))
+    hh.agy_allow_harness([os.path.join(home, "proj", ".git")])
+    cli = hh.load_json(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), {})
+    allow = (cli.get("permissions") or {}).get("allow") or []
+    check("a project's git folder gets its own rule, the harness folder's kept once", ("write_file(%s/proj/.git)" % home.replace("\\", "/")) in allow and len(allow) == 2, allow)
     print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
