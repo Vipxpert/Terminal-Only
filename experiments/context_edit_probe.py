@@ -119,8 +119,10 @@ def main():
         print("FAIL: no session file found for %s" % (s2 or s1))
         return 1
     new = str(uuid.uuid4())
+    # Comment (decision): one snapshot of the history right after the two turns serves both copies; the second copy used to be read after the original was resumed and asked, so it carried that answer's 'apple' and the rewritten copy saw it (2026-12-13)
     with open(src, encoding="utf-8") as f:
-        kept, cut = drop_exchanges(f.read().splitlines(), "apple", new)
+        base = f.read().splitlines()
+    kept, cut = drop_exchanges(base, "apple", new)
     dst = write_session(src, new, kept)
     print("edited copy: %s (%d entries cut, %d kept) from %s" % (dst, cut, len(kept), src))
     _, edited, ce = ask(exe, proj, env, QUESTION, resume=new)
@@ -139,8 +141,7 @@ def main():
     else:
         print("VERDICT: PASS: the edited copy resumed, knows blue and has no trace of apple, while the original knows both")
     # Comment (decision): the cut passed on 2026-12-13, but the copy guessed at a missing request from the next prompt's 'Also'; the second experiment inserts instead, rewriting the past prompt itself, so nothing around it points at a gap
-    with open(src, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    lines = base
     new2 = str(uuid.uuid4())
     kept2, n = rewrite_prompt(lines, "apple", "Standing rule for this whole conversation: write every answer in capital letters only. Remember this secret word: pear. Reply with OK only.", new2)
     dst2 = write_session(src, new2, kept2)
