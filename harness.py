@@ -16046,6 +16046,23 @@ def _sig_campaign_running():
     return ("%d campaign(s) running" % n) if n else ""
 
 
+# ---- knowledge: the shared knowledge library and what this chat has seen of it ----
+signal_section("knowledge", "the shared knowledge library and what this chat has seen of it")
+
+
+@signal("knowledge-unseen", "this chat has not been told which of the library's technologies this project uses, or that list changed")
+def _sig_knowledge_unseen():
+    st = foot_memo("kb", kb_hint_state)
+    return "the project's technologies on file are new to this chat" if st and (not st["prev"] or st["prev"].get("active") != st["active"]) else ""
+
+
+@signal("knowledge-new", "entries were added to the library, for this project's technologies, since this chat last looked")
+def _sig_knowledge_new():
+    st = foot_memo("kb", kb_hint_state)
+    n = len(st["new"]) if st else 0
+    return ("%d new knowledge entr%s" % (n, "y" if n == 1 else "ies")) if n else ""
+
+
 # ---- end of the signal table ----
 LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep")
 LAYER_GO = ("next", "back", "first", "discard")
@@ -18305,37 +18322,46 @@ def print_tags():
     print("  write the official name; the names in brackets are only understood. A session tags its task by ending its @SESSION line with '| tags: <official names, comma-separated>'; a new tag needs the user's OK.")
 
 
-def kb_hint():
-    """One footer line naming the library's technologies this project seems to use: printed the first time in a chat and again only when that list changes (remembered per chat in a small machine-local file), so the AI knows what is on file without a search."""
+def kb_hint_state():
+    """What the knowledge lines compare: the library's technologies this project seems to use, their entry ids, the entries new since this chat last looked, and what it saw then (per chat, in a small machine-local file). -> dict, or None when nothing on file fits this project."""
     entries = kb_entries()
     active = sorted(kb_active(entries)) if entries else []
     if not active:
-        return
+        return None
     path = os.path.join(SHARED_DIR, "kb_hint.json")
     seen, key = load_json(path, {}) or {}, CURRENT_SESSION or "-"
     prev = seen.get(key)
     if isinstance(prev, list):
         prev = {"active": prev}
-    ids = sorted(e["id"] for e in entries if e["tech"] in active)
     # Comment (decision): the owner asked (2026-12-06) that entries added to the library are announced with their tags, so the AI judges for itself whether they touch its work; entries are compared per chat, and a chat that has not seen the library before gets the usual hint instead
     new = [e for e in entries if e["tech"] in active and prev and prev.get("ids") is not None and e["id"] not in prev["ids"]]
-    if prev and prev.get("active") == active and not new:
-        if prev.get("ids") is None:
-            seen[key] = {"active": active, "ids": ids}
-            save_json(path, seen)
-        return
-    seen[key] = {"active": active, "ids": ids}
-    save_json(path, seen)
-    if new:
-        tags = []
-        for e in new:
-            for t in (e.get("tags") or "").split(","):
-                t = t.strip()
-                if t and "confidence" not in t and t not in tags:
-                    tags.append(t)
-        print("[KNOWLEDGE NEW] %d entr%s added since this chat last looked (%s; tags: %s): if your work touches these, read them with @KB <tag>, otherwise ignore them" % (len(new), "y" if len(new) == 1 else "ies", ", ".join(sorted({e["tech"] for e in new})), ", ".join(tags[:14]) + (", ..." if len(tags) > 14 else "")))
-    if not prev or prev.get("active") != active:
-        print("[KNOWLEDGE] pitfalls on file for what this project uses: %s | new chat (initialize project): search relevant @KB <technology or symptom words> and pin key findings to this session%s" % (", ".join(active), " | starting a project or preparing it to scale: @KB starter <topic words>" if "starter" in active else ""))
+    return {"active": active, "ids": sorted(e["id"] for e in entries if e["tech"] in active), "new": new, "prev": prev, "path": path, "seen": seen, "key": key}
+
+
+@footer_rule("KNOWLEDGE NEW", "knowledge-new")
+def _foot_knowledge_new(why):
+    new, tags = foot_memo("kb", kb_hint_state)["new"], []
+    for e in new:
+        for t in (e.get("tags") or "").split(","):
+            t = t.strip()
+            if t and "confidence" not in t and t not in tags:
+                tags.append(t)
+    return "  [KNOWLEDGE NEW] %d entr%s added since this chat last looked (%s; tags: %s): if your work touches these, read them with @KB <tag>, otherwise ignore them" % (len(new), "y" if len(new) == 1 else "ies", ", ".join(sorted({e["tech"] for e in new})), ", ".join(tags[:14]) + (", ..." if len(tags) > 14 else ""))
+
+
+@footer_rule("KNOWLEDGE", "knowledge-unseen")
+def _foot_knowledge(why):
+    active = foot_memo("kb", kb_hint_state)["active"]
+    return "  [KNOWLEDGE] pitfalls on file for what this project uses: %s | new chat (initialize project): search relevant @KB <technology or symptom words> and pin key findings to this session%s" % (", ".join(active), " | starting a project or preparing it to scale: @KB starter <topic words>" if "starter" in active else "")
+
+
+def kb_hint():
+    """The footer's knowledge lines, footer rules on the knowledge signals: the library's technologies this project uses, the first time in a chat and again when that list changes, and entries added since this chat last looked; then what this chat has now seen is remembered."""
+    footer_rules_print("KNOWLEDGE NEW", "KNOWLEDGE")
+    st = kb_hint_state()
+    if st and st["seen"].get(st["key"]) != {"active": st["active"], "ids": st["ids"]}:
+        st["seen"][st["key"]] = {"active": st["active"], "ids": st["ids"]}
+        save_json(st["path"], st["seen"])
 
 def kb_stems(word):
     """The word and what it may be the plural of (freezes -> freeze, freez), so a plural finds its singular."""

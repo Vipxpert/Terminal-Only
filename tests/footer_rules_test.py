@@ -35,6 +35,10 @@ def main():
     check("every check is named _sig_<signal name>, so a name greps to its code", not badname, badname)
     badfoot = [t for t, (_, fn) in m.FOOTER_RULES.items() if not fn.__name__.startswith("_foot_")]
     check("every footer rule's wording is a _foot_ function", not badfoot, badfoot)
+    import inspect
+    # Comment (workaround): a wording that takes no reason raises TypeError, and the knowledge lines' caller swallows errors, so the lines vanished with no trace (2026-12-12); the signature is checked here instead
+    noarg = [t for t, (_, fn) in m.FOOTER_RULES.items() if len(inspect.signature(fn).parameters) != 1]
+    check("every footer rule's wording takes the reason, its one argument", not noarg, noarg)
     spec = importlib.util.spec_from_file_location("signal_map", os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_map.py"))
     sm = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sm)

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(signals): the footer's knowledge lines, [KNOWLEDGE] and [KNOWLEDGE NEW], are footer rules on two new signals in a knowledge group of the signal table (knowledge-unseen, knowledge-new), with the same text, now indented as list lines; footer_rules_test checks that every wording takes its reason
+
 - feat(cases): the guide clause is its own sub-case, coordination-guide, opened on is-guide and has-guide, so a worker in a guided project gets those two lines instead of the whole coordination case, which now opens only on a clash, a deadlock or handed-over work
 
 - feat(rules): going on is the default: a new [L1-Pace] rule tells the AI, once the request is done, to go on in the same turn through the backlog, its own Todo notes and the follow-ups it found, one committed slice each, and to stop only for a decision only the user can make, a blocker, or when nothing with one sensible answer is left (a chat handed one task by another chat goes on only within that task); [L1-Scope] no longer says "Current request ONLY"; step mode, the alternative, is the user's switch per project on this machine (--step on, or menu 7 settings) and swaps in a rule that stops after each request
