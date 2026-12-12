@@ -2362,6 +2362,17 @@ def upstream_status():
 
 # Comment (decision): owner 2026-12-12: a footer line that shows on a condition is a rule like any other, not an if -> print: the signal table decides when (the same signals rules and notes use), the layered engine steps it from waiting to shown, and its function only words it; tests/stray_prints_ratchet_test.py keeps new hand-written conditional footer prints from coming back
 FOOTER_RULES = {}
+_FOOT_MEMO = {}
+_FOOT_MEMO_ON = [False]
+
+
+def foot_memo(key, fn):
+    """A costly lookup (git log, rev-list, an upstream check) done once while one footer rule is decided and worded, since its signal and its wording both need it; outside footer_rules_print it is simply called."""
+    if not _FOOT_MEMO_ON[0]:
+        return fn()
+    if key not in _FOOT_MEMO:
+        _FOOT_MEMO[key] = fn()
+    return _FOOT_MEMO[key]
 
 
 def footer_rule(rid, *signals):
@@ -2376,8 +2387,14 @@ def footer_rules_print(*rids):
     """Print these footer rules in order: each is stepped by the layered engine on its signals (layer_brief_reason, a waiting layer and a shown one) and printed only once it stands at shown."""
     for rid in rids:
         sigs, render = FOOTER_RULES[rid]
-        why = layer_brief_reason(list(sigs))
-        text = render(why) if why else ""
+        _FOOT_MEMO.clear()
+        _FOOT_MEMO_ON[0] = True
+        try:
+            why = layer_brief_reason(list(sigs))
+            text = render(why) if why else ""
+        finally:
+            _FOOT_MEMO_ON[0] = False
+            _FOOT_MEMO.clear()
         # Comment (decision): a rule may word several lines (one per waiting chat, per borrowed piece); a line starting with two spaces is a list item under the line before and prints as it is
         for t in ([text] if isinstance(text, str) else text):
             if t:
@@ -2407,26 +2424,31 @@ def _foot_git_account(why):
     return "GIT ACCOUNT: the automatic fetch could not sign in to %s and this project has no account pinned; with several accounts signed in that is the usual reason. Pin one once with @GIT_ACCOUNT (kept for this project on this machine only)" % p[1]
 
 
-def unpushed_age_line():
-    """The footer's UNPUSHED line: commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit). It prints when the branch is only ahead too, which upstream_line does not, and it never fetches."""
+def unpushed_age():
+    """Commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit), for signal unpushed-old and footer UNPUSHED: (count, upstream, age) or None. It holds when the branch is only ahead too, which UPSTREAM does not cover, and it never fetches."""
     if MODE != "git":
-        return
+        return None
     rc, up, _ = upstream_ref()
     if rc != 0:
-        return
+        return None
     rc, out, _ = run_git(["log", "@{u}..HEAD", "--format=%ct"])
     stamps = [int(x) for x in out.split() if x.isdigit()] if rc == 0 else []
     if not stamps:
-        return
+        return None
     try:
         limit = float(os.environ.get("LLM_HARNESS_UNPUSHED_HOURS", "24"))
     except ValueError:
         limit = 24.0
     hours = (time.time() - min(stamps)) / 3600.0
     if hours < limit:
-        return
-    age = "%d day(s)" % int(hours // 24) if hours >= 48 else "%d hour(s)" % int(hours)
-    print("=== UNPUSHED: this checkout has %d commit(s) that %s lacks, the oldest %s old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead) ===" % (len(stamps), up.strip(), age))
+        return None
+    return (len(stamps), up.strip(), "%d day(s)" % int(hours // 24) if hours >= 48 else "%d hour(s)" % int(hours))
+
+
+@footer_rule("UNPUSHED", "unpushed-old")
+def _foot_unpushed(why):
+    n, up, age = foot_memo("unpushed", unpushed_age)
+    return "UNPUSHED: this checkout has %d commit(s) that %s lacks, the oldest %s old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead)" % (n, up, age)
 
 
 def user_runs_path():
@@ -2593,10 +2615,10 @@ def show_user_runs(fresh, host):
         r["seen"] = (r.get("seen") or []) + [host]
 
 
-def parked_branches_line():
-    """The footer's PARKED line: branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch; it never fetches, switches or pulls."""
+def parked_rows():
+    """Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls."""
     if MODE != "git":
-        return
+        return []
     # Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
     tracked = set(l.strip() for l in run_git(["for-each-ref", "--format=%(upstream:short)", "refs/heads"])[1].splitlines() if l.strip())
     rows = []
@@ -2609,16 +2631,22 @@ def parked_branches_line():
             hours = max(0.0, (time.time() - int(parts[1] or 0)) / 3600.0)
             age = "%d day(s)" % int(hours // 24) if hours >= 48 else "%d hour(s)" % int(hours) if hours >= 1 else "under an hour"
             rows.append("%s (%s commit(s), last %s ago by %s)" % (parts[0], n, age, parts[2]))
-    # Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
-    if rows:
-        print("=== PARKED: %s %s commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up ===" % ("; ".join(rows[:4]) + (" +%d more" % (len(rows) - 4) if len(rows) > 4 else ""), "holds" if len(rows) == 1 else "hold"))
+    return rows
 
 
-def upstream_line(me):
-    """The footer's UPSTREAM line: the incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled."""
-    st = upstream_status()
+# Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
+@footer_rule("PARKED", "parked-work")
+def _foot_parked(why):
+    rows = foot_memo("parked", parked_rows)
+    return "PARKED: %s %s commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up" % ("; ".join(rows[:4]) + (" +%d more" % (len(rows) - 4) if len(rows) > 4 else ""), "holds" if len(rows) == 1 else "hold")
+
+
+@footer_rule("UPSTREAM", "upstream-ahead")
+def _foot_upstream(why):
+    """The incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled."""
+    st, me = foot_memo("upstream", upstream_status), foot_session()
     if not st:
-        return
+        return ""
     mine = ((((load_json(sessions_path(), {}) or {}).get(me) or {}).get("scope") or {}).get("paths", [])) if me else []
     inside = [f for f in st["files"] if any(scope_path_covers(f, e) for e in mine)]
     memory = [f for f in st["files"] if f.startswith(WORKSPACE_NOTES_DIR + "/") and f not in inside]
@@ -2627,7 +2655,7 @@ def upstream_line(me):
     parts = (["INSIDE YOUR SCOPE: " + few(inside)] if inside else []) + (["project memory: " + few(memory)] if memory else []) + (["other files: " + few(other)] if other else [])
     if memory and not has_merge_rules():
         parts.append("the harness's merge rules for notes and verdicts are not in .gitattributes yet (README: Several chats), so merging that memory may leave conflict markers")
-    print("=== UPSTREAM: %s has %d commit(s) this checkout lacks%s | incoming changes: %s | nothing was pulled; %s ===" % (st["up"], st["behind"], " and this checkout has %d the upstream lacks (diverged)" % st["ahead"] if st["ahead"] else "", "; ".join(parts) or "none in files", "if INSIDE YOUR SCOPE is listed stop changing those files and tell the user, otherwise bring them in with @GIT_PULL once your work is committed (fast-forward only)" if not st["ahead"] else "a fast-forward is impossible: tell the user, and @GIT_PULL will name any conflict"))
+    return "UPSTREAM: %s has %d commit(s) this checkout lacks%s | incoming changes: %s | nothing was pulled; %s" % (st["up"], st["behind"], " and this checkout has %d the upstream lacks (diverged)" % st["ahead"] if st["ahead"] else "", "; ".join(parts) or "none in files", "if INSIDE YOUR SCOPE is listed stop changing those files and tell the user, otherwise bring them in with @GIT_PULL once your work is committed (fast-forward only)" if not st["ahead"] else "a fast-forward is impossible: tell the user, and @GIT_PULL will name any conflict")
 
 def run_git_network(args, timeout=120, quiet=False):
     """git commands that reach the network: no terminal prompt (a missing credential fails at once instead of hanging the run), a time limit, and never a forced update. quiet=True is for work nobody asked for (the automatic fetch): it also asks Git Credential Manager not to open its sign-in or account window (GCM_INTERACTIVE=never), so a background fetch is skipped instead of interrupting the user. -> (returncode, stdout, stderr)"""
@@ -4443,15 +4471,11 @@ def apply_campaigns(P):
         os.makedirs(WORKSPACE_NOTES_DIR, exist_ok=True)
         save_json(verdicts_path(), data)
 
-def print_footer_campaigns():
+@footer_rule("CAMPAIGN", "campaign-running")
+def _foot_campaign(why):
     """While a campaign runs, every footer names it with its legend and how many areas carry its verdicts."""
-    camps = active_campaigns()
-    if not camps:
-        return
     verdicts = load_json(verdicts_path(), {"verdicts": {}}).get("verdicts", {})
-    for name, cv in sorted(camps.items()):
-        n = sum(1 for v in verdicts.values() if v.get("campaign") == name)
-        print("=== CAMPAIGN %s (%d area(s) with a verdict): %s ===" % (name, n, "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())))
+    return ["CAMPAIGN %s (%d area(s) with a verdict): %s" % (name, sum(1 for v in verdicts.values() if v.get("campaign") == name), "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())) for name, cv in sorted(active_campaigns().items())]
 
 def _tree_norm_key(head):
     h = (head or "").strip()
@@ -6340,7 +6364,7 @@ def print_sessions(current, full=False):
     try:
         footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
         if current in reg:
-            unsettled_clash_lines(reg, current)
+            footer_rules_print("UNSETTLED CLASH")
         footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S GUIDE", "GUIDE", "LENT", "BORROWING", "MILESTONES")
         mine = reg.get(current) or {}
         older = len(mine.get("milestones", [])) - len(recent_milestones(mine))
@@ -6842,11 +6866,13 @@ def guard_ops(P):
 CLASH_RELAYS = 2
 
 
-def unsettled_clash_lines(reg, current):
-    """Manual chat flow footer: blocked work or a deadlock still waiting after this session ran CLASH_RELAYS more scripts, so the chat settles it with the holder or wakes the user instead of passing it on again."""
+def unsettled_clashes():
+    """Manual chat flow: blocked work or a deadlock still waiting after this session ran CLASH_RELAYS more scripts (signal clash-unsettled, footer UNSETTLED CLASH), so the chat settles it with the holder or wakes the user instead of passing it on again: one footer text per holder."""
     # Comment (decision): the user wants a chat whose blocked work or deadlock outlasts scripts they keep relaying without deciding who finishes, who hands files over or how a deadlock breaks to stop passing the clash to them: with an active holder it settles the split by @MESSAGE, with an idle holder, whose chat would not answer, it opens every reply with one very short sentence for the user; auto-shell chats cannot message, so this is the manual flow only
-    if agent_mode():
-        return
+    reg, current = foot_reg(), foot_session()
+    if agent_mode() or current not in reg:
+        return []
+    out = []
     rec = reg.get(current) or {}
     runs, now = rec.get("runs", 0), time.time()
     stale = {}
@@ -6860,10 +6886,13 @@ def unsettled_clash_lines(reg, current):
         idle = now - (reg.get(o) or {}).get("last_active", 0)
         ago = "%dm" % (idle // 60) if idle < 7200 else ("%dh" % (idle // 3600) if idle < 172800 else "%dd" % (idle // 86400))
         what = ("the deadlock with %s over %s" % (o, held)) if o in loop else ("the work on %s held by %s" % (held, o))
-        if idle < ACTIVE_S:
-            print("=== UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, so stop passing it to the user: %s is active (last script %s ago), so settle it with %s yourself: @MESSAGE %s | <what you must change in which files and why, and a proposed split: who finishes which part first, who hands files over with @DELEGATE%s>; go on meanwhile with what is free, and tell the user in one line that you are settling it with %s ===" % (what, n, o, ago, o, o, ", and who goes first to break the deadlock" if o in loop else ", or who waits for whom", o))
-        else:
-            print("=== UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, and %s is idle (last script %s ago), so a message would wait: open every reply with one very short sentence naming the holder and the one thing the user must do (such as '%s holds %s: release it?') and send no further script into the clash until the user acts ===" % (what, n, o, ago, o, held))
+        out.append(("UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, so stop passing it to the user: %s is active (last script %s ago), so settle it with %s yourself: @MESSAGE %s | <what you must change in which files and why, and a proposed split: who finishes which part first, who hands files over with @DELEGATE%s>; go on meanwhile with what is free, and tell the user in one line that you are settling it with %s" % (what, n, o, ago, o, o, ", and who goes first to break the deadlock" if o in loop else ", or who waits for whom", o)) if idle < ACTIVE_S else ("UNSETTLED CLASH: %s has waited through %d scripts the user relayed without deciding who does it, and %s is idle (last script %s ago), so a message would wait: open every reply with one very short sentence naming the holder and the one thing the user must do (such as '%s holds %s: release it?') and send no further script into the clash until the user acts" % (what, n, o, ago, o, held)))
+    return out
+
+
+@footer_rule("UNSETTLED CLASH", "clash-unsettled")
+def _foot_unsettled_clash(why):
+    return foot_memo("clashes", unsettled_clashes)
 
 def watch_other_scopes(me):
     """Fingerprints of the files inside other sessions' scopes, taken before @RUN so changes made by commands can be reported."""
@@ -15271,14 +15300,18 @@ def host_session_id():
     # Comment (decision): Codex gives every command CODEX_SESSION_ID (the root conversation, the same id its hooks receive) and CODEX_THREAD_ID (the thread running it); the session id comes first so subagent threads share their chat's turn and trust
     return (os.environ.get("LLM_HARNESS_HOST_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or os.environ.get("OPENCODE_SESSION_ID") or "").strip() if agent_mode() else ""
 
-def hooks_missing_line():
-    """Codex runs a new or changed hook only after the user approves it in /hooks; until then no prompt turn is recorded for the chat and nothing guards it, which the chat cannot see, so every footer says so."""
+def codex_hooks_off():
+    """Codex runs a new or changed hook only after the user approves it in /hooks; until then no prompt turn is recorded for the chat and nothing guards it, which the chat cannot see (signal codex-hooks-off, footer CODEX HOOKS NOT RUNNING): the Codex session id, or ''."""
     hid = host_session_id()
     if not hid or host_name() != "codex":
-        return
+        return ""
     t = ((load_json(agent_turn_path(), {}) or {}).get("hosts") or {}).get(hid) or {}
-    if not t.get("turn"):
-        print("=== CODEX HOOKS NOT RUNNING: no prompt of Codex session %s reached the harness's prompt hook, so the auto-shell guard is off in this chat. Tell the user to open /hooks in Codex, review and trust the llm_harness hooks (needed after setup and after any change to them), then send a new prompt; if they are trusted already, the id Codex gives commands differs from the one its hooks get, which the harness needs to know ===" % hid)
+    return "" if t.get("turn") else hid
+
+
+@footer_rule("CODEX HOOKS NOT RUNNING", "codex-hooks-off")
+def _foot_codex_hooks(why):
+    return "CODEX HOOKS NOT RUNNING: no prompt of Codex session %s reached the harness's prompt hook, so the auto-shell guard is off in this chat. Tell the user to open /hooks in Codex, review and trust the llm_harness hooks (needed after setup and after any change to them), then send a new prompt; if they are trusted already, the id Codex gives commands differs from the one its hooks get, which the harness needs to know" % codex_hooks_off()
 
 
 def host_name():
@@ -15775,6 +15808,12 @@ def _sig_deadlock():
     return "chats wait on each other in a circle" if cur in reg and any(cur in names for names, _ in find_deadlocks(reg)) else ""
 
 
+@signal("clash-unsettled", "blocked work or a deadlock outlasted several relayed scripts in the chat flow without being settled")
+def _sig_clash_unsettled():
+    n = len(foot_memo("clashes", unsettled_clashes))
+    return ("%d unsettled clash(es)" % n) if n else ""
+
+
 @signal("work-inherited", "files and tasks were handed to this chat to finish and return")
 def _sig_work_inherited():
     return "this chat holds inherited work" if foot_mine().get("inherited") else ""
@@ -15857,6 +15896,24 @@ def _sig_git_account():
     return ("pinned account %s is not signed in" % p[1]) if p and p[0] == "gone" else ("the fetch could not sign in to %s" % p[1]) if p else ""
 
 
+@signal("unpushed-old", "this checkout has commits its upstream lacks, the oldest more than a day old")
+def _sig_unpushed_old():
+    u = foot_memo("unpushed", unpushed_age)
+    return ("%d unpushed commit(s), the oldest %s old" % (u[0], u[2])) if u else ""
+
+
+@signal("upstream-ahead", "the upstream has commits this checkout lacks (as of the last fetch)")
+def _sig_upstream_ahead():
+    st = foot_memo("upstream", upstream_status)
+    return ("%s has %d new commit(s)" % (st["up"], st["behind"])) if st else ""
+
+
+@signal("parked-work", "a remote branch holds commits no branch in this checkout has (likely work pushed from another machine)")
+def _sig_parked_work():
+    n = len(foot_memo("parked", parked_rows))
+    return ("%d parked branch(es)" % n) if n else ""
+
+
 # ---- install: the installed harness against this workspace's copy ----
 signal_section("install", "the installed harness against this workspace's copy")
 
@@ -15879,6 +15936,12 @@ def _sig_claude_code():
 @signal("auto", "the user switched the AUTO line on")
 def _sig_auto():
     return "the user switched the AUTO line on" if auto_on() else ""
+
+
+@signal("codex-hooks-off", "this Codex chat's hooks have not run yet (not approved in /hooks), so nothing guards it")
+def _sig_codex_hooks_off():
+    hid = codex_hooks_off()
+    return ("Codex session %s reached no hook" % hid) if hid else ""
 
 
 @signal("idle-loop", "this chat's last scripts in a row did nothing but print the footer")
@@ -15944,6 +16007,12 @@ def _sig_goal_missing():
 def _sig_link_due():
     n = len(links_due())
     return ("%d link%s need%s review or a change" % (n, "" if n == 1 else "s", "s" if n == 1 else "")) if n else ""
+
+
+@signal("campaign-running", "a verdict campaign is active in this project")
+def _sig_campaign_running():
+    n = len(active_campaigns())
+    return ("%d campaign(s) running" % n) if n else ""
 
 
 # ---- end of the signal table ----
@@ -16703,7 +16772,7 @@ def print_footer_body(state):
             _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
         print_footer_notes(hide_pinned=compact_hide_pinned, only_fired=repeat)
-        print_footer_campaigns()
+        footer_rules_print("CAMPAIGN")
         footer_rules_print("LINK")
     try:
         with open(RULES_PATH, "r", encoding="utf-8") as f:
@@ -16726,11 +16795,9 @@ def print_footer_body(state):
     footer_rules_print("NO GIT HERE", "GIT POLICY")
     if rules:
         user_runs_line()
-        upstream_line(CURRENT_SESSION)
-        parked_branches_line()
+        footer_rules_print("UPSTREAM", "PARKED")
         footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
-        hooks_missing_line()
-        unpushed_age_line()
+        footer_rules_print("CODEX HOOKS NOT RUNNING", "UNPUSHED")
         footer_rules_print("GIT ACCOUNT")
     footer_rules_print("LOOP CHECK")
     # Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(signals): UPSTREAM, PARKED, UNPUSHED, CAMPAIGN, CODEX HOOKS NOT RUNNING and UNSETTLED CLASH are footer rules on new signals (upstream-ahead, parked-work, unpushed-old, campaign-running, codex-hooks-off, clash-unsettled), printing as before, with each costly git lookup done once per rule (foot_memo); the print scan counts any conditional === line, also one after a guarded return, as a footer line, and the ratchet now allows none; advice printed with a refusal or a result stays beside it
+
 - refactor(signals): GOAL, GIT ACCOUNT, LINK (needs review / needs change) and STILL WAITING are footer rules too, on the new signals goal-set, goal-missing, link-due (a new project group) and git-account, printing as before; no hand-written conditional footer state line is left (the scan exempts, with reasons, directive outputs, one-time events and the notes engine)
 
 - refactor(signals): the signal table is grouped (run, debug, sessions, git, install, chat, trust), each group one block under a header, every check named _sig_<signal> and every footer line's wording a _foot_ function under @footer_rule("<TAG>"), so a footer tag or a signal name greps to its code; the new signals got names that say what they mean; tests/signal_map.py prints the whole map, with file lines, from the code

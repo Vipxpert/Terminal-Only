@@ -27,8 +27,18 @@ EXEMPT_FUNCTIONS = {
     "touch_session": "one-time claim, handoff and merge events, printed as the registry changes",
     "print_footer_notes": "notes, layered rules already, printed by their own engine",
     "footer_rules_print": "the footer rule engine itself",
+    "handshake": "the output of @HANDSHAKE",
+    "desk_cli": "the output of the user's --desk command",
+    "skills_cli": "the output of the user's --skills command",
+    "desk_deliver_done_runs": "a script the user ran in the desk tab, delivered once (an event)",
+    "user_runs_line": "the user's words from their terminal, delivered once (an event)",
+    "checkpoint_highlight": "the prompt-start notice the host hook prints, not the footer",
+    "print_auto_line": "the AUTO protocol line that ends a run",
 }
 EXEMPT_TEXT = {
+    "=== llm_harness v": "the run's header",
+    "=== goal, notes and standing rules": "the standing rules engine (print_footer_body)",
+    "=== L1 CONTRACT": "the standing rules engine (print_footer_body)",
     "=== WAITS THIS RUN": "the waits this run ended (an event)",
     "=== PART %d of %d": "where a split output continues (an event of this run)",
 }
@@ -38,10 +48,11 @@ def kind(text, fn=""):
     t = text.strip()
     if fn in EXEMPT_FUNCTIONS or any(t.startswith(p) for p in EXEMPT_TEXT):
         return "exempt"
-    if GUIDE.search(t):
-        return "guidance"
+    # Comment (decision): owner 2026-12-12, sorting the guidance: a === line is a footer line whatever it says, so it belongs in a footer rule (state); a line beginning '->' or '[TAG]' is printed with an event of this run (a refusal, a result) and its advice belongs beside that event (guidance, listed but not limited)
     if t.startswith("==="):
         return "state"
+    if GUIDE.search(t):
+        return "guidance"
     return "outcome"
 
 
@@ -56,14 +67,19 @@ def scan(path):
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print" and n.args):
             continue
-        cond, fn, p = None, "(module)", parent.get(n)
+        cond, fn, fnode, p = None, "(module)", None, parent.get(n)
         while p is not None:
             if cond is None and isinstance(p, ast.If):
                 cond = segment(lines, p.test) or "?"
             if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                fn = p.name
+                fn, fnode = p.name, p
                 break
             p = parent.get(p)
+        # Comment (decision): a line printed after 'if ...: return' is as conditional as one under an if (TRUST NOT CARRIED OVER hid that way), so an earlier guarded return in the same function counts as its condition
+        if cond is None and fnode is not None:
+            guard = next((g for g in ast.walk(fnode) if isinstance(g, ast.If) and g.lineno < n.lineno and any(isinstance(r, ast.Return) for b in g.body for r in ast.walk(b))), None)
+            if guard is not None:
+                cond = "not (%s), returned before" % (segment(lines, guard.test) or "?")
         if cond is None:
             continue
         text = text_of(n.args[0], lines)
