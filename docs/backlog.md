@@ -60,7 +60,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Gaps
 
-- 2026-12-12: the owner wants notes and brief notes moved onto layered rules (N021's one mechanism), as rules, cases and knowledge are planned to be.
+- 2026-12-12 (moved the same day: a note is a layered rule, brief then whole, opened and folded with @RULE_GO; signal exits on notes not yet): the owner wants notes and brief notes moved onto layered rules (N021's one mechanism), as rules, cases and knowledge are planned to be.
 
 - 2026-12-09: layered rules, fact 11: no editor and no test mode yet (what the AI would see for chosen signals and exits); planned with the editor in the owner's tools project, which reads terminal-only-context/2. Cases, advisory rules and knowledge have a layered form only in the export and import: at run time they keep @HELP CASE, @RULE_EXPAND/@RULE_DISCARD and [LIBRARY] with @KB, since moving them onto @RULE_GO would change behaviour (owner's call).
 

@@ -26,7 +26,7 @@ def main():
     subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--compact", "off"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     run(ws, "alpha", "@NOTE_ADD Env: LONG-DETAIL stays whole")
     out = run(ws, "alpha", "@NOTE_BRIEF N001 | SHORT-PART", "@LIST_DIR /")
-    check("the footer prints only the short part, with a pointer", "SHORT-PART (more: @NOTE_LIST N001)" in out and "LONG-DETAIL" not in out.split("=== NOTE N001")[-1], out)
+    check("the footer prints only the short part, with a pointer", "SHORT-PART (more: @RULE_GO note/N001 1 | <why>, or @NOTE_LIST N001)" in out and "LONG-DETAIL" not in out.split("=== NOTE N001")[-1], out)
     full = run(ws, "alpha", "@NOTE_LIST N001")
     check("@NOTE_LIST <id> prints the short part and the full text", "SHORT-PART || Env: LONG-DETAIL stays whole" in full, full)
     run(ws, "alpha", "@NOTE_PIN N001 alpha")

@@ -13457,7 +13457,7 @@ def print_footer_notes(hide_pinned=False):
         else:
             # Comment (decision): the AI writes every note, so only the [own] mark it sets on its own to-do says who it belongs to; without it a chat that takes this one over would read the AI's plan as the owner's instruction
             if note.get("own"):
-                print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's): %s ===" % (note["id"], brief_text(note)))
+                print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's): %s ===" % (note["id"], note_view(note)))
                 behind = todo_behind(note)
                 if behind:
                     print(behind)
@@ -13466,7 +13466,7 @@ def print_footer_notes(hide_pinned=False):
                 hidden_pinned.append(note["id"])
                 ctx("note", note["id"], "held back", "compact L1 keeps the user's notes out until @L1_REFRESH")
             else:
-                print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", brief_text(note)))
+                print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", note_view(note)))
                 ctx("note", note["id"], "shown", "the user's, " + how)
     try:
         machine, _ = load_workspace_notes(machine_notes_path())
@@ -13478,7 +13478,7 @@ def print_footer_notes(hide_pinned=False):
             if hide_pinned:
                 hidden_pinned.append(note["id"])
             else:
-                print("=== NOTE %s (the user's, pinned to every chat on this machine%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", brief_text(note)))
+                print("=== NOTE %s (the user's, pinned to every chat on this machine%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", note_view(note)))
     if hidden_pinned:
         print("=== USER NOTES: %d omitted during compact L1 (%s; @NOTE_LIST to view, restored on @L1_REFRESH) ===" % (len(hidden_pinned), ", ".join(hidden_pinned)))
 
@@ -16263,6 +16263,9 @@ def execute_rule_go(op):
         print("  [RULE ERROR] @RULE_GO needs the script's @SESSION line: where a rule stands belongs to that chat's session. Nothing changed.")
         return
     want = op["id"].lower()
+    nr = note_rule_find(want)
+    if nr:
+        return layer_rule_go(op, "note/" + nr["id"], nr)
     hits = [(sk, r) for sk in layer_skills_active() for r in sk["rules"] if want in (layer_rule_key(sk, r).lower(), r["id"].lower())]
     if not hits:
         if want in [c.lower() for c in rule_catalog()]:
@@ -16276,7 +16279,11 @@ def execute_rule_go(op):
         print("  [RULE ERROR] %s names several rules: %s; send it as <skill>/<rule>. Nothing changed." % (op["id"], ", ".join(layer_rule_key(s, r) for s, r in hits)))
         return
     sk, r = hits[0]
-    key = layer_rule_key(sk, r)
+    return layer_rule_go(op, layer_rule_key(sk, r), r)
+
+
+def layer_rule_go(op, key, r):
+    """Move one layered rule (a layered skill's, or a note's) on the word exit the chat reported, store where it stands for this session, and say so; a note shows its new text at once, since the notes print waits for the next prompt."""
     pos = layer_pos_for(r, layer_positions().get(key))
     words = [] if pos.get("off") else layer_view(r, pos)[1]
     if not 1 <= op["n"] <= len(words):
@@ -16287,6 +16294,8 @@ def execute_rule_go(op):
     layer_positions({key: new})
     _LAYER_MOVED.add(key)
     print("  [RULE MOVED] %s: from layer %s to %s, on '%s' (%s)" % (key, pos["at"], "nothing: discarded for this session" if new.get("off") else "layer " + new["at"], fired["when"]["words"], op["why"]))
+    if r.get("kind") == "note" and not new.get("off"):
+        print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
 
 
 def print_footer_body(state):
@@ -16747,10 +16756,45 @@ def note_audience(arg):
         return None, arg.strip(), False
     return [x.strip() for x in m.group(1).split(",") if x.strip()], m.group(2).strip(), False
 
-def brief_text(note):
-    """A note's footer text: the part before ' || ' with a pointer to @NOTE_LIST <id> for the rest; a note without ' || ' prints in full."""
-    head, sep, _ = note["text"].partition(" || ")
-    return (head.strip() + " (more: @NOTE_LIST %s)" % note["id"]) if sep else note["text"]
+NOTE_MORE = "you need the rest of this note"
+NOTE_DONE = "the rest of this note is no longer needed"
+
+
+def note_rule(note):
+    """A note as a layered rule, the one mechanism rules, cases and knowledge use (N021): a note with ' || ' is two layers, its brief (the part before), whose word exit a chat reports with @RULE_GO note/<id> 1 to open the whole note, and the whole note, whose exit folds it back; a note without ' || ' is one layer with no exit."""
+    head, sep, rest = note["text"].partition(" || ")
+    if not sep:
+        return {"id": note["id"], "kind": "note", "layers": [{"id": "full", "text": note["text"]}]}
+    return {"id": note["id"], "kind": "note", "layers": [
+        {"id": "brief", "text": head.strip(), "exits": [{"when": {"words": NOTE_MORE}, "go": "full"}]},
+        {"id": "full", "text": head.strip() + " " + rest.strip(), "exits": [{"when": {"words": NOTE_DONE}, "go": "brief"}]}]}
+
+
+def note_view(note):
+    """A note's footer text from where this session left its layered rule: the brief with how to open the rest, or the whole note, once opened, with how to fold it back; a note without ' || ' prints in full."""
+    # Comment (decision): the owner wanted notes and brief notes on the layered rules (2026-12-12): an opened note stays open, reprinted with the rules after a compaction, until the chat reports that it is no longer needed, as a rule's layer does
+    r = note_rule(note)
+    if len(r["layers"]) == 1:
+        return note["text"]
+    key = "note/" + note["id"]
+    pos = layer_pos_for(r, layer_positions().get(key))
+    if pos.get("at") == "full":
+        return "%s (opened; once it is no longer needed: @RULE_GO %s 1 | <why>)" % (r["layers"][1]["text"], key)
+    return "%s (more: @RULE_GO %s 1 | <why>, or @NOTE_LIST %s)" % (r["layers"][0]["text"], key, note["id"])
+
+
+def note_rule_find(want):
+    """The note a @RULE_GO names (note/<id> or the bare id, lower case) as a layered rule, when this session is shown that note; None otherwise."""
+    nid = want[5:] if want.startswith("note/") else want
+    if not re.fullmatch(r"[ng]\d+", nid):
+        return None
+    try:
+        notes = [n for n in load_workspace_notes()[0] if note_for(n, CURRENT_SESSION)]
+        notes += [n for n in load_workspace_notes(machine_notes_path())[0] if machine_note_for(n, CURRENT_SESSION)]
+    except (OSError, ValueError):
+        return None
+    n = next((n for n in notes if n["id"].lower() == nid), None)
+    return note_rule(n) if n else None
 
 def note_mark(note):
     """The tag written before a note's text: [own: <session>] for a chat's own to-do, [pin: <names>] for a note pinned to chats, nothing for a note for every chat."""

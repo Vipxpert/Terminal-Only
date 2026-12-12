@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(notes): notes are layered rules, the one mechanism rules, cases and knowledge use: a note with ' || ' shows its brief until the chat reports @RULE_GO note/<id> 1, then the whole note stays in every footer (and comes back after a compaction) until it reports it is no longer needed; where each note stands is kept per session; @NOTE_LIST <id> still prints a note whole
+
 - feat(desk): a native Windows notification each time a script starts waiting for your y or n (not while the desk window is already in front); "notify": false in desk_prefs.json turns it off
 
 - fix(antigravity): a fresh chat no longer deadlocks on turn 1: setup writes the sandbox Allow rule for the harness folder into the Antigravity CLI's settings.json, and the turn briefing tells the chat to name that rule to the user on Errno 13 instead of retrying; the tool guard lets update_steps (the chat's checklist) through, and view_file on the .system_generated/steps/<N>/output.txt where Antigravity saves an output it clipped in the middle (Gemini's report, points 1 to 3)

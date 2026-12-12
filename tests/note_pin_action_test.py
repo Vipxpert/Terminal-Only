@@ -41,7 +41,7 @@ def main():
     run(ws, "alpha", "@NOTE_ADD Env: SHORT-PART || LONG-DETAIL")
     foot = run(ws, "alpha", "@LIST_DIR /")
     full = run(ws, "alpha", "@NOTE_LIST N002")
-    check("a brief note prints only its first part in the footer, and @NOTE_LIST <id> prints the rest", "SHORT-PART (more: @NOTE_LIST N002)" in foot and "LONG-DETAIL" not in foot and "LONG-DETAIL" in full, (foot, full))
+    check("a brief note prints only its first part in the footer, and @NOTE_LIST <id> prints the rest", "SHORT-PART (more: @RULE_GO note/N002 1 | <why>, or @NOTE_LIST N002)" in foot and "LONG-DETAIL" not in foot and "LONG-DETAIL" in full, (foot, full))
     sys.exit(0 if all(RESULTS) else 1)
 
 
