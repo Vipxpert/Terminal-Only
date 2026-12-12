@@ -7494,7 +7494,8 @@ def desk_claim_live(item, cache=None):
         live = False
     else:
         live = pid_alive(int(pid)) if pid.isdigit() else age < 1800
-    if cache is not None:
+    # Comment (decision): a no was kept for 3 seconds, so a claim written just after the first look still showed the item as waiting; only a yes is kept
+    if cache is not None and live:
         cache[("claim", item["id"])] = (now, live)
     return live
 
@@ -8750,7 +8751,8 @@ def desk_entries(session, ws, cache):
                     got = fh.read().splitlines()
                 cache[("live", key)] = (size, [paint_line("  " + l) for l in got[-400:]] or [paint("  (starting...)", "2")])
             cache[(key, state)] = cache[("live", key)][1]
-        elif state != "waiting":
+        # Comment (decision): the runner opens its live file before it writes its claim, so the first look found a live file with no claim, dropped the starting mark and showed WAITS FOR YOU again, and the bar went yellow, blue, yellow, blue (the owner, 2026-12-12); the mark now goes only once the run has a result
+        elif res.get("state") not in (None, "waiting"):
             starting.pop(item["id"], None)
         if key not in cache:
             if item.get("argv"):
