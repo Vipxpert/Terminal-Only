@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(experiments): the strip experiment counts only blocks left in user messages, names the AI turns that still quote a rule and the bookkeeping entries outside messages that hold prompt copies.
+
 - feat(experiments): context_edit_probe.py strip: rule blocks reprinted on every prompt are string-matched out of a copy's old messages and only the current rules ride on the newest prompt; the copy is checked to keep its facts and follow only the current rules, with cache figures for it and the untouched original.
 
 - docs(context-surgery): both experiments passed on the owner's machine: a resumed copy of a Claude Code session with an exchange cut out knew nothing of it, and a copy with a past prompt rewritten followed the inserted rule and knew only the new word; docs/context-surgery.md records what they teach and the design of a compactor for swarm workers. The probe now takes one history snapshot before any resume.

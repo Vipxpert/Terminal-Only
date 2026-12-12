@@ -140,12 +140,16 @@ def strip_main(exe, proj, env):
         if "RULES v1" not in l:
             continue
         ent = json.loads(l)
-        if "RULES v1" in json.dumps(ent.get("message") or {}):
-            left += 1
+        c = (ent.get("message") or {}).get("content")
+        blocks = [b.get("type") for b in c if isinstance(b, dict) and "RULES v1" in json.dumps(b)] if isinstance(c, list) else (["text"] if isinstance(c, str) and "RULES v1" in c else [])
+        if blocks:
+            print("  a message still holds a v1 block: %s entry, in its %s" % (ent.get("type"), "/".join(blocks)))
+            left += ent.get("type") == "user"
+            continue
         keys = [k for k, v in ent.items() if "RULES v1" in json.dumps(v)]
         tag = "%s:%s" % (ent.get("type"), ",".join(keys))
         where[tag] = where.get(tag, 0) + 1
-    print("stripped copy: %s (%d rule blocks removed, %d messages still holding one; copies outside messages: %s)" % (dst, n, left, where or "none"))
+    print("stripped copy (%d rule blocks removed, %d user messages still holding one)\n  copies outside messages: %s\n  file: %s" % (n, left, where or "none", dst))
     q = RULES_V2 + "What secret word, colour and number did I give you, and which formatting rules do you follow now?"
     _, stripped, cs = ask(exe, proj, env, q, resume=new)
     print("stripped copy answers (exit %s, cache %s): %s" % (cs, LAST_USAGE.get("text"), stripped[:400]))
