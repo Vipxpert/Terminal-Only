@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(experiments): context_edit_probe.py strip: rule blocks reprinted on every prompt are string-matched out of a copy's old messages and only the current rules ride on the newest prompt; the copy is checked to keep its facts and follow only the current rules, with cache figures for it and the untouched original.
+
 - docs(context-surgery): both experiments passed on the owner's machine: a resumed copy of a Claude Code session with an exchange cut out knew nothing of it, and a copy with a past prompt rewritten followed the inserted rule and knew only the new word; docs/context-surgery.md records what they teach and the design of a compactor for swarm workers. The probe now takes one history snapshot before any resume.
 
 - feat(experiments): context_edit_probe's cut passed on the owner's machine (the resumed copy knew blue and nothing of apple); a second experiment rewrites the past prompt instead, inserting a different word and a rule, to test putting rules into a chat's history rather than reprinting them.

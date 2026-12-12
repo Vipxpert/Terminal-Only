@@ -40,5 +40,16 @@ kept, n = probe.rewrite_prompt(lines, "apple", "Remember: pear.", "new")
 got = [json.loads(l) for l in kept]
 check("a rewrite replaces only the matching prompt's text, keeping every entry and the chain", n == 1 and [g.get("uuid") for g in got] == [None, "u1", "a1", "r1", "a2", "u2", "a3"] and got[1]["message"]["content"] == "Remember: pear." and got[5]["parentUuid"] == "a2", got[:2])
 check("a rewritten copy has no apple and its own session id", "apple" not in "\n".join(kept).lower().replace("ok, apple", "") and got[1]["sessionId"] == "new", kept)
+rules = "=== RULES v1 ===\n- caps\n=== END RULES ===\n"
+slines = [
+    e("u1", None, "user", rules + "Remember apple."),
+    e("a1", "u1", "assistant", [{"type": "text", "text": "OK"}]),
+    e("r1", "a1", "user", [{"type": "tool_result", "tool_use_id": "t1", "content": "output\n" + rules}]),
+    e("u2", "r1", "user", [{"type": "text", "text": rules + "Remember blue."}]),
+]
+kept, n = probe.strip_blocks(slines, probe.RULES_RE, "new")
+got = [json.loads(l) for l in kept]
+check("rule blocks are stripped from prompts and tool results, the rest kept", n == 3 and "RULES" not in "\n".join(kept) and got[0]["message"]["content"] == "Remember apple." and got[2]["message"]["content"][0]["content"] == "output\n" and got[3]["message"]["content"][0]["text"] == "Remember blue.", kept)
+check("a strip keeps every entry, the chain and gives the copy its id", [g["uuid"] for g in got] == ["u1", "a1", "r1", "u2"] and got[3]["parentUuid"] == "r1" and all(g["sessionId"] == "new" for g in got), got)
 print("context edit: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

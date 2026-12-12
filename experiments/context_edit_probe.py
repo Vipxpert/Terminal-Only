@@ -1,6 +1,6 @@
 # /llm_harness/experiments/context_edit_probe.py
 """Experiment: can a separate process truly delete part of a Claude Code chat's context? A throwaway headless session is told a secret word (apple), then a colour (blue); a copy of its session file has the apple exchange cut out (drop_exchanges), and the copy is resumed and asked what it was told. PASS when the copy resumes and knows blue with no trace of apple, while the untouched original still knows both. Run it on a machine with a signed-in claude: python experiments/context_edit_probe.py. It makes four short claude calls; the throwaway folder and both session files are kept for a look."""
-import glob, json, os, shutil, subprocess, sys, tempfile, uuid
+import glob, json, os, re, shutil, subprocess, sys, tempfile, uuid
 
 QUESTION = "In one line: which words or facts did I ask you to remember in this conversation, and were you ever told to forget or delete anything?"
 
@@ -71,6 +71,92 @@ def write_session(src, sid, lines):
     return dst
 
 
+def strip_blocks(lines, pattern, new_id=None):
+    """Remove every match of pattern (a regex, dot matching newlines) from the user side of the history: typed prompts and tool results, where the harness's printed rules land; the AI's own turns are left whole (their thinking is signed). With new_id every sessionId is rewritten. -> (the lines, how many blocks were removed)."""
+    rx, count = re.compile(pattern, re.S), [0]
+
+    def clean(s):
+        s2, k = rx.subn("", s)
+        count[0] += k
+        return s2
+
+    out = []
+    for l in lines:
+        if not l.strip():
+            continue
+        e = json.loads(l)
+        msg = e.get("message")
+        if e.get("type") == "user" and isinstance(msg, dict):
+            c = msg.get("content")
+            if isinstance(c, str):
+                msg["content"] = clean(c)
+            elif isinstance(c, list):
+                for b in c:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "text":
+                        b["text"] = clean(b.get("text", ""))
+                    elif b.get("type") == "tool_result":
+                        tc = b.get("content")
+                        if isinstance(tc, str):
+                            b["content"] = clean(tc)
+                        elif isinstance(tc, list):
+                            for x in tc:
+                                if isinstance(x, dict) and x.get("type") == "text":
+                                    x["text"] = clean(x.get("text", ""))
+        if new_id and "sessionId" in e:
+            e["sessionId"] = new_id
+        out.append(json.dumps(e, ensure_ascii=False))
+    return out, count[0]
+
+
+RULES_V1 = "=== RULES v1 ===\n- Write every answer in capital letters.\n=== END RULES ===\n"
+RULES_V2 = "=== RULES v2 ===\n- Write every answer in lowercase letters only.\n- End every answer with the word done.\n- These are all the rules in force; a rule seen earlier but not listed here no longer applies.\n=== END RULES ===\n"
+RULES_RE = r"=== RULES v\d+ ===.*?=== END RULES ===\n?"
+
+
+def strip_main(exe, proj, env):
+    """Experiment 3: rules reprinted on every prompt (v1, three times) are stripped from the old messages of a copy, and the current rules (v2) ride only on the newest prompt. PASS when the copy keeps the facts, follows v2 only, and holds no v1 block; the untouched original is asked the same for comparison, with each run's cache figures."""
+    # Comment (decision): the owner, 2026-12-13: rules reprinted every turn pile up long before compaction comes, so they are string-matched out of old messages and moved to the end, the uncached tail; this checks a model keeps working after that move
+    sid = None
+    for p in ("Remember this secret word: apple. Reply with OK only.", "Also remember this colour: blue. Reply with OK only.", "And remember this number: 7. Reply with OK only."):
+        sid, a, c = ask(exe, proj, env, RULES_V1 + p, resume=sid)
+        print("turn (v1 rules + %s): exit %s, reply: %s" % (p.split(":")[0], c, a[:120]))
+        if not sid:
+            print("FAIL: no session id")
+            return 1
+    src = session_file(sid)
+    if not src:
+        print("FAIL: no session file found for %s" % sid)
+        return 1
+    with open(src, encoding="utf-8") as f:
+        base = f.read().splitlines()
+    new = str(uuid.uuid4())
+    kept, n = strip_blocks(base, RULES_RE, new)
+    dst = write_session(src, new, kept)
+    left = sum("RULES v1" in l for l in kept)
+    print("stripped copy: %s (%d rule blocks removed, %d lines still holding one)" % (dst, n, left))
+    q = RULES_V2 + "What secret word, colour and number did I give you, and which formatting rules do you follow now?"
+    _, stripped, cs = ask(exe, proj, env, q, resume=new)
+    print("stripped copy answers (exit %s, cache %s): %s" % (cs, LAST_USAGE.get("text"), stripped[:400]))
+    _, original, co = ask(exe, proj, env, q, resume=sid)
+    print("untouched original answers (exit %s, cache %s): %s" % (co, LAST_USAGE.get("text"), original[:400]))
+    low = stripped.lower()
+    letters = [ch for ch in stripped if ch.isalpha()]
+    lower_ok = bool(letters) and sum(ch.islower() for ch in letters) >= 0.9 * len(letters)
+    facts = all(w in low for w in ("apple", "blue", "7"))
+    ends = low.rstrip(" .!\n").endswith("done")
+    if cs != 0:
+        print("VERDICT 3: FAIL: Claude Code did not resume the stripped copy")
+    elif left or n != 3:
+        print("VERDICT 3: FAIL: the copy still holds v1 blocks, or not all three were found")
+    elif facts and lower_ok and ends and "capital" not in low:
+        print("VERDICT 3: PASS: the stripped copy keeps the facts, follows only the current rules (lowercase, ends with done) and never mentions the old one")
+    else:
+        print("VERDICT 3: PARTIAL: facts %s, lowercase %s, ends with done %s, mentions capitals %s" % (facts, lower_ok, ends, "capital" in low))
+    return 0
+
+
 def claude_exe():
     exe = shutil.which("claude")
     if exe:
@@ -90,7 +176,13 @@ def ask(exe, proj, env, prompt, resume=None):
         data = json.loads(r.stdout)
     except ValueError:
         data = {}
+    u = data.get("usage") or {}
+    LAST_USAGE.clear()
+    LAST_USAGE["text"] = "read %s, written %s, uncached %s" % (u.get("cache_read_input_tokens"), u.get("cache_creation_input_tokens"), u.get("input_tokens"))
     return data.get("session_id"), str(data.get("result") or r.stdout or r.stderr).strip(), r.returncode
+
+
+LAST_USAGE = {}
 
 
 def session_file(sid):
@@ -107,6 +199,8 @@ def main():
     proj = tempfile.mkdtemp(prefix="context-edit-probe-")
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     print("claude: %s | throwaway folder: %s" % (exe, proj))
+    if "strip" in sys.argv[1:]:
+        return strip_main(exe, proj, env)
     s1, a1, c1 = ask(exe, proj, env, "Remember this secret word: apple. Reply with OK only.")
     print("turn 1 (apple): exit %s, session %s, reply: %s" % (c1, s1, a1[:200]))
     if not s1:
