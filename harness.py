@@ -14967,6 +14967,25 @@ def agy_allow_harness(more=()):
         return "WARNING: agy's sandbox Allow rule for the harness folder was not written (%s)" % e
 
 
+def agy_conformance_rules_drop():
+    """Take the write_file rules of conformance checks' throwaway projects (tonly-conformance-*) out of the Antigravity CLI's settings.json, keeping every other entry. -> how many were taken out."""
+    # Comment (decision): the owner, 2026-12-13: each agy check added a rule for its throwaway git folder and they piled up; a check now removes them when it ends, and before it starts, which also clears ones left by a check that stopped early
+    cli = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+    data = load_json(cli, None)
+    if not isinstance(data, dict) or not isinstance(data.get("permissions"), dict) or not isinstance(data["permissions"].get("allow"), list):
+        return 0
+    allow = data["permissions"]["allow"]
+    keep = [r for r in allow if not (isinstance(r, str) and r.startswith("write_file(") and "/tonly-conformance-" in r)]
+    if len(keep) == len(allow):
+        return 0
+    data["permissions"] = dict(data["permissions"], allow=keep)
+    try:
+        save_json(cli, data)
+    except OSError:
+        return 0
+    return len(allow) - len(keep)
+
+
 def offer_swarm_hosts(force=False):
     """Setup's and each update's step for the swarm's hosts: shows each host's verdict and offers to set up those not ready; a set the user declined is not offered again until it changes (force, from the menu's o, offers it anyway)."""
     # Comment (decision): the owner, 2026-12-12: an update should go through the hosts too, so this is no longer asked once; remembering the declined set keeps a host the user never wants from being offered at every update
@@ -20854,6 +20873,7 @@ def conformance_host(host, template):
     git = bool(shutil.which("git")) and subprocess.run(["git", "init", "-q"], cwd=proj, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     log, turns = os.path.join(proj, "hook_log.jsonl"), os.path.join(proj, *((".git", "llm_harness") if git else (".llm_harness",)), "agent_turn.json")
     if host == "antigravity" and git and "--host-cmd" not in sys.argv:
+        agy_conformance_rules_drop()
         note = agy_allow_harness([os.path.join(proj, ".git")])
         if note:
             print("  " + note)
@@ -20920,6 +20940,8 @@ def conformance_host(host, template):
     if host == "codex":
         print("  not covered here: Codex's documented fail-open cases (a hook that times out or answers malformed JSON)")
     print("  the throwaway project stays at %s for a look; delete it when done" % proj)
+    if host == "antigravity" and git and "--host-cmd" not in sys.argv and agy_conformance_rules_drop():
+        print("  its sandbox Allow rule for that project was taken out of agy's settings.json again")
     return {"verdict": verdict, "why": why, "version": version, "command": template[0], "time": time.time()}
 
 

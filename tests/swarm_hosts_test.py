@@ -111,6 +111,10 @@ def main():
     cli = hh.load_json(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), {})
     allow = (cli.get("permissions") or {}).get("allow") or []
     check("a project's git folder gets its own rule, the harness folder's kept once", ("write_file(%s/proj/.git)" % home.replace("\\", "/")) in allow and len(allow) == 2, allow)
+    hh.agy_allow_harness([os.path.join(home, "tmp", "tonly-conformance-antigravity-abc", ".git"), os.path.join(home, "tmp", "tonly-conformance-antigravity-def", ".git")])
+    gone = hh.agy_conformance_rules_drop()
+    allow = (hh.load_json(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), {}).get("permissions") or {}).get("allow") or []
+    check("a check's throwaway rules are taken out, the harness's and a worker's kept", gone == 2 and len(allow) == 2 and not any("tonly-conformance-" in r for r in allow), (gone, allow))
     print("swarm hosts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
