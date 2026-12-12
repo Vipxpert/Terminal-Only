@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a keep with c or p in --trust review switches trust off for its merge, push and install and then on again; a chat's run that arrived in that moment saw NOT TRUSTED and an unpushed commit, and its chat told the owner they had pressed k; the keep is now marked while it runs and such a run waits for it (up to two minutes, [WAITED Ns]) or says the review is still running
+- fix(auto-shell): @SESSIONS is a read: a script holding it runs at once instead of going to the desk for y or n, and the desk counts it with the thinking (Gemini's report); managing sessions (@BORROW, @SPLIT and the like) is still held back
+
 - fix(scopes): a write scope whose holder has been idle 2 hours or more with none of its changes uncommitted (and nothing it waits on, handed out, borrowed or lent) lapses when another session claims it with @SCOPE, with a [SCOPE LAPSED] line and an event the holder sees; a session that had committed everything no longer blocks others for hours until released by hand (git mode only)
 
 - feat(desk): the desk header shows whether its chat is working (a turning mark and how long its turn has run) or done and waiting for you (how long ago), like the swarm watcher's live status line; Claude Code's new Stop hook (turn_end_hook.py, --turn-end) marks the end of a turn, so run setup once to register it; hosts with no end-of-turn hook show only when the turn began

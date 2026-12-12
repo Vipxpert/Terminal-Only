@@ -8792,7 +8792,7 @@ def desk_entries(session, ws, cache):
     return out
 
 
-DESK_CHANGE_RE = re.compile(r"(?m)^\s*@(FILE|NEW_FILE|DELETE_FILE|RENAME|TEXT_REPLACE|GIT_(?!STATUS\b)[A-Z_]+|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE|SESSIONS)\b")
+DESK_CHANGE_RE = re.compile(r"(?m)^\s*@(FILE|NEW_FILE|DELETE_FILE|RENAME|TEXT_REPLACE|GIT_(?!STATUS\b)[A-Z_]+|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE)\b")
 
 
 def desk_script_cat(script):
@@ -13695,7 +13695,43 @@ def checkpoint_review(data, key):
             return
 
 
+def review_busy_path():
+    return os.path.join(home_dir(), "review_busy.json")
+
+
 def keep_and_trust(data, key, push=False, trust_again=True):
+    """Review choices c and p: keep_and_trust_now, marked in review_busy.json while it runs, so a chat's script that arrives in that moment waits for it (review_wait) instead of running untrusted."""
+    # Comment (decision): a chat's run landed while the owner's p was merging, pushing and installing with trust switched off, saw NOT TRUSTED and an unpushed commit, and told the owner they had pressed k and switched trust off (2026-12-12); the mark lets that run wait for the keep to end
+    marks = load_json(review_busy_path(), {}) or {}
+    marks[key] = {"since": time.time(), "pid": os.getpid()}
+    save_json(review_busy_path(), marks)
+    try:
+        return keep_and_trust_now(data, key, push, trust_again)
+    finally:
+        marks = load_json(review_busy_path(), {}) or {}
+        marks.pop(key, None)
+        save_json(review_busy_path(), marks)
+
+
+def review_wait():
+    """Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project (trust is off for its merge, push and install, then on again), wait for it, up to two minutes, so the run sees trust as it will stand, not that moment."""
+    if not agent_mode():
+        return
+    key = os.path.normcase(os.path.realpath("."))
+    start = time.time()
+    while True:
+        rec = (load_json(review_busy_path(), {}) or {}).get(key)
+        if not rec or time.time() - float(rec.get("since") or 0) > 600 or not pid_alive(int(rec.get("pid") or 0)):
+            break
+        if time.time() - start > 120:
+            print("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends: if this run says NOT TRUSTED, that is why; tell the user you wait for it, and send the script again after it")
+            return
+        time.sleep(0.5)
+    if time.time() - start >= 0.5:
+        print("  [WAITED %ds] the user was keeping this chat's work in --trust review (c or p switch trust off for the merge, push and install, then on again); it has ended, so this script runs with trust as it stands now" % (time.time() - start))
+
+
+def keep_and_trust_now(data, key, push=False, trust_again=True):
     """Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint, keeping its end time and sandbox image."""
     t = dict(data.get(key) or {})
     PUSH_PENDING[:] = [True] if push else []
@@ -19846,7 +19882,8 @@ def main():
     start_tty_focus()
     P = parse_payload(raw_txt)
     if agent_mode():
-        _blocked_session_ops = {"@SESSIONS", "@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@GUIDE", "@ADVISOR", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"}
+        # Comment (decision): @SESSIONS only lists, and the footer itself tells chats to use it, yet a read-only script holding it went to the desk for y or n (Gemini, 2026-12-12); N011 blocks managing sessions, not reading them
+        _blocked_session_ops = {"@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@GUIDE", "@ADVISOR", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"}
         _hit = (P.get("seen") or set()) & _blocked_session_ops
         # Comment (decision): the user asked that auto-shell chats never manage sessions (N011, S-431), and the swarm needs a leader that opens workers (decision 8 of docs/plan.md), so only '@SPLIT ... | run <host>' passes here; create_session's swarm_gate then refuses it unless this chat is trusted, is no worker itself, the host passed conformance and the cap allows
         if "@SPLIT" in _hit and all(re.search(r"\|\s*run\s+\S+\s*$", ln) for ln in raw_txt.splitlines() if ln.strip().startswith("@SPLIT")):
@@ -20021,6 +20058,7 @@ def main():
         assign_number(P, state)
         assigned = True
         print("  [ASSIGNED] " + P["id"])
+        review_wait()
     elif P["num"] <= state["last_num"]:
         prior = find_run(P["num"])
         same = bool(prior) and prior.get("key") == payload_key(raw_txt)
