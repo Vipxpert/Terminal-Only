@@ -60,6 +60,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Gaps
 
+- 2026-12-12: the owner wants notes and brief notes moved onto layered rules (N021's one mechanism), as rules, cases and knowledge are planned to be.
+
 - 2026-12-09: layered rules, fact 11: no editor and no test mode yet (what the AI would see for chosen signals and exits); planned with the editor in the owner's tools project, which reads terminal-only-context/2. Cases, advisory rules and knowledge have a layered form only in the export and import: at run time they keep @HELP CASE, @RULE_EXPAND/@RULE_DISCARD and [LIBRARY] with @KB, since moving them onto @RULE_GO would change behaviour (owner's call).
 
 - 2026-12-08: untried live from the rules-and-syntax work: whether chats open @HELP CASE and use the command syntax it now prints, and whether dropping [L1-Commands] makes them miss a tool (tool_reachability_test keeps every directive named somewhere, which is a floor, not proof that a chat reaches it).
@@ -74,6 +76,9 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - [L1-Notes] is printed in full on every footer and keeps growing; give it a short form once the planning and backlog clauses have proven themselves. (2026-11-22)
 
 ## Friction
+
+- 2026-12-12: a fresh Gemini chat on Antigravity (owner's report): (1) turn 1 deadlocks: the hook allows only the harness call, while Antigravity's sandbox denies reading C:\Users\<user>\.llm_harness\harness.py (Errno 13) until the sandbox is bypassed or that folder is allowed; (2) the hook also blocks update_steps, the chat's own checklist, which gains the harness nothing; (3) Antigravity keeps the head and tail of a run output over about 10 KB and saves the whole in .system_generated/steps/<N>/output.txt, which nothing allowed can read, so a clipped middle (the 23 KB first rules print) is lost; (4) [L1-Syntax] gives no one-line form of @SCOPE ('<aim> | <paths>'), @FILE + @HUNK '<scope> | <label>' with its markers, or @GIT_COMMIT; it cost 3-4 @HELP turns (a Claude chat hit the same on 2026-12-12: @HUNK without @FILE and @SCOPE without an aim); (5) '@GREP x | in *.py,*.sh' finds 0 with no warning: a comma list of globs is not split; (6) a read-only script holding @SESSIONS went to the desk for y or n, and --trust tried to start Docker for a project on an sshfs drive (Y:) before falling back to --no-sandbox; (7) a session that committed 7 hours earlier, nothing left uncommitted, still blocked another session's @SCOPE and @GIT_COMMIT on its files until released.
+- 2026-12-12: the desk's highlight changes colour yellow, blue, yellow, blue as an item moves between states, which the owner finds silly; one colour per state, without the flip back.
 
 - 2026-12-06: @RUN dropped every $name word from a powershell -Command argument ($_ and $i came through empty, R-575). Cause (read in the code, 2026-12-07): a user-run @RUN on Windows already runs in PowerShell, whose double quotes emptied the words before the nested powershell saw them; such a wrapper now runs its text directly (unwrap_powershell, tested on the shapes only, not yet at a real Windows terminal). In the trusted sandbox @RUN goes through sh -c, where $ words are expanded as in any sh.
 
