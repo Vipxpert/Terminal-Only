@@ -54,13 +54,13 @@ def main():
         check("a full rules print starts a new window, so the case opens again", "[CASE OPENED] the harness opened case coordination" in out, out[-3000:])
         with open(path, encoding="utf-8") as f:
             reg = json.load(f)
-        reg["alpha"]["role"] = "guide"
+        reg["alpha"]["role"] = "advisor"
         with open(path, "w", encoding="utf-8") as f:
             json.dump(reg, f)
         out = run(ws, "gamma", "@LIST_DIR /")
-        check("a worker in a guided project gets only the short guide case, not the whole coordination case", "[CASE OPENED] the harness opened case coordination-guide, since alpha is the project's guide" in out and "never wait on it for local work" in out and "=== CASE coordination: when" not in out, out[-3000:])
+        check("a worker in a project with an advisor gets only the short advisor case, not the whole coordination case", "[CASE OPENED] the harness opened case coordination-advisor, since alpha is the project's advisor" in out and "never wait on it for local work" in out and "=== CASE coordination: when" not in out, out[-3000:])
         out = run(ws, "alpha", "@LIST_DIR /")
-        check("the guide itself gets it with its own reason", "[CASE OPENED] the harness opened case coordination-guide, since this chat is the project's guide" in out and "change no code" in out, out[-3000:])
+        check("the advisor itself gets it with its own reason", "[CASE OPENED] the harness opened case coordination-advisor, since this chat is the project's advisor" in out and "change no code" in out, out[-3000:])
     print("case open: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 

@@ -882,7 +882,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @GUIDE @ADVISOR @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1249,9 +1249,6 @@ def parse_payload(txt):
             P["unclaim"] = arg.strip()
         elif d == "ROLE":
             P["role"] = arg.strip().lower() or "list"
-        elif d in ("GUIDE", "ADVISOR"):
-            # Comment (decision): owner 2026-12-12: @ROLE replaces @GUIDE and @ADVISOR, kept as its old spellings: they pick the advisor role, and 'off' asks for the worker role
-            P["role"] = "worker" if arg.strip().lower() in ("off", "end", "stop") else "advisor"
         elif d == "GIT_FOLD":
             P["git"].append({"kind": "fold", "n": int(arg) if arg.isdigit() else 0})
         elif d == "GIT_BRANCH":
@@ -6250,8 +6247,8 @@ def foot_state():
     return _FOOT_CTX["state"] if "state" in _FOOT_CTX else load_state()
 
 
-def foot_guide():
-    """The project's advisor (the role first called guide), or None."""
+def foot_advisor():
+    """The project's advisor, or None."""
     return next((n for n, r in foot_reg().items() if r.get("role") and session_role(r) == "advisor"), None)
 
 
@@ -6315,15 +6312,15 @@ def _foot_delegated(why):
     return "DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in foot_mine()["delegated"])
 
 
-@footer_rule("YOU ARE THE PROJECT'S GUIDE", "is-guide")
-def _foot_guide(why):
-    return "YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role"
+@footer_rule("YOU ARE THE PROJECT'S ADVISOR", "is-advisor")
+def _foot_advisor(why):
+    return "YOU ARE THE PROJECT'S ADVISOR: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>)"
 
 
-@footer_rule("GUIDE", "has-guide")
-def _foot_guided(why):
-    guide = foot_guide()
-    return "GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (guide, chat_link(guide))
+@footer_rule("ADVISOR", "has-advisor")
+def _foot_advised(why):
+    adv = foot_advisor()
+    return "ADVISOR: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the advisor cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (adv, chat_link(adv))
 
 
 @footer_rule("LENT", "work-lent")
@@ -6369,7 +6366,7 @@ def print_sessions(current, full=False):
         footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
         if current in reg:
             footer_rules_print("UNSETTLED CLASH")
-        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S GUIDE", "GUIDE", "LENT", "BORROWING", "MILESTONES")
+        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "LENT", "BORROWING", "MILESTONES")
         mine = reg.get(current) or {}
         older = len(mine.get("milestones", [])) - len(recent_milestones(mine))
         if older > 0:
@@ -6655,11 +6652,11 @@ def apply_scope_change(P):
                 P["scope_refused"] = True
                 print("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.")
                 return
-            # Comment (decision): the project's guide keeps the direction and never changes code, so its claims stay inside docs/ (plans, the tree, the backlog); edits outside a session's scope are refused already
-            if "docs/ only" in role_limit(session_role(rec)):
-                code = [x for x in paths if not scope_item(x)[0].replace("\\", "/").lstrip("/").startswith("docs/")]
+            # Comment (decision): the advisor keeps the direction and never changes code, and the leader changes no file at all, so its claims stay inside docs/ (plans, the tree, the backlog); edits outside a session's scope are refused already
+            if "docs/ only" in role_limit(session_role(rec)) or "no files" in role_limit(session_role(rec)):
+                code = [x for x in paths if "no files" in role_limit(session_role(rec)) or not scope_item(x)[0].replace("\\", "/").lstrip("/").startswith("docs/")]
                 if code:
-                    print("  [REFUSED] this session is the project's %s: it may claim only docs/ (plans, the tree, the backlog), not %s. Scopes are unchanged." % (session_role(rec), ", ".join(code[:4])))
+                    print("  [REFUSED] this session is the project's %s: it %s, not %s. Scopes are unchanged." % (session_role(rec), "claims no files, its workers change them" if "no files" in role_limit(session_role(rec)) else "may claim only docs/ (plans, the tree, the backlog)", ", ".join(code[:4])))
                     return
             spaced = [x for x in paths if spaced_entry_problem(scope_item(x)[0])]
             if spaced:
@@ -7067,6 +7064,8 @@ def hand_over_work(reg, me, arg):
         problem = "the form is @DELEGATE <session> | <paths> | <task>"
     elif reg[to].get("brake"):
         problem = "session %s is braked and cannot take work on" % to
+    elif "no files" in role_limit(session_role(reg[to])):
+        problem = "session %s is the %s, which holds no files: hand the work to a worker" % (to, session_role(reg[to]))
     else:
         for p in paths:
             if p not in held:
@@ -7219,6 +7218,9 @@ def swarm_gate(reg, me, host, paths):
     live = [n for n, w in roster.items() if w.get("leader") == me and w.get("state") == "running" and pid_alive(w.get("pid"))]
     if len(live) >= SWARM_CAP:
         return "this leader already runs %d workers (%s), the most at a time for now; close one with @SESSION_END <worker> first" % (len(live), ", ".join(live))
+    # Comment (decision): owner 2026-12-12: only a session with the leader role opens swarm workers
+    if session_role(reg.get(me)) != "leader":
+        return "only a session with the leader role opens workers: '@ROLE leader' picks it once (a session with another role asks the user to change it)"
     # Comment (invariant): the worker's worktree starts from the last commit, so uncommitted changes in the files it takes would stay behind in the leader's checkout, unseen by the worker
     # Comment (decision): git status, not the harness's own edit record, since a change made by any means (a tool, the user's editor) stays behind just the same
     dirty = [l[3:].strip().strip('"') for l in run_git(["status", "--porcelain", "--"] + paths)[1].splitlines() if l.strip()] if paths else []
@@ -8943,7 +8945,7 @@ def desk_entries(session, ws, cache):
     return out
 
 
-DESK_CHANGE_RE = re.compile(r"(?m)^\s*@(FILE|NEW_FILE|DELETE_FILE|RENAME|TEXT_REPLACE|GIT_(?!STATUS\b)[A-Z_]+|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|ADVISOR|ROLE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE)\b")
+DESK_CHANGE_RE = re.compile(r"(?m)^\s*@(FILE|NEW_FILE|DELETE_FILE|RENAME|TEXT_REPLACE|GIT_(?!STATUS\b)[A-Z_]+|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|ROLE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE)\b")
 
 
 def desk_script_cat(script):
@@ -10534,7 +10536,7 @@ def create_session(reg, me, kind, arg):
     role = None
     m_role = re.fullmatch(r"(?i)(.+?)\s+as\s+([\w-]+)", parts[0]) if parts else None
     if m_role:
-        parts[0], role = m_role.group(1), ROLE_ALIASES.get(m_role.group(2).lower(), m_role.group(2).lower())
+        parts[0], role = m_role.group(1), m_role.group(2).lower()
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -12623,7 +12625,7 @@ def unclaim_directive(P):
     P["unclaimed_now"] = True
     print("  [UNCLAIMED] session %s waits for the next chat, with its files, uncommitted work, notes and messages; this chat must send nothing more under that name. A new chat takes it by starting with @SESSION %s | <aim>, and gets the brief once." % (me, me))
 
-ROLE_ALIASES = {"guide": "advisor"}
+# Comment (decision): owner 2026-12-12: no 'guide' is left in the harness; only session records stored before @ROLE still hold it, and session_role reads them as advisor
 
 
 def l1_roles(rules_text=None):
@@ -12640,12 +12642,18 @@ def l1_roles(rules_text=None):
 def session_role(rec):
     """The role a session record holds: worker when none was picked; 'guide', stored before @ROLE, reads as advisor."""
     r = str((rec or {}).get("role") or "worker").lower()
-    return ROLE_ALIASES.get(r, r)
+    return "advisor" if r == "guide" else r
 
 
 def role_limit(role):
     """The limits workflow_commands.txt gives a role ('' for none)."""
     return next((lim for n, lim, _ in l1_roles() if n == role), "")
+
+
+def role_without(role, roles):
+    """The standing rules a role's limits leave out of its rules print ('without <tag>, <tag>'), as lower-case tags like [l1-debug]."""
+    lim = next((l for n, l, _ in roles if n == role), "")
+    return {"[%s]" % t.strip().lower() for part in lim.split(";") if part.strip().startswith("without ") for t in part.strip()[8:].split(",") if t.strip()}
 
 
 def role_problem(reg, name, rec, want, roles):
@@ -12655,6 +12663,10 @@ def role_problem(reg, name, rec, want, roles):
         other = next((n for n, r in reg.items() if n != name and r.get("role") and session_role(r) == want), None)
         if other:
             return "%s is already the project's %s (one per project)" % (other, want)
+    if "no files" in lim:
+        held = ((rec or {}).get("scope") or {}).get("paths") or []
+        if held:
+            return "%s holds files (%s), and the %s holds none, its workers change them: commit and release them, or hand them over, first" % (name, ", ".join("/" + p for p in held[:4]), want)
     if "docs/ only" in lim:
         code = [p for p in (((rec or {}).get("scope") or {}).get("paths") or []) if not scope_item(p)[0].replace("\\", "/").lstrip("/").startswith("docs/")]
         if code:
@@ -12672,10 +12684,10 @@ def role_rule(rec, roles):
 
 
 def role_directive(P):
-    """@ROLE <name>: this session picks its role, once, from the roles workflow_commands.txt defines; @ROLE list (or @ROLE alone) describes them. A session with none is a worker. Changing a picked role is the user's (--session-role). @GUIDE and @ADVISOR are old spellings of @ROLE advisor ('off': worker)."""
-    # Comment (decision): owner 2026-12-12: one @ROLE in place of @GUIDE and @ADVISOR, its definitions in workflow_commands.txt beside the cases (that file orchestrates everything of Terminal-Only); the chat picks its own role once, also in auto-shell where @GUIDE was refused, since the owner wants the AI to pick from the roles it is shown; changing a picked role needs the owner's approval
+    """@ROLE <name>: this session picks its role, once, from the roles workflow_commands.txt defines; @ROLE list (or @ROLE alone) describes them. A session with none is a worker. Changing a picked role is the user's (--session-role)."""
+    # Comment (decision): owner 2026-12-12: one @ROLE in place of the earlier advisor commands, its definitions in workflow_commands.txt beside the cases (that file orchestrates everything of Terminal-Only); the chat picks its own role once, also in auto-shell where @GUIDE was refused, since the owner wants the AI to pick from the roles it is shown; changing a picked role needs the owner's approval
     me = P.get("session")
-    want = ROLE_ALIASES.get(P.get("role") or "list", P.get("role") or "list")
+    want = P.get("role") or "list"
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
     if want == "list":
         print("  [ROLES] a session with no role is a worker; @ROLE <name> picks one, once, and a later change is the user's:")
@@ -12714,7 +12726,7 @@ def session_role_cli():
     rest = [a for a in args[i + 1:i + 3] if not a.startswith("--")]
     err = enter_workspace(arg_value("--workspace"))
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
-    want = ROLE_ALIASES.get(rest[1].lower(), rest[1].lower()) if len(rest) == 2 else ""
+    want = rest[1].lower() if len(rest) == 2 else ""
     if err or want not in roles:
         print("usage: harness.py --workspace <project folder> --session-role <session> <%s>" % "|".join(roles) + ((" | " + err) if err else ""))
         return
@@ -15959,15 +15971,15 @@ def _sig_work_delegated():
     return "this chat handed work to other chats" if foot_mine().get("delegated") else ""
 
 
-@signal("is-guide", "this chat is the project's guide")
-def _sig_is_guide():
-    return "this chat is the project's guide" if foot_guide() and foot_guide() == foot_session() else ""
+@signal("is-advisor", "this chat is the project's advisor")
+def _sig_is_advisor():
+    return "this chat is the project's advisor" if foot_advisor() and foot_advisor() == foot_session() else ""
 
 
-@signal("has-guide", "another chat is the project's guide")
-def _sig_has_guide():
-    g = foot_guide()
-    return ("%s is the project's guide" % g) if g and g != foot_session() else ""
+@signal("has-advisor", "another chat is the project's advisor")
+def _sig_has_advisor():
+    g = foot_advisor()
+    return ("%s is the project's advisor" % g) if g and g != foot_session() else ""
 
 
 @signal("work-lent", "another chat holds this session's work")
@@ -16966,6 +16978,9 @@ def print_footer_body(state):
         _role_names, _my_role = {n for n, _, _ in _roles}, session_role(_my_rec)
         rules = [(tag, body) for tag, cond, body in found if not cond or ((_my_role == cond.lower()) if cond.lower() in _role_names else bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else step_on() if cond.lower() == "step" else (not step_on()) if cond.lower() == "nostep" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
         # Comment (decision): owner 2026-12-12: once picked, the role's definition stays in the rules print for good (a standing rule, so it survives every compaction) and other roles' definitions never print, so the chat is always reminded what it is
+        # Comment (decision): owner 2026-12-12: a leader is not handed the ways to change work itself, so a role's 'without <rules>' leaves those standing rules out of its rules print
+        _without = role_without(_my_role, _roles)
+        rules = [(t, b) for t, b in rules if t.lower() not in _without]
         if _my_rec is not None and _roles:
             rules.append(("[L1-Role]", role_rule(_my_rec, _roles)))
         index = case_index(l1_cases(rules_text))
@@ -19358,7 +19373,7 @@ def print_card(shell, workspace):
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
   @SCOPE_END    @SESSION_END                      release this session's scope / end the session; refused while its changes are uncommitted, unless followed by 'handover'; @SESSION_END also waits for blocked work listed under WAITING ON, unless followed by 'drop'
-  @ADVISOR [off]                                  old spelling of @ROLE advisor, like @GUIDE\n  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
+  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
@@ -19379,7 +19394,7 @@ def print_card(shell, workspace):
   @BORROW <session>                               asks the user at the terminal to lend that session's work to this chat, which keeps its own name and files (or to move an existing loan of it here); the work stays that session's: @RETURN <session> | <result> puts it back in its scope
   @RECLAIM                                        the owner of lent work asks for it back: Enter takes it now with the holder's uncommitted changes, n only asks the holder to return it; after a loan returns, @UNDO of a borrower's script on that work asks the user too
   @UNCLAIM <brief>                                hands this chat's own session to the next chat: it becomes UNCLAIMED with the brief and keeps its files, uncommitted work, notes and messages; the next chat claims it with @SESSION <name>; send nothing more under that name
-  @GUIDE [off]                                    old spelling of @ROLE advisor ('@GUIDE off' asks for the worker role); @ROLE [<name> | list] picks this session's role once from those workflow_commands.txt defines (worker, the default; advisor: docs/ only, one per project; leader: runs the swarm), and its definition then stays in the rules print as [L1-Role]; changing it is the user's (--session-role)
+  @ROLE [<name> | list]                           picks this session's role once from those workflow_commands.txt defines (worker, the default; advisor: docs/ only, one per project; leader: runs the swarm), and its definition then stays in the rules print as [L1-Role]; changing it is the user's (--session-role)
   @NOTE_ADD <text>                                adds a persistent workspace note ('(when: <signal>, tag:<tag>) <text>' shows it only while one of them holds, decided by the harness); '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
   @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once

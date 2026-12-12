@@ -1,5 +1,5 @@
 # /llm_harness/tests/wait_banner_test.py
-"""Wait-banner test for llm_harness: a waiting run ends with one plain line saying whose answer it waits for, to which message, and how to stop; the bottom of a run lists the waits it ended and a wait still open; a worker's GUIDE line says how to relay a request."""
+"""Wait-banner test for llm_harness: a waiting run ends with one plain line saying whose answer it waits for, to which message, and how to stop; the bottom of a run lists the waits it ended and a wait still open; a worker's ADVISOR line says how to relay a request."""
 import contextlib, importlib.util, io, os, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -45,8 +45,8 @@ def main():
         hh.print_wait_tail()
     check("the bottom of a run lists the waits it ended", "WAITS THIS RUN: M-014 answered by M-015" in buf.getvalue(), buf.getvalue())
     src = open(HARNESS, encoding="utf-8").read()
-    check("a worker's GUIDE line says how to relay a request", "it sees neither your chat nor the screen" in src)
-    check("the guide asks while the user is choosing and hands workers the collapsed prototype", "answer and ask before you send a script that acts on it" in src and "collapse the mockup to that one version" in src)
+    check("a worker's ADVISOR line says how to relay a request", "it sees neither your chat nor the screen" in src)
+    check("the advisor asks while the user is choosing and hands workers the collapsed prototype", "answer and ask before you send a script that acts on it" in src and "collapse the mockup to that one version" in src)
     print("wait banner: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
