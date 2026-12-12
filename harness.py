@@ -6178,7 +6178,7 @@ def unfinished_tail(text):
     return ("\n" + r) if r else ""
 
 
-# Comment (decision): the session list's lines are footer rules on per-session signals (session, waiting, owed-reply, deadlock, inherited, delegated, guide, guided, lent, borrowing, milestones, others); print_sessions sets which session and registry they read (_FOOT_CTX), and a signal read anywhere else reads this chat's own
+# Comment (decision): the session list's lines are footer rules on per-session signals (the sessions group of the signal table); print_sessions sets which session and registry they read (_FOOT_CTX), and a signal read anywhere else reads this chat's own
 _FOOT_CTX = {}
 
 
@@ -6215,24 +6215,24 @@ def session_describe(rec, own=False):
     return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", scope, rec.get("last_script", "?"), when, brake, link)
 
 
-@footer_rule("THIS SESSION", "session")
+@footer_rule("THIS SESSION", "has-session")
 def _foot_this_session(why):
     ctx("session", foot_session(), "shown", "this chat's own session line")
     return "THIS SESSION: %s | %s" % (foot_session(), session_describe(foot_mine(), own=not _FOOT_CTX.get("full")))
 
 
-@footer_rule("WAITING_MSG", "waiting-msg")
+@footer_rule("WAITING_MSG", "waits-for-message")
 def _foot_waiting_msg(why):
     wm = foot_mine()["waiting_msg"]
     return "WAITING_MSG (session-level wait; Ctrl+C does not clear — break requires typing 'BREAK %s'): %s" % ((wm.get("mids") or ["WAIT"])[0], _format_wait_requirements(wm))
 
 
-@footer_rule("WAITING ON", "waiting")
+@footer_rule("WAITING ON", "waits-on-files")
 def _foot_waiting(why):
     return "WAITING ON (blocked work to resume, never to drop silently): %s" % "; ".join("/%s held by %s%s since %s" % (w["path"], w["owner"], chat_link(w["owner"]), w.get("script") or "?") for w in foot_mine()["waiting"])
 
 
-@footer_rule("WAITING ON YOU", "owed-reply")
+@footer_rule("WAITING ON YOU", "reply-owed")
 def _foot_owed_reply(why):
     out = []
     for waiter, to, m in unanswered_reply_waits(foot_reg()):
@@ -6248,46 +6248,46 @@ def _foot_deadlock(why):
     return ["DEADLOCK (chats waiting on each other's files or replies, so none can finish): %s | chats: %s | tell the user; a chat that owes a reply sends it (@MESSAGE <chat> | re M-### <answer>); the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED]" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join(("a reply to " + p[4:]) if p.startswith("msg:") else "/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != cur)) for names, details in find_deadlocks(foot_reg()) if cur in names]
 
 
-@footer_rule("INHERITED", "inherited")
+@footer_rule("INHERITED", "work-inherited")
 def _foot_inherited(why):
     return "INHERITED (the user set delegation to run automatically: these files and tasks were handed to this chat and are in its scope now; do each task, then @RETURN <chat> | <result>): %s" % "; ".join("from %s%s: %s (%s)" % (i["from"], chat_link(i["from"]), i["task"], ", ".join("/" + p for p in i["paths"][:4])) for i in foot_mine()["inherited"])
 
 
-@footer_rule("DELEGATED", "delegated")
+@footer_rule("DELEGATED", "work-delegated")
 def _foot_delegated(why):
     return "DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in foot_mine()["delegated"])
 
 
-@footer_rule("YOU ARE THE PROJECT'S GUIDE", "guide")
+@footer_rule("YOU ARE THE PROJECT'S GUIDE", "is-guide")
 def _foot_guide(why):
     return "YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role"
 
 
-@footer_rule("GUIDE", "guided")
+@footer_rule("GUIDE", "has-guide")
 def _foot_guided(why):
     guide = foot_guide()
     return "GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (guide, chat_link(guide))
 
 
-@footer_rule("LENT", "lent")
+@footer_rule("LENT", "work-lent")
 def _foot_lent(why):
     lt = foot_mine()["lent"]
     return "LENT (this session's work is held by %s%s since %s: %s; it stays yours, so do not change those files; @RECLAIM takes it back after the user's answer at the terminal)" % (lt["to"], chat_link(lt["to"]), lt.get("since") or "?", ", ".join("/" + p for p in lt.get("paths", [])[:6]))
 
 
-@footer_rule("BORROWING", "borrowing")
+@footer_rule("BORROWING", "work-borrowed")
 def _foot_borrowing(why):
     return ["BORROWING (this chat holds %s's work: %s; it stays %s's: after each finished step record it with @MILESTONE <what is done>, so a lost chat leaves a trail; when done, @RETURN %s | <what was done>)" % (b["from"], ", ".join("/" + p for p in b.get("paths", [])[:6]), b["from"], b["from"]) for b in foot_mine().get("borrowed", [])]
 
 
-@footer_rule("MILESTONES", "milestones")
+@footer_rule("MILESTONES", "recent-milestones")
 def _foot_milestones(why):
     recent = recent_milestones(foot_mine())
     ctx("milestone", "%d recorded" % len(recent), "shown", "the last three from the past week")
     return "MILESTONES (what chats that held this session's work recorded as done, a week at most): %s" % "; ".join("%s at %s: %s%s" % (m.get("by"), m.get("script") or "?", m.get("text", ""), evidence_text(m.get("evidence"))) for m in recent)
 
 
-@footer_rule("OTHER SESSIONS", "others")
+@footer_rule("OTHER SESSIONS", "other-sessions")
 def _foot_others(why):
     reg, cur, mine = foot_reg(), foot_session(), foot_mine()
     others = sorted(((n, r) for n, r in reg.items() if n != cur), key=lambda kv: -kv[1].get("last_active", 0))
@@ -14888,7 +14888,7 @@ def _foot_git_policy(why):
     return "GIT POLICY: on branch %s%s | protected: %s%s" % (br, " (protected: no direct commits here)" if br in prot else "", ", ".join(prot) or "none", " | branch names: " + pol["branches"] if pol.get("branches") else "")
 
 
-@footer_rule("LOOP CHECK", "loop")
+@footer_rule("LOOP CHECK", "idle-loop")
 def _foot_loop(why):
     return "LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next" % LOOP_AT
 
@@ -15638,17 +15638,32 @@ def rule_catalog(rules_text=None):
 CONTEXT_FORMAT = "terminal-only-context/2"
 # Comment (decision): owner 2026-12-09 (README "Layered rules"): standing rules, cases, advisory rules, knowledge and skills are one mechanism, the layered rule: layers (text, retain) and exits (a registered signal the code detects, or words the AI reports; next, back, first, discard or a named layer); the code makes every move and the AI only reports. These are the signals the harness itself detects; an imported rule may wait only for these or for tag:<official tag>
 # Comment (decision): owner 2026-12-12: every condition the harness decides is one signal in this table, read the same way by standing rule briefs, advisory rules, layered skills, notes and footer lines; brief_reason and rule_signal each held some of them before
+# Comment (decision): owner 2026-12-12: the list grows long and the names are short, so each signal sits in a group (signal_section, a header in this table), its check is named _sig_<name>, and the footer lines it drives are @footer_rule("<TAG>", ...) with _foot_ functions: grep a footer tag or a signal name to land on its code; python3 tests/signal_map.py prints the whole map, with lines, from the code itself
 LAYER_SIGNALS = {}
 SIGNAL_CHECKS = {}
+SIGNAL_GROUP = {}
+SIGNAL_SECTIONS = {}
+_SIG_SECTION = [None]
+
+
+def signal_section(group, about):
+    """Start a group of signals in the table below: the signals registered after it belong to it, until the next section."""
+    SIGNAL_SECTIONS.setdefault(group, about)
+    _SIG_SECTION[0] = group
 
 
 def signal(name, desc):
-    """Register one signal the harness decides: its name (used by rules, notes and footer lines), what it means, and its check, which says why it holds now ('' while it does not)."""
+    """Register one signal the harness decides: its name (used by rules, notes and footer lines), what it means, its group (the section above it) and its check, _sig_<name>, which says why it holds now ('' while it does not)."""
     def reg(fn):
         LAYER_SIGNALS[name] = desc
         SIGNAL_CHECKS[name] = fn
+        SIGNAL_GROUP[name] = _SIG_SECTION[0]
         return fn
     return reg
+
+
+# ---- run: what happened in this run (reset each run) ----
+signal_section("run", "what happened in this run (reset each run)")
 
 
 @signal("failed", "this run had any failure")
@@ -15671,10 +15686,18 @@ def _sig_failed_scope():
     return "this run: a change or scope was refused for where it writes" if "scope" in FAIL_KINDS else ""
 
 
+# ---- debug: open debugging work ----
+signal_section("debug", "open debugging work")
+
+
 @signal("ledger", "a debug ledger is not yet marked RESOLVED")
 def _sig_ledger():
     n = len(open_ledgers())
     return ("%d open debug ledger%s" % (n, "" if n == 1 else "s")) if n else ""
+
+
+# ---- sessions: this chat's session and its ties to other chats (sessions.json) ----
+signal_section("sessions", "this chat's session and its ties to other chats (sessions.json)")
 
 
 @signal("sessions", "several sessions, or a handoff, wait, delegation or brake")
@@ -15683,6 +15706,80 @@ def _sig_sessions():
     if len(reg) > 1 or any(r.get("waiting") or r.get("inherited") or r.get("delegated") or r.get("brake") for r in reg.values()):
         return "multiple sessions or active handoff/wait state"
     return ""
+
+
+@signal("has-session", "this chat has a harness session")
+def _sig_has_session():
+    return "this chat has session %s" % foot_session() if foot_session() in foot_reg() else ""
+
+
+@signal("waits-for-message", "this session waits for a message (@WAIT_MSG), broken only by typing BREAK at the terminal")
+def _sig_waits_for_message():
+    return "this session waits for a message" if foot_mine().get("waiting_msg") else ""
+
+
+@signal("waits-on-files", "this session waits for files or a scope another chat holds")
+def _sig_waits_on_files():
+    return "this session waits on another chat's files" if foot_mine().get("waiting") else ""
+
+
+@signal("reply-owed", "another chat is blocked until this one replies to its message")
+def _sig_reply_owed():
+    reg, cur = foot_reg(), foot_session()
+    return "another chat waits for this one's reply" if cur in reg and any(to == cur for _, to, _ in unanswered_reply_waits(reg)) else ""
+
+
+@signal("deadlock", "this chat is in a circle of chats waiting on each other")
+def _sig_deadlock():
+    reg, cur = foot_reg(), foot_session()
+    return "chats wait on each other in a circle" if cur in reg and any(cur in names for names, _ in find_deadlocks(reg)) else ""
+
+
+@signal("work-inherited", "files and tasks were handed to this chat to finish and return")
+def _sig_work_inherited():
+    return "this chat holds inherited work" if foot_mine().get("inherited") else ""
+
+
+@signal("work-delegated", "this chat handed files to other chats, which return them")
+def _sig_work_delegated():
+    return "this chat handed work to other chats" if foot_mine().get("delegated") else ""
+
+
+@signal("is-guide", "this chat is the project's guide")
+def _sig_is_guide():
+    return "this chat is the project's guide" if foot_guide() and foot_guide() == foot_session() else ""
+
+
+@signal("has-guide", "another chat is the project's guide")
+def _sig_has_guide():
+    g = foot_guide()
+    return ("%s is the project's guide" % g) if g and g != foot_session() else ""
+
+
+@signal("work-lent", "another chat holds this session's work")
+def _sig_work_lent():
+    return "this session's work is lent" if foot_mine().get("lent") else ""
+
+
+@signal("work-borrowed", "this chat holds another session's work")
+def _sig_work_borrowed():
+    return "this chat borrows another session's work" if foot_mine().get("borrowed") else ""
+
+
+@signal("recent-milestones", "chats that held this session's work recorded milestones in the past week")
+def _sig_recent_milestones():
+    return "milestones recorded this week" if recent_milestones(foot_mine()) else ""
+
+
+@signal("other-sessions", "other sessions are registered in this project")
+def _sig_other_sessions():
+    reg, cur = foot_reg(), foot_session()
+    n = sum(1 for k in reg if k != cur)
+    return ("%d other session%s" % (n, "" if n == 1 else "s")) if n else ""
+
+
+# ---- git: the project's repository and its policy ----
+signal_section("git", "the project's repository and its policy")
 
 
 @signal("dirty", "uncommitted changes, unpushed commits, a git operation in progress or a protected branch")
@@ -15704,9 +15801,27 @@ def _sig_dirty():
     return ""
 
 
+@signal("no-git", "this project does not use git")
+def _sig_no_git():
+    return "this project does not use git" if MODE != "git" else ""
+
+
+@signal("git-policy", "this project has a git policy (protected branches, branch names)")
+def _sig_git_policy():
+    return "this project has a git policy" if MODE == "git" and os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")) and git_policy() else ""
+
+
+# ---- install: the installed harness against this workspace's copy ----
+signal_section("install", "the installed harness against this workspace's copy")
+
+
 @signal("install-stale", "this workspace's harness.py differs from the installed one")
 def _sig_install_stale():
     return "this workspace's harness.py differs from the installed one" if install_stale() else ""
+
+
+# ---- chat: the host this chat runs in, the user's switches and how the chat behaves ----
+signal_section("chat", "the host this chat runs in, the user's switches and how the chat behaves")
 
 
 @signal("claude-code", "this chat runs in Claude Code")
@@ -15718,6 +15833,16 @@ def _sig_claude_code():
 @signal("auto", "the user switched the AUTO line on")
 def _sig_auto():
     return "the user switched the AUTO line on" if auto_on() else ""
+
+
+@signal("idle-loop", "this chat's last scripts in a row did nothing but print the footer")
+def _sig_idle_loop():
+    n = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) if CURRENT_SESSION else 0
+    return ("%d footer-only scripts in a row" % n) if n >= LOOP_AT else ""
+
+
+# ---- trust: whether the user lets this chat apply its own work (trust.json) ----
+signal_section("trust", "whether the user lets this chat apply its own work (trust.json)")
 
 
 @signal("trusted", "the user trusts this chat to apply its own edits and commits")
@@ -15755,90 +15880,7 @@ def _sig_untrusted():
     return "this chat is not trusted"
 
 
-@signal("no-git", "this project does not use git")
-def _sig_no_git():
-    return "this project does not use git" if MODE != "git" else ""
-
-
-@signal("git-policy", "this project has a git policy (protected branches, branch names)")
-def _sig_git_policy():
-    return "this project has a git policy" if MODE == "git" and os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")) and git_policy() else ""
-
-
-@signal("loop", "this chat's last scripts in a row did nothing but print the footer")
-def _sig_loop():
-    n = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) if CURRENT_SESSION else 0
-    return ("%d footer-only scripts in a row" % n) if n >= LOOP_AT else ""
-
-
-@signal("session", "this chat has a harness session")
-def _sig_session():
-    return "this chat has session %s" % foot_session() if foot_session() in foot_reg() else ""
-
-
-@signal("waiting-msg", "this session waits for a message (@WAIT_MSG), broken only by typing BREAK at the terminal")
-def _sig_waiting_msg():
-    return "this session waits for a message" if foot_mine().get("waiting_msg") else ""
-
-
-@signal("waiting", "this session waits for files or a scope another chat holds")
-def _sig_waiting():
-    return "this session waits on another chat's files" if foot_mine().get("waiting") else ""
-
-
-@signal("owed-reply", "another chat is blocked until this one replies to its message")
-def _sig_owed_reply():
-    reg, cur = foot_reg(), foot_session()
-    return "another chat waits for this one's reply" if cur in reg and any(to == cur for _, to, _ in unanswered_reply_waits(reg)) else ""
-
-
-@signal("deadlock", "this chat is in a circle of chats waiting on each other")
-def _sig_deadlock():
-    reg, cur = foot_reg(), foot_session()
-    return "chats wait on each other in a circle" if cur in reg and any(cur in names for names, _ in find_deadlocks(reg)) else ""
-
-
-@signal("inherited", "files and tasks were handed to this chat to finish and return")
-def _sig_inherited():
-    return "this chat holds inherited work" if foot_mine().get("inherited") else ""
-
-
-@signal("delegated", "this chat handed files to other chats, which return them")
-def _sig_delegated():
-    return "this chat handed work to other chats" if foot_mine().get("delegated") else ""
-
-
-@signal("guide", "this chat is the project's guide")
-def _sig_guide():
-    return "this chat is the project's guide" if foot_guide() and foot_guide() == foot_session() else ""
-
-
-@signal("guided", "another chat is the project's guide")
-def _sig_guided():
-    g = foot_guide()
-    return ("%s is the project's guide" % g) if g and g != foot_session() else ""
-
-
-@signal("lent", "another chat holds this session's work")
-def _sig_lent():
-    return "this session's work is lent" if foot_mine().get("lent") else ""
-
-
-@signal("borrowing", "this chat holds another session's work")
-def _sig_borrowing():
-    return "this chat borrows another session's work" if foot_mine().get("borrowed") else ""
-
-
-@signal("milestones", "chats that held this session's work recorded milestones in the past week")
-def _sig_milestones():
-    return "milestones recorded this week" if recent_milestones(foot_mine()) else ""
-
-
-@signal("others", "other sessions are registered in this project")
-def _sig_others():
-    reg, cur = foot_reg(), foot_session()
-    n = sum(1 for k in reg if k != cur)
-    return ("%d other session%s" % (n, "" if n == 1 else "s")) if n else ""
+# ---- end of the signal table ----
 LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
 LAYER_GO = ("next", "back", "first", "discard")
 

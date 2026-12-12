@@ -29,6 +29,18 @@ def main():
     bad = [(rid, s) for rid, (sigs, _) in m.FOOTER_RULES.items() for s in sigs if s not in m.LAYER_SIGNALS]
     check("every footer rule names registered signals", m.FOOTER_RULES and not bad, bad)
     check("the old split checks are gone", not hasattr(m, "rule_signal") and not hasattr(m, "trust_line") and not hasattr(m, "install_stale_line"))
+    nogroup = [n for n in m.LAYER_SIGNALS if m.SIGNAL_GROUP.get(n) not in m.SIGNAL_SECTIONS or not m.SIGNAL_SECTIONS[m.SIGNAL_GROUP[n]]]
+    check("every signal sits in a described group", not nogroup, nogroup)
+    badname = [n for n, fn in m.SIGNAL_CHECKS.items() if fn.__name__ != "_sig_" + n.replace("-", "_")]
+    check("every check is named _sig_<signal name>, so a name greps to its code", not badname, badname)
+    badfoot = [t for t, (_, fn) in m.FOOTER_RULES.items() if not fn.__name__.startswith("_foot_")]
+    check("every footer rule's wording is a _foot_ function", not badfoot, badfoot)
+    spec = importlib.util.spec_from_file_location("signal_map", os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_map.py"))
+    sm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sm)
+    mapped = [n for _, _, rows in sm.signal_map(m) for n, _, _, _ in rows]
+    used = set(s for sigs, _ in m.FOOTER_RULES.values() for s in sigs)
+    check("the signal map lists every signal once, and every footer rule under its signals", sorted(mapped) == sorted(m.LAYER_SIGNALS) and used <= set(mapped), sorted(set(m.LAYER_SIGNALS) ^ set(mapped)))
     state = {"a": "", "b": ""}
     m.signal("test-a", "test signal a")(lambda: state["a"])
     m.signal("test-b", "test signal b")(lambda: state["b"])
