@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(notes): a note can carry a condition the harness decides, as rules do: '@NOTE_ADD (when: sessions, tag:unity) <text>' keeps it out of the footer until one of them holds, then prints it with why (even when the notes are otherwise held back that prompt), and hides it again once none holds; the signals are the layered rules' own (failed, failed-code, failed-git, failed-scope, ledger, sessions, dirty, install-stale, claude-code, auto, tag:<official tag>), and an unknown one is named and left out
+
 - feat(notes): notes are layered rules, the one mechanism rules, cases and knowledge use: a note with ' || ' shows its brief until the chat reports @RULE_GO note/<id> 1, then the whole note stays in every footer (and comes back after a compaction) until it reports it is no longer needed; where each note stands is kept per session; @NOTE_LIST <id> still prints a note whole
 
 - feat(desk): a native Windows notification each time a script starts waiting for your y or n (not while the desk window is already in front); "notify": false in desk_prefs.json turns it off

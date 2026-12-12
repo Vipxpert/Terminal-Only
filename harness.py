@@ -13443,42 +13443,52 @@ def todo_behind(note):
     return ""
 
 
-def print_footer_notes(hide_pinned=False):
-    """The user's notes ride in every footer, so a chat keeps them in view without asking for @NOTE_LIST."""
+def print_footer_notes(hide_pinned=False, only_fired=False):
+    """The user's notes ride in every footer, so a chat keeps them in view without asking for @NOTE_LIST. Each is a layered rule (note_view): a note with a condition shows only while it holds, and one whose condition has just come to hold prints even when the notes are held back (only_fired: unchanged within a prompt; hide_pinned: compact L1)."""
     try:
         notes, _ = load_workspace_notes()
     except (OSError, ValueError):
         return
     hidden_pinned = []
     for note in notes:
-        how = "brief, the rest via @NOTE_LIST %s" % note["id"] if " || " in note.get("text", "") else "in full"
+        how = "brief, the rest via @RULE_GO note/%s 1" % note["id"] if " || " in note.get("text", "") else "in full"
         if not note_for(note, CURRENT_SESSION):
             ctx("note", note["id"], "held back", "pinned to other chats (%s)" % ", ".join(note.get("for") or []))
+            continue
+        text, why = note_view(note)
+        if text is None:
+            ctx("note", note["id"], "held back", "its condition does not hold now")
+            continue
+        if only_fired and not why:
+            continue
+        cond = ("; its condition holds now: " + why) if why else ""
+        # Comment (decision): the AI writes every note, so only the [own] mark it sets on its own to-do says who it belongs to; without it a chat that takes this one over would read the AI's plan as the owner's instruction
+        if note.get("own"):
+            print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's%s): %s ===" % (note["id"], cond, text))
+            behind = todo_behind(note)
+            if behind:
+                print(behind)
+            ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
+        elif hide_pinned and not why:
+            hidden_pinned.append(note["id"])
+            ctx("note", note["id"], "held back", "compact L1 keeps the user's notes out until @L1_REFRESH")
         else:
-            # Comment (decision): the AI writes every note, so only the [own] mark it sets on its own to-do says who it belongs to; without it a chat that takes this one over would read the AI's plan as the owner's instruction
-            if note.get("own"):
-                print("=== NOTE %s (this chat's own to-do, written by the AI, not the user's): %s ===" % (note["id"], note_view(note)))
-                behind = todo_behind(note)
-                if behind:
-                    print(behind)
-                ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
-            elif hide_pinned:
-                hidden_pinned.append(note["id"])
-                ctx("note", note["id"], "held back", "compact L1 keeps the user's notes out until @L1_REFRESH")
-            else:
-                print("=== NOTE %s (the user's%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", note_view(note)))
-                ctx("note", note["id"], "shown", "the user's, " + how)
+            print("=== NOTE %s (the user's%s%s): %s ===" % (note["id"], ", pinned to this chat" if note.get("for") else "", cond, text))
+            ctx("note", note["id"], "shown", "the user's, " + how)
     try:
         machine, _ = load_workspace_notes(machine_notes_path())
     except (OSError, ValueError):
         machine = []
     for note in machine:
         if machine_note_for(note, CURRENT_SESSION):
-            ctx("note", note["id"], "held back" if hide_pinned else "shown", "machine note, compact L1 keeps it out until @L1_REFRESH" if hide_pinned else "machine note pinned to this chat")
-            if hide_pinned:
+            text, why = note_view(note)
+            if text is None or (only_fired and not why):
+                continue
+            ctx("note", note["id"], "held back" if hide_pinned and not why else "shown", "machine note, compact L1 keeps it out until @L1_REFRESH" if hide_pinned and not why else "machine note pinned to this chat")
+            if hide_pinned and not why:
                 hidden_pinned.append(note["id"])
             else:
-                print("=== NOTE %s (the user's, pinned to every chat on this machine%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", note_view(note)))
+                print("=== NOTE %s (the user's, pinned to every chat on this machine%s%s): %s ===" % (note["id"], "" if note.get("for") in (None, ["*"]) else " that existed when it was pinned", ("; its condition holds now: " + why) if why else "", text))
     if hidden_pinned:
         print("=== USER NOTES: %d omitted during compact L1 (%s; @NOTE_LIST to view, restored on @L1_REFRESH) ===" % (len(hidden_pinned), ", ".join(hidden_pinned)))
 
@@ -16294,7 +16304,7 @@ def layer_rule_go(op, key, r):
     layer_positions({key: new})
     _LAYER_MOVED.add(key)
     print("  [RULE MOVED] %s: from layer %s to %s, on '%s' (%s)" % (key, pos["at"], "nothing: discarded for this session" if new.get("off") else "layer " + new["at"], fired["when"]["words"], op["why"]))
-    if r.get("kind") == "note" and not new.get("off"):
+    if r.get("kind") == "note" and not new.get("off") and layer_view(r, new)[0]:
         print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
 
 
@@ -16321,8 +16331,7 @@ def print_footer_body(state):
             _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
             _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
-        if not repeat:
-            print_footer_notes(hide_pinned=compact_hide_pinned)
+        print_footer_notes(hide_pinned=compact_hide_pinned, only_fired=repeat)
         print_footer_campaigns()
         print_footer_links()
     try:
@@ -16762,25 +16771,52 @@ NOTE_DONE = "the rest of this note is no longer needed"
 
 def note_rule(note):
     """A note as a layered rule, the one mechanism rules, cases and knowledge use (N021): a note with ' || ' is two layers, its brief (the part before), whose word exit a chat reports with @RULE_GO note/<id> 1 to open the whole note, and the whole note, whose exit folds it back; a note without ' || ' is one layer with no exit."""
-    head, sep, rest = note["text"].partition(" || ")
+    text, sigs, unknown = note["text"], [], []
+    # Comment (decision): the owner wanted notes to carry conditions the harness decides, as rules do (2026-12-12): '(when: <signal>, tag:<tag>) <text>' puts an empty waiting layer first, which a signal exit opens while one holds, and the whole rule goes back to it once none does; the AI never judges the condition
+    m = re.match(r"^\(when:\s*([^)]*)\)\s*(.*)$", text, re.S)
+    if m:
+        named = [w.strip() for w in m.group(1).split(",") if w.strip()]
+        sigs, unknown, text = [w for w in named if layer_signal_known(w)], [w for w in named if not layer_signal_known(w)], m.group(2).strip()
+    head, sep, rest = text.partition(" || ")
     if not sep:
-        return {"id": note["id"], "kind": "note", "layers": [{"id": "full", "text": note["text"]}]}
-    return {"id": note["id"], "kind": "note", "layers": [
-        {"id": "brief", "text": head.strip(), "exits": [{"when": {"words": NOTE_MORE}, "go": "full"}]},
-        {"id": "full", "text": head.strip() + " " + rest.strip(), "exits": [{"when": {"words": NOTE_DONE}, "go": "brief"}]}]}
+        layers = [{"id": "full", "text": text}]
+    else:
+        layers = [{"id": "brief", "text": head.strip(), "exits": [{"when": {"words": NOTE_MORE}, "go": "full"}]},
+                  {"id": "full", "text": head.strip() + " " + rest.strip(), "exits": [{"when": {"words": NOTE_DONE}, "go": "brief"}]}]
+    r = {"id": note["id"], "kind": "note", "layers": layers, "signals": sigs, "unknown": unknown}
+    if sigs:
+        r["layers"] = [{"id": "waiting", "text": "", "exits": [{"when": {"any": sigs}, "go": "next"}]}] + layers
+        r["exits"] = [{"when": {"none": sigs}, "go": "first"}]
+    return r
 
 
 def note_view(note):
-    """A note's footer text from where this session left its layered rule: the brief with how to open the rest, or the whole note, once opened, with how to fold it back; a note without ' || ' prints in full."""
+    """A note's footer text from where this session left its layered rule, stepped on the signals of its condition: the brief with how to open the rest, or the whole note, once opened, with how to fold it back; a note without ' || ' prints in full. -> (text, or None while its condition does not hold; why its condition has just come to hold, or '')."""
     # Comment (decision): the owner wanted notes and brief notes on the layered rules (2026-12-12): an opened note stays open, reprinted with the rules after a compaction, until the chat reports that it is no longer needed, as a rule's layer does
     r = note_rule(note)
-    if len(r["layers"]) == 1:
-        return note["text"]
     key = "note/" + note["id"]
-    pos = layer_pos_for(r, layer_positions().get(key))
+    by = dict((l["id"], l) for l in r["layers"])
+    stored = layer_positions().get(key)
+    pos, why = layer_pos_for(r, stored), ""
+    if r["signals"]:
+        now = [s for s in r["signals"] if layer_signal_reason(s)]
+        if key in _LAYER_MOVED:
+            new = dict(pos, sig=dict((s, s in now) for s in r["signals"]))
+        else:
+            new, fired = layer_step(r, pos, now)
+            if fired and "any" in fired["when"]:
+                why = "; ".join(layer_signal_reason(s) for s in now)
+        if new != stored:
+            layer_positions({key: new})
+        pos = new
+    if pos.get("at") == "waiting" or pos.get("off"):
+        return None, ""
+    odd = (" [condition %s is no signal the harness knows, so it is left out; @RULES lists the signals]" % ", ".join(r["unknown"])) if r["unknown"] else ""
+    if "brief" not in by:
+        return by["full"]["text"] + odd, why
     if pos.get("at") == "full":
-        return "%s (opened; once it is no longer needed: @RULE_GO %s 1 | <why>)" % (r["layers"][1]["text"], key)
-    return "%s (more: @RULE_GO %s 1 | <why>, or @NOTE_LIST %s)" % (r["layers"][0]["text"], key, note["id"])
+        return "%s (opened; once it is no longer needed: @RULE_GO %s 1 | <why>)%s" % (by["full"]["text"], key, odd), why
+    return "%s (more: @RULE_GO %s 1 | <why>, or @NOTE_LIST %s)%s" % (by["brief"]["text"], key, note["id"], odd), why
 
 
 def note_rule_find(want):
@@ -18699,7 +18735,7 @@ def print_card(shell, workspace):
   @RECLAIM                                        the owner of lent work asks for it back: Enter takes it now with the holder's uncommitted changes, n only asks the holder to return it; after a loan returns, @UNDO of a borrower's script on that work asks the user too
   @UNCLAIM <brief>                                hands this chat's own session to the next chat: it becomes UNCLAIMED with the brief and keeps its files, uncommitted work, notes and messages; the next chat claims it with @SESSION <name>; send nothing more under that name
   @GUIDE [off]                                    makes this session the project's guide (one at a time, optional): it claims only docs/ (plans, the tree, HTML prototypes), never code, and every other chat's footer names it for cross-worker, architecture, data-ownership and direction questions; @GUIDE off ends the role
-  @NOTE_ADD <text>                                adds a persistent workspace note; '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
+  @NOTE_ADD <text>                                adds a persistent workspace note ('(when: <signal>, tag:<tag>) <text>' shows it only while one of them holds, decided by the harness); '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
   @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
   @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded
