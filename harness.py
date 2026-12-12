@@ -2297,34 +2297,35 @@ def announce_account():
         else:
             print("  [ACCOUNT] signing in to %s as %s (pinned for this project); if a sign-in window opens, authorize %s in the browser" % (info["host"], pinned, pinned))
 
-def account_hint():
-    """One footer line when the pinned account is no longer signed in, or when the automatic fetch could not sign in without a pin."""
+def account_problem():
+    """What is wrong with this project's git sign-in (signal git-account, footer GIT ACCOUNT): ("gone", pinned, host, source, accounts) when the pinned account is no longer signed in, ("signin", host) when the automatic fetch could not sign in and no account is pinned, None otherwise; the signed-in accounts are looked up at most once per fetch interval and cached in fetch.json."""
     if MODE != "git":
-        return
+        return None
     info = remote_login_info()
     if not info or not info["scheme"]:
-        return
+        return None
     pinned = run_git(["config", "--get", "credential.%s://%s.username" % (info["scheme"], info["host"])])[1].strip()
     if pinned:
         setting = os.environ.get("LLM_HARNESS_FETCH", "60").strip().lower()
-        if setting != "off":
-            every = int(setting) if setting.isdigit() else 60
-            stamp = os.path.join(SHARED_DIR, "fetch.json")
-            seen = load_json(stamp, {}) or {}
-            ckey = "acct:" + info["host"]
-            cached = seen.get(ckey) if isinstance(seen.get(ckey), dict) else {}
-            if time.time() - cached.get("t", 0) >= every:
-                accounts, source = known_accounts(info["host"])
-                seen[ckey] = {"t": time.time(), "accounts": accounts, "source": source}
-                save_json(stamp, seen)
-            else:
-                accounts, source = cached.get("accounts", []), cached.get("source", "")
-            if accounts and not any(a.lower() == pinned.lower() for a in accounts):
-                print("=== GIT ACCOUNT: pinned account %s for %s is no longer signed in (%s has: %s). Pick another with @GIT_ACCOUNT, or sign %s back in ===" % (pinned, info["host"], source, ", ".join(accounts), pinned))
-        return
+        if setting == "off":
+            return None
+        every = int(setting) if setting.isdigit() else 60
+        stamp = os.path.join(SHARED_DIR, "fetch.json")
+        seen = load_json(stamp, {}) or {}
+        ckey = "acct:" + info["host"]
+        cached = seen.get(ckey) if isinstance(seen.get(ckey), dict) else {}
+        if time.time() - cached.get("t", 0) >= every:
+            accounts, source = known_accounts(info["host"])
+            seen[ckey] = {"t": time.time(), "accounts": accounts, "source": source}
+            save_json(stamp, seen)
+        else:
+            accounts, source = cached.get("accounts", []), cached.get("source", "")
+        if accounts and not any(a.lower() == pinned.lower() for a in accounts):
+            return ("gone", pinned, info["host"], source, accounts)
+        return None
     if not (load_json(os.path.join(SHARED_DIR, "fetch.json"), {}) or {}).get("_signin"):
-        return
-    print("=== GIT ACCOUNT: the automatic fetch could not sign in to %s and this project has no account pinned; with several accounts signed in that is the usual reason. Pin one once with @GIT_ACCOUNT (kept for this project on this machine only) ===" % info["host"])
+        return None
+    return ("signin", info["host"])
 
 def count_pair(spec):
     """(commits only on the left, commits only on the right) for a 'A...B' range; (0, 0) when git cannot say."""
@@ -2392,6 +2393,18 @@ def _foot_install_stale(why):
     if held:
         return "INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s%s" % (SELF_PATH, held, (": " + GLOSSARY["INSTALL STALE (held)"]) if gloss_due("INSTALL STALE (held)") else "")
     return "INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet%s" % (SELF_PATH, (": " + GLOSSARY["INSTALL STALE"]) if gloss_due("INSTALL STALE") else "")
+
+
+@footer_rule("GIT ACCOUNT", "git-account")
+def _foot_git_account(why):
+    """The pinned account is no longer signed in, or the automatic fetch could not sign in without a pin."""
+    p = account_problem()
+    if not p:
+        return ""
+    if p[0] == "gone":
+        _, pinned, host, source, accounts = p
+        return "GIT ACCOUNT: pinned account %s for %s is no longer signed in (%s has: %s). Pick another with @GIT_ACCOUNT, or sign %s back in" % (pinned, host, source, ", ".join(accounts), pinned)
+    return "GIT ACCOUNT: the automatic fetch could not sign in to %s and this project has no account pinned; with several accounts signed in that is the usual reason. Pin one once with @GIT_ACCOUNT (kept for this project on this machine only)" % p[1]
 
 
 def unpushed_age_line():
@@ -5519,21 +5532,33 @@ def list_links():
         print("  %s [%s] %s %s -> %s" % (name, state.upper(), link["remote"], link["anchor"], ", ".join(link.get("downstream") or [])))
         print("      last verdict by %s%s | compared against %s" % (link.get("session") or "?", (": " + link["note"]) if link.get("note") else "", copy))
 
-def print_footer_links():
-    """A link's notice reaches only the chats whose write scope covers its downstream paths: NEEDS REVIEW once its upstream anchor changed since it was confirmed, NEEDS CHANGE until someone confirms it again; it never says the downstream code is broken."""
+def links_due():
+    """The links whose notice this chat gets (signal link-due, footer LINK): only links whose downstream paths this chat's write scope covers, and only while they need review (the upstream anchor changed since it was confirmed) or a change (until someone confirms it again). -> [(name, link, state, compared copy, downstream paths)]."""
     links = (load_json(verdicts_path(), {}) or {}).get("links") or {}
     if not links or not CURRENT_SESSION:
-        return
+        return []
     sc = ((load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("scope") or {}).get("paths", [])
+    out = []
     for name, link in sorted(links.items()):
         down = link.get("downstream") or []
         if not any(path_in(d, s) or path_in(s, d) for d in down for s in sc):
             continue
         state, copy = link_state(link)
+        if state in ("needs review", "needs change"):
+            out.append((name, link, state, copy, down))
+    return out
+
+
+@footer_rule("LINK", "link-due")
+def _foot_link(why):
+    """One line per link due; it never says the downstream code is broken."""
+    out = []
+    for name, link, state, copy, down in links_due():
         if state == "needs review":
-            print("=== LINK %s NEEDS REVIEW: %s in %s changed since this project last confirmed it (compared against %s); used here by %s; no compatibility conclusion is made: read the change, then @VERDICT link:%s | confirmed | <why it still holds> or | needs change | <what must change> ===" % (name, link["anchor"], link["remote"], copy, ", ".join(down), name))
-        elif state == "needs change":
-            print("=== LINK %s NEEDS CHANGE: %s (by %s); used here by %s; after the work, @VERDICT link:%s | confirmed | <note> ===" % (name, link.get("note") or "no note", link.get("session") or "?", ", ".join(down), name))
+            out.append("LINK %s NEEDS REVIEW: %s in %s changed since this project last confirmed it (compared against %s); used here by %s; no compatibility conclusion is made: read the change, then @VERDICT link:%s | confirmed | <why it still holds> or | needs change | <what must change>" % (name, link["anchor"], link["remote"], copy, ", ".join(down), name))
+        else:
+            out.append("LINK %s NEEDS CHANGE: %s (by %s); used here by %s; after the work, @VERDICT link:%s | confirmed | <note>" % (name, link.get("note") or "no note", link.get("session") or "?", ", ".join(down), name))
+    return out
 
 def run_probe(spec):
     parts = [p.strip() for p in spec.split("|")]
@@ -6192,6 +6217,10 @@ def foot_reg():
 
 def foot_mine():
     return foot_reg().get(foot_session()) or {}
+
+
+def foot_state():
+    return _FOOT_CTX["state"] if "state" in _FOOT_CTX else load_state()
 
 
 def foot_guide():
@@ -11210,14 +11239,13 @@ def print_wait_tail():
     """The last lines of a run: the waits this run ended and how, and a wait this session is still in, so neither hides in the middle of the output."""
     if WAIT_LOG:
         print("=== WAITS THIS RUN: %s ===" % "; ".join(WAIT_LOG))
-    if not CURRENT_SESSION:
-        return
-    try:
-        w = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("waiting_msg")
-    except Exception:
-        w = None
-    if w:
-        print("=== STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits) ===" % (CURRENT_SESSION, wait_plain(w), (w.get("mids") or ["WAIT"])[0]))
+    footer_rules_print("STILL WAITING")
+
+
+@footer_rule("STILL WAITING", "waits-for-message")
+def _foot_still_waiting(why):
+    w = foot_mine()["waiting_msg"]
+    return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
 
 
 def _prompt_break_wait(w):
@@ -13496,11 +13524,23 @@ def write_goal(text):
     with open(GOAL_PATH, "w", encoding="utf-8", newline="\n") as f:
         f.write(text.strip() + "\n")
 
+@footer_rule("GOAL", "goal-set")
+def _foot_goal(why):
+    return "GOAL: %s" % foot_state()["goal"]
+
+
+@footer_rule("GOAL (not set)", "goal-missing")
+def _foot_goal_missing(why):
+    return "GOAL: not set -> pin the user's long-term goal with @GOAL <text> in the next script"
+
+
 def print_goal(state):
-    if state.get("goal"):
-        print("=== GOAL: %s ===" % state["goal"])
-    else:
-        print("=== GOAL: not set -> pin the user's long-term goal with @GOAL <text> in the next script ===")
+    """The GOAL line, read from the state the caller holds (it may not be saved yet)."""
+    _FOOT_CTX["state"] = state
+    try:
+        footer_rules_print("GOAL", "GOAL (not set)")
+    finally:
+        _FOOT_CTX.pop("state", None)
 
 def todo_aim_mark(note_id):
     """Remember the session aim an own to-do was last written under (sessions.json, not notes.md, which is committed project memory)."""
@@ -15811,6 +15851,12 @@ def _sig_git_policy():
     return "this project has a git policy" if MODE == "git" and os.path.isfile(os.path.join(WORKSPACE_NOTES_DIR, "git.json")) and git_policy() else ""
 
 
+@signal("git-account", "the pinned git account is no longer signed in, or the fetch could not sign in without a pin")
+def _sig_git_account():
+    p = account_problem()
+    return ("pinned account %s is not signed in" % p[1]) if p and p[0] == "gone" else ("the fetch could not sign in to %s" % p[1]) if p else ""
+
+
 # ---- install: the installed harness against this workspace's copy ----
 signal_section("install", "the installed harness against this workspace's copy")
 
@@ -15878,6 +15924,26 @@ def _sig_untrusted():
     if trust_for(CURRENT_SESSION) or not (agent_mode() and CURRENT_SESSION) or trust_record().get("session") == CURRENT_SESSION:
         return ""
     return "this chat is not trusted"
+
+
+# ---- project: the project's goal and its links to other repositories ----
+signal_section("project", "the project's goal and its links to other repositories")
+
+
+@signal("goal-set", "the user pinned a long-term goal for this project")
+def _sig_goal_set():
+    return "a goal is pinned" if foot_state().get("goal") else ""
+
+
+@signal("goal-missing", "no long-term goal is pinned for this project yet")
+def _sig_goal_missing():
+    return "" if foot_state().get("goal") else "no goal is pinned"
+
+
+@signal("link-due", "a link to another repository that this chat's scope uses needs review or a change")
+def _sig_link_due():
+    n = len(links_due())
+    return ("%d link%s need%s review or a change" % (n, "" if n == 1 else "s", "s" if n == 1 else "")) if n else ""
 
 
 # ---- end of the signal table ----
@@ -16638,7 +16704,7 @@ def print_footer_body(state):
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
         print_footer_notes(hide_pinned=compact_hide_pinned, only_fired=repeat)
         print_footer_campaigns()
-        print_footer_links()
+        footer_rules_print("LINK")
     try:
         with open(RULES_PATH, "r", encoding="utf-8") as f:
             rules_text = f.read()
@@ -16665,7 +16731,7 @@ def print_footer_body(state):
         footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
         hooks_missing_line()
         unpushed_age_line()
-        account_hint()
+        footer_rules_print("GIT ACCOUNT")
     footer_rules_print("LOOP CHECK")
     # Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks
     quiet_turn = False

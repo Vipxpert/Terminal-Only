@@ -20,8 +20,24 @@ def text_of(node, lines):
     return (m.group(1) or m.group(2) or "") if m else seg[:120]
 
 
-def kind(text):
+# prints that are not standing state, so they stay where they are: a directive's own output, a one-time event, or an engine that already prints rules
+EXEMPT_FUNCTIONS = {
+    "execute_rule_op": "the output of @RULES, @RULE_EXPAND and @RULE_DISCARD",
+    "layer_rule_go": "the outcome of @RULE_GO",
+    "touch_session": "one-time claim, handoff and merge events, printed as the registry changes",
+    "print_footer_notes": "notes, layered rules already, printed by their own engine",
+    "footer_rules_print": "the footer rule engine itself",
+}
+EXEMPT_TEXT = {
+    "=== WAITS THIS RUN": "the waits this run ended (an event)",
+    "=== PART %d of %d": "where a split output continues (an event of this run)",
+}
+
+
+def kind(text, fn=""):
     t = text.strip()
+    if fn in EXEMPT_FUNCTIONS or any(t.startswith(p) for p in EXEMPT_TEXT):
+        return "exempt"
     if GUIDE.search(t):
         return "guidance"
     if t.startswith("==="):
@@ -51,7 +67,7 @@ def scan(path):
         if cond is None:
             continue
         text = text_of(n.args[0], lines)
-        out.append({"line": n.lineno, "fn": fn, "cond": " ".join(cond.split())[:90], "text": text[:140], "kind": kind(text)})
+        out.append({"line": n.lineno, "fn": fn, "cond": " ".join(cond.split())[:90], "text": text[:140], "kind": kind(text, fn)})
     return out
 
 
@@ -66,8 +82,8 @@ def main():
                 print("%6d %-28s if %s\n        %s" % (r["line"], r["fn"][:28], r["cond"], r["text"]))
         return
     by = collections.Counter(r["kind"] for r in rows)
-    print("conditional prints: %d (guidance %d, state %d, outcome %d)" % (len(rows), by["guidance"], by["state"], by["outcome"]))
-    fns = collections.Counter(r["fn"] for r in rows if r["kind"] != "outcome")
+    print("conditional prints: %d (guidance %d, state %d, outcome %d, exempt %d)" % (len(rows), by["guidance"], by["state"], by["outcome"], by["exempt"]))
+    fns = collections.Counter(r["fn"] for r in rows if r["kind"] in ("guidance", "state"))
     print("functions holding the most guidance and state prints:")
     for fn, n in fns.most_common(25):
         print("  %4d  %s" % (n, fn))
