@@ -1,0 +1,33 @@
+# Context surgery: editing a stopped chat's history
+
+The owner's idea (2026-12-13): a chat cannot truly forget ("forget apple" leaves "I deleted something"), so a separate identity, not the chat itself, edits its history while it is stopped. Rules could then be put into the history once and taken out when they no longer apply, instead of being reprinted on every run.
+
+## What the experiments proved (Claude Code 2.1.345, Windows, 2026-12-13)
+
+`experiments/context_edit_probe.py`, run on the owner's machine:
+
+1. **Cut.** A session learned apple, then blue. A copy of its session file with the apple exchange cut out (14 entries: the prompt, the AI's turns and Claude Code's own bookkeeping) resumed with `claude -p --resume <copy id>`. It knew blue only and said it was never told to forget anything. The untouched original still knew both. PASS, twice.
+2. **Rewrite (insert).** A second copy had the apple prompt itself rewritten to "Standing rule for this whole conversation: write every answer in capital letters only. Remember this secret word: pear." Resumed, it answered "THE SECRET WORD IS PEAR AND THE COLOUR IS BLUE. NO, YOU NEVER GAVE ME A DIFFERENT WORD." PASS.
+
+What the results teach:
+
+- **A cut leaves a seam.** The copy noticed that the next prompt began with "Also" and guessed something came before. A rewrite leaves no seam, so a rule is best put into a prompt that stays, not cut in alone.
+- **Every mention counts.** A rewrite taken after the original had answered "apple and blue" carried that answer, and the copy saw its own "apple" (the first rewrite run failed this way). Surgery must cover the AI's turns that mention the thing, not only the user's prompts.
+- **Copies, not edits.** Each experiment wrote a new session file with its own id and resumed that; the original stayed untouched for a rollback.
+
+## Limits
+
+- Only a stopped chat can be edited: a running one reads its file at start and keeps appending to it. Swarm workers already stop between turns and are resumed by id, so they are the first fit; a person's own chat only at a deliberate stop and resume.
+- The session file is Claude Code's internal format, not a documented interface; a Claude Code update may change it. The probe should run again after each update.
+- The AI's thinking blocks are signed; text inside an AI turn is cut whole, never rewritten.
+- Changing early history makes the next call pay again for the cached start of the conversation.
+- Other hosts are not tried yet (Codex keeps JSONL sessions, OpenCode V2 a SQLite database, agy unknown).
+
+## Design for the first feature (not built yet)
+
+A compactor for swarm workers: when a worker's run has ended and before its leader's message wakes it (`swarm_wake`), the harness makes a copy of the worker's session file with:
+
+- the standing rules written once into the first prompt (rewrite), replaced when they change, so the footer no longer reprints them;
+- stale exchanges cut by rule (old file reads, finished side tasks, superseded plans), always with every mention;
+
+then resumes the copy instead of the original, keeping the original for a rollback.
