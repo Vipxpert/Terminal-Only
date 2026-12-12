@@ -5,8 +5,17 @@ import ast, collections, os, re, sys
 GUIDE = re.compile(r"send @|@L1_REFRESH|for the AI|-> |tell the user|ask the user|\bnever\b|do not|don't|must|should|instead|first:|then send|reply in|answer the user", re.I)
 
 
-def text_of(node, src):
-    seg = ast.get_source_segment(src, node) or ""
+def segment(lines, node):
+    """ast.get_source_segment splits the whole file on every call (minutes on harness.py); this slices the pre-split lines, whose ast offsets count UTF-8 bytes."""
+    a, b = node.lineno - 1, node.end_lineno - 1
+    first, last = lines[a].encode("utf-8"), lines[b].encode("utf-8")
+    if a == b:
+        return first[node.col_offset:node.end_col_offset].decode("utf-8", "replace")
+    return first[node.col_offset:].decode("utf-8", "replace") + "".join(lines[a + 1:b]) + last[:node.end_col_offset].decode("utf-8", "replace")
+
+
+def text_of(node, lines):
+    seg = segment(lines, node)
     m = re.search(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'", seg)
     return (m.group(1) or m.group(2) or "") if m else seg[:120]
 
@@ -22,7 +31,7 @@ def kind(text):
 
 def scan(path):
     src = open(path, encoding="utf-8").read()
-    tree = ast.parse(src)
+    tree, lines = ast.parse(src), src.splitlines(True)
     parent = {}
     for p in ast.walk(tree):
         for c in ast.iter_child_nodes(p):
@@ -34,14 +43,14 @@ def scan(path):
         cond, fn, p = None, "(module)", parent.get(n)
         while p is not None:
             if cond is None and isinstance(p, ast.If):
-                cond = ast.get_source_segment(src, p.test) or "?"
+                cond = segment(lines, p.test) or "?"
             if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn = p.name
                 break
             p = parent.get(p)
         if cond is None:
             continue
-        text = text_of(n.args[0], src)
+        text = text_of(n.args[0], lines)
         out.append({"line": n.lineno, "fn": fn, "cond": " ".join(cond.split())[:90], "text": text[:140], "kind": kind(text)})
     return out
 

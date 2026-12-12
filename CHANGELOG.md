@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(signals): one table decides every condition: signal() registers each signal with its check (brief_reason and rule_signal each held some before), and a conditional footer line is a footer_rule on those signals, stepped by the layered engine and only worded by its function; INSTALL STALE, TRUST NOT CARRIED OVER, NOT TRUSTED, CHECKPOINT and TRUSTED BY THE USER moved first, printing as before; the new signals trusted, untrusted, checkpoint and trust-elsewhere work in notes and rules too; tests/stray_prints_ratchet_test.py keeps hand-written conditional footer prints from growing
+
 - feat(notes): a note can carry a condition the harness decides, as rules do: '@NOTE_ADD (when: sessions, tag:unity) <text>' keeps it out of the footer until one of them holds, then prints it with why (even when the notes are otherwise held back that prompt), and hides it again once none holds; the signals are the layered rules' own (failed, failed-code, failed-git, failed-scope, ledger, sessions, dirty, install-stale, claude-code, auto, tag:<official tag>), and an unknown one is named and left out
 
 - feat(notes): notes are layered rules, the one mechanism rules, cases and knowledge use: a note with ' || ' shows its brief until the chat reports @RULE_GO note/<id> 1, then the whole note stays in every footer (and comes back after a compaction) until it reports it is no longer needed; where each note stands is kept per session; @NOTE_LIST <id> still prints a note whole

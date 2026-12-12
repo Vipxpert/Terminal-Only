@@ -1,0 +1,57 @@
+# /llm_harness/tests/footer_rules_test.py
+"""One signal table decides every condition: each registered signal has a check, every footer rule names registered signals, brief_reason gives the first signal that holds in table order, a footer rule prints only while its signal holds and stays quiet when its wording returns nothing, and notes can name the new trust signals. Runs against the given harness, loaded as a module."""
+import contextlib, importlib.util, io, os, sys, tempfile
+
+HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.py")
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and out:
+        print("    ..." + str(out)[-900:].replace("\n", "\n    "))
+
+
+def printed(m, *rids):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        m.footer_rules_print(*rids)
+    return buf.getvalue()
+
+
+def main():
+    os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-footrules-home-")
+    spec = importlib.util.spec_from_file_location("lh_footer_rules", HARNESS)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    check("every signal has a check and a meaning", set(m.SIGNAL_CHECKS) == set(m.LAYER_SIGNALS) and all(m.LAYER_SIGNALS.values()), sorted(set(m.SIGNAL_CHECKS) ^ set(m.LAYER_SIGNALS)))
+    bad = [(rid, s) for rid, (sigs, _) in m.FOOTER_RULES.items() for s in sigs if s not in m.LAYER_SIGNALS]
+    check("every footer rule names registered signals", m.FOOTER_RULES and not bad, bad)
+    check("the old split checks are gone", not hasattr(m, "rule_signal") and not hasattr(m, "trust_line") and not hasattr(m, "install_stale_line"))
+    state = {"a": "", "b": ""}
+    m.signal("test-a", "test signal a")(lambda: state["a"])
+    m.signal("test-b", "test signal b")(lambda: state["b"])
+    check("no signal holding gives no reason", m.brief_reason(["test-b", "test-a"]) == "")
+    state["b"] = "b holds"
+    check("one holding gives its reason", m.brief_reason(["test-a", "test-b"]) == "b holds")
+    state["a"] = "a holds"
+    check("the first in table order wins, whatever order the rule lists them", m.brief_reason(["test-b", "test-a"]) == "a holds")
+    state["a"], state["b"] = "", ""
+    quiet = {"on": True}
+    m.footer_rule("TEST LINE", "test-a", "test-b")(lambda why: ("TEST LINE: shown because " + why) if quiet["on"] else "")
+    check("a footer rule prints nothing while none of its signals holds", printed(m, "TEST LINE") == "")
+    state["b"] = "b holds"
+    out = printed(m, "TEST LINE")
+    check("it prints once one holds, with that reason", out.strip() == "=== TEST LINE: shown because b holds ===", out)
+    quiet["on"] = False
+    check("its wording may still keep it quiet", printed(m, "TEST LINE") == "")
+    check("notes and rules can name the trust signals", all(m.layer_signal_known(s) for s in ("trusted", "untrusted", "checkpoint", "trust-elsewhere", "install-stale")))
+    r = m.note_rule({"id": "N9", "text": "(when: untrusted) ASK for trust before editing"})
+    check("a note on a trust signal takes it as known", r["signals"] == ["untrusted"] and not r["unknown"], r)
+    print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
+    sys.exit(0 if all(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,30 @@
+# /llm_harness/tests/stray_prints_ratchet_test.py
+"""Ratchet on hand-written conditional prints (tests/stray_prints_scan.py): the count of footer state lines and AI guidance printed under an if may not rise above LIMITS. A conditional footer line belongs in the signal table as a footer_rule; when a batch moves some there, lower LIMITS to the new counts."""
+import importlib.util, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "harness.py")
+# the counts after each batch moved onto footer rules: 2026-12-12 install and trust lines (state 28 -> 24)
+LIMITS = {"state": 24, "guidance": 178}
+
+
+def main():
+    spec = importlib.util.spec_from_file_location("stray_prints_scan", os.path.join(HERE, "stray_prints_scan.py"))
+    scan = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scan)
+    rows = scan.scan(HARNESS)
+    ok = True
+    for kind, limit in LIMITS.items():
+        mine = [r for r in rows if r["kind"] == kind]
+        good = len(mine) <= limit
+        ok = ok and good
+        print("%s %s: %d conditional prints (limit %d)" % ("PASS" if good else "FAIL", kind, len(mine), limit))
+        if not good:
+            print("    a new hand-written conditional %s print: register a signal and a footer_rule for it instead (python3 tests/stray_prints_scan.py --list %s lists them)" % (kind, kind))
+        elif len(mine) < limit:
+            print("    below the limit: lower LIMITS[%r] to %d so it cannot creep back" % (kind, len(mine)))
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

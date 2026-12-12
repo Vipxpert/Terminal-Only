@@ -2359,24 +2359,36 @@ def upstream_status():
         return None
     return {"up": up, "ahead": ahead, "behind": behind, "files": run_git(["diff", "--name-only", "HEAD...@{u}"])[1].splitlines()}
 
-def install_stale_line():
-    """The footer's INSTALL STALE line: this workspace holds its own harness.py (the harness project) and it differs from the running, installed one, so a pull or an edit has not been installed yet. Silent everywhere else, in inspect mode, and when the files match; it only reads."""
-    if MODE != "git" or INSPECT_DIR:
-        return
-    ws = os.path.abspath("harness.py")
-    if not os.path.isfile(ws) or os.path.normcase(ws) in (os.path.normcase(SELF_PATH), os.path.normcase(CODE_PATH)):
-        return
-    try:
-        with open(ws, "rb") as a, open(CODE_PATH, "rb") as b:
-            same = hashlib.sha256(a.read()).digest() == hashlib.sha256(b.read()).digest()
-    except OSError:
-        return
-    if not same:
-        held = install_blocked(".")
-        if held:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s%s ===" % (SELF_PATH, held, (": " + GLOSSARY["INSTALL STALE (held)"]) if gloss_due("INSTALL STALE (held)") else ""))
-        else:
-            print("=== INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet%s ===" % (SELF_PATH, (": " + GLOSSARY["INSTALL STALE"]) if gloss_due("INSTALL STALE") else ""))
+# Comment (decision): owner 2026-12-12: a footer line that shows on a condition is a rule like any other, not an if -> print: the signal table decides when (the same signals rules and notes use), the layered engine steps it from waiting to shown, and its function only words it; tests/stray_prints_ratchet_test.py keeps new hand-written conditional footer prints from coming back
+FOOTER_RULES = {}
+
+
+def footer_rule(rid, *signals):
+    """Register a footer line as a rule shown while one of its signals holds; the decorated function gets the reason and returns the line's text ('' to stay quiet, such as a line that speaks only once per rules window)."""
+    def reg(fn):
+        FOOTER_RULES[rid] = (signals, fn)
+        return fn
+    return reg
+
+
+def footer_rules_print(*rids):
+    """Print these footer rules in order: each is stepped by the layered engine on its signals (layer_brief_reason, a waiting layer and a shown one) and printed only once it stands at shown."""
+    for rid in rids:
+        sigs, render = FOOTER_RULES[rid]
+        why = layer_brief_reason(list(sigs))
+        text = render(why) if why else ""
+        if text:
+            print("=== %s ===" % text)
+            ctx("rule", rid, "shown", "footer rule: " + why)
+
+
+@footer_rule("INSTALL STALE", "install-stale")
+def _foot_install_stale(why):
+    """This workspace holds its own harness.py (the harness project) and it differs from the running, installed one, so a pull or an edit has not been installed yet."""
+    held = install_blocked(".")
+    if held:
+        return "INSTALL STALE: this workspace's harness.py differs from the installed one (%s), and it stays uninstalled while %s%s" % (SELF_PATH, held, (": " + GLOSSARY["INSTALL STALE (held)"]) if gloss_due("INSTALL STALE (held)") else "")
+    return "INSTALL STALE: this workspace's harness.py differs from the installed one (%s), so a pull or an edit here is not installed yet%s" % (SELF_PATH, (": " + GLOSSARY["INSTALL STALE"]) if gloss_due("INSTALL STALE") else "")
 
 
 def unpushed_age_line():
@@ -13563,17 +13575,12 @@ def trust_state(t):
     return "trust is still on for session " + t["session"]
 
 
-def trust_elsewhere_line():
+@footer_rule("TRUST NOT CARRIED OVER", "trust-elsewhere")
+def _foot_trust_elsewhere(why):
     """Auto-shell footer when the user trusted this session in an earlier host chat, so the chat says it lost trust instead of finding out from refusals."""
-    # Comment (decision): a rewind, /clear or new chat gets a new host session id and trust never follows it by itself (trust is the user's switch, given at their terminal to one chat), so the chat is told why it is untrusted and hands the user the command to move trust, never moves it
-    hid = host_session_id()
-    raw = (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
-    if not (CURRENT_SESSION and hid and raw.get("session") == CURRENT_SESSION and raw.get("host_session_id") not in (None, hid)):
-        return
-    if raw.get("until") is not None and float(raw["until"]) <= time.time():
-        return
+    hid, raw = host_session_id(), trust_record()
     sb = (raw.get("sandbox") or {}).get("image")
-    print("=== TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted: %s%s ===" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], ready_command("--trust %s%s" % (CURRENT_SESSION, (" --sandbox " + sb) if sb else "")), ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else ""))
+    return "TRUST NOT CARRIED OVER: the user trusted session %s in an earlier %s chat (%s), and this chat is %s, so this chat's edits and commits go to the user again as in an untrusted chat; if they want this chat trusted: %s%s" % (CURRENT_SESSION, raw.get("host") or "host", str(raw["host_session_id"])[:8], hid[:8], ready_command("--trust %s%s" % (CURRENT_SESSION, (" --sandbox " + sb) if sb else "")), ("; " + GLOSSARY["TRUST NOT CARRIED OVER"]) if gloss_due("TRUST NOT CARRIED OVER") else "")
 
 
 def worker_trust(t, hid, session):
@@ -14769,18 +14776,28 @@ def trust_until_text(t):
     return ("until " + time.strftime("%Y-%m-%d %H:%M", time.localtime(float(end)))) if end is not None else "with no end time (until the user switches it off)"
 
 
-def trust_line():
+# Comment (decision): the owner said "go trusted" before any edit, but the chat learned the --trust command only from a refused edit (backlog, 2026-12-04); an untrusted auto-shell chat now gets the ready command once per rules window, and the line explains itself only then
+@footer_rule("NOT TRUSTED", "untrusted")
+def _foot_not_trusted(why):
+    if not gloss_due("NOT TRUSTED"):
+        return ""
+    return "NOT TRUSTED: this chat's edits, commits and git changes go to the user as a script to run; when the user wants this chat to apply its own (they say so, or ask to go trusted), hand them this ready command before any edit, rather than after a refusal: %s" % trust_offer(CURRENT_SESSION)
+
+
+@footer_rule("CHECKPOINT", "checkpoint")
+def _foot_checkpoint(why):
+    cp = trust_for(CURRENT_SESSION)["checkpoint"]
+    return "CHECKPOINT: this chat's work goes to branch %s, started from %s%s" % (cp["branch"], cp["base_branch"], ("; " + GLOSSARY["CHECKPOINT"]) if gloss_due("CHECKPOINT") else "")
+
+
+@footer_rule("TRUSTED BY THE USER", "trusted")
+def _foot_trusted(why):
     """The footer line of a trusted run: there the AI learns that it applies its own edits and commits, and when that ends."""
     t = trust_for(CURRENT_SESSION)
-    if not t:
-        trust_elsewhere_line()
-    # Comment (decision): the owner said "go trusted" before any edit, but the chat learned the --trust command only from a refused edit (backlog, 2026-12-04); an untrusted auto-shell chat now gets the ready command once per rules window, and the line explains itself only then
-    if not t and agent_mode() and CURRENT_SESSION and ((load_json(trust_path(), {}) or {}).get(trust_key()) or {}).get("session") != CURRENT_SESSION and gloss_due("NOT TRUSTED"):
-        print("=== NOT TRUSTED: this chat's edits, commits and git changes go to the user as a script to run; when the user wants this chat to apply its own (they say so, or ask to go trusted), hand them this ready command before any edit, rather than after a refusal: %s ===" % trust_offer(CURRENT_SESSION))
-    if t and t.get("checkpoint"):
-        print("=== CHECKPOINT: this chat's work goes to branch %s, started from %s%s ===" % (t["checkpoint"]["branch"], t["checkpoint"]["base_branch"], ("; " + GLOSSARY["CHECKPOINT"]) if gloss_due("CHECKPOINT") else ""))
-    if t:
-        print("=== TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s%s ===" % (trust_until_text(t), trust_run_text(t), (" " + GLOSSARY["TRUSTED BY THE USER"]) if gloss_due("TRUSTED BY THE USER") else ""))
+    return "TRUSTED BY THE USER %s: apply this chat's own edits and commits yourself %s%s" % (trust_until_text(t), trust_run_text(t), (" " + GLOSSARY["TRUSTED BY THE USER"]) if gloss_due("TRUSTED BY THE USER") else "")
+
+
+TRUST_FOOTER = ("TRUST NOT CARRIED OVER", "NOT TRUSTED", "CHECKPOINT", "TRUSTED BY THE USER")
 
 
 def trust_cli():
@@ -15512,33 +15529,7 @@ def open_ledgers():
 
 def brief_reason(conds):
     """Why a rule with a brief is printed in full this run ('' while the brief is enough); the harness decides, never the AI."""
-    if "failed" in conds and RUN_FAILED:
-        return "this run had a failure"
-    for cond, kind, why in (("failed-code", "code", "a command failed or a change's check rolled it back"), ("failed-git", "git", "a git step failed or was refused"), ("failed-scope", "scope", "a change or scope was refused for where it writes")):
-        if cond in conds and kind in FAIL_KINDS:
-            return "this run: " + why
-    if "ledger" in conds:
-        n = len(open_ledgers())
-        if n:
-            return "%d open debug ledger%s" % (n, "" if n == 1 else "s")
-    if "sessions" in conds:
-        reg = load_json(sessions_path(), {})
-        if len(reg) > 1 or any(r.get("waiting") or r.get("inherited") or r.get("delegated") or r.get("brake") for r in reg.values()):
-            return "multiple sessions or active handoff/wait state"
-    if "dirty" in conds and MODE == "git":
-        if git_blockers():
-            return "in-progress git operation"
-        _, st_out, _ = run_git(["status", "--porcelain", "-uall"])
-        # Comment (decision): the token counts change on every paste, so a modified tokens.json alone does not keep the rules expanded; -uall lists an untracked .llm_harness folder file by file, otherwise it shows as one folder line and a lone tokens.json inside it would keep the rules expanded for good
-        if [l for l in st_out.splitlines() if l.strip() and not l[3:].strip().strip('"').endswith(WORKSPACE_NOTES_DIR + "/tokens.json")]:
-            return "uncommitted changes in workspace"
-        _, br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
-        if br in (git_policy().get("protected") or []):
-            return "on protected branch %s" % br
-        rc_up, ahead_out, _ = run_git(["rev-list", "--count", "@{u}..HEAD"])
-        if rc_up == 0 and int(ahead_out.strip() or "0") > 0:
-            return "unpushed commits on branch"
-    return ""
+    return next((w for w in (layer_signal_reason(c) for c in LAYER_SIGNALS if c in conds) if w), "")
 
 def rule_catalog(rules_text=None):
     """The advisory rules a chat may expand or discard, from the L1 Expandable lines of workflow_commands.txt: {id: (signals, text)}."""
@@ -15553,18 +15544,122 @@ def rule_catalog(rules_text=None):
 
 CONTEXT_FORMAT = "terminal-only-context/2"
 # Comment (decision): owner 2026-12-09 (README "Layered rules"): standing rules, cases, advisory rules, knowledge and skills are one mechanism, the layered rule: layers (text, retain) and exits (a registered signal the code detects, or words the AI reports; next, back, first, discard or a named layer); the code makes every move and the AI only reports. These are the signals the harness itself detects; an imported rule may wait only for these or for tag:<official tag>
-LAYER_SIGNALS = {
-    "failed": "this run had any failure",
-    "failed-code": "a command failed or a change's check rolled it back",
-    "failed-git": "a git step failed or was refused",
-    "failed-scope": "a change or scope was refused for where it writes",
-    "ledger": "a debug ledger is not yet marked RESOLVED",
-    "sessions": "several sessions, or a handoff, wait, delegation or brake",
-    "dirty": "uncommitted changes, unpushed commits, a git operation in progress or a protected branch",
-    "install-stale": "this workspace's harness.py differs from the installed one",
-    "claude-code": "this chat runs in Claude Code",
-    "auto": "the user switched the AUTO line on",
-}
+# Comment (decision): owner 2026-12-12: every condition the harness decides is one signal in this table, read the same way by standing rule briefs, advisory rules, layered skills, notes and footer lines; brief_reason and rule_signal each held some of them before
+LAYER_SIGNALS = {}
+SIGNAL_CHECKS = {}
+
+
+def signal(name, desc):
+    """Register one signal the harness decides: its name (used by rules, notes and footer lines), what it means, and its check, which says why it holds now ('' while it does not)."""
+    def reg(fn):
+        LAYER_SIGNALS[name] = desc
+        SIGNAL_CHECKS[name] = fn
+        return fn
+    return reg
+
+
+@signal("failed", "this run had any failure")
+def _sig_failed():
+    return "this run had a failure" if RUN_FAILED else ""
+
+
+@signal("failed-code", "a command failed or a change's check rolled it back")
+def _sig_failed_code():
+    return "this run: a command failed or a change's check rolled it back" if "code" in FAIL_KINDS else ""
+
+
+@signal("failed-git", "a git step failed or was refused")
+def _sig_failed_git():
+    return "this run: a git step failed or was refused" if "git" in FAIL_KINDS else ""
+
+
+@signal("failed-scope", "a change or scope was refused for where it writes")
+def _sig_failed_scope():
+    return "this run: a change or scope was refused for where it writes" if "scope" in FAIL_KINDS else ""
+
+
+@signal("ledger", "a debug ledger is not yet marked RESOLVED")
+def _sig_ledger():
+    n = len(open_ledgers())
+    return ("%d open debug ledger%s" % (n, "" if n == 1 else "s")) if n else ""
+
+
+@signal("sessions", "several sessions, or a handoff, wait, delegation or brake")
+def _sig_sessions():
+    reg = load_json(sessions_path(), {})
+    if len(reg) > 1 or any(r.get("waiting") or r.get("inherited") or r.get("delegated") or r.get("brake") for r in reg.values()):
+        return "multiple sessions or active handoff/wait state"
+    return ""
+
+
+@signal("dirty", "uncommitted changes, unpushed commits, a git operation in progress or a protected branch")
+def _sig_dirty():
+    if MODE != "git":
+        return ""
+    if git_blockers():
+        return "in-progress git operation"
+    _, st_out, _ = run_git(["status", "--porcelain", "-uall"])
+    # Comment (decision): the token counts change on every paste, so a modified tokens.json alone does not keep the rules expanded; -uall lists an untracked .llm_harness folder file by file, otherwise it shows as one folder line and a lone tokens.json inside it would keep the rules expanded for good
+    if [l for l in st_out.splitlines() if l.strip() and not l[3:].strip().strip('"').endswith(WORKSPACE_NOTES_DIR + "/tokens.json")]:
+        return "uncommitted changes in workspace"
+    _, br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    if br in (git_policy().get("protected") or []):
+        return "on protected branch %s" % br
+    rc_up, ahead_out, _ = run_git(["rev-list", "--count", "@{u}..HEAD"])
+    if rc_up == 0 and int(ahead_out.strip() or "0") > 0:
+        return "unpushed commits on branch"
+    return ""
+
+
+@signal("install-stale", "this workspace's harness.py differs from the installed one")
+def _sig_install_stale():
+    return "this workspace's harness.py differs from the installed one" if install_stale() else ""
+
+
+@signal("claude-code", "this chat runs in Claude Code")
+def _sig_claude_code():
+    return "this chat runs in Claude Code" if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("host") == "claude-code" else ""
+
+
+# Comment (decision): @ASK_USER was reachable only through the [L1-Commands] list, which showed it while the switch was on; that list is gone, so the switch expands the rule that names it
+@signal("auto", "the user switched the AUTO line on")
+def _sig_auto():
+    return "the user switched the AUTO line on" if auto_on() else ""
+
+
+@signal("trusted", "the user trusts this chat to apply its own edits and commits")
+def _sig_trusted():
+    return "the user trusts this chat" if trust_for(CURRENT_SESSION) else ""
+
+
+@signal("checkpoint", "this chat's trusted work goes to a checkpoint branch")
+def _sig_checkpoint():
+    t = trust_for(CURRENT_SESSION)
+    return ("its work goes to branch %s" % t["checkpoint"]["branch"]) if t and t.get("checkpoint") else ""
+
+
+def trust_record():
+    return (load_json(trust_path(), {}) or {}).get(trust_key()) or {}
+
+
+@signal("trust-elsewhere", "the user trusted this session in an earlier host chat, and trust did not follow to this one")
+def _sig_trust_elsewhere():
+    # Comment (decision): a rewind, /clear or new chat gets a new host session id and trust never follows it by itself (trust is the user's switch, given at their terminal to one chat), so the chat is told why it is untrusted and hands the user the command to move trust, never moves it
+    if trust_for(CURRENT_SESSION):
+        return ""
+    hid, raw = host_session_id(), trust_record()
+    if not (CURRENT_SESSION and hid and raw.get("session") == CURRENT_SESSION and raw.get("host_session_id") not in (None, hid)):
+        return ""
+    if raw.get("until") is not None and float(raw["until"]) <= time.time():
+        return ""
+    return "session %s was trusted in an earlier chat" % CURRENT_SESSION
+
+
+@signal("untrusted", "an auto-shell chat the user has not trusted (and whose session's trust is not held by an earlier chat)")
+def _sig_untrusted():
+    if trust_for(CURRENT_SESSION) or not (agent_mode() and CURRENT_SESSION) or trust_record().get("session") == CURRENT_SESSION:
+        return ""
+    return "this chat is not trusted"
 LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
 LAYER_GO = ("next", "back", "first", "discard")
 
@@ -16073,16 +16168,6 @@ def install_stale():
         return False
 
 
-def rule_signal(signals):
-    """Why the harness itself expands a catalog rule now, from the signals it can detect ('' when none holds)."""
-    if "install-stale" in signals and install_stale():
-        return "this workspace's harness.py differs from the installed one"
-    if "claude-code" in signals and CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("host") == "claude-code":
-        return "this chat runs in Claude Code"
-    # Comment (decision): @ASK_USER was reachable only through the [L1-Commands] list, which showed it while the switch was on; that list is gone, so the switch expands the rule that names it
-    if "auto" in signals and auto_on():
-        return "the user switched the AUTO line on"
-    return ""
 
 
 def expanded_rules(rules_text):
@@ -16096,7 +16181,7 @@ def expanded_rules(rules_text):
         if st.get("state") == "expanded":
             out.append(("[%s]" % rid, "(expanded: %s) %s" % (st.get("why"), text)))
             continue
-        why = rule_signal(signals)
+        why = brief_reason(signals)
         if why:
             out.append(("[%s]" % rid, "(expanded by the harness: %s) %s" % (why, text)))
         elif "chat" in signals:
@@ -16161,12 +16246,11 @@ def layer_tags_now():
 
 
 def layer_signal_reason(name):
-    """Why a registered signal holds now ('' while it does not): the reasons brief_reason and rule_signal give, and tag:<tag> for this session's tags."""
+    """Why a registered signal holds now ('' while it does not): its check in SIGNAL_CHECKS, and tag:<tag> for this session's tags."""
     if name.startswith("tag:"):
         return ("this session is tagged %s" % name[4:]) if name[4:] in layer_tags_now() else ""
-    if name in ("install-stale", "claude-code", "auto"):
-        return rule_signal([name])
-    return brief_reason([name]) if name in LAYER_SIGNALS else ""
+    fn = SIGNAL_CHECKS.get(name)
+    return fn() if fn else ""
 
 
 def layer_brief_reason(conds):
@@ -16364,8 +16448,7 @@ def print_footer_body(state):
         user_runs_line()
         upstream_line(CURRENT_SESSION)
         parked_branches_line()
-        install_stale_line()
-        trust_line()
+        footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
         hooks_missing_line()
         unpushed_age_line()
         account_hint()
@@ -19375,7 +19458,7 @@ def menu_status():
     try:
         if MODE == "git":
             git_status_report()
-            install_stale_line()
+            footer_rules_print("INSTALL STALE")
     except Exception as e:
         print("  status unavailable: %s" % e)
 
