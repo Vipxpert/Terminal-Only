@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(signals): the session list's footer lines (THIS SESSION, WAITING_MSG, WAITING ON, WAITING ON YOU, DEADLOCK, INHERITED, DELEGATED, the guide lines, LENT, BORROWING, MILESTONES, OTHER SESSIONS) are footer rules on new per-session signals (session, waiting-msg, waiting, owed-reply, deadlock, inherited, delegated, guide, guided, lent, borrowing, milestones, others), printing as before; a footer rule may word several lines
+
 - refactor(signals): NO GIT HERE, GIT POLICY and LOOP CHECK are footer rules too, on the new signals no-git, git-policy and loop (which notes and rules can name), printing as before
 
 - refactor(signals): one table decides every condition: signal() registers each signal with its check (brief_reason and rule_signal each held some before), and a conditional footer line is a footer_rule on those signals, stepped by the layered engine and only worded by its function; INSTALL STALE, TRUST NOT CARRIED OVER, NOT TRUSTED, CHECKPOINT and TRUSTED BY THE USER moved first, printing as before; the new signals trusted, untrusted, checkpoint and trust-elsewhere work in notes and rules too; tests/stray_prints_ratchet_test.py keeps hand-written conditional footer prints from growing

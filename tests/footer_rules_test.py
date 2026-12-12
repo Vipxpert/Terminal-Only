@@ -46,6 +46,10 @@ def main():
     check("it prints once one holds, with that reason", out.strip() == "=== TEST LINE: shown because b holds ===", out)
     quiet["on"] = False
     check("its wording may still keep it quiet", printed(m, "TEST LINE") == "")
+    m.footer_rule("TEST LIST", "test-b")(lambda why: ["TEST LIST (newest first)", "  one: item", "TEST LIST second line"])
+    out = printed(m, "TEST LIST")
+    check("a rule may word several lines, a two-space line printed as a list item", out == "=== TEST LIST (newest first) ===\n  one: item\n=== TEST LIST second line ===\n", out)
+    check("the session list's lines are footer rules", all(k in m.FOOTER_RULES for k in ("THIS SESSION", "WAITING ON", "WAITING ON YOU", "DEADLOCK", "INHERITED", "DELEGATED", "LENT", "BORROWING", "MILESTONES", "OTHER SESSIONS")))
     check("notes and rules can name the trust signals", all(m.layer_signal_known(s) for s in ("trusted", "untrusted", "checkpoint", "trust-elsewhere", "install-stale")))
     r = m.note_rule({"id": "N9", "text": "(when: untrusted) ASK for trust before editing"})
     check("a note on a trust signal takes it as known", r["signals"] == ["untrusted"] and not r["unknown"], r)

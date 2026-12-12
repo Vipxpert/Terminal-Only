@@ -2377,8 +2377,11 @@ def footer_rules_print(*rids):
         sigs, render = FOOTER_RULES[rid]
         why = layer_brief_reason(list(sigs))
         text = render(why) if why else ""
+        # Comment (decision): a rule may word several lines (one per waiting chat, per borrowed piece); a line starting with two spaces is a list item under the line before and prints as it is
+        for t in ([text] if isinstance(text, str) else text):
+            if t:
+                print(t if t.startswith("  ") else "=== %s ===" % t)
         if text:
-            print("=== %s ===" % text)
             ctx("rule", rid, "shown", "footer rule: " + why)
 
 
@@ -6175,76 +6178,148 @@ def unfinished_tail(text):
     return ("\n" + r) if r else ""
 
 
+# Comment (decision): the session list's lines are footer rules on per-session signals (session, waiting, owed-reply, deadlock, inherited, delegated, guide, guided, lent, borrowing, milestones, others); print_sessions sets which session and registry they read (_FOOT_CTX), and a signal read anywhere else reads this chat's own
+_FOOT_CTX = {}
+
+
+def foot_session():
+    return _FOOT_CTX.get("session", CURRENT_SESSION)
+
+
+def foot_reg():
+    return _FOOT_CTX["reg"] if "reg" in _FOOT_CTX else load_json(sessions_path(), {})
+
+
+def foot_mine():
+    return foot_reg().get(foot_session()) or {}
+
+
+def foot_guide():
+    return next((n for n, r in foot_reg().items() if r.get("role") == "guide"), None)
+
+
+def recent_milestones(rec):
+    return [m for m in rec.get("milestones", []) if time.time() - m.get("time", 0) < 7 * 86400][-3:]
+
+
+def session_describe(rec, own=False):
+    age = time.time() - rec.get("last_active", 0)
+    when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago, IDLE (no script for days: the user may end it, or a chat may @TAKEOVER it)" % (age // 86400)
+    sc = rec.get("scope")
+    paths = (sc.get("paths") or []) if sc else []
+    # Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
+    short = bool(own and paths) and not gloss_due("THIS SESSION scope " + hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()[:8])
+    scope = ("%s (%d path%s, listed in full earlier in this rules window)" % (sc.get("aim") or "no aim", len(paths), "" if len(paths) == 1 else "s")) if short else ("%s (%s)" % (sc.get("aim") or "no aim", ", ".join(paths))) if sc else "none"
+    brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
+    link = " | chat: %s" % rec["link"] if valid_link(rec.get("link")) else (" | host: %s session %s" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
+    return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", scope, rec.get("last_script", "?"), when, brake, link)
+
+
+@footer_rule("THIS SESSION", "session")
+def _foot_this_session(why):
+    ctx("session", foot_session(), "shown", "this chat's own session line")
+    return "THIS SESSION: %s | %s" % (foot_session(), session_describe(foot_mine(), own=not _FOOT_CTX.get("full")))
+
+
+@footer_rule("WAITING_MSG", "waiting-msg")
+def _foot_waiting_msg(why):
+    wm = foot_mine()["waiting_msg"]
+    return "WAITING_MSG (session-level wait; Ctrl+C does not clear — break requires typing 'BREAK %s'): %s" % ((wm.get("mids") or ["WAIT"])[0], _format_wait_requirements(wm))
+
+
+@footer_rule("WAITING ON", "waiting")
+def _foot_waiting(why):
+    return "WAITING ON (blocked work to resume, never to drop silently): %s" % "; ".join("/%s held by %s%s since %s" % (w["path"], w["owner"], chat_link(w["owner"]), w.get("script") or "?") for w in foot_mine()["waiting"])
+
+
+@footer_rule("WAITING ON YOU", "owed-reply")
+def _foot_owed_reply(why):
+    out = []
+    for waiter, to, m in unanswered_reply_waits(foot_reg()):
+        if to == foot_session():
+            mins = int(max(0, time.time() - float(m.get("time") or time.time())) // 60)
+            out.append("WAITING ON YOU: %s%s is blocked until you reply to %s (\"%s\"), sent %s ago; an @MSG_ACK, even with a note or accepted, does not end its wait: answer with @MESSAGE %s | re %s <your answer> (a reply creates no wait of yours)" % (waiter, chat_link(waiter), m["id"], (m.get("text") or "")[:100], "%dm" % mins if mins < 120 else "%dh" % (mins // 60), waiter, m["id"]))
+    return out
+
+
+@footer_rule("DEADLOCK", "deadlock")
+def _foot_deadlock(why):
+    cur = foot_session()
+    return ["DEADLOCK (chats waiting on each other's files or replies, so none can finish): %s | chats: %s | tell the user; a chat that owes a reply sends it (@MESSAGE <chat> | re M-### <answer>); the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED]" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join(("a reply to " + p[4:]) if p.startswith("msg:") else "/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != cur)) for names, details in find_deadlocks(foot_reg()) if cur in names]
+
+
+@footer_rule("INHERITED", "inherited")
+def _foot_inherited(why):
+    return "INHERITED (the user set delegation to run automatically: these files and tasks were handed to this chat and are in its scope now; do each task, then @RETURN <chat> | <result>): %s" % "; ".join("from %s%s: %s (%s)" % (i["from"], chat_link(i["from"]), i["task"], ", ".join("/" + p for p in i["paths"][:4])) for i in foot_mine()["inherited"])
+
+
+@footer_rule("DELEGATED", "delegated")
+def _foot_delegated(why):
+    return "DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in foot_mine()["delegated"])
+
+
+@footer_rule("YOU ARE THE PROJECT'S GUIDE", "guide")
+def _foot_guide(why):
+    return "YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role"
+
+
+@footer_rule("GUIDE", "guided")
+def _foot_guided(why):
+    guide = foot_guide()
+    return "GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (guide, chat_link(guide))
+
+
+@footer_rule("LENT", "lent")
+def _foot_lent(why):
+    lt = foot_mine()["lent"]
+    return "LENT (this session's work is held by %s%s since %s: %s; it stays yours, so do not change those files; @RECLAIM takes it back after the user's answer at the terminal)" % (lt["to"], chat_link(lt["to"]), lt.get("since") or "?", ", ".join("/" + p for p in lt.get("paths", [])[:6]))
+
+
+@footer_rule("BORROWING", "borrowing")
+def _foot_borrowing(why):
+    return ["BORROWING (this chat holds %s's work: %s; it stays %s's: after each finished step record it with @MILESTONE <what is done>, so a lost chat leaves a trail; when done, @RETURN %s | <what was done>)" % (b["from"], ", ".join("/" + p for p in b.get("paths", [])[:6]), b["from"], b["from"]) for b in foot_mine().get("borrowed", [])]
+
+
+@footer_rule("MILESTONES", "milestones")
+def _foot_milestones(why):
+    recent = recent_milestones(foot_mine())
+    ctx("milestone", "%d recorded" % len(recent), "shown", "the last three from the past week")
+    return "MILESTONES (what chats that held this session's work recorded as done, a week at most): %s" % "; ".join("%s at %s: %s%s" % (m.get("by"), m.get("script") or "?", m.get("text", ""), evidence_text(m.get("evidence"))) for m in recent)
+
+
+@footer_rule("OTHER SESSIONS", "others")
+def _foot_others(why):
+    reg, cur, mine = foot_reg(), foot_session(), foot_mine()
+    others = sorted(((n, r) for n, r in reg.items() if n != cur), key=lambda kv: -kv[1].get("last_active", 0))
+    # Comment (decision): every footer used to list every registered session with its scope and address, a cost that grows with the number of chats and never shrinks (idle ones stayed); now a count and the names, and the full list only on request (@SESSIONS) or when this chat waits, holds delegated or inherited work, or is braked
+    if _FOOT_CTX.get("full") or mine.get("waiting") or mine.get("inherited") or mine.get("delegated") or mine.get("brake"):
+        ctx("session", "%d other(s)" % len(others), "shown", "in full: @SESSIONS asked, or this chat waits, holds delegated or inherited work, or is braked")
+        return ["OTHER SESSIONS (newest first)"] + ["  %s: %s" % (n, session_describe(r)) for n, r in others]
+    now = time.time()
+    active = sum(1 for _, r in others if now - r.get("last_active", 0) < ACTIVE_S)
+    names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
+    ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
+    return "OTHER SESSIONS: %d (%d active): %s%s%s" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else "")
+
+
 def print_sessions(current, full=False):
     SESSIONS_SHOWN[0] = True
     reg = load_json(sessions_path(), {})
     if not reg:
         return
-
-    def describe(rec, own=False):
-        age = time.time() - rec.get("last_active", 0)
-        when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago, IDLE (no script for days: the user may end it, or a chat may @TAKEOVER it)" % (age // 86400)
-        sc = rec.get("scope")
-        paths = (sc.get("paths") or []) if sc else []
-        # Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
-        short = bool(own and paths) and not gloss_due("THIS SESSION scope " + hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()[:8])
-        scope = ("%s (%d path%s, listed in full earlier in this rules window)" % (sc.get("aim") or "no aim", len(paths), "" if len(paths) == 1 else "s")) if short else ("%s (%s)" % (sc.get("aim") or "no aim", ", ".join(paths))) if sc else "none"
-        brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
-        link = " | chat: %s" % rec["link"] if valid_link(rec.get("link")) else (" | host: %s session %s" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
-        return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", scope, rec.get("last_script", "?"), when, brake, link)
-    if current in reg:
-        print("=== THIS SESSION: %s | %s ===" % (current, describe(reg[current], own=not full)))
-        ctx("session", current, "shown", "this chat's own session line")
-        if reg[current].get("waiting_msg"):
-            wm = reg[current]["waiting_msg"]
-            print("=== WAITING_MSG (session-level wait; Ctrl+C does not clear — break requires typing 'BREAK %s'): %s ===" % ((wm.get("mids") or ["WAIT"])[0], _format_wait_requirements(wm)))
-        if reg[current].get("waiting"):
-            print("=== WAITING ON (blocked work to resume, never to drop silently): %s ===" % "; ".join("/%s held by %s%s since %s" % (w["path"], w["owner"], chat_link(w["owner"]), w.get("script") or "?") for w in reg[current]["waiting"]))
-        for waiter, to, m in unanswered_reply_waits(reg):
-            if to == current:
-                mins = int(max(0, time.time() - float(m.get("time") or time.time())) // 60)
-                print("=== WAITING ON YOU: %s%s is blocked until you reply to %s (\"%s\"), sent %s ago; an @MSG_ACK, even with a note or accepted, does not end its wait: answer with @MESSAGE %s | re %s <your answer> (a reply creates no wait of yours) ===" % (waiter, chat_link(waiter), m["id"], (m.get("text") or "")[:100], "%dm" % mins if mins < 120 else "%dh" % (mins // 60), waiter, m["id"]))
-        for names, details in find_deadlocks(reg):
-            if current in names:
-                print("=== DEADLOCK (chats waiting on each other's files or replies, so none can finish): %s | chats: %s | tell the user; a chat that owes a reply sends it (@MESSAGE <chat> | re M-### <answer>); the chat that can finish its part first commits and releases (@SCOPE_END), or one hands the files the other waits for to it with @DELEGATE <chat> | <paths> | <task>; the others resume on [UNBLOCKED] ===" % ("; ".join("%s waits on %s for %s" % (a, b, ", ".join(("a reply to " + p[4:]) if p.startswith("msg:") else "/" + p for p in paths[:3])) for a, b, paths in details), ", ".join(n + chat_link(n) for n in names if n != current)))
-    if current in reg:
-        unsettled_clash_lines(reg, current)
-    mine = reg.get(current) or {}
-    if mine.get("inherited"):
-        print("=== INHERITED (the user set delegation to run automatically: these files and tasks were handed to this chat and are in its scope now; do each task, then @RETURN <chat> | <result>): %s ===" % "; ".join("from %s%s: %s (%s)" % (i["from"], chat_link(i["from"]), i["task"], ", ".join("/" + p for p in i["paths"][:4])) for i in mine["inherited"]))
-    if mine.get("delegated"):
-        print("=== DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): %s ===" % "; ".join("%s%s has %s (%s)" % (d["to"], chat_link(d["to"]), ", ".join("/" + p for p in d["paths"][:4]), d["task"]) for d in mine["delegated"]))
-    guide = next((n for n, r in reg.items() if r.get("role") == "guide"), None)
-    if guide and guide == current:
-        print("=== YOU ARE THE PROJECT'S GUIDE: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>); @GUIDE off ends the role ===")
-    elif guide:
-        print("=== GUIDE: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the guide cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work ===" % (guide, chat_link(guide)))
-    if mine.get("lent"):
-        lt = mine["lent"]
-        print("=== LENT (this session's work is held by %s%s since %s: %s; it stays yours, so do not change those files; @RECLAIM takes it back after the user's answer at the terminal) ===" % (lt["to"], chat_link(lt["to"]), lt.get("since") or "?", ", ".join("/" + p for p in lt.get("paths", [])[:6])))
-    for b in mine.get("borrowed", []):
-        print("=== BORROWING (this chat holds %s's work: %s; it stays %s's: after each finished step record it with @MILESTONE <what is done>, so a lost chat leaves a trail; when done, @RETURN %s | <what was done>) ===" % (b["from"], ", ".join("/" + p for p in b.get("paths", [])[:6]), b["from"], b["from"]))
-    recent = [m for m in mine.get("milestones", []) if time.time() - m.get("time", 0) < 7 * 86400][-3:]
-    if recent:
-        print("=== MILESTONES (what chats that held this session's work recorded as done, a week at most): %s ===" % "; ".join("%s at %s: %s%s" % (m.get("by"), m.get("script") or "?", m.get("text", ""), evidence_text(m.get("evidence"))) for m in recent))
-        ctx("milestone", "%d recorded" % len(recent), "shown", "the last three from the past week")
-    older = len(mine.get("milestones", [])) - len(recent)
-    if older > 0:
-        ctx("milestone", "%d older" % older, "held back", "older than a week or before the last three")
-    others = sorted(((n, r) for n, r in reg.items() if n != current), key=lambda kv: -kv[1].get("last_active", 0))
-    if others:
-        # Comment (decision): every footer used to list every registered session with its scope and address, a cost that grows with the number of chats and never shrinks (idle ones stayed); now a count and the names, and the full list only on request (@SESSIONS) or when this chat waits, holds delegated or inherited work, or is braked
-        if full or mine.get("waiting") or mine.get("inherited") or mine.get("delegated") or mine.get("brake"):
-            print("=== OTHER SESSIONS (newest first) ===")
-            for n, r in others:
-                print("  %s: %s" % (n, describe(r)))
-            ctx("session", "%d other(s)" % len(others), "shown", "in full: @SESSIONS asked, or this chat waits, holds delegated or inherited work, or is braked")
-        else:
-            now = time.time()
-            active = sum(1 for _, r in others if now - r.get("last_active", 0) < ACTIVE_S)
-            names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
-            print("=== OTHER SESSIONS: %d (%d active): %s%s%s ===" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else ""))
-            ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
+    _FOOT_CTX.update(session=current, reg=reg, full=full)
+    try:
+        footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
+        if current in reg:
+            unsettled_clash_lines(reg, current)
+        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S GUIDE", "GUIDE", "LENT", "BORROWING", "MILESTONES")
+        mine = reg.get(current) or {}
+        older = len(mine.get("milestones", [])) - len(recent_milestones(mine))
+        if older > 0:
+            ctx("milestone", "%d older" % older, "held back", "older than a week or before the last three")
+        footer_rules_print("OTHER SESSIONS")
+    finally:
+        _FOOT_CTX.clear()
 
 CURRENT_SESSION = None
 SESSIONS_SHOWN = [False]
@@ -15694,6 +15769,76 @@ def _sig_git_policy():
 def _sig_loop():
     n = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("idle_runs", 0) if CURRENT_SESSION else 0
     return ("%d footer-only scripts in a row" % n) if n >= LOOP_AT else ""
+
+
+@signal("session", "this chat has a harness session")
+def _sig_session():
+    return "this chat has session %s" % foot_session() if foot_session() in foot_reg() else ""
+
+
+@signal("waiting-msg", "this session waits for a message (@WAIT_MSG), broken only by typing BREAK at the terminal")
+def _sig_waiting_msg():
+    return "this session waits for a message" if foot_mine().get("waiting_msg") else ""
+
+
+@signal("waiting", "this session waits for files or a scope another chat holds")
+def _sig_waiting():
+    return "this session waits on another chat's files" if foot_mine().get("waiting") else ""
+
+
+@signal("owed-reply", "another chat is blocked until this one replies to its message")
+def _sig_owed_reply():
+    reg, cur = foot_reg(), foot_session()
+    return "another chat waits for this one's reply" if cur in reg and any(to == cur for _, to, _ in unanswered_reply_waits(reg)) else ""
+
+
+@signal("deadlock", "this chat is in a circle of chats waiting on each other")
+def _sig_deadlock():
+    reg, cur = foot_reg(), foot_session()
+    return "chats wait on each other in a circle" if cur in reg and any(cur in names for names, _ in find_deadlocks(reg)) else ""
+
+
+@signal("inherited", "files and tasks were handed to this chat to finish and return")
+def _sig_inherited():
+    return "this chat holds inherited work" if foot_mine().get("inherited") else ""
+
+
+@signal("delegated", "this chat handed files to other chats, which return them")
+def _sig_delegated():
+    return "this chat handed work to other chats" if foot_mine().get("delegated") else ""
+
+
+@signal("guide", "this chat is the project's guide")
+def _sig_guide():
+    return "this chat is the project's guide" if foot_guide() and foot_guide() == foot_session() else ""
+
+
+@signal("guided", "another chat is the project's guide")
+def _sig_guided():
+    g = foot_guide()
+    return ("%s is the project's guide" % g) if g and g != foot_session() else ""
+
+
+@signal("lent", "another chat holds this session's work")
+def _sig_lent():
+    return "this session's work is lent" if foot_mine().get("lent") else ""
+
+
+@signal("borrowing", "this chat holds another session's work")
+def _sig_borrowing():
+    return "this chat borrows another session's work" if foot_mine().get("borrowed") else ""
+
+
+@signal("milestones", "chats that held this session's work recorded milestones in the past week")
+def _sig_milestones():
+    return "milestones recorded this week" if recent_milestones(foot_mine()) else ""
+
+
+@signal("others", "other sessions are registered in this project")
+def _sig_others():
+    reg, cur = foot_reg(), foot_session()
+    n = sum(1 for k in reg if k != cur)
+    return ("%d other session%s" % (n, "" if n == 1 else "s")) if n else ""
 LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
 LAYER_GO = ("next", "back", "first", "discard")
 
