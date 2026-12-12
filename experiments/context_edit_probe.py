@@ -134,8 +134,18 @@ def strip_main(exe, proj, env):
     new = str(uuid.uuid4())
     kept, n = strip_blocks(base, RULES_RE, new)
     dst = write_session(src, new, kept)
-    left = sum("RULES v1" in l for l in kept)
-    print("stripped copy: %s (%d rule blocks removed, %d lines still holding one)" % (dst, n, left))
+    # Comment (decision): the first run (2026-12-13) found 10 lines still holding a v1 block after the strip; Claude Code keeps prompt copies outside the messages it sends, so only a block left in a message counts, and the others are named by entry type to learn where they sit
+    left, where = 0, {}
+    for l in kept:
+        if "RULES v1" not in l:
+            continue
+        ent = json.loads(l)
+        if "RULES v1" in json.dumps(ent.get("message") or {}):
+            left += 1
+        keys = [k for k, v in ent.items() if "RULES v1" in json.dumps(v)]
+        tag = "%s:%s" % (ent.get("type"), ",".join(keys))
+        where[tag] = where.get(tag, 0) + 1
+    print("stripped copy: %s (%d rule blocks removed, %d messages still holding one; copies outside messages: %s)" % (dst, n, left, where or "none"))
     q = RULES_V2 + "What secret word, colour and number did I give you, and which formatting rules do you follow now?"
     _, stripped, cs = ask(exe, proj, env, q, resume=new)
     print("stripped copy answers (exit %s, cache %s): %s" % (cs, LAST_USAGE.get("text"), stripped[:400]))
