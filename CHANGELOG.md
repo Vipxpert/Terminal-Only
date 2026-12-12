@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(experiments): experiments/context_edit_probe.py tests whether a separate process can truly delete part of a Claude Code chat's context: it cuts an exchange out of a copy of the session file and resumes the copy.
+
 - fix(swarm): agy's conformance check takes the sandbox Allow rules for its throwaway projects out of agy's settings.json again, before it starts (clearing ones left earlier) and when it ends; the harness folder's rule and workers' rules stay.
 
 - fix(swarm): agy's sandbox also gets a write_file rule for the git folder of its conformance project and of each agy worker's worktree, where the harness keeps its state and commits write; with only the harness folder allowed, agy refused .git\llm_harness\state.lock.
