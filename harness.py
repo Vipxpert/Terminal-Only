@@ -4175,8 +4175,8 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
     sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
@@ -12017,7 +12017,7 @@ def harness_states_line():
     else:
         copy = "at once while the terminal is in front, otherwise asks"
     fetch = env.get("LLM_HARNESS_FETCH", "60").strip().lower()
-    return "=== HARNESS STATES (this machine, this project): stewardship %s | auto-copy of the output: %s | upstream fetch: %s%s ===" % ("on" if steward_on() else "off", copy, "off" if fetch == "off" else "at most every %s s" % fetch, " | AUTO status line ON" if auto_on() else "")
+    return "=== HARNESS STATES (this machine, this project): stewardship %s | auto-copy of the output: %s | upstream fetch: %s%s ===" % ("on" if steward_on() else "off", copy, "off" if fetch == "off" else "at most every %s s" % fetch, " | AUTO status line ON" if auto_on() else "") + (" | step mode ON" if step_on() else "")
 
 def auto_path():
     return os.path.join(HARNESS_DIR, "auto.json")
@@ -12392,6 +12392,37 @@ def steward_cli():
         save_json(steward_path(), {"on": word == "on"})
     on = steward_on()
     print("PROJECT STEWARDSHIP IS %s for %s on this machine: the backlog and review rule [L1-Steward] %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "is printed in every footer" if on else "is not printed"))
+
+def step_path():
+    return os.path.join(HARNESS_DIR, "step.json")
+
+
+def step_on():
+    """True when the user switched step mode on for this project on this machine (--step on): the AI stops after each request; off, the default, it goes on through the backlog by itself ([L1-Pace])."""
+    # Comment (decision): owner 2026-12-12: going on until only the user's decisions are left is the default and stopping after each request is the alternative, since having to ask "anything left?" after every piece was the friction
+    if not HARNESS_DIR:
+        return False
+    try:
+        return bool((load_json(step_path(), {}) or {}).get("on"))
+    except (TypeError, AttributeError, OSError):
+        return False
+
+
+def step_cli():
+    """User-only command: harness.py --workspace <folder> --step [on | off]. Step mode on makes the AI stop after each request ([L1-Pace] for step); off, the default, it goes on through the backlog by itself. Per project on this machine; a script can never run it."""
+    args = sys.argv[1:]
+    i = args.index("--step")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    err = enter_workspace(arg_value("--workspace"))
+    if err or word not in ("", "on", "off"):
+        print("usage: harness.py --workspace <project folder> --step [on | off]" + ((" | " + err) if err else ""))
+        return
+    if word:
+        os.makedirs(HARNESS_DIR, exist_ok=True)
+        save_json(step_path(), {"on": word == "on"})
+    on = step_on()
+    print("STEP MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the AI stops after each request and names the next step" if on else "the AI goes on through the backlog by itself and stops only for your decisions"))
+
 
 def shift_paths(reg, frm, to, paths, aim=None):
     """Move scope entries from one session to another (a loan going out, moving on or coming back); the giver's uncommitted work in them is recorded as handed over, as a delegation does. Call inside state_lock."""
@@ -16016,7 +16047,7 @@ def _sig_campaign_running():
 
 
 # ---- end of the signal table ----
-LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward")
+LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep")
 LAYER_GO = ("next", "back", "first", "discard")
 
 
@@ -16780,7 +16811,7 @@ def print_footer_body(state):
         found = re.findall(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$", rules_text)
         briefs = {tag: ([c.strip().lower() for c in conds.split(",")], brief) for tag, conds, brief in re.findall(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$", rules_text)}
         modes = {"git": "git", "nogit": "nogit", "no-git": "nogit"}
-        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
+        rules = [(tag, body) for tag, cond, body in found if not cond or (bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else step_on() if cond.lower() == "step" else (not step_on()) if cond.lower() == "nostep" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
         index = case_index(l1_cases(rules_text))
         if index:
             rules.append(("[L1-Cases]", index))
@@ -19870,7 +19901,7 @@ def menu_allowlist():
 
 def menu_settings():
     """The switches that are kept per project on this machine."""
-    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"))
+    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"))
     while True:
         print("\n  settings for this project on this machine:")
         for key, flag, cli, on, label in switches:
@@ -20516,7 +20547,7 @@ def print_cli_help(shell, unknown=()):
                  "--menu   the interactive menu (also a bare call at a terminal)",
                  "--version"):
         print("  %s %s" % (call, line))
-    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --auto, --compact, --confirm-verdict <path> [<session>]")
+    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --step, --auto, --compact, --confirm-verdict <path> [<session>]")
 
 
 def arg_value(name):
@@ -20581,6 +20612,8 @@ def main():
         return check_cli()
     if "--steward" in sys.argv[1:]:
         return steward_cli()
+    if "--step" in sys.argv[1:]:
+        return step_cli()
     if "--auto" in sys.argv[1:]:
         return auto_cli()
     if "--compact" in sys.argv[1:]:

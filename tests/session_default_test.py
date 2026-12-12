@@ -31,7 +31,7 @@ def main():
     check("the first script names its session", "THIS SESSION: alpha" in out, out)
     out = run("ag1", "@SCRIPT [P: look again]\n@GREP zz_marker\n")
     check("a script without @SESSION from the same chat continues that session and says so", "continuing this chat's session alpha" in out and "THIS SESSION: alpha" in out, out)
-    check("it does not print the standing rules again in the same prompt", "[L1-Scope] Current request ONLY" not in out, out)
+    check("it does not print the standing rules again in the same prompt", "[L1-Scope] Current request first" not in out, out)
     out = run("ag2", "@SCRIPT [P: other chat]\n@GREP zz_marker\n")
     check("a script without @SESSION from another chat takes no session", "continuing this chat's session" not in out and "THIS SESSION: alpha" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)

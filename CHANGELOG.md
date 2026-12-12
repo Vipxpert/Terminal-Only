@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): going on is the default: a new [L1-Pace] rule tells the AI, once the request is done, to go on in the same turn through the backlog, its own Todo notes and the follow-ups it found, one committed slice each, and to stop only for a decision only the user can make, a blocker, or when nothing with one sensible answer is left; [L1-Scope] no longer says "Current request ONLY"; step mode, the alternative, is the user's switch per project on this machine (--step on, or menu 7 settings) and swaps in a rule that stops after each request
+
 - feat(cases): the harness opens a case by itself: a case line may name signals of the signal table ('(top; opens on: deadlock, work-inherited, ...)'), and while one holds the footer prints '[CASE OPENED] ... since <reason>' and the case, once per rules window, as @HELP CASE would; coordination opens on an unsettled clash, a deadlock, inherited or delegated work and a guide, coordination-borrow on lent or borrowed work
 
 - test: msg_receipts_test no longer hangs: its messages say '| wait none', since a message waits for a reply by default and the test drives its waits with @WAIT_MSG; its chat flow drops the host chat's markers too; milestone_test and borrow_test take a relative harness path; the backlog drops three finished items and the layered-engine audit keeps only what is left
