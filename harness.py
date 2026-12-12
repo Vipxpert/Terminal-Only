@@ -19950,6 +19950,8 @@ def main():
             print("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.")
             return print_footer(None)
     state = load_state()
+    # Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
+    review_wait()
     trusted = trust_for(P["session"])
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
@@ -20063,7 +20065,6 @@ def main():
         assign_number(P, state)
         assigned = True
         print("  [ASSIGNED] " + P["id"])
-        review_wait()
     elif P["num"] <= state["last_num"]:
         prior = find_run(P["num"])
         same = bool(prior) and prior.get("key") == payload_key(raw_txt)

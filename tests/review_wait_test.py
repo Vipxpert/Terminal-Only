@@ -48,6 +48,9 @@ def main():
     except RuntimeError:
         pass
     check("a keep that fails still clears its mark", key not in (m.load_json(m.review_busy_path(), {}) or {}))
+    import inspect
+    src = inspect.getsource(m.main)
+    check("a run waits for the keep before it reads its trust, and only once", src.count("review_wait()") == 1 and src.index("review_wait()") < src.index('trusted = trust_for(P["session"])'))
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

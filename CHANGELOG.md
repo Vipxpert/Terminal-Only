@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a chat's run waits for the user's keep before it reads its trust; it waited after, so it still ran as NOT TRUSTED and its @RUN went to the desk
+
 - fix(trust): a project on a network drive (sshfs, a mapped or UNC drive) gets no sandbox and Docker is not started, since Docker Desktop cannot mount it; trust used to start Docker, wait, and only then fall back (Gemini's report)
 
 - fix(trust): a keep with c or p in --trust review switches trust off for its merge, push and install and then on again; a chat's run that arrived in that moment saw NOT TRUSTED and an unpushed commit, and its chat told the owner they had pressed k; the keep is now marked while it runs and such a run waits for it (up to two minutes, [WAITED Ns]) or says the review is still running
