@@ -10652,7 +10652,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     os.makedirs(os.path.dirname(log), exist_ok=True)
     host_log = None
     if host == "antigravity" and not override:
-        host_log = os.path.join(os.path.dirname(log), name + ".agy.log")
+        host_log = os.path.abspath(os.path.join(os.path.dirname(log), name + ".agy.log"))
         cmd[1:1] = ["--log-file", host_log]
     roster = load_json(swarm_path(), {}) or {}
     entry = {"leader": me, "aim": aim, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
@@ -11036,14 +11036,18 @@ SWARM_UNCLAIMED_PROMPT = ("Your last run ended while your first harness script w
 def swarm_host_conversation(w):
     """The conversation id an antigravity worker's own log (agy --log-file) names, or None: agy writes it before the model runs, so a run cut short before the worker claimed its session still leaves the id to resume."""
     # Comment (workaround): antigravity trial 2026-12-13: agy -p backgrounded the worker's slow first harness run (an SSHFS drive), ended the turn and exited, so the worker never claimed its session and the leader had nothing to resume; agy's own log held the conversation id ("Print mode: conversation=<id>, sending message")
-    if w.get("host") != "antigravity" or not w.get("host_log"):
+    if w.get("host") != "antigravity":
         return None
-    try:
-        with open(w["host_log"], encoding="utf-8", errors="replace") as f:
-            hits = AGY_CONVERSATION_RE.findall(f.read())
-    except OSError:
-        return None
-    return hits[-1] if hits else None
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w4): the --log-file path was relative to the leader's folder while agy ran in the worktree, where .git is a file, so agy wrote its log to stderr, which lands in the worker's output log; look there too
+    for path in (w.get("host_log"), w.get("log")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                hits = AGY_CONVERSATION_RE.findall(f.read())
+        except (OSError, TypeError):
+            continue
+        if hits:
+            return hits[-1]
+    return None
 
 
 def swarm_unclaimed_dead(name):

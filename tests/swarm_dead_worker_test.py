@@ -77,5 +77,13 @@ cmd = spawned[-1] if spawned else []
 check("waking it resumes that conversation, keeping agy's log", r is True and "b8c5acf3-0cdf-4d04-a3d1-de10655c1e91" in cmd and cmd[1:3] == ["--log-file", agy_log], (out, cmd))
 check("and asks it to send its first script again in the foreground", any("first harness script" in a and "in the foreground" in a for a in cmd) and "to send its first harness script again" in out, (out, cmd))
 check("the worker prompt asks for foreground harness runs", "never as a background command" in hh.SWARM_PROMPT)
+out_log = os.path.join(ws, "w4.log")
+with open(out_log, "w", encoding="utf-8") as f:
+    f.write("I1213 17:17:09.245654 1 session.go:221] Print mode: conversation=20ae6577-71c8-45a9-bb6c-701caf13106d, sending message\nroot agent idle; waiting for 1 background task(s) to finish\n")
+roster["w4"] = {"leader": "lead", "state": "running", "pid": 0, "worktree": tempfile.mkdtemp(prefix="dead-worker-wt4-"), "log": out_log, "host": "antigravity", "host_log": os.path.join("nowhere", "w4.agy.log")}
+with open(hh.swarm_path(), "w") as f:
+    json.dump(roster, f)
+r, out = capture(hh.swarm_wake, "lead", "w4")
+check("with agy's own log missing, the id in the worker's output log resumes it", r is True and "20ae6577-71c8-45a9-bb6c-701caf13106d" in spawned[-1], (out, spawned[-1]))
 print("swarm dead worker: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
