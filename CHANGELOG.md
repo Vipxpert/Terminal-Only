@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(footer): script numbers are shared by every session of a project, so a footer line (NUMBERS SKIPPED) names the numbers other sessions took since this session's last script, and the compaction rule counts a jump as a sign of lost history only without that line; a live worker saw 1311 then 1314 for that reason alone.
+
 - fix(brief): the once-per-chat workflow brief carries only the [L1-Harness] rule of the chat's own mode; a live claude-code worker got the hand-pasted chat's rule, with its fixed 11-part reply, three parts before the agent rule that replaces it.
 - fix(swarm): a worker's watcher window waits up to 30 seconds for the worker to reach the roster instead of saying "No worker named ..." when @SPLIT opens it first.
 

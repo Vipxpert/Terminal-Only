@@ -5987,6 +5987,7 @@ def touch_session(P):
                     rc, n, _ = run_git(["rev-list", "--count", "%s..HEAD" % h["head"]])
                     moved = "%s new commit(s) on %s" % (n, br) if rc == 0 and br == h.get("branch") else "the checkout moved from %s at %s to %s at %s" % (h.get("branch"), h["head"][:7], br, now[1][:7])
                     print("=== SINCE THE HANDOFF: %s; check them before trusting the brief ===" % moved)
+        SESSION_GAP["prev"], SESSION_GAP["now"] = rec.get("last_script"), P["id"]
         rec["last_active"], rec["last_script"] = time.time(), P["id"]
         rec["runs"] = rec.get("runs", 0) + 1
         rec["idle_runs"] = rec.get("idle_runs", 0) + 1 if idle_script(P) else 0
@@ -17463,11 +17464,30 @@ def layer_rule_go(op, key, r):
         print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
 
 
+SESSION_GAP = {}
+
+
+def script_gap_note(prev, now):
+    """A footer line when numbers between this session's previous script and this one went to other sessions: numbers are shared by the whole project, so the chat does not read the jump as lost history."""
+    # Comment (decision): the compaction rule counts jumping script numbers as a sign of lost history, and a live worker saw 1311 -> 1314 only because other sessions ran in between (2026-12-13)
+    m, n = re.search(r"(\d+)$", str(prev or "")), re.search(r"(\d+)$", str(now or ""))
+    if not (m and n):
+        return ""
+    prev, now = int(m.group(1)), int(n.group(1))
+    if now - prev < 2:
+        return ""
+    skipped = str(prev + 1) if now - prev == 2 else "%d-%d" % (prev + 1, now - 1)
+    return "=== NUMBERS SKIPPED: %s went to other sessions of this project (script numbers are shared); this session's previous script was %d, so the jump is no lost history ===" % (skipped, prev)
+
+
 def print_footer_body(state):
     """Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode."""
     repeat = False
     if state is not None:
         print("\n=== NEXT SCRIPT NUMBER: %d ===" % (state["last_num"] + 1))
+        gap = script_gap_note(SESSION_GAP.get("prev"), SESSION_GAP.get("now"))
+        if gap:
+            print(gap)
         if PING_ONLY:
             return
         if CURRENT_PART and CURRENT_PART[0] < CURRENT_PART[1]:
