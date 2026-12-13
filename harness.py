@@ -7698,6 +7698,21 @@ def swarm_watch_status(w, rd, inflight):
     return "idle: its run ended; waits for a leader message (%ds)" % ago
 
 
+def swarm_pace_line(w, now=None):
+    """A leader's line on one worker: what it does now and how long its scripts take, so a slow worker is not taken for a stuck one."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): over SSHFS each worker script took 45 to 56 s and the whole task about 4.5 minutes; the leader saw no new script for 3 minutes, called the worker stuck and stopped checking, though it reported a minute later
+    now = time.time() if now is None else now
+    rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+    infl = load_json(os.path.join(w.get("git_dir") or "", "llm_harness", "inflight.json"), {}) or {}
+    marks = sorted(os.path.getmtime(os.path.join(rd, f)) for f in (os.listdir(rd) if os.path.isdir(rd) else []) if f.endswith(".json") and not f.startswith("side_"))
+    status = swarm_watch_status(w, rd, infl)
+    begun = w.get("resumed") or w.get("started") or (marks[0] if marks else now)
+    if not marks:
+        return "%s; no script finished yet, %ds after it started (a first script, the handshake, can take a minute or more)" % (status, now - begun)
+    each = max(1.0, (marks[-1] - begun) / len(marks))
+    return "%s; %d script(s) finished, about %ds each including its thinking, the last %ds ago: before calling it stuck, wait at least %ds with no new script" % (status, len(marks), each, now - marks[-1], max(120, 3 * each))
+
+
 def swarm_watch_all_open(roster):
     """The combined watcher window (--swarm-watch with no worker named), opened once two or more workers are open, so the owner follows them all in one place; one per project, reused while it runs. -> its process id, or None."""
     # Comment (decision): the owner asked for one window that combines every worker's watch once there are two or more (2026-12-09)
@@ -11886,9 +11901,15 @@ def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text
             for m in store.get("msgs", []):
                 if m.get("key") == key:
                     return m["id"], True
+        # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w10, w12): a worker whose @MESSAGE command ran for about 50 s over SSHFS sent its report again under a new script, so the leader got the same report twice; a message nearly the same as one still unread by the same receiver, from the same sender within SAME_MESSAGE_S, is that message
+        now = time.time()
+        for m in reversed(store.get("msgs", [])):
+            if (_norm_ws(m.get("from_ws") or "") == _norm_ws(from_ws) and m.get("from_session") == from_session and _norm_ws(m.get("to_ws") or "") == _norm_ws(to_ws)
+                    and (m.get("to_session") or "").lower() == to_session.lower() and (m.get("receipt") or {}).get("state") == "queued"
+                    and now - (m.get("time") or 0) < SAME_MESSAGE_S and same_message(m.get("text") or "", text)):
+                return m["id"], True
         store["seq"] = int(store.get("seq", 0)) + 1
         mid = "PM-%03d" % store["seq"]
-        now = time.time()
         rec = {
             "id": mid,
             "from_ws": os.path.abspath(from_ws),
@@ -11905,6 +11926,16 @@ def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text
         store["msgs"] = (store.get("msgs", []) + [rec])[-500:]
         save_json(peer_messages_path(), store)
         return mid, False
+
+SAME_MESSAGE_S = 1800
+
+
+def same_message(a, b):
+    """Two message texts that say the same thing: equal once case, punctuation and spacing are set aside, or at least 85% alike."""
+    import difflib
+    na, nb = [" ".join(re.sub(r"[^\w]+", " ", t.lower()).split()) for t in (a, b)]
+    return na == nb or difflib.SequenceMatcher(None, na, nb).ratio() >= 0.85
+
 
 def mark_peer_message_delivered(ids):
     if not ids:
@@ -12610,6 +12641,11 @@ def print_ping(P):
             print("    [%s] %s -> %s" % (m["id"], m["text"][:60], summary))
     if not incoming and not sent:
         print("  no messages or receipts")
+    mine = {n: w for n, w in (load_json(swarm_path(), {}) or {}).items() if w.get("leader") == me and w.get("state") in ("running", "paused")}
+    if mine:
+        print("  Your workers:")
+        for n, w in sorted(mine.items()):
+            print("    %s: %s" % (n, swarm_pace_line(w)))
 
 def send_messages(P):
     """@MESSAGE, @SCOPE_REQUEST and @BRAKE: notes this session writes for another one, delivered once on that session's next run."""

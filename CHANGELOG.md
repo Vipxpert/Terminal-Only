@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): a leader's @PING lists its running workers with what each does now, how many scripts it finished, about how long each took, and how long to wait before calling it stuck; over SSHFS a worker's scripts took about 50 s each and a leader called a working worker stuck after 3 minutes.
+- fix(messages): a message nearly the same (85% alike, or equal once case and punctuation are set aside) as one its receiver has not read yet, from the same sender within 30 minutes, is that message and is not queued again; an antigravity worker that sent its slow @MESSAGE again reached its leader twice.
+
 - fix(context): in the experimental context mode a run that outlives the hold time (20 s) writes what it has and then holds the rest again, so its footer is still paged within what is left of the host's limit; before, it streamed the rest, and a 25-second @L1_REFRESH run printed a 38 KB footer of which the chat saw a 2 KB preview. `tests/l1_refresh_size_test.py` checks @L1_REFRESH runs, with and without a spill, stay under 25,000 characters.
 
 - test(context): `tests/context_parity_test.py` runs the same chat in the classic and the experimental context mode and fails when any section, tag, note or knowledge entry the classic chat received never reaches the experimental one (in its runs or through @MORE), so a part of the output that the experimental mode drops shows up without anyone remembering to look for it.
