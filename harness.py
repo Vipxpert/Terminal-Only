@@ -8363,17 +8363,25 @@ def recommend_path():
     return os.path.join(home_dir(), "review_recommend.json")
 
 
-def save_recommendation(tkey, branch, rkey, why, session):
-    """Keep the chat's recommended answer for one checkpoint branch; a new checkpoint has a new branch, so an old recommendation never shows on it."""
+def branch_head(branch):
+    rc, out, _ = run_git(["rev-parse", "--verify", "-q", "refs/heads/" + branch])
+    return out.strip() if rc == 0 else ""
+
+
+def save_recommendation(tkey, branch, rkey, why, session, head=""):
+    """Keep the chat's recommended answer for one checkpoint branch and the commit it was given for; a new checkpoint has a new branch, and a later commit a new head, so an old recommendation never shows on either."""
     data = load_json(recommend_path(), {}) or {}
-    data[tkey] = {"branch": branch, "key": rkey, "why": why, "session": session, "at": time.time()}
+    data[tkey] = {"branch": branch, "key": rkey, "why": why, "session": session, "at": time.time(), "head": head}
     os.makedirs(home_dir(), exist_ok=True)
     save_json(recommend_path(), data)
 
 
 def review_recommendation(tkey, branch):
     rec = (load_json(recommend_path(), {}) or {}).get(tkey) or {}
-    return rec if rec.get("branch") == branch and rec.get("key") in REVIEW_RECOMMEND_KEYS else None
+    if rec.get("branch") != branch or rec.get("key") not in REVIEW_RECOMMEND_KEYS:
+        return None
+    # Comment (invariant): a recommendation is for the commits the chat had made when it gave it; one saved before a later commit would show under work it never saw
+    return rec if not rec.get("head") or rec["head"] == branch_head(branch) else None
 
 
 def desk_recommend(P, args):
@@ -8387,7 +8395,12 @@ def desk_recommend(P, args):
     if not cp:
         print("  [REFUSED] @DESK --recommend: this project has no checkpoint to review. Nothing changed.")
         return False
-    save_recommendation(trust_key(), cp["branch"], got[0], got[1], P.get("session") or "")
+    head = branch_head(cp["branch"])
+    # Comment (workaround): the owner answered a review before the chat's '@DESK --recommend' arrived; that script waited for the keep, then saved its words on the new, still empty checkpoint, and the next review showed them under different work (three times, 2026-12-14)
+    if not head or head == cp.get("base_sha"):
+        print("  [NOT RECOMMENDED] %s has no commit to review yet: the review this was meant for has ended (the user already answered it), so nothing was saved; recommend again after your next commit" % cp["branch"])
+        return False
+    save_recommendation(trust_key(), cp["branch"], got[0], got[1], P.get("session") or "", head)
     print("  [RECOMMENDED] the review of %s now shows '%s' as your recommendation%s; the user still chooses" % (cp["branch"], got[0], (": " + got[1]) if got[1] else ""))
     return True
 

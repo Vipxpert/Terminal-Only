@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a chat's `@DESK --recommend` belongs to the commit it was given for: one that arrives after the user already answered the review (its checkpoint has no commit yet) is refused instead of showing under the next review's different work, and a later commit hides an older one.
+
 - perf(swarm): a swarm worker's footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' unmerged branches, the work-tree check) and asks git status once, down from 12-13 git calls to about 5; inside agy's sandbox on an SSHFS drive each git call cost 1-4 s (swarm_smoke_w16).
 
 - feat(swarm): a swarm worker's slow footer also names its slowest git calls, with their time and exit code, in its timing log; inside agy's sandbox 12 footer git calls still took 20-24 s (swarm_smoke_w15).
