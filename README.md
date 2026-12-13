@@ -285,7 +285,7 @@ Before a first swarm, three things must hold, and the harness refuses `@SPLIT ..
 2. **The leader chat has the leader role.** It sends `@ROLE leader` once. A session that holds files cannot become the leader, and only you can change a role it already picked.
 3. **The worker's host passed its conformance check on this machine.** Setup and every update at the terminal (run.cmd, run.sh, the menu's `u`) show each host's verdict and offer the ones not ready (a list you declined is not offered again until it changes); the menu's `o` offers them any time and also switches between the full and minimal install; and `python harness.py --swarm-hosts` does it any time: for each of `claude-code`, `codex`, `opencode` and `antigravity` it installs a missing program when you agree, runs the check, and when the program is not signed in opens its sign-in right there and checks again. A host that passed before is skipped (`--recheck` checks it again). On Windows, Claude Code, Codex and Antigravity's `agy` install with their makers' own installers; OpenCode installs with npm (`@opencode/cli`, its V2 program), so it needs Node.js. Codex workers run with its `workspace-write` sandbox and no approval stops, OpenCode workers with `--auto`.
 
-A worker whose run has ended keeps its state: the leader's next `@MESSAGE` wakes it, resumed in its own host session with its context, worktree and branch as they were (in the [experimental context mode](#experimental-context-mode-off-by-default), on a trimmed copy of that session). `@BRAKE <name> | resume` does the same for a paused worker.
+A worker whose run has ended keeps its state: the leader's next `@MESSAGE` wakes it, resumed in its own host session with its context, worktree and branch as they were (with `--session-surgery on`, on a trimmed copy of that session; see [Experimental context mode](#experimental-context-mode-off-by-default)). `@BRAKE <name> | resume` does the same for a paused worker.
 
 ### Experimental context mode (off by default)
 
@@ -293,9 +293,9 @@ Still being tried, so it is a switch: `python harness.py --experimental-context 
 
 - **No output passes the host's tool-output limit.** Past about 30,000 characters Claude Code shows the AI only a short preview, so a big output was as good as lost. A run's output is now held and written once at the end. A new chat's first brief (the syntax card and the workflow, about 80,000 characters) comes in parts with its next runs, and results that would still be too big are cut at a line with an `OUTPUT CUT` note: the footer stays whole, and `@MORE` gives the rest part by part. A run still going after 20 seconds streams the rest as it comes.
 - **Only rules that never change ride on compaction awareness.** Your notes print on each prompt's first run instead of hiding behind the compact rules line, so a note you change mid-session always reaches the chat.
-- **Swarm workers wake on a trimmed copy.** A Claude Code worker woken by its leader resumes on a copy of its session with the old rule prints cut; the original stays for a rollback.
-
 With it off, the harness behaves as before. How it was tested, and its limits: [docs/context-surgery.md](docs/context-surgery.md).
+
+The swarm compactor, which edits a model's context rather than only what the harness prints, has a switch of its own: `python harness.py --session-surgery off|shadow|on`. In `shadow`, the default, each time a leader wakes a Claude Code worker the harness works out how much of the worker's session a cut of old rule prints would remove and logs it, then resumes the original session untouched; `--session-surgery report` sums up what it would have saved. `on` resumes the worker on the trimmed copy (the original stays for a rollback); `off` does neither.
 
 ### The desk tab (Windows)
 

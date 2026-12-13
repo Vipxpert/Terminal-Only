@@ -5791,7 +5791,7 @@ def experimental_context_path():
 
 
 def experimental_context():
-    """The experimental context mode, OFF by default, switched per machine with --experimental-context on|off (menu 7): agent-mode output held and paged under the host's limit (the brief in parts, results cut for @MORE), the user's notes on each prompt's first run instead of behind the compact L1 anchor, and the swarm compactor. LLM_HARNESS_EXPERIMENTAL_CONTEXT=1 or 0 overrides it (tests)."""
+    """The experimental context mode, OFF by default, switched per machine with --experimental-context on|off (menu 7): agent-mode output held and paged under the host's limit (the brief in parts, results cut for @MORE) and the user's notes on each prompt's first run instead of behind the compact L1 anchor; it changes only what the harness prints (the swarm compactor, which edits a worker's context, has its own switch: session_surgery). LLM_HARNESS_EXPERIMENTAL_CONTEXT=1 or 0 overrides it (tests)."""
     # Comment (decision): owner 2026-12-13: still experimental, so not the default; a switch to try it, the classic behaviour otherwise
     env = os.environ.get("LLM_HARNESS_EXPERIMENTAL_CONTEXT")
     if env is not None and env != "":
@@ -5814,7 +5814,7 @@ def experimental_context_cli():
         os.makedirs(home_dir(), exist_ok=True)
         save_json(experimental_context_path(), {"on": word == "on", "at": time.time()})
     print("EXPERIMENTAL CONTEXT MODE IS %s on this machine (every project): %s" % ("ON" if experimental_context() else "OFF",
-          "agent-mode outputs are held and kept under the host's limit (the brief in parts, results cut for @MORE), the user's notes print on each prompt's first run, and swarm workers wake on compacted copies" if experimental_context() else "the classic behaviour; --experimental-context on tries the new one"))
+          "agent-mode outputs are held and kept under the host's limit (the brief in parts, results cut for @MORE) and the user's notes print on each prompt's first run" if experimental_context() else "the classic behaviour; --experimental-context on tries the new one"))
 
 
 def spool_path():
@@ -10793,9 +10793,93 @@ def compact_strip(lines, rx, mark, new_id):
     return out, n[0], chars[0]
 
 
-def swarm_compact(w, sid, now=None):
-    """Before a claude-code worker is resumed: a copy of its session with the old standing-rule prints cut, when that pays (enough cut, or the cache has gone cold anyway). The original stays for a rollback. -> (the session id to resume, a note or None)."""
-    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT") or not experimental_context():
+SURGERY_MODES = ("off", "shadow", "on")
+
+
+def session_surgery_path():
+    return os.path.join(home_dir(), "session_surgery.json")
+
+
+def session_surgery_log_path():
+    return os.path.join(home_dir(), "session_surgery_log.jsonl")
+
+
+def session_surgery():
+    """The swarm compactor's switch, per machine (--session-surgery off|shadow|on): shadow, the default, measures at each claude-code worker wake what a compaction would cut and logs it, but resumes the original session; on resumes the trimmed copy; off does nothing. LLM_HARNESS_SESSION_SURGERY overrides it (tests)."""
+    # Comment (decision): owner 2026-12-13: editing a worker's context is the one experimental part a test cannot judge, and watching it with a second model is too costly, so it first only measures during normal swarm use
+    env = (os.environ.get("LLM_HARNESS_SESSION_SURGERY") or "").lower()
+    if env in SURGERY_MODES:
+        return env
+    try:
+        mode = (load_json(session_surgery_path(), {}) or {}).get("mode")
+    except (OSError, ValueError, AttributeError):
+        mode = None
+    return mode if mode in SURGERY_MODES else "shadow"
+
+
+def session_context_tokens(lines):
+    """The context the host last sent for a Claude Code session, in tokens, from the last assistant message's usage (input, cache read and cache write), or None."""
+    for l in reversed(lines):
+        try:
+            u = ((json.loads(l).get("message") or {}).get("usage") or {}) if l.strip() else {}
+        except (ValueError, AttributeError):
+            continue
+        if u:
+            return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return None
+
+
+def session_surgery_report(path=None):
+    """What the shadow and real compactions measured so far: wakes, how many a compaction would have paid on, characters cut, and their share of the history."""
+    path = path or session_surgery_log_path()
+    recs = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f if l.strip()]
+    except (OSError, ValueError):
+        pass
+    if not recs:
+        return "SESSION SURGERY LOG: empty; each claude-code swarm worker's wake adds a line (mode now %s)" % session_surgery()
+    worth = [r for r in recs if r.get("worth")]
+    cut = sum(r.get("chars") or 0 for r in worth)
+    hist = sum(r.get("history_chars") or 0 for r in worth)
+    workers = sorted({r.get("worker") or "?" for r in recs})
+    out = ["SESSION SURGERY LOG (%s, mode now %s): %d worker wake(s) of %d worker(s) measured, %d in shadow, %d trimmed for real" % (
+        path, session_surgery(), len(recs), len(workers), sum(1 for r in recs if r.get("mode") == "shadow"), sum(1 for r in recs if r.get("done")))]
+    out.append("  a compaction would have paid on %d of them: %d characters of old rule prints cut (about %d tokens), %s of those histories" % (
+        len(worth), cut, cut // 4, ("%.0f%%" % (100.0 * cut / hist)) if hist else "an unknown share"))
+    for r in recs[-10:]:
+        out.append("  %s %s %s: %d print(s), %d characters of %s, context %s tokens, idle %ds%s" % (
+            time.strftime("%m-%d %H:%M", time.localtime(r.get("at") or 0)), r.get("mode"), r.get("worker") or "?", r.get("blocks") or 0, r.get("chars") or 0,
+            r.get("history_chars") or "?", r.get("context_tokens") if r.get("context_tokens") is not None else "?", int(r.get("idle") or 0), " (would pay)" if r.get("worth") else ""))
+    return "\n".join(out)
+
+
+def session_surgery_cli():
+    """User-only command: harness.py --session-surgery [off | shadow | on | report]."""
+    args = sys.argv[1:]
+    i = args.index("--session-surgery")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    if word == "report":
+        print(session_surgery_report())
+        return
+    if word not in ("",) + SURGERY_MODES:
+        print("usage: harness.py --session-surgery [off | shadow | on | report]")
+        return
+    if word:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(session_surgery_path(), {"mode": word, "at": time.time()})
+    mode = session_surgery()
+    print("SESSION SURGERY IS %s on this machine: %s" % (mode.upper(), {
+        "off": "a woken swarm worker resumes its own session and nothing is measured",
+        "shadow": "each claude-code worker wake measures what a compaction would cut and logs it (--session-surgery report), but resumes the original session",
+        "on": "a woken claude-code worker resumes on a copy of its session with old standing-rule prints cut, the original kept for a rollback"}[mode]))
+
+
+def swarm_compact(w, sid, now=None, name=None):
+    """Before a claude-code worker is resumed, by the session-surgery switch: shadow measures what a compaction would cut and logs it, on resumes a copy of its session with the old standing-rule prints cut when that pays (enough cut, or the cache has gone cold anyway), off does nothing. The original stays for a rollback. -> (the session id to resume, a note or None)."""
+    mode = session_surgery()
+    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT") or mode == "off":
         return sid, None
     src = claude_session_file(sid)
     if not src:
@@ -10810,7 +10894,19 @@ def swarm_compact(w, sid, now=None):
         return sid, "not compacted: %s" % e
     idle = (now if now is not None else time.time()) - os.path.getmtime(src)
     # Comment (decision): each cut makes the host process the history after the first cut again, once (experiment 3: 8,411 tokens written against 110), so it waits for a batch worth that, unless the cache has expired anyway
-    if not n or (chars < COMPACT_MIN_CHARS and idle < COMPACT_COLD_S):
+    worth = bool(n) and (chars >= COMPACT_MIN_CHARS or idle >= COMPACT_COLD_S)
+    rec = {"at": time.time(), "mode": mode, "worker": name or w.get("name"), "session": sid, "blocks": n, "chars": chars, "history_chars": sum(len(l) for l in lines),
+           "context_tokens": session_context_tokens(lines), "idle": round(idle), "worth": worth, "done": worth and mode == "on"}
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        with open(session_surgery_log_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+    if mode == "shadow":
+        return sid, ("shadow: a compaction would cut %d standing-rule print(s), %d of %d characters%s; resumed on the original (--session-surgery report sums them up)" % (
+            n, chars, rec["history_chars"], "" if worth else ", too little to pay yet") if n else None)
+    if not worth:
         return sid, None
     dst = os.path.join(os.path.dirname(src), new + ".jsonl")
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
@@ -10875,12 +10971,12 @@ def swarm_wake(me, name, prompt=None):
         print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
         return False
     template = swarm_lean(template, w.get("host"))
-    new_sid, note = swarm_compact(w, sid)
+    new_sid, note = swarm_compact(w, sid, name=name)
     if new_sid != sid:
         swarm_compact_move(name, w, sid, new_sid)
         sid = new_sid
     if note:
-        print("  [WORKER %s] %s: %s" % ("COMPACTED" if "cut" in note else "NOT COMPACTED", name, note))
+        print("  [WORKER %s] %s: %s" % ("COMPACTION MEASURED" if note.startswith("shadow") else "COMPACTED" if note.startswith("compacted") else "NOT COMPACTED", name, note))
     why = "to read the message" if prompt is None else "to go on with its task"
     prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
@@ -20712,7 +20808,7 @@ def menu_allowlist():
 def menu_settings():
     """The switches that are kept per project on this machine."""
     switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
-                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt, swarm compactor"))
+                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"))
     while True:
         print("\n  settings for this project on this machine:")
         for key, flag, cli, on, label in switches:
@@ -21446,6 +21542,8 @@ def main():
         return compact_cli()
     if "--experimental-context" in sys.argv[1:]:
         return experimental_context_cli()
+    if "--session-surgery" in sys.argv[1:]:
+        return session_surgery_cli()
     if "--compacted" in sys.argv[1:]:
         return compacted_cli()
     if "--conformance" in sys.argv[1:]:

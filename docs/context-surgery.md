@@ -40,7 +40,7 @@ Not yet: cutting stale exchanges (old file reads, finished side tasks), and a re
 
 ## Auto-shell chats: what rides on compaction awareness (2026-12-13)
 
-**Opt-in, off by default:** all of this section and the swarm compactor run only in the experimental context mode, switched per machine with `harness.py --experimental-context on` (or off; menu 7, settings, item 5). With it off, the harness behaves as before: output streams as it comes, the user's notes hide behind the compact L1 anchor, and workers wake on their own sessions.
+**Opt-in, off by default:** all of this section runs only in the experimental context mode, switched per machine with `harness.py --experimental-context on` (or off; menu 7, settings, item 5). With it off, the harness behaves as before: output streams as it comes and the user's notes hide behind the compact L1 anchor. The swarm compactor, the one part that edits a model's context, has its own switch, `--session-surgery off|shadow|on` (owner 2026-12-13): watching an edited worker with a second model costs too much, so the default, shadow, only measures. At each claude-code worker wake it works out what a cut would remove and logs it to `~/.llm_harness/session_surgery_log.jsonl` (prints and characters cut, history size, the context size from the last usage, idle time, whether it would pay), then resumes the original session; `--session-surgery report` sums the log up. Switch it on once the log shows the cut is worth it.
 
 An interactive chat cannot be compacted by the harness, so it relies on Claude Code's own compaction. The owner's split: only standing rules that never change ride on compaction awareness; everything that can change reaches the chat by itself, whether or not the chat notices a lost output.
 

@@ -5,7 +5,7 @@ import json, os, sys, tempfile
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-compact-home-")
 os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="harness-compact-claude-")
-os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "1"
+os.environ["LLM_HARNESS_SESSION_SURGERY"] = "on"
 sys.path.insert(0, os.path.dirname(HARNESS))
 import harness as hh  # noqa: E402
 
@@ -55,9 +55,23 @@ hh.COMPACT_MIN_CHARS = 10
 sid2, _ = hh.swarm_compact({"host": "claude-code"}, "old")
 check("enough cut compacts even while the cache is warm", sid2 != "old")
 check("another host is never compacted", hh.swarm_compact({"host": "codex"}, "old") == ("old", None))
-os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "0"
-check("with the experimental context mode off, no worker is compacted", hh.swarm_compact({"host": "claude-code"}, "old", now=__import__("time").time() + 10 ** 6) == ("old", None))
-os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "1"
+os.environ["LLM_HARNESS_SESSION_SURGERY"] = "off"
+check("with session surgery off, no worker is compacted", hh.swarm_compact({"host": "claude-code"}, "old", now=__import__("time").time() + 10 ** 6) == ("old", None))
+os.environ["LLM_HARNESS_SESSION_SURGERY"] = "shadow"
+before = set(os.listdir(proj))
+log_before = len(open(hh.session_surgery_log_path(), encoding="utf-8").read().splitlines())
+sid_s, note_s = hh.swarm_compact({"host": "claude-code"}, "old", now=__import__("time").time() + 10 ** 6, name="w-shadow")
+check("in shadow the original is resumed, with a note of what would be cut", sid_s == "old" and note_s and note_s.startswith("shadow: a compaction would cut 2"), note_s)
+check("in shadow no copy is written", set(os.listdir(proj)) == before, sorted(set(os.listdir(proj)) - before))
+recs = [json.loads(l) for l in open(hh.session_surgery_log_path(), encoding="utf-8").read().splitlines()]
+check("every measured wake is logged: worker, mode, prints and characters cut, history size, whether it would pay", len(recs) == log_before + 1 and recs[-1]["worker"] == "w-shadow" and recs[-1]["mode"] == "shadow" and recs[-1]["blocks"] == 2 and recs[-1]["chars"] > 0 and recs[-1]["history_chars"] > recs[-1]["chars"] and recs[-1]["worth"] and not recs[-1]["done"], recs[-1])
+rep = hh.session_surgery_report()
+check("the report sums the log up", "worker wake(s)" in rep and "1 in shadow" in rep and "shadow w-shadow: 2 print(s)" in rep and "would have paid on" in rep, rep)
+usage = json.dumps({"type": "assistant", "message": {"role": "assistant", "usage": {"input_tokens": 5, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200}}})
+check("the context size comes from the last assistant message's usage", hh.session_context_tokens(["{}", usage, json.dumps({"type": "user", "message": {"content": "x"}})]) == 1205 and hh.session_context_tokens(["{}"]) is None)
+os.environ.pop("LLM_HARNESS_SESSION_SURGERY")
+check("shadow is the default", hh.session_surgery() == "shadow")
+os.environ["LLM_HARNESS_SESSION_SURGERY"] = "on"
 check("a session with no file is left alone", hh.swarm_compact({"host": "claude-code"}, "missing") == ("missing", None))
 
 wt = tempfile.mkdtemp(prefix="harness-compact-wt-")
