@@ -2152,7 +2152,9 @@ def repo_guard(what, clean=True, alone=True):
     if clean:
         _, st, _ = run_git(["status", "--porcelain"])
         # Comment (decision): the harness's own project memory (.llm_harness/: notes, verdicts, git.json) changes outside commits; git itself refuses a switch that would overwrite it
-        dirty = [l[3:].strip('"') for l in st.splitlines() if l.strip() and not l[3:].strip('"').startswith(WORKSPACE_NOTES_DIR + "/")]
+        # Comment (decision): in a user's clone of the harness WORKSPACE_NOTES_DIR is a folder in the harness home, so the checkout's own tracked .llm_harness (tokens.json) blocked @GIT_BRANCH from the owner's desk (2026-12-13); both count as the harness's memory
+        mem = tuple(p.replace("\\", "/").rstrip("/") + "/" for p in {WORKSPACE_NOTES_DIR, ".llm_harness"})
+        dirty = [l[3:].strip('"') for l in st.splitlines() if l.strip() and not l[3:].strip('"').startswith(mem)]
         if dirty:
             return "this checkout has uncommitted or untracked changes (%s%s); commit them (or ask the user) first" % (", ".join(dirty[:4]), " +%d more" % (len(dirty) - 4) if len(dirty) > 4 else "")
     if alone:
