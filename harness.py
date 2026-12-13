@@ -7709,7 +7709,7 @@ def desk_queue_review():
     item = desk_queued_same(session, "@DESK --trust review")
     if item is None:
         item = desk_cmd_item(session, ws, ["--trust", "review"], "--trust review")
-        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself" % session)
+        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself; say which answer fits this work with '@DESK --recommend <k|c|p|d> | <why>' (shown under its keys)" % session)
     desk_open(session, ws)
     return item
 
@@ -8012,6 +8012,50 @@ def desk_item_summary(item):
     return ("'%s': " % aim if aim else "") + ("; ".join(bits) or "reads only")
 
 
+REVIEW_RECOMMEND_KEYS = ("k", "c", "p", "d")
+
+
+def parse_recommend(args):
+    """'--recommend <k|c|p|d> | <why>' -> (key, why), or None when it is not one of the review's single-key answers."""
+    m = re.match(r"\s*--recommend\s+(\S+)\s*(?:\|\s*(.*))?$", args or "", re.S)
+    if not m or m.group(1).lower() not in REVIEW_RECOMMEND_KEYS:
+        return None
+    return m.group(1).lower(), (m.group(2) or "").strip()
+
+
+def recommend_path():
+    return os.path.join(home_dir(), "review_recommend.json")
+
+
+def save_recommendation(tkey, branch, rkey, why, session):
+    """Keep the chat's recommended answer for one checkpoint branch; a new checkpoint has a new branch, so an old recommendation never shows on it."""
+    data = load_json(recommend_path(), {}) or {}
+    data[tkey] = {"branch": branch, "key": rkey, "why": why, "session": session, "at": time.time()}
+    os.makedirs(home_dir(), exist_ok=True)
+    save_json(recommend_path(), data)
+
+
+def review_recommendation(tkey, branch):
+    rec = (load_json(recommend_path(), {}) or {}).get(tkey) or {}
+    return rec if rec.get("branch") == branch and rec.get("key") in REVIEW_RECOMMEND_KEYS else None
+
+
+def desk_recommend(P, args):
+    """@DESK --recommend <k|c|p|d> | <why>: the chat says which answer it recommends for the waiting --trust review; the review shows it under its keys, and the user still chooses. Nothing is queued."""
+    # Comment (decision): the owner pressed p (push) out of habit on a checkpoint that should only have been kept (2026-12-13), and asked for the AI's recommended option under the review's key guide
+    got = parse_recommend(args)
+    if not got:
+        print("  [REFUSED] @DESK %s: write '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard). Nothing changed." % args)
+        return False
+    cp = ((load_json(trust_path(), {}) or {}).get(trust_key()) or {}).get("checkpoint")
+    if not cp:
+        print("  [REFUSED] @DESK --recommend: this project has no checkpoint to review. Nothing changed.")
+        return False
+    save_recommendation(trust_key(), cp["branch"], got[0], got[1], P.get("session") or "")
+    print("  [RECOMMENDED] the review of %s now shows '%s' as your recommendation%s; the user still chooses" % (cp["branch"], got[0], (": " + got[1]) if got[1] else ""))
+    return True
+
+
 def desk_is_review(item):
     """True for a queued --trust review, whose choices the desk tab takes as single keys."""
     return list(item.get("argv") or [])[:2] == ["--trust", "review"]
@@ -8044,18 +8088,25 @@ def desk_review_rows(item):
         text = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws, "--trust", "review"], env=env, cwd=ws, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         return [paint("  (the review could not be listed here: %s; y runs it and asks at this console)" % e, "33")]
-    rows = []
+    rows, rec = [], None
     for line in text.replace("\r", "").splitlines():
         if "to choose:" in line or line.startswith("=== THIS SESSION"):
             break
+        m = re.match(r"\s*RECOMMENDED by chat (\S*): (\S+) \| ?(.*)$", line)
+        if m:
+            rec = (m.group(2), m.group(3).strip())
+            continue
         if line.strip() and not line.startswith("==="):
             rows.append(paint_line("  " + line))
     choices = desk_review_choices(text)
     if not choices:
         return rows + [paint("  (nothing to choose here: y runs the review, n drops it)", "2")]
     rows.append(paint("  ANSWER HERE WITH ONE KEY (no y first):", "1;33"))
+    if rec:
+        rows.append(paint("  the chat recommends %s%s" % (rec[0], (": " + rec[1]) if rec[1] else ""), "1;33"))
     for k, what in choices:
-        rows.append(paint("    %-6s %s%s" % (k, what, "  (asks for the number)" if " " in k else ""), "1;36"))
+        mark = rec and k == rec[0]
+        rows.append(paint("    %-6s %s%s%s" % (k, what, "  (asks for the number)" if " " in k else "", "   <- recommended" if mark else ""), "1;33" if mark else "1;36"))
     rows.append(paint("    y      the whole review at this console, as before; n drops it", "2"))
     return rows
 
@@ -8069,6 +8120,8 @@ def desk_send_cmd(P, args):
         argv, err = [], str(e)
     else:
         err = ""
+    if argv[:1] == ["--recommend"]:
+        return desk_recommend(P, args)
     if err or not argv or not argv[0].startswith("--") or any(a.split("=")[0] in ("--workspace", "--desk") for a in argv):
         print("  [REFUSED] @DESK %s: give the harness's own options, starting with -- and without --workspace (the desk adds this project)%s. Nothing was sent." % (args, (": " + err) if err else ""))
         return False
@@ -14238,6 +14291,9 @@ def checkpoint_review(data, key):
             choices += [("m b<n>", "merge that work into %s" % (cp["base_branch"] + " (after k or d)" if cp else cur)), ("x b<n>", "delete that branch")]
         if not choices:
             return
+        rec = review_recommendation(key, cp["branch"]) if cp else None
+        if rec:
+            print("  RECOMMENDED by chat %s: %s | %s" % (rec.get("session") or "-", rec["key"], rec.get("why") or ""))
         # Comment (decision): the review asks instead of handing the user more flags; a run with prompts off (LLM_HARNESS_NO_PROMPT) only lists
         if os.environ.get("LLM_HARNESS_NO_PROMPT"):
             print("  -> run --trust review at your terminal to choose: " + "; ".join("%s %s" % c for c in choices))

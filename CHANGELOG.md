@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): a chat can recommend the review's answer with '@DESK --recommend <k|c|p|d> | <why>'; --trust review prints it, and the desk tab shows it under the yellow key guide and marks that key; the recommendation belongs to one checkpoint, so a later one never inherits it.
+
 - fix(git): in a user's clone of the harness, the checkout's tracked .llm_harness/tokens.json no longer blocks @GIT_BRANCH and other branch switches as an uncommitted change; the guard now counts both the clone's memory folder and .llm_harness as the harness's own memory.
 
 - fix(desk): a key typed in the first 1.5s a script shows in the desk tab (the tab rises over what the user was typing) is not taken as y, n or a review answer; the instant retry after a failed run is offered only for programs that ask at the console (ssh, sudo and the like) and never after a harness refusal, so a refused plain command no longer reads as a missed password.
