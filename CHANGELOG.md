@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- test(context): `tests/context_parity_test.py` runs the same chat in the classic and the experimental context mode and fails when any section, tag, note or knowledge entry the classic chat received never reaches the experimental one (in its runs or through @MORE), so a part of the output that the experimental mode drops shows up without anyone remembering to look for it.
+- fix(run): a @RUN output line cut at 400 characters now says how many it lost, and the omitted middle of a long output says how to read it; before, a cut line looked whole.
+
 - fix(swarm): an antigravity worker's `--swarm-run` loop starts hidden through explorer's desktop shell (`desktop_shell_launch`, shared with the desk tabs), outside the leader's Antigravity process tree, and writes its own log, environment and process id; started from the leader's agy command it died with its agy after the first harness script every time (w7 to w10), while the same loop started from a console ran the whole task. The direct start stays as the fallback.
 
 - feat(swarm): an antigravity worker runs as one persistent agy process in stream-json mode (`--input-format stream-json --output-format stream-json`): the leader's prompt is its first turn, a turn that ends before the worker reported to its leader gets another turn, agy ending on its own is resumed on its conversation in a new process (3 times at most), and each command the worker ran and each turn's end are written to its log. `LLM_HARNESS_AGY_STREAM=0` goes back to the `-p` restart loop. A live probe (`tests/probes/agy_stream_probe.py`, agy 1.5.30) ran two turns with an 11-second foreground command, and a resume, on one process.

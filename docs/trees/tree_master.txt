@@ -309,6 +309,7 @@
     ├── empty_script_test.py (an empty script stops at once and shows the heredoc form in Git Bash or a POSIX shell, the here-string form in PowerShell)
     ├── handoff_facts_test.py (@UNCLAIM, @SPLIT and --merge store harness-seen facts that the claiming chat gets once with the commits made since; a refused scope names the holder's aim and last activity)
     ├── context_inspector_test.py (@CONTEXT lists each note, rule and verdict the run sent or held back, with the reason, and nothing prints without it)
+    ├── context_parity_test.py (the same chat in the classic and the experimental context mode: every section, tag, note and knowledge entry the classic chat received also reaches the experimental one, in its runs or through @MORE; and the check fails for a chat that never reads @MORE)
     ├── core_positions_test.py (each rule of the rules print keeps a layer position core/<tag> (its layer, hash and the rules window it was printed in full in) instead of a separate list; a compact turn leaves out what the current window holds, a refresh's new anchor prints them again, and the user's --rules lists them without the anchor)
     ├── desk_arm_test.py (a key typed as a script appears in the desk tab is not an answer to it; the instant retry after a failed console run only for ssh, sudo and the like, never after a refusal)
     ├── repo_guard_notes_test.py (a changed .llm_harness file never blocks a branch switch, also in a user's clone of the harness where the memory lives in the harness home; other changes still do)

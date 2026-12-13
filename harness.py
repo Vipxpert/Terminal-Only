@@ -4332,11 +4332,12 @@ def run_command(cmd, timeout, shell, explicit=True):
     out = (raw or b"").decode("utf-8", "replace")
     lines = norm_nl(out).rstrip("\n").split("\n") if out.strip() else []
     if len(lines) > RUN_HEAD + RUN_TAIL:
-        shown = lines[:RUN_HEAD] + ["  ... %d lines omitted ..." % (len(lines) - RUN_HEAD - RUN_TAIL)] + lines[-RUN_TAIL:]
+        shown = lines[:RUN_HEAD] + ["  ... %d lines omitted (to read them, send the command again with its output in a project file and @PROBE that file) ..." % (len(lines) - RUN_HEAD - RUN_TAIL)] + lines[-RUN_TAIL:]
     else:
         shown = lines
+    # Comment (decision): a line cut at 400 characters lost its end with no sign (seen 2026-12-13: a backlog line read with sed looked whole), so a cut line says how much it lost
     for l in shown:
-        print("  " + l[:400])
+        print("  " + l[:400] + (" ...[%d more characters on this line; @PROBE the file, or cut the line in the command]" % (len(l) - 400) if len(l) > 400 else ""))
     print("  [exit %s | %.1fs]" % (code, time.time() - start))
     record_run(cmd, code)
     if code != 0:
