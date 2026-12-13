@@ -1,0 +1,30 @@
+# /llm_harness/tests/desk_arm_test.py
+"""Desk answer keys: a key typed in the first moment a script shows is not an answer to it, and the instant retry after a failed console run is offered only for programs that ask at the console, never after a harness refusal."""
+import os, sys, tempfile
+
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-arm-home-")
+sys.path.insert(0, os.path.dirname(HARNESS))
+import harness as hh  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and out:
+        print("    ..." + str(out)[-800:])
+
+
+st = {"_armed_for": "1-abc", "_armed_at": 100.0}
+check("a key half a second after the script shows is too soon", hh.desk_key_too_soon(st, 100.5))
+check("a key after the arm delay counts", not hh.desk_key_too_soon(st, 100.0 + hh.DESK_ARM_S + 0.1))
+check("with no script waiting nothing is held back", not hh.desk_key_too_soon({"_armed_for": None, "_armed_at": 100.0}, 100.1))
+ssh = {"script": "@SESSION s | x\n@RUN_BLOCK\nssh pi@board sudo systemctl restart app\n@END_RUN_BLOCK\n"}
+git = {"script": "@SESSION s | x\n@RUN_BLOCK\ngit switch -c feature/x\n@END_RUN_BLOCK\n"}
+check("a failed ssh run gets the retry", hh.desk_retry_fits(ssh, ["-> exited with code 255"]))
+check("a plain command gets no retry", not hh.desk_retry_fits(git, ["-> exited with code 1"]))
+check("a harness refusal gets no retry, even for ssh", not hh.desk_retry_fits(ssh, ["  [REFUSED] git commands that change history"]))
+print("desk arm: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+sys.exit(0 if all(RESULTS) else 1)

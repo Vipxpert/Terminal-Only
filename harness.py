@@ -8129,6 +8129,23 @@ def desk_watch_close(session):
         pass
 
 
+DESK_ARM_S = 1.5
+
+
+def desk_key_too_soon(st, now=None):
+    """Whether a y, n or review key came too soon after the waiting script showed in the tab to be an answer to it (the tab rises over what the user was typing in)."""
+    # Comment (decision): the owner was typing elsewhere when a script popped up, and a typed letter cancelled it (2026-12-13): the first DESK_ARM_S seconds after a script shows take no answer keys
+    return st.get("_armed_for") is not None and (now if now is not None else time.time()) - st.get("_armed_at", 0) < DESK_ARM_S
+
+
+def desk_retry_fits(item, shown):
+    """Whether a failed console run gets the desk's instant retry: only a program that asks at the console (ssh, sudo...) can fail for a missed password or a timeout, and a harness refusal fails the same way every time."""
+    # Comment (decision): a plain git command sent with @DESK --run was refused by the guard, and the tab offered a retry naming a missed password (2026-12-13), which read as a sudo prompt on Windows
+    if any("[REFUSED]" in l for l in shown):
+        return False
+    return any(desk_needs_console(line) for line in (item.get("script") or "").splitlines())
+
+
 def desk_needs_console(cmd):
     """Whether a command sent to the desk asks the user something at the console (a password), so it runs at the tab's console instead of in the background."""
     words = (cmd or "").split()
@@ -9757,6 +9774,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if real and st.get("focus", True):
                     desk_raise_window(session, out)
             frame = desk_frame(st, session, entries)
+            tgt = ((frame.get("target") or {}).get("item") or {}).get("id") if frame.get("waiting") else None
+            if tgt != st.get("_armed_for"):
+                st["_armed_for"], st["_armed_at"] = tgt, time.time()
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
             cleared = st.get("_size") != size or st.pop("_clear", False)
@@ -9805,6 +9825,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if msg:
                     tell_chat(session, msg)
                     st["note"] = "told chat %s; it sees this at its next harness run" % session
+                continue
+            if key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"] and desk_key_too_soon(st):
+                st["note"] = "a key came as the script appeared, so it was not taken as an answer: press it again"
                 continue
             if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
                 continue
@@ -9864,7 +9887,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                                 desk_act(item, "y")
                                 break
                             desk_act(item, "y", stdout=subprocess.PIPE, progress=lambda l: (print(l, flush=True), shown.append(l)))
-                            if not any(DESK_RUN_FAILED_RE.search(l) for l in shown):
+                            if not any(DESK_RUN_FAILED_RE.search(l) for l in shown) or not desk_retry_fits(item, shown):
                                 break
                             # Comment (decision): missed SSH passwords or 120s sshd LoginGraceTime disconnects left the user waiting for the chat to resend the script (2026-12-11); offer instant r/y retry right here
                             print(paint("  the command failed (e.g. missed password / SSH timeout): type r (or y) + Enter to retry now, or Enter to return to the desk", "1;7"))

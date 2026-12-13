@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a key typed in the first 1.5s a script shows in the desk tab (the tab rises over what the user was typing) is not taken as y, n or a review answer; the instant retry after a failed run is offered only for programs that ask at the console (ssh, sudo and the like) and never after a harness refusal, so a refused plain command no longer reads as a missed password.
+
 - docs(context-surgery): the strip experiment passed on the owner's machine: rule blocks string-matched out of a copy's old messages, with the current rules only on the newest prompt, left a copy that kept its facts and followed only the current rules; the cache figures show an edit reprocesses the history after it once (8,411 tokens written against 110 for the untouched original), so strips go in batches.
 
 - fix(experiments): the strip experiment counts only blocks left in user messages, names the AI turns that still quote a rule and the bookkeeping entries outside messages that hold prompt copies.
