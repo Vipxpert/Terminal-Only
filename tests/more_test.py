@@ -42,5 +42,17 @@ check("every output stays under the budget", all(len(o) <= 25000 for o in outs),
 got = set(re.findall(r"line (\d{5}) y", "".join(outs)))
 check("every line of the file arrives", len(got) == 900, len(got))
 check("with nothing left, @MORE says so", "nothing waits" in run("@MORE"))
+run("@PROBE /big.txt | Lines | all")
+o = run("@LIST_DIR /")
+check("a run that does not send @MORE is told that cut results still wait", "=== UNREAD:" in o, o[:400])
+run("@PROBE /big.txt | Lines | 1-450")
+pages = []
+for _ in range(12):
+    o = run("@MORE")
+    pages.append(o)
+    if "this is the last part" in o or "nothing waits" in o:
+        break
+seen = "".join(pages)
+check("a later cut joins the unread results instead of replacing them", "line 00899 y" in seen and "the results cut from a later run" in seen and "=== UNREAD" not in pages[-1], [p[:150] for p in pages])
 print("more: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

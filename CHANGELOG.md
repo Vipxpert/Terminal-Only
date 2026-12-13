@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(context): in the experimental context mode, cut results a chat has not read with @MORE stay saved (a later cut joins them instead of replacing them), and every finished run opens with an UNREAD line until they are read.
+
 - fix(role): a contributor's checkout of the harness stays a contributor on a branch with no upstream (every trust checkpoint branch): their committed harness memory is looked for on any remote branch, not only the upstream, so chats there no longer lose the project's notes and tree hashes to an empty memory folder in the harness home.
 
 - fix(role): `--role contributor|user|auto <folder>` reads the two words right after `--role`, so it also works when sent from a chat as `@DESK --role ...`, where the desk adds options of its own and the command gave only its usage line.

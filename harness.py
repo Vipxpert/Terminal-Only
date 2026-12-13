@@ -5794,6 +5794,11 @@ class OutputTee:
             shown, rest = page_output(text, spool, force=force, part=part)
             # Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
             shown, more = (shown, None) if force else cut_results(shown)
+            # Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
+            pending = "" if force else data.get("more", "")
+            if pending and "\n=== MORE (" not in shown:
+                first = shown.find("\n") + 1
+                shown = shown[:first] + "=== UNREAD: %d characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n" % len(pending) + shown[first:]
             if not force:
                 shown, late = split_footer_rules(shown)
                 if late:
@@ -5801,7 +5806,7 @@ class OutputTee:
             if rest != spool or more is not None:
                 data.update(text=rest, at=time.time())
                 if more is not None:
-                    data["more"] = more
+                    data["more"] = pending + "=== (the results cut from a later run) ===\n" + more if pending else more
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 save_json(path, data)
         except Exception:
