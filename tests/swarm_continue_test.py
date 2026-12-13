@@ -111,6 +111,32 @@ lines = open(calls).read().splitlines()
 check("a run that ends silently after a harness script, before the worker reported, is continued with that script's output", len(lines) == 2 and "P-81" in lines[1] and "before you reported back" in lines[1], lines)
 check("and the loop stops once the worker has reported to its leader, saying so", "not continued: its run ended normally" in notes and "after it reported to lead" in notes, notes)
 
+import types  # noqa: E402
+flags, refuse = [], [True]
+
+
+class FakePopen:
+    def __init__(self, cmd, **kw):
+        flags.append(kw.get("creationflags"))
+        if refuse[0] and kw.get("creationflags", 0) & 0x01000000:
+            raise PermissionError(5, "Access is denied")
+        self.pid = 4242
+
+
+real_sub, real_os_name = hh.subprocess, hh.os.name
+hh.subprocess = types.SimpleNamespace(Popen=FakePopen, DEVNULL=-3, STDOUT=-2)
+hh.os.name = "nt"
+try:
+    blog = os.path.join(wt, "spawn.log")
+    pid, err = hh.swarm_spawn(["agy"], wt, {}, blog)
+    refuse[0] = False
+    pid2, err2 = hh.swarm_spawn(["agy"], wt, {}, blog)
+finally:
+    hh.subprocess, hh.os.name = real_sub, real_os_name
+text = open(blog, encoding="utf-8").read()
+check("on Windows a worker is started outside the opening command's job, and inside it when the job refuses", pid == 4242 and flags[:2] == [0x08000000 | 0x00000200 | 0x01000000, 0x08000000 | 0x00000200] and "refused a start outside it (" in text, (flags, text))
+check("and its log says which way it started", pid2 == 4242 and text.rstrip().endswith("started outside the job of the command that opened it"), text)
+
 spawned = []
 hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
 hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)

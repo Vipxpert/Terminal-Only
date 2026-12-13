@@ -11031,12 +11031,23 @@ def swarm_compact_move(name, w, old, new):
 def swarm_spawn(cmd, cwd, env, log):
     """Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why)."""
     # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (the owner saw no window open during three real worker runs, 2026-12-08); elsewhere a new session makes the worker its own process group for pid_stop
-    detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
-    try:
-        with open(log, "ab") as lf:
-            return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach).pid, None
-    except OSError as e:
-        return None, str(e)
+    if os.name != "nt":
+        tries = [({"start_new_session": True}, "")]
+    else:
+        # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w7, w8): the worker's loop and its agy vanished together, with nothing in its log, a few seconds after its first harness script, around the leader's next command; the leader's own host likely runs its commands in a job that ends their processes, so the worker is started outside that job when the job allows it (CREATE_BREAKAWAY_FROM_JOB), and its log says which way it started
+        tries = [({"creationflags": 0x08000000 | 0x00000200 | 0x01000000}, "[swarm] started outside the job of the command that opened it\n"),
+                 ({"creationflags": 0x08000000 | 0x00000200}, "[swarm] that job refused a start outside it (%s), so this worker runs inside it: if the job ends with that command, the worker stops with it\n")]
+    why = ""
+    for detach, note in tries:
+        try:
+            with open(log, "ab") as lf:
+                if note:
+                    lf.write((note % why if "%s" in note else note).encode("utf-8"))
+                    lf.flush()
+                return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach).pid, None
+        except OSError as e:
+            why = str(e)
+    return None, why
 
 
 SWARM_CONTINUE_PROMPT = ("Your last run ended while your last harness script was still running in the background, so you never saw its output. "
