@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): from an Antigravity trial: a worker that died before claiming its session is reported with its log's last lines, and a message to it is refused before it is queued (its wait latched the leader until BREAK); `@HELP SWARM` gives the leader's path; the trust refusal names `@DESK --trust <session>`.
+
 - feat(menu): menu 7 item 6 steps session surgery off, shadow, on, apart from item 5 (the experimental context mode).
 
 - feat(context): session-surgery shadow also measures ordinary Claude Code auto-shell chats, read-only, at each prompt's hook; `--session-surgery report` counts chats apart from swarm workers; a live chat is never trimmed.

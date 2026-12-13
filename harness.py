@@ -7378,7 +7378,7 @@ def swarm_gate(reg, me, host, paths):
     if MODE != "git":
         return "workers need git, since each gets its own worktree and branch"
     if not trust_for(me):
-        return "only a chat the user trusted at the terminal (--trust) opens workers, since a worker works under that trust"
+        return "only a chat the user trusted at the terminal (--trust) opens workers, since a worker works under that trust: send '@DESK --trust %s' (the user answers y in the desk tab), then send this @SPLIT again" % me
     if host not in CONFORMANCE_HOSTS:
         return "no host named %s (hosts: %s)" % (host, ", ".join(sorted(CONFORMANCE_HOSTS)))
     verdict = ((load_json(os.path.join(home_dir(), "conformance.json"), {}) or {}).get(host) or {}).get("verdict")
@@ -10982,6 +10982,29 @@ def swarm_env(me, name):
     return env
 
 
+def swarm_log_tail(w, n=20):
+    """The last n lines of a worker's output log, indented, for a leader that cannot read .git/ itself; '' when there is none."""
+    try:
+        with open(w.get("log") or "", encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip() for l in f.read().splitlines() if l.strip()][-n:]
+    except (OSError, ValueError):
+        return ""
+    return "\n".join("    | " + l[:300] for l in lines)
+
+
+def swarm_unclaimed_dead(name):
+    """Why a message to this worker can never be read, or None: its run has ended before it ever claimed its host session, so nothing can resume it."""
+    w = (load_json(swarm_path(), {}) or {}).get(name) or {}
+    if w.get("state") != "running" or pid_alive(w.get("pid")):
+        return None
+    sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
+    if sid:
+        return None
+    tail = swarm_log_tail(w)
+    return "its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one. %s" % (
+        name, ("The last lines of its log (%s):\n%s" % (w.get("log"), tail)) if tail else "Its log (%s) is empty or missing: the host exited before writing anything." % w.get("log"))
+
+
 def swarm_wake(me, name, prompt=None):
     """After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session, so it reads the message; a running one reads it on its next harness call; a paused one once it is resumed. -> True when a run was started."""
     # Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
@@ -10995,7 +11018,7 @@ def swarm_wake(me, name, prompt=None):
         return False
     sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
     if not sid:
-        print("  [WORKER NOT RESUMED] %s: its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one" % (name, name))
+        print("  [WORKER NOT RESUMED] %s: %s" % (name, swarm_unclaimed_dead(name) or "it has no host session to resume"))
         return False
     override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
     template = shlex.split(override) if override else list(SWARM_RESUME.get(w.get("host")) or [])
@@ -12125,6 +12148,11 @@ def send_messages(P):
                 continue
             if swarm_ws:
                 to = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
+                # Comment (decision): antigravity trial 2026-12-13: a message to a worker that died before claiming its session was queued and its wait latched the leader until BREAK, though nothing could ever read it; it is refused before it is queued, with the worker's log
+                dead = swarm_unclaimed_dead(to) if (load_json(swarm_path(), {}) or {}).get(to, {}).get("leader") == me else None
+                if dead:
+                    print("  [NOT SENT] message to %s (nothing waits for it): %s" % (to, dead))
+                    continue
                 mid, dup = record_peer_message(os.getcwd(), me, swarm_ws, "swarm", to, text, P.get("id"))
                 if not dup:
                     _queue_auto_wait(P, mid, text, wait_rule)
@@ -20093,6 +20121,19 @@ def print_help(name, shell):
         return
     if key == "@COMMANDS":
         print("\n=== HELP: all commands ===\n  " + " ".join(DIRECTIVES.split()) + "\n  syntax of any one: @HELP <name>")
+        return
+    # Comment (decision): antigravity trial 2026-12-13: a chat asked for swarm help found no @SWARM directive and pieced the entry point together by guessing; the topic gives the leader's whole path
+    if key == "@SWARM":
+        print("\n=== HELP: SWARM (a leader chat opening headless workers; auto-shell, git mode) ===")
+        print("  1. @ROLE leader                       once; a session that holds files cannot become the leader")
+        print("  2. @DESK --trust <this session>       the user answers y in the desk tab; workers run under that trust")
+        print("  3. the host must pass its check: @DESK --swarm-hosts <host> installs, signs in and checks it")
+        print("  4. @SPLIT <worker> | <aim> | <paths, comma-separated, or empty> | <brief> | run <host>")
+        print("     hosts: %s; each worker gets its own worktree, branch and watcher window" % ", ".join(sorted(CONFORMANCE_HOSTS)))
+        print("  5. @MESSAGE <worker> | <text>         wakes a worker whose run has ended; @WAIT_MSG last | <secs> waits for its answer")
+        print("  6. @BRAKE <worker> | <reason>         pauses it; @BRAKE <worker> | resume resumes it")
+        print("  7. @SESSION_END <worker>              closes it (| discard drops what its branch holds)")
+        print("  a worker that died before claiming its session: the [WORKER NOT RESUMED] or [NOT SENT] line shows its log's last lines")
         return
     # Comment (decision): a line used to match when it merely mentioned the directive, so @HELP LIST_RECURSIVE printed @ATTACH's line; a line now belongs to the directives in its command part (card_entries)
     out = help_lines([key], shell)
