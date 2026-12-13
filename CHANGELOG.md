@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(role): a contributor's checkout of the harness stays a contributor on a branch with no upstream (every trust checkpoint branch): their committed harness memory is looked for on any remote branch, not only the upstream, so chats there no longer lose the project's notes and tree hashes to an empty memory folder in the harness home.
+
 - fix(role): `--role contributor|user|auto <folder>` reads the two words right after `--role`, so it also works when sent from a chat as `@DESK --role ...`, where the desk adds options of its own and the command gave only its usage line.
 
 - fix(swarm): the `--swarm-run` loop starts agy on a hidden console of its own, since swarm_smoke_w9 (started outside any job) still vanished with its loop right after a harness script finished in the foreground; if agy ends its console's processes, the loop now survives to log it and continue the worker.

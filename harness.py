@@ -18424,7 +18424,8 @@ def clone_role(root="."):
     # Comment (constraint): git var gives the identity commits really get, GIT_AUTHOR_EMAIL included (the trust sandbox sets it), which user.email alone misses
     email = (re.search(r"<([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1]) or re.search("()", "")).group(1).strip()
     # Comment (decision): only memory the upstream already has counts, so a user whose harness committed memory locally (the failure this fixes) is not taken for a contributor
-    if email and run_git(["log", "-1", "--format=%H", "--author=<%s>" % email, "@{u}", "--", ".llm_harness"])[1].strip():
+    # Comment (workaround): checked against @{u} alone, a contributor on a branch with no upstream (every trust checkpoint branch) was taken for a user from 2026-12-12 to 12-13, so the chats there silently lost the committed notes and tree hashes; any remote-tracking branch counts
+    if email and run_git(["log", "-1", "--format=%H", "--author=<%s>" % email, "--remotes", "--", ".llm_harness"])[1].strip():
         return "contributor"
     return "user"
 
