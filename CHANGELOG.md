@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): an antigravity worker writes agy's own log (`--log-file`, next to its output log). When `agy -p` backgrounds the worker's slow first harness run and exits before the worker claims its session, a message to it resumes the conversation that log names, asking it to send its first script again in the foreground. The worker prompt now asks every host to run harness commands in the foreground and never end a reply while one is running.
+
 - fix(git): in a git worktree where `git rev-parse` fails (an antigravity swarm worker on an SSHFS drive), the harness reads the worktree's `.git` file to find its git folder instead of trying to create `.git/llm_harness` inside a file and dying with WinError 5; it says so with git's error. A git folder path with spaces is no longer split apart.
 
 - feat(messages): `@UNSEND` on a message already read asks the user (in auto-shell, y or n in the desk tab running `--unsend <session> <id>`); on y it is taken back and its reader told to disregard it. An unread one still needs no confirmation.

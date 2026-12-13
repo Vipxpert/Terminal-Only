@@ -7353,6 +7353,7 @@ SWARM_CAP = 2
 SWARM_PROMPT = ("You are swarm worker {name}, opened by the leader session {leader} of a Terminal-Only project. Your folder is its own git worktree on branch {branch}. "
                 "Your task: {aim}. Brief from the leader: {brief}\n"
                 "Work only through the harness, as its rules say. First send exactly this script with your shell tool, and nothing before it:\n{script}\n"
+                "A harness run can take a minute or more (a network drive, a first start): run every harness command in the foreground, blocking until it prints its output, never as a background command, and never end your reply while one is still running.\n"
                 "Then do the task, committing verified work with @GIT_COMMIT on your branch. When the task is done or you are blocked, send @MESSAGE {leader} | <what you did and what is left> | wait none, and end your reply.")
 
 
@@ -10649,9 +10650,15 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     env["LLM_HARNESS_SWARM_TOKEN"] = token
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
+    host_log = None
+    if host == "antigravity" and not override:
+        host_log = os.path.join(os.path.dirname(log), name + ".agy.log")
+        cmd[1:1] = ["--log-file", host_log]
     roster = load_json(swarm_path(), {}) or {}
     entry = {"leader": me, "aim": aim, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
+    if host_log:
+        entry["host_log"] = host_log
     pid, err = swarm_spawn(cmd, wt["path"], env, log)
     entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
     if pid:
@@ -11021,13 +11028,31 @@ def swarm_log_tail(w, n=20):
     return "\n".join("    | " + l[:300] for l in lines)
 
 
+AGY_CONVERSATION_RE = re.compile(r"Print mode: conversation=([0-9A-Za-z-]+)")
+SWARM_UNCLAIMED_PROMPT = ("Your last run ended while your first harness script was still running in the background, so it never finished and you have not claimed session {name} yet. "
+                          "Send that first script again exactly as it was given, in the foreground, and wait for its output however long it takes; then go on with your task and report back with @MESSAGE {leader} | ... | wait none.")
+
+
+def swarm_host_conversation(w):
+    """The conversation id an antigravity worker's own log (agy --log-file) names, or None: agy writes it before the model runs, so a run cut short before the worker claimed its session still leaves the id to resume."""
+    # Comment (workaround): antigravity trial 2026-12-13: agy -p backgrounded the worker's slow first harness run (an SSHFS drive), ended the turn and exited, so the worker never claimed its session and the leader had nothing to resume; agy's own log held the conversation id ("Print mode: conversation=<id>, sending message")
+    if w.get("host") != "antigravity" or not w.get("host_log"):
+        return None
+    try:
+        with open(w["host_log"], encoding="utf-8", errors="replace") as f:
+            hits = AGY_CONVERSATION_RE.findall(f.read())
+    except OSError:
+        return None
+    return hits[-1] if hits else None
+
+
 def swarm_unclaimed_dead(name):
-    """Why a message to this worker can never be read, or None: its run has ended before it ever claimed its host session, so nothing can resume it."""
+    """Why a message to this worker can never be read, or None: its run has ended before it ever claimed its host session, so nothing can resume it (an antigravity worker whose own log names its conversation can still be resumed)."""
     w = (load_json(swarm_path(), {}) or {}).get(name) or {}
     if w.get("state") != "running" or pid_alive(w.get("pid")):
         return None
     sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
-    if sid:
+    if sid or swarm_host_conversation(w):
         return None
     tail = swarm_log_tail(w)
     return "its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one. %s" % (
@@ -11046,6 +11071,10 @@ def swarm_wake(me, name, prompt=None):
     if w.get("state") != "running" or pid_alive(w.get("pid")):
         return False
     sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
+    unclaimed = False
+    if not sid:
+        sid = swarm_host_conversation(w)
+        unclaimed = bool(sid)
     if not sid:
         print("  [WORKER NOT RESUMED] %s: %s" % (name, swarm_unclaimed_dead(name) or "it has no host session to resume"))
         return False
@@ -11061,9 +11090,11 @@ def swarm_wake(me, name, prompt=None):
         sid = new_sid
     if note:
         print("  [WORKER %s] %s: %s" % ("COMPACTION MEASURED" if note.startswith("shadow") else "COMPACTED" if note.startswith("compacted") else "NOT COMPACTED", name, note))
-    why = "to read the message" if prompt is None else "to go on with its task"
-    prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
+    why = "to send its first harness script again" if unclaimed else "to read the message" if prompt is None else "to go on with its task"
+    prompt = (SWARM_UNCLAIMED_PROMPT if unclaimed else prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
+    if w.get("host") == "antigravity" and not override and w.get("host_log"):
+        cmd[1:1] = ["--log-file", w["host_log"]]
     pid, err = swarm_spawn(cmd, w["worktree"], swarm_env(me, name), w["log"])
     if not pid:
         print("  [WORKER NOT RESUMED] %s: %s" % (name, err))

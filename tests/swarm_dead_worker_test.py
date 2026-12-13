@@ -60,5 +60,22 @@ check("@HELP SWARM gives the leader's path and the hosts", "@ROLE leader" in out
 hh.trust_for = lambda me: None
 msg = hh.swarm_gate({}, "lead", "antigravity", [])
 check("the trust refusal names the @DESK --trust command", msg and "@DESK --trust lead" in msg, msg)
+wt3 = tempfile.mkdtemp(prefix="dead-worker-wt3-")
+agy_log = os.path.join(ws, ".git", "llm_harness", "swarm", "w3.agy.log")
+with open(agy_log, "w", encoding="utf-8") as f:
+    f.write("I1213 16:58:14.540129 1 session.go:221] Print mode: conversation=b8c5acf3-0cdf-4d04-a3d1-de10655c1e91, sending message\n")
+roster["w3"] = {"leader": "lead", "state": "running", "pid": 0, "worktree": wt3, "log": os.path.join(ws, "w3.log"), "host": "antigravity", "host_log": agy_log}
+with open(hh.swarm_path(), "w") as f:
+    json.dump(roster, f)
+check("an unclaimed antigravity worker whose own log names its conversation is not called unreachable", hh.swarm_unclaimed_dead("w3") is None, hh.swarm_unclaimed_dead("w3"))
+spawned = []
+hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append(cmd) or (4242, None))
+hh.swarm_watch_open = lambda name, w: None
+os.environ.pop("LLM_HARNESS_SWARM_RESUME_CMD", None)
+r, out = capture(hh.swarm_wake, "lead", "w3")
+cmd = spawned[-1] if spawned else []
+check("waking it resumes that conversation, keeping agy's log", r is True and "b8c5acf3-0cdf-4d04-a3d1-de10655c1e91" in cmd and cmd[1:3] == ["--log-file", agy_log], (out, cmd))
+check("and asks it to send its first script again in the foreground", any("first harness script" in a and "in the foreground" in a for a in cmd) and "to send its first harness script again" in out, (out, cmd))
+check("the worker prompt asks for foreground harness runs", "never as a background command" in hh.SWARM_PROMPT)
 print("swarm dead worker: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
