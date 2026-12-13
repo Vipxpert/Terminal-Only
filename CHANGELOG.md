@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): the chat's recommended review answer also shows in the desk tab's bottom bar ('THE CHAT RECOMMENDS c'), next to the keys.
+
 - feat(swarm): before a claude-code worker is woken, the harness resumes it on a copy of its session with the old standing-rule prints cut (when 20,000+ characters piled up or the cache is cold), keeping the original; the worker's trust follows the copy and its next run prints the rules in full. LLM_HARNESS_NO_COMPACT=1 turns it off.
 
 - feat(trust): a chat can recommend the review's answer with '@DESK --recommend <k|c|p|d> | <why>'; --trust review prints it, and the desk tab shows it under the yellow key guide and marks that key; the recommendation belongs to one checkpoint, so a later one never inherits it.

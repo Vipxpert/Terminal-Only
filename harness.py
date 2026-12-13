@@ -8062,6 +8062,14 @@ def desk_is_review(item):
 
 
 DESK_REVIEW_KEYS = ("k", "c", "p", "d", "r", "m", "x")
+DESK_REC = {}
+
+
+def desk_review_hint(item):
+    """The bottom bar's words for a waiting review: its keys, and the chat's recommended one when it gave one (the listing above may be scrolled off)."""
+    # Comment (decision): the owner asked for the recommendation in the bottom bar too (2026-12-13), the line the eye lands on before pressing a key
+    rec = DESK_REC.get(item.get("id"))
+    return "k, c, p or d answers it here, y opens the whole review" + (" | THE CHAT RECOMMENDS %s" % rec[0] if rec else "")
 
 
 def desk_review_choices(text):
@@ -8104,6 +8112,7 @@ def desk_review_rows(item):
     rows.append(paint("  ANSWER HERE WITH ONE KEY (no y first):", "1;33"))
     if rec:
         rows.append(paint("  the chat recommends %s%s" % (rec[0], (": " + rec[1]) if rec[1] else ""), "1;33"))
+    DESK_REC[item.get("id")] = rec
     for k, what in choices:
         mark = rec and k == rec[0]
         rows.append(paint("    %-6s %s%s%s" % (k, what, "  (asks for the number)" if " " in k else "", "   <- recommended" if mark else ""), "1;33" if mark else "1;36"))
@@ -9576,7 +9585,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     elif running:
         bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
     elif target:
-        bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+        bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], desk_review_hint(target["item"]) if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you (off-screen) — press g to jump to it " % len(waiting), "1;7;33")
     elif st.get("note"):
