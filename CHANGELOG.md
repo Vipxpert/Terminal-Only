@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): an antigravity worker runs under the harness's own `--swarm-run` loop. `agy -p` moves each harness command to the background and exits without showing the AI its output, so after such a run the loop resumes the worker's conversation with that script's saved output in the prompt (or asks for the same script again, answered from its saved output), until a run ends normally, the worker is paused or closed, or 60 continues.
+
 - fix(swarm): an antigravity worker's sandbox Allow rules now cover the repository's shared git folder as well as the worktree's own. With only the worktree's, git could not read the shared config and the harness waited 30s for its shared state lock and failed, so the worker never claimed its session.
 
 - fix(desk): a desk run whose output is too long for the prompt hook (Claude Code saves a hook's text over about 10 KB to a file the chat cannot read) shows only its heading there and stays unseen, so the chat's next harness run shows it whole in its footer.

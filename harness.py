@@ -10686,7 +10686,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
     if host_log:
         entry["host_log"] = host_log
-    pid, err = swarm_spawn(cmd, wt["path"], env, log)
+    pid, err = swarm_spawn_host(name, "" if override else host, cmd, wt["path"], env, log)
     entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
     if pid:
         entry["watch_pid"] = swarm_watch_open(name, entry)
@@ -11039,6 +11039,95 @@ def swarm_spawn(cmd, cwd, env, log):
         return None, str(e)
 
 
+SWARM_CONTINUE_PROMPT = ("Your last run ended while your last harness script was still running in the background, so you never saw its output. "
+                         "Send that same script again, word for word: the harness answers at once with its saved output. Then go on with your task as session {name}, "
+                         "and when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_CONTINUE_OUTPUT_PROMPT = ("Your last run ended while your harness script {id} was still running in the background, so you never saw its output. It has finished; here is its output{cut}:\n"
+                                "{output}\n"
+                                "Read it as that script's result and go on with your task as session {name}; when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_CONTINUE_OUTPUT_MAX = 12000
+SWARM_CONTINUE_MAX = 60
+
+
+def swarm_runs(w):
+    """The run files this worker has saved, in its own worktree's git folder."""
+    return set(glob.glob(os.path.join(w.get("git_dir") or "", "llm_harness", "runs", "*.json")))
+
+
+def swarm_last_run(w, before):
+    """(id, output) of the newest harness run this worker saved that is not among before, or None."""
+    # Comment (constraint): new files are told apart by name (their numbered names sort in run order), never by modification time, which on an SSHFS drive comes from the server's clock
+    new = sorted(swarm_runs(w) - set(before), key=os.path.basename)
+    run = load_json(new[-1], None) if new else None
+    return (run.get("id") or "", run.get("output") or "") if isinstance(run, dict) else None
+SWARM_CUT_OFF_RE = re.compile(r"waiting for \d+ background task")
+
+
+def swarm_run_path(name):
+    return os.path.join(SHARED_DIR, "swarm", name + ".run.json")
+
+
+def swarm_spawn_host(name, host, cmd, cwd, env, log):
+    """Start a worker run: an antigravity one under the harness's own --swarm-run loop, which continues it while each run ends with a harness script left in the background; any other host directly. -> (pid, None) or (None, why)."""
+    if host != "antigravity":
+        return swarm_spawn(cmd, cwd, env, log)
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w5): agy -p moves each harness command to the background after a few seconds, then waits for it and exits without showing the AI its output, so a worker got one harness script per run; the loop resumes it after each such run, and the same script sent again is answered from its saved output
+    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log)})
+    return swarm_spawn([sys.executable, os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-run", name], os.path.abspath("."), env, log)
+
+
+def swarm_run_cli():
+    """harness.py --workspace <leader's folder> --swarm-run <worker>: runs an antigravity worker's host command (saved by swarm_spawn_host), and while a run ends with a harness script left in the background and the worker is still running, resumes its conversation to fetch that script's saved output and go on; at most SWARM_CONTINUE_MAX times."""
+    import shlex
+    err = enter_workspace(arg_value("--workspace"))
+    name = arg_value("--swarm-run")
+    spec = {} if err else (load_json(swarm_run_path(name), None) or {})
+    cmd = spec.get("cmd")
+    if not cmd:
+        print("[swarm-run] %s: no run saved for this worker (%s)" % (name, err or swarm_run_path(name)))
+        return
+    log, n = spec["log"], 0
+    while True:
+        start = os.path.getsize(log) if os.path.isfile(log) else 0
+        before = swarm_runs((load_json(swarm_path(), {}) or {}).get(name) or {})
+        try:
+            with open(log, "ab") as lf:
+                subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT)
+        except OSError as e:
+            print("[swarm-run] %s: the host could not start (%s)" % (name, e), flush=True)
+            return
+        try:
+            with open(log, "rb") as f:
+                f.seek(start)
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            tail = ""
+        w = (load_json(swarm_path(), {}) or {}).get(name) or {}
+        if w.get("state") != "running" or not SWARM_CUT_OFF_RE.search(tail):
+            return
+        if n >= SWARM_CONTINUE_MAX:
+            print("[swarm-run] %s: stopped after %d automatic continues; a message from the leader resumes it" % (name, n), flush=True)
+            return
+        sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id") or swarm_host_conversation(w)
+        if not sid:
+            return
+        override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
+        template = swarm_lean(shlex.split(override) if override else list(SWARM_RESUME["antigravity"]), "antigravity")
+        # Comment (decision): the finished script's output goes in the prompt, because a script sent again is itself slow to start on a network drive and agy may move it to the background too; the same script again is the fallback when no output was saved
+        last = swarm_last_run(w, before)
+        if last and last[1].strip():
+            out = last[1]
+            cut = " (its first %d characters; send the same script again to see it whole)" % SWARM_CONTINUE_OUTPUT_MAX if len(out) > SWARM_CONTINUE_OUTPUT_MAX else ""
+            prompt = SWARM_CONTINUE_OUTPUT_PROMPT.format(id=last[0], cut=cut, output=out[:SWARM_CONTINUE_OUTPUT_MAX], leader=w.get("leader") or "", name=name)
+        else:
+            prompt = SWARM_CONTINUE_PROMPT.format(leader=w.get("leader") or "", name=name)
+        cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
+        if not override and w.get("host_log"):
+            cmd[1:1] = ["--log-file", w["host_log"]]
+        n += 1
+        print("[swarm-run] %s: its run ended with a harness script in the background, so it is resumed to read that script's output (continue %d)" % (name, n), flush=True)
+
+
 def swarm_env(me, name):
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_TOKEN")}
     env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
@@ -11133,7 +11222,7 @@ def swarm_wake(me, name, prompt=None):
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
     if w.get("host") == "antigravity" and not override and w.get("host_log"):
         cmd[1:1] = ["--log-file", w["host_log"]]
-    pid, err = swarm_spawn(cmd, w["worktree"], swarm_env(me, name), w["log"])
+    pid, err = swarm_spawn_host(name, "" if override else w.get("host"), cmd, w["worktree"], swarm_env(me, name), w["log"])
     if not pid:
         print("  [WORKER NOT RESUMED] %s: %s" % (name, err))
         return False
@@ -21901,6 +21990,8 @@ def main():
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
+    if "--swarm-run" in sys.argv[1:]:
+        return swarm_run_cli()
     if "--desk-run" in sys.argv[1:]:
         i = sys.argv.index("--desk-run")
         if len(sys.argv) > i + 1:

@@ -73,7 +73,7 @@ hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append(cmd) or (4242, None)
 hh.swarm_watch_open = lambda name, w: None
 os.environ.pop("LLM_HARNESS_SWARM_RESUME_CMD", None)
 r, out = capture(hh.swarm_wake, "lead", "w3")
-cmd = spawned[-1] if spawned else []
+cmd = (hh.load_json(hh.swarm_run_path("w3"), {}) or {}).get("cmd") or []
 check("waking it resumes that conversation, keeping agy's log", r is True and "b8c5acf3-0cdf-4d04-a3d1-de10655c1e91" in cmd and cmd[1:3] == ["--log-file", agy_log], (out, cmd))
 check("and asks it to send its first script again in the foreground", any("first harness script" in a and "in the foreground" in a for a in cmd) and "to send its first harness script again" in out, (out, cmd))
 check("the worker prompt asks for foreground harness runs", "never as a background command" in hh.SWARM_PROMPT)
@@ -84,7 +84,8 @@ roster["w4"] = {"leader": "lead", "state": "running", "pid": 0, "worktree": temp
 with open(hh.swarm_path(), "w") as f:
     json.dump(roster, f)
 r, out = capture(hh.swarm_wake, "lead", "w4")
-check("with agy's own log missing, the id in the worker's output log resumes it", r is True and "20ae6577-71c8-45a9-bb6c-701caf13106d" in spawned[-1], (out, spawned[-1]))
+cmd = (hh.load_json(hh.swarm_run_path("w4"), {}) or {}).get("cmd") or []
+check("with agy's own log missing, the id in the worker's output log resumes it", r is True and "20ae6577-71c8-45a9-bb6c-701caf13106d" in cmd and spawned[-1][-2:] == ["--swarm-run", "w4"], (out, cmd, spawned[-1]))
 import subprocess  # noqa: E402
 repo = tempfile.mkdtemp(prefix="dead-worker-repo-")
 g = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]

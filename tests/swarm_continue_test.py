@@ -1,0 +1,108 @@
+# /llm_harness/tests/swarm_continue_test.py
+"""Antigravity trial 2026-12-13: agy -p ends a run while the worker's harness script runs in the background, so an antigravity worker runs under the harness's --swarm-run loop, which resumes its conversation after each such run (the same script sent again is answered from its saved output) and stops when a run ends normally, the worker is no longer running, or after SWARM_CONTINUE_MAX continues; other hosts start directly."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HARNESS = os.path.abspath(sys.argv[1])
+os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="swarm-continue-home-")
+sys.path.insert(0, os.path.dirname(HARNESS))
+import harness as hh  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print(("PASS " if ok else "FAIL ") + name)
+    if not ok and out:
+        print("    " + str(out)[-600:])
+
+
+ws = tempfile.mkdtemp(prefix="swarm-continue-ws-")
+subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+start = os.getcwd()
+hh.enter_workspace(ws)
+os.makedirs(os.path.join(hh.SHARED_DIR, "swarm"), exist_ok=True)
+calls = os.path.join(ws, "calls.txt")
+fake = os.path.join(tempfile.mkdtemp(prefix="swarm-continue-bin-"), "fake_agy.py")
+with open(fake, "w", encoding="utf-8") as f:
+    f.write("import sys\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
+            "n = len(open(sys.argv[1]).read().splitlines())\n"
+            "print('root agent idle; waiting for 1 background task(s) to finish' if n < 3 else 'Done: reported to the leader.')\n")
+agy_log = os.path.abspath(os.path.join(hh.SHARED_DIR, "swarm", "w1.agy.log"))
+with open(agy_log, "w", encoding="utf-8") as f:
+    f.write("I1213 session.go:221] Print mode: conversation=conv-123, sending message\n")
+log = os.path.abspath(os.path.join(hh.SHARED_DIR, "swarm", "w1.log"))
+wt = tempfile.mkdtemp(prefix="swarm-continue-wt-")
+
+
+def roster(state="running"):
+    hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": state, "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log}})
+
+
+def run_loop():
+    import io
+    from contextlib import redirect_stdout
+    old, buf = sys.argv, io.StringIO()
+    sys.argv = ["harness.py", "--workspace", ws, "--swarm-run", "w1"]
+    try:
+        with redirect_stdout(buf):
+            hh.swarm_run_cli()
+    finally:
+        sys.argv = old
+        os.chdir(ws)
+    return buf.getvalue()
+
+
+os.environ["LLM_HARNESS_SWARM_RESUME_CMD"] = '"%s" "%s" "%s" resume {session} {prompt}' % (sys.executable, fake, calls)
+roster()
+hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake, calls, "first"], "cwd": wt, "log": log})
+notes = run_loop()
+lines = open(calls).read().splitlines()
+check("a run that ends with a harness script in the background is resumed until a run ends normally", len(lines) == 3, lines)
+check("the resume uses the conversation agy's log names", "'resume', 'conv-123'" in lines[1] if len(lines) > 1 else False, lines)
+check("and asks for the same script again, answered from its saved output", "word for word" in lines[1] and "@MESSAGE lead" in lines[1] if len(lines) > 1 else False, lines)
+check("each continue is noted (in the worker's log, which is the loop's output)", notes.count("[swarm-run] w1: its run ended with a harness script in the background") == 2, notes)
+
+os.remove(calls)
+roster("paused")
+run_loop()
+check("a worker that is no longer running is not continued", len(open(calls).read().splitlines()) == 1)
+
+os.remove(calls)
+roster()
+hh.SWARM_CONTINUE_MAX = 1
+with open(fake, "w", encoding="utf-8") as f:
+    f.write("import sys\nopen(sys.argv[1], 'a').write('x\\n')\nprint('root agent idle; waiting for 2 background task(s) to finish')\n")
+notes = run_loop()
+check("it stops after SWARM_CONTINUE_MAX continues", len(open(calls).read().splitlines()) == 2 and "stopped after 1 automatic continues" in notes, notes)
+
+os.remove(calls)
+hh.SWARM_CONTINUE_MAX = 60
+gd = tempfile.mkdtemp(prefix="swarm-continue-gd-")
+os.makedirs(os.path.join(gd, "llm_harness", "runs"))
+with open(fake, "w", encoding="utf-8") as f:
+    f.write("import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
+            "n = len(open(sys.argv[1]).read().splitlines())\n"
+            "if n == 1:\n"
+            "    json.dump({'id': 'P-77', 'output': '=== DIR LISTING ===\\n  README.md'}, open(os.path.join(%r, 'llm_harness', 'runs', '000077_P-77.json'), 'w'))\n"
+            "print('root agent idle; waiting for 1 background task(s) to finish' if n == 1 else 'Done.')\n" % gd)
+with open(os.path.join(gd, "llm_harness", "runs", "000070_P-70.json"), "w") as f:
+    json.dump({"id": "P-70", "output": "an older run"}, f)
+hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd}})
+run_loop()
+lines = open(calls).read().splitlines()
+check("the continue prompt carries the output of the script that finished in the background", len(lines) == 2 and "P-77" in lines[1] and "README.md" in lines[1] and "word for word" not in lines[1], lines)
+
+spawned = []
+hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
+hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)
+check("an antigravity worker starts under the --swarm-run loop, its host command saved for it", spawned[-1][0][-2:] == ["--swarm-run", "w2"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("cmd") == ["agy", "-p", "hi"], spawned)
+hh.swarm_spawn_host("w3", "codex", ["codex", "exec", "hi"], wt, {}, log)
+check("another host starts directly", spawned[-1][0] == ["codex", "exec", "hi"], spawned)
+os.chdir(start)
+print("swarm continue: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+sys.exit(0 if all(RESULTS) else 1)
