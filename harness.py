@@ -20842,14 +20842,19 @@ def menu_settings():
     """The switches that are kept per project on this machine."""
     switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
                 ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"))
+    # Comment (decision): session surgery has three modes, so its item steps off -> shadow -> on -> off instead of flipping; it stays apart from item 5 (owner 2026-12-13: the two switches stay separate)
+    surgery_next = {"off": "shadow", "shadow": "on", "on": "off"}
     while True:
         print("\n  settings for this project on this machine:")
         for key, flag, cli, on, label in switches:
             print("  %s) %s: %s" % (key, label, "ON" if on() else "OFF"))
+        print("  6) session surgery (every project on this machine; off, shadow measures only, on trims a woken swarm worker's session): %s" % session_surgery().upper())
         print("  type a number to switch it, b to go back")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("", "b", "back"):
             return
+        if ans == "6":
+            run_cli_as(session_surgery_cli, "--session-surgery", surgery_next[session_surgery()])
         for key, flag, cli, on, label in switches:
             if ans == key:
                 run_cli_as(cli, flag, "off" if on() else "on")
