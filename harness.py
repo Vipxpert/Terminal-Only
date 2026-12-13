@@ -12929,7 +12929,7 @@ def unclaim_directive(P):
 
 
 def l1_roles(rules_text=None):
-    """[(name, limits, definition)] from the '- **L1 Role - `[name]` (limits):** `<definition>`' lines of workflow_commands.txt's Roles section; the limits, when given, are words the harness enforces ('one per project', 'docs/ only')."""
+    """[(name, limits, definition)] from the '- **L1 Role — `[name]` (limits):** `<definition>`' lines of workflow_commands.txt's Roles section; the limits, when given, are words the harness enforces ('one per project', 'docs/ only')."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:
@@ -19706,7 +19706,7 @@ def history_listing(arg):
         print("  no journaled scripts for session '%s' (pure reads are not journaled)" % session)
 
 def l1_cases(rules_text=None):
-    """[(name, parent, trigger, body)] from the '- **L1 Case - `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt; parent 'top' marks a case listed in the footer's [L1-Cases] index, any other parent a sub-case that only its parent's @HELP CASE lists."""
+    """[(name, parent, trigger, body)] from the '- **L1 Case — `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt; parent 'top' marks a case listed in the footer's [L1-Cases] index, any other parent a sub-case that only its parent's @HELP CASE lists."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:

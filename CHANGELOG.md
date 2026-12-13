@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): every rule heading in workflow_commands.txt uses the em dash; 24 of them (L1-Script, L1-Routines, the cases, roles and expandable rules) used a plain hyphen, which a live worker noticed in its brief.
+
 - fix(footer): script numbers are shared by every session of a project, so a footer line (NUMBERS SKIPPED) names the numbers other sessions took since this session's last script, and the compaction rule counts a jump as a sign of lost history only without that line; a live worker saw 1311 then 1314 for that reason alone.
 
 - fix(brief): the once-per-chat workflow brief carries only the [L1-Harness] rule of the chat's own mode; a live claude-code worker got the hand-pasted chat's rule, with its fixed 11-part reply, three parts before the agent rule that replaces it.
