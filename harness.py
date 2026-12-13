@@ -22698,8 +22698,34 @@ def main():
     RUN_MARKS.update(footer=time.time(), id=P.get("id") or RUN_MARKS.get("id") or "")
     # Comment (decision): desk-approved child runs discard everything from === THIS SESSION / === L1 CONTRACT onward when recording for the chat, and print_footer's git status stalled SSH returns for 10-30s on SSHFS while spamming L1 rules into the desk view (2026-12-11); skip it under LLM_HARNESS_DESK_SESSION
     if not os.environ.get("LLM_HARNESS_DESK_SESSION"):
-        print_footer(state)
+        # Comment (workaround): swarm_smoke_w13 (2026-12-14): inside agy's sandbox a worker's footer took 20-55 s while its run took 5-7 s, and the same footer run from a console took under a second, so a worker's footer is profiled and a slow one names what it waited on in the timing log
+        prof = None
+        if os.environ.get("LLM_HARNESS_SWARM_WORKER"):
+            import cProfile
+            prof = cProfile.Profile()
+            prof.enable()
+        try:
+            print_footer(state)
+        finally:
+            if prof is not None:
+                prof.disable()
+                RUN_MARKS["footer_profile"] = footer_profile_text(prof) if time.time() - RUN_MARKS["footer"] > 5 else ""
     RUN_MARKS["footer_done"] = time.time()
+
+
+def footer_profile_text(prof, top=14):
+    """The harness functions and outside calls (subprocesses, sleeps, file opens) a slow footer spent its time in, slowest first, one per line."""
+    import io
+    import pstats
+    s = io.StringIO()
+    st = pstats.Stats(prof, stream=s)
+    rows = []
+    for (fn, line, name), (cc, nc, tt, ct, callers) in st.stats.items():
+        base = os.path.basename(fn)
+        if base.startswith("harness") or "subprocess" in base or any(k in name for k in ("sleep", "communicate", "wait", "Wait", "_io.open", "CreateProcess")):
+            rows.append((ct, "%s:%d %s" % (base, line, name), nc))
+    rows.sort(reverse=True)
+    return "".join("    %6.1fs %5d call(s)  %s\n" % (ct, nc, label) for ct, label, nc in rows[:top])
 
 
 def process_started():
@@ -22735,7 +22761,7 @@ def run_timing_log(marks=None, now=None):
         path = os.path.join(SHARED_DIR, "swarm", worker + ".timing.log") if worker else os.path.join(home_dir(), "timing.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
-            f.write(line)
+            f.write(line + (marks.get("footer_profile") or ""))
     except OSError:
         pass
     return line

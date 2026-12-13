@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): a swarm worker's footer runs under a profiler, and one that takes over 5 s writes the calls it spent its time in under its line in the worker's timing log; swarm_smoke_w13's footers took 20-55 s inside agy's sandbox and under a second from a console.
+
 - feat(swarm): a swarm worker's harness run (or any run with LLM_HARNESS_TIMING=1) appends one line to `<shared>/swarm/<worker>.timing.log` (or `timing.log` in the harness's home) with Python's start, the time before the run, the run, the footer and what came after; agy reported 45-60 s per worker command while the run's own RUN TIME, which leaves out the footer, said 12-16 s. New hand-run probes `tests/probes/harness_speed_probe.py` (profiles one run) and `tests/probes/sandbox_timing_probe.py` (times Python, git and PowerShell from inside an agent's sandbox).
 
 - fix(swarm): a leader's @PING lists its running workers with what each does now, how many scripts it finished, about how long each took, and how long to wait before calling it stuck; over SSHFS a worker's scripts took about 50 s each and a leader called a working worker stuck after 3 minutes.
