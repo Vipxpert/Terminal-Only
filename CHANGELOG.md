@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(output): no agent-mode output passes the host's limit any more: results that would are cut at a line with an OUTPUT CUT note, the footer stays whole, and the new @MORE directive pages the rest (never answered as a replay); a second handshake no longer spools the brief twice, and brief parts ride only on a script run's footer, never on a hook command's output.
+- fix(notes): the user's notes print on each prompt's first run instead of hiding behind the compact L1 anchor; only standing rules that never change ride on compaction awareness, and the per-turn hook texts (Claude Code, OpenCode, --new-turn) now say what the next run really brings.
+
 - fix(rules): every rule heading in workflow_commands.txt uses the em dash; 24 of them (L1-Script, L1-Routines, the cases, roles and expandable rules) used a plain hyphen, which a live worker noticed in its brief.
 
 - fix(footer): script numbers are shared by every session of a project, so a footer line (NUMBERS SKIPPED) names the numbers other sessions took since this session's last script, and the compaction rule counts a jump as a sign of lost history only without that line; a live worker saw 1311 then 1314 for that reason alone.

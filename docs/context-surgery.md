@@ -38,6 +38,15 @@ Experiment 4 (`context_edit_probe.py compact`, 2026-12-13) ran this production c
 
 Not yet: cutting stale exchanges (old file reads, finished side tasks), and a real swarm worker woken on a compacted copy (its trust moving and its first run printing the rules in full are covered only by tests so far).
 
+## Auto-shell chats: what rides on compaction awareness (2026-12-13)
+
+An interactive chat cannot be compacted by the harness, so it relies on Claude Code's own compaction. The owner's split: only standing rules that never change ride on compaction awareness; everything that can change reaches the chat by itself, whether or not the chat notices a lost output.
+
+- **Compaction-aware (static):** the unchanged standing rules. They print in full once, then as the one-line [L1-Compact] anchor; they come back in full on a chat's first run, after Claude Code's compact hook (`compacted_reason`), on @L1_REFRESH, or after 80 turns. The syntax card and the workflow are static too: a first output that would pass the host's limit spools them and later runs carry them in parts (`page_output`).
+- **Delivered regardless (dynamic):** the goal and the user's notes print on each prompt's first run (notes no longer hide behind the anchor); a new or changed rule prints marked [CHANGED] or [NEW]; session state, checkpoint, trust, unfinished work and numbers skipped by other sessions print on every run.
+- **No output passes the host's limit:** in agent mode a run's output is held and written once at the end. When it would still pass the budget (25,000 characters, under Claude Code's ~30,000), its results are cut at a line with an OUTPUT CUT note, the footer (all of the above) stays whole, and @MORE pages the rest; @MORE is never answered as a replay (`cut_results`, `print_more`, tests/more_test.py).
+- **Within one prompt** the goal, notes and unchanged rules print only on its first run; a compaction in the middle of a prompt is caught by Claude Code's compact hook, which makes the next run print them again. Hosts without such a hook still rely on the chat noticing.
+
 ## Design for the first feature
 
 A compactor for swarm workers: when a worker's run has ended and before its leader's message wakes it (`swarm_wake`), the harness makes a copy of the worker's session file with:

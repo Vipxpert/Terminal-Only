@@ -880,7 +880,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1209,6 +1209,8 @@ def parse_payload(txt):
             P["handshake"] = True
         elif d == "CONTEXT":
             P["context"] = True
+        elif d == "MORE":
+            P["more"] = True
         elif d == "MSG_ACK":
             P["msg_acks"].append(arg)
         elif d == "WAIT_MSG":
@@ -5758,11 +5760,17 @@ class OutputTee:
         text = self.text()
         try:
             path = spool_path()
-            spool = (load_json(path, {}) or {}).get("text", "")
+            data = load_json(path, {}) or {}
+            spool = data.get("text", "")
             shown, rest = page_output(text, spool, force=force, part=part)
-            if rest != spool:
+            # Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
+            shown, more = (shown, None) if force else cut_results(shown)
+            if rest != spool or more is not None:
+                data.update(text=rest, at=time.time())
+                if more is not None:
+                    data["more"] = more
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                save_json(path, {"text": rest, "at": time.time()})
+                save_json(path, data)
         except Exception:
             shown = text
         self.stream.write(shown)
@@ -5795,13 +5803,16 @@ def page_output(text, spool, budget=OUTPUT_BUDGET, force=False, part=True):
                     note_at = len(kept)
             (moved if deferring else kept).append(ln)
         if moved:
-            spool = "".join(moved) + spool
+            # Comment (invariant): a second handshake (menu 1 again, @HANDSHAKE) defers the same sections; the spool keeps one copy
+            if "".join(moved) not in spool:
+                spool = "".join(moved) + spool
             kept.insert(note_at, "=== BRIEF HELD BACK: the syntax card and the workflow (%d characters) would push this output past the host's limit (about 30,000 characters, past which only a short preview reaches you), so they come in parts with your next runs; the standing rules are in this output's footer ===\n" % len("".join(moved)))
             text = "".join(kept)
     foot = text.rfind("\n=== THIS SESSION:")
-    foot = len(text) if foot < 0 else foot + 1
     room = budget - len(text) - 400
-    if part and spool and room > 1500 and note_at is None:
+    # Comment (decision): a part rides only on a script run's own footer; a hook command (--new-turn) or a handshake has none, and its output goes elsewhere (the host's hook context)
+    if part and spool and room > 1500 and note_at is None and foot >= 0:
+        foot += 1
         part = spool[:room]
         if len(part) < len(spool) and "\n" in part:
             part = part[:part.rfind("\n") + 1]
@@ -5809,6 +5820,46 @@ def page_output(text, spool, budget=OUTPUT_BUDGET, force=False, part=True):
         head = "=== BRIEF, CONTINUED (held back to keep each output under the host's limit; %s) ===\n" % ("%d characters still come with your next runs" % len(spool) if spool else "this is its last part")
         text = text[:foot] + head + part + ("" if part.endswith("\n") else "\n") + text[foot:]
     return text, spool
+
+
+MORE_PART = 18000
+
+
+def cut_results(text, budget=OUTPUT_BUDGET):
+    """A finished run's output still over budget after page_output: its results are cut at a line so the footer (goal, notes, changed rules, session state) always arrives whole, and the rest waits for @MORE. -> (the text to show, the cut rest, or None when nothing was cut)."""
+    # Comment (decision): owner 2026-12-13: what changes must reach the chat without relying on it noticing a lost output; past the host's limit Claude Code shows a 2 KB preview of the whole output, footer included, so the results give way instead
+    if len(text) <= budget:
+        return text, None
+    foot = text.rfind("\n=== THIS SESSION:")
+    if foot < 0:
+        return text, None
+    head, tail = text[:foot + 1], text[foot + 1:]
+    room = budget - len(tail) - 600
+    if room < 2000:
+        return text, None
+    keep = head[:room]
+    if "\n" in keep:
+        keep = keep[:keep.rfind("\n") + 1]
+    rest = head[len(keep):]
+    note = "=== OUTPUT CUT: this run's results go on for %d more characters (%d lines), saved for this chat; send @MORE in your next script for the next part (past the host's limit, about 30,000 characters, an output reaches you only as a short preview) ===\n" % (len(rest), rest.count("\n"))
+    return keep + note + tail, rest
+
+
+def print_more():
+    """@MORE: the next part, up to MORE_PART characters at a line, of the results cut_results saved for this chat."""
+    path = spool_path()
+    data = load_json(path, {}) or {}
+    more = data.get("more", "")
+    if not more:
+        print("\n=== MORE: nothing waits; no run's results were cut ===")
+        return
+    part = more[:MORE_PART]
+    if len(part) < len(more) and "\n" in part:
+        part = part[:part.rfind("\n") + 1]
+    data["more"] = more[len(part):]
+    save_json(path, data)
+    print("\n=== MORE (%s) ===" % ("%d characters still wait: send @MORE again" % len(data["more"]) if data["more"] else "this is the last part"))
+    print(part.rstrip("\n"))
 
 RUNS_KEEP = 50
 
@@ -16251,8 +16302,10 @@ def new_turn_cli():
         if event:
             t["events"] = (t.get("events", []) + [event])[-50:]
         save_json(agent_turn_path(), data)
-    print("AGENT TURN %d starts%s: the next harness run in it briefs the full standing rules once | harness session: %s" % (
-        t["turn"], " for host session " + hid if hid else "", t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
+    brings = ("brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH"
+              if compact_on() else "briefs the full standing rules once")
+    print("AGENT TURN %d starts%s: the next harness run in it %s | harness session: %s" % (
+        t["turn"], " for host session " + hid if hid else "", brings, t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
     try:
         trim = host_context_trim(os.environ.get("LLM_HARNESS_AGENT") or "")
         if trim:
@@ -17501,12 +17554,8 @@ def print_footer_body(state):
             ctx("goal", "", "shown")
         else:
             ctx("goal", "and notes", "held back", "unchanged since this prompt's first run (@L1_REFRESH prints them again)")
-        compact_hide_pinned = False
-        if bool(CURRENT_SESSION) and compact_on():
-            _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
-            _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
-            compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
-        print_footer_notes(hide_pinned=compact_hide_pinned, only_fired=repeat)
+        # Comment (decision): owner 2026-12-13: only standing rules that never change ride on compaction awareness; the user's notes can change at any time, so each prompt's first run shows them instead of hiding them behind the compact L1 anchor
+        print_footer_notes(only_fired=repeat)
         footer_rules_print("CAMPAIGN")
         footer_rules_print("LINK")
     try:
@@ -19925,7 +19974,7 @@ def print_card(shell, workspace):
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
-  @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason
+  @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason; @MORE prints the next part of results a run cut to stay under the host's output limit
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
@@ -21582,7 +21631,8 @@ def main():
     if P["repeatable"]:
         print("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed")
     # Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
-    no_replay = P["repeatable"] or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
+    # Comment (decision): @MORE is sent word for word again for each next part, so it is never answered with the saved output of the last one
+    no_replay = P["repeatable"] or bool(P.get("more")) or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
     if P["side"]:
         if not side_allowed(P):
             print("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.")
@@ -21811,6 +21861,8 @@ def main():
     wait_for_messages(P)
     for a in P.get("kb_adds") or []:
         kb_add(a["tech"], a["text"])
+    if P.get("more"):
+        print_more()
     for h in P["helps"]:
         print_help(h, machine_shell(state.get("shell") or shell))
     for arg in P["verdict_lists"]:
