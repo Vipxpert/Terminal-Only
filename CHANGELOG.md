@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(footer): while the footer prints, each git read is asked once and the swarm roster's branches are checked with one ref listing; a worker's footer on an SSHFS drive asked git 29 times at about 0.65 s each (swarm_smoke_w14), 14 of them one per worker its leader ever opened. New hand-run probe `tests/probes/git_call_probe.py` counts a run's git calls by phase.
+
 - fix(sessions): `@SESSION_END <name>` naming another session that is not the sender's own worker is refused and ends nothing, and every `@SESSION_END` line in a script is applied; a leader's script closing `swarm_smoke_w12` and `speed_probe` kept only the last line and ended the leader's own session.
 
 - feat(swarm): a swarm worker's footer runs under a profiler, and one that takes over 5 s writes the calls it spent its time in under its line in the worker's timing log; swarm_smoke_w13's footers took 20-55 s inside agy's sandbox and under a second from a console.

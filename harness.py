@@ -1980,9 +1980,25 @@ def run_undo(spec, state):
 
 # ---------------------------------------------------------------- Stage: Git
 
+GIT_READS = ("rev-parse", "rev-list", "status", "for-each-ref", "remote", "config", "symbolic-ref", "worktree", "log", "diff", "ls-files", "check-ignore", "merge-base", "show-ref")
+
+
 def run_git(args):
+    # Comment (workaround): swarm_smoke_w14 (2026-12-14): a worker's footer on an SSHFS drive asked git 29 times, about 0.65 s each, the same question up to 4 times; while the footer prints, a read is answered once and any other git command (a commit, a fetch) drops what was kept
+    cache = _FOOTER_GIT[0]
+    key = ("git",) + tuple(args)
+    if cache is not None:
+        if args and args[0] in GIT_READS and not (args[0] == "config" and "--get" not in args) and not (args[0] == "remote" and "get-url" not in args) and not (args[0] == "worktree" and "list" not in args):
+            if key in cache:
+                return cache[key]
+        else:
+            cache.clear()
+            key = None
     rc, out, err = run_tool(["git"] + list(args))
-    return (127 if rc is None else rc), out.strip("\n"), (err.strip() if rc is not None else "git not found")
+    res = (127 if rc is None else rc), out.strip("\n"), (err.strip() if rc is not None else "git not found")
+    if cache is not None and key is not None:
+        cache[key] = res
+    return res
 
 def git_blockers():
     names = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "index.lock")
@@ -6436,9 +6452,14 @@ def unfinished_work_lines(reg, current):
         if why:
             work[n] = why
     roster = load_json(swarm_path(), {}) or {}
+    # Comment (workaround): a leader's roster keeps every worker it ever opened (14 on the owner's drive, 2026-12-14) and asking git about each branch cost about 0.65 s apiece there, so one ref listing says which branches still exist
+    heads = None
+    if any(w.get("branch") for w in roster.values()):
+        rc, out, _ = run_git(["for-each-ref", "--format=%(refname)", "refs/heads"])
+        heads = set(out.splitlines()) if rc == 0 else None
     for wn, w in roster.items():
         br = w.get("branch") or ""
-        if br and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] == 0:
+        if br and (("refs/heads/" + br) in heads if heads is not None else run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] == 0):
             ahead = run_git(["rev-list", "--count", "HEAD.." + br])[1].strip()
             if ahead not in ("", "0"):
                 work.setdefault(wn, []).append("swarm worker of %s: %s commit(s) on %s not merged (@GIT_MERGE %s)" % (w.get("leader") or "?", ahead, br, br))
