@@ -66,7 +66,7 @@ check("in shadow no copy is written", set(os.listdir(proj)) == before, sorted(se
 recs = [json.loads(l) for l in open(hh.session_surgery_log_path(), encoding="utf-8").read().splitlines()]
 check("every measured wake is logged: worker, mode, prints and characters cut, history size, whether it would pay", len(recs) == log_before + 1 and recs[-1]["worker"] == "w-shadow" and recs[-1]["mode"] == "shadow" and recs[-1]["blocks"] == 2 and recs[-1]["chars"] > 0 and recs[-1]["history_chars"] > recs[-1]["chars"] and recs[-1]["worth"] and not recs[-1]["done"], recs[-1])
 rep = hh.session_surgery_report()
-check("the report sums the log up", "worker wake(s)" in rep and "1 in shadow" in rep and "shadow w-shadow: 2 print(s)" in rep and "would have paid on" in rep, rep)
+check("the report sums the log up", "worker wake(s)" in rep and "1 in shadow" in rep and "shadow worker w-shadow: 2 print(s)" in rep and "would have paid on" in rep, rep)
 usage = json.dumps({"type": "assistant", "message": {"role": "assistant", "usage": {"input_tokens": 5, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200}}})
 check("the context size comes from the last assistant message's usage", hh.session_context_tokens(["{}", usage, json.dumps({"type": "user", "message": {"content": "x"}})]) == 1205 and hh.session_context_tokens(["{}"]) is None)
 os.environ.pop("LLM_HARNESS_SESSION_SURGERY")

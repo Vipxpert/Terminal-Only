@@ -10840,19 +10840,56 @@ def session_surgery_report(path=None):
         pass
     if not recs:
         return "SESSION SURGERY LOG: empty; each claude-code swarm worker's wake adds a line (mode now %s)" % session_surgery()
-    worth = [r for r in recs if r.get("worth")]
-    cut = sum(r.get("chars") or 0 for r in worth)
-    hist = sum(r.get("history_chars") or 0 for r in worth)
-    workers = sorted({r.get("worker") or "?" for r in recs})
-    out = ["SESSION SURGERY LOG (%s, mode now %s): %d worker wake(s) of %d worker(s) measured, %d in shadow, %d trimmed for real" % (
-        path, session_surgery(), len(recs), len(workers), sum(1 for r in recs if r.get("mode") == "shadow"), sum(1 for r in recs if r.get("done")))]
-    out.append("  a compaction would have paid on %d of them: %d characters of old rule prints cut (about %d tokens), %s of those histories" % (
-        len(worth), cut, cut // 4, ("%.0f%%" % (100.0 * cut / hist)) if hist else "an unknown share"))
+    wakes = [r for r in recs if r.get("kind", "worker") == "worker"]
+    chats = [r for r in recs if r.get("kind") == "chat"]
+    out = ["SESSION SURGERY LOG (%s, mode now %s): %d swarm worker wake(s) of %d worker(s), %d ordinary chat prompt(s) of %d chat(s); %d in shadow, %d trimmed for real" % (
+        path, session_surgery(), len(wakes), len({r.get("worker") or "?" for r in wakes}), len(chats), len({r.get("worker") or "?" for r in chats}),
+        sum(1 for r in recs if r.get("mode") == "shadow"), sum(1 for r in recs if r.get("done")))]
+    for label, group in (("swarm workers", wakes), ("ordinary chats", chats)):
+        if not group:
+            continue
+        worth = [r for r in group if r.get("worth")]
+        cut = sum(r.get("chars") or 0 for r in worth)
+        hist = sum(r.get("history_chars") or 0 for r in worth)
+        out.append("  %s: a compaction would have paid on %d of %d: %d characters of old rule prints cut (about %d tokens), %s of those histories" % (
+            label, len(worth), len(group), cut, cut // 4, ("%.0f%%" % (100.0 * cut / hist)) if hist else "an unknown share"))
     for r in recs[-10:]:
-        out.append("  %s %s %s: %d print(s), %d characters of %s, context %s tokens, idle %ds%s" % (
-            time.strftime("%m-%d %H:%M", time.localtime(r.get("at") or 0)), r.get("mode"), r.get("worker") or "?", r.get("blocks") or 0, r.get("chars") or 0,
+        out.append("  %s %s %s %s: %d print(s), %d characters of %s, context %s tokens, idle %ds%s" % (
+            time.strftime("%m-%d %H:%M", time.localtime(r.get("at") or 0)), r.get("mode"), r.get("kind", "worker"), r.get("worker") or "?", r.get("blocks") or 0, r.get("chars") or 0,
             r.get("history_chars") or "?", r.get("context_tokens") if r.get("context_tokens") is not None else "?", int(r.get("idle") or 0), " (would pay)" if r.get("worth") else ""))
     return "\n".join(out)
+
+
+def session_surgery_log(rec):
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        with open(session_surgery_log_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+
+
+def session_surgery_chat(hid, name=None, now=None):
+    """At each prompt of an ordinary Claude Code auto-shell chat (the --new-turn hook): measure, read-only, what a cut of old standing-rule prints would remove from its session and log it (kind chat). A live chat is never trimmed: the host holds its history in memory and only appends to the file, so a copy would only matter once resumed by hand. Silent; never raises."""
+    # Comment (decision): owner 2026-12-13: shadow data should come from everyday solo chats too, not only from swarm worker wakes
+    try:
+        mode = session_surgery()
+        if mode == "off" or not hid or (os.environ.get("LLM_HARNESS_AGENT") or "") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT"):
+            return None
+        src = claude_session_file(hid)
+        if not src:
+            return None
+        with open(src, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        _out, n, chars = compact_strip(lines, COMPACT_L1_RE, COMPACT_MARK, hid)
+        idle = (now if now is not None else time.time()) - os.path.getmtime(src)
+        rec = {"at": time.time(), "mode": mode, "kind": "chat", "worker": name or "chat " + hid[:8], "session": hid, "blocks": n, "chars": chars,
+               "history_chars": sum(len(l) for l in lines), "context_tokens": session_context_tokens(lines), "idle": round(idle),
+               "worth": bool(n) and (chars >= COMPACT_MIN_CHARS or idle >= COMPACT_COLD_S), "done": False}
+        session_surgery_log(rec)
+        return rec
+    except Exception:
+        return None
 
 
 def session_surgery_cli():
@@ -10895,14 +10932,9 @@ def swarm_compact(w, sid, now=None, name=None):
     idle = (now if now is not None else time.time()) - os.path.getmtime(src)
     # Comment (decision): each cut makes the host process the history after the first cut again, once (experiment 3: 8,411 tokens written against 110), so it waits for a batch worth that, unless the cache has expired anyway
     worth = bool(n) and (chars >= COMPACT_MIN_CHARS or idle >= COMPACT_COLD_S)
-    rec = {"at": time.time(), "mode": mode, "worker": name or w.get("name"), "session": sid, "blocks": n, "chars": chars, "history_chars": sum(len(l) for l in lines),
+    rec = {"at": time.time(), "mode": mode, "kind": "worker", "worker": name or w.get("name"), "session": sid, "blocks": n, "chars": chars, "history_chars": sum(len(l) for l in lines),
            "context_tokens": session_context_tokens(lines), "idle": round(idle), "worth": worth, "done": worth and mode == "on"}
-    try:
-        os.makedirs(home_dir(), exist_ok=True)
-        with open(session_surgery_log_path(), "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec) + "\n")
-    except OSError:
-        pass
+    session_surgery_log(rec)
     if mode == "shadow":
         return sid, ("shadow: a compaction would cut %d standing-rule print(s), %d of %d characters%s; resumed on the original (--session-surgery report sums them up)" % (
             n, chars, rec["history_chars"], "" if worth else ", too little to pay yet") if n else None)
@@ -16429,6 +16461,7 @@ def new_turn_cli():
         if event:
             t["events"] = (t.get("events", []) + [event])[-50:]
         save_json(agent_turn_path(), data)
+    session_surgery_chat(hid, t.get("session"))
     brings = ("briefs the full standing rules once" if not compact_on() else
               "brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH" if experimental_context() else
               "brings the goal, session state and any new or changed rule; the unchanged standing rules and the user's notes come in full on a chat's first run, after a compaction or on @L1_REFRESH")

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(context): session-surgery shadow also measures ordinary Claude Code auto-shell chats, read-only, at each prompt's hook; `--session-surgery report` counts chats apart from swarm workers; a live chat is never trimmed.
+
 - feat(swarm): the session compactor has its own switch, `--session-surgery off|shadow|on|report`, split from the experimental context mode; shadow, the default, logs at each claude-code worker wake what a cut would save and resumes the original session, so the cut can be judged from normal swarm use without a second model watching.
 
 - feat(context): the new context mechanism is an opt-in experimental mode, off by default: `--experimental-context on|off` (per machine, menu 7 item 5) switches on the held and paged agent-mode output with @MORE, the user's notes on each prompt's first run, and the swarm compactor; with it off the harness behaves as before.
