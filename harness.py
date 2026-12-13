@@ -19355,6 +19355,11 @@ KB_CODE_EXTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".g
 
 def kb_project_facts(root="."):
     """What the project itself says it uses: (extensions, file names, manifests, imports); manifests are (path, lower-case text) pairs and imports (path, line) pairs, so a reason can name the file. A bounded walk: dependency, build and hidden folders are skipped, at most 3000 files, 300 code files (their first 120 lines) and manifests up to 200 KB; in a .csproj or .fsproj only the PackageReference lines count."""
+    # Comment (workaround): swarm_smoke_w17 (2026-12-14): one footer walked the project 4 times for the knowledge lines, 15 s on an SSHFS drive inside agy's sandbox; while the footer prints, the walk is done once
+    cache = _FOOTER_GIT[0]
+    ck = ("kb_facts", os.path.realpath(root))
+    if cache is not None and ck in cache:
+        return cache[ck]
     exts, names, manifests, imports, seen, code = set(), set(), [], [], 0, 0
     for dirpath, dirs, files in os.walk(root):
         rel = os.path.relpath(dirpath, root)
@@ -19388,6 +19393,8 @@ def kb_project_facts(root="."):
                 continue
         if seen > 3000:
             break
+    if cache is not None:
+        cache[ck] = (exts, names, manifests, imports)
     return exts, names, manifests, imports
 
 def kb_import_line(s):

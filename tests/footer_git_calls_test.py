@@ -98,5 +98,23 @@ sys.stdout = real
 os.environ.pop("LLM_HARNESS_SWARM_WORKER")
 check("a worker's footer leaves out parked branches and other workers' branches", not [k for k in seen if "refs/remotes" in k or "upstream:short" in k or k.startswith("rev-list --count HEAD..") or "refs/heads" in k], dict(seen))
 check("and asks git status once", sum(n for k, n in seen.items() if k.startswith("status")) == 1, dict(seen))
+walks = [0]
+real_walk = g["os"].walk
+
+
+def counted_walk(*a, **k):
+    walks[0] += 1
+    return real_walk(*a, **k)
+
+
+g["_FOOTER_GIT"][0] = {}
+g["os"].walk = counted_walk
+try:
+    first = g["kb_project_facts"]()
+    second = g["kb_project_facts"]()
+finally:
+    g["os"].walk = real_walk
+    g["_FOOTER_GIT"][0] = None
+check("while the footer prints, the project is walked once for the knowledge lines", walks[0] == 1 and first == second, walks[0])
 print("footer git calls: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
