@@ -10549,6 +10549,105 @@ SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{promp
 SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting. Send a harness script as session {name} (for example @LIST_DIR /) to read them in its footer, then go on with your task and report back with @MESSAGE {leader} | ... | wait none."
 
 
+# Comment (decision): the owner, 2026-12-13: rules reprinted on every harness run pile up in a worker's history long before the host's own compaction comes, so before a wake the harness cuts the old prints out of a copy and resumes that; the newest run prints the rules again at the end, where the cache is cold anyway (docs/context-surgery.md, experiment 3)
+COMPACT_L1_RE = re.compile(r"^=== L1 CONTRACT \(standing rules[^\n]*\n(?:(?!===)[^\n]*(?:\n|$))*", re.M)
+COMPACT_MARK = "(standing rules cut here by the harness's compactor; the newest harness run prints them)\n"
+COMPACT_MIN_CHARS = 20000
+COMPACT_COLD_S = 300
+
+
+def claude_session_file(sid):
+    """The session file Claude Code keeps for a session id, or None."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    hits = glob.glob(os.path.join(root, "projects", "*", "%s.jsonl" % sid))
+    return hits[0] if hits else None
+
+
+def compact_strip(lines, rx, mark, new_id):
+    """Cut every match of rx out of the user side of a Claude Code history (typed prompts and tool results, where harness output lands), leaving mark in its place; the AI's own turns stay whole (their thinking is signed); every sessionId becomes new_id. -> (lines, blocks cut, characters cut)."""
+    n, chars = [0], [0]
+
+    def cut(s):
+        def one(m):
+            n[0] += 1
+            chars[0] += len(m.group(0)) - len(mark)
+            return mark
+        return rx.sub(one, s)
+
+    out = []
+    for l in lines:
+        if not l.strip():
+            continue
+        e = json.loads(l)
+        msg = e.get("message")
+        if e.get("type") == "user" and isinstance(msg, dict):
+            c = msg.get("content")
+            if isinstance(c, str):
+                msg["content"] = cut(c)
+            elif isinstance(c, list):
+                for b in c:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "text":
+                        b["text"] = cut(b.get("text", ""))
+                    elif b.get("type") == "tool_result":
+                        tc = b.get("content")
+                        if isinstance(tc, str):
+                            b["content"] = cut(tc)
+                        elif isinstance(tc, list):
+                            for x in tc:
+                                if isinstance(x, dict) and x.get("type") == "text":
+                                    x["text"] = cut(x.get("text", ""))
+        if "sessionId" in e:
+            e["sessionId"] = new_id
+        out.append(json.dumps(e, ensure_ascii=False))
+    return out, n[0], chars[0]
+
+
+def swarm_compact(w, sid, now=None):
+    """Before a claude-code worker is resumed: a copy of its session with the old standing-rule prints cut, when that pays (enough cut, or the cache has gone cold anyway). The original stays for a rollback. -> (the session id to resume, a note or None)."""
+    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT"):
+        return sid, None
+    src = claude_session_file(sid)
+    if not src:
+        return sid, None
+    import uuid
+    try:
+        with open(src, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        new = str(uuid.uuid4())
+        out, n, chars = compact_strip(lines, COMPACT_L1_RE, COMPACT_MARK, new)
+    except (OSError, ValueError) as e:
+        return sid, "not compacted: %s" % e
+    idle = (now if now is not None else time.time()) - os.path.getmtime(src)
+    # Comment (decision): each cut makes the host process the history after the first cut again, once (experiment 3: 8,411 tokens written against 110), so it waits for a batch worth that, unless the cache has expired anyway
+    if not n or (chars < COMPACT_MIN_CHARS and idle < COMPACT_COLD_S):
+        return sid, None
+    dst = os.path.join(os.path.dirname(src), new + ".jsonl")
+    with open(dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    w.setdefault("compactions", []).append({"from": sid, "to": new, "at": time.time(), "blocks": n, "chars": chars})
+    return new, "compacted: %d standing-rule print(s) cut (%d characters) into a copy, session %s; the original %s is kept" % (n, chars, new, sid)
+
+
+def swarm_compact_move(name, w, old, new):
+    """The worker's trust and harness session follow it to the compacted copy: trust names the new host session, and the session forgets its rules anchor, so the next run prints the rules in full."""
+    # Comment (invariant): trust is per host chat; the copy is the same worker made by the harness itself, so its trust moves with it rather than sending the user a --trust prompt for every wake
+    key = os.path.normcase(os.path.realpath(w.get("worktree") or ""))
+    rec = (load_json(trust_path(), {}) or {}).get(key)
+    if rec and rec.get("host_session_id") == old:
+        rec["host_session_id"] = new
+        save_trust(key, rec)
+    reg = load_json(sessions_path(), {}) or {}
+    if name in reg:
+        for k in ("l1_anchor", "l1_token", "turn_seen", "l1_shown_full"):
+            reg[name].pop(k, None)
+        reg[name]["l1_compact_turns"] = 0
+        reg[name]["host_session_id"] = new
+        reg[name]["compacted_reason"] = "COMPACTED: the harness cut the old standing-rule prints out of this worker's history, so the rules print in full again"
+        save_json(sessions_path(), reg)
+
+
 def swarm_spawn(cmd, cwd, env, log):
     """Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why)."""
     # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (the owner saw no window open during three real worker runs, 2026-12-08); elsewhere a new session makes the worker its own process group for pid_stop
@@ -10587,6 +10686,12 @@ def swarm_wake(me, name, prompt=None):
         print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
         return False
     template = swarm_lean(template, w.get("host"))
+    new_sid, note = swarm_compact(w, sid)
+    if new_sid != sid:
+        swarm_compact_move(name, w, sid, new_sid)
+        sid = new_sid
+    if note:
+        print("  [WORKER %s] %s: %s" % ("COMPACTED" if "cut" in note else "NOT COMPACTED", name, note))
     why = "to read the message" if prompt is None else "to go on with its task"
     prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]

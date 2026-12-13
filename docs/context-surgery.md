@@ -30,7 +30,13 @@ What the results teach:
 - Changing early history makes the next call pay again for the cached start of the conversation.
 - Other hosts are not tried yet (Codex keeps JSONL sessions, OpenCode V2 a SQLite database, agy unknown).
 
-## Design for the first feature (not built yet)
+## Built: the swarm compactor (feature/context-surgery)
+
+When a claude-code worker's run has ended and its leader's message wakes it, `swarm_wake` first calls `swarm_compact`: it copies the worker's session file with every standing-rules print (`=== L1 CONTRACT ...` up to the next `===` header) cut from harness outputs and prompts, a one-line mark left in each place, and the AI's own turns untouched. It does this only when it pays: at least 20,000 characters to cut, or the session idle for 5 minutes, when the cache has expired anyway. The copy gets its own session id and is resumed; the original stays. `swarm_compact_move` moves the worker's trust to the copy and clears its rules anchor, so the worker's first run in the copy prints the rules in full: the rules move from all over the history to its end. Other hosts are not compacted yet. `LLM_HARNESS_NO_COMPACT=1` turns it off.
+
+Not yet: cutting stale exchanges (old file reads, finished side tasks), and a real swarm run on the owner's machine.
+
+## Design for the first feature
 
 A compactor for swarm workers: when a worker's run has ended and before its leader's message wakes it (`swarm_wake`), the harness makes a copy of the worker's session file with:
 
