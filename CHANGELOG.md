@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): `@UNSEND` on a message already read asks the user (in auto-shell, y or n in the desk tab running `--unsend <session> <id>`); on y it is taken back and its reader told to disregard it. An unread one still needs no confirmation.
+
 - feat(messages): `@UNSEND <id> | last | all` takes back a message no one has read and ends the wait on it; it runs before the wait lock, so an auto-shell chat held by a wait (which only BREAK typed at a terminal could end) frees itself.
 - fix(context): in the experimental context mode, an output whose footer alone nearly fills the budget (a chat's first run with the full rules; 86 KB seen in a rewound chat) has its results cut to nothing for @MORE and its last standing rules moved to lead the next run, instead of passing the host's limit whole.
 

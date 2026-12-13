@@ -11611,31 +11611,23 @@ def mark_messages_delivered(me, ids):
         if changed:
             save_json(messages_path(), store)
 
-def unsend_messages(P):
-    """@UNSEND <id> | last | all: take back messages this session sent that no one has read yet (still queued for every recipient), local M-### or peer and swarm PM-###, and drop them from its wait; one already delivered or read stays. Runs before the wait lock, so a chat held by a wait on an unread message can free itself."""
-    # Comment (decision): antigravity trial 2026-12-13: a leader's wait on a message its dead worker could never read held every next script until the user typed BREAK at a terminal an auto-shell chat does not have
-    args = P.get("unsends") or []
-    me = P.get("session")
-    if not args:
-        return
-    if not me:
-        print("  [UNSEND REFUSED] @UNSEND needs an @SESSION line. Nothing changed.")
-        return
+def unsend_core(me, args, force=False):
+    """Take back this session's messages named by args (ids, 'last', 'all'): a message no one has read is removed; a read one only with force (the user's --unsend), and then its readers are told to disregard it. Ends the session's wait on what was taken. -> the read messages left, as (id, states)."""
     here = _norm_ws(os.getcwd())
-    taken, kept = [], []
+    words = [w.strip() for a in args for w in re.split(r"[,\s]+", a) if w.strip()]
+    taken, kept, notify = [], [], []
 
     def pick(mine, unread):
         out = set()
-        for a in args:
-            for w in [x.strip() for x in re.split(r"[,\s]+", a) if x.strip()]:
-                wl = w.lower()
-                if wl == "all":
-                    out |= {m["id"] for m in mine if unread(m)}
-                elif wl == "last":
-                    if mine:
-                        out.add(mine[-1]["id"])
-                else:
-                    out.add(w.upper())
+        for w in words:
+            wl = w.lower()
+            if wl == "all":
+                out |= {m["id"].upper() for m in mine if force or unread(m)}
+            elif wl == "last":
+                if mine:
+                    out.add(mine[-1]["id"].upper())
+            else:
+                out.add(w.upper())
         return out
 
     with state_lock():
@@ -11646,8 +11638,11 @@ def unsend_messages(P):
         left = []
         for m in store.get("msgs", []):
             if m.get("from") == me and (m.get("id") or "").upper() in want:
-                if unread(m):
-                    taken.append((m["id"], ", ".join(sorted((m.get("receipts") or {}).keys())), m.get("text", "")))
+                readers = sorted((m.get("receipts") or {}).keys())
+                if unread(m) or force:
+                    taken.append((m["id"], ", ".join(readers), m.get("text", ""), not unread(m)))
+                    if not unread(m):
+                        notify.append(("local", m, readers))
                     continue
                 kept.append((m["id"], ", ".join("%s %s" % (t, (r or {}).get("state")) for t, r in sorted((m.get("receipts") or {}).items()))))
             left.append(m)
@@ -11663,32 +11658,43 @@ def unsend_messages(P):
             pleft = []
             for m in pstore.get("msgs", []):
                 if m in pmine and (m.get("id") or "").upper() in pwant:
-                    if punread(m):
-                        taken.append((m["id"], m.get("to_session", "?"), m.get("text", "")))
+                    if punread(m) or force:
+                        taken.append((m["id"], m.get("to_session", "?"), m.get("text", ""), not punread(m)))
+                        if not punread(m):
+                            notify.append(("peer", m, [m.get("to_session")]))
                         continue
                     kept.append((m["id"], "%s %s" % (m.get("to_session", "?"), (m.get("receipt") or {}).get("state"))))
                 pleft.append(m)
             if len(pleft) != len(pstore.get("msgs", [])):
                 pstore["msgs"] = pleft
                 save_json(peer_messages_path(), pstore)
+    for kind, m, readers in notify:
+        note = "I took back my message [%s], which you had already read (\"%s\"): disregard it" % (m["id"], (m.get("text") or "")[:160])
+        try:
+            if kind == "local":
+                with state_lock():
+                    record_message(me, readers, note, None)
+            else:
+                record_peer_message(os.getcwd(), me, m.get("to_ws") or "", m.get("to_alias") or "peer", m.get("to_session") or "", note, None)
+        except Exception as e:
+            print("  [NOTE] %s: its reader could not be told (%s)" % (m["id"], e))
     gone = {t[0].upper() for t in taken}
-    for mid, to, text in taken:
-        print("  [UNSENT] [%s] to %s, never read: %s" % (mid, to, text[:120]))
+    for mid, to, text, was_read in taken:
+        print("  [UNSENT] [%s] to %s, %s: %s" % (mid, to, "already read, so the reader is told to disregard it" if was_read else "never read", text[:120]))
     for mid, states in kept:
-        print("  [NOT UNSENT] [%s] was already read (%s), so it stays; answer or wait instead" % (mid, states))
+        print("  [NOT UNSENT] [%s] was already read (%s): taking it back is the user's call" % (mid, states))
     found = gone | {k[0].upper() for k in kept}
-    for a in args:
-        for w in [x.strip() for x in re.split(r"[,\s]+", a) if x.strip()]:
-            if w.lower() not in ("all", "last") and w.upper() not in found:
-                print("  [NOT UNSENT] %s: no message of yours by that id" % w)
-    if not taken and not kept and any(w.strip().lower() in ("all", "last") for a in args for w in re.split(r"[,\s]+", a)):
-        print("  [NOT UNSENT] you have no unread message to take back")
+    for w in words:
+        if w.lower() not in ("all", "last") and w.upper() not in found:
+            print("  [NOT UNSENT] %s: no message of yours by that id" % w)
+    if not taken and not kept and any(w.lower() in ("all", "last") for w in words):
+        print("  [NOT UNSENT] you have no %smessage to take back" % ("" if force else "unread "))
     if gone:
         with state_lock():
             reg = load_json(sessions_path(), {})
             cur = (reg.get(me) or {}).get("waiting_msg")
             if cur and cur.get("mids"):
-                rest = [m for m in cur["mids"] if m.upper() not in gone]
+                rest = [x for x in cur["mids"] if x.upper() not in gone]
                 if rest:
                     cur["mids"] = rest
                     reg[me]["waiting_msg"] = cur
@@ -11697,6 +11703,40 @@ def unsend_messages(P):
                     reg[me].pop("waiting_msg", None)
                     print("  [WAIT_MSG] the wait on %s ended: its message was taken back" % ", ".join(cur["mids"]))
                 save_json(sessions_path(), reg)
+    return kept
+
+
+def unsend_messages(P):
+    """@UNSEND <id> | last | all: take back messages this session sent that no one has read yet (still queued for every recipient), local M-### or peer and swarm PM-###, and drop them from its wait. A read one goes to the user: in auto-shell its desk tab asks y or n, and on y it is taken back and its reader told to disregard it. Runs before the wait lock, so a chat held by a wait on an unread message can free itself."""
+    # Comment (decision): antigravity trial 2026-12-13: a leader's wait on a message its dead worker could never read held every next script until the user typed BREAK at a terminal an auto-shell chat does not have
+    # Comment (decision): owner 2026-12-13: an unread message is the chat's own to take back, with no confirmation; one already read has been acted on, so taking it back asks the user
+    args = P.get("unsends") or []
+    me = P.get("session")
+    if not args:
+        return
+    if not me:
+        print("  [UNSEND REFUSED] @UNSEND needs an @SESSION line. Nothing changed.")
+        return
+    kept = unsend_core(me, args)
+    if not kept:
+        return
+    ids = ",".join(k[0] for k in kept)
+    if agent_mode() and desk_available():
+        desk_send_cmd(P, "--unsend %s %s" % (me, ids))
+    else:
+        print("  -> the user can take it back anyway, which tells its reader to disregard it: %s --workspace '%s' --unsend %s %s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), me, ids))
+
+
+def unsend_cli():
+    """User command: harness.py --workspace <project> --unsend <session> <id>[,<id>...]: take back that session's messages even when already read; their readers are told to disregard them."""
+    args = sys.argv[1:]
+    i = args.index("--unsend")
+    rest = [a for a in args[i + 1:] if not a.startswith("--")][:2]
+    err = enter_workspace(arg_value("--workspace"))
+    if err or len(rest) < 2:
+        print("usage: harness.py --workspace <project folder> --unsend <session> <message id>[,<id>...]%s" % ((" | " + err) if err else ""))
+        return
+    unsend_core(rest[0], [rest[1]], force=True)
 
 
 def record_message(me, targets, text, script_id, broadcast=False):
@@ -20299,7 +20339,7 @@ def print_card(shell, workspace):
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
   @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason; @MORE prints the next part of results a run cut to stay under the host's output limit
-  @UNSEND <M-### or PM-###> | last | all         takes back a message you sent that no one has read yet and ends your wait on it; it runs first, even while a wait holds this chat's scripts
+  @UNSEND <M-### or PM-###> | last | all         takes back a message you sent that no one has read yet and ends your wait on it, with no confirmation; one already read goes to the user (in auto-shell, y or n in the desk tab), and on y its reader is told to disregard it; it runs first, even while a wait holds this chat's scripts
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
@@ -21741,6 +21781,8 @@ def main():
         return experimental_context_cli()
     if "--session-surgery" in sys.argv[1:]:
         return session_surgery_cli()
+    if "--unsend" in sys.argv[1:]:
+        return unsend_cli()
     if "--compacted" in sys.argv[1:]:
         return compacted_cli()
     if "--conformance" in sys.argv[1:]:
