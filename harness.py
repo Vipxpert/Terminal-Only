@@ -2673,9 +2673,14 @@ def user_runs_fit(head, body):
     return True
 
 
+def footer_lean():
+    """True in a swarm worker's run: its footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' branches), since inside agy's sandbox on an SSHFS drive every git call cost 1-4 s (swarm_smoke_w16, 2026-12-14)."""
+    return bool(os.environ.get("LLM_HARNESS_SWARM_WORKER"))
+
+
 def parked_rows():
     """Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls."""
-    if MODE != "git":
+    if MODE != "git" or footer_lean():
         return []
     # Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
     tracked = set(l.strip() for l in run_git(["for-each-ref", "--format=%(upstream:short)", "refs/heads"])[1].splitlines() if l.strip())
@@ -6438,7 +6443,8 @@ def unfinished_work_lines(reg, current):
     # Comment (decision): the owner wants the footer to say which session has unfinished, in-progress or uncommitted work, with its name, aim and chat address (2026-12-09); outside git mode there is no commit to compare with, so nothing is shown
     if MODE != "git":
         return []
-    rc, out, _ = run_git(["status", "--porcelain", "--untracked-files=normal"])
+    # Comment (workaround): a worker's footer asks the same -uall status the dirty signal asks, so the footer's cache answers it; a new untracked folder then lists its files instead of one folder line
+    rc, out, _ = run_git(["status", "--porcelain", "-uall" if footer_lean() else "--untracked-files=normal"])
     dirty = []
     for l in (out.splitlines() if rc == 0 else []):
         p = l[3:].split(" -> ")[-1].strip().strip('"')
@@ -6455,7 +6461,7 @@ def unfinished_work_lines(reg, current):
         held.update(pend)
         if why:
             work[n] = why
-    roster = load_json(swarm_path(), {}) or {}
+    roster = {} if footer_lean() else (load_json(swarm_path(), {}) or {})
     # Comment (workaround): a leader's roster keeps every worker it ever opened (14 on the owner's drive, 2026-12-14) and asking git about each branch cost about 0.65 s apiece there, so one ref listing says which branches still exist
     heads = None
     if any(w.get("branch") for w in roster.values()):
@@ -6483,7 +6489,7 @@ UNFINISHED_NONE = "=== UNFINISHED WORK: none (no session holds changed files, wa
 def unfinished_report(current=None):
     """The unfinished-work report: the UNFINISHED_HEAD block of unfinished_work_lines, or UNFINISHED_NONE when nothing is unfinished; '' outside git mode or a project."""
     # Comment (constraint): a project need not have a .llm_harness folder in it, so being inside a git work tree is what says this is a project to report on
-    if MODE != "git" or run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0:
+    if MODE != "git" or (not footer_lean() and run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0):
         return ""
     try:
         rows = unfinished_work_lines(load_json(sessions_path(), {}) or {}, current)

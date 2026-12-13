@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(swarm): a swarm worker's footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' unmerged branches, the work-tree check) and asks git status once, down from 12-13 git calls to about 5; inside agy's sandbox on an SSHFS drive each git call cost 1-4 s (swarm_smoke_w16).
+
 - feat(swarm): a swarm worker's slow footer also names its slowest git calls, with their time and exit code, in its timing log; inside agy's sandbox 12 footer git calls still took 20-24 s (swarm_smoke_w15).
 
 - perf(footer): while the footer prints, each git read is asked once and the swarm roster's branches are checked with one ref listing; a worker's footer on an SSHFS drive asked git 29 times at about 0.65 s each (swarm_smoke_w14), 14 of them one per worker its leader ever opened. New hand-run probe `tests/probes/git_call_probe.py` counts a run's git calls by phase.

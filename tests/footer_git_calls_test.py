@@ -84,5 +84,19 @@ try:
 finally:
     g["_FOOTER_GIT"][0] = None
 check("a git command that is not a read drops what the footer kept", seen["rev-parse --abbrev-ref HEAD"] == n["rev-parse --abbrev-ref HEAD"] + 1, dict(seen))
+seen.clear()
+phase[0] = "run"
+os.environ["LLM_HARNESS_SWARM_WORKER"] = "lead/w2"
+sys.stdin = io.TextIOWrapper(io.BytesIO(script.encode("utf-8")))
+buf = io.StringIO()
+sys.stdout = buf
+try:
+    g["main"]()
+except SystemExit:
+    pass
+sys.stdout = real
+os.environ.pop("LLM_HARNESS_SWARM_WORKER")
+check("a worker's footer leaves out parked branches and other workers' branches", not [k for k in seen if "refs/remotes" in k or "upstream:short" in k or k.startswith("rev-list --count HEAD..") or "refs/heads" in k], dict(seen))
+check("and asks git status once", sum(n for k, n in seen.items() if k.startswith("status")) == 1, dict(seen))
 print("footer git calls: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
