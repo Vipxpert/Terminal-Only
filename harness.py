@@ -18451,7 +18451,9 @@ def apply_clone_role():
 
 def role_cli():
     """--role contributor|user|auto <harness folder>: the user's own switch for how the harness treats a checkout of its repository on this machine (clone_role); auto goes back to detection."""
-    args = [a for a in sys.argv[1:] if a != "--role"]
+    # Comment (workaround): sent from a chat as '@DESK --role contributor <folder>' (2026-12-13), the desk added its own options to the command line, so taking every other word gave a usage error; the two words after --role are its arguments
+    i = sys.argv.index("--role") if "--role" in sys.argv else len(sys.argv)
+    args = sys.argv[i + 1:i + 3]
     if len(args) != 2 or args[0].lower() not in ("contributor", "user", "auto") or not os.path.isdir(os.path.expanduser(args[1])):
         print("usage: harness.py --role contributor|user|auto <harness folder>")
         return 1
