@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(brief): the once-per-chat workflow brief carries only the [L1-Harness] rule of the chat's own mode; a live claude-code worker got the hand-pasted chat's rule, with its fixed 11-part reply, three parts before the agent rule that replaces it.
+- fix(swarm): a worker's watcher window waits up to 30 seconds for the worker to reach the roster instead of saying "No worker named ..." when @SPLIT opens it first.
+
 - fix(output): in agent mode each harness output stays under the host's tool-output limit (Claude Code shows only a 2 KB preview past about 30,000 characters, so a new chat's 86-113 KB first output never delivered its rules): the syntax card and the workflow move to a spool and come in parts before later runs' footers; the output is held and written once at the end, and a run still going after 20 seconds spills what it has and streams the rest.
 - test(desk): the desk TUI test turns off the 1.5-second answer delay (LLM_HARNESS_DESK_ARM=0), which broke eight of its scripted-key checks.
 

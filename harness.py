@@ -7454,6 +7454,15 @@ def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None,
         return None
 
 
+SWARM_WATCH_GRACE_S = 30
+
+
+def swarm_watch_waits(hist, once, t0, now=None):
+    """A watcher started for a worker not on the roster yet keeps looking for SWARM_WATCH_GRACE_S seconds: the leader opens it right after the worker starts, before the roster is saved."""
+    # Comment (order): @SPLIT opens the watcher before save_json(swarm_path()), so the window said "No worker named ..." and stayed useless (seen twice, 2026-12-13)
+    return not once and not os.path.isfile(hist) and (time.time() if now is None else now) - t0 < SWARM_WATCH_GRACE_S
+
+
 def _watch_spawn(name, ws):
     """Starts a watcher (swarm_watch_cli): with Windows Terminal, a worker's as a tab of one window per project and the combined view in a window of its own; otherwise in a console window of its own. -> a true value when it started, else None."""
     if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
@@ -10437,6 +10446,9 @@ def swarm_watch_cli():
         if name:
             if name not in roster:
                 hist = os.path.join(SHARED_DIR, "swarm", name + ".history.txt")
+                if swarm_watch_waits(hist, once, t0):
+                    time.sleep(0.5)
+                    continue
                 print(open(hist, encoding="utf-8").read() if os.path.isfile(hist) else "No worker named %s on this project's swarm roster." % name)
                 return
             tracks.setdefault(name, _WatchTrack(name))
@@ -19974,7 +19986,14 @@ def print_rules_file():
     except OSError:
         return
     print("\n=== WORKFLOW AND RULES (workflow_commands.txt, printed once per chat; the footers repeat the standing rules after every run) ===")
-    print(text)
+    print(rules_for_mode(text, agent_mode()))
+
+
+def rules_for_mode(text, agent):
+    """workflow_commands.txt without the [L1-Harness] rule of the other mode: a chat that runs the harness itself gets only the agent rule, a chat whose user pastes scripts only the chat rule."""
+    # Comment (decision): a live claude-code worker got the chat rule (its fixed 11-part reply) three brief parts before the agent rule that replaces it, and could follow the wrong one in between (2026-12-13)
+    drop = "`[L1-Harness]` (chat)" if agent else "`[L1-Harness]` (agent)"
+    return "\n".join(l for l in text.split("\n") if drop not in l)
 
 INSTALL_FOLDERS = ("knowledge", "playbooks")
 
