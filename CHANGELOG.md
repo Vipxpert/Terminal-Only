@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(role): `--role contributor|user|auto <folder>` reads the two words right after `--role`, so it also works when sent from a chat as `@DESK --role ...`, where the desk adds options of its own and the command gave only its usage line.
+
 - fix(swarm): the `--swarm-run` loop starts agy on a hidden console of its own, since swarm_smoke_w9 (started outside any job) still vanished with its loop right after a harness script finished in the foreground; if agy ends its console's processes, the loop now survives to log it and continue the worker.
 
 - fix(swarm): on Windows a swarm worker is started outside the job of the command that opened it (`CREATE_BREAKAWAY_FROM_JOB`, falling back to the old start when the job refuses), since swarm_smoke_w7 and w8 vanished with their loop a few seconds after their first script; the worker's log says which way it started.
