@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): an antigravity worker runs as one persistent agy process in stream-json mode (`--input-format stream-json --output-format stream-json`): the leader's prompt is its first turn, a turn that ends before the worker reported to its leader gets another turn, agy ending on its own is resumed on its conversation in a new process (3 times at most), and each command the worker ran and each turn's end are written to its log. `LLM_HARNESS_AGY_STREAM=0` goes back to the `-p` restart loop. A live probe (`tests/probes/agy_stream_probe.py`, agy 1.5.30) ran two turns with an 11-second foreground command, and a resume, on one process.
+
 - fix(context): in the experimental context mode, cut results a chat has not read with @MORE stay saved (a later cut joins them instead of replacing them), and every finished run opens with an UNREAD line until they are read.
 
 - fix(role): a contributor's checkout of the harness stays a contributor on a branch with no upstream (every trust checkpoint branch): their committed harness memory is looked for on any remote branch, not only the upstream, so chats there no longer lose the project's notes and tree hashes to an empty memory folder in the harness home.

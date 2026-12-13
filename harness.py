@@ -11089,7 +11089,8 @@ def swarm_spawn_host(name, host, cmd, cwd, env, log):
     if host != "antigravity":
         return swarm_spawn(cmd, cwd, env, log)
     # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w5): agy -p moves each harness command to the background after a few seconds, then waits for it and exits without showing the AI its output, so a worker got one harness script per run; the loop resumes it after each such run, and the same script sent again is answered from its saved output
-    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log)})
+    # Comment (decision): live probe 2026-12-13 (agy 1.5.30, tests/probes/agy_stream_probe.py): one agy process with --input-format and --output-format stream-json ran two turns, an 11-second command in the foreground, resumed with --conversation, and ended cleanly when stdin closed; so a worker runs as one such process (swarm_stream_cli), and LLM_HARNESS_AGY_STREAM=0 goes back to the -p restart loop
+    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log), "stream": os.environ.get("LLM_HARNESS_AGY_STREAM") != "0"})
     return swarm_spawn([sys.executable, os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-run", name], os.path.abspath("."), env, log)
 
 
@@ -11103,6 +11104,8 @@ def swarm_run_cli():
     if not cmd:
         print("[swarm-run] %s: no run saved for this worker (%s)" % (name, err or swarm_run_path(name)))
         return
+    if spec.get("stream"):
+        return swarm_stream_cli(name, spec)
     log, n = spec["log"], 0
 
     # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w6, w7): the loop stopped twice with nothing in the worker's log, so no one could tell why; every stop now says so there
@@ -11156,6 +11159,116 @@ def swarm_run_cli():
             cmd[1:1] = ["--log-file", w["host_log"]]
         n += 1
         print("[swarm-run] %s: %s, so it is resumed to read that script's output (continue %d)" % (name, "its run ended with a harness script in the background" if cut_off else "its run ended after a harness script, before it reported to " + leader, n), flush=True)
+
+
+SWARM_STREAM_CONTINUE_PROMPT = ("Your turn ended, but you have not reported back to your leader {leader} yet. Go on with your task as session {name}; "
+                                "if a harness command was moved to the background, wait for it or send it again in the foreground. "
+                                "When the task is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_STREAM_RESTARTS = 3
+
+
+def agy_stream_args(cmd):
+    """An agy command line from the swarm (agy [--log-file f] -p <prompt> [--conversation id]) -> (its options without -p, the prompt or None, and the conversation id or None)."""
+    base, prompt, conv, i = [], None, None, 0
+    while i < len(cmd):
+        a = cmd[i]
+        if a in ("-p", "--print", "--prompt") and i + 1 < len(cmd):
+            prompt, i = cmd[i + 1], i + 2
+            continue
+        if a in ("--conversation", "--resume", "-r") and i + 1 < len(cmd):
+            conv, i = cmd[i + 1], i + 2
+            continue
+        base.append(a)
+        i += 1
+    return base, prompt, conv
+
+
+def swarm_stream_cli(name, spec):
+    """--swarm-run for an antigravity worker: one agy process in stream-json mode; the leader's prompt is its first turn, and while a turn ends before the worker reported to its leader (and it is still running), another turn asks it to go on; when agy ends on its own before that, its conversation is resumed in a new process. Every step goes to the worker's log."""
+    log = spec["log"]
+    base, prompt, conv = agy_stream_args(spec["cmd"])
+    nt = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {}
+
+    def note(text):
+        print("[swarm-run] %s: %s" % (name, text), flush=True)
+
+    def worker():
+        return (load_json(swarm_path(), {}) or {}).get(name) or {}
+    before = swarm_runs(worker())
+    turns, restarts = 0, 0
+    while True:
+        args = base + (["--conversation", conv] if conv else []) + ["--input-format", "stream-json", "--output-format", "stream-json"]
+        try:
+            with open(log, "ab") as lf:
+                p = subprocess.Popen(args, cwd=spec["cwd"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=lf, **nt)
+        except OSError as e:
+            return note("agy could not start (%s)" % e)
+
+        def send(text):
+            try:
+                p.stdin.write((json.dumps({"event": "user", "message": {"content": text}}) + "\n").encode("utf-8"))
+                p.stdin.flush()
+                return True
+            except (OSError, ValueError):
+                return False
+
+        def close():
+            try:
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+        send(prompt)
+        turns += 1
+        closed, why = False, ""
+        for raw in iter(p.stdout.readline, b""):
+            line = raw.decode("utf-8", "replace").strip()
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                print("[agy] " + line[:300], flush=True)
+                continue
+            kind = ev.get("event")
+            body = ev.get(kind) if isinstance(ev.get(kind), dict) else {}
+            conv = body.get("conversation_id") or ev.get("conversation_id") or conv
+            if kind == "step_update" and body.get("step_type") == "tool" and body.get("state") in ("DONE", "ERROR"):
+                info = body.get("tool_info") or {}
+                params = info.get("parameters") or {}
+                what = params.get("CommandLine") or json.dumps(params)[:200]
+                out = str(info.get("output") or info.get("error") or "")
+                print("[agy] %s %s: %s -> %s" % (body.get("tool_name") or "tool", body.get("state"), what[:200], out.strip().replace("\n", " | ")[:300]), flush=True)
+            elif kind == "result":
+                print("[agy] turn %d ended (%s): %s" % (turns, body.get("status") or "?", str(body.get("response") or "").strip().replace("\n", " | ")[:300]), flush=True)
+                w = worker()
+                leader = w.get("leader") or ""
+                reported = any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in swarm_new_runs(w, before))
+                if w.get("state") != "running":
+                    why = "the worker is %s" % (w.get("state") or "not in the roster")
+                elif reported:
+                    why = "it reported to " + leader
+                elif turns >= SWARM_CONTINUE_MAX:
+                    why = "it used %d turns without reporting; a message from the leader resumes it" % turns
+                elif send(SWARM_STREAM_CONTINUE_PROMPT.format(leader=leader, name=name)):
+                    turns += 1
+                    note("its turn ended before it reported to %s, so it is asked to go on (turn %d)" % (leader, turns))
+                    continue
+                if why:
+                    closed = True
+                    close()
+        rc = p.wait()
+        if closed:
+            return note("done: %s (agy exit %s)" % (why, rc))
+        w = worker()
+        leader = w.get("leader") or ""
+        if w.get("state") != "running":
+            return note("agy ended (exit %s) and the worker is %s" % (rc, w.get("state") or "not in the roster"))
+        if any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in swarm_new_runs(w, before)):
+            return note("agy ended (exit %s) after the worker reported to %s" % (rc, leader))
+        conv = conv or ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id") or swarm_host_conversation(w)
+        if restarts >= SWARM_STREAM_RESTARTS or turns >= SWARM_CONTINUE_MAX or not conv:
+            return note("agy ended (exit %s) before the worker reported, and it is not restarted (%s)" % (rc, "no conversation to resume" if not conv else "%d restarts, %d turns" % (restarts, turns)))
+        restarts += 1
+        prompt = SWARM_STREAM_CONTINUE_PROMPT.format(leader=leader, name=name)
+        note("agy ended (exit %s) before the worker reported, so its conversation %s is resumed in a new process (restart %d)" % (rc, conv, restarts))
 
 
 def swarm_env(me, name):

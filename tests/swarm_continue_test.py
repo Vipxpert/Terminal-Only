@@ -150,10 +150,58 @@ finally:
     hh.subprocess, hh.os.name = real_sub, real_os_name
 check("on Windows the loop starts agy on a console of its own, so agy ending its console's processes cannot end the loop", ran and ran[0].get("creationflags") == 0x08000000 | 0x00000200, ran)
 
+# the stream-json worker (swarm_stream_cli) against a fake agy that speaks its protocol
+gd3 = tempfile.mkdtemp(prefix="swarm-continue-gd3-")
+os.makedirs(os.path.join(gd3, "llm_harness", "runs"))
+argv_log = os.path.join(ws, "stream_argv.txt")
+fake_stream = os.path.join(os.path.dirname(fake), "fake_agy_stream.py")
+with open(fake_stream, "w", encoding="utf-8") as f:
+    f.write("import sys, json, os\n"
+            "calls, gd, die = sys.argv[1], sys.argv[2], os.environ.get('FAKE_DIE_FIRST') == '1'\n"
+            "open(%r, 'a').write(repr(sys.argv[3:]) + '\\n')\n"
+            "resumed = '--conversation' in sys.argv\n"
+            "for line in sys.stdin:\n"
+            "    msg = json.loads(line)['message']['content']\n"
+            "    open(calls, 'a').write(msg.replace('\\n', ' ') + '\\n')\n"
+            "    n = len(open(calls).read().splitlines())\n"
+            "    print(json.dumps({'event': 'init', 'conversation_id': 'conv-s'}), flush=True)\n"
+            "    if die and not resumed:\n"
+            "        sys.exit(3)\n"
+            "    pay = '@MESSAGE lead | done | wait none' if n >= 2 else '@HANDSHAKE'\n"
+            "    json.dump({'id': 'P-%%d' %% (90 + n), 'output': 'ok', 'payload': pay}, open(os.path.join(gd, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (90 + n, 90 + n)), 'w'))\n"
+            "    print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'DONE', 'tool_name': 'run_command', 'tool_info': {'parameters': {'CommandLine': 'harness %%d' %% n}, 'output': 'out %%d' %% n}}}), flush=True)\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'turn %%d' %% n}}), flush=True)\n" % argv_log)
+stream_calls = os.path.join(ws, "stream_calls.txt")
+
+
+def stream_run(die):
+    for pth in (stream_calls, argv_log):
+        if os.path.exists(pth):
+            os.remove(pth)
+    for old in glob.glob(os.path.join(gd3, "llm_harness", "runs", "*.json")):
+        os.remove(old)
+    hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd3}})
+    hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake_stream, stream_calls, gd3, "--log-file", agy_log, "-p", "the task prompt"], "cwd": wt, "log": log, "stream": True})
+    os.environ["FAKE_DIE_FIRST"] = "1" if die else "0"
+    return run_loop()
+
+
+import glob  # noqa: E402
+notes = stream_run(False)
+msgs = open(stream_calls).read().splitlines()
+argv = open(argv_log).read()
+check("a stream worker gets the leader's prompt as its first turn, on one agy process in stream-json mode", len(msgs) == 2 and msgs[0] == "the task prompt" and argv.count("\n") == 1 and "'--input-format', 'stream-json'" in argv and "'-p'" not in argv, (msgs, argv))
+check("a turn that ends before the worker reported gets another turn, and the loop ends once it reported", "not reported back to your leader lead" in msgs[1] and "done: it reported to lead" in notes, notes)
+check("each command the worker ran and each turn's end go to its log", "[agy] run_command DONE: harness 1 -> out 1" in notes and "[agy] turn 2 ended (SUCCESS)" in notes, notes)
+notes = stream_run(True)
+argv = open(argv_log).read().splitlines()
+check("when agy ends on its own before the worker reported, its conversation is resumed in a new process", len(argv) == 2 and "'--conversation', 'conv-s'" in argv[1] and "is resumed in a new process (restart 1)" in notes and "done: it reported to lead" in notes, (argv, notes))
+check("agy_stream_args takes -p and --conversation out of a swarm command line", hh.agy_stream_args(["agy", "--log-file", "f", "-p", "hi", "--conversation", "c1"]) == (["agy", "--log-file", "f"], "hi", "c1"))
+
 spawned = []
 hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
 hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)
-check("an antigravity worker starts under the --swarm-run loop, its host command saved for it", spawned[-1][0][-2:] == ["--swarm-run", "w2"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("cmd") == ["agy", "-p", "hi"], spawned)
+check("an antigravity worker starts under the --swarm-run loop, its host command saved for it, in stream-json mode", spawned[-1][0][-2:] == ["--swarm-run", "w2"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("cmd") == ["agy", "-p", "hi"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("stream") is True, spawned)
 hh.swarm_spawn_host("w3", "codex", ["codex", "exec", "hi"], wt, {}, log)
 check("another host starts directly", spawned[-1][0] == ["codex", "exec", "hi"], spawned)
 os.chdir(start)
