@@ -5703,6 +5703,11 @@ class OutputTee:
         self.color, self.pending = os.environ.get("LLM_HARNESS_COLOR") == "1", ""
 
     def write(self, s):
+        lock = getattr(self, "lock", None)
+        if lock is not None:
+            with lock:
+                self.parts.append(s)
+                return len(s) if self.held else self.stream.write(s)
         self.parts.append(s)
         if not self.color:
             return self.stream.write(s)
@@ -5722,8 +5727,88 @@ class OutputTee:
     def text(self):
         return "".join(self.parts)
 
+    def hold(self, limit=None):
+        """Agent mode: keep the run's output until release(), so it can be paged under the host's tool-output limit; a run still going after HOLD_MAX_S seconds spills what it has and streams the rest, so a host that stops a long run still gets its output."""
+        if self.color:
+            return
+        import threading
+        self.lock, self.held = threading.Lock(), True
+        t = threading.Timer(HOLD_MAX_S if limit is None else limit, self.spill)
+        t.daemon = True
+        t.start()
+
+    def spill(self):
+        """Stop holding mid-run: the once-per-chat sections printed so far go to the spool (the whole run's size is not known yet), the rest is written, and later output streams as it comes."""
+        with self.lock:
+            if self.held:
+                self.held = False
+                self._page(force=True, part=False)
+
+    def release(self):
+        """Write held output once, paged by page_output: the parts a new chat only needs once (syntax card, workflow) move to a spool when the whole would pass the limit, and the spool's next part rides on a later run that has room."""
+        lock = getattr(self, "lock", None)
+        if lock is None:
+            return
+        with lock:
+            if self.held:
+                self.held = False
+                self._page(force=False, part=True)
+
+    def _page(self, force, part):
+        text = self.text()
+        try:
+            path = spool_path()
+            spool = (load_json(path, {}) or {}).get("text", "")
+            shown, rest = page_output(text, spool, force=force, part=part)
+            if rest != spool:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                save_json(path, {"text": rest, "at": time.time()})
+        except Exception:
+            shown = text
+        self.stream.write(shown)
+        self.stream.flush()
+
     def __getattr__(self, name):
         return getattr(self.stream, name)
+
+
+# Comment (decision): Claude Code keeps a tool output over about 30,000 characters in a file and shows the model only a 2 KB preview, so a new chat's first run (syntax card, workflow and the rules footer, 86-113 KB) never reached it: a swarm worker ran with no rules (live test, 2026-12-13); each output now stays under OUTPUT_BUDGET, and what can wait comes in parts
+OUTPUT_BUDGET = 25000
+HOLD_MAX_S = 20
+OUTPUT_DEFER = ("=== SYNTAX CARD", "=== WORKFLOW AND RULES")
+
+
+def spool_path():
+    key = re.sub(r"[^\w.-]+", "-", host_session_id() or CURRENT_SESSION or "chat")
+    return os.path.join(home_dir(), "spool", key + ".json")
+
+
+def page_output(text, spool, budget=OUTPUT_BUDGET, force=False, part=True):
+    """One run's output kept under budget: when it is over, its once-per-chat sections (OUTPUT_DEFER, each up to the next '=== ' line) go to the front of the spool and a note takes their place; when there is room, the spool's next part (whole lines) goes in before the footer. -> (the text to show, the spool left)."""
+    note_at = None
+    if len(text) > budget or force:
+        kept, moved, deferring = [], [], False
+        for ln in text.splitlines(True):
+            if ln.startswith("=== "):
+                deferring = ln.startswith(OUTPUT_DEFER)
+                if deferring and note_at is None:
+                    note_at = len(kept)
+            (moved if deferring else kept).append(ln)
+        if moved:
+            spool = "".join(moved) + spool
+            kept.insert(note_at, "=== BRIEF HELD BACK: the syntax card and the workflow (%d characters) would push this output past the host's limit (about 30,000 characters, past which only a short preview reaches you), so they come in parts with your next runs; the standing rules are in this output's footer ===\n" % len("".join(moved)))
+            text = "".join(kept)
+    foot = text.rfind("\n=== THIS SESSION:")
+    foot = len(text) if foot < 0 else foot + 1
+    room = budget - len(text) - 400
+    if part and spool and room > 1500 and note_at is None:
+        part = spool[:room]
+        if len(part) < len(spool) and "\n" in part:
+            part = part[:part.rfind("\n") + 1]
+        spool = spool[len(part):]
+        head = "=== BRIEF, CONTINUED (held back to keep each output under the host's limit; %s) ===\n" % ("%d characters still come with your next runs" % len(spool) if spool else "this is its last part")
+        text = text[:foot] + head + part + ("" if part.endswith("\n") else "\n") + text[foot:]
+    return text, spool
 
 RUNS_KEEP = 50
 
@@ -8193,7 +8278,7 @@ def desk_watch_close(session):
         pass
 
 
-DESK_ARM_S = 1.5
+DESK_ARM_S = float(os.environ.get("LLM_HARNESS_DESK_ARM") or 1.5)
 
 
 def desk_key_too_soon(st, now=None):
@@ -21210,6 +21295,8 @@ def main():
     # Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if not any(a in sys.argv[1:] for a in ("--menu", "--launch")) and (any(a in sys.argv[1:] for a in ("--workspace", "--shell")) or not sys.stdin.isatty()):
         sys.stdout = OutputTee(sys.stdout)
+        if agent_mode() and not os.environ.get("LLM_HARNESS_DESK_SESSION") and not os.environ.get("LLM_HARNESS_NO_PAGE"):
+            sys.stdout.hold()
     if "--version" in sys.argv[1:]:
         print("llm_harness v%s" % VERSION)
         return
@@ -21723,4 +21810,6 @@ if __name__ == "__main__":
             pass
         offer_copy()
     finally:
+        if isinstance(sys.stdout, OutputTee):
+            sys.stdout.release()
         stop_tty_focus()
