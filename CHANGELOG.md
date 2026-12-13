@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): the `--swarm-run` loop starts agy on a hidden console of its own, since swarm_smoke_w9 (started outside any job) still vanished with its loop right after a harness script finished in the foreground; if agy ends its console's processes, the loop now survives to log it and continue the worker.
+
 - fix(swarm): on Windows a swarm worker is started outside the job of the command that opened it (`CREATE_BREAKAWAY_FROM_JOB`, falling back to the old start when the job refuses), since swarm_smoke_w7 and w8 vanished with their loop a few seconds after their first script; the worker's log says which way it started.
 
 - fix(swarm): the `--swarm-run` loop also continues an antigravity worker whose run ended silently after a harness script, before it reported to its leader (seen with swarm_smoke_w7, which stopped after its handshake), and every stop of the loop now writes its reason and the host exit code to the worker's log.

@@ -4,7 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
-- 2026-12-13: the antigravity `--swarm-run` loop is tested only with a fake host in the Linux sandbox. With real agy on Windows over SSHFS, swarm_smoke_w7 and w8 ran their handshake, then the loop and agy both vanished with nothing in the worker's log (not even the loop's own stop line), around the leader's next command; the guess is that the leader's agy runs its commands in a job that ends their processes, so workers now try to start outside it, and the log's first `[swarm]` line says whether they did. Unproven until the next trial. Open: a leader still lists a worker whose loop has ended as active.
+- 2026-12-13: the antigravity `--swarm-run` loop is tested only with a fake host in the Linux sandbox. With real agy on Windows over SSHFS, swarm_smoke_w7, w8 and w9 ran their handshake in the foreground, then the loop and agy both vanished with nothing in the worker's log; w9 was started outside any job (its log says so), so the job guess is ruled out. Current guess: agy ends every process on its console when a foreground command finishes (runs whose command it moved to the background exited normally); agy now gets a console of its own under the loop. Unproven until the next trial. Open: a leader still lists a worker whose loop has ended as active.
+- 2026-12-13: gap: @RULES lists R-output-limit as "not expanded" in a Claude Code chat whose rules print shows it "(expanded by the harness: this chat runs in Claude Code)"; the two views disagree on harness-expanded rules.
 
 - 2026-12-10: the desk tab (untrusted auto-shell scripts shown in colour and run on y) is tested only in the Linux sandbox, where no tab opens and no key is pressed: the Windows Terminal tab and window grouping, the key prompts, the colours in a real console and the 90-second wait inside Claude Code are untried; a live check needs a chat with trust off.
 

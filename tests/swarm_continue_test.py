@@ -137,6 +137,19 @@ text = open(blog, encoding="utf-8").read()
 check("on Windows a worker is started outside the opening command's job, and inside it when the job refuses", pid == 4242 and flags[:2] == [0x08000000 | 0x00000200 | 0x01000000, 0x08000000 | 0x00000200] and "refused a start outside it (" in text, (flags, text))
 check("and its log says which way it started", pid2 == 4242 and text.rstrip().endswith("started outside the job of the command that opened it"), text)
 
+ran = []
+roster("paused")
+hh.save_json(hh.swarm_run_path("w1"), {"cmd": ["agy", "-p", "x"], "cwd": wt, "log": log})
+stub = types.SimpleNamespace(**vars(real_sub))
+stub.run = lambda cmd, **kw: (ran.append(kw) or types.SimpleNamespace(returncode=0)) if cmd[0] == "agy" else real_sub.run(cmd, **kw)
+hh.subprocess = stub
+hh.os.name = "nt"
+try:
+    run_loop()
+finally:
+    hh.subprocess, hh.os.name = real_sub, real_os_name
+check("on Windows the loop starts agy on a console of its own, so agy ending its console's processes cannot end the loop", ran and ran[0].get("creationflags") == 0x08000000 | 0x00000200, ran)
+
 spawned = []
 hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
 hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)

@@ -11107,8 +11107,9 @@ def swarm_run_cli():
         start = os.path.getsize(log) if os.path.isfile(log) else 0
         before = swarm_runs((load_json(swarm_path(), {}) or {}).get(name) or {})
         try:
+            # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w7, w8, w9, the last started outside any job): each time a worker's harness script finished in the foreground, agy and this loop vanished together with nothing logged, while agy runs whose script it moved to the background exited normally; agy likely ends everything on its console when a foreground command finishes, so it gets a console of its own (CREATE_NO_WINDOW) and this loop survives to continue it
             with open(log, "ab") as lf:
-                rc = subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT).returncode
+                rc = subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, **({"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {})).returncode
         except OSError as e:
             print("[swarm-run] %s: the host could not start (%s)" % (name, e), flush=True)
             return
