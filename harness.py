@@ -5,6 +5,8 @@
 # Install: save next to workflow_commands.txt in one folder (e.g. ~/.llm_harness), then run:
 #   python harness.py --workspace "<project folder>"
 import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit, functools
+# when this run's phases began, for run_timing_log
+RUN_MARKS = {"import": time.time()}
 
 VERSION = "3.20"
 WORKSPACE_NOTES_DIR = ".llm_harness"
@@ -22316,6 +22318,7 @@ def main():
     tee = sys.stdout if isinstance(sys.stdout, OutputTee) else OutputTee(sys.stdout)
     sys.stdout = tee
     t_start = time.time()
+    RUN_MARKS.update(run=t_start, id=P["id"] or "")
     print("=== llm_harness v%s | EXECUTING [%s: %s] ===" % (VERSION, P["id"] or "UNKNOWN", P["title"]))
     where = P["workspace"]
     # Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git
@@ -22692,9 +22695,50 @@ def main():
         print_card(machine_shell((state or {}).get("shell")), os.path.abspath("."))
         print_rules_file()
     print("\n=== RUN TIME: %.1fs ===" % (time.time() - t_start))
+    RUN_MARKS.update(footer=time.time(), id=P.get("id") or RUN_MARKS.get("id") or "")
     # Comment (decision): desk-approved child runs discard everything from === THIS SESSION / === L1 CONTRACT onward when recording for the chat, and print_footer's git status stalled SSH returns for 10-30s on SSHFS while spamming L1 rules into the desk view (2026-12-11); skip it under LLM_HARNESS_DESK_SESSION
     if not os.environ.get("LLM_HARNESS_DESK_SESSION"):
         print_footer(state)
+    RUN_MARKS["footer_done"] = time.time()
+
+
+def process_started():
+    """When this process was created (Windows: its creation time, so Python's own start counts too), or None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        c, e, k, u = (wintypes.FILETIME() for _ in range(4))
+        if not ctypes.windll.kernel32.GetProcessTimes(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+            return None
+        return ((c.dwHighDateTime << 32) + c.dwLowDateTime - 116444736000000000) / 1e7
+    except Exception:
+        return None
+
+
+def run_timing_log(marks=None, now=None):
+    """A swarm worker's run (or any run with LLM_HARNESS_TIMING=1) appends one line on where its time went: Python's start, the work before the run, the run (its RUN TIME), the footer, and what came after, to <shared>/swarm/<worker>.timing.log (or timing.log in the harness's home). -> the line, or None."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): a worker's harness runs printed RUN TIME 12-16 s while agy reported 45-60 s for each command; RUN TIME leaves out the footer and everything before the run, so each phase is logged where the leader and the owner can read it
+    marks = RUN_MARKS if marks is None else marks
+    worker = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "").split("/")[-1]
+    if not worker and os.environ.get("LLM_HARNESS_TIMING") != "1":
+        return None
+    now = time.time() if now is None else now
+    born = marks.get("process") or marks.get("import") or now
+    run = marks.get("run") or now
+    foot = marks.get("footer") or now
+    done = marks.get("footer_done") or foot
+    line = "%s %s: python start %.1fs, before the run %.1fs, run %.1fs, footer %.1fs, after it %.1fs, total %.1fs\n" % (
+        time.strftime("%H:%M:%S", time.localtime(born)), marks.get("id") or "-", (marks.get("import") or born) - born, run - (marks.get("import") or born), foot - run, done - foot, now - done, now - born)
+    try:
+        path = os.path.join(SHARED_DIR, "swarm", worker + ".timing.log") if worker else os.path.join(home_dir(), "timing.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+    return line
 
 if __name__ == "__main__":
     try:
@@ -22708,3 +22752,5 @@ if __name__ == "__main__":
         if isinstance(sys.stdout, OutputTee):
             sys.stdout.release()
         stop_tty_focus()
+        RUN_MARKS["process"] = process_started()
+        run_timing_log()
