@@ -5731,6 +5731,8 @@ class OutputTee:
     """Copies everything printed during a run, so the output can be replayed when the same script is pasted again."""
     def __init__(self, stream):
         self.stream, self.parts = stream, []
+        # what a spill already wrote: the parts it took and their size on screen, so the rest of the run is paged within what is left of the host's limit
+        self.sent, self.spent = 0, 0
         # Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
         self.color, self.pending = os.environ.get("LLM_HARNESS_COLOR") == "1", ""
 
@@ -5765,16 +5767,22 @@ class OutputTee:
             return
         import threading
         self.lock, self.held = threading.Lock(), True
-        t = threading.Timer(HOLD_MAX_S if limit is None else limit, self.spill)
+        self.hold_s = hold_max_s() if limit is None else limit
+        self._arm()
+
+    def _arm(self):
+        import threading
+        t = threading.Timer(self.hold_s, self.spill)
         t.daemon = True
         t.start()
 
     def spill(self):
-        """Stop holding mid-run: the once-per-chat sections printed so far go to the spool (the whole run's size is not known yet), the rest is written, and later output streams as it comes."""
+        """A run still going: the once-per-chat sections printed so far go to the spool (the whole run's size is not known yet), the rest is written, and the run's later output is held again, so its footer is still paged within what is left of the host's limit."""
+        # Comment (workaround): 2026-12-13: a 25-second @L1_REFRESH run spilled at HOLD_MAX_S and then streamed, so its 38 KB footer (every standing rule) passed the host's limit and the chat got a 2 KB preview; the output after a spill is held again and paged like any finished run
         with self.lock:
             if self.held:
-                self.held = False
                 self._page(force=True, part=False)
+                self._arm()
 
     def release(self):
         """Write held output once, paged by page_output: the parts a new chat only needs once (syntax card, workflow) move to a spool when the whole would pass the limit, and the spool's next part rides on a later run that has room."""
@@ -5784,24 +5792,27 @@ class OutputTee:
         with lock:
             if self.held:
                 self.held = False
-                self._page(force=False, part=True)
+                self._page(force=False, part=self.spent == 0)
 
     def _page(self, force, part):
-        text = self.text()
+        text = "".join(self.parts[self.sent:])
+        self.sent = len(self.parts)
+        # Comment (constraint): the host's limit is on the whole tool output, so what a spill already wrote counts against it; the floor keeps room for the footer's session lines
+        budget = max(6000, OUTPUT_BUDGET - self.spent)
         try:
             path = spool_path()
             data = load_json(path, {}) or {}
             spool = data.get("text", "")
-            shown, rest = page_output(text, spool, force=force, part=part)
+            shown, rest = page_output(text, spool, budget=budget, force=force, part=part)
             # Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
-            shown, more = (shown, None) if force else cut_results(shown)
+            shown, more = (shown, None) if force else cut_results(shown, budget)
             # Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
             pending = "" if force else data.get("more", "")
             if pending and "\n=== MORE (" not in shown:
                 first = shown.find("\n") + 1
                 shown = shown[:first] + "=== UNREAD: %d characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n" % len(pending) + shown[first:]
             if not force:
-                shown, late = split_footer_rules(shown)
+                shown, late = split_footer_rules(shown, budget)
                 if late:
                     rest = late + rest
             if rest != spool or more is not None:
@@ -5812,6 +5823,7 @@ class OutputTee:
                 save_json(path, data)
         except Exception:
             shown = text
+        self.spent += len(shown)
         self.stream.write(shown)
         self.stream.flush()
 
@@ -5822,6 +5834,14 @@ class OutputTee:
 # Comment (decision): Claude Code keeps a tool output over about 30,000 characters in a file and shows the model only a 2 KB preview, so a new chat's first run (syntax card, workflow and the rules footer, 86-113 KB) never reached it: a swarm worker ran with no rules (live test, 2026-12-13); each output now stays under OUTPUT_BUDGET, and what can wait comes in parts
 OUTPUT_BUDGET = 25000
 HOLD_MAX_S = 20
+
+
+def hold_max_s():
+    """How long a run's output is held before what it has is written (LLM_HARNESS_HOLD_MAX_S overrides it, for tests)."""
+    try:
+        return float(os.environ.get("LLM_HARNESS_HOLD_MAX_S") or HOLD_MAX_S)
+    except ValueError:
+        return HOLD_MAX_S
 OUTPUT_DEFER = ("=== SYNTAX CARD", "=== WORKFLOW AND RULES")
 
 

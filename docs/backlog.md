@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-13: gap: a --trust review queued at this checkpoint's first commit (9ecb313) listed only that commit when the user answered it, yet merged and pushed three (ec80e69, a288a9c, 9ecb313); the list the user decides on should be built when they answer, not when the review is queued.
+
 - 2026-12-13: unverified: antigravity swarm workers now run as one persistent stream-json agy process (swarm_stream_cli); the protocol was checked live with tests/probes/agy_stream_probe.py (agy 1.5.30, two turns, an 11-second foreground command, a --conversation resume), but no real swarm worker has run this way yet. Still open from the -p trials: why agy -p ended silently after a foreground handshake (w7-w9); ChatGPT found no known issue for it (2026-12-13). If the stream mode holds, the -p restart loop (LLM_HARNESS_AGY_STREAM=0) can go.
 - 2026-12-13: gap: `@DESK --role contributor E:\Work\Me\llm_harness` gave the usage line twice while the same path with forward slashes worked, so the desk loses backslashes in a harness command's arguments; the harness's own hint prints the backslash form. (11b1d7c, which reads the words after --role, was aimed at the wrong cause; harmless.)
 

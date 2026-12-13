@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(context): in the experimental context mode a run that outlives the hold time (20 s) writes what it has and then holds the rest again, so its footer is still paged within what is left of the host's limit; before, it streamed the rest, and a 25-second @L1_REFRESH run printed a 38 KB footer of which the chat saw a 2 KB preview. `tests/l1_refresh_size_test.py` checks @L1_REFRESH runs, with and without a spill, stay under 25,000 characters.
+
 - test(context): `tests/context_parity_test.py` runs the same chat in the classic and the experimental context mode and fails when any section, tag, note or knowledge entry the classic chat received never reaches the experimental one (in its runs or through @MORE), so a part of the output that the experimental mode drops shows up without anyone remembering to look for it.
 - fix(run): a @RUN output line cut at 400 characters now says how many it lost, and the omitted middle of a long output says how to read it; before, a cut line looked whole.
 
