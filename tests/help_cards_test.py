@@ -1,5 +1,5 @@
 # /llm_harness/tests/help_cards_test.py
-"""Help-card test: @HELP ADVISOR and @HELP ATTACH print their cards. Runs against the given harness."""
+"""Help-card test: @HELP ROLE, ATTACH, INSPECT and AGENT_ALLOW print their cards. Runs against the given harness."""
 import os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -22,8 +22,9 @@ def help_out(ws, topic):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-help-")
-    out = help_out(ws, "ADVISOR")
-    check("@HELP ADVISOR prints its card", "makes this session the project's advisor" in out, out)
+    # Comment (decision): @ADVISOR became '@ROLE advisor' (94798c8), so the advisor's card is @ROLE's
+    out = help_out(ws, "ROLE")
+    check("@HELP ROLE prints its card, naming the advisor role", "advisor: docs/ only, one per project" in out, out)
     out = help_out(ws, "ATTACH")
     check("@HELP ATTACH prints its card", "attach a folder with a mode" in out, out)
     out = help_out(ws, "INSPECT")
