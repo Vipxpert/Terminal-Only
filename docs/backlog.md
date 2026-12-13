@@ -4,6 +4,9 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-13: gap: from 2026-12-12 until the owner ran `--role contributor` on 2026-12-13, the harness treated E:\Work\Me\llm_harness (the harness's own repository, whose .llm_harness/notes.md holds committed notes) as a user's clone and read memory from ~/.llm_harness/clones/llm_harness-8c282c010f, which had no notes; every chat there silently lost the pinned notes (N004 among them) with only the workspace line's hint. Wanted: auto-detection that counts committed notes as contributor, or a loud line when a clone's .llm_harness/notes.md exists but is not used.
+- 2026-12-13: gap: `@DESK --role contributor E:\Work\Me\llm_harness` gave the usage line twice while the same path with forward slashes worked, so the desk loses backslashes in a harness command's arguments; the harness's own hint prints the backslash form. (11b1d7c, which reads the words after --role, was aimed at the wrong cause; harmless.)
+
 - 2026-12-13: the antigravity `--swarm-run` loop is tested only with a fake host in the Linux sandbox. With real agy on Windows over SSHFS, swarm_smoke_w7, w8 and w9 ran their handshake in the foreground, then the loop and agy both vanished with nothing in the worker's log; w9 was started outside any job (its log says so), so the job guess is ruled out. Current guess: agy ends every process on its console when a foreground command finishes (runs whose command it moved to the background exited normally); agy now gets a console of its own under the loop. Unproven until the next trial. Open: a leader still lists a worker whose loop has ended as active.
 - 2026-12-13: gap: @RULES lists R-output-limit as "not expanded" in a Claude Code chat whose rules print shows it "(expanded by the harness: this chat runs in Claude Code)"; the two views disagree on harness-expanded rules.
 
