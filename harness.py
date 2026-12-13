@@ -942,6 +942,9 @@ def parse_payload(txt):
         elif d == "SCOPE_END":
             P["scope_end"] = arg.strip() or True
         elif d == "SESSION_END":
+            # Comment (workaround): a leader's script with '@SESSION_END swarm_smoke_w12 | discard' and '@SESSION_END speed_probe' kept only the last line, which named no worker of it, so it ended the leader's own session (2026-12-14); the earlier lines are kept and each is applied
+            if P.get("session_end"):
+                P.setdefault("session_end_more", []).append(P["session_end"])
             P["session_end"] = arg.strip() or True
         elif d == "CHAT_LINK":
             P["chat_link"] = arg.strip()
@@ -6837,6 +6840,10 @@ def wake_waiters(reg, holder, freed):
         if name != holder and hits:
             print("  [WAKE] session %s was waiting on %s%s: open that chat so it resumes (its next run says [UNBLOCKED])" % (name, ", ".join("/" + h for h in hits[:4]), chat_link(name)))
 
+def session_end_other_refusal(name, me):
+    return "  [SESSION END REFUSED] '%s' is another session, not this one (%s) and not a worker this session opened: @SESSION_END ends only the sender's own session or its own swarm workers, so nothing was ended; that chat ends its own session, or the user does" % (name, me)
+
+
 def apply_scope_change(P):
     """@SCOPE / @SCOPE_END / @SESSION_END: update this session's write scope, refusing overlaps, and log the change for the other sessions."""
     me = P["session"]
@@ -6846,15 +6853,31 @@ def apply_scope_change(P):
     with state_lock():
         reg = load_json(sessions_path(), {})
         # Comment (decision): closing a worker reuses @SESSION_END (decision 8 of docs/plan.md, no new command); it is decided here against the roster, never at parse time, so '@SESSION_END done' and the like still end the sender's own session as before
+        roster = load_json(swarm_path(), {}) or {}
+        for extra in P.pop("session_end_more", None) or []:
+            ew, _, eopt = (extra if isinstance(extra, str) else "").partition("|")
+            ew = ew.strip()
+            ewk = roster.get(ew) if ew else None
+            if ewk and ewk.get("leader") == me and ewk.get("state") in ("running", "paused", "closed"):
+                swarm_close(reg, me, ew, discard=eopt.strip().lower() == "discard")
+            elif ew and ew != me and (ew in reg or ew in roster):
+                print(session_end_other_refusal(ew, me))
+            else:
+                print("  [SESSION END NOT APPLIED] '@SESSION_END %s': only one @SESSION_END that ends this session counts, and the last one in the script decides" % extra)
         word = P["session_end"].strip() if isinstance(P["session_end"], str) else ""
         word, _, opt = word.partition("|")
         word = word.strip()
-        worker = (load_json(swarm_path(), {}) or {}).get(word) if word else None
+        worker = roster.get(word) if word else None
         # Comment (decision): a worker closed before is still this leader's worker: '@SESSION_END <it>' tidies its worktree and branch (swarm_close) and would otherwise fall through and end the leader's own session
         if worker and worker.get("leader") == me and worker.get("state") in ("running", "paused", "closed"):
             swarm_close(reg, me, word, discard=opt.strip().lower() == "discard")
             P["session_end"] = None
             # Comment (invariant): with no @SCOPE or @SCOPE_END in the script there is nothing more to do here; going on reached the @SCOPE branch with no scope and crashed (the owner's first real close, 2026-12-08)
+            if not P["scope_end"] and not P.get("scope"):
+                return
+        elif word and word != me and (word in reg or word in roster):
+            print(session_end_other_refusal(word, me))
+            P["session_end"] = None
             if not P["scope_end"] and not P.get("scope"):
                 return
         rec = reg.setdefault(me, {})

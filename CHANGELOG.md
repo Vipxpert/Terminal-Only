@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(sessions): `@SESSION_END <name>` naming another session that is not the sender's own worker is refused and ends nothing, and every `@SESSION_END` line in a script is applied; a leader's script closing `swarm_smoke_w12` and `speed_probe` kept only the last line and ended the leader's own session.
+
 - feat(swarm): a swarm worker's footer runs under a profiler, and one that takes over 5 s writes the calls it spent its time in under its line in the worker's timing log; swarm_smoke_w13's footers took 20-55 s inside agy's sandbox and under a second from a console.
 
 - feat(swarm): a swarm worker's harness run (or any run with LLM_HARNESS_TIMING=1) appends one line to `<shared>/swarm/<worker>.timing.log` (or `timing.log` in the harness's home) with Python's start, the time before the run, the run, the footer and what came after; agy reported 45-60 s per worker command while the run's own RUN TIME, which leaves out the footer, said 12-16 s. New hand-run probes `tests/probes/harness_speed_probe.py` (profiles one run) and `tests/probes/sandbox_timing_probe.py` (times Python, git and PowerShell from inside an agent's sandbox).
