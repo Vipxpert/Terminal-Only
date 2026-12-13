@@ -1994,8 +1994,12 @@ def run_git(args):
         else:
             cache.clear()
             key = None
+    t0 = time.time()
     rc, out, err = run_tool(["git"] + list(args))
     res = (127 if rc is None else rc), out.strip("\n"), (err.strip() if rc is not None else "git not found")
+    # Comment (workaround): swarm_smoke_w15 (2026-12-14): after the footer stopped repeating git reads, 12 calls still took 20-24 s inside agy's sandbox, about 1.7 s each on average, so a worker's log names which calls were slow
+    if "git_times" in RUN_MARKS:
+        RUN_MARKS["git_times"].append((time.time() - t0, " ".join(args)[:90], rc))
     if cache is not None and key is not None:
         cache[key] = res
     return res
@@ -22745,6 +22749,7 @@ def main():
         # Comment (workaround): swarm_smoke_w13 (2026-12-14): inside agy's sandbox a worker's footer took 20-55 s while its run took 5-7 s, and the same footer run from a console took under a second, so a worker's footer is profiled and a slow one names what it waited on in the timing log
         prof = None
         if os.environ.get("LLM_HARNESS_SWARM_WORKER"):
+            RUN_MARKS["git_times"] = []
             import cProfile
             prof = cProfile.Profile()
             prof.enable()
@@ -22804,8 +22809,10 @@ def run_timing_log(marks=None, now=None):
     try:
         path = os.path.join(SHARED_DIR, "swarm", worker + ".timing.log") if worker else os.path.join(home_dir(), "timing.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        slow = sorted(marks.get("git_times") or [], reverse=True)
+        gits = "".join("    git %5.1fs (exit %s)  git %s\n" % (dt, rc, a) for dt, a, rc in slow[:8] if dt >= 0.5) if marks.get("footer_profile") else ""
         with open(path, "a", encoding="utf-8") as f:
-            f.write(line + (marks.get("footer_profile") or ""))
+            f.write(line + (marks.get("footer_profile") or "") + gits)
     except OSError:
         pass
     return line
