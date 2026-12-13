@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-13: the antigravity `--swarm-run` loop is tested only with a fake host in the Linux sandbox; with real agy on Windows over SSHFS, swarm_smoke_w6 and w7 stopped after one script and the cause is unproven (w7: agy ran the handshake, then exited with no output; w6: a background-task line but no continue, during a drive disconnect). The loop now continues the w7 case and writes why it stops; the next trial's `[swarm-run]` lines say what happened. Open: a leader still lists a worker whose loop has ended as active.
+
 - 2026-12-10: the desk tab (untrusted auto-shell scripts shown in colour and run on y) is tested only in the Linux sandbox, where no tab opens and no key is pressed: the Windows Terminal tab and window grouping, the key prompts, the colours in a real console and the 90-second wait inside Claude Code are untried; a live check needs a chat with trust off.
 
 - 2026-12-09: layered rules are tested only in the Linux sandbox: --context-import and a layered skill's approval on Windows (CRLF in layers.json and SKILL.md, backslash folder paths in the approval record) are untried, and in a live chat (Claude Code, auto-shell, 2026-12-09) @RULE_GO has only been seen parsing and refusing (an unknown rule, a standing rule); a real move needs an approved layered skill in a project.

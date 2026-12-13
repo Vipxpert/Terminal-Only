@@ -11042,9 +11042,11 @@ def swarm_spawn(cmd, cwd, env, log):
 SWARM_CONTINUE_PROMPT = ("Your last run ended while your last harness script was still running in the background, so you never saw its output. "
                          "Send that same script again, word for word: the harness answers at once with its saved output. Then go on with your task as session {name}, "
                          "and when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
-SWARM_CONTINUE_OUTPUT_PROMPT = ("Your last run ended while your harness script {id} was still running in the background, so you never saw its output. It has finished; here is its output{cut}:\n"
+SWARM_CONTINUE_OUTPUT_PROMPT = ("{why} Here is its output{cut}:\n"
                                 "{output}\n"
                                 "Read it as that script's result and go on with your task as session {name}; when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_CONTINUE_WHY_BACKGROUND = "Your last run ended while your harness script {id} was still running in the background, so you never saw its output. It has finished."
+SWARM_CONTINUE_WHY_ENDED = "Your last run ended right after your harness script {id}, before you reported back to your leader {leader}."
 SWARM_CONTINUE_OUTPUT_MAX = 12000
 SWARM_CONTINUE_MAX = 60
 
@@ -11054,12 +11056,11 @@ def swarm_runs(w):
     return set(glob.glob(os.path.join(w.get("git_dir") or "", "llm_harness", "runs", "*.json")))
 
 
-def swarm_last_run(w, before):
-    """(id, output) of the newest harness run this worker saved that is not among before, or None."""
+def swarm_new_runs(w, before):
+    """The harness runs this worker saved that are not among before, oldest first, each a dict with its id, output and payload."""
     # Comment (constraint): new files are told apart by name (their numbered names sort in run order), never by modification time, which on an SSHFS drive comes from the server's clock
-    new = sorted(swarm_runs(w) - set(before), key=os.path.basename)
-    run = load_json(new[-1], None) if new else None
-    return (run.get("id") or "", run.get("output") or "") if isinstance(run, dict) else None
+    runs = [load_json(p, None) for p in sorted(swarm_runs(w) - set(before), key=os.path.basename)]
+    return [r for r in runs if isinstance(r, dict)]
 SWARM_CUT_OFF_RE = re.compile(r"waiting for \d+ background task")
 
 
@@ -11087,12 +11088,16 @@ def swarm_run_cli():
         print("[swarm-run] %s: no run saved for this worker (%s)" % (name, err or swarm_run_path(name)))
         return
     log, n = spec["log"], 0
+
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w6, w7): the loop stopped twice with nothing in the worker's log, so no one could tell why; every stop now says so there
+    def stop(why):
+        print("[swarm-run] %s: not continued: %s" % (name, why), flush=True)
     while True:
         start = os.path.getsize(log) if os.path.isfile(log) else 0
         before = swarm_runs((load_json(swarm_path(), {}) or {}).get(name) or {})
         try:
             with open(log, "ab") as lf:
-                subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT)
+                rc = subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT).returncode
         except OSError as e:
             print("[swarm-run] %s: the host could not start (%s)" % (name, e), flush=True)
             return
@@ -11103,29 +11108,37 @@ def swarm_run_cli():
         except OSError:
             tail = ""
         w = (load_json(swarm_path(), {}) or {}).get(name) or {}
-        if w.get("state") != "running" or not SWARM_CUT_OFF_RE.search(tail):
-            return
+        leader = w.get("leader") or ""
+        runs = swarm_new_runs(w, before)
+        cut_off = bool(SWARM_CUT_OFF_RE.search(tail))
+        reported = any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in runs)
+        if w.get("state") != "running":
+            return stop("the worker is %s (host exit %s)" % (w.get("state") or "not in the roster", rc))
+        # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w7): agy ran the worker's handshake, then exited with no output at all and no background-task line, so the worker stopped after one script; a run that sent a harness script and ended before the worker reported to its leader is continued too
+        if not cut_off and (reported or not runs):
+            return stop("its run ended normally (host exit %s), %s" % (rc, "after it reported to " + leader if reported else "having sent no harness script"))
         if n >= SWARM_CONTINUE_MAX:
             print("[swarm-run] %s: stopped after %d automatic continues; a message from the leader resumes it" % (name, n), flush=True)
             return
         sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id") or swarm_host_conversation(w)
         if not sid:
-            return
+            return stop("no conversation to resume: the worker has not claimed its session and its host log names none (host exit %s)" % rc)
         override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
         template = swarm_lean(shlex.split(override) if override else list(SWARM_RESUME["antigravity"]), "antigravity")
         # Comment (decision): the finished script's output goes in the prompt, because a script sent again is itself slow to start on a network drive and agy may move it to the background too; the same script again is the fallback when no output was saved
-        last = swarm_last_run(w, before)
-        if last and last[1].strip():
-            out = last[1]
+        last = runs[-1] if runs else None
+        if last and (last.get("output") or "").strip():
+            out = last["output"]
             cut = " (its first %d characters; send the same script again to see it whole)" % SWARM_CONTINUE_OUTPUT_MAX if len(out) > SWARM_CONTINUE_OUTPUT_MAX else ""
-            prompt = SWARM_CONTINUE_OUTPUT_PROMPT.format(id=last[0], cut=cut, output=out[:SWARM_CONTINUE_OUTPUT_MAX], leader=w.get("leader") or "", name=name)
+            why = (SWARM_CONTINUE_WHY_BACKGROUND if cut_off else SWARM_CONTINUE_WHY_ENDED).format(id=last.get("id") or "", leader=leader)
+            prompt = SWARM_CONTINUE_OUTPUT_PROMPT.format(why=why, cut=cut, output=out[:SWARM_CONTINUE_OUTPUT_MAX], leader=leader, name=name)
         else:
-            prompt = SWARM_CONTINUE_PROMPT.format(leader=w.get("leader") or "", name=name)
+            prompt = SWARM_CONTINUE_PROMPT.format(leader=leader, name=name)
         cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
         if not override and w.get("host_log"):
             cmd[1:1] = ["--log-file", w["host_log"]]
         n += 1
-        print("[swarm-run] %s: its run ended with a harness script in the background, so it is resumed to read that script's output (continue %d)" % (name, n), flush=True)
+        print("[swarm-run] %s: %s, so it is resumed to read that script's output (continue %d)" % (name, "its run ended with a harness script in the background" if cut_off else "its run ended after a harness script, before it reported to " + leader, n), flush=True)
 
 
 def swarm_env(me, name):

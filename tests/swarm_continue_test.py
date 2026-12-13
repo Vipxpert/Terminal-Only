@@ -69,8 +69,8 @@ check("each continue is noted (in the worker's log, which is the loop's output)"
 
 os.remove(calls)
 roster("paused")
-run_loop()
-check("a worker that is no longer running is not continued", len(open(calls).read().splitlines()) == 1)
+notes = run_loop()
+check("a worker that is no longer running is not continued, and the worker's log says why", len(open(calls).read().splitlines()) == 1 and "not continued: the worker is paused" in notes, notes)
 
 os.remove(calls)
 roster()
@@ -96,6 +96,20 @@ hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "hos
 run_loop()
 lines = open(calls).read().splitlines()
 check("the continue prompt carries the output of the script that finished in the background", len(lines) == 2 and "P-77" in lines[1] and "README.md" in lines[1] and "word for word" not in lines[1], lines)
+
+os.remove(calls)
+gd2 = tempfile.mkdtemp(prefix="swarm-continue-gd2-")
+os.makedirs(os.path.join(gd2, "llm_harness", "runs"))
+with open(fake, "w", encoding="utf-8") as f:
+    f.write("import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
+            "n = len(open(sys.argv[1]).read().splitlines())\n"
+            "pay = '@SESSION w1 | t\\n@HANDSHAKE' if n == 1 else '@MESSAGE lead | README title | wait none'\n"
+            "json.dump({'id': 'P-%%d' %% (80 + n), 'output': '=== CLAIMED: session w1', 'payload': pay}, open(os.path.join(%r, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (80 + n, 80 + n)), 'w'))\n" % gd2)
+hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd2}})
+notes = run_loop()
+lines = open(calls).read().splitlines()
+check("a run that ends silently after a harness script, before the worker reported, is continued with that script's output", len(lines) == 2 and "P-81" in lines[1] and "before you reported back" in lines[1], lines)
+check("and the loop stops once the worker has reported to its leader, saying so", "not continued: its run ended normally" in notes and "after it reported to lead" in notes, notes)
 
 spawned = []
 hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
