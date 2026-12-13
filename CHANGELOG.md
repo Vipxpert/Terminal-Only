@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): an antigravity worker's sandbox Allow rules now cover the repository's shared git folder as well as the worktree's own. With only the worktree's, git could not read the shared config and the harness waited 30s for its shared state lock and failed, so the worker never claimed its session.
+
 - fix(desk): a desk run whose output is too long for the prompt hook (Claude Code saves a hook's text over about 10 KB to a file the chat cannot read) shows only its heading there and stays unseen, so the chat's next harness run shows it whole in its footer.
 
 - fix(swarm): the `--log-file` path given to an antigravity worker is absolute (it was relative to the leader's folder while agy ran in the worktree, so agy could not write it), and the conversation id to resume is also looked for in the worker's output log, where agy's log goes when that file cannot be written.

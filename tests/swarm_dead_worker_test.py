@@ -85,5 +85,15 @@ with open(hh.swarm_path(), "w") as f:
     json.dump(roster, f)
 r, out = capture(hh.swarm_wake, "lead", "w4")
 check("with agy's own log missing, the id in the worker's output log resumes it", r is True and "20ae6577-71c8-45a9-bb6c-701caf13106d" in spawned[-1], (out, spawned[-1]))
+import subprocess  # noqa: E402
+repo = tempfile.mkdtemp(prefix="dead-worker-repo-")
+g = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+subprocess.run(g + ["init", "-q"], cwd=repo, check=True)
+subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "start"], cwd=repo, check=True)
+wtp = os.path.join(tempfile.mkdtemp(prefix="dead-worker-wts-"), "w5")
+subprocess.run(g + ["worktree", "add", "-q", "-b", "w5", wtp], cwd=repo, check=True)
+gd = os.path.join(repo, ".git", "worktrees", "w5")
+dirs = [os.path.realpath(d) for d in hh.swarm_agy_dirs({"path": wtp, "git_dir": gd})]
+check("an antigravity worker's sandbox is allowed its own git folder and the shared one", dirs == [os.path.realpath(gd), os.path.realpath(os.path.join(repo, ".git"))], dirs)
 print("swarm dead worker: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

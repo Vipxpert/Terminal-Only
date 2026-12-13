@@ -10654,7 +10654,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     except Exception:
         pass
     if host == "antigravity" and not override:
-        note = agy_allow_harness([wt["git_dir"]])
+        note = agy_allow_harness(swarm_agy_dirs(wt))
         if note:
             print("  " + note)
     import hashlib, uuid
@@ -11053,6 +11053,13 @@ def swarm_log_tail(w, n=20):
     except (OSError, ValueError):
         return ""
     return "\n".join("    | " + l[:300] for l in lines)
+
+
+def swarm_agy_dirs(wt):
+    """The git folders an antigravity worker's sandbox must be allowed to write: its own worktree git folder and the repository's shared one, which holds the config, objects and refs git needs and the harness's shared state (state.lock, swarm.json, messages)."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w4): with only the worktree's git folder allowed, agy's sandbox refused git's read of the shared .git/config and the harness's .git/llm_harness/state.lock, so the first harness run waited 30s for the lock and failed, which also made agy background it
+    common = (gitfile_dirs(wt["path"]) or (None, None))[1] or os.path.dirname(os.path.dirname(wt["git_dir"]))
+    return [wt["git_dir"], common]
 
 
 AGY_CONVERSATION_RE = re.compile(r"Print mode: conversation=([0-9A-Za-z-]+)")
