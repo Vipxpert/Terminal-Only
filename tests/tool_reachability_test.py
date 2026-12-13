@@ -19,6 +19,7 @@ HINTS = {
     "@MSG_ACK": "@MSG_ACK <id> to acknowledge",
     "@VERDICTS": "@VERDICTS all lists them",
     "@MILESTONE": "record it with @MILESTONE <what is done>",
+    "@UNSEND": "a chat may send @UNSEND all alone",
 }
 OWN = {
     "@SCRIPT": "script grammar: the first line of every script, in the syntax card and every example",

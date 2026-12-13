@@ -880,7 +880,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -1211,6 +1211,8 @@ def parse_payload(txt):
             P["context"] = True
         elif d == "MORE":
             P["more"] = True
+        elif d == "UNSEND":
+            P.setdefault("unsends", []).append(arg.strip() or "last")
         elif d == "MSG_ACK":
             P["msg_acks"].append(arg)
         elif d == "WAIT_MSG":
@@ -5765,6 +5767,10 @@ class OutputTee:
             shown, rest = page_output(text, spool, force=force, part=part)
             # Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
             shown, more = (shown, None) if force else cut_results(shown)
+            if not force:
+                shown, late = split_footer_rules(shown)
+                if late:
+                    rest = late + rest
             if rest != spool or more is not None:
                 data.update(text=rest, at=time.time())
                 if more is not None:
@@ -5865,15 +5871,38 @@ def cut_results(text, budget=OUTPUT_BUDGET):
     if foot < 0:
         return text, None
     head, tail = text[:foot + 1], text[foot + 1:]
-    room = budget - len(tail) - 600
-    if room < 2000:
-        return text, None
+    # Comment (decision): a chat's first run of a prompt carries the full standing rules, about 24,000 characters in the footer alone (a rewound chat's first output reached 86 KB, 2026-12-13); the results then give way entirely rather than push the whole output past the host's limit
+    room = max(0, budget - len(tail) - 600)
     keep = head[:room]
     if "\n" in keep:
         keep = keep[:keep.rfind("\n") + 1]
+    if not keep.strip():
+        keep = head.split("\n", 1)[0] + "\n"
     rest = head[len(keep):]
     note = "=== OUTPUT CUT: this run's results go on for %d more characters (%d lines), saved for this chat; send @MORE in your next script for the next part (past the host's limit, about 30,000 characters, an output reaches you only as a short preview) ===\n" % (len(rest), rest.count("\n"))
     return keep + note + tail, rest
+
+
+def split_footer_rules(text, budget=OUTPUT_BUDGET):
+    """A finished output still over budget once its results are cut: the last standing rules of its footer's L1 CONTRACT block (whole lines) move to the spool, so they lead the next run's output, and a line says so. -> (the text to show, the moved rules or '')."""
+    if len(text) <= budget:
+        return text, ""
+    foot = text.rfind("\n=== THIS SESSION:")
+    start = text.find("\n=== L1 CONTRACT", max(foot, 0))
+    if foot < 0 or start < 0:
+        return text, ""
+    body = text.find("\n", start + 1) + 1
+    end = text.find("\n=== ", body)
+    end = len(text) if end < 0 else end + 1
+    lines = text[body:end].splitlines(True)
+    over, moved = len(text) - budget + 400, []
+    while lines[3:] and sum(len(l) for l in moved) < over:
+        moved.insert(0, lines.pop())
+    if not moved:
+        return text, ""
+    late = "".join(moved)
+    note = "=== RULES CONTINUED: the last %d standing rule line(s) (%d characters) did not fit under the host's limit; they lead your next run's output (BRIEF, CONTINUED): read them before acting ===\n" % (len(moved), len(late))
+    return text[:body] + "".join(lines) + note + text[end:], "=== STANDING RULES, CONTINUED (the end of the L1 CONTRACT above) ===\n" + late
 
 
 def print_more():
@@ -11582,6 +11611,94 @@ def mark_messages_delivered(me, ids):
         if changed:
             save_json(messages_path(), store)
 
+def unsend_messages(P):
+    """@UNSEND <id> | last | all: take back messages this session sent that no one has read yet (still queued for every recipient), local M-### or peer and swarm PM-###, and drop them from its wait; one already delivered or read stays. Runs before the wait lock, so a chat held by a wait on an unread message can free itself."""
+    # Comment (decision): antigravity trial 2026-12-13: a leader's wait on a message its dead worker could never read held every next script until the user typed BREAK at a terminal an auto-shell chat does not have
+    args = P.get("unsends") or []
+    me = P.get("session")
+    if not args:
+        return
+    if not me:
+        print("  [UNSEND REFUSED] @UNSEND needs an @SESSION line. Nothing changed.")
+        return
+    here = _norm_ws(os.getcwd())
+    taken, kept = [], []
+
+    def pick(mine, unread):
+        out = set()
+        for a in args:
+            for w in [x.strip() for x in re.split(r"[,\s]+", a) if x.strip()]:
+                wl = w.lower()
+                if wl == "all":
+                    out |= {m["id"] for m in mine if unread(m)}
+                elif wl == "last":
+                    if mine:
+                        out.add(mine[-1]["id"])
+                else:
+                    out.add(w.upper())
+        return out
+
+    with state_lock():
+        store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+        mine = sorted([m for m in store.get("msgs", []) if m.get("from") == me], key=lambda m: float(m.get("time") or 0))
+        unread = lambda m: all((r or {}).get("state", "queued") == "queued" for r in (m.get("receipts") or {}).values())
+        want = pick(mine, unread)
+        left = []
+        for m in store.get("msgs", []):
+            if m.get("from") == me and (m.get("id") or "").upper() in want:
+                if unread(m):
+                    taken.append((m["id"], ", ".join(sorted((m.get("receipts") or {}).keys())), m.get("text", "")))
+                    continue
+                kept.append((m["id"], ", ".join("%s %s" % (t, (r or {}).get("state")) for t, r in sorted((m.get("receipts") or {}).items()))))
+            left.append(m)
+        if len(left) != len(store.get("msgs", [])):
+            store["msgs"] = left
+            save_json(messages_path(), store)
+    if os.path.isfile(peer_messages_path()):
+        with peer_bus_lock():
+            pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+            pmine = sorted([m for m in pstore.get("msgs", []) if _norm_ws(m.get("from_ws") or "") == here and (m.get("from_session") or "").lower() == me.lower()], key=lambda m: float(m.get("time") or 0))
+            punread = lambda m: ((m.get("receipt") or {}).get("state", "queued")) == "queued"
+            pwant = pick(pmine, punread)
+            pleft = []
+            for m in pstore.get("msgs", []):
+                if m in pmine and (m.get("id") or "").upper() in pwant:
+                    if punread(m):
+                        taken.append((m["id"], m.get("to_session", "?"), m.get("text", "")))
+                        continue
+                    kept.append((m["id"], "%s %s" % (m.get("to_session", "?"), (m.get("receipt") or {}).get("state"))))
+                pleft.append(m)
+            if len(pleft) != len(pstore.get("msgs", [])):
+                pstore["msgs"] = pleft
+                save_json(peer_messages_path(), pstore)
+    gone = {t[0].upper() for t in taken}
+    for mid, to, text in taken:
+        print("  [UNSENT] [%s] to %s, never read: %s" % (mid, to, text[:120]))
+    for mid, states in kept:
+        print("  [NOT UNSENT] [%s] was already read (%s), so it stays; answer or wait instead" % (mid, states))
+    found = gone | {k[0].upper() for k in kept}
+    for a in args:
+        for w in [x.strip() for x in re.split(r"[,\s]+", a) if x.strip()]:
+            if w.lower() not in ("all", "last") and w.upper() not in found:
+                print("  [NOT UNSENT] %s: no message of yours by that id" % w)
+    if not taken and not kept and any(w.strip().lower() in ("all", "last") for a in args for w in re.split(r"[,\s]+", a)):
+        print("  [NOT UNSENT] you have no unread message to take back")
+    if gone:
+        with state_lock():
+            reg = load_json(sessions_path(), {})
+            cur = (reg.get(me) or {}).get("waiting_msg")
+            if cur and cur.get("mids"):
+                rest = [m for m in cur["mids"] if m.upper() not in gone]
+                if rest:
+                    cur["mids"] = rest
+                    reg[me]["waiting_msg"] = cur
+                    print("  [WAIT_MSG] still waiting on %s" % ", ".join(rest))
+                else:
+                    reg[me].pop("waiting_msg", None)
+                    print("  [WAIT_MSG] the wait on %s ended: its message was taken back" % ", ".join(cur["mids"]))
+                save_json(sessions_path(), reg)
+
+
 def record_message(me, targets, text, script_id, broadcast=False):
     store = load_json(messages_path(), {"seq": 0, "msgs": []})
     key = "%s|%s|%s|%s" % (script_id or "", me, "*" if broadcast else ",".join(targets), text)
@@ -11722,7 +11839,7 @@ def _wait_idle_note(w):
                 notes.append("%s is not a known session in that folder" % t)
             elif time.time() - rec.get("last_active", 0) > 600:
                 notes.append("%s has not run a script for %dm" % (t, (time.time() - rec.get("last_active", 0)) // 60))
-        return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
+        return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait, or @UNSEND <id> while its message is unread)") if notes else ""
     reg = load_json(sessions_path(), {})
     notes = []
     for t in (w.get("targets") or []):
@@ -11733,7 +11850,7 @@ def _wait_idle_note(w):
         age = time.time() - rec.get("last_active", 0)
         if age > 600:
             notes.append("%s has not run a script for %dm" % (t, age // 60))
-    return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
+    return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait, or @UNSEND <id> while its message is unread)") if notes else ""
 
 
 def _notify_break(w):
@@ -11826,7 +11943,7 @@ def print_wait_tail():
 @footer_rule("STILL WAITING", "waits-for-message")
 def _foot_still_waiting(why):
     w = foot_mine()["waiting_msg"]
-    return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
+    return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits; a chat may send @UNSEND all alone, which takes back its messages no one has read yet and ends the wait on them)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
 
 
 def _prompt_break_wait(w):
@@ -12388,7 +12505,7 @@ def enforce_session_wait(P):
         _set_session_wait(me, None)
         print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (primary, req))
         return
-    print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI." % (me, primary, req, primary))
+    print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI; a chat may send '@UNSEND %s' alone to take back a message no one has read yet, which ends its wait." % (me, primary, req, primary, primary))
     for row_mid, to, st, note in rows:
         print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
     for rep_m in replies:
@@ -20182,6 +20299,7 @@ def print_card(shell, workspace):
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
   @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason; @MORE prints the next part of results a run cut to stay under the host's output limit
+  @UNSEND <M-### or PM-###> | last | all         takes back a message you sent that no one has read yet and ends your wait on it; it runs first, even while a wait holds this chat's scripts
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
@@ -21849,7 +21967,7 @@ def main():
         print("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed")
     # Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
     # Comment (decision): @MORE is sent word for word again for each next part, so it is never answered with the saved output of the last one
-    no_replay = P["repeatable"] or bool(P.get("more")) or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
+    no_replay = P["repeatable"] or bool(P.get("more")) or bool(P.get("unsends")) or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
     if P["side"]:
         if not side_allowed(P):
             print("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.")
@@ -21935,6 +22053,7 @@ def main():
     globals()["CURRENT_PART"] = P.get("part")
     globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""; CONTEXT_WANTED[0] = bool(P.get("context"))
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
+    unsend_messages(P)
     enforce_session_wait(P)
     enforce_brake(P)
     if P.get("peer"):

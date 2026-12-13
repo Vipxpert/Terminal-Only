@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): `@UNSEND <id> | last | all` takes back a message no one has read and ends the wait on it; it runs before the wait lock, so an auto-shell chat held by a wait (which only BREAK typed at a terminal could end) frees itself.
+- fix(context): in the experimental context mode, an output whose footer alone nearly fills the budget (a chat's first run with the full rules; 86 KB seen in a rewound chat) has its results cut to nothing for @MORE and its last standing rules moved to lead the next run, instead of passing the host's limit whole.
+
 - fix(swarm): from an Antigravity trial: a worker that died before claiming its session is reported with its log's last lines, and a message to it is refused before it is queued (its wait latched the leader until BREAK); `@HELP SWARM` gives the leader's path; the trust refusal names `@DESK --trust <session>`.
 
 - feat(menu): menu 7 item 6 steps session surgery off, shadow, on, apart from item 5 (the experimental context mode).
