@@ -18158,18 +18158,52 @@ def inspect_cli():
     print("inspect mode %s for %s: %s" % (args[0].lower(), full, "the harness keeps all its state under ~/.llm_harness/inspect and refuses edits, @RUN, git changes and undo there" if args[0].lower() == "on" else "the harness writes its usual state in the project again"))
 
 
+def gitfile_dirs(root="."):
+    """(git folder, common git folder) of a worktree, read from its .git file ('gitdir: <path>') and that folder's commondir file, without running git; None when root/.git is not such a file."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as f:
+            line = f.readline().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gd = line[len("gitdir:"):].strip()
+    if not os.path.isabs(gd):
+        gd = os.path.normpath(os.path.join(root, gd))
+    common = gd
+    try:
+        with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
+            c = f.readline().strip()
+        if c:
+            common = c if os.path.isabs(c) else os.path.normpath(os.path.join(gd, c))
+    except OSError:
+        pass
+    return gd, common
+
+
 def set_mode(mode):
     """git mode keeps harness state in the checkout's git folder (llm_harness/), no-git mode in .llm_harness next to the notes. In a git worktree the numbering and its lock live in the repository's common git folder, shared by every worktree; sessions, scopes, the undo journal and saved runs stay with each worktree, because each has its own files."""
     global MODE, HARNESS_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, SHARED_DIR, GIT_DIR
     MODE = mode
     GIT_DIR, common = ".git", ".git"
     if mode == "git":
+        err = ""
         try:
-            out = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode("utf-8", "replace").split()
+            r = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+            # Comment (invariant): git prints one path per line and a path may hold spaces, so split on lines, never on whitespace
+            out = [ln.strip() for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
             if len(out) == 2:
                 GIT_DIR, common = out
-        except (OSError, subprocess.SubprocessError):
-            pass
+            else:
+                err = r.stderr.decode("utf-8", "replace").strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+        # Comment (workaround): in a worktree .git is a file, so the ".git" fallback put state at .git/llm_harness, which cannot be made (an antigravity swarm worker on an SSHFS drive died on it with WinError 5 when git rev-parse failed there); read the worktree's gitdir pointer without git instead
+        if GIT_DIR == ".git" and os.path.isfile(".git"):
+            found = gitfile_dirs(".")
+            if found:
+                GIT_DIR, common = found
+                print("[GIT] git rev-parse failed in this worktree (%s), so the harness read its .git file instead: git folder %s" % ((err.splitlines() or ["no output"])[0][:200], GIT_DIR))
     HARNESS_DIR = os.path.join(GIT_DIR, "llm_harness") if mode == "git" else WORKSPACE_NOTES_DIR
     SHARED_DIR = os.path.join(common, "llm_harness") if mode == "git" else WORKSPACE_NOTES_DIR
     HISTORY_DIR = os.path.join(HARNESS_DIR, "history")
