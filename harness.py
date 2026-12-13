@@ -7508,6 +7508,19 @@ def swarm_lean(template, host):
     return template[:i] + ["--strict-mcp-config", "--mcp-config", mcp, "--settings", st] + template[i:]
 
 
+def desktop_shell_launch(exe, args, cwd, show=1, env=None):
+    """Start a program through explorer.exe's desktop shell window, so it runs in the user's interactive session outside the calling process's tree and job; show is ShellExecute's window state (1 shown, 0 hidden). -> True when the shell took it."""
+    # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
+    if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
+        return False
+    ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', [int]$env:_DESK_SHOW) } else { exit 1 }"
+    e = dict(os.environ if env is None else env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=cwd, _DESK_SHOW=str(int(show)))
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _watch_pid_path(name):
     """Where a running watcher records its process id (the combined one under _all), so an opener reuses it rather than opening a second."""
     return os.path.join(SHARED_DIR, "swarm", (name or "_all") + ".watch.json")
@@ -7527,15 +7540,7 @@ def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None,
         return subprocess.Popen(args, env=env, creationflags=flags, **kw)
 
     def _explorer_launch(exe, args):
-        # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
-        if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
-            return False
-        ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', 1) } else { exit 1 }"
-        e = dict(env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=ws)
-        try:
-            return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+        return desktop_shell_launch(exe, args, ws, 1, env)
 
     wt = shutil.which("wt") if allow_wt else None
     if wt:
@@ -11090,8 +11095,19 @@ def swarm_spawn_host(name, host, cmd, cwd, env, log):
         return swarm_spawn(cmd, cwd, env, log)
     # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w5): agy -p moves each harness command to the background after a few seconds, then waits for it and exits without showing the AI its output, so a worker got one harness script per run; the loop resumes it after each such run, and the same script sent again is answered from its saved output
     # Comment (decision): live probe 2026-12-13 (agy 1.5.30, tests/probes/agy_stream_probe.py): one agy process with --input-format and --output-format stream-json ran two turns, an 11-second command in the foreground, resumed with --conversation, and ended cleanly when stdin closed; so a worker runs as one such process (swarm_stream_cli), and LLM_HARNESS_AGY_STREAM=0 goes back to the -p restart loop
-    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log), "stream": os.environ.get("LLM_HARNESS_AGY_STREAM") != "0"})
-    return swarm_spawn([sys.executable, os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-run", name], os.path.abspath("."), env, log)
+    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log), "stream": os.environ.get("LLM_HARNESS_AGY_STREAM") != "0",
+                                     "env": {k: v for k, v in env.items() if k.startswith("LLM_HARNESS_SWARM")}, "drop": [k for k in os.environ if k not in env]})
+    loop = [os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-run", name]
+    # Comment (workaround): trials 2026-12-13 (swarm_smoke_w7 to w10): a worker loop started from the leader's Antigravity command died with its agy right after the worker's first harness script, every time, while the same loop started the same way from the desk console ran the whole task (tests/probes/swarm_detached_probe.py); Antigravity ends the processes its commands leave behind (see desktop_shell_launch), so the loop starts through the desktop shell, hidden, writes its own log and process id, and the direct start is the fallback
+    if os.name == "nt" and desktop_shell_launch(sys.executable, loop + ["--swarm-log", os.path.abspath(log)], os.path.abspath("."), 0):
+        t0 = time.time()
+        while time.time() - t0 < 20:
+            pid = (load_json(swarm_run_path(name), {}) or {}).get("pid")
+            if pid:
+                return pid, None
+            time.sleep(0.5)
+        return None, "its loop, started through the desktop shell, did not report its process id within 20s (see %s)" % os.path.abspath(log)
+    return swarm_spawn([sys.executable] + loop, os.path.abspath("."), env, log)
 
 
 def swarm_run_cli():
@@ -11104,6 +11120,16 @@ def swarm_run_cli():
     if not cmd:
         print("[swarm-run] %s: no run saved for this worker (%s)" % (name, err or swarm_run_path(name)))
         return
+    logp = arg_value("--swarm-log")
+    if logp:
+        # Comment (constraint): the desktop shell gives a program no redirection and its own environment, so a loop it started (swarm_spawn_host) opens its log itself and takes the worker's environment from its saved run
+        sys.stdout = sys.stderr = open(logp, "a", encoding="utf-8", buffering=1)
+        os.environ.update(spec.get("env") or {})
+        for k in spec.get("drop") or []:
+            os.environ.pop(k, None)
+        spec["pid"] = os.getpid()
+        save_json(swarm_run_path(name), spec)
+        print("[swarm] started through the desktop shell, outside the leader's host (pid %d)" % os.getpid(), flush=True)
     if spec.get("stream"):
         return swarm_stream_cli(name, spec)
     log, n = spec["log"], 0

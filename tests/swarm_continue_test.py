@@ -198,6 +198,46 @@ argv = open(argv_log).read().splitlines()
 check("when agy ends on its own before the worker reported, its conversation is resumed in a new process", len(argv) == 2 and "'--conversation', 'conv-s'" in argv[1] and "is resumed in a new process (restart 1)" in notes and "done: it reported to lead" in notes, (argv, notes))
 check("agy_stream_args takes -p and --conversation out of a swarm command line", hh.agy_stream_args(["agy", "--log-file", "f", "-p", "hi", "--conversation", "c1"]) == (["agy", "--log-file", "f"], "hi", "c1"))
 
+# the desktop-shell start: the leader hands the loop to the shell and waits for the pid the loop records
+shell_calls = []
+
+
+def fake_shell(exe, args, cwd, show=1, env=None):
+    shell_calls.append((exe, list(args), show))
+    spec = hh.load_json(hh.swarm_run_path("w4"), {})
+    spec["pid"] = 777
+    hh.save_json(hh.swarm_run_path("w4"), spec)
+    return True
+
+
+real_shell, real_os_name = hh.desktop_shell_launch, hh.os.name
+hh.desktop_shell_launch = fake_shell
+hh.os.name = "nt"
+try:
+    pid, err = hh.swarm_spawn_host("w4", "antigravity", ["agy", "-p", "hi"], wt, {"LLM_HARNESS_SWARM_WORKER": "lead/w4", "PATH": "x"}, log)
+finally:
+    hh.desktop_shell_launch, hh.os.name = real_shell, real_os_name
+saved = hh.load_json(hh.swarm_run_path("w4"), {})
+check("on Windows an antigravity worker's loop starts hidden through the desktop shell, and the pid it records comes back", pid == 777 and err is None and shell_calls and shell_calls[0][2] == 0 and "--swarm-log" in shell_calls[0][1] and saved.get("env") == {"LLM_HARNESS_SWARM_WORKER": "lead/w4"}, (pid, err, shell_calls, saved))
+envlog = os.path.join(ws, "env_seen.txt")
+fake_env = os.path.join(os.path.dirname(fake), "fake_env.py")
+with open(fake_env, "w", encoding="utf-8") as f:
+    f.write("import os\nopen(%r, 'w').write(os.environ.get('LLM_HARNESS_SWARM_WORKER', '') + '|' + os.environ.get('LEADER_ONLY_X', 'gone'))\nprint('Done.')\n" % envlog)
+os.environ["LEADER_ONLY_X"] = "1"
+roster()
+shell_log = os.path.join(ws, "shell_loop.log")
+hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake_env], "cwd": wt, "log": shell_log, "env": {"LLM_HARNESS_SWARM_WORKER": "lead/w1"}, "drop": ["LEADER_ONLY_X"]})
+old_argv, old_out, old_err = sys.argv, sys.stdout, sys.stderr
+sys.argv = ["harness.py", "--workspace", ws, "--swarm-run", "w1", "--swarm-log", shell_log]
+try:
+    hh.swarm_run_cli()
+finally:
+    sys.stdout.flush()
+    sys.argv, sys.stdout, sys.stderr = old_argv, old_out, old_err
+    os.chdir(ws)
+text = open(shell_log, encoding="utf-8").read()
+check("a loop the desktop shell started writes its own log, records its pid, and takes the worker's environment", "started through the desktop shell" in text and hh.load_json(hh.swarm_run_path("w1"), {}).get("pid") == os.getpid() and open(envlog).read() == "lead/w1|gone", (text, open(envlog).read() if os.path.exists(envlog) else None))
+
 spawned = []
 hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
 hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)
