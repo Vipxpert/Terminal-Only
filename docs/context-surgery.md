@@ -34,7 +34,9 @@ What the results teach:
 
 When a claude-code worker's run has ended and its leader's message wakes it, `swarm_wake` first calls `swarm_compact`: it copies the worker's session file with every standing-rules print (`=== L1 CONTRACT ...` up to the next `===` header) cut from harness outputs and prompts, a one-line mark left in each place, and the AI's own turns untouched. It does this only when it pays: at least 20,000 characters to cut, or the session idle for 5 minutes, when the cache has expired anyway. The copy gets its own session id and is resumed; the original stays. `swarm_compact_move` moves the worker's trust to the copy and clears its rules anchor, so the worker's first run in the copy prints the rules in full: the rules move from all over the history to its end. Other hosts are not compacted yet. `LLM_HARNESS_NO_COMPACT=1` turns it off.
 
-Not yet: cutting stale exchanges (old file reads, finished side tasks), and a real swarm run on the owner's machine.
+Experiment 4 (`context_edit_probe.py compact`, 2026-12-13) ran this production code on a session Claude Code wrote on the owner's machine: three prompts each carrying a harness-style rules print (capitals), `swarm_compact` cut all three into a copy, and the copy, resumed with the newest print (lowercase, end with "done"), answered "secret word: apple. colour: blue. number: 7. ... done". PASS. Its cache figures match experiment 3 (20,038 read, 8,590 written).
+
+Not yet: cutting stale exchanges (old file reads, finished side tasks), and a real swarm worker woken on a compacted copy (its trust moving and its first run printing the rules in full are covered only by tests so far).
 
 ## Design for the first feature
 
