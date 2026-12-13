@@ -5,6 +5,7 @@ import json, os, sys, tempfile
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-compact-home-")
 os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="harness-compact-claude-")
+os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "1"
 sys.path.insert(0, os.path.dirname(HARNESS))
 import harness as hh  # noqa: E402
 
@@ -54,6 +55,9 @@ hh.COMPACT_MIN_CHARS = 10
 sid2, _ = hh.swarm_compact({"host": "claude-code"}, "old")
 check("enough cut compacts even while the cache is warm", sid2 != "old")
 check("another host is never compacted", hh.swarm_compact({"host": "codex"}, "old") == ("old", None))
+os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "0"
+check("with the experimental context mode off, no worker is compacted", hh.swarm_compact({"host": "claude-code"}, "old", now=__import__("time").time() + 10 ** 6) == ("old", None))
+os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "1"
 check("a session with no file is left alone", hh.swarm_compact({"host": "claude-code"}, "missing") == ("missing", None))
 
 wt = tempfile.mkdtemp(prefix="harness-compact-wt-")

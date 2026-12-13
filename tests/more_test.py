@@ -20,7 +20,7 @@ def check(name, ok, out=""):
 WS = tempfile.mkdtemp(prefix="more-ws-")
 with open(os.path.join(WS, "big.txt"), "w") as f:
     f.write("\n".join("line %05d %s" % (i, "y" * 70) for i in range(900)) + "\n")
-env = dict(os.environ, LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="more-home-"), LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID="33333333-2222-3333-4444-555555555555", LLM_HARNESS_NO_REAL_TABS="1")
+env = dict(os.environ, LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="more-home-"), LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID="33333333-2222-3333-4444-555555555555", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_EXPERIMENTAL_CONTEXT="1")
 subprocess.run([sys.executable, HARNESS, "--workspace", WS, "--new-turn", "ev1"], env=env, capture_output=True, timeout=120)
 
 

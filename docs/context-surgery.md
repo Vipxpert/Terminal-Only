@@ -40,6 +40,8 @@ Not yet: cutting stale exchanges (old file reads, finished side tasks), and a re
 
 ## Auto-shell chats: what rides on compaction awareness (2026-12-13)
 
+**Opt-in, off by default:** all of this section and the swarm compactor run only in the experimental context mode, switched per machine with `harness.py --experimental-context on` (or off; menu 7, settings, item 5). With it off, the harness behaves as before: output streams as it comes, the user's notes hide behind the compact L1 anchor, and workers wake on their own sessions.
+
 An interactive chat cannot be compacted by the harness, so it relies on Claude Code's own compaction. The owner's split: only standing rules that never change ride on compaction awareness; everything that can change reaches the chat by itself, whether or not the chat notices a lost output.
 
 - **Compaction-aware (static):** the unchanged standing rules. They print in full once, then as the one-line [L1-Compact] anchor; they come back in full on a chat's first run, after Claude Code's compact hook (`compacted_reason`), on @L1_REFRESH, or after 80 turns. The syntax card and the workflow are static too: a first output that would pass the host's limit spools them and later runs carry them in parts (`page_output`).

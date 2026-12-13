@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(context): the new context mechanism is an opt-in experimental mode, off by default: `--experimental-context on|off` (per machine, menu 7 item 5) switches on the held and paged agent-mode output with @MORE, the user's notes on each prompt's first run, and the swarm compactor; with it off the harness behaves as before.
+
 - feat(output): no agent-mode output passes the host's limit any more: results that would are cut at a line with an OUTPUT CUT note, the footer stays whole, and the new @MORE directive pages the rest (never answered as a replay); a second handshake no longer spools the brief twice, and brief parts ride only on a script run's footer, never on a hook command's output.
 - fix(notes): the user's notes print on each prompt's first run instead of hiding behind the compact L1 anchor; only standing rules that never change ride on compaction awareness, and the per-turn hook texts (Claude Code, OpenCode, --new-turn) now say what the next run really brings.
 

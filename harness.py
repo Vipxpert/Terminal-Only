@@ -5786,6 +5786,37 @@ HOLD_MAX_S = 20
 OUTPUT_DEFER = ("=== SYNTAX CARD", "=== WORKFLOW AND RULES")
 
 
+def experimental_context_path():
+    return os.path.join(home_dir(), "experimental_context.json")
+
+
+def experimental_context():
+    """The experimental context mode, OFF by default, switched per machine with --experimental-context on|off (menu 7): agent-mode output held and paged under the host's limit (the brief in parts, results cut for @MORE), the user's notes on each prompt's first run instead of behind the compact L1 anchor, and the swarm compactor. LLM_HARNESS_EXPERIMENTAL_CONTEXT=1 or 0 overrides it (tests)."""
+    # Comment (decision): owner 2026-12-13: still experimental, so not the default; a switch to try it, the classic behaviour otherwise
+    env = os.environ.get("LLM_HARNESS_EXPERIMENTAL_CONTEXT")
+    if env is not None and env != "":
+        return env.lower() in ("1", "on", "true", "yes")
+    try:
+        return bool((load_json(experimental_context_path(), {}) or {}).get("on"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def experimental_context_cli():
+    """User-only command: harness.py --experimental-context [on | off]. Switches the experimental context mode for every project on this machine."""
+    args = sys.argv[1:]
+    i = args.index("--experimental-context")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    if word not in ("", "on", "off"):
+        print("usage: harness.py --experimental-context [on | off]")
+        return
+    if word:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(experimental_context_path(), {"on": word == "on", "at": time.time()})
+    print("EXPERIMENTAL CONTEXT MODE IS %s on this machine (every project): %s" % ("ON" if experimental_context() else "OFF",
+          "agent-mode outputs are held and kept under the host's limit (the brief in parts, results cut for @MORE), the user's notes print on each prompt's first run, and swarm workers wake on compacted copies" if experimental_context() else "the classic behaviour; --experimental-context on tries the new one"))
+
+
 def spool_path():
     key = re.sub(r"[^\w.-]+", "-", host_session_id() or CURRENT_SESSION or "chat")
     return os.path.join(home_dir(), "spool", key + ".json")
@@ -10764,7 +10795,7 @@ def compact_strip(lines, rx, mark, new_id):
 
 def swarm_compact(w, sid, now=None):
     """Before a claude-code worker is resumed: a copy of its session with the old standing-rule prints cut, when that pays (enough cut, or the cache has gone cold anyway). The original stays for a rollback. -> (the session id to resume, a note or None)."""
-    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT"):
+    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT") or not experimental_context():
         return sid, None
     src = claude_session_file(sid)
     if not src:
@@ -16302,8 +16333,9 @@ def new_turn_cli():
         if event:
             t["events"] = (t.get("events", []) + [event])[-50:]
         save_json(agent_turn_path(), data)
-    brings = ("brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH"
-              if compact_on() else "briefs the full standing rules once")
+    brings = ("briefs the full standing rules once" if not compact_on() else
+              "brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH" if experimental_context() else
+              "brings the goal, session state and any new or changed rule; the unchanged standing rules and the user's notes come in full on a chat's first run, after a compaction or on @L1_REFRESH")
     print("AGENT TURN %d starts%s: the next harness run in it %s | harness session: %s" % (
         t["turn"], " for host session " + hid if hid else "", brings, t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
     try:
@@ -17554,8 +17586,13 @@ def print_footer_body(state):
             ctx("goal", "", "shown")
         else:
             ctx("goal", "and notes", "held back", "unchanged since this prompt's first run (@L1_REFRESH prints them again)")
-        # Comment (decision): owner 2026-12-13: only standing rules that never change ride on compaction awareness; the user's notes can change at any time, so each prompt's first run shows them instead of hiding them behind the compact L1 anchor
-        print_footer_notes(only_fired=repeat)
+        # Comment (decision): owner 2026-12-13: in the experimental context mode only standing rules that never change ride on compaction awareness; the user's notes can change at any time, so each prompt's first run shows them instead of hiding them behind the compact L1 anchor
+        compact_hide_pinned = False
+        if bool(CURRENT_SESSION) and compact_on() and not experimental_context():
+            _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
+            _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
+            compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
+        print_footer_notes(hide_pinned=compact_hide_pinned, only_fired=repeat)
         footer_rules_print("CAMPAIGN")
         footer_rules_print("LINK")
     try:
@@ -20674,7 +20711,8 @@ def menu_allowlist():
 
 def menu_settings():
     """The switches that are kept per project on this machine."""
-    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"))
+    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
+                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt, swarm compactor"))
     while True:
         print("\n  settings for this project on this machine:")
         for key, flag, cli, on, label in switches:
@@ -21383,7 +21421,7 @@ def main():
     # Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if not any(a in sys.argv[1:] for a in ("--menu", "--launch")) and (any(a in sys.argv[1:] for a in ("--workspace", "--shell")) or not sys.stdin.isatty()):
         sys.stdout = OutputTee(sys.stdout)
-        if agent_mode() and not os.environ.get("LLM_HARNESS_DESK_SESSION") and not os.environ.get("LLM_HARNESS_NO_PAGE"):
+        if agent_mode() and experimental_context() and not os.environ.get("LLM_HARNESS_DESK_SESSION") and not os.environ.get("LLM_HARNESS_NO_PAGE"):
             sys.stdout.hold()
     if "--version" in sys.argv[1:]:
         print("llm_harness v%s" % VERSION)
@@ -21406,6 +21444,8 @@ def main():
         return auto_cli()
     if "--compact" in sys.argv[1:]:
         return compact_cli()
+    if "--experimental-context" in sys.argv[1:]:
+        return experimental_context_cli()
     if "--compacted" in sys.argv[1:]:
         return compacted_cli()
     if "--conformance" in sys.argv[1:]:

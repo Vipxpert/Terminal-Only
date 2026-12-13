@@ -4,6 +4,7 @@ import os, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-brief-home-")
+os.environ["LLM_HARNESS_EXPERIMENTAL_CONTEXT"] = "1"
 sys.path.insert(0, os.path.dirname(HARNESS))
 import harness as hh  # noqa: E402
 
