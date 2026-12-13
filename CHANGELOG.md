@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a desk run whose output is too long for the prompt hook (Claude Code saves a hook's text over about 10 KB to a file the chat cannot read) shows only its heading there and stays unseen, so the chat's next harness run shows it whole in its footer.
+
 - fix(swarm): the `--log-file` path given to an antigravity worker is absolute (it was relative to the leader's folder while agy ran in the worktree, so agy could not write it), and the conversation id to resume is also looked for in the worker's output log, where agy's log goes when that file cannot be written.
 
 - fix(swarm): an antigravity worker writes agy's own log (`--log-file`, next to its output log). When `agy -p` backgrounds the worker's slow first harness run and exits before the worker claims its session, a message to it resumes the conversation that log names, asking it to send its first script again in the foreground. The worker prompt now asks every host to run harness commands in the foreground and never end a reply while one is running.

@@ -2605,8 +2605,12 @@ def desk_deliver_done_runs(host, already_ids):
         if not plain:
             continue
         mins = int((now - float(done.get("at") or now)) // 60)
-        print("=== THE USER RAN AT THEIR TERMINAL, %s: the chat's script %s, approved with y in its desk tab (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", item_id))
-        print("\n".join("  | " + l for l in plain[-400:]))
+        head = "=== THE USER RAN AT THEIR TERMINAL, %s: the chat's script %s, approved with y in its desk tab (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", item_id)
+        body = "\n".join("  | " + l for l in plain[-400:])
+        if not user_runs_fit(head, body):
+            continue
+        print(head)
+        print(body)
         done["seen"] = (done.get("seen") or []) + [host]
         save_json(p, done)
 
@@ -2616,9 +2620,32 @@ def show_user_runs(fresh, host):
     # Comment (decision): the owner pasted every --trust review and own script back into the chat by hand, and the chat's own tools cannot read their terminal (2026-12-07); the output is kept at the end of each user run and shown here once per chat
     for r in fresh:
         mins = int((time.time() - float(r["at"])) // 60)
-        print("=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what")))
-        print("\n".join("  | " + l for l in r.get("lines") or []))
+        head = "=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what"))
+        body = "\n".join("  | " + l for l in r.get("lines") or [])
+        if not user_runs_fit(head, body):
+            continue
+        print(head)
+        print(body)
         r["seen"] = (r.get("seen") or []) + [host]
+
+
+USER_RUNS_ROOM = None
+
+
+def user_runs_fit(head, body):
+    """Whether a user run's output fits what the prompt hook has room for (USER_RUNS_ROOM, None outside the hook). One that does not gets its heading and a note, and stays unseen, so the next harness run's footer, which is paged like any output, shows it whole."""
+    # Comment (workaround): Claude Code saves a hook's text over about 10 KB to a file the chat may not read (2026-12-13: a desk read of a swarm worker's log came back as an 11.5 KB prompt hook and was marked seen, so the chat never saw it)
+    global USER_RUNS_ROOM
+    if USER_RUNS_ROOM is None:
+        return True
+    n = len(head) + len(body) + 2
+    if n > USER_RUNS_ROOM:
+        print(head)
+        print("  | (its output, %d characters, is too long for the prompt hook: your next harness run shows it whole)" % len(body))
+        USER_RUNS_ROOM = max(0, USER_RUNS_ROOM - len(head) - 120)
+        return False
+    USER_RUNS_ROOM -= n
+    return True
 
 
 def parked_rows():
@@ -16700,10 +16727,13 @@ def new_turn_cli():
     # Comment (decision): when the user approves a --trust review (p/k/c) or runs a desk item and then sends a plain chat message, the AI should see it right at prompt start instead of waiting for a later harness script footer (2026-12-11)
     if t.get("session"):
         globals()["CURRENT_SESSION"] = t["session"]
+        globals()["USER_RUNS_ROOM"] = 6000
         try:
             user_runs_line()
         except Exception:
             pass
+        finally:
+            globals()["USER_RUNS_ROOM"] = None
 
 def turn_end_cli():
     """Host-hook command: harness.py --workspace <folder> --turn-end. The host's end-of-turn hook (Claude Code's Stop) marks the chat's prompt turn ended, so its desk tab shows it done and waiting for the user instead of working."""
