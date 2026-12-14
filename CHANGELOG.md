@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a '--trust <session>' approved in the desk trusts the chat that queued it, so after a rewind or a new chat it no longer goes to the earlier chat the session record still named, and you approve once
+
 - fix(desk): a desk tab finds its window by its chat's whole name in the title, so chat msg-visibility no longer takes the window of chat msg-visibility-2 (where its window memory and text size keys would go)
 
 - feat(desk): each desk window remembers its own place and size (by its Windows Terminal window name; the last one saved is the default for a new window), and each chat's tab its own text size, since Terminal zooms per pane; the new l key makes new desk tabs of a project open as split panes of the focused tab instead of tabs of their own, and back

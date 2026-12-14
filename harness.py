@@ -9037,6 +9037,9 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         env.pop("LLM_HARNESS_NO_RECORD", None)
         if item.get("console"):
             env["LLM_HARNESS_CONSOLE_RUN"] = "1"
+        env.pop("LLM_HARNESS_DESK_HOST", None)
+        if item.get("argv") and item.get("host"):
+            env["LLM_HARNESS_DESK_HOST"] = item["host"]
         if choice:
             # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})
@@ -16569,6 +16572,12 @@ def _foot_loop(why):
     return "LOOP CHECK: this chat's last %d scripts did nothing (footer only). The user may be pasting in a loop: send no manifest and no script, and reply in one or two short lines, no manifest and no formatting, so the reply can be discarded: say this looks like a repeated paste, and remind what is still pending or ask what they want next" % LOOP_AT
 
 
+def trust_host_id(rec):
+    """The host chat a --trust <session> trusts: the chat that queued it in the desk (LLM_HARNESS_DESK_HOST, set by desk_act), else the chat the session record names."""
+    # Comment (decision): after the owner rewound a Claude Code chat, its '@DESK --trust' trusted the previous chat, since the session record still named that one (the new chat's runs so far had been refused before it was recorded), and the owner had to approve twice (2026-12-14)
+    return os.environ.get("LLM_HARNESS_DESK_HOST") or rec.get("host_session_id") or ""
+
+
 def trust_cli():
     """User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image> | --no-sandbox] | off | show | review. Lets one chat a host app runs in this project apply its own edits and commits (with no end time unless hours are given), so the user can drive it from another device; its @RUN gets a sandbox by default when the project has an image that fits it and Docker answers; kept outside the project, and refused when a chat or a script runs it."""
     args = sys.argv[1:]
@@ -16625,7 +16634,8 @@ def trust_cli():
         if not rec:
             print("  [REFUSED] there is no session named %s in this project. Nothing changed." % word)
             return
-        if not rec.get("host_session_id"):
+        host_id = trust_host_id(rec)
+        if not host_id:
             print("  [REFUSED] session %s has no host chat (Claude Code, OpenCode): only a chat a host app runs can be trusted, since a pasted chat already runs every script at your terminal. Nothing changed." % word)
             return
         if MODE != "git" or run_git(["rev-parse", "--verify", "--quiet", "HEAD"])[0] != 0:
@@ -16678,7 +16688,7 @@ def trust_cli():
             else:
                 sb = {"image": image, "container": sandbox_name()}
         now = time.time()
-        data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": rec["host_session_id"], "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
+        data[key] = {"session": word, "host": rec.get("host") or "agent", "host_session_id": host_id, "since": now, "until": (now + hours * 3600) if hours is not None else None, "sandbox": sb, "checkpoint": cp}
         os.makedirs(home_dir(), exist_ok=True)
         save_trust(key, data.get(key))
         if not image and not told:
