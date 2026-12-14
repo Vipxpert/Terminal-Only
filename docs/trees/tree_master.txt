@@ -322,6 +322,7 @@
     ├── desk_start_state_test.py (a script just answered with y stays RUNNING while its run starts, even when its live file comes before its claim, and its starting mark goes only once it has a result)
     ├── desk_notify_test.py (the desk's native notification: texts passed through the environment, never in the script; on by default, off with notify false in desk_prefs.json and under the test runner; nothing off Windows)
     ├── desk_settled_row_test.py (once the user starts a run, the reverse-yellow WAITS FOR YOU title kept above its live output becomes a plain RUNNING line)
+    ├── desk_layout_test.py (each desk window keeps its own place and size, each chat's tab its own zoom, and the l layout preference makes new desks open as split panes)
     ├── checkpoint_return_test.py (a review answer given while the project is on another branch switches it to the checkpoint branch when nothing comes along; on a network drive, mode-only changes stop mode tracking first)
     ├── note_layers_test.py (notes are layered rules: a brief note shows how to open it, @RULE_GO note/<id> 1 opens it at once and in later footers until folded back, another session keeps its own place, a one-piece note has no exit, an edited note starts again from its brief)
     ├── note_when_test.py (a note's condition is the harness's: hidden while it does not hold, shown with why once it does, an unknown condition named and left out, the rule back to waiting once none holds)

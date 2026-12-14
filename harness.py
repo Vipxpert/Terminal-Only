@@ -7606,7 +7606,7 @@ def _watch_pid_path(name):
     return os.path.join(SHARED_DIR, "swarm", (name or "_all") + ".watch.json")
 
 
-def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None, log_fn=None):
+def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None, log_fn=None, split=False):
     """Shared Windows tab launcher for both desk tabs and swarm watchers: opens a Windows Terminal tab in 'group' via explorer.exe COM (escaping non-breakaway host job objects) with CREATE_BREAKAWAY_FROM_JOB and standalone console fallbacks. -> 'wt', pid, or None."""
     env = dict(os.environ) if env is None else env
 
@@ -7629,7 +7629,8 @@ def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None,
             # Comment (decision): "new" opened a fresh window for every desk tab while the windowless process stayed (the owner saw windows pop up, 2026-12-11); a second name keeps the project's tabs together in one visible window
             group += "-shown"
             print("  [DESK] Windows Terminal process %s runs with no visible window, and a tab opened there cannot be seen, so this desk tab opens in a window of its own; end that process (Task Manager, Details, WindowsTerminal.exe) once its tabs are not needed: until then a double-clicked run.cmd may open there unseen too" % ", ".join(str(p) for p in hidden))
-        wt_args = ["-w", group, "new-tab", "--title", title, "--suppressApplicationTitle"] + cmd
+        # Comment (constraint): split-pane takes --title and --suppressApplicationTitle like new-tab, and splits the focused pane of the window's focused tab; no argument names another tab or pane (ChatGPT, 2026-12-14, from Microsoft's wt reference)
+        wt_args = ["-w", group, "split-pane" if split else "new-tab", "--title", title, "--suppressApplicationTitle"] + cmd
         if _explorer_launch(wt, wt_args):
             if wait_fn is None:
                 # Comment (order): a second 'wt -w <name>' right after the first can open a second window before the first one has taken the name
@@ -8133,8 +8134,8 @@ def desk_open(session, ws):
             time.sleep(0.3)
         return None
 
-    group = "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
-    return win_launch_tab(group, session, cmd, ws, env=env, allow_wt=os.environ.get("LLM_HARNESS_DESK_WT") != "0", wait_fn=_wait_tab, log_fn=lambda msg: desk_exit_log(session, msg))
+    split = desk_join_mode() == "split" and desk_other_tab_alive(session)
+    return win_launch_tab(desk_window_group(ws), session, cmd, ws, env=env, allow_wt=os.environ.get("LLM_HARNESS_DESK_WT") != "0", wait_fn=_wait_tab, log_fn=lambda msg: desk_exit_log(session, msg), split=split)
 
 
 def desk_send(P, raw_txt):
@@ -9494,11 +9495,39 @@ def desk_pref_set(**kw):
     return prefs
 
 
-def desk_zoom_note(key, wt, font_y=None):
-    """Remember a text size change made with + - 0 in a desk tab: in Windows Terminal the net count of Ctrl+= and Ctrl+- steps (0 resets it), in a console window the font height. -> the preferences after."""
+def desk_window_group(ws):
+    """The Windows Terminal window name (wt -w) that holds a project's desk tabs."""
+    return "llm-desk-" + hashlib.sha1(os.path.normcase(os.path.abspath(ws)).encode("utf-8")).hexdigest()[:8]
+
+
+def desk_join_mode():
+    """How a new desk tab joins its project's window when another desk tab is open there: 'tabs' (a tab of its own, the default) or 'split' (a pane split from the focused one)."""
+    return "split" if (load_json(desk_prefs_path(), {}) or {}).get("layout") == "split" else "tabs"
+
+
+def desk_window_prefs(prefs, group):
+    """The remembered place and size for one desk window: its own entry under 'windows', else the last one saved for any window."""
+    own = (prefs.get("windows") or {}).get(group) if group else None
+    return own or prefs
+
+
+def desk_tab_zoom(prefs, session):
+    """The Windows Terminal zoom count to replay in one chat's desk tab: its own, else the last one set in any tab."""
+    by = prefs.get("zoom_by") or {}
+    return int((by.get(session) if session in by else prefs.get("zoom")) or 0)
+
+
+def desk_zoom_note(key, wt, font_y=None, session=None):
+    """Remember a text size change made with + - 0 in a desk tab: in Windows Terminal the net count of Ctrl+= and Ctrl+- steps (0 resets it), kept per chat's tab and as the default for new ones, in a console window the font height. -> the preferences after."""
+    # Comment (constraint): Windows Terminal's font zoom acts on the focused pane only (ChatGPT, 2026-12-14, from its AppActionHandlers.cpp), so with desk tabs as panes each tab keeps its own count
     if wt:
-        z = int((load_json(desk_prefs_path(), {}) or {}).get("zoom") or 0)
-        return desk_pref_set(zoom=0 if key == "0" else max(-20, min(20, z + (1 if key == "+" else -1))))
+        prefs = load_json(desk_prefs_path(), {}) or {}
+        z = desk_tab_zoom(prefs, session) if session else int(prefs.get("zoom") or 0)
+        nz = 0 if key == "0" else max(-20, min(20, z + (1 if key == "+" else -1)))
+        by = dict(prefs.get("zoom_by") or {})
+        if session:
+            by[session] = nz
+        return desk_pref_set(zoom=nz, zoom_by=by)
     return desk_pref_set(font_y=font_y)
 
 
@@ -9637,17 +9666,26 @@ def desk_other_tab_alive(session):
     return any(n.startswith("_tab_") and n.endswith(".json") and n != mine and desk_tab_alive(load_json(os.path.join(desk_dir(), n), {}) or {}) for n in names)
 
 
-def desk_window_remember(session):
-    """Save where this desk tab's window is and how big, or that it is maximised, as the shared desk preference when that changed; a minimised window, or one only guessed at, is left out. -> True when saved."""
+def desk_window_remember(session, group=None):
+    """Save where this desk tab's window is and how big, or that it is maximised, under that window's name (group) and as the default for new windows, when that changed; a minimised window, or one only guessed at, is left out. -> True when saved."""
+    # Comment (decision): the owner wants the memory to follow what is on screen, one entry per desk window rather than one for all (2026-12-14)
     try:
         hwnd, titled = desk_find_window(session)
         if not hwnd or not titled:
             return False
         geo = desk_window_rect(hwnd)
         prefs = load_json(desk_prefs_path(), {}) or {}
-        if not geo or all(prefs.get(k) == v for k, v in geo.items()):
+        wins = dict(prefs.get("windows") or {})
+        cur = (wins.get(group) or {}) if group else prefs
+        if not geo or all(cur.get(k) == v for k, v in geo.items()):
             return False
-        desk_pref_set(**geo)
+        if group:
+            own = dict(wins.get(group) or {})
+            own.update(geo)
+            wins[group] = own
+            desk_pref_set(windows=wins, **geo)
+        else:
+            desk_pref_set(**geo)
         return True
     except Exception:
         return False
@@ -9665,7 +9703,7 @@ def desk_settled_row(row):
     return paint(plain, "36")
 
 
-def desk_restore_view(session, st, base_font):
+def desk_restore_view(session, st, base_font, group=None):
     """A desk tab that has just opened (not a restart) takes the remembered window place and size (only when no other desk tab of this project shares its window) and text size. Windows Terminal's text size is replayed as its Ctrl+= or Ctrl+- keys, sent only while this tab's window is in front and shows this tab, so no other program gets them. -> True when done, False to try again shortly."""
     if os.name != "nt":
         return True
@@ -9677,13 +9715,13 @@ def desk_restore_view(session, st, base_font):
         if not st.get("_win_done"):
             st["_win_done"] = True
             if not desk_other_tab_alive(session):
-                desk_window_restore(hwnd, prefs)
+                desk_window_restore(hwnd, desk_window_prefs(prefs, group))
         if not os.environ.get("WT_SESSION"):
             cur = desk_console_font(prefs.get("font_y") or None)
             if base_font[0] is None and cur:
                 base_font[0] = cur
             return True
-        z = int(prefs.get("zoom") or 0)
+        z = desk_tab_zoom(prefs, session)
         if not z:
             return True
         import ctypes
@@ -9900,7 +9938,7 @@ def desk_header(session, st, width):
         if not st["follow"]:
             l1 += paint("  [scrolled]", "33")
         return ansi_wrap(l1, width)
-    l2 = paint("  t tell the chat | v select+scroll | s mouse-scrollback | c copy | g what waits | y/n answer | +/-/0 text | h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close" + ("" if st.get("pyg") else " | i installs Pygments"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
+    l2 = paint("  t tell the chat | v select+scroll | s mouse-scrollback | c copy | g what waits | y/n answer | +/-/0 text | l new desks as panes or tabs | h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close" + ("" if st.get("pyg") else " | i installs Pygments"), "2") + ("" if st["follow"] else paint("  [scrolled]", "33"))
     return ansi_wrap(l1, width) + ansi_wrap(l2, width)
 
 
@@ -10134,6 +10172,7 @@ def desk_tui(session, ws, read_key=None, out=None):
         st["_rep"], st["_mul"] = (d, now, n), 1 + n
 
     base_font = [None]
+    win_group = desk_window_group(ws)
 
     def resize_text(key):
         # Comment (decision): the owner asked for +/-/0 text resizing inside the desk tab (2026-12-11); Windows Terminal handles Ctrl+=/Ctrl+-/Ctrl+0 natively (triggered via keybd_event while focused), and standalone conhost resizes directly via SetCurrentConsoleFontEx
@@ -10143,7 +10182,7 @@ def desk_tui(session, ws, read_key=None, out=None):
         try:
             if os.environ.get("WT_SESSION"):
                 desk_send_zoom({"+": 1, "-": -1, "0": 0}[key])
-                desk_zoom_note(key, True)
+                desk_zoom_note(key, True, session=session)
                 return True
             cur = desk_console_font()
             if not cur:
@@ -10217,11 +10256,11 @@ def desk_tui(session, ws, read_key=None, out=None):
                 out.flush()
                 last_frame = frame["text"]
             if st.get("_restore"):
-                if desk_restore_view(session, st, base_font) or time.time() > st["_restore"]:
+                if desk_restore_view(session, st, base_font, win_group) or time.time() > st["_restore"]:
                     st["_restore"] = None
             elif real and os.name == "nt" and time.time() - st.get("_geo_at", 0) > 2:
                 st["_geo_at"] = time.time()
-                desk_window_remember(session)
+                desk_window_remember(session, win_group)
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
             key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
@@ -10241,6 +10280,12 @@ def desk_tui(session, ws, read_key=None, out=None):
             if key in ("+", "-", "0"):
                 resize_text(key)
                 st["_clear"] = True
+                continue
+            if key == "l":
+                # Comment (decision): the owner asked for desk tabs combined as Windows Terminal split panes as they appear (2026-12-14); no documented interface reads a window's live pane layout, so the arrangement is a preference applied when each new desk opens, not something observed
+                lay = "tabs" if desk_join_mode() == "split" else "split"
+                desk_pref_set(layout=lay)
+                st["note"] = "new desk tabs of this project now open as %s" % ("split panes of the focused tab" if lay == "split" else "tabs of their own")
                 continue
             if key == "t":
                 # Comment (decision): the owner wanted to type something to the chat from the tab, reusing the menu's tell (2026-12-10): t opens a line at the bottom, so y and n stay single keys; the chat sees it at its next run, as with --tell
