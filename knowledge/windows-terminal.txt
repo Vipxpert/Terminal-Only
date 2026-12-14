@@ -1,0 +1,13 @@
+# /llm_harness/knowledge/windows-terminal.txt
+# tech: windows-terminal
+# detect: windows terminal, conpty
+# Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
+
+## wt-alt-screen-stale-after-child-resize
+tags: windows-terminal, conpty, alternate-screen, resize, tui, medium-confidence
+symptom: A full-screen terminal UI that hands the console to a child program (ssh, sudo, a password prompt) and takes it back loses its top rows and leaves the bottom of the window empty when the window was resized while the child ran, although every size API reports the new size.
+trap: Writing ESC[?1049h again on return while still on the alternate screen does not make a new alternate screen, so the old one keeps the height it had when the child started; the program draws a frame for the new height, its top scrolls away and the rows below were never part of the screen.
+fix: On return from the child, leave the alternate screen and enter it again (ESC[?1049l then ESC[?1049h), then reset the scroll region (ESC[r) and redraw; the new alternate screen takes the window's current size.
+observed: a full-screen terminal tool, Windows 11, Windows Terminal, 2026-12-14: an ssh password run started at 59x14, the window grew to 59x54 during it; afterwards Python, the console buffer and the window rectangle all said 59x54, the top rows were gone and about 24 rows at the bottom stayed empty; the leave-and-enter change fixed it, confirmed by the owner.
+variables: whether conhost (ConPTY) or Windows Terminal keeps the old alternate screen was not isolated; untested on other terminals; the scroll region set before the child (ESC[top;bottom r) may play a part.
+verified: owner confirmed on Windows Terminal after the fix, 2026-12-14 (four logged probes before it ruled out a stale console size)

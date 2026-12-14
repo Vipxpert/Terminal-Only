@@ -37,6 +37,7 @@
     ├── google-api-python.txt (httplib2 is not thread-safe, 308 on resumable uploads)
     ├── nicegui.txt (page handler timeout, process-local storage, double session middleware, select options cap, spinner paint, rebinding a bound list)
     ├── vite.txt (HMR behind a TLS proxy, absolute API URLs drop cookies)
+    ├── windows-terminal.txt (a full-screen tool loses its top rows after the window was resized while a child program held the console)
     ├── vue.txt (router imported by a composable that a routed view imports)
     ├── spa-hosting.txt (a cached index.html points at deleted chunks)
     ├── google-oauth.txt (http callback behind a TLS proxy, https forced on localhost)
