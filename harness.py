@@ -10008,6 +10008,9 @@ def desk_chat_state(session):
     return ("working" if any(x.get("ended_at") for x in mine) else "turn", int(now - h["turn_at"]))
 
 
+DESK_TURN_QUIET_S = 180
+
+
 def desk_chat_chip(session):
     """The desk header's sign of the chat's state: a turning mark while it works, a plain done mark once its turn ended and it waits for the user."""
     # Comment (decision): the owner could not tell from the tab whether the chat was still thinking or had finished (2026-12-12); the swarm watcher's live status line already did this for workers, so the desk shows the same for its chat
@@ -10020,7 +10023,12 @@ def desk_chat_chip(session):
         return "  " + paint(" %s CHAT WORKING %s " % ("|/-\\"[int(time.time() * 2.5) % 4], ago), "1;7;32")
     if word == "done":
         return "  " + paint(" CHAT DONE: your turn (%s ago) " % ago, "1;7;37")
-    return "  " + paint(" chat's turn began %s ago " % ago, "2")
+    # Comment (decision): the owner wanted the same working sign for every host, not only Claude Code (2026-12-14); a host with no end-of-turn hook counts as working while its session ran a script within DESK_TURN_QUIET_S, since a chat between scripts is thinking, and as quiet after that
+    quiet = time.time() - float(((load_json(sessions_path(), {}) or {}).get(session) or {}).get("last_active") or 0)
+    if quiet < DESK_TURN_QUIET_S:
+        return "  " + paint(" %s CHAT WORKING %s " % ("|/-\\"[int(time.time() * 2.5) % 4], ago), "1;7;32")
+    q = int(quiet)
+    return "  " + paint(" chat quiet %s (its host sends no end-of-turn sign) " % (("%dm %02ds" % (q // 60, q % 60)) if q >= 60 else "%ds" % q), "2")
 
 
 def desk_header(session, st, width):

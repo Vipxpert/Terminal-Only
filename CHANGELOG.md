@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): a chat whose host sends no end-of-turn sign (Codex, OpenCode, Antigravity, or a Claude Code chat before its first Stop) shows the green CHAT WORKING sign while its session ran a script in the last 3 minutes, and "chat quiet" after that, instead of "chat's turn began"
+
 - fix(tests): the suite runner drops the caller's LLM_HARNESS_ variables (a run from the desk tab failed 240 checks on its colour codes) and sets LLM_SUITE_RUN, which keeps every desk tab, watcher window and notification shut even in tests that drop the LLM_HARNESS_ prefix (test chats had opened real desk tabs)
 
 - feat(pipeline-adapter): `harness.py --pipeline-adapter [--chat <id>] [--approve] [--changes ask|run]` drives one turn of a manual chat for a plugin outside this repository: the plugin pipes the chat's latest reply on stdin and gets one JSON line back, `send` with the output to type back, `confirm` for a script that does more than read (file changes, git, sessions, notes, any `@RUN`; run it with `--approve`), or `stop` on a question turn, a reply with no script, or the same script again
