@@ -5423,7 +5423,9 @@ def record_verdicts(P):
                 print("  -> '%s' is not a word of any active campaign's legend (%s); recorded as an ordinary verdict" % (word, "; ".join("%s: %s" % (c, ", ".join(cv.get("legend", {}))) for c, cv in data["campaigns"].items())))
             # Comment (decision): a verdict is the AI's own reading; the session's latest check is kept beside it, so a later chat can tell a claim from a checked conclusion
             ev = check_evidence(CURRENT_SESSION) if CURRENT_SESSION else None
-            data["verdicts"][key] = {"path": target, "verdict": word, "note": " | ".join(parts[2:]), "session": CURRENT_SESSION, "script": CURRENT_SCRIPT, "time": time.time(), "inventory": inv, "campaign": camps[0] if camps else None, "by": "ai", "evidence": ev}
+            # Comment (decision): the owner wanted a feature's verdicts removable together once it is wrapped up (2026-12-14); the session's aim is kept as the label, so the AI never has to set one, and '@VERDICTS clear <words>' matches it
+            aim = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("aim") if CURRENT_SESSION else None
+            data["verdicts"][key] = {"path": target, "verdict": word, "note": " | ".join(parts[2:]), "session": CURRENT_SESSION, "script": CURRENT_SCRIPT, "time": time.time(), "inventory": inv, "campaign": camps[0] if camps else None, "by": "ai", "evidence": ev, "aim": aim}
             others = sorted("%s (%s)" % (v["verdict"], v.get("session") or "none") for k, p, v in verdict_items(data["verdicts"]) if p == target and k != key)
             print("  [VERDICT] /%s: %s%s (%d fingerprint(s) kept)%s" % (target, word, (" - " + " | ".join(parts[2:])) if parts[2:] else "", len(inv), ("; other chats' verdicts here: " + ", ".join(others)) if others else ""))
         os.makedirs(WORKSPACE_NOTES_DIR, exist_ok=True)
@@ -5485,12 +5487,34 @@ def confirm_verdict_cli():
         save_json(verdicts_path(), data)
     print("CONFIRMED: /%s [%s] by session %s now shows as confirmed by you; a new @VERDICT on it records a fresh reading without the mark" % (target, v.get("verdict"), v.get("session") or "none"))
 
+def clear_verdicts(words):
+    """@VERDICTS clear [<words>]: drop this chat's verdicts, only those whose aim, path or note holds every word when words are given; other chats' verdicts stay."""
+    want = [w.lower() for w in words.split()]
+    if not CURRENT_SESSION:
+        print("  [REFUSED] @VERDICTS clear needs this chat's @SESSION line: it clears only this chat's own verdicts. Nothing changed.")
+        return
+    with state_lock():
+        data = load_json(verdicts_path(), {"verdicts": {}})
+        gone = []
+        for key, target, v in verdict_items(data["verdicts"]):
+            text = " ".join(str(v.get(f) or "") for f in ("aim", "path", "note", "verdict")).lower()
+            if v.get("session") == CURRENT_SESSION and all(w in text for w in want):
+                data["verdicts"].pop(key, None)
+                gone.append(target)
+        if gone:
+            save_json(verdicts_path(), data)
+    print("  [VERDICTS CLEARED] %d of this chat's verdict(s)%s: %s" % (len(gone), (" matching '%s'" % words) if want else "", ", ".join("/" + g for g in sorted(gone))) if gone else "  [VERDICTS] this chat has no verdict%s to clear" % ((" matching '%s'" % words) if want else ""))
+
+
 def list_verdicts(arg):
-    """@VERDICTS [all | stale | session <name>]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same."""
+    """@VERDICTS [all | stale | session <name> | clear [<words>]]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same; clear drops this chat's own (clear_verdicts)."""
     data = load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
     a = arg.strip()
     if a.lower() == "links":
         list_links()
+        return
+    if a.lower() == "clear" or a.lower().startswith("clear "):
+        clear_verdicts(a[5:].strip())
         return
     rows = verdict_items(data)
     if a.lower().startswith("session "):
@@ -21011,7 +21035,7 @@ def print_card(shell, workspace):
   @REPEATABLE                                     the script runs on every paste, also an identical one, so the user can rerun it or edit its values by hand (no number; only reads, searches and @RUN)
   @PART <i>/<n>                                   one of n scripts sent in the same reply (e.g. a long @RUN kept apart from many probes); only part n prints the goal, notes and standing rules
   @VERDICT <folder, file or file#Class.method> | <verdict> | <note>   a conclusion about that area, kept in .llm_harness/verdicts.json (travels with git); later changes there mark it STALE; each chat keeps its own verdict on a path; '| clear' removes this chat's; 'link:<name>' verdicts are project-shared links to a contract in an attached project: '@VERDICT link:<name> | declare | <attached name>::<file or file#symbol> -> <paths here> [| remote <name>]', then '| confirmed | <note>', '| needs change | <note>' or '| clear'; chats whose scope covers those paths see NEEDS REVIEW when the contract changes; '@VERDICTS links' lists them; this chat's
-  @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description; a folder verdict hides children that say the same (default: this session's)
+  @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description ('clear [<words>]' drops this chat's own, those whose aim, path or note hold every word); a folder verdict hides children that say the same (default: this session's)
   @CAMPAIGN <name> | <word> = <meaning>; ...      starts a sweep (only when the user asks): its verdict words, a footer line and the [L1-Campaign] rule while it runs; Tree probes show <<verdict: ...>> on marked nodes, and '| skip <done words>' on @GREP, @FIND and Tree probes leaves finished areas out
   @CAMPAIGN_END <name>                            ends the sweep and removes every verdict it recorded
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes

@@ -409,6 +409,7 @@
     ├── user_run_record_test.py (what the user runs at their own terminal, --trust or their own script, shows once in each auto-shell chat's next footer without its own footer, and what they tell one session with --tell or menu 9 reaches only that session's chat; the chat's own runs are never recorded)
     ├── user_runs_room_test.py (in the prompt hook a user run too long for its room shows only its heading and a note and stays unseen, so the next harness run's footer shows it whole; a short one still fits; outside the hook there is no limit)
     ├── user_script_scope_test.py (a session's @SCOPE refuses other sessions' edits and session-less scripts from a chat, while a session-less script at the user's own terminal applies with a [USER EDIT] note; temp folders)
+    ├── verdict_clear_test.py ('@VERDICTS clear <words>' drops only this chat's verdicts whose aim, path or note hold the words; bare clear drops all of this chat's, never another chat's)
     ├── verdict_test.py (@VERDICT on folders, files and definitions; @VERDICTS with tree descriptions, collapsed children, stale detection and filters; verdicts shown on reads; refusals and clearing)
     └── waiting_test.py (Blocked work from refusals, overlaps and scope requests listed under WAITING ON, the holder told once, [UNBLOCKED] once when free, @SESSION_END refused until done or dropped)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
