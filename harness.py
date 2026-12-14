@@ -10082,6 +10082,56 @@ def desk_key_decode(seq):
     return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthfsv+-0" else None)
 
 
+def desk_parse_size_reply(s):
+    """Windows Terminal's answer to CSI 18 t, ESC [ 8 ; rows ; cols t. -> (cols, rows), or None."""
+    m = re.search(r"\x1b\[8;(\d+);(\d+)t", s or "")
+    return (int(m.group(2)), int(m.group(1))) if m else None
+
+
+def desk_size_probe(query=True):
+    """What each side says the desk's size is, for the tab log: Python's (the console window), the console's buffer and window rectangle, and, when query is set, Windows Terminal's own answer to CSI 18 t. -> dict."""
+    # Comment (decision): after a resize during an ssh password prompt the desk kept the old size until a second resize (owner, 2026-12-14); which side is stale is not known yet, so the tab logs all three after each console run before any fix is chosen
+    got = {"os": tuple(shutil.get_terminal_size((0, 0)))}
+    if os.name != "nt":
+        return got
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        class CSBI(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes._COORD), ("dwCursorPosition", wintypes._COORD), ("wAttributes", wintypes.WORD), ("srWindow", wintypes.SMALL_RECT), ("dwMaximumWindowSize", wintypes._COORD)]
+        k32 = ctypes.windll.kernel32
+        info = CSBI()
+        if k32.GetConsoleScreenBufferInfo(k32.GetStdHandle(-11), ctypes.byref(info)):
+            got["buf"] = (info.dwSize.X, info.dwSize.Y)
+            got["win"] = (info.srWindow.Right - info.srWindow.Left + 1, info.srWindow.Bottom - info.srWindow.Top + 1)
+        if query:
+            hin = k32.GetStdHandle(-10)
+            mode = wintypes.DWORD()
+            k32.GetConsoleMode(hin, ctypes.byref(mode))
+            # Comment (constraint): the terminal's answer arrives as input, read whole only with ENABLE_VIRTUAL_TERMINAL_INPUT on; the mode is put back as it was
+            k32.SetConsoleMode(hin, mode.value | 0x0200)
+            s = ""
+            try:
+                while msvcrt.kbhit():
+                    msvcrt.getwch()
+                sys.stdout.write("\x1b[18t")
+                sys.stdout.flush()
+                end = time.time() + 0.5
+                while time.time() < end and not s.endswith("t"):
+                    if msvcrt.kbhit():
+                        s += msvcrt.getwch()
+                    else:
+                        time.sleep(0.01)
+            finally:
+                k32.SetConsoleMode(hin, mode.value)
+            got["vt"] = desk_parse_size_reply(s) or (repr(s[-20:]) if s else None)
+    except Exception as e:
+        got["err"] = str(e)[:80]
+    return got
+
+
 def desk_read_key(timeout, raw=False):
     """One key for the desk within timeout seconds (desk_key_decode), or None."""
     end = time.time() + timeout
@@ -10273,7 +10323,10 @@ def desk_tui(session, ws, read_key=None, out=None):
                 st["_armed_for"], st["_armed_at"] = tgt, time.time()
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
-            cleared = st.get("_size") != size or st.pop("_clear", False)
+            resized = st.get("_size") != size
+            cleared = resized or st.pop("_clear", False)
+            if resized and real and os.name == "nt" and st.get("_probe_until", 0) > time.time():
+                desk_exit_log(session, "size changed: %s" % desk_size_probe(False))
             if cleared:
                 st["_size"] = size
                 frame["text"] = "\x1b[H\x1b[2J" + frame["text"]
@@ -10417,6 +10470,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                         out.flush()
                         raw(True)
                     desk_flush_keys()
+                    if real and os.name == "nt":
+                        desk_exit_log(session, "size after a console run: %s" % desk_size_probe())
+                        st["_probe_until"] = time.time() + 120
                     st["outputs"] = True
                     st["follow"] = True
                     st["_clear"] = True

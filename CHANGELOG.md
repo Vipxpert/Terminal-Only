@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- chore(desk): after each console run (ssh, sudo) the desk tab logs the window size as Python, the console buffer and Windows Terminal (CSI 18 t) each report it, and again when the size next changes, to find which one stays old after a resize during a password prompt
+
 - fix(desk): a failed ssh or sudo run is offered the instant retry only when it failed like a missed password or a dropped connection (ssh's exit 255, a refused or timed-out connection, a rejected password), not when its remote command failed; on Windows a run with a bash-style \$ inside double quotes is refused before it starts, since PowerShell would expand it on this computer
 
 - fix(trust): a '--trust <session>' approved in the desk trusts the chat that queued it, so after a rewind or a new chat it no longer goes to the earlier chat the session record still named, and you approve once

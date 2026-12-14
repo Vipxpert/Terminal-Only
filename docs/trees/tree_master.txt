@@ -326,6 +326,7 @@
     ├── checkpoint_return_test.py (a review answer given while the project is on another branch switches it to the checkpoint branch when nothing comes along; on a network drive, mode-only changes stop mode tracking first)
     ├── trust_queued_host_test.py (a --trust run from the desk trusts the chat that queued it, not the chat the session record still names)
     ├── desk_retry_quoting_test.py (a failed ssh run gets the instant retry only for a login or connection failure; a run PowerShell would mangle, \$ inside double quotes, is named)
+    ├── desk_size_probe_test.py (Windows Terminal's answer to CSI 18 t is read as columns and rows; off Windows the size probe writes no query)
     ├── note_layers_test.py (notes are layered rules: a brief note shows how to open it, @RULE_GO note/<id> 1 opens it at once and in later footers until folded back, another session keeps its own place, a one-piece note has no exit, an edited note starts again from its brief)
     ├── note_when_test.py (a note's condition is the harness's: hidden while it does not hold, shown with why once it does, an unknown condition named and left out, the rule back to waiting once none holds)
     ├── desk_test.py (untrusted auto-shell scripts that change files or git go to the chat's desk tab: which scripts, the added @WORKSPACE line, the coloured preview placed against the file as it is now with nothing left out, coloured output with a plain record, the queue, y running it as a paste runs and n cancelling, both reported to the chat, and the fallback when no tab opens; temp folders)
