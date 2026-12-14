@@ -1,5 +1,15 @@
 # Context surgery: editing a stopped chat's history
 
+## Outcome (owner, 2026-12-14): both switched off, and why
+
+**The idea.** Context lifetime apart from conversation lifetime. What never changes (rules, notes, skills, knowledge with no exits and unchanged text) sits once in the cached front of the conversation and comes back only after a compaction. What can change (anything with exits or conditions) is one current block that moves to the latest message every turn: the old block leaves, the new one is last. No stale copy stays beside the current one, compaction never reaches the block, and the cache pays only for the last turn. Without the move, the mode is worse than classic compaction awareness, since delivering again means appending again.
+
+**What could have been done.** In an app that builds its own requests, the block is a tail sent with each call and never saved into the history, after the cache point, so changing it never touches the cache. ChatGPT reported (2026-12-14, citing Anthropic's platform docs; not checked in this repository) a Messages API beta that does exactly this: a mid-conversation system message with `clear_at: next_user_message` (beta header `mid-conversation-system-clear-at-2026-08-21`) stops rendering once the next user message arrives, stays byte for byte in the serialized history and leaves the cached prefix valid; later system messages outrank earlier ones, which also covers a lasting change appended without editing history. That is the move, done by the API.
+
+**Why the limit blocked it.** Claude Code and the other agent hosts own the request; the harness only adds tool outputs and hook text, and both stay in the history (seen 2026-12-14: a live chat still held the hook text of its earlier turns). A running session cannot be edited, since the host keeps it in memory and only appends to its file. A stopped one can (the experiments below), but every edit reprocesses the history after it, and only swarm workers stop and resume on every turn. So in a live chat the move can only be an append, and both switches were turned off: the experimental context mode (its notes on every prompt cost more than classic delivery on change; `@MORE` paging was its one clear gain) and session surgery (shadow only measured).
+
+**When to come back to it.** An adapter where Terminal-Only sends the requests itself (the tail, or the turn-scoped system message once checked in the docs); a host that lets a hook replace its earlier injection or exposes turn-scoped context; or a chat driven through the desk, each turn run as `claude -p --resume`, so every turn is a stop where the harness can strip the previous block and add the current one, reprocessing one turn only.
+
 The owner's idea (2026-12-13): a chat cannot truly forget ("forget apple" leaves "I deleted something"), so a separate identity, not the chat itself, edits its history while it is stopped. Rules could then be put into the history once and taken out when they no longer apply, instead of being reprinted on every run.
 
 ## What the experiments proved (Claude Code 2.1.345, Windows, 2026-12-13)

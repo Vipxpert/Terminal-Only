@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(context): the experimental context mode and session surgery are switched off (owner, 2026-12-14); README and docs/context-surgery.md record the idea (static context cached once, changing context moved to the latest message), what an app that owns its requests could do (a never-saved tail, or the reported Messages API turn-scoped system message), and why agent hosts block it (their history only grows; a live chat cannot be edited)
+
 - feat(layers): one authoring check for every layered kind keeps the text a rule shows before anything opens it at most 160 characters; a chat's long flat note and an imported skill rule that break it are refused with the template; a pipe written after a note id in @NOTE_EDIT is dropped
 
 - docs(knowledge): windows-terminal.txt, a full-screen tool loses its top rows after the window was resized while a child program held the console (leave and re-enter the alternate screen)
