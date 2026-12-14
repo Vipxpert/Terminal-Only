@@ -63,7 +63,7 @@ git(ws, "fetch", "-q")
 new = h.solo_foreign_commits()
 check("a commit made elsewhere while this machine held unpushed work counts, though the same identity made it", len(new) == 1 and new[0]["who"] == "Owner", new)
 line = h._foot_solo_others("why")
-check("the line says work happened in two places and offers '@DESK --solo off'", "two places" in line and "@DESK --solo off" in line, line)
+check("the line says work happened in two places and offers '@WORK_MODE collab'", "two places" in line and "@WORK_MODE collab" in line, line)
 check("then it hides until the next such commit", h.solo_foreign_commits() == [] and h._foot_solo_others("why") == "")
 commit(other, "again.txt", now - 1000)
 git(other, "push", "-q", "origin", "HEAD")
@@ -75,7 +75,7 @@ fresh = os.path.join(base, "fresh")
 git(base, "init", "-q", fresh)
 os.chdir(fresh)
 h.enter_workspace(fresh)
-check("a project with no choice made raises WORK MODE NOT SET", h._sig_work_mode_unset() and "@DESK --solo on" in h._foot_work_mode_unset("why"))
+check("a project with no choice made raises WORK MODE NOT SET", h._sig_work_mode_unset() and "@WORK_MODE solo" in h._foot_work_mode_unset("why"))
 out = subprocess.run([sys.executable, HARNESS, "--workspace", fresh, "--solo"], capture_output=True, text=True).stdout
 check("--solo alone says the mode is not set", "NOT SET" in out, out)
 agent = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h1")
@@ -84,5 +84,12 @@ out = subprocess.run([sys.executable, HARNESS], input=script, capture_output=Tru
 check("with no mode chosen a chat's edit is refused and nothing is written", "WORK MODE NOT SET" in out and "[REFUSED]" in out and not os.path.exists(os.path.join(fresh, "n.txt")), out[-1500:])
 out = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION alpha | alpha\n@GREP /x/ | in *.txt\n" % fresh, capture_output=True, text=True, env=agent).stdout
 check("reads still work with no mode chosen", "[REFUSED] WORK MODE" not in out, out[-800:])
+manual = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
+out = subprocess.run([sys.executable, HARNESS], input=script, capture_output=True, text=True, env=manual).stdout
+check("a script run by hand is refused too while no mode is chosen", "[REFUSED] WORK MODE NOT SET" in out and not os.path.exists(os.path.join(fresh, "n.txt")), out[-1500:])
+out = subprocess.run([sys.executable, HARNESS], input=script.replace("@SCOPE", "@WORK_MODE solo\n@SCOPE"), capture_output=True, text=True, env=manual).stdout
+check("@WORK_MODE solo in a script run by hand sets the mode, and its edit then applies", "[WORK MODE] solo" in out and os.path.exists(os.path.join(fresh, "n.txt")) and h.solo_on(), out[-1500:])
+out = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION alpha | alpha\n@WORK_MODE alone\n" % fresh, capture_output=True, text=True, env=manual).stdout
+check("a word other than solo or collab is refused", "[WORK MODE REFUSED]" in out and h.solo_on(), out[-800:])
 print("solo mode: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

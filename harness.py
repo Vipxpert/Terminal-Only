@@ -882,7 +882,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -948,6 +948,8 @@ def parse_payload(txt):
             P["session_end"] = arg.strip() or True
         elif d == "CHAT_LINK":
             P["chat_link"] = arg.strip()
+        elif d == "WORK_MODE":
+            P["work_mode"] = arg.strip().lower()
         elif d in ("MESSAGE", "SCOPE_REQUEST", "BRAKE", "DELEGATE", "RETURN", "SPLIT"):
             P["msgs"].append(({"MESSAGE": "message", "SCOPE_REQUEST": "scope request", "BRAKE": "brake", "DELEGATE": "delegate", "RETURN": "return", "SPLIT": "split"}[d], arg))
         elif d == "VERDICT":
@@ -2719,12 +2721,12 @@ def _foot_solo_others(why):
     st["seen_commits"] = (list(st.get("seen_commits") or []) + [c["sha"] for c in new])[-1000:]
     save_json(solo_path(), st)
     whos = sorted(set(c["who"] for c in new))
-    return "SHARED PROJECT?: solo mode is on, but while this machine held unpushed commits the upstream got %d commit(s) made elsewhere (committed as %s) | work happened in two places at once: ask the user whether someone else works on this project -> offer '@DESK --solo off' (collaboration mode); if it was the user on another machine, nothing changes; the choice is theirs, and this line hides until the next such commits" % (len(new), ", ".join(whos[:4] + (["+%d more" % (len(whos) - 4)] if len(whos) > 4 else [])))
+    return "SHARED PROJECT?: solo mode is on, but while this machine held unpushed commits the upstream got %d commit(s) made elsewhere (committed as %s) | work happened in two places at once: ask the user whether someone else works on this project -> offer '@WORK_MODE collab' (collaboration mode); if it was the user on another machine, nothing changes; the choice is theirs, and this line hides until the next such commits" % (len(new), ", ".join(whos[:4] + (["+%d more" % (len(whos) - 4)] if len(whos) > 4 else [])))
 
 
 @footer_rule("WORK MODE NOT SET", "work-mode-unset")
 def _foot_work_mode_unset(why):
-    return "WORK MODE NOT SET: no solo or collaboration choice for this project on this machine | ask the user whether they work on it alone (one machine at a time) or with other people, then send '@DESK --solo on' (alone) or '@DESK --solo off' (with others); the run.cmd menu asks it too"
+    return "WORK MODE NOT SET: no solo or collaboration choice for this project on this machine, so edits and git changes are refused | ask the user whether they work on it alone (one machine at a time) or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too"
 
 
 @footer_rule("UPSTREAM", "upstream-ahead")
@@ -13768,7 +13770,7 @@ def solo_on():
 
 
 def solo_cli():
-    """User-only command: harness.py --workspace <folder> --solo [on | off]. on is solo, off is collaboration. Per project on this machine; a script can never run it (a chat offers it through @DESK)."""
+    """User-only command: harness.py --workspace <folder> --solo [on | off]. on is solo, off is collaboration. Per project on this machine; a script sets it only with @WORK_MODE, which the user runs by hand or approves in the desk."""
     args = sys.argv[1:]
     i = args.index("--solo")
     word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
@@ -13786,7 +13788,7 @@ def solo_cli():
         print("WORK MODE IS NOT SET for %s on this machine: --solo on if only you work on it (one machine at a time), --solo off if other people do too" % os.path.abspath("."))
         return
     on = solo_on()
-    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
+    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve)." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
 
 
 def solo_foreign_commits():
@@ -21112,6 +21114,7 @@ def print_card(shell, workspace):
   @RETURN <session> | <result>                    hands back what that session delegated to you: the files are released, the result goes to it as a note
   @BRAKE <session> | <reason>    @BRAKE_ACK       pause another session's changes until it acknowledges (a swarm leader's own worker: its run stops until '@BRAKE <worker> | resume') / acknowledge a brake on this session
   @CHAT_LINK [<address>]                          asks the user at the terminal for this chat's address (or sets it when given), replacing any old address on file; at a terminal a new session is asked once and cannot skip it
+  @WORK_MODE solo | collab                        sets this project's work mode on this machine (solo: only the user, one machine at a time; collab: other people too); until it is set, edits and git changes are refused; a script the user runs by hand sets it, a chat's own script asks the user in the desk
   @STEWARD [on | off]                             asks the user at the terminal to switch the opt-in backlog-and-review rule (the footer's [L1-Steward]) on or off for this project on this machine: one question, Enter agrees, and with no terminal, or in a @SIDE or @REPEATABLE script, nothing changes; alone it reports the state
   @TAKEOVER <session>                             asks the user at the terminal to let this chat take over what another chat holds (its write scope, grants, notes, verdicts, queues and unread messages), the same as the user's --merge: one question, Enter agrees, and with no terminal, or in a @SIDE or @REPEATABLE script, nothing changes; use it to continue a dead or finished chat's work
   @BORROW <session>                               asks the user at the terminal to lend that session's work to this chat, which keeps its own name and files (or to move an existing loan of it here); the work stays that session's: @RETURN <session> | <result> puts it back in its scope
@@ -22713,6 +22716,18 @@ def main():
     globals()["TRUSTED"] = trusted
     # Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
     # Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
+    # Comment (decision): owner 2026-12-14: the work mode is the user's own choice, and a chat the user runs by hand must set it too; a script the user runs at their own terminal is that choice, while a chat's script sends it to the desk, where the user's y is
+    wm = P.get("work_mode")
+    if wm and wm not in ("solo", "collab"):
+        print("  [WORK MODE REFUSED] '@WORK_MODE solo' (only you work on it, one machine at a time) or '@WORK_MODE collab' (other people too), not '%s'" % wm)
+    elif wm and agent_mode():
+        P.setdefault("desk_cmds", []).insert(0, "--solo " + ("on" if wm == "solo" else "off"))
+    elif wm and MODE == "git" and HARNESS_DIR:
+        _st = solo_state()
+        _st.update(on=wm == "solo", at=time.time())
+        os.makedirs(HARNESS_DIR, exist_ok=True)
+        save_json(solo_path(), _st)
+        print("  [WORK MODE] %s for this project on this machine, set by this script you ran" % ("solo" if wm == "solo" else "collaboration"))
     for _pk in P.get("picks") or []:
         git_pick_directive(P, _pk)
     if agent_mode() and (P.get("desk_cmds") or P.get("desk_runs") or P.get("desk_takebacks")):
@@ -22728,9 +22743,9 @@ def main():
             desk_run_cmd(P, _cmd)
         if not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P.get("git_status") or P.get("git_init") or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P.get("desk") or P.get("desk_ops")):
             return print_footer(state)
-    # Comment (decision): owner 2026-12-14: a project with no work mode chosen should block the harness, not only show a footer line; reads, searches and @RUN still work, so the chat can ask the user and queue '@DESK --solo on' or '@DESK --solo off'
-    if agent_mode() and MODE == "git" and HARNESS_DIR and "on" not in solo_state() and (P["ops"] or P["git"]):
-        print("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice on this machine, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then send '@DESK --solo on' (alone) or '@DESK --solo off' (with others); the run.cmd menu asks it too")
+    # Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
+    if MODE == "git" and HARNESS_DIR and "on" not in solo_state() and (P["ops"] or P["git"]):
+        print("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice on this machine, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too")
         return print_footer(state)
     prune_hits = []
     for _op in P["ops"]:

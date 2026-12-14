@@ -10,6 +10,7 @@ RESULTS = []
 
 # Comment (decision): the owner's finding (2026-12-08): tools such as @CAMPAIGN existed but no rule led a chat to them when the situation came up; a directive reached only by an output names the exact text of that output here, so the test fails when the output is reworded away
 HINTS = {
+    "@WORK_MODE": "put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script",
     "@RUN_ALWAYS": "use @RUN_ALWAYS to run anyway",
     "@GIT_INIT": "use @GIT_INIT only if the user asks for git",
     "@RULE_EXPAND": "send @RULE_EXPAND <id> | <why>",

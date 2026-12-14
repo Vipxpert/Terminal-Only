@@ -16,7 +16,7 @@ def check(name, ok, out=""):
 def main():
     ws = tempfile.mkdtemp(prefix="harness-lapse-")
     home = tempfile.mkdtemp(prefix="harness-lapse-home-")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
+    env = {"LLM_HARNESS_WORK_MODE": "collab"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
     env["LLM_HARNESS_HOME"] = home
     subprocess.run(["git", "init", "-q", ws])
     subprocess.run(["git", "-C", ws, "config", "user.email", "t@x"])

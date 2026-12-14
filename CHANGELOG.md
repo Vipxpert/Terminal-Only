@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): a script line @WORK_MODE solo or collab sets a project's work mode: a script run by hand sets it at once, a chat's own script asks the user in the desk; the block on edits and git changes while no mode is set now covers chats run by hand too
+
 - chore(desk): the window-size logging added to find the redraw fault after console runs is removed, since the owner confirmed the fix
 
 - fix(desk): after a console run the desk leaves its full screen and enters it again, so a window resized during the run gets a full screen of its new size (the header vanished and the bottom stayed empty); waits on the owner's check
