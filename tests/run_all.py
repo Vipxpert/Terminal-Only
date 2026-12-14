@@ -16,7 +16,8 @@ KINDS = ("PASS", "FAIL", "SKIP")
 
 
 HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
-SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS}, LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
+# Comment (decision): seen 2026-12-14: a suite run from the desk tab inherited its LLM_HARNESS_COLOR and desk session, so 240 checks read coloured output and failed; every LLM_HARNESS_ variable of the caller is dropped, and LLM_SUITE_RUN (outside that prefix) survives tests that drop the prefix themselves, so no real tab opens
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and not k.startswith("LLM_HARNESS_")}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
 
 
 import json, tempfile

@@ -16,6 +16,7 @@ def check(name, ok, out=""):
 def main():
     os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-dn-home-")
     os.environ.pop("LLM_HARNESS_NO_REAL_TABS", None)
+    suite = os.environ.pop("LLM_SUITE_RUN", None)
     spec = importlib.util.spec_from_file_location("lh_desk_notify", os.path.join(REPO, "harness.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -30,6 +31,10 @@ def main():
     os.environ["LLM_HARNESS_NO_REAL_TABS"] = "1"
     check("the test runner never sends one", not m.desk_notify_on())
     os.environ.pop("LLM_HARNESS_NO_REAL_TABS", None)
+    os.environ["LLM_SUITE_RUN"] = "1"
+    check("nor under the suite marker a test cannot drop with the LLM_HARNESS_ prefix", not m.desk_notify_on())
+    if suite is None:
+        os.environ.pop("LLM_SUITE_RUN", None)
     if os.name != "nt":
         check("off Windows nothing is sent", m.desk_notify("a", {"id": "1", "script": "@SESSION a\n"}) is False)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
