@@ -7759,7 +7759,7 @@ def swarm_watch_waits(hist, once, t0, now=None):
 
 def _watch_spawn(name, ws):
     """Starts a watcher (swarm_watch_cli): with Windows Terminal, a worker's as a tab of one window per project and the combined view in a window of its own; otherwise in a console window of its own. -> a true value when it started, else None."""
-    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+    if no_real_tabs():
         return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--swarm-watch"] + ([name] if name else [])
     # Comment (decision): the owner asked for every worker's watcher grouped in one window, as their own run.cmd groups its services with 'wt -w <window> new-tab --title', and the all-workers view kept apart (2026-12-09); the window name is per project, so two projects' swarms do not share a window
@@ -8181,7 +8181,7 @@ def desk_open(session, ws):
     if os.environ.get("LLM_HARNESS_DESK_TEST_TAB") == "1":
         return "test"
     # Comment (decision): a test run on the owner's Windows machine (sent from the desk) opened real tabs again and again (2026-12-10); the suite runner sets LLM_HARNESS_NO_REAL_TABS, and no tab or window opens under it
-    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+    if no_real_tabs():
         return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
@@ -9864,9 +9864,15 @@ def desk_notify_cmd(title, body):
     return ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", NOTIFY_PS], env
 
 
+def no_real_tabs():
+    """True under the test runner: no desk tab, watcher window or notification opens."""
+    # Comment (decision): seen 2026-12-14: test chats ag and s7 opened real desk tabs on the owner's machine, since about 16 tests drop every LLM_HARNESS_ variable to start clean, LLM_HARNESS_NO_REAL_TABS with them; the runner's LLM_SUITE_RUN is outside that prefix
+    return bool(os.environ.get("LLM_HARNESS_NO_REAL_TABS") or os.environ.get("LLM_SUITE_RUN"))
+
+
 def desk_notify_on():
     """Whether the desk sends native notifications: on unless desk_prefs.json says "notify": false, and never under the test runner."""
-    if os.environ.get("LLM_HARNESS_NO_REAL_TABS"):
+    if no_real_tabs():
         return False
     return bool((load_json(desk_prefs_path(), {}) or {}).get("notify", True))
 
@@ -21581,6 +21587,64 @@ def run_clipboard_script():
         subprocess.run([sys.executable, os.path.abspath(__file__)], input=script.encode("utf-8"), env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         last = script
 
+
+def pipeline_adapter_scripts(text):
+    """The harness scripts in a manual chat's reply, in order: each PowerShell here-string (or else each bash heredoc) that holds an @WORKSPACE line, or the whole text when it is itself a script."""
+    text = (text or "").replace("\r\n", "\n")
+    found = [m.group(1) for m in re.finditer(r"(?ms)^\s*@'[ \t]*\n(.*?)^\s*'@", text)] or [m.group(1) for m in re.finditer(r"(?ms)<<\s*'?EOF'?[ \t]*\n(.*?)^EOF[ \t]*$", text)]
+    scripts = [s for s in found if re.search(r"(?m)^\s*@WORKSPACE\b", s)]
+    if not scripts and re.search(r"(?m)^\s*@WORKSPACE\b", text):
+        scripts = [text]
+    return scripts
+
+
+# Comment (decision): an allowlist, not the desk's change list: nobody reads a plugin-driven script before it runs, and the desk's list leaves out @RUN, @UNDO, notes and the like, so anything but these plain reads waits for the user's --approve
+PIPELINE_ADAPTER_READ_RE = re.compile(r"^@(SESSION|WORKSPACE|SCRIPT|PART|PROBE|GREP|FIND|XREF|LIST_DIR|HELP|CONTEXT|PLAYBOOK|RULES|PING|VERDICTS\s+find|KB(?!\s+add\b))\b")
+
+
+def pipeline_adapter_asks(script):
+    """The lines of a script that pipeline-adapter will not run without the user's approval: every non-empty line that is not a plain read."""
+    return [ln.strip() for ln in (script or "").split("\n") if ln.strip() and not PIPELINE_ADAPTER_READ_RE.match(ln.strip())]
+
+
+def pipeline_adapter_cli():
+    """harness.py --pipeline-adapter [--chat <id>] [--approve] [--changes ask|run]: one turn of a manual chat driven by a plugin (the plugin lives outside this repository). The plugin pipes the chat's latest reply on stdin; one JSON line answers what to do: send (the output to type back), confirm (a script that changes things waits for the user), or stop (a question turn, a reply with no script, or the same script again)."""
+    os.environ["LLM_HARNESS_NO_COPY"] = "1"
+    reply = "" if sys.stdin.isatty() else sys.stdin.read()
+    chat = (arg_value("--chat") or "default").strip() or "default"
+    approve = "--approve" in sys.argv[1:] or (arg_value("--changes") or "ask").strip().lower() == "run"
+
+    def answer(d):
+        print(json.dumps(d))
+    scripts = pipeline_adapter_scripts(reply)
+    if not scripts:
+        # Comment (decision): the manual chat format already says when the loop stops: a question turn opens with 'Question for you:' and carries no script, and after an accidental paste or a LOOP CHECK footer the chat answers in short lines with no script; either way the user speaks next
+        question = bool(re.search(r"(?m)^[\s*_#>]*Question for you:", reply))
+        return answer({"action": "stop", "why": "question" if question else "no-script", "detail": "the chat asks the user something; the user answers in the chat" if question else "the reply holds no harness script (a short reply, a done message or a loop check); the user speaks next"})
+    joined = "\n".join(scripts)
+    digest = hashlib.sha1(joined.encode("utf-8")).hexdigest()
+    path = os.path.join(home_dir(), "pipeline_adapter.json")
+    data = load_json(path, {}) or {}
+    if (data.get(chat) or {}).get("last") == digest:
+        return answer({"action": "stop", "why": "repeat", "detail": "the chat sent the script that already ran for it; the user speaks next"})
+    kind = desk_script_cat(joined)
+    asks = pipeline_adapter_asks(joined)
+    # Comment (decision): in a manual chat the user's paste is the approval; with nobody pasting, a script that does more than read waits until the plugin asks the user and calls again with --approve (--changes run lifts that for the user who accepts it)
+    if asks and not approve:
+        return answer({"action": "confirm", "kind": kind, "asks": asks[:20], "script": joined, "detail": "the script does more than read (a change, a command, notes or sessions): show it to the user, and call again with --approve to run it"})
+    # Comment (constraint): the scripts run as the manual chat's own, so no host's agent variables may leak in: they would switch on auto-shell rules and refusals the chat was never briefed on
+    env = dict((k, v) for k, v in os.environ.items() if k not in DESK_AGENT_ENV)
+    env.update(PYTHONIOENCODING="utf-8", LLM_HARNESS_NO_COPY="1")
+    outs = []
+    for s in scripts:
+        p = subprocess.run([sys.executable, os.path.abspath(__file__)], input=s.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        outs.append(p.stdout.decode("utf-8", "replace").replace("\r\n", "\n"))
+    text = "\n".join(outs)
+    os.makedirs(home_dir(), exist_ok=True)
+    data[chat] = {"last": digest, "at": time.time()}
+    save_json(path, data)
+    answer({"action": "send", "kind": kind, "scripts": len(scripts), "loop_check": "=== LOOP CHECK:" in text, "text": text})
+
 _UNREACHABLE = set()
 
 
@@ -22600,6 +22664,8 @@ def main():
         return new_turn_cli()
     if "--turn-end" in sys.argv[1:]:
         return turn_end_cli()
+    if "--pipeline-adapter" in sys.argv[1:]:
+        return pipeline_adapter_cli()
     if "--push-kept" in sys.argv[1:]:
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:

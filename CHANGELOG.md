@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(tests): the suite runner drops the caller's LLM_HARNESS_ variables (a run from the desk tab failed 240 checks on its colour codes) and sets LLM_SUITE_RUN, which keeps every desk tab, watcher window and notification shut even in tests that drop the LLM_HARNESS_ prefix (test chats had opened real desk tabs)
+
+- feat(pipeline-adapter): `harness.py --pipeline-adapter [--chat <id>] [--approve] [--changes ask|run]` drives one turn of a manual chat for a plugin outside this repository: the plugin pipes the chat's latest reply on stdin and gets one JSON line back, `send` with the output to type back, `confirm` for a script that does more than read (file changes, git, sessions, notes, any `@RUN`; run it with `--approve`), or `stop` on a question turn, a reply with no script, or the same script again
+
 - docs(context): the experimental context mode and session surgery are switched off (owner, 2026-12-14); README and docs/context-surgery.md record the idea (static context cached once, changing context moved to the latest message), what an app that owns its requests could do (a never-saved tail, or the reported Messages API turn-scoped system message), and why agent hosts block it (their history only grows; a live chat cannot be edited)
 
 - feat(layers): one authoring check for every layered kind keeps the text a rule shows before anything opens it at most 160 characters; a chat's long flat note and an imported skill rule that break it are refused with the template; a pipe written after a note id in @NOTE_EDIT is dropped

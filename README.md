@@ -134,6 +134,16 @@ The harness runs locally and makes no model API calls of its own, so it needs no
 
 Lost an output, or pasted twice? Paste the same script again. An identical re-paste replays the saved output and runs nothing; an old read-only script with no saved output simply runs again.
 
+### pipeline-adapter: the loop without the copying
+
+`python harness.py --pipeline-adapter [--chat <id>] [--approve] [--changes ask|run]` does steps 3 and 4 for a plugin, one turn at a time. The plugin lives outside this repository, and whoever builds it answers for it. It reads the chat's latest reply and pipes it in. One JSON line comes back:
+
+- `send`: the reply's scripts ran (a reply with `@PART 1/2` and `@PART 2/2` runs both, in order) and `text` is the output to type back into the chat. `loop_check` says when the footer asked the chat to answer in short lines.
+- `confirm`: a script does more than read (a file change, git, sessions, notes, any `@RUN` command); `asks` lists those lines. In a manual chat your paste is the approval, so here it waits: the plugin shows you `script`, and calls again with `--approve` to run it. `--changes run` lifts that, at your own risk.
+- `stop`: the user speaks next. `why` is `question` (the chat sent a question turn, opened by `Question for you:`), `no-script` (a short reply, such as after a loop check or an accidental paste), or `repeat` (the same script that already ran for this `--chat`).
+
+The scripts run exactly as if you had pasted them: no auto-shell rules, and the same scope and git checks.
+
 ## Several chats on one project
 
 Several chats can work in the same project at once, each with its own aim:
