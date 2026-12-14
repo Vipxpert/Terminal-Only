@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): after a console run the desk leaves its full screen and enters it again, so a window resized during the run gets a full screen of its new size (the header vanished and the bottom stayed empty); waits on the owner's check
+
 - feat(git): a project with no work mode chosen now blocks a chat's edits and git changes (reads, searches and @RUN still work) until the user sends '--solo on' or '--solo off'; LLM_HARNESS_WORK_MODE (solo or collab) stands in for a machine with no choice saved, as the test runner and CI do
 
 - feat(verdicts): '@VERDICTS find <words>' lists every chat's verdicts whose aim, path or note hold the words, each with its tree description, so a feature's verdicts and the code they cover are found in one go

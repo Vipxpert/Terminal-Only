@@ -10540,7 +10540,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                     finally:
                         if win_modes is not None:
                             win_restore_console_modes(win_modes)
-                        out.write("\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
+                        # Comment (workaround): after the window grew during an ssh run the redraw lost its header and left the bottom of the window empty (2026-12-14, fourth probe: every console API said 59x54), as if the full screen kept the height it had when the run began and the 54-row frame scrolled its top away; ?1049h while already on it does not make a new one, so it is left and entered again to get one of the current size (hypothesis, waiting on the owner's check)
+                        out.write("\x1b[?1049l\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
                         out.flush()
                         raw(True)
                     desk_flush_keys()
