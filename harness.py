@@ -4241,6 +4241,11 @@ def run_command(cmd, timeout, shell, explicit=True):
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
+    # Comment (workaround): a desk run of ssh -t host "... \$(basename \$f) ..." ran basename in PowerShell on the owner's computer, sent the remote shell a broken loop and still built for 7 minutes (2026-12-14)
+    ps_bad = ps_quote_problem(cmd) if os.name == "nt" else None
+    if ps_bad:
+        print("  [REFUSED] " + ps_bad)
+        return
     if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
@@ -8555,12 +8560,25 @@ def desk_key_too_soon(st, now=None):
     return st.get("_armed_for") is not None and (now if now is not None else time.time()) - st.get("_armed_at", 0) < DESK_ARM_S
 
 
+DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
+
+
 def desk_retry_fits(item, shown):
-    """Whether a failed console run gets the desk's instant retry: only a program that asks at the console (ssh, sudo...) can fail for a missed password or a timeout, and a harness refusal fails the same way every time."""
+    """Whether a failed console run gets the desk's instant retry: only a program that asks at the console (ssh, sudo...) and only when it failed the way a missed password or a dropped connection does (ssh's own exit 255, a refused or timed-out connection, a rejected password); a harness refusal or the remote command's own failure fails the same way every time."""
     # Comment (decision): a plain git command sent with @DESK --run was refused by the guard, and the tab offered a retry naming a missed password (2026-12-13), which read as a sudo prompt on Windows
     if any("[REFUSED]" in l for l in shown):
         return False
+    # Comment (decision): an ssh build that ran 7 minutes and failed in its own remote command (exit 1) was offered the missed-password retry (owner, 2026-12-14); only a failure that looks like the login or the connection gets it
+    if not any(DESK_RETRY_RE.search(l) for l in shown):
+        return False
     return any(desk_needs_console(line) for line in (item.get("script") or "").splitlines())
+
+
+def ps_quote_problem(cmd):
+    """Why a run would be mangled by Windows PowerShell before the program sees it: a backslash before $ inside double quotes, written for bash, which PowerShell does not take as an escape, so it expands the $VAR or runs the $(...) on this computer. -> the refusal text, or None."""
+    if not re.search(r'"[^"]*\\\$[^"]*"', cmd):
+        return None
+    return "on Windows a run goes through PowerShell, where a backslash does not escape $: inside \"...\" PowerShell expands $VAR and runs $(...) on this computer before the program (ssh) sees it. Put the remote command in single quotes, which PowerShell passes as they are, or write `$ (backtick) for a $ the remote shell should get. Nothing was run."
 
 
 def desk_needs_console(cmd):

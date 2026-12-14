@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a failed ssh or sudo run is offered the instant retry only when it failed like a missed password or a dropped connection (ssh's exit 255, a refused or timed-out connection, a rejected password), not when its remote command failed; on Windows a run with a bash-style \$ inside double quotes is refused before it starts, since PowerShell would expand it on this computer
+
 - fix(trust): a '--trust <session>' approved in the desk trusts the chat that queued it, so after a rewind or a new chat it no longer goes to the earlier chat the session record still named, and you approve once
 
 - fix(desk): a desk tab finds its window by its chat's whole name in the title, so chat msg-visibility no longer takes the window of chat msg-visibility-2 (where its window memory and text size keys would go)
