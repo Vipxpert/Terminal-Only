@@ -9360,7 +9360,7 @@ def desk_entries(session, ws, cache):
         if (key, state) not in cache:
             cache[(key, state)] = (desk_color_output(desk_run_output(item)) or [paint("  (its output was not recorded)", "2")]) if state == "ran" else []
         when = time.strftime("%H:%M:%S", time.localtime(float(item.get("at") or 0)))
-        title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), "1;7;33"), "running": paint("-- %s  RUNNING, live  %s " % (when, desk_item_summary(item)), "1;7;36"),
+        title = {"waiting": paint("-- %s  WAITS FOR YOU  %s " % (when, desk_item_summary(item)), DESK_WAIT_CODE), "running": paint("-- %s  RUNNING, live  %s " % (when, desk_item_summary(item)), "1;7;36"),
                  "ran": paint("-- %s  you ran it with y (exit %s)  script %s" % (when, res.get("exit"), item["id"]), "1;32")}.get(state) or paint("-- %s  you cancelled it  script %s" % (when, item["id"]), "2")
         out.append({"key": key, "kind": "ask", "at": float(item.get("at") or 0), "title": title, "body": desk_ask_body(cache, key, state, item), "out": cache[(key, state)], "waiting": state == "waiting", "running": state == "running", "item": item, "cat": "change"})
     path = desk_feed_path(session)
@@ -9651,6 +9651,18 @@ def desk_window_remember(session):
         return True
     except Exception:
         return False
+
+
+DESK_WAIT_CODE = "1;7;33"
+
+
+def desk_settled_row(row):
+    """A screen row as it stays above a run the user just started: the reverse-yellow WAITS FOR YOU title becomes a plain cyan RUNNING line; other rows stay as they are."""
+    # Comment (decision): the owner found the reverse-yellow waiting title still lit after pressing y, scrolling up with the live output, hard on the eyes (2026-12-14)
+    if "\x1b[%sm" % DESK_WAIT_CODE not in row:
+        return row
+    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row).replace("WAITS FOR YOU", "RUNNING")
+    return paint(plain, "36")
 
 
 def desk_restore_view(session, st, base_font):
@@ -10286,7 +10298,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     banner = paint("=== running %s from chat %s as you; answer any prompt here ===" % (desk_item_summary(item), session), "1;36")
                     scroll_top = min(rows_n, len(hdr) + 1)
                     avail = max(1, rows_n - len(hdr) - 1)
-                    kept = hist_rows[-avail:] if len(hist_rows) > avail else hist_rows
+                    kept = [desk_settled_row(l) for l in (hist_rows[-avail:] if len(hist_rows) > avail else hist_rows)]
                     cur_row = min(rows_n, len(hdr) + len(kept) + 1)
                     out.write("\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in hdr + kept) + "\x1b[J")
                     # Comment (decision): in Windows Terminal's alt screen, mouse-wheel scrolling injects ^[[A/^[[B into CONIN$ via Alternate Scroll Mode (?1007h), corrupting ssh/sudo password prompts (2026-12-11); disable ?1007l during console runs and restore ?1007h on return

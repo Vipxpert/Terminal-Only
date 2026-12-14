@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): once you press y on a script that runs at the tab's console, its reverse-yellow WAITS FOR YOU title, kept above the live output, turns into a plain RUNNING line instead of scrolling up still lit
+
 - perf(footer): while the footer prints, the project is walked once for the knowledge lines instead of up to 4 times; on an SSHFS drive inside agy's sandbox the four walks took 15 s (swarm_smoke_w17).
 
 - fix(trust): a chat's `@DESK --recommend` belongs to the commit it was given for: one that arrives after the user already answered the review (its checkpoint has no commit yet) is refused instead of showing under the next review's different work, and a later commit hides an older one.
