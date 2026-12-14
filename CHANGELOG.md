@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): a project with no work mode chosen now blocks a chat's edits and git changes (reads, searches and @RUN still work) until the user sends '--solo on' or '--solo off'; LLM_HARNESS_WORK_MODE (solo or collab) stands in for a machine with no choice saved, as the test runner and CI do
+
 - feat(verdicts): '@VERDICTS find <words>' lists every chat's verdicts whose aim, path or note hold the words, each with its tree description, so a feature's verdicts and the code they cover are found in one go
 - fix(git): solo mode no longer judges by who committed (one person may use several names and emails; '--solo mine' is gone): SHARED PROJECT? shows when the upstream got commits made elsewhere while this machine held unpushed work, each time new ones arrive, and hides right after
 

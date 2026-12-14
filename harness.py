@@ -13819,12 +13819,17 @@ def solo_path():
 
 
 def solo_state():
+    """The project's solo.json on this machine; with no choice saved, LLM_HARNESS_WORK_MODE (solo or collab) stands in for one, as for a test run or a CI machine."""
     if not HARNESS_DIR:
         return {}
     try:
-        return load_json(solo_path(), {}) or {}
+        st = load_json(solo_path(), {}) or {}
     except (TypeError, AttributeError, OSError):
-        return {}
+        st = {}
+    env = os.environ.get("LLM_HARNESS_WORK_MODE", "").strip().lower()
+    if "on" not in st and env in ("solo", "collab"):
+        st = dict(st, on=env == "solo")
+    return st
 
 
 def solo_on():
@@ -22794,6 +22799,10 @@ def main():
             desk_run_cmd(P, _cmd)
         if not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P.get("git_status") or P.get("git_init") or P["scope"] is not None or P["scope_end"] or P["session_end"] or P["msgs"] or P.get("desk") or P.get("desk_ops")):
             return print_footer(state)
+    # Comment (decision): owner 2026-12-14: a project with no work mode chosen should block the harness, not only show a footer line; reads, searches and @RUN still work, so the chat can ask the user and queue '@DESK --solo on' or '@DESK --solo off'
+    if agent_mode() and MODE == "git" and HARNESS_DIR and "on" not in solo_state() and (P["ops"] or P["git"]):
+        print("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice on this machine, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then send '@DESK --solo on' (alone) or '@DESK --solo off' (with others); the run.cmd menu asks it too")
+        return print_footer(state)
     prune_hits = []
     for _op in P["ops"]:
         if _op.get("type") == "tree_sync" and _op.get("prune"):

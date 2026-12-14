@@ -9,7 +9,7 @@ import time
 
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="solo-home-")
-for _k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+for _k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "LLM_HARNESS_WORK_MODE"):
     os.environ.pop(_k, None)
 RESULTS = []
 
@@ -78,5 +78,11 @@ h.enter_workspace(fresh)
 check("a project with no choice made raises WORK MODE NOT SET", h._sig_work_mode_unset() and "@DESK --solo on" in h._foot_work_mode_unset("why"))
 out = subprocess.run([sys.executable, HARNESS, "--workspace", fresh, "--solo"], capture_output=True, text=True).stdout
 check("--solo alone says the mode is not set", "NOT SET" in out, out)
+agent = dict(os.environ, LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="h1")
+script = "@WORKSPACE %s\n@SESSION alpha | alpha\n@SCOPE alpha | n.txt\n@NEW_FILE /n.txt\nx\n@END_NEW_FILE\n" % fresh
+out = subprocess.run([sys.executable, HARNESS], input=script, capture_output=True, text=True, env=agent).stdout
+check("with no mode chosen a chat's edit is refused and nothing is written", "WORK MODE NOT SET" in out and "[REFUSED]" in out and not os.path.exists(os.path.join(fresh, "n.txt")), out[-1500:])
+out = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION alpha | alpha\n@GREP /x/ | in *.txt\n" % fresh, capture_output=True, text=True, env=agent).stdout
+check("reads still work with no mode chosen", "[REFUSED] WORK MODE" not in out, out[-800:])
 print("solo mode: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
