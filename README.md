@@ -142,7 +142,7 @@ Lost an output, or pasted twice? Paste the same script again. An identical re-pa
 - `confirm`: a script does more than read (a file change, git, sessions, notes, any `@RUN` command); `asks` lists those lines. In a manual chat your paste is the approval, so here it waits: the plugin shows you `script`, and calls again with `--approve` to run it. `--changes run` lifts that, at your own risk.
 - `stop`: the user speaks next. `why` is `question` (the chat sent a question turn, opened by `Question for you:`), `no-script` (a short reply, such as after a loop check or an accidental paste), or `repeat` (the same script that already ran for this `--chat`).
 
-The scripts run exactly as if you had pasted them: no auto-shell rules, and the same scope and git checks.
+The scripts run exactly as if you had pasted them: no auto-shell rules, and the same scope and git checks. The whole contract a plugin builds against: [docs/spec-pipeline-adapter.md](docs/spec-pipeline-adapter.md).
 
 ## Several chats on one project
 
