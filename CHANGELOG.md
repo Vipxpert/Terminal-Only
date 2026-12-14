@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(git): one work-mode command with one vocabulary: '--solo on/off' is now '--work-mode solo/collab', the terminal form of the script line @WORK_MODE, and a chat's '@DESK --work-mode' is refused in favour of @WORK_MODE; both write the same per-machine switch
+
 - feat(git): a script line @WORK_MODE solo or collab sets a project's work mode: a script run by hand sets it at once, a chat's own script asks the user in the desk; the block on edits and git changes while no mode is set now covers chats run by hand too
 
 - chore(desk): the window-size logging added to find the redraw fault after console runs is removed, since the owner confirmed the fix

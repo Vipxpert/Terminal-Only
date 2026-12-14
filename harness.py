@@ -4275,7 +4275,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     if ps_bad:
         print("  [REFUSED] " + ps_bad)
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|solo|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
@@ -13764,31 +13764,32 @@ def solo_state():
 
 
 def solo_on():
-    """True when the user switched solo mode on for this project on this machine (--solo on): one person, on one machine at a time, so the upstream is checked every SOLO_FETCH_EVERY seconds instead of every minute; off, the default, is collaboration mode."""
+    """True when the user switched solo mode on for this project on this machine (@WORK_MODE solo, or --work-mode solo at the terminal): one person, on one machine at a time, so the upstream is checked every SOLO_FETCH_EVERY seconds instead of every minute; off, the default, is collaboration mode."""
     # Comment (decision): owner 2026-12-14: git fetches and ssh cost time on every run; a solo user can skip routine upstream checks, but switching modes is always the user's confirmation, never the harness's guess
     return bool(solo_state().get("on"))
 
 
 def solo_cli():
-    """User-only command: harness.py --workspace <folder> --solo [on | off]. on is solo, off is collaboration. Per project on this machine; a script sets it only with @WORK_MODE, which the user runs by hand or approves in the desk."""
+    """User-only command: harness.py --workspace <folder> --work-mode [solo | collab], the terminal's form of the script line @WORK_MODE (same words, same switch). Per project on this machine; a script sets it only with @WORK_MODE, which the user runs by hand or approves in the desk."""
+    # Comment (decision): owner 2026-12-14: one command with one vocabulary, not --solo on/off beside @WORK_MODE solo/collab; on and off are still taken because the settings menu flips every switch with them
     args = sys.argv[1:]
-    i = args.index("--solo")
+    i = args.index("--work-mode")
     word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    word = {"on": "solo", "off": "collab"}.get(word, word)
     err = enter_workspace(arg_value("--workspace"))
-    if err or word not in ("", "on", "off"):
-        print("usage: harness.py --workspace <project folder> --solo [on | off]" + ((" | " + err) if err else ""))
+    if err or word not in ("", "solo", "collab"):
+        print("usage: harness.py --workspace <project folder> --work-mode [solo | collab]" + ((" | " + err) if err else ""))
         return
     st = solo_state()
-    if word in ("on", "off"):
-        st.update(on=word == "on", at=time.time())
     if word:
+        st.update(on=word == "solo", at=time.time())
         os.makedirs(HARNESS_DIR, exist_ok=True)
         save_json(solo_path(), st)
     if "on" not in solo_state():
-        print("WORK MODE IS NOT SET for %s on this machine: --solo on if only you work on it (one machine at a time), --solo off if other people do too" % os.path.abspath("."))
+        print("WORK MODE IS NOT SET for %s on this machine: solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)" % os.path.abspath("."))
         return
     on = solo_on()
-    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve)." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
+    print("WORK MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve)." % ("SOLO" if on else "COLLABORATION", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
 
 
 def solo_foreign_commits():
@@ -21810,7 +21811,7 @@ def menu_settings():
     """The switches that are kept per project on this machine."""
     switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
                 ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"),
-                ("7", "--solo", solo_cli, solo_on, "solo mode (only you, one machine at a time: the upstream is checked every 30 minutes instead of every minute; someone else's commits bring one suggestion to switch back)"))
+                ("7", "--work-mode", solo_cli, solo_on, "solo mode (only you, one machine at a time: the upstream is checked every 30 minutes instead of every minute; someone else's commits bring one suggestion to switch back)"))
     # Comment (decision): session surgery has three modes, so its item steps off -> shadow -> on -> off instead of flipping; it stays apart from item 5 (owner 2026-12-13: the two switches stay separate)
     surgery_next = {"off": "shadow", "shadow": "on", "on": "off"}
     while True:
@@ -21870,7 +21871,7 @@ def menu_project(path, shell):
     if MODE == "git" and "on" not in solo_state():
         ans = (ask_line("  do you work on this project alone (s: solo, one machine at a time) or with other people (c: collaboration)? [s/c, Enter to ask later]: ") or "").strip().lower()
         if ans in ("s", "c"):
-            run_cli_as(solo_cli, "--solo", "on" if ans == "s" else "off")
+            run_cli_as(solo_cli, "--work-mode", "solo" if ans == "s" else "collab")
     while True:
         st = load_state()
         proj_abs = os.path.abspath(".")
@@ -22543,7 +22544,7 @@ def main():
         return steward_cli()
     if "--step" in sys.argv[1:]:
         return step_cli()
-    if "--solo" in sys.argv[1:]:
+    if "--work-mode" in sys.argv[1:]:
         return solo_cli()
     if "--session-role" in sys.argv[1:]:
         return session_role_cli()
@@ -22720,9 +22721,13 @@ def main():
     wm = P.get("work_mode")
     if wm and wm not in ("solo", "collab"):
         print("  [WORK MODE REFUSED] '@WORK_MODE solo' (only you work on it, one machine at a time) or '@WORK_MODE collab' (other people too), not '%s'" % wm)
-    elif wm and agent_mode():
-        P.setdefault("desk_cmds", []).insert(0, "--solo " + ("on" if wm == "solo" else "off"))
-    elif wm and MODE == "git" and HARNESS_DIR:
+    _dup = [a for a in P.get("desk_cmds") or [] if a.split()[:1] in (["--work-mode"], ["--solo"])]
+    if _dup:
+        print("  [DESK REFUSED] the work mode is set with the script line '@WORK_MODE solo' or '@WORK_MODE collab' (in a chat's own script it asks the user in the desk), not with '@DESK %s'" % _dup[0])
+        P["desk_cmds"] = [a for a in P["desk_cmds"] if a not in _dup]
+    if wm and wm in ("solo", "collab") and agent_mode():
+        P.setdefault("desk_cmds", []).insert(0, "--work-mode " + wm)
+    elif wm in ("solo", "collab") and MODE == "git" and HARNESS_DIR:
         _st = solo_state()
         _st.update(on=wm == "solo", at=time.time())
         os.makedirs(HARNESS_DIR, exist_ok=True)
