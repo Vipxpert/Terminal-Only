@@ -189,6 +189,8 @@ The harness is `harness.py` and `workflow_commands.txt`, plus the `knowledge` an
 
         python --version; git --version
 
+    To install Python on Windows, do not click the big highlighted Download button on python.org's download page: it gets "Installer (MSIX)", the Python install manager. Take "Windows installer (64-bit)" (the `.exe`) or the `.msi` instead, and tick the option that adds Python to PATH.
+
     If you will run Codex on this PC, its Windows sandbox cannot start a `python` that is a Microsoft Store alias or a per-user install, so install Python for all users: uninstall any earlier Python 3.x and the Python install manager (Settings > Apps > Installed apps; a leftover per-user copy greys out the all-users option), run python.org's standalone "Windows installer (64-bit)" `.exe` (not the install manager `.msix`), choose Customize installation, tick "py launcher" with "for all users", then "Install Python 3.XX for all users" and "Add Python to environment variables"; turn off the `python.exe` and `python3.exe` App execution aliases, and quit Codex completely (tray icon too) before opening it again so it reads the new PATH. Setup warns when `python` is still one of those. If `run.cmd` finds no working `python` at all, it stops with a message saying what is missing and waits for a key instead of closing.
 
 2.  Clone the harness into a folder of your choice, for example `E:\Work\Me`:

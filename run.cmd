@@ -12,7 +12,7 @@ if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
 python -c "import sys" >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Python could not be started: python is missing from PATH, or it is the Microsoft Store stub.
-    echo Install Python from python.org with the classic Windows installer 64-bit, ticking Install for all users and Add Python to environment variables, turn off the python.exe and python3.exe App execution aliases, then run this again.
+    echo Install Python from python.org, but do NOT click the big highlighted Download button: it gets the Installer MSIX, the Python install manager. Take Windows installer 64-bit, the .exe, or the .msi instead, tick Install for all users and Add Python to environment variables, turn off the python.exe and python3.exe App execution aliases, then run this again.
     if defined LLM_HARNESS_PAUSE pause
     exit /b 1
 )
