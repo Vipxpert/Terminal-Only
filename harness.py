@@ -9570,6 +9570,11 @@ def desk_console_font(new_y=None):
         return None
 
 
+def desk_title_names(title, session):
+    """Whether a window title names this chat as a whole name ('msg-visibility' or 'chat msg-visibility'), not as part of a longer one such as 'msg-visibility-2'."""
+    return bool(session) and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(session), title or "") is not None
+
+
 def desk_find_window(session):
     """The window this desk tab shows in: with Windows Terminal the visible window whose title names the session (the tab in front), else this console's own window. -> (hwnd, titled), titled False when only a guess (another window of the same process) was found; (None, False) off Windows."""
     if os.name != "nt":
@@ -9601,7 +9606,8 @@ def desk_find_window(session):
             buf = ctypes.create_unicode_buffer(n + 1)
             u32.GetWindowTextW(h, buf, n + 1)
             title = buf.value
-        matched = bool(session and session in title)
+        # Comment (decision): a plain substring test let chat msg-visibility take the window of chat msg-visibility-2, and with split panes the zoom keys go to whatever window that finds (2026-12-14)
+        matched = desk_title_names(title, session)
         if pid.value in ancs:
             (exact if matched else same_pid).append(h)
         elif matched:

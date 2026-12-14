@@ -46,5 +46,7 @@ m.win_launch_tab("llm-desk-A", "a", ["py"], ".", env={}, wait_fn=lambda t, p: 1,
 m.win_launch_tab("llm-desk-A", "b", ["py"], ".", env={}, wait_fn=lambda t, p: 1)
 check("split asks wt for split-pane with the tab's title", seen and seen[0][:5] == ["-w", "llm-desk-A", "split-pane", "--title", "a"], seen)
 check("otherwise a new tab", len(seen) > 1 and seen[1][2] == "new-tab", seen)
+check("a title names the chat by its whole name", m.desk_title_names("msg-visibility", "msg-visibility") and m.desk_title_names("chat msg-visibility", "msg-visibility"))
+check("a longer name does not count", not m.desk_title_names("msg-visibility-2", "msg-visibility") and not m.desk_title_names("old-msg-visibility", "msg-visibility"))
 print("desk layout: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
