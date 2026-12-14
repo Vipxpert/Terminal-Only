@@ -2711,14 +2711,20 @@ def _foot_parked(why):
 
 @footer_rule("SHARED PROJECT?", "solo-others")
 def _foot_solo_others(why):
-    """Said once per author: the line marks them reported, so the rule falls quiet again until someone new shows up."""
-    who = foot_memo("solo-others", solo_other_authors)
-    if not who:
+    """Said on the run that finds new commits by someone else; they are then marked seen, so the line hides again until the next ones arrive."""
+    new = foot_memo("solo-others", solo_foreign_commits)
+    if not new:
         return ""
     st = solo_state()
-    st["reported"] = sorted(set(st.get("reported") or []) | set(who))
+    st["seen_commits"] = (list(st.get("seen_commits") or []) + [c["sha"] for c in new])[-1000:]
     save_json(solo_path(), st)
-    return "SHARED PROJECT?: solo mode is on, but the upstream has recent commits by %s, not this machine's git identity | tell the user once and offer '@DESK --solo off' (collaboration mode, where the upstream is checked every minute); the switch is theirs, and this line does not come back for these authors" % ", ".join(who[:4] + (["+%d more" % (len(who) - 4)] if len(who) > 4 else []))
+    whos = sorted(set(c["who"] for c in new))
+    return "SHARED PROJECT?: solo mode is on, but the upstream has %d new commit(s) by %s, which is not this machine's git identity | ask the user who that is: someone else -> offer '@DESK --solo off' (collaboration mode); the user under another name or email -> offer '@DESK --solo mine <that email>', so it never counts again; the choice is theirs, and this line hides until the next such commits" % (len(new), ", ".join(whos[:4] + (["+%d more" % (len(whos) - 4)] if len(whos) > 4 else [])))
+
+
+@footer_rule("WORK MODE NOT SET", "work-mode-unset")
+def _foot_work_mode_unset(why):
+    return "WORK MODE NOT SET: no solo or collaboration choice for this project on this machine | ask the user whether they work on it alone (one machine at a time) or with other people, then send '@DESK --solo on' (alone) or '@DESK --solo off' (with others); the run.cmd menu asks it too"
 
 
 @footer_rule("UPSTREAM", "upstream-ahead")
@@ -13824,24 +13830,33 @@ def solo_on():
 
 
 def solo_cli():
-    """User-only command: harness.py --workspace <folder> --solo [on | off]. Per project on this machine; a script can never run it (a chat offers it as '@DESK --solo off')."""
+    """User-only command: harness.py --workspace <folder> --solo [on | off | mine <name or email>]. on is solo, off is collaboration, mine counts another name or email as the user's own. Per project on this machine; a script can never run it (a chat offers it through @DESK)."""
     args = sys.argv[1:]
     i = args.index("--solo")
     word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    who = args[i + 2].strip().lower() if word == "mine" and len(args) > i + 2 and not args[i + 2].startswith("--") else ""
     err = enter_workspace(arg_value("--workspace"))
-    if err or word not in ("", "on", "off"):
-        print("usage: harness.py --workspace <project folder> --solo [on | off]" + ((" | " + err) if err else ""))
+    if err or word not in ("", "on", "off", "mine") or (word == "mine" and not who):
+        print("usage: harness.py --workspace <project folder> --solo [on | off | mine <name or email>]" + ((" | " + err) if err else ""))
         return
+    st = solo_state()
+    if word in ("on", "off"):
+        st.update(on=word == "on", at=time.time())
+    elif word == "mine":
+        st["mine"] = sorted(set(st.get("mine") or []) | {who})
+        print("ADDED: commits by %s count as yours in this project on this machine, so they never suggest collaboration mode" % who)
     if word:
         os.makedirs(HARNESS_DIR, exist_ok=True)
-        st = solo_state()
-        save_json(solo_path(), {"on": word == "on", "reported": st.get("reported") or [], "at": time.time()})
+        save_json(solo_path(), st)
+    if "on" not in solo_state():
+        print("WORK MODE IS NOT SET for %s on this machine: --solo on if only you work on it (one machine at a time), --solo off if other people do too" % os.path.abspath("."))
+        return
     on = solo_on()
-    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits by anyone other than this machine's git identity bring one suggestion to switch back" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
+    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and new commits by anyone other than you suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
 
 
-def solo_other_authors():
-    """In solo mode: authors of the upstream's commits of the last 30 days who are not this machine's git identity (name or email), bots aside, and not reported yet. -> ['name <email>', ...]."""
+def solo_foreign_commits():
+    """In solo mode: the upstream's commits of the last 30 days by someone who is neither this machine's git identity nor a name or email the user confirmed as theirs (--solo mine), bots aside, and not shown yet. -> [{"sha", "who"}, ...]."""
     st = solo_state()
     if not st.get("on") or MODE != "git":
         return []
@@ -13852,14 +13867,18 @@ def solo_other_authors():
     ident = re.match(r"(.*?) <([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1].strip())
     me = {run_git(["config", "user.email"])[1].strip().lower(), run_git(["config", "user.name"])[1].strip().lower()} | ({ident.group(1).strip().lower(), ident.group(2).strip().lower()} if ident else set())
     me.discard("")
-    out = run_git(["log", up.strip(), "--since=30.days", "-n", "200", "--format=%an\t%ae"])[1]
-    seen, found = set(st.get("reported") or []), []
+    # Comment (decision): owner 2026-12-14: the suggestion comes back each time new such commits arrive and hides right after, so commits (not authors) are remembered; a name or email the user confirms as theirs never counts again
+    me |= set(st.get("mine") or [])
+    out = run_git(["log", up.strip(), "--since=30.days", "-n", "200", "--format=%H\t%an\t%ae"])[1]
+    seen, found = set(st.get("seen_commits") or []), []
     for line in out.splitlines():
-        name, _, email = line.partition("\t")
-        who = "%s <%s>" % (name, email)
-        if name.lower() in me or email.lower() in me or "[bot]" in name or who in seen or who in found:
+        parts = line.split("\t")
+        if len(parts) != 3:
             continue
-        found.append(who)
+        sha, name, email = parts
+        if sha in seen or name.lower() in me or email.lower() in me or "[bot]" in name:
+            continue
+        found.append({"sha": sha, "who": "%s <%s>" % (name, email)})
     return found
 
 
@@ -17741,8 +17760,14 @@ def _sig_upstream_ahead():
 
 @signal("solo-others", "solo mode is on and the upstream holds recent commits by someone other than this machine's git identity, not reported yet")
 def _sig_solo_others():
-    who = foot_memo("solo-others", solo_other_authors)
-    return ("commits by %s" % ", ".join(who[:3])) if who else ""
+    new = foot_memo("solo-others", solo_foreign_commits)
+    return ("%d new commit(s) by someone else" % len(new)) if new else ""
+
+
+@signal("work-mode-unset", "a git project with no solo or collaboration choice made on this machine")
+def _sig_work_mode_unset():
+    # Comment (decision): owner 2026-12-14: every project, existing or new, must have solo or collaboration chosen, always by the user
+    return "no work mode chosen" if MODE == "git" and HARNESS_DIR and "on" not in solo_state() else ""
 
 
 @signal("parked-work", "a remote branch holds commits no branch in this checkout has (likely work pushed from another machine)")
@@ -18707,7 +18732,7 @@ def print_footer_body(state):
     footer_rules_print("NO GIT HERE", "GIT POLICY")
     if rules:
         user_runs_line()
-        footer_rules_print("UPSTREAM", "PARKED", "SHARED PROJECT?")
+        footer_rules_print("UPSTREAM", "PARKED", "SHARED PROJECT?", "WORK MODE NOT SET")
         footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
         footer_rules_print("CODEX HOOKS NOT RUNNING", "UNPUSHED")
         footer_rules_print("GIT ACCOUNT")
@@ -21909,6 +21934,10 @@ def menu_project(path, shell):
     if err:
         print("  " + paint(err, "1;31"))
         return "back"
+    if MODE == "git" and "on" not in solo_state():
+        ans = (ask_line("  do you work on this project alone (s: solo, one machine at a time) or with other people (c: collaboration)? [s/c, Enter to ask later]: ") or "").strip().lower()
+        if ans in ("s", "c"):
+            run_cli_as(solo_cli, "--solo", "on" if ans == "s" else "off")
     while True:
         st = load_state()
         proj_abs = os.path.abspath(".")
