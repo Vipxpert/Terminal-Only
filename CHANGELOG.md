@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): solo mode, '--solo on' (menu 7 settings, item 7) per project on this machine: the upstream is checked every 30 minutes instead of every minute; when the upstream has recent commits by someone other than this machine's git identity, a SHARED PROJECT? line asks the chat to offer '@DESK --solo off' once per author, then falls quiet; switching is always the user's
+
 - feat(verdicts): each verdict keeps the session's aim it was given under, and '@VERDICTS clear [<words>]' drops this chat's verdicts (only those whose aim, path or note hold every word, when words are given) once a feature is wrapped up
 
 - fix(trust): a trusted chat's commit needs '@DESK --recommend' in the same script and saves it right after the commit (before, one sent with the commit was saved for the old head and hidden, and one sent later often arrived after the owner answered); the harness's own memory commit no longer hides it; the PowerShell quoting refusal applies only to runs that go through PowerShell, not to Git Bash projects

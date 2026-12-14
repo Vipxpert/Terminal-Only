@@ -2377,6 +2377,8 @@ def upstream_status():
     setting = os.environ.get("LLM_HARNESS_FETCH", "60").strip().lower()
     if setting != "off":
         every = int(setting) if setting.isdigit() else 60
+        if solo_on():
+            every = max(every, SOLO_FETCH_EVERY)
         stamp = os.path.join(SHARED_DIR, "fetch.json")
         seen = load_json(stamp, {}) or {}
         if time.time() - seen.get(up, 0) >= every:
@@ -2705,6 +2707,18 @@ def parked_rows():
 def _foot_parked(why):
     rows = foot_memo("parked", parked_rows)
     return "PARKED: %s %s commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up" % ("; ".join(rows[:4]) + (" +%d more" % (len(rows) - 4) if len(rows) > 4 else ""), "holds" if len(rows) == 1 else "hold")
+
+
+@footer_rule("SHARED PROJECT?", "solo-others")
+def _foot_solo_others(why):
+    """Said once per author: the line marks them reported, so the rule falls quiet again until someone new shows up."""
+    who = foot_memo("solo-others", solo_other_authors)
+    if not who:
+        return ""
+    st = solo_state()
+    st["reported"] = sorted(set(st.get("reported") or []) | set(who))
+    save_json(solo_path(), st)
+    return "SHARED PROJECT?: solo mode is on, but the upstream has recent commits by %s, not this machine's git identity | tell the user once and offer '@DESK --solo off' (collaboration mode, where the upstream is checked every minute); the switch is theirs, and this line does not come back for these authors" % ", ".join(who[:4] + (["+%d more" % (len(who) - 4)] if len(who) > 4 else []))
 
 
 @footer_rule("UPSTREAM", "upstream-ahead")
@@ -4253,7 +4267,7 @@ def run_command(cmd, timeout, shell, explicit=True):
     if ps_bad:
         print("  [REFUSED] " + ps_bad)
         return
-    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
+    if re.search(r"harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|solo|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b", cmd, re.I):
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.")
         return
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
@@ -13787,6 +13801,68 @@ def step_cli():
     print("STEP MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the AI stops after each request and names the next step" if on else "the AI goes on through the backlog by itself and stops only for your decisions"))
 
 
+SOLO_FETCH_EVERY = 1800
+
+
+def solo_path():
+    return os.path.join(HARNESS_DIR, "solo.json")
+
+
+def solo_state():
+    if not HARNESS_DIR:
+        return {}
+    try:
+        return load_json(solo_path(), {}) or {}
+    except (TypeError, AttributeError, OSError):
+        return {}
+
+
+def solo_on():
+    """True when the user switched solo mode on for this project on this machine (--solo on): one person, on one machine at a time, so the upstream is checked every SOLO_FETCH_EVERY seconds instead of every minute; off, the default, is collaboration mode."""
+    # Comment (decision): owner 2026-12-14: git fetches and ssh cost time on every run; a solo user can skip routine upstream checks, but switching modes is always the user's confirmation, never the harness's guess
+    return bool(solo_state().get("on"))
+
+
+def solo_cli():
+    """User-only command: harness.py --workspace <folder> --solo [on | off]. Per project on this machine; a script can never run it (a chat offers it as '@DESK --solo off')."""
+    args = sys.argv[1:]
+    i = args.index("--solo")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    err = enter_workspace(arg_value("--workspace"))
+    if err or word not in ("", "on", "off"):
+        print("usage: harness.py --workspace <project folder> --solo [on | off]" + ((" | " + err) if err else ""))
+        return
+    if word:
+        os.makedirs(HARNESS_DIR, exist_ok=True)
+        st = solo_state()
+        save_json(solo_path(), {"on": word == "on", "reported": st.get("reported") or [], "at": time.time()})
+    on = solo_on()
+    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits by anyone other than this machine's git identity bring one suggestion to switch back" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
+
+
+def solo_other_authors():
+    """In solo mode: authors of the upstream's commits of the last 30 days who are not this machine's git identity (name or email), bots aside, and not reported yet. -> ['name <email>', ...]."""
+    st = solo_state()
+    if not st.get("on") or MODE != "git":
+        return []
+    rc, up, _ = upstream_ref()
+    if rc != 0:
+        return []
+    # Comment (constraint): the identity can come from GIT_AUTHOR_NAME/EMAIL rather than the config (the sandbox sets them), so git var is asked as well as the config
+    ident = re.match(r"(.*?) <([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1].strip())
+    me = {run_git(["config", "user.email"])[1].strip().lower(), run_git(["config", "user.name"])[1].strip().lower()} | ({ident.group(1).strip().lower(), ident.group(2).strip().lower()} if ident else set())
+    me.discard("")
+    out = run_git(["log", up.strip(), "--since=30.days", "-n", "200", "--format=%an\t%ae"])[1]
+    seen, found = set(st.get("reported") or []), []
+    for line in out.splitlines():
+        name, _, email = line.partition("\t")
+        who = "%s <%s>" % (name, email)
+        if name.lower() in me or email.lower() in me or "[bot]" in name or who in seen or who in found:
+            continue
+        found.append(who)
+    return found
+
+
 def shift_paths(reg, frm, to, paths, aim=None):
     """Move scope entries from one session to another (a loan going out, moving on or coming back); the giver's uncommitted work in them is recorded as handed over, as a delegation does. Call inside state_lock."""
     pending = [r for r in own_uncommitted(frm) if any(path_in(r, p) for p in paths)] if frm in reg else []
@@ -17663,6 +17739,12 @@ def _sig_upstream_ahead():
     return ("%s has %d new commit(s)" % (st["up"], st["behind"])) if st else ""
 
 
+@signal("solo-others", "solo mode is on and the upstream holds recent commits by someone other than this machine's git identity, not reported yet")
+def _sig_solo_others():
+    who = foot_memo("solo-others", solo_other_authors)
+    return ("commits by %s" % ", ".join(who[:3])) if who else ""
+
+
 @signal("parked-work", "a remote branch holds commits no branch in this checkout has (likely work pushed from another machine)")
 def _sig_parked_work():
     n = len(foot_memo("parked", parked_rows))
@@ -18625,7 +18707,7 @@ def print_footer_body(state):
     footer_rules_print("NO GIT HERE", "GIT POLICY")
     if rules:
         user_runs_line()
-        footer_rules_print("UPSTREAM", "PARKED")
+        footer_rules_print("UPSTREAM", "PARKED", "SHARED PROJECT?")
         footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
         footer_rules_print("CODEX HOOKS NOT RUNNING", "UNPUSHED")
         footer_rules_print("GIT ACCOUNT")
@@ -21769,7 +21851,8 @@ def menu_allowlist():
 def menu_settings():
     """The switches that are kept per project on this machine."""
     switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
-                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"))
+                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"),
+                ("7", "--solo", solo_cli, solo_on, "solo mode (only you, one machine at a time: the upstream is checked every 30 minutes instead of every minute; someone else's commits bring one suggestion to switch back)"))
     # Comment (decision): session surgery has three modes, so its item steps off -> shadow -> on -> off instead of flipping; it stays apart from item 5 (owner 2026-12-13: the two switches stay separate)
     surgery_next = {"off": "shadow", "shadow": "on", "on": "off"}
     while True:
@@ -22498,6 +22581,8 @@ def main():
         return steward_cli()
     if "--step" in sys.argv[1:]:
         return step_cli()
+    if "--solo" in sys.argv[1:]:
+        return solo_cli()
     if "--session-role" in sys.argv[1:]:
         return session_role_cli()
     if "--swarm-hosts" in sys.argv[1:]:
