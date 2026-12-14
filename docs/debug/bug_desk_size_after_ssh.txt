@@ -14,6 +14,8 @@ Facts measured:
 
 - Second probe (2026-12-14 12:58, same chat; the owner says the bug showed): after the run every console API said 89x76, and each later resize was seen at once (57, 54, 46, 44, 25 rows), so the desk follows the console; the console itself held the wrong size after the run. Suspect: ssh.exe sets the console back to its start size on exit, and Windows Terminal resizes the console again only on its next resize. Telemetry added: the size the console reports every 0.25 s during the run, logged with the size at the start.
 
+- Third probe (2026-12-14 13:58, same chat, the owner says the bug showed): start 59x15; during the run the console followed the resize (59x33, then 59x37); after the run every API said 59x37 and the desk redrew at 59x37 at once. ELIMINATED: ssh.exe putting the old size back, and a stale console size in general. The desk had the right size and still looked wrong, so the fault is in what the screen shows after the run (scroll region, alternate screen, or Windows Terminal or ConPTY repainting after a resize), not in the size. Next: the owner describes or screenshots what looks wrong after the run.
+
 # Stage: Isolation & Telemetry Plan
 1. Read the tab log after one reproduction (the desk shows it with '@DESK --run powershell -NoProfile -Command Get-Content <tab log> -Tail 20').
 2. If vt is right and os/win are old: use the CSI 18 t answer after a console run until the console reports a change (ChatGPT, 2026-12-14: Windows Terminal answers CSI 18 t since 1.18; issue #20876, closed as not planned, reported a stale console size after a resize).

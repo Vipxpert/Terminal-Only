@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): every git project needs solo or collaboration chosen by the user: the run.cmd menu asks when a project opens without one, and a WORK MODE NOT SET line asks the chat to offer '@DESK --solo on' or '@DESK --solo off'; in solo mode SHARED PROJECT? now shows on each run that finds new commits by someone else and hides right after (it was once per author), and '--solo mine <name or email>' makes another identity of the user's never count
+
 - feat(git): solo mode, '--solo on' (menu 7 settings, item 7) per project on this machine: the upstream is checked every 30 minutes instead of every minute; when the upstream has recent commits by someone other than this machine's git identity, a SHARED PROJECT? line asks the chat to offer '@DESK --solo off' once per author, then falls quiet; switching is always the user's
 
 - feat(verdicts): each verdict keeps the session's aim it was given under, and '@VERDICTS clear [<words>]' drops this chat's verdicts (only those whose aim, path or note hold every word, when words are given) once a feature is wrapped up
