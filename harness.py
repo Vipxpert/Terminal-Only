@@ -10142,56 +10142,6 @@ def desk_key_decode(seq):
     return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthfsv+-0" else None)
 
 
-def desk_parse_size_reply(s):
-    """Windows Terminal's answer to CSI 18 t, ESC [ 8 ; rows ; cols t. -> (cols, rows), or None."""
-    m = re.search(r"\x1b\[8;(\d+);(\d+)t", s or "")
-    return (int(m.group(2)), int(m.group(1))) if m else None
-
-
-def desk_size_probe(query=True):
-    """What each side says the desk's size is, for the tab log: Python's (the console window), the console's buffer and window rectangle, and, when query is set, Windows Terminal's own answer to CSI 18 t. -> dict."""
-    # Comment (decision): after a resize during an ssh password prompt the desk kept the old size until a second resize (owner, 2026-12-14); which side is stale is not known yet, so the tab logs all three after each console run before any fix is chosen
-    got = {"os": tuple(shutil.get_terminal_size((0, 0)))}
-    if os.name != "nt":
-        return got
-    try:
-        import ctypes
-        import msvcrt
-        from ctypes import wintypes
-
-        class CSBI(ctypes.Structure):
-            _fields_ = [("dwSize", wintypes._COORD), ("dwCursorPosition", wintypes._COORD), ("wAttributes", wintypes.WORD), ("srWindow", wintypes.SMALL_RECT), ("dwMaximumWindowSize", wintypes._COORD)]
-        k32 = ctypes.windll.kernel32
-        info = CSBI()
-        if k32.GetConsoleScreenBufferInfo(k32.GetStdHandle(-11), ctypes.byref(info)):
-            got["buf"] = (info.dwSize.X, info.dwSize.Y)
-            got["win"] = (info.srWindow.Right - info.srWindow.Left + 1, info.srWindow.Bottom - info.srWindow.Top + 1)
-        if query:
-            hin = k32.GetStdHandle(-10)
-            mode = wintypes.DWORD()
-            k32.GetConsoleMode(hin, ctypes.byref(mode))
-            # Comment (constraint): the terminal's answer arrives as input, read whole only with ENABLE_VIRTUAL_TERMINAL_INPUT on; the mode is put back as it was
-            k32.SetConsoleMode(hin, mode.value | 0x0200)
-            s = ""
-            try:
-                while msvcrt.kbhit():
-                    msvcrt.getwch()
-                sys.stdout.write("\x1b[18t")
-                sys.stdout.flush()
-                end = time.time() + 0.5
-                while time.time() < end and not s.endswith("t"):
-                    if msvcrt.kbhit():
-                        s += msvcrt.getwch()
-                    else:
-                        time.sleep(0.01)
-            finally:
-                k32.SetConsoleMode(hin, mode.value)
-            got["vt"] = desk_parse_size_reply(s) or (repr(s[-20:]) if s else None)
-    except Exception as e:
-        got["err"] = str(e)[:80]
-    return got
-
-
 def desk_read_key(timeout, raw=False):
     """One key for the desk within timeout seconds (desk_key_decode), or None."""
     end = time.time() + timeout
@@ -10385,8 +10335,6 @@ def desk_tui(session, ws, read_key=None, out=None):
             size = tuple(shutil.get_terminal_size((100, 30)))
             resized = st.get("_size") != size
             cleared = resized or st.pop("_clear", False)
-            if resized and real and os.name == "nt" and st.get("_probe_until", 0) > time.time():
-                desk_exit_log(session, "size changed: %s" % desk_size_probe(False))
             if cleared:
                 st["_size"] = size
                 frame["text"] = "\x1b[H\x1b[2J" + frame["text"]
@@ -10493,20 +10441,6 @@ def desk_tui(session, ws, read_key=None, out=None):
                     # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
                     win_modes = win_console_modes() if real else None
                     raw(False)
-                    # Comment (decision): after a resize during an ssh password prompt the console reported the pre-run size until the next resize, every API agreeing (2026-12-14 probes); the suspect is ssh.exe putting its start size back on exit, so the size is watched during the run to see whether the console knew the new size before ssh ended
-                    size_seen, size_watch = [], None
-                    if real and os.name == "nt":
-                        import threading
-                        size_watch = threading.Event()
-
-                        def _watch_size():
-                            last = None
-                            while not size_watch.wait(0.25):
-                                now = tuple(shutil.get_terminal_size((0, 0)))
-                                if now != last:
-                                    size_seen.append("%s %dx%d" % (time.strftime("%H:%M:%S"), now[0], now[1]))
-                                    last = now
-                        threading.Thread(target=_watch_size, daemon=True).start()
                     try:
                         while True:
                             shown = []
@@ -10540,17 +10474,11 @@ def desk_tui(session, ws, read_key=None, out=None):
                     finally:
                         if win_modes is not None:
                             win_restore_console_modes(win_modes)
-                        # Comment (workaround): after the window grew during an ssh run the redraw lost its header and left the bottom of the window empty (2026-12-14, fourth probe: every console API said 59x54), as if the full screen kept the height it had when the run began and the 54-row frame scrolled its top away; ?1049h while already on it does not make a new one, so it is left and entered again to get one of the current size (hypothesis, waiting on the owner's check)
+                        # Comment (workaround): after the window grew during an ssh run the redraw lost its header and left the bottom of the window empty (2026-12-14, fourth probe: every console API said 59x54), as if the full screen kept the height it had when the run began and the 54-row frame scrolled its top away; ?1049h while already on it does not make a new one, so it is left and entered again to get one of the current size (the owner confirmed the fix the same day)
                         out.write("\x1b[?1049l\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
                         out.flush()
                         raw(True)
                     desk_flush_keys()
-                    if size_watch is not None:
-                        size_watch.set()
-                        desk_exit_log(session, "size at the start of a console run: %dx%d; seen during it: %s" % (cols, rows_n, ", ".join(size_seen[-12:]) or "none"))
-                    if real and os.name == "nt":
-                        desk_exit_log(session, "size after a console run: %s" % desk_size_probe())
-                        st["_probe_until"] = time.time() + 120
                     st["outputs"] = True
                     st["follow"] = True
                     st["_clear"] = True

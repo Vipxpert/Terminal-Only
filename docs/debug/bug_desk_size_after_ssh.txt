@@ -1,4 +1,5 @@
 # /llm_harness/docs/debug/bug_desk_size_after_ssh.txt
+# RESOLVED (2026-12-14, the owner confirmed 51a5eae): after a console run the desk leaves the full screen and enters it again (?1049l then ?1049h), so a window resized during the run gets a full screen of its new size; the size telemetry and tests/desk_size_probe_test.py were removed.
 # Stage: Symptom & Target Invariant
 Observed (2026-12-14, owner's Windows 11 machine, Windows Terminal): the owner resized the window while an ssh password prompt from a desk console run showed; back in the desk tab the frame kept the old size until the window was resized a second time.
 Required: after a console run the desk draws at the window's current size.
