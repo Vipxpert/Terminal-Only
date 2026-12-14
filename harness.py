@@ -15467,6 +15467,32 @@ def keep_and_trust_now(data, key, push=False, trust_again=True):
     run_cli_as(trust_cli, "--trust", *args)
 
 
+def checkpoint_return(cur, br):
+    """The project is on cur, not on the checkpoint branch br that the user's keep, discard or rollback acts on: switch to br when no uncommitted change would come along, leaving cur as it is. -> True when the project is now on br."""
+    # Comment (decision): in the owner's pwm project the folder was on another chat's checkpoint, so '--trust review' only said 'switch back to it first' and the chat handed the owner raw git to type (2026-12-14); the answer at the review is the user's own, so it switches here when that carries nothing along
+    def loose(modes=True):
+        args = ([] if modes else ["-c", "core.fileMode=false"]) + ["status", "--porcelain", "--", ".", ":(exclude)" + WORKSPACE_NOTES_DIR]
+        return [l for l in run_git(args)[1].splitlines() if l.strip()]
+    left = loose()
+    # Comment (workaround): an sshfs drive reports every file 100644, so with core.fileMode on, git saw scripts/catch_zeros.py as changed, 'git checkout --' could not clear it and the merge aborted (pwm, 2026-12-14); on a network drive whose only changes are file modes, the modes are not tracked from then on
+    if left and not loose(False) and path_on_network(os.getcwd()):
+        run_git(["config", "core.fileMode", "false"])
+        print("  [FILE MODES] this project is on a network drive that does not keep file modes, and its only uncommitted changes were modes, so git no longer tracks them here (core.fileMode false)")
+        left = loose()
+    if left:
+        print("  [REFUSED] the project is on %s, not on the checkpoint branch %s, and its uncommitted changes would come along: %s%s. Commit or remove them, then answer again. Nothing changed." % (cur, br, ", ".join(l[3:] for l in left[:5]), " and %d more" % (len(left) - 5) if len(left) > 5 else ""))
+        return False
+    parked = park_tokens(run_git(["diff", "--name-only", "HEAD", br])[1].splitlines())
+    code, out, err = run_git(["checkout", br])
+    if parked:
+        unpark_tokens(parked, code == 0)
+    if code != 0:
+        print("  [REFUSED] could not switch from %s to %s: %s. Nothing changed." % (cur, br, (err or out)[-300:]))
+        return False
+    print("  [SWITCHED] the project was on %s; it is now on the checkpoint branch %s, and %s stays as it was" % (cur, br, cur))
+    return True
+
+
 def checkpoint_cli(data, key, word, args):
     """--trust review opens checkpoint_review; keep, discard and rollback <commit> are its actions, still accepted as words for scripts and tests but not offered to the user."""
     if word == "review":
@@ -15548,8 +15574,7 @@ def checkpoint_act(data, key, word, args):
             data[key] = {"checkpoint": cp}
             save_trust(key, data.get(key))
             print("  [TRUST OFF] %s switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)" % word)
-    if cur != br:
-        print("  [REFUSED] the project is on %s, not on the checkpoint branch %s: switch back to it first. Nothing changed." % (cur, br))
+    if cur != br and not checkpoint_return(cur, br):
         return
     dirty = git_dirty()
     if word == "rollback":

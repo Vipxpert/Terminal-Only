@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a keep, discard or rollback answered while the project is on another branch (another chat's checkpoint) now switches it to the checkpoint branch itself when no uncommitted change would come along, instead of only saying "switch back to it first"; on a network drive whose only changes are file modes (sshfs), it stops git tracking modes (core.fileMode false) first
+
 - docs(setup): the Python install advice (README, run.cmd, the Codex python check) now says first not to click python.org's highlighted Download button, which gets "Installer (MSIX)", and to take "Windows installer (64-bit)" (.exe) or the .msi instead
 
 - fix(desk): once you press y on a script that runs at the tab's console, its reverse-yellow WAITS FOR YOU title, kept above the live output, turns into a plain RUNNING line instead of scrolling up still lit
