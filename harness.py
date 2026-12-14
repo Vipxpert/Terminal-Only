@@ -2719,7 +2719,7 @@ def _foot_solo_others(why):
     st["seen_commits"] = (list(st.get("seen_commits") or []) + [c["sha"] for c in new])[-1000:]
     save_json(solo_path(), st)
     whos = sorted(set(c["who"] for c in new))
-    return "SHARED PROJECT?: solo mode is on, but the upstream has %d new commit(s) by %s, which is not this machine's git identity | ask the user who that is: someone else -> offer '@DESK --solo off' (collaboration mode); the user under another name or email -> offer '@DESK --solo mine <that email>', so it never counts again; the choice is theirs, and this line hides until the next such commits" % (len(new), ", ".join(whos[:4] + (["+%d more" % (len(whos) - 4)] if len(whos) > 4 else [])))
+    return "SHARED PROJECT?: solo mode is on, but while this machine held unpushed commits the upstream got %d commit(s) made elsewhere (committed as %s) | work happened in two places at once: ask the user whether someone else works on this project -> offer '@DESK --solo off' (collaboration mode); if it was the user on another machine, nothing changes; the choice is theirs, and this line hides until the next such commits" % (len(new), ", ".join(whos[:4] + (["+%d more" % (len(whos) - 4)] if len(whos) > 4 else [])))
 
 
 @footer_rule("WORK MODE NOT SET", "work-mode-unset")
@@ -5527,7 +5527,7 @@ def clear_verdicts(words):
 
 
 def list_verdicts(arg):
-    """@VERDICTS [all | stale | session <name> | clear [<words>]]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same; clear drops this chat's own (clear_verdicts)."""
+    """@VERDICTS [all | stale | session <name> | find <words> | clear [<words>]]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same; find lists every chat's verdicts whose aim, path or note hold the words; clear drops this chat's own (clear_verdicts)."""
     data = load_json(verdicts_path(), {"verdicts": {}})["verdicts"]
     a = arg.strip()
     if a.lower() == "links":
@@ -5542,6 +5542,10 @@ def list_verdicts(arg):
         rows, label = [r for r in rows if r[2].get("session") == who], "session " + who
     elif a.lower() in ("all", "stale"):
         label = a.lower()
+    elif a.lower().startswith("find "):
+        # Comment (decision): owner 2026-12-14: a feature's verdicts are fetched by the words of its aim, every chat's, with the tree's description of each path, so the code to read is found from them
+        want = a.split(None, 1)[1].lower().split()
+        rows, label = [r for r in rows if all(w in " ".join(str(r[2].get(f) or "") for f in ("aim", "path", "note", "verdict")).lower() for w in want)], "find " + " ".join(want)
     elif CURRENT_SESSION:
         rows, label = [r for r in rows if r[2].get("session") == CURRENT_SESSION], "session " + CURRENT_SESSION
     else:
@@ -13830,21 +13834,17 @@ def solo_on():
 
 
 def solo_cli():
-    """User-only command: harness.py --workspace <folder> --solo [on | off | mine <name or email>]. on is solo, off is collaboration, mine counts another name or email as the user's own. Per project on this machine; a script can never run it (a chat offers it through @DESK)."""
+    """User-only command: harness.py --workspace <folder> --solo [on | off]. on is solo, off is collaboration. Per project on this machine; a script can never run it (a chat offers it through @DESK)."""
     args = sys.argv[1:]
     i = args.index("--solo")
     word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
-    who = args[i + 2].strip().lower() if word == "mine" and len(args) > i + 2 and not args[i + 2].startswith("--") else ""
     err = enter_workspace(arg_value("--workspace"))
-    if err or word not in ("", "on", "off", "mine") or (word == "mine" and not who):
-        print("usage: harness.py --workspace <project folder> --solo [on | off | mine <name or email>]" + ((" | " + err) if err else ""))
+    if err or word not in ("", "on", "off"):
+        print("usage: harness.py --workspace <project folder> --solo [on | off]" + ((" | " + err) if err else ""))
         return
     st = solo_state()
     if word in ("on", "off"):
         st.update(on=word == "on", at=time.time())
-    elif word == "mine":
-        st["mine"] = sorted(set(st.get("mine") or []) | {who})
-        print("ADDED: commits by %s count as yours in this project on this machine, so they never suggest collaboration mode" % who)
     if word:
         os.makedirs(HARNESS_DIR, exist_ok=True)
         save_json(solo_path(), st)
@@ -13852,33 +13852,29 @@ def solo_cli():
         print("WORK MODE IS NOT SET for %s on this machine: --solo on if only you work on it (one machine at a time), --solo off if other people do too" % os.path.abspath("."))
         return
     on = solo_on()
-    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and new commits by anyone other than you suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
+    print("SOLO MODE IS %s for %s on this machine: %s. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it." % ("ON" if on else "OFF", os.path.abspath("."), "the upstream is checked every %d minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time" % (SOLO_FETCH_EVERY // 60) if on else "collaboration mode: the upstream is checked every minute"))
 
 
 def solo_foreign_commits():
-    """In solo mode: the upstream's commits of the last 30 days by someone who is neither this machine's git identity nor a name or email the user confirmed as theirs (--solo mine), bots aside, and not shown yet. -> [{"sha", "who"}, ...]."""
+    """In solo mode: commits the upstream gained from elsewhere while this machine held unpushed work (committed at or after this machine's oldest unpushed commit), not shown yet. -> [{"sha", "who"}, ...]."""
+    # Comment (decision): owner 2026-12-14: one person may commit under several names and emails, so who committed proves nothing; work done elsewhere at the same time as this machine's (one machine at a time is what solo means) is the sign, shown each time new such commits arrive and hidden right after
     st = solo_state()
     if not st.get("on") or MODE != "git":
         return []
     rc, up, _ = upstream_ref()
     if rc != 0:
         return []
-    # Comment (constraint): the identity can come from GIT_AUTHOR_NAME/EMAIL rather than the config (the sandbox sets them), so git var is asked as well as the config
-    ident = re.match(r"(.*?) <([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1].strip())
-    me = {run_git(["config", "user.email"])[1].strip().lower(), run_git(["config", "user.name"])[1].strip().lower()} | ({ident.group(1).strip().lower(), ident.group(2).strip().lower()} if ident else set())
-    me.discard("")
-    # Comment (decision): owner 2026-12-14: the suggestion comes back each time new such commits arrive and hides right after, so commits (not authors) are remembered; a name or email the user confirms as theirs never counts again
-    me |= set(st.get("mine") or [])
-    out = run_git(["log", up.strip(), "--since=30.days", "-n", "200", "--format=%H\t%an\t%ae"])[1]
+    up = up.strip()
+    stamps = [int(x) for x in run_git(["log", "--format=%ct", up + "..HEAD"])[1].split() if x.isdigit()]
+    if not stamps:
+        return []
+    since = min(stamps)
     seen, found = set(st.get("seen_commits") or []), []
-    for line in out.splitlines():
+    for line in run_git(["log", "--format=%H\t%ct\t%an", "HEAD.." + up])[1].splitlines():
         parts = line.split("\t")
-        if len(parts) != 3:
+        if len(parts) != 3 or not parts[1].isdigit() or parts[0] in seen or int(parts[1]) < since:
             continue
-        sha, name, email = parts
-        if sha in seen or name.lower() in me or email.lower() in me or "[bot]" in name:
-            continue
-        found.append({"sha": sha, "who": "%s <%s>" % (name, email)})
+        found.append({"sha": parts[0], "who": parts[2]})
     return found
 
 
@@ -17758,10 +17754,10 @@ def _sig_upstream_ahead():
     return ("%s has %d new commit(s)" % (st["up"], st["behind"])) if st else ""
 
 
-@signal("solo-others", "solo mode is on and the upstream holds recent commits by someone other than this machine's git identity, not reported yet")
+@signal("solo-others", "solo mode is on and the upstream got commits made elsewhere while this machine held unpushed work, not shown yet")
 def _sig_solo_others():
     new = foot_memo("solo-others", solo_foreign_commits)
-    return ("%d new commit(s) by someone else" % len(new)) if new else ""
+    return ("%d commit(s) made elsewhere at the same time" % len(new)) if new else ""
 
 
 @signal("work-mode-unset", "a git project with no solo or collaboration choice made on this machine")
@@ -21159,7 +21155,7 @@ def print_card(shell, workspace):
   @REPEATABLE                                     the script runs on every paste, also an identical one, so the user can rerun it or edit its values by hand (no number; only reads, searches and @RUN)
   @PART <i>/<n>                                   one of n scripts sent in the same reply (e.g. a long @RUN kept apart from many probes); only part n prints the goal, notes and standing rules
   @VERDICT <folder, file or file#Class.method> | <verdict> | <note>   a conclusion about that area, kept in .llm_harness/verdicts.json (travels with git); later changes there mark it STALE; each chat keeps its own verdict on a path; '| clear' removes this chat's; 'link:<name>' verdicts are project-shared links to a contract in an attached project: '@VERDICT link:<name> | declare | <attached name>::<file or file#symbol> -> <paths here> [| remote <name>]', then '| confirmed | <note>', '| needs change | <note>' or '| clear'; chats whose scope covers those paths see NEEDS REVIEW when the contract changes; '@VERDICTS links' lists them; this chat's
-  @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description ('clear [<words>]' drops this chat's own, those whose aim, path or note hold every word); a folder verdict hides children that say the same (default: this session's)
+  @VERDICTS [all | stale | session <name>]       lists verdicts with the tree's description ('find <words>' lists every chat's verdicts whose aim, path or note hold every word, a feature's in one go; 'clear [<words>]' drops this chat's own that match); a folder verdict hides children that say the same (default: this session's)
   @CAMPAIGN <name> | <word> = <meaning>; ...      starts a sweep (only when the user asks): its verdict words, a footer line and the [L1-Campaign] rule while it runs; Tree probes show <<verdict: ...>> on marked nodes, and '| skip <done words>' on @GREP, @FIND and Tree probes leaves finished areas out
   @CAMPAIGN_END <name>                            ends the sweep and removes every verdict it recorded
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes

@@ -1,10 +1,11 @@
 # /llm_harness/tests/solo_mode_test.py
-"""Solo mode test: --solo on/off is kept per project on this machine; in solo mode an upstream commit by someone other than this machine's git identity is named once by the SHARED PROJECT? line and then falls quiet, the owner's own commits never are, and off solo nothing is checked."""
+"""Solo mode test: --solo on/off is kept per project on this machine and a project with none chosen raises WORK MODE NOT SET; in solo mode SHARED PROJECT? shows when the upstream got commits made elsewhere while this machine held unpushed work, whoever committed them, then hides until the next ones; upstream commits with nothing unpushed here never count."""
 import importlib.util
 import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="solo-home-")
@@ -18,48 +19,56 @@ def check(name, ok, out=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else "\n  " + repr(out)[-600:]))
 
 
-def git(cwd, *a, env=None):
+def git(cwd, *a, when=None):
+    env = dict(os.environ)
+    if when:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = "%d +0000" % when
     return subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env).stdout.strip()
 
 
+def commit(d, name, when):
+    open(os.path.join(d, name), "w").write(name + "\n")
+    git(d, "add", name)
+    git(d, "commit", "-qm", name, when=when)
+
+
+now = int(time.time())
 base = tempfile.mkdtemp(prefix="solo-")
 bare, ws, other = (os.path.join(base, n) for n in ("bare.git", "ws", "other"))
 git(base, "init", "-q", "--bare", bare)
-for d, who in ((ws, "Owner"), (other, "Someone")):
+for d in (ws, other):
     git(base, "clone", "-q", bare, d)
-    git(d, "config", "user.name", who)
-    git(d, "config", "user.email", who.lower() + "@example.com")
-open(os.path.join(ws, "a.txt"), "w").write("1\n")
-git(ws, "add", "a.txt")
-git(ws, "commit", "-qm", "start")
+    git(d, "config", "user.name", "Owner")
+    git(d, "config", "user.email", "owner@example.com")
+commit(ws, "a.txt", now - 5000)
 git(ws, "push", "-q", "origin", "HEAD")
-git(other, "pull", "-q", "origin", git(ws, "rev-parse", "--abbrev-ref", "HEAD"))
-open(os.path.join(other, "b.txt"), "w").write("2\n")
-git(other, "add", "b.txt")
-git(other, "commit", "-qm", "theirs")
+br = git(ws, "rev-parse", "--abbrev-ref", "HEAD")
+git(ws, "branch", "-q", "--set-upstream-to", "origin/" + br)
+git(other, "pull", "-q", "origin", br)
+commit(other, "early.txt", now - 4000)
 git(other, "push", "-q", "origin", "HEAD")
-git(ws, "branch", "-q", "--set-upstream-to", "origin/" + git(ws, "rev-parse", "--abbrev-ref", "HEAD"))
 git(ws, "fetch", "-q")
 out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--solo", "on"], capture_output=True, text=True).stdout
 check("--solo on switches it on", "SOLO MODE IS ON" in out, out)
-os.chdir(ws); spec = importlib.util.spec_from_file_location("hh_solo", HARNESS)
+os.chdir(ws)
+spec = importlib.util.spec_from_file_location("hh_solo", HARNESS)
 h = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h)
-os.chdir(ws); h.enter_workspace(ws)
-check("solo mode reads as on in the project", h.solo_on())
-new = h.solo_foreign_commits()
-check("someone else's upstream commit is found, the owner's is not", [c["who"] for c in new] == ["Someone <someone@example.com>"], new)
-line = h._foot_solo_others("why")
-check("the line names them and offers both answers", "Someone" in line and "@DESK --solo off" in line and "@DESK --solo mine" in line, line)
-check("then it hides until the next such commit", h.solo_foreign_commits() == [] and h._foot_solo_others("why") == "")
-open(os.path.join(other, "c.txt"), "w").write("3\n")
-git(other, "add", "c.txt")
-git(other, "commit", "-qm", "theirs again")
+h.enter_workspace(ws)
+check("upstream commits with nothing unpushed here never count", h.solo_foreign_commits() == [])
+commit(ws, "local.txt", now - 3000)
+commit(other, "same-time.txt", now - 2000)
 git(other, "push", "-q", "origin", "HEAD")
 git(ws, "fetch", "-q")
-check("a new commit by them shows it again", len(h.solo_foreign_commits()) == 1)
-out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--solo", "mine", "someone@example.com"], capture_output=True, text=True).stdout
-check("--solo mine makes that identity the user's, so it never counts", "ADDED" in out and h.solo_foreign_commits() == [], out)
+new = h.solo_foreign_commits()
+check("a commit made elsewhere while this machine held unpushed work counts, though the same identity made it", len(new) == 1 and new[0]["who"] == "Owner", new)
+line = h._foot_solo_others("why")
+check("the line says work happened in two places and offers '@DESK --solo off'", "two places" in line and "@DESK --solo off" in line, line)
+check("then it hides until the next such commit", h.solo_foreign_commits() == [] and h._foot_solo_others("why") == "")
+commit(other, "again.txt", now - 1000)
+git(other, "push", "-q", "origin", "HEAD")
+git(ws, "fetch", "-q")
+check("the next such commit shows it again", len(h.solo_foreign_commits()) == 1)
 out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--solo", "off"], capture_output=True, text=True).stdout
 check("--solo off goes back to collaboration mode", "SOLO MODE IS OFF" in out and not h.solo_on(), out)
 fresh = os.path.join(base, "fresh")

@@ -40,6 +40,8 @@ def run(arg):
     return buf.getvalue(), set(json.load(open(h.verdicts_path()))["verdicts"])
 
 
+out, _ = run("find desk")
+check("find <words> lists every chat's verdicts that match", "/a.py" in out and "/b.py" in out and "/c.py" not in out, out)
 out, left = run("clear desk")
 check("clear <words> drops this chat's verdicts whose aim or note holds them", left == {"c.py\ta", "a.py\tb"} and "2 of this chat" in out, (out, left))
 out, left = run("clear nothing-like-this")
