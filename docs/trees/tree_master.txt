@@ -324,6 +324,7 @@
     ├── desk_settled_row_test.py (once the user starts a run, the reverse-yellow WAITS FOR YOU title kept above its live output becomes a plain RUNNING line)
     ├── desk_layout_test.py (each desk window keeps its own place and size, each chat's tab its own zoom, and the l layout preference makes new desks open as split panes)
     ├── checkpoint_return_test.py (a review answer given while the project is on another branch switches it to the checkpoint branch when nothing comes along; on a network drive, mode-only changes stop mode tracking first)
+    ├── commit_recommend_test.py (a trusted chat's commit is refused without '@DESK --recommend' in its script and saves it after the commit; a later memory-only commit keeps it, a code commit hides it)
     ├── trust_queued_host_test.py (a --trust run from the desk trusts the chat that queued it, not the chat the session record still names)
     ├── desk_retry_quoting_test.py (a failed ssh run gets the instant retry only for a login or connection failure; a run PowerShell would mangle, \$ inside double quotes, is named)
     ├── desk_size_probe_test.py (Windows Terminal's answer to CSI 18 t is read as columns and rows; off Windows the size probe writes no query)

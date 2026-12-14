@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): a trusted chat's commit needs '@DESK --recommend' in the same script and saves it right after the commit (before, one sent with the commit was saved for the old head and hidden, and one sent later often arrived after the owner answered); the harness's own memory commit no longer hides it; the PowerShell quoting refusal applies only to runs that go through PowerShell, not to Git Bash projects
+
 - chore(desk): after each console run (ssh, sudo) the desk tab logs the window size as Python, the console buffer and Windows Terminal (CSI 18 t) each report it, and again when the size next changes, to find which one stays old after a resize during a password prompt
 
 - fix(desk): a failed ssh or sudo run is offered the instant retry only when it failed like a missed password or a dropped connection (ssh's exit 255, a refused or timed-out connection, a rejected password), not when its remote command failed; on Windows a run with a bash-style \$ inside double quotes is refused before it starts, since PowerShell would expand it on this computer

@@ -86,7 +86,7 @@ def main():
     out = run_user(tw, "@GIT_PULL")
     check("the user's own @GIT_PULL on the empty checkpoint branch pulls the user's branch's upstream", "[PULLED]" in out and os.path.exists(os.path.join(tw, "d.txt")) and "docs: pulled by the user" in git(tw, "log", base, "--format=%s"), out)
     run(tw, "@SCOPE w | a.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", "first line here", "=== NEW ===", "changed line", "=== END ===")
-    out = run(tw, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT")
+    out = run(tw, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT", "@DESK --recommend k | test")
     check("the trusted chat commits on its checkpoint", git(tw, "log", "-1", "--format=%s").strip() == "fix: trusted change", out)
     put(os.path.join(other, "c.txt"), "again\n")
     git(other, "add", "-A")
@@ -106,7 +106,7 @@ def main():
     git(other, "commit", "-qam", "docs: conflicting edit")
     git(other, "push", "-q")
     steps = [run(tw, "@SCOPE w | a.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", "changed line", "=== NEW ===", "local side", "=== END ===")]
-    steps.append(run(tw, "@GIT_COMMIT fix: local side", "/a.txt", "@END_GIT_COMMIT"))
+    steps.append(run(tw, "@GIT_COMMIT fix: local side", "/a.txt", "@END_GIT_COMMIT", "@DESK --recommend k | test"))
     steps.append(trust(tw, "c\nq\n", "review"))
     out = run(tw, "@GIT_PULL merge")
     said = lambda text: "\n".join(l for l in text.splitlines() if any(k in l for k in ("PULL", "REFUSED", "COMMIT", "KEPT", "[OK", "FAIL", "HELD")))

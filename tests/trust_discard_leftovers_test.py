@@ -47,7 +47,7 @@ def main():
     br = git("rev-parse", "--abbrev-ref", "HEAD").strip()
     with open(os.path.join(tw, "a.txt"), "a") as f:
         f.write("work 1\n")
-    out = run("@SCRIPT [C: work]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@SCOPE alpha | a.txt, chat.txt\n@GIT_COMMIT fix: work 1\n/a.txt\n@END_GIT_COMMIT\n" % tw, AGENT)
+    out = run("@SCRIPT [C: work]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@SCOPE alpha | a.txt, chat.txt\n@GIT_COMMIT fix: work 1\n/a.txt\n@END_GIT_COMMIT\n@DESK --recommend k | test\n" % tw, AGENT)
     check("the chat's commit lands on the checkpoint branch", br.startswith("trust/alpha-") and "fix: work 1" in git("log", "-1", "--format=%s"), out)
     out = run("@SCRIPT [N: stray]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@NEW_FILE /chat.txt\nthe chat's uncommitted file\n@END_NEW_FILE\n" % tw, AGENT)
     check("the chat leaves a file of its own uncommitted", os.path.isfile(os.path.join(tw, "chat.txt")), out)

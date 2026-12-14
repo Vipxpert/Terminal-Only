@@ -36,7 +36,7 @@ def main():
         for i in range(1, n + 1):
             with open(os.path.join(tw, "a.txt"), "a") as f:
                 f.write("%s %d\n" % (tag, i))
-            p = subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [C: review %s %d]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@GIT_COMMIT fix: %s %d\n/a.txt\n@END_GIT_COMMIT\n" % (tag, i, tw, tag, i)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=AGENT)
+            p = subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [C: review %s %d]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@GIT_COMMIT fix: %s %d\n/a.txt\n@END_GIT_COMMIT\n@DESK --recommend k | test\n" % (tag, i, tw, tag, i)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=AGENT)
             if ("fix: %s %d" % (tag, i)) not in git("log", "-1", "--format=%s"):
                 print("    commit did not land: " + p.stdout.decode("utf-8", "replace").split("=== THIS SESSION")[0][-900:])
 

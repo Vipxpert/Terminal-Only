@@ -48,7 +48,7 @@ def main():
 
     def commit(path, text, msg):
         write(os.path.join(tw, path), text)
-        return run("@SCRIPT [C: work]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@SCOPE alpha | use.py\n@GIT_COMMIT %s\n/%s\n@END_GIT_COMMIT\n" % (tw, msg, path))
+        return run("@SCRIPT [C: work]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@SCOPE alpha | use.py\n@GIT_COMMIT %s\n/%s\n@END_GIT_COMMIT\n@DESK --recommend k | test\n" % (tw, msg, path))
 
     run("@SCRIPT [P: claim]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@GREP old\n" % tw)
     trust("", "alpha")

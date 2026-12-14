@@ -3628,6 +3628,10 @@ def run_git_ops(ops):
     if commits and branch in (policy.get("protected") or []):
         print("  [COMMIT REFUSED] %s is a protected branch in .llm_harness/git.json: commit on a feature branch; it reaches %s through a pull request. Nothing was committed." % (branch, branch))
         return False
+    # Comment (decision): the chat's recommended answer was only asked for in a line after the commit, so it was skipped or arrived after the owner had answered (2026-12-14); the owner asked for it to be required: a trusted chat's commit script carries it, and it is saved right after the commit
+    if commits and TRUSTED and agent_mode() and not globals().get("COMMIT_RECOMMEND"):
+        print("  [COMMIT REFUSED] a trusted chat's commit queues a --trust review, so the same script says which answer fits: add the line '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard) and send the commit again. Nothing was committed.")
+        return False
     if commits and policy.get("require_check"):
         why = commit_check_problem(policy["require_check"], [p for op in commits for p in op["paths"]], policy)
         if why:
@@ -3703,6 +3707,8 @@ def run_git_ops(ops):
             print("  [COMMITTED] %s %s (%d path(s))" % (run_git(["rev-parse", "--short", "HEAD"])[1], op["msg"], len(paths)))
             if TRUSTED and agent_mode():
                 desk_queue_review()
+                if globals().get("COMMIT_RECOMMEND"):
+                    desk_recommend(*globals()["COMMIT_RECOMMEND"])
             kind = re.match(r"^(feat|fix|perf)\b", op["msg"])
             if kind and os.path.isfile("CHANGELOG.md") and "CHANGELOG.md" not in paths and not all(p.replace("\\", "/").lstrip("/").startswith(("tests/", "test/")) for p in paths):
                 print("  -> CHANGELOG.md was not in this %s commit: add a line under '## Unreleased' and commit it with the next change" % kind.group(1))
@@ -4242,7 +4248,8 @@ def run_command(cmd, timeout, shell, explicit=True):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
         return
     # Comment (workaround): a desk run of ssh -t host "... \$(basename \$f) ..." ran basename in PowerShell on the owner's computer, sent the remote shell a broken loop and still built for 7 minutes (2026-12-14)
-    ps_bad = ps_quote_problem(cmd) if os.name == "nt" else None
+    # Comment (constraint): only a run that really goes through PowerShell mangles \$; this project's runs go through Git Bash (shell bash), where \$ is right, and a chat's own @RUN runs in the sandbox's sh or with no shell (2026-12-14)
+    ps_bad = ps_quote_problem(cmd) if (os.name == "nt" and not agent_mode() and (shell == "powershell" or not run_bash())) else None
     if ps_bad:
         print("  [REFUSED] " + ps_bad)
         return
@@ -8054,7 +8061,7 @@ def desk_queue_review():
     item = desk_queued_same(session, "@DESK --trust review")
     if item is None:
         item = desk_cmd_item(session, ws, ["--trust", "review"], "--trust review")
-        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself; say which answer fits this work with '@DESK --recommend <k|c|p|d> | <why>' (shown under its keys)" % session)
+        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself; the '@DESK --recommend' of this script shows under its keys" % session)
     desk_open(session, ws)
     return item
 
@@ -8390,7 +8397,12 @@ def review_recommendation(tkey, branch):
     if rec.get("branch") != branch or rec.get("key") not in REVIEW_RECOMMEND_KEYS:
         return None
     # Comment (invariant): a recommendation is for the commits the chat had made when it gave it; one saved before a later commit would show under work it never saw
-    return rec if not rec.get("head") or rec["head"] == branch_head(branch) else None
+    head = branch_head(branch)
+    if not rec.get("head") or rec["head"] == head:
+        return rec
+    # Comment (decision): the harness's own memory commit (notes, tokens) lands after the chat's commit in the same script; work the chat saw is unchanged, so its recommendation still holds
+    rc, names, _ = run_git(["diff", "--name-only", rec["head"], head])
+    return rec if rc == 0 and names.split() and all(n.startswith(WORKSPACE_NOTES_DIR + "/") for n in names.split()) else None
 
 
 def desk_recommend(P, args):
@@ -22622,6 +22634,10 @@ def main():
         for _tb in P.get("desk_takebacks") or []:
             desk_take_back(P, _tb)
         for _args in P.get("desk_cmds") or []:
+            # Comment (order): a recommendation sent before the commit saved the old head, so the review hid it as given for other work; with a commit in the script it waits for that commit (run_git_ops)
+            if trusted and _args.split()[0] == "--recommend" and any(g.get("kind") == "commit" for g in P.get("git") or []):
+                globals()["COMMIT_RECOMMEND"] = (P, _args)
+                continue
             desk_send_cmd(P, _args)
         for _cmd in P.get("desk_runs") or []:
             desk_run_cmd(P, _cmd)
