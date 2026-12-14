@@ -11,6 +11,7 @@ import tempfile
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="desk-tui-")
 os.environ.pop("LLM_HARNESS_DESK_TEST_TAB", None)
+os.environ["LLM_HARNESS_DESK_ARM"] = "0"  # scripted keys come at once; the arm delay itself is checked in desk_arm_test
 spec = importlib.util.spec_from_file_location("hh_tui", HARNESS)
 h = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h)

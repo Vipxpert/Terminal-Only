@@ -42,6 +42,8 @@ def main():
         json.dump(reg, f)
     out = run("alpha", "@SESSIONS")
     check("a session with no script for days is marked IDLE", "IDLE" in out, out)
+    out = run("alpha", "@RUN python3 -c \"print('A' * 450 + 'END')\"")
+    check("a @RUN line cut at 400 characters says how much it lost", "...[53 more characters on this line" in out, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 

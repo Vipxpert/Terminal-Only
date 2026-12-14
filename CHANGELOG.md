@@ -4,6 +4,94 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(footer): while the footer prints, the project is walked once for the knowledge lines instead of up to 4 times; on an SSHFS drive inside agy's sandbox the four walks took 15 s (swarm_smoke_w17).
+
+- fix(trust): a chat's `@DESK --recommend` belongs to the commit it was given for: one that arrives after the user already answered the review (its checkpoint has no commit yet) is refused instead of showing under the next review's different work, and a later commit hides an older one.
+
+- perf(swarm): a swarm worker's footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' unmerged branches, the work-tree check) and asks git status once, down from 12-13 git calls to about 5; inside agy's sandbox on an SSHFS drive each git call cost 1-4 s (swarm_smoke_w16).
+
+- feat(swarm): a swarm worker's slow footer also names its slowest git calls, with their time and exit code, in its timing log; inside agy's sandbox 12 footer git calls still took 20-24 s (swarm_smoke_w15).
+
+- perf(footer): while the footer prints, each git read is asked once and the swarm roster's branches are checked with one ref listing; a worker's footer on an SSHFS drive asked git 29 times at about 0.65 s each (swarm_smoke_w14), 14 of them one per worker its leader ever opened. New hand-run probe `tests/probes/git_call_probe.py` counts a run's git calls by phase.
+
+- fix(sessions): `@SESSION_END <name>` naming another session that is not the sender's own worker is refused and ends nothing, and every `@SESSION_END` line in a script is applied; a leader's script closing `swarm_smoke_w12` and `speed_probe` kept only the last line and ended the leader's own session.
+
+- feat(swarm): a swarm worker's footer runs under a profiler, and one that takes over 5 s writes the calls it spent its time in under its line in the worker's timing log; swarm_smoke_w13's footers took 20-55 s inside agy's sandbox and under a second from a console.
+
+- feat(swarm): a swarm worker's harness run (or any run with LLM_HARNESS_TIMING=1) appends one line to `<shared>/swarm/<worker>.timing.log` (or `timing.log` in the harness's home) with Python's start, the time before the run, the run, the footer and what came after; agy reported 45-60 s per worker command while the run's own RUN TIME, which leaves out the footer, said 12-16 s. New hand-run probes `tests/probes/harness_speed_probe.py` (profiles one run) and `tests/probes/sandbox_timing_probe.py` (times Python, git and PowerShell from inside an agent's sandbox).
+
+- fix(swarm): a leader's @PING lists its running workers with what each does now, how many scripts it finished, about how long each took, and how long to wait before calling it stuck; over SSHFS a worker's scripts took about 50 s each and a leader called a working worker stuck after 3 minutes.
+- fix(messages): a message nearly the same (85% alike, or equal once case and punctuation are set aside) as one its receiver has not read yet, from the same sender within 30 minutes, is that message and is not queued again; an antigravity worker that sent its slow @MESSAGE again reached its leader twice.
+
+- fix(context): in the experimental context mode a run that outlives the hold time (20 s) writes what it has and then holds the rest again, so its footer is still paged within what is left of the host's limit; before, it streamed the rest, and a 25-second @L1_REFRESH run printed a 38 KB footer of which the chat saw a 2 KB preview. `tests/l1_refresh_size_test.py` checks @L1_REFRESH runs, with and without a spill, stay under 25,000 characters.
+
+- test(context): `tests/context_parity_test.py` runs the same chat in the classic and the experimental context mode and fails when any section, tag, note or knowledge entry the classic chat received never reaches the experimental one (in its runs or through @MORE), so a part of the output that the experimental mode drops shows up without anyone remembering to look for it.
+- fix(run): a @RUN output line cut at 400 characters now says how many it lost, and the omitted middle of a long output says how to read it; before, a cut line looked whole.
+
+- fix(swarm): an antigravity worker's `--swarm-run` loop starts hidden through explorer's desktop shell (`desktop_shell_launch`, shared with the desk tabs), outside the leader's Antigravity process tree, and writes its own log, environment and process id; started from the leader's agy command it died with its agy after the first harness script every time (w7 to w10), while the same loop started from a console ran the whole task. The direct start stays as the fallback.
+
+- feat(swarm): an antigravity worker runs as one persistent agy process in stream-json mode (`--input-format stream-json --output-format stream-json`): the leader's prompt is its first turn, a turn that ends before the worker reported to its leader gets another turn, agy ending on its own is resumed on its conversation in a new process (3 times at most), and each command the worker ran and each turn's end are written to its log. `LLM_HARNESS_AGY_STREAM=0` goes back to the `-p` restart loop. A live probe (`tests/probes/agy_stream_probe.py`, agy 1.5.30) ran two turns with an 11-second foreground command, and a resume, on one process.
+
+- fix(context): in the experimental context mode, cut results a chat has not read with @MORE stay saved (a later cut joins them instead of replacing them), and every finished run opens with an UNREAD line until they are read.
+
+- fix(role): a contributor's checkout of the harness stays a contributor on a branch with no upstream (every trust checkpoint branch): their committed harness memory is looked for on any remote branch, not only the upstream, so chats there no longer lose the project's notes and tree hashes to an empty memory folder in the harness home.
+
+- fix(role): `--role contributor|user|auto <folder>` reads the two words right after `--role`, so it also works when sent from a chat as `@DESK --role ...`, where the desk adds options of its own and the command gave only its usage line.
+
+- fix(swarm): the `--swarm-run` loop starts agy on a hidden console of its own, since swarm_smoke_w9 (started outside any job) still vanished with its loop right after a harness script finished in the foreground; if agy ends its console's processes, the loop now survives to log it and continue the worker.
+
+- fix(swarm): on Windows a swarm worker is started outside the job of the command that opened it (`CREATE_BREAKAWAY_FROM_JOB`, falling back to the old start when the job refuses), since swarm_smoke_w7 and w8 vanished with their loop a few seconds after their first script; the worker's log says which way it started.
+
+- fix(swarm): the `--swarm-run` loop also continues an antigravity worker whose run ended silently after a harness script, before it reported to its leader (seen with swarm_smoke_w7, which stopped after its handshake), and every stop of the loop now writes its reason and the host exit code to the worker's log.
+
+- feat(swarm): an antigravity worker runs under the harness's own `--swarm-run` loop. `agy -p` moves each harness command to the background and exits without showing the AI its output, so after such a run the loop resumes the worker's conversation with that script's saved output in the prompt (or asks for the same script again, answered from its saved output), until a run ends normally, the worker is paused or closed, or 60 continues.
+
+- fix(swarm): an antigravity worker's sandbox Allow rules now cover the repository's shared git folder as well as the worktree's own. With only the worktree's, git could not read the shared config and the harness waited 30s for its shared state lock and failed, so the worker never claimed its session.
+
+- fix(desk): a desk run whose output is too long for the prompt hook (Claude Code saves a hook's text over about 10 KB to a file the chat cannot read) shows only its heading there and stays unseen, so the chat's next harness run shows it whole in its footer.
+
+- fix(swarm): the `--log-file` path given to an antigravity worker is absolute (it was relative to the leader's folder while agy ran in the worktree, so agy could not write it), and the conversation id to resume is also looked for in the worker's output log, where agy's log goes when that file cannot be written.
+
+- fix(swarm): an antigravity worker writes agy's own log (`--log-file`, next to its output log). When `agy -p` backgrounds the worker's slow first harness run and exits before the worker claims its session, a message to it resumes the conversation that log names, asking it to send its first script again in the foreground. The worker prompt now asks every host to run harness commands in the foreground and never end a reply while one is running.
+
+- fix(git): in a git worktree where `git rev-parse` fails (an antigravity swarm worker on an SSHFS drive), the harness reads the worktree's `.git` file to find its git folder instead of trying to create `.git/llm_harness` inside a file and dying with WinError 5; it says so with git's error. A git folder path with spaces is no longer split apart.
+
+- feat(messages): `@UNSEND` on a message already read asks the user (in auto-shell, y or n in the desk tab running `--unsend <session> <id>`); on y it is taken back and its reader told to disregard it. An unread one still needs no confirmation.
+
+- feat(messages): `@UNSEND <id> | last | all` takes back a message no one has read and ends the wait on it; it runs before the wait lock, so an auto-shell chat held by a wait (which only BREAK typed at a terminal could end) frees itself.
+- fix(context): in the experimental context mode, an output whose footer alone nearly fills the budget (a chat's first run with the full rules; 86 KB seen in a rewound chat) has its results cut to nothing for @MORE and its last standing rules moved to lead the next run, instead of passing the host's limit whole.
+
+- fix(swarm): from an Antigravity trial: a worker that died before claiming its session is reported with its log's last lines, and a message to it is refused before it is queued (its wait latched the leader until BREAK); `@HELP SWARM` gives the leader's path; the trust refusal names `@DESK --trust <session>`.
+
+- feat(menu): menu 7 item 6 steps session surgery off, shadow, on, apart from item 5 (the experimental context mode).
+
+- feat(context): session-surgery shadow also measures ordinary Claude Code auto-shell chats, read-only, at each prompt's hook; `--session-surgery report` counts chats apart from swarm workers; a live chat is never trimmed.
+
+- feat(swarm): the session compactor has its own switch, `--session-surgery off|shadow|on|report`, split from the experimental context mode; shadow, the default, logs at each claude-code worker wake what a cut would save and resumes the original session, so the cut can be judged from normal swarm use without a second model watching.
+
+- feat(context): the new context mechanism is an opt-in experimental mode, off by default: `--experimental-context on|off` (per machine, menu 7 item 5) switches on the held and paged agent-mode output with @MORE, the user's notes on each prompt's first run, and the swarm compactor; with it off the harness behaves as before.
+
+- feat(output): no agent-mode output passes the host's limit any more: results that would are cut at a line with an OUTPUT CUT note, the footer stays whole, and the new @MORE directive pages the rest (never answered as a replay); a second handshake no longer spools the brief twice, and brief parts ride only on a script run's footer, never on a hook command's output.
+- fix(notes): the user's notes print on each prompt's first run instead of hiding behind the compact L1 anchor; only standing rules that never change ride on compaction awareness, and the per-turn hook texts (Claude Code, OpenCode, --new-turn) now say what the next run really brings.
+
+- fix(rules): every rule heading in workflow_commands.txt uses the em dash; 24 of them (L1-Script, L1-Routines, the cases, roles and expandable rules) used a plain hyphen, which a live worker noticed in its brief.
+
+- fix(footer): script numbers are shared by every session of a project, so a footer line (NUMBERS SKIPPED) names the numbers other sessions took since this session's last script, and the compaction rule counts a jump as a sign of lost history only without that line; a live worker saw 1311 then 1314 for that reason alone.
+
+- fix(brief): the once-per-chat workflow brief carries only the [L1-Harness] rule of the chat's own mode; a live claude-code worker got the hand-pasted chat's rule, with its fixed 11-part reply, three parts before the agent rule that replaces it.
+- fix(swarm): a worker's watcher window waits up to 30 seconds for the worker to reach the roster instead of saying "No worker named ..." when @SPLIT opens it first.
+
+- fix(output): in agent mode each harness output stays under the host's tool-output limit (Claude Code shows only a 2 KB preview past about 30,000 characters, so a new chat's 86-113 KB first output never delivered its rules): the syntax card and the workflow move to a spool and come in parts before later runs' footers; the output is held and written once at the end, and a run still going after 20 seconds spills what it has and streams the rest.
+- test(desk): the desk TUI test turns off the 1.5-second answer delay (LLM_HARNESS_DESK_ARM=0), which broke eight of its scripted-key checks.
+
+- feat(experiments): context_edit_probe.py compact runs the harness's own swarm_compact on a real Claude Code session; it passed on the owner's machine: the compacted copy resumed, kept its facts and followed only the newest rules print.
+
+- feat(desk): the chat's recommended review answer also shows in the desk tab's bottom bar ('THE CHAT RECOMMENDS c'), next to the keys.
+
+- feat(swarm): before a claude-code worker is woken, the harness resumes it on a copy of its session with the old standing-rule prints cut (when 20,000+ characters piled up or the cache is cold), keeping the original; the worker's trust follows the copy and its next run prints the rules in full. LLM_HARNESS_NO_COMPACT=1 turns it off.
+
+- feat(trust): a chat can recommend the review's answer with '@DESK --recommend <k|c|p|d> | <why>'; --trust review prints it, and the desk tab shows it under the yellow key guide and marks that key; the recommendation belongs to one checkpoint, so a later one never inherits it.
+
 - fix(git): in a user's clone of the harness, the checkout's tracked .llm_harness/tokens.json no longer blocks @GIT_BRANCH and other branch switches as an uncommitted change; the guard now counts both the clone's memory folder and .llm_harness as the harness's own memory.
 
 - fix(desk): a key typed in the first 1.5s a script shows in the desk tab (the tab rises over what the user was typing) is not taken as y, n or a review answer; the instant retry after a failed run is offered only for programs that ask at the console (ssh, sudo and the like) and never after a harness refusal, so a refused plain command no longer reads as a missed password.

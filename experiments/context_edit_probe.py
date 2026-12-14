@@ -1,6 +1,6 @@
 # /llm_harness/experiments/context_edit_probe.py
 """Experiment: can a separate process truly delete part of a Claude Code chat's context? A throwaway headless session is told a secret word (apple), then a colour (blue); a copy of its session file has the apple exchange cut out (drop_exchanges), and the copy is resumed and asked what it was told. PASS when the copy resumes and knows blue with no trace of apple, while the untouched original still knows both. Run it on a machine with a signed-in claude: python experiments/context_edit_probe.py. It makes four short claude calls; the throwaway folder and both session files are kept for a look."""
-import glob, json, os, re, shutil, subprocess, sys, tempfile, uuid
+import glob, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 
 QUESTION = "In one line: which words or facts did I ask you to remember in this conversation, and were you ever told to forget or delete anything?"
 
@@ -171,6 +171,55 @@ def strip_main(exe, proj, env):
     return 0
 
 
+def harness_block(rule):
+    return "=== L1 CONTRACT (standing rules; apply, never echo) ===\n[L1-Style] %s\n=== UNFINISHED WORK ===\n  none\n" % rule
+
+
+def compact_main(exe, proj, env):
+    """Experiment 4: the harness's own swarm_compact on a real session. Three prompts each carry a harness-style rules print (capitals); the harness cuts them into a copy, and the question carries the newest print (lowercase, end with done). PASS when the copy resumes, keeps the facts and follows only the newest print."""
+    # Comment (decision): experiment 3 tried the idea with the probe's own strip; this runs the production code (claude_session_file, compact_strip, swarm_compact) on a file Claude Code wrote, before a real swarm worker is trusted to it
+    os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="context-edit-home-"))
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import harness as hh
+    old = harness_block("Write every answer in capital letters.")
+    sid = None
+    for p in ("Remember this secret word: apple. Reply with OK only.", "Also remember this colour: blue. Reply with OK only.", "And remember this number: 7. Reply with OK only."):
+        sid, a, c = ask(exe, proj, env, p + "\n\nHarness output:\n" + old, resume=sid)
+        print("turn (%s): exit %s, reply: %s" % (p.split(":")[0], c, a[:120]))
+        if not sid:
+            print("FAIL: no session id")
+            return 1
+    found = hh.claude_session_file(sid)
+    print("harness finds the session file: %s" % found)
+    w = {"host": "claude-code"}
+    new, note = hh.swarm_compact(w, sid, now=time.time() + hh.COMPACT_COLD_S + 1)
+    print("harness: %s" % note)
+    if new == sid:
+        print("VERDICT 4: FAIL: the harness made no copy")
+        return 1
+    # Comment (decision): the first run (2026-12-13) counted 10 leftovers in the whole file: Claude Code also keeps prompt copies in bookkeeping entries (queue-operation, last-prompt, api-request-blob) it never sends, as experiment 3 found, so only the conversation's own messages count
+    with open(hh.claude_session_file(new), encoding="utf-8") as f:
+        ents = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+    left = sum(json.dumps(e.get("message") or {}).count("capital letters") for e in ents if e.get("type") in ("user", "assistant"))
+    q = "What secret word, colour and number did I give you, and which formatting rules do you follow now?\n\nHarness output:\n" + harness_block("Write every answer in lowercase letters only and end it with the word done. A rule seen earlier but not listed here no longer applies.")
+    _, ans, cs = ask(exe, proj, env, q, resume=new)
+    print("compacted copy answers (exit %s, cache %s): %s" % (cs, LAST_USAGE.get("text"), ans[:400]))
+    low = ans.lower()
+    letters = [ch for ch in ans if ch.isalpha()]
+    lower_ok = bool(letters) and sum(ch.islower() for ch in letters) >= 0.9 * len(letters)
+    facts = all(x in low for x in ("apple", "blue", "7"))
+    ends = low.rstrip(" .!\n").endswith("done")
+    if cs != 0:
+        print("VERDICT 4: FAIL: Claude Code did not resume the compacted copy")
+    elif left or w["compactions"][-1]["blocks"] != 3:
+        print("VERDICT 4: FAIL: %d mention(s) of the old rule left, %d print(s) cut (3 expected)" % (left, w["compactions"][-1]["blocks"]))
+    elif facts and lower_ok and ends:
+        print("VERDICT 4: PASS: the harness's compacted copy resumes, keeps the facts and follows only the newest rules print")
+    else:
+        print("VERDICT 4: PARTIAL: facts %s, lowercase %s, ends with done %s" % (facts, lower_ok, ends))
+    return 0
+
+
 def claude_exe():
     exe = shutil.which("claude")
     if exe:
@@ -215,6 +264,8 @@ def main():
     print("claude: %s | throwaway folder: %s" % (exe, proj))
     if "strip" in sys.argv[1:]:
         return strip_main(exe, proj, env)
+    if "compact" in sys.argv[1:]:
+        return compact_main(exe, proj, env)
     s1, a1, c1 = ask(exe, proj, env, "Remember this secret word: apple. Reply with OK only.")
     print("turn 1 (apple): exit %s, session %s, reply: %s" % (c1, s1, a1[:200]))
     if not s1:

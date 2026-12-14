@@ -30,7 +30,26 @@ What the results teach:
 - Changing early history makes the next call pay again for the cached start of the conversation.
 - Other hosts are not tried yet (Codex keeps JSONL sessions, OpenCode V2 a SQLite database, agy unknown).
 
-## Design for the first feature (not built yet)
+## Built: the swarm compactor (feature/context-surgery)
+
+When a claude-code worker's run has ended and its leader's message wakes it, `swarm_wake` first calls `swarm_compact`: it copies the worker's session file with every standing-rules print (`=== L1 CONTRACT ...` up to the next `===` header) cut from harness outputs and prompts, a one-line mark left in each place, and the AI's own turns untouched. It does this only when it pays: at least 20,000 characters to cut, or the session idle for 5 minutes, when the cache has expired anyway. The copy gets its own session id and is resumed; the original stays. `swarm_compact_move` moves the worker's trust to the copy and clears its rules anchor, so the worker's first run in the copy prints the rules in full: the rules move from all over the history to its end. Other hosts are not compacted yet. `LLM_HARNESS_NO_COMPACT=1` turns it off.
+
+Experiment 4 (`context_edit_probe.py compact`, 2026-12-13) ran this production code on a session Claude Code wrote on the owner's machine: three prompts each carrying a harness-style rules print (capitals), `swarm_compact` cut all three into a copy, and the copy, resumed with the newest print (lowercase, end with "done"), answered "secret word: apple. colour: blue. number: 7. ... done". PASS. Its cache figures match experiment 3 (20,038 read, 8,590 written).
+
+Not yet: cutting stale exchanges (old file reads, finished side tasks), and a real swarm worker woken on a compacted copy (its trust moving and its first run printing the rules in full are covered only by tests so far).
+
+## Auto-shell chats: what rides on compaction awareness (2026-12-13)
+
+**Opt-in, off by default:** all of this section runs only in the experimental context mode, switched per machine with `harness.py --experimental-context on` (or off; menu 7, settings, item 5). With it off, the harness behaves as before: output streams as it comes and the user's notes hide behind the compact L1 anchor. The swarm compactor, the one part that edits a model's context, has its own switch, `--session-surgery off|shadow|on` (owner 2026-12-13): watching an edited worker with a second model costs too much, so the default, shadow, only measures. At each claude-code worker wake it works out what a cut would remove and logs it to `~/.llm_harness/session_surgery_log.jsonl` (prints and characters cut, history size, the context size from the last usage, idle time, whether it would pay), then resumes the original session; ordinary Claude Code auto-shell chats are measured the same way at each prompt's hook (logged as chats, never trimmed: the live host keeps its history in memory and only appends to the file); `--session-surgery report` sums workers and chats up apart. Switch it on once the log shows the cut is worth it.
+
+An interactive chat cannot be compacted by the harness, so it relies on Claude Code's own compaction. The owner's split: only standing rules that never change ride on compaction awareness; everything that can change reaches the chat by itself, whether or not the chat notices a lost output.
+
+- **Compaction-aware (static):** the unchanged standing rules. They print in full once, then as the one-line [L1-Compact] anchor; they come back in full on a chat's first run, after Claude Code's compact hook (`compacted_reason`), on @L1_REFRESH, or after 80 turns. The syntax card and the workflow are static too: a first output that would pass the host's limit spools them and later runs carry them in parts (`page_output`).
+- **Delivered regardless (dynamic):** the goal and the user's notes print on each prompt's first run (notes no longer hide behind the anchor); a new or changed rule prints marked [CHANGED] or [NEW]; session state, checkpoint, trust, unfinished work and numbers skipped by other sessions print on every run.
+- **No output passes the host's limit:** in agent mode a run's output is held and written once at the end. When it would still pass the budget (25,000 characters, under Claude Code's ~30,000), its results are cut at a line with an OUTPUT CUT note, the footer (all of the above) stays whole, and @MORE pages the rest; @MORE is never answered as a replay (`cut_results`, `print_more`, tests/more_test.py).
+- **Within one prompt** the goal, notes and unchanged rules print only on its first run; a compaction in the middle of a prompt is caught by Claude Code's compact hook, which makes the next run print them again. Hosts without such a hook still rely on the chat noticing.
+
+## Design for the first feature
 
 A compactor for swarm workers: when a worker's run has ended and before its leader's message wakes it (`swarm_wake`), the harness makes a copy of the worker's session file with:
 

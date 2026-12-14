@@ -105,7 +105,7 @@ export default Plugin.define({
       event.prompt.text += "\n\nMODE: auto-shell (this folder is a Terminal-Only project: " + root + ")";
       event.prompt.text += "\n\n--- Terminal-Only briefing ---\n" + briefing +
         "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  @'<script>'@ | " + HARNESS_CMD +
-        "  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt prints the full standing rules; follow them, and answer the user in plain prose.";
+        "  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt brings the standing rules this chat needs (unchanged ones stay as one compact line until a compaction); follow them, and answer the user in plain prose.";
     });
     await ctx.shell.hook("create.before", (event: any) => {
       event.env.LLM_HARNESS_AGENT = "1";

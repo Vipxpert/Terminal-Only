@@ -81,6 +81,9 @@ def main():
     ws2 = clone(base, bare, "ownerclone", "owner@x")
     out = run(ws2, home, 5, "@GIT_STATUS")
     check("memory this identity committed on the upstream makes a contributor without a pinned account", "your own copy" not in out, out)
+    git(ws2, "checkout", "-q", "-b", "trust/local-checkpoint")
+    out = run(ws2, home, 7, "@GIT_STATUS")
+    check("and it stays a contributor on a local branch with no upstream (a trust checkpoint)", "your own copy" not in out, out)
 
     plain = os.path.join(base, "plain")
     subprocess.run(["git", "init", "-q", plain])

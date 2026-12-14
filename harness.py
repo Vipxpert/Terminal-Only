@@ -5,6 +5,8 @@
 # Install: save next to workflow_commands.txt in one folder (e.g. ~/.llm_harness), then run:
 #   python harness.py --workspace "<project folder>"
 import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, contextlib, subprocess, warnings, atexit, functools
+# when this run's phases began, for run_timing_log
+RUN_MARKS = {"import": time.time()}
 
 VERSION = "3.20"
 WORKSPACE_NOTES_DIR = ".llm_harness"
@@ -880,7 +882,7 @@ def check_files(changed, pre):
 # ---------------------------------------------------------------- Stage: Payload parser
 
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
-              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @SIDE "
+              "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
               "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
@@ -940,6 +942,9 @@ def parse_payload(txt):
         elif d == "SCOPE_END":
             P["scope_end"] = arg.strip() or True
         elif d == "SESSION_END":
+            # Comment (workaround): a leader's script with '@SESSION_END swarm_smoke_w12 | discard' and '@SESSION_END speed_probe' kept only the last line, which named no worker of it, so it ended the leader's own session (2026-12-14); the earlier lines are kept and each is applied
+            if P.get("session_end"):
+                P.setdefault("session_end_more", []).append(P["session_end"])
             P["session_end"] = arg.strip() or True
         elif d == "CHAT_LINK":
             P["chat_link"] = arg.strip()
@@ -1209,6 +1214,10 @@ def parse_payload(txt):
             P["handshake"] = True
         elif d == "CONTEXT":
             P["context"] = True
+        elif d == "MORE":
+            P["more"] = True
+        elif d == "UNSEND":
+            P.setdefault("unsends", []).append(arg.strip() or "last")
         elif d == "MSG_ACK":
             P["msg_acks"].append(arg)
         elif d == "WAIT_MSG":
@@ -1971,9 +1980,29 @@ def run_undo(spec, state):
 
 # ---------------------------------------------------------------- Stage: Git
 
+GIT_READS = ("rev-parse", "rev-list", "status", "for-each-ref", "remote", "config", "symbolic-ref", "worktree", "log", "diff", "ls-files", "check-ignore", "merge-base", "show-ref")
+
+
 def run_git(args):
+    # Comment (workaround): swarm_smoke_w14 (2026-12-14): a worker's footer on an SSHFS drive asked git 29 times, about 0.65 s each, the same question up to 4 times; while the footer prints, a read is answered once and any other git command (a commit, a fetch) drops what was kept
+    cache = _FOOTER_GIT[0]
+    key = ("git",) + tuple(args)
+    if cache is not None:
+        if args and args[0] in GIT_READS and not (args[0] == "config" and "--get" not in args) and not (args[0] == "remote" and "get-url" not in args) and not (args[0] == "worktree" and "list" not in args):
+            if key in cache:
+                return cache[key]
+        else:
+            cache.clear()
+            key = None
+    t0 = time.time()
     rc, out, err = run_tool(["git"] + list(args))
-    return (127 if rc is None else rc), out.strip("\n"), (err.strip() if rc is not None else "git not found")
+    res = (127 if rc is None else rc), out.strip("\n"), (err.strip() if rc is not None else "git not found")
+    # Comment (workaround): swarm_smoke_w15 (2026-12-14): after the footer stopped repeating git reads, 12 calls still took 20-24 s inside agy's sandbox, about 1.7 s each on average, so a worker's log names which calls were slow
+    if "git_times" in RUN_MARKS:
+        RUN_MARKS["git_times"].append((time.time() - t0, " ".join(args)[:90], rc))
+    if cache is not None and key is not None:
+        cache[key] = res
+    return res
 
 def git_blockers():
     names = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "index.lock")
@@ -2603,8 +2632,12 @@ def desk_deliver_done_runs(host, already_ids):
         if not plain:
             continue
         mins = int((now - float(done.get("at") or now)) // 60)
-        print("=== THE USER RAN AT THEIR TERMINAL, %s: the chat's script %s, approved with y in its desk tab (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", item_id))
-        print("\n".join("  | " + l for l in plain[-400:]))
+        head = "=== THE USER RAN AT THEIR TERMINAL, %s: the chat's script %s, approved with y in its desk tab (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", item_id)
+        body = "\n".join("  | " + l for l in plain[-400:])
+        if not user_runs_fit(head, body):
+            continue
+        print(head)
+        print(body)
         done["seen"] = (done.get("seen") or []) + [host]
         save_json(p, done)
 
@@ -2614,15 +2647,43 @@ def show_user_runs(fresh, host):
     # Comment (decision): the owner pasted every --trust review and own script back into the chat by hand, and the chat's own tools cannot read their terminal (2026-12-07); the output is kept at the end of each user run and shown here once per chat
     for r in fresh:
         mins = int((time.time() - float(r["at"])) // 60)
-        print("=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what")))
-        print("\n".join("  | " + l for l in r.get("lines") or []))
+        head = "=== THE USER RAN AT THEIR TERMINAL, %s: %s (its output, so they need not paste it) ===" % ("%d min ago" % mins if mins else "just now", r.get("what"))
+        body = "\n".join("  | " + l for l in r.get("lines") or [])
+        if not user_runs_fit(head, body):
+            continue
+        print(head)
+        print(body)
         if host:
             r["seen"] = (r.get("seen") or []) + [host]
 
 
+USER_RUNS_ROOM = None
+
+
+def user_runs_fit(head, body):
+    """Whether a user run's output fits what the prompt hook has room for (USER_RUNS_ROOM, None outside the hook). One that does not gets its heading and a note, and stays unseen, so the next harness run's footer, which is paged like any output, shows it whole."""
+    # Comment (workaround): Claude Code saves a hook's text over about 10 KB to a file the chat may not read (2026-12-13: a desk read of a swarm worker's log came back as an 11.5 KB prompt hook and was marked seen, so the chat never saw it)
+    global USER_RUNS_ROOM
+    if USER_RUNS_ROOM is None:
+        return True
+    n = len(head) + len(body) + 2
+    if n > USER_RUNS_ROOM:
+        print(head)
+        print("  | (its output, %d characters, is too long for the prompt hook: your next harness run shows it whole)" % len(body))
+        USER_RUNS_ROOM = max(0, USER_RUNS_ROOM - len(head) - 120)
+        return False
+    USER_RUNS_ROOM -= n
+    return True
+
+
+def footer_lean():
+    """True in a swarm worker's run: its footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' branches), since inside agy's sandbox on an SSHFS drive every git call cost 1-4 s (swarm_smoke_w16, 2026-12-14)."""
+    return bool(os.environ.get("LLM_HARNESS_SWARM_WORKER"))
+
+
 def parked_rows():
     """Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls."""
-    if MODE != "git":
+    if MODE != "git" or footer_lean():
         return []
     # Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
     tracked = set(l.strip() for l in run_git(["for-each-ref", "--format=%(upstream:short)", "refs/heads"])[1].splitlines() if l.strip())
@@ -4304,11 +4365,12 @@ def run_command(cmd, timeout, shell, explicit=True):
     out = (raw or b"").decode("utf-8", "replace")
     lines = norm_nl(out).rstrip("\n").split("\n") if out.strip() else []
     if len(lines) > RUN_HEAD + RUN_TAIL:
-        shown = lines[:RUN_HEAD] + ["  ... %d lines omitted ..." % (len(lines) - RUN_HEAD - RUN_TAIL)] + lines[-RUN_TAIL:]
+        shown = lines[:RUN_HEAD] + ["  ... %d lines omitted (to read them, send the command again with its output in a project file and @PROBE that file) ..." % (len(lines) - RUN_HEAD - RUN_TAIL)] + lines[-RUN_TAIL:]
     else:
         shown = lines
+    # Comment (decision): a line cut at 400 characters lost its end with no sign (seen 2026-12-13: a backlog line read with sed looked whole), so a cut line says how much it lost
     for l in shown:
-        print("  " + l[:400])
+        print("  " + l[:400] + (" ...[%d more characters on this line; @PROBE the file, or cut the line in the command]" % (len(l) - 400) if len(l) > 400 else ""))
     print("  [exit %s | %.1fs]" % (code, time.time() - start))
     record_run(cmd, code)
     if code != 0:
@@ -5702,10 +5764,17 @@ class OutputTee:
     """Copies everything printed during a run, so the output can be replayed when the same script is pasted again."""
     def __init__(self, stream):
         self.stream, self.parts = stream, []
+        # what a spill already wrote: the parts it took and their size on screen, so the rest of the run is paged within what is left of the host's limit
+        self.sent, self.spent = 0, 0
         # Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
         self.color, self.pending = os.environ.get("LLM_HARNESS_COLOR") == "1", ""
 
     def write(self, s):
+        lock = getattr(self, "lock", None)
+        if lock is not None:
+            with lock:
+                self.parts.append(s)
+                return len(s) if self.held else self.stream.write(s)
         self.parts.append(s)
         if not self.color:
             return self.stream.write(s)
@@ -5725,8 +5794,218 @@ class OutputTee:
     def text(self):
         return "".join(self.parts)
 
+    def hold(self, limit=None):
+        """Agent mode: keep the run's output until release(), so it can be paged under the host's tool-output limit; a run still going after HOLD_MAX_S seconds spills what it has and streams the rest, so a host that stops a long run still gets its output."""
+        if self.color:
+            return
+        import threading
+        self.lock, self.held = threading.Lock(), True
+        self.hold_s = hold_max_s() if limit is None else limit
+        self._arm()
+
+    def _arm(self):
+        import threading
+        t = threading.Timer(self.hold_s, self.spill)
+        t.daemon = True
+        t.start()
+
+    def spill(self):
+        """A run still going: the once-per-chat sections printed so far go to the spool (the whole run's size is not known yet), the rest is written, and the run's later output is held again, so its footer is still paged within what is left of the host's limit."""
+        # Comment (workaround): 2026-12-13: a 25-second @L1_REFRESH run spilled at HOLD_MAX_S and then streamed, so its 38 KB footer (every standing rule) passed the host's limit and the chat got a 2 KB preview; the output after a spill is held again and paged like any finished run
+        with self.lock:
+            if self.held:
+                self._page(force=True, part=False)
+                self._arm()
+
+    def release(self):
+        """Write held output once, paged by page_output: the parts a new chat only needs once (syntax card, workflow) move to a spool when the whole would pass the limit, and the spool's next part rides on a later run that has room."""
+        lock = getattr(self, "lock", None)
+        if lock is None:
+            return
+        with lock:
+            if self.held:
+                self.held = False
+                self._page(force=False, part=self.spent == 0)
+
+    def _page(self, force, part):
+        text = "".join(self.parts[self.sent:])
+        self.sent = len(self.parts)
+        # Comment (constraint): the host's limit is on the whole tool output, so what a spill already wrote counts against it; the floor keeps room for the footer's session lines
+        budget = max(6000, OUTPUT_BUDGET - self.spent)
+        try:
+            path = spool_path()
+            data = load_json(path, {}) or {}
+            spool = data.get("text", "")
+            shown, rest = page_output(text, spool, budget=budget, force=force, part=part)
+            # Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
+            shown, more = (shown, None) if force else cut_results(shown, budget)
+            # Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
+            pending = "" if force else data.get("more", "")
+            if pending and "\n=== MORE (" not in shown:
+                first = shown.find("\n") + 1
+                shown = shown[:first] + "=== UNREAD: %d characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n" % len(pending) + shown[first:]
+            if not force:
+                shown, late = split_footer_rules(shown, budget)
+                if late:
+                    rest = late + rest
+            if rest != spool or more is not None:
+                data.update(text=rest, at=time.time())
+                if more is not None:
+                    data["more"] = pending + "=== (the results cut from a later run) ===\n" + more if pending else more
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                save_json(path, data)
+        except Exception:
+            shown = text
+        self.spent += len(shown)
+        self.stream.write(shown)
+        self.stream.flush()
+
     def __getattr__(self, name):
         return getattr(self.stream, name)
+
+
+# Comment (decision): Claude Code keeps a tool output over about 30,000 characters in a file and shows the model only a 2 KB preview, so a new chat's first run (syntax card, workflow and the rules footer, 86-113 KB) never reached it: a swarm worker ran with no rules (live test, 2026-12-13); each output now stays under OUTPUT_BUDGET, and what can wait comes in parts
+OUTPUT_BUDGET = 25000
+HOLD_MAX_S = 20
+
+
+def hold_max_s():
+    """How long a run's output is held before what it has is written (LLM_HARNESS_HOLD_MAX_S overrides it, for tests)."""
+    try:
+        return float(os.environ.get("LLM_HARNESS_HOLD_MAX_S") or HOLD_MAX_S)
+    except ValueError:
+        return HOLD_MAX_S
+OUTPUT_DEFER = ("=== SYNTAX CARD", "=== WORKFLOW AND RULES")
+
+
+def experimental_context_path():
+    return os.path.join(home_dir(), "experimental_context.json")
+
+
+def experimental_context():
+    """The experimental context mode, OFF by default, switched per machine with --experimental-context on|off (menu 7): agent-mode output held and paged under the host's limit (the brief in parts, results cut for @MORE) and the user's notes on each prompt's first run instead of behind the compact L1 anchor; it changes only what the harness prints (the swarm compactor, which edits a worker's context, has its own switch: session_surgery). LLM_HARNESS_EXPERIMENTAL_CONTEXT=1 or 0 overrides it (tests)."""
+    # Comment (decision): owner 2026-12-13: still experimental, so not the default; a switch to try it, the classic behaviour otherwise
+    env = os.environ.get("LLM_HARNESS_EXPERIMENTAL_CONTEXT")
+    if env is not None and env != "":
+        return env.lower() in ("1", "on", "true", "yes")
+    try:
+        return bool((load_json(experimental_context_path(), {}) or {}).get("on"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def experimental_context_cli():
+    """User-only command: harness.py --experimental-context [on | off]. Switches the experimental context mode for every project on this machine."""
+    args = sys.argv[1:]
+    i = args.index("--experimental-context")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    if word not in ("", "on", "off"):
+        print("usage: harness.py --experimental-context [on | off]")
+        return
+    if word:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(experimental_context_path(), {"on": word == "on", "at": time.time()})
+    print("EXPERIMENTAL CONTEXT MODE IS %s on this machine (every project): %s" % ("ON" if experimental_context() else "OFF",
+          "agent-mode outputs are held and kept under the host's limit (the brief in parts, results cut for @MORE) and the user's notes print on each prompt's first run" if experimental_context() else "the classic behaviour; --experimental-context on tries the new one"))
+
+
+def spool_path():
+    key = re.sub(r"[^\w.-]+", "-", host_session_id() or CURRENT_SESSION or "chat")
+    return os.path.join(home_dir(), "spool", key + ".json")
+
+
+def page_output(text, spool, budget=OUTPUT_BUDGET, force=False, part=True):
+    """One run's output kept under budget: when it is over, its once-per-chat sections (OUTPUT_DEFER, each up to the next '=== ' line) go to the front of the spool and a note takes their place; when there is room, the spool's next part (whole lines) goes in before the footer. -> (the text to show, the spool left)."""
+    note_at = None
+    if len(text) > budget or force:
+        kept, moved, deferring = [], [], False
+        for ln in text.splitlines(True):
+            if ln.startswith("=== "):
+                deferring = ln.startswith(OUTPUT_DEFER)
+                if deferring and note_at is None:
+                    note_at = len(kept)
+            (moved if deferring else kept).append(ln)
+        if moved:
+            # Comment (invariant): a second handshake (menu 1 again, @HANDSHAKE) defers the same sections; the spool keeps one copy
+            if "".join(moved) not in spool:
+                spool = "".join(moved) + spool
+            kept.insert(note_at, "=== BRIEF HELD BACK: the syntax card and the workflow (%d characters) would push this output past the host's limit (about 30,000 characters, past which only a short preview reaches you), so they come in parts with your next runs; the standing rules are in this output's footer ===\n" % len("".join(moved)))
+            text = "".join(kept)
+    foot = text.rfind("\n=== THIS SESSION:")
+    room = budget - len(text) - 400
+    # Comment (decision): a part rides only on a script run's own footer; a hook command (--new-turn) or a handshake has none, and its output goes elsewhere (the host's hook context)
+    if part and spool and room > 1500 and note_at is None and foot >= 0:
+        foot += 1
+        part = spool[:room]
+        if len(part) < len(spool) and "\n" in part:
+            part = part[:part.rfind("\n") + 1]
+        spool = spool[len(part):]
+        head = "=== BRIEF, CONTINUED (held back to keep each output under the host's limit; %s) ===\n" % ("%d characters still come with your next runs" % len(spool) if spool else "this is its last part")
+        text = text[:foot] + head + part + ("" if part.endswith("\n") else "\n") + text[foot:]
+    return text, spool
+
+
+MORE_PART = 18000
+
+
+def cut_results(text, budget=OUTPUT_BUDGET):
+    """A finished run's output still over budget after page_output: its results are cut at a line so the footer (goal, notes, changed rules, session state) always arrives whole, and the rest waits for @MORE. -> (the text to show, the cut rest, or None when nothing was cut)."""
+    # Comment (decision): owner 2026-12-13: what changes must reach the chat without relying on it noticing a lost output; past the host's limit Claude Code shows a 2 KB preview of the whole output, footer included, so the results give way instead
+    if len(text) <= budget:
+        return text, None
+    foot = text.rfind("\n=== THIS SESSION:")
+    if foot < 0:
+        return text, None
+    head, tail = text[:foot + 1], text[foot + 1:]
+    # Comment (decision): a chat's first run of a prompt carries the full standing rules, about 24,000 characters in the footer alone (a rewound chat's first output reached 86 KB, 2026-12-13); the results then give way entirely rather than push the whole output past the host's limit
+    room = max(0, budget - len(tail) - 600)
+    keep = head[:room]
+    if "\n" in keep:
+        keep = keep[:keep.rfind("\n") + 1]
+    if not keep.strip():
+        keep = head.split("\n", 1)[0] + "\n"
+    rest = head[len(keep):]
+    note = "=== OUTPUT CUT: this run's results go on for %d more characters (%d lines), saved for this chat; send @MORE in your next script for the next part (past the host's limit, about 30,000 characters, an output reaches you only as a short preview) ===\n" % (len(rest), rest.count("\n"))
+    return keep + note + tail, rest
+
+
+def split_footer_rules(text, budget=OUTPUT_BUDGET):
+    """A finished output still over budget once its results are cut: the last standing rules of its footer's L1 CONTRACT block (whole lines) move to the spool, so they lead the next run's output, and a line says so. -> (the text to show, the moved rules or '')."""
+    if len(text) <= budget:
+        return text, ""
+    foot = text.rfind("\n=== THIS SESSION:")
+    start = text.find("\n=== L1 CONTRACT", max(foot, 0))
+    if foot < 0 or start < 0:
+        return text, ""
+    body = text.find("\n", start + 1) + 1
+    end = text.find("\n=== ", body)
+    end = len(text) if end < 0 else end + 1
+    lines = text[body:end].splitlines(True)
+    over, moved = len(text) - budget + 400, []
+    while lines[3:] and sum(len(l) for l in moved) < over:
+        moved.insert(0, lines.pop())
+    if not moved:
+        return text, ""
+    late = "".join(moved)
+    note = "=== RULES CONTINUED: the last %d standing rule line(s) (%d characters) did not fit under the host's limit; they lead your next run's output (BRIEF, CONTINUED): read them before acting ===\n" % (len(moved), len(late))
+    return text[:body] + "".join(lines) + note + text[end:], "=== STANDING RULES, CONTINUED (the end of the L1 CONTRACT above) ===\n" + late
+
+
+def print_more():
+    """@MORE: the next part, up to MORE_PART characters at a line, of the results cut_results saved for this chat."""
+    path = spool_path()
+    data = load_json(path, {}) or {}
+    more = data.get("more", "")
+    if not more:
+        print("\n=== MORE: nothing waits; no run's results were cut ===")
+        return
+    part = more[:MORE_PART]
+    if len(part) < len(more) and "\n" in part:
+        part = part[:part.rfind("\n") + 1]
+    data["more"] = more[len(part):]
+    save_json(path, data)
+    print("\n=== MORE (%s) ===" % ("%d characters still wait: send @MORE again" % len(data["more"]) if data["more"] else "this is the last part"))
+    print(part.rstrip("\n"))
 
 RUNS_KEEP = 50
 
@@ -5905,6 +6184,7 @@ def touch_session(P):
                     rc, n, _ = run_git(["rev-list", "--count", "%s..HEAD" % h["head"]])
                     moved = "%s new commit(s) on %s" % (n, br) if rc == 0 and br == h.get("branch") else "the checkout moved from %s at %s to %s at %s" % (h.get("branch"), h["head"][:7], br, now[1][:7])
                     print("=== SINCE THE HANDOFF: %s; check them before trusting the brief ===" % moved)
+        SESSION_GAP["prev"], SESSION_GAP["now"] = rec.get("last_script"), P["id"]
         rec["last_active"], rec["last_script"] = time.time(), P["id"]
         rec["runs"] = rec.get("runs", 0) + 1
         rec["idle_runs"] = rec.get("idle_runs", 0) + 1 if idle_script(P) else 0
@@ -6166,7 +6446,8 @@ def unfinished_work_lines(reg, current):
     # Comment (decision): the owner wants the footer to say which session has unfinished, in-progress or uncommitted work, with its name, aim and chat address (2026-12-09); outside git mode there is no commit to compare with, so nothing is shown
     if MODE != "git":
         return []
-    rc, out, _ = run_git(["status", "--porcelain", "--untracked-files=normal"])
+    # Comment (workaround): a worker's footer asks the same -uall status the dirty signal asks, so the footer's cache answers it; a new untracked folder then lists its files instead of one folder line
+    rc, out, _ = run_git(["status", "--porcelain", "-uall" if footer_lean() else "--untracked-files=normal"])
     dirty = []
     for l in (out.splitlines() if rc == 0 else []):
         p = l[3:].split(" -> ")[-1].strip().strip('"')
@@ -6183,10 +6464,15 @@ def unfinished_work_lines(reg, current):
         held.update(pend)
         if why:
             work[n] = why
-    roster = load_json(swarm_path(), {}) or {}
+    roster = {} if footer_lean() else (load_json(swarm_path(), {}) or {})
+    # Comment (workaround): a leader's roster keeps every worker it ever opened (14 on the owner's drive, 2026-12-14) and asking git about each branch cost about 0.65 s apiece there, so one ref listing says which branches still exist
+    heads = None
+    if any(w.get("branch") for w in roster.values()):
+        rc, out, _ = run_git(["for-each-ref", "--format=%(refname)", "refs/heads"])
+        heads = set(out.splitlines()) if rc == 0 else None
     for wn, w in roster.items():
         br = w.get("branch") or ""
-        if br and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] == 0:
+        if br and (("refs/heads/" + br) in heads if heads is not None else run_git(["rev-parse", "--verify", "--quiet", "refs/heads/" + br])[0] == 0):
             ahead = run_git(["rev-list", "--count", "HEAD.." + br])[1].strip()
             if ahead not in ("", "0"):
                 work.setdefault(wn, []).append("swarm worker of %s: %s commit(s) on %s not merged (@GIT_MERGE %s)" % (w.get("leader") or "?", ahead, br, br))
@@ -6206,7 +6492,7 @@ UNFINISHED_NONE = "=== UNFINISHED WORK: none (no session holds changed files, wa
 def unfinished_report(current=None):
     """The unfinished-work report: the UNFINISHED_HEAD block of unfinished_work_lines, or UNFINISHED_NONE when nothing is unfinished; '' outside git mode or a project."""
     # Comment (constraint): a project need not have a .llm_harness folder in it, so being inside a git work tree is what says this is a project to report on
-    if MODE != "git" or run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0:
+    if MODE != "git" or (not footer_lean() and run_git(["rev-parse", "--is-inside-work-tree"])[0] != 0):
         return ""
     try:
         rows = unfinished_work_lines(load_json(sessions_path(), {}) or {}, current)
@@ -6588,6 +6874,10 @@ def wake_waiters(reg, holder, freed):
         if name != holder and hits:
             print("  [WAKE] session %s was waiting on %s%s: open that chat so it resumes (its next run says [UNBLOCKED])" % (name, ", ".join("/" + h for h in hits[:4]), chat_link(name)))
 
+def session_end_other_refusal(name, me):
+    return "  [SESSION END REFUSED] '%s' is another session, not this one (%s) and not a worker this session opened: @SESSION_END ends only the sender's own session or its own swarm workers, so nothing was ended; that chat ends its own session, or the user does" % (name, me)
+
+
 def apply_scope_change(P):
     """@SCOPE / @SCOPE_END / @SESSION_END: update this session's write scope, refusing overlaps, and log the change for the other sessions."""
     me = P["session"]
@@ -6597,15 +6887,31 @@ def apply_scope_change(P):
     with state_lock():
         reg = load_json(sessions_path(), {})
         # Comment (decision): closing a worker reuses @SESSION_END (decision 8 of docs/plan.md, no new command); it is decided here against the roster, never at parse time, so '@SESSION_END done' and the like still end the sender's own session as before
+        roster = load_json(swarm_path(), {}) or {}
+        for extra in P.pop("session_end_more", None) or []:
+            ew, _, eopt = (extra if isinstance(extra, str) else "").partition("|")
+            ew = ew.strip()
+            ewk = roster.get(ew) if ew else None
+            if ewk and ewk.get("leader") == me and ewk.get("state") in ("running", "paused", "closed"):
+                swarm_close(reg, me, ew, discard=eopt.strip().lower() == "discard")
+            elif ew and ew != me and (ew in reg or ew in roster):
+                print(session_end_other_refusal(ew, me))
+            else:
+                print("  [SESSION END NOT APPLIED] '@SESSION_END %s': only one @SESSION_END that ends this session counts, and the last one in the script decides" % extra)
         word = P["session_end"].strip() if isinstance(P["session_end"], str) else ""
         word, _, opt = word.partition("|")
         word = word.strip()
-        worker = (load_json(swarm_path(), {}) or {}).get(word) if word else None
+        worker = roster.get(word) if word else None
         # Comment (decision): a worker closed before is still this leader's worker: '@SESSION_END <it>' tidies its worktree and branch (swarm_close) and would otherwise fall through and end the leader's own session
         if worker and worker.get("leader") == me and worker.get("state") in ("running", "paused", "closed"):
             swarm_close(reg, me, word, discard=opt.strip().lower() == "discard")
             P["session_end"] = None
             # Comment (invariant): with no @SCOPE or @SCOPE_END in the script there is nothing more to do here; going on reached the @SCOPE branch with no scope and crashed (the owner's first real close, 2026-12-08)
+            if not P["scope_end"] and not P.get("scope"):
+                return
+        elif word and word != me and (word in reg or word in roster):
+            print(session_end_other_refusal(word, me))
+            P["session_end"] = None
             if not P["scope_end"] and not P.get("scope"):
                 return
         rec = reg.setdefault(me, {})
@@ -7159,6 +7465,7 @@ SWARM_CAP = 2
 SWARM_PROMPT = ("You are swarm worker {name}, opened by the leader session {leader} of a Terminal-Only project. Your folder is its own git worktree on branch {branch}. "
                 "Your task: {aim}. Brief from the leader: {brief}\n"
                 "Work only through the harness, as its rules say. First send exactly this script with your shell tool, and nothing before it:\n{script}\n"
+                "A harness run can take a minute or more (a network drive, a first start): run every harness command in the foreground, blocking until it prints its output, never as a background command, and never end your reply while one is still running.\n"
                 "Then do the task, committing verified work with @GIT_COMMIT on your branch. When the task is done or you are blocked, send @MESSAGE {leader} | <what you did and what is left> | wait none, and end your reply.")
 
 
@@ -7213,7 +7520,7 @@ def swarm_gate(reg, me, host, paths):
     if MODE != "git":
         return "workers need git, since each gets its own worktree and branch"
     if not trust_for(me):
-        return "only a chat the user trusted at the terminal (--trust) opens workers, since a worker works under that trust"
+        return "only a chat the user trusted at the terminal (--trust) opens workers, since a worker works under that trust: send '@DESK --trust %s' (the user answers y in the desk tab), then send this @SPLIT again" % me
     if host not in CONFORMANCE_HOSTS:
         return "no host named %s (hosts: %s)" % (host, ", ".join(sorted(CONFORMANCE_HOSTS)))
     verdict = ((load_json(os.path.join(home_dir(), "conformance.json"), {}) or {}).get(host) or {}).get("verdict")
@@ -7281,6 +7588,19 @@ def swarm_lean(template, host):
     return template[:i] + ["--strict-mcp-config", "--mcp-config", mcp, "--settings", st] + template[i:]
 
 
+def desktop_shell_launch(exe, args, cwd, show=1, env=None):
+    """Start a program through explorer.exe's desktop shell window, so it runs in the user's interactive session outside the calling process's tree and job; show is ShellExecute's window state (1 shown, 0 hidden). -> True when the shell took it."""
+    # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
+    if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
+        return False
+    ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', [int]$env:_DESK_SHOW) } else { exit 1 }"
+    e = dict(os.environ if env is None else env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=cwd, _DESK_SHOW=str(int(show)))
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _watch_pid_path(name):
     """Where a running watcher records its process id (the combined one under _all), so an opener reuses it rather than opening a second."""
     return os.path.join(SHARED_DIR, "swarm", (name or "_all") + ".watch.json")
@@ -7300,15 +7620,7 @@ def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None,
         return subprocess.Popen(args, env=env, creationflags=flags, **kw)
 
     def _explorer_launch(exe, args):
-        # Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
-        if os.name != "nt" or os.environ.get("LLM_HARNESS_HOME"):
-            return False
-        ps = "$h = 0; $d = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]$h, 1); if ($d) { $d.Document.Application.ShellExecute($env:_DESK_EXE, $env:_DESK_ARGS, $env:_DESK_CWD, 'open', 1) } else { exit 1 }"
-        e = dict(env, _DESK_EXE=exe, _DESK_ARGS=subprocess.list2cmdline(args), _DESK_CWD=ws)
-        try:
-            return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+        return desktop_shell_launch(exe, args, ws, 1, env)
 
     wt = shutil.which("wt") if allow_wt else None
     if wt:
@@ -7370,6 +7682,15 @@ def win_launch_tab(group, title, cmd, ws, env=None, allow_wt=True, wait_fn=None,
         return _popen(cmd, 0x00000010 | 0x00000200, **desk_show_window()).pid
     except OSError:
         return None
+
+
+SWARM_WATCH_GRACE_S = 30
+
+
+def swarm_watch_waits(hist, once, t0, now=None):
+    """A watcher started for a worker not on the roster yet keeps looking for SWARM_WATCH_GRACE_S seconds: the leader opens it right after the worker starts, before the roster is saved."""
+    # Comment (order): @SPLIT opens the watcher before save_json(swarm_path()), so the window said "No worker named ..." and stayed useless (seen twice, 2026-12-13)
+    return not once and not os.path.isfile(hist) and (time.time() if now is None else now) - t0 < SWARM_WATCH_GRACE_S
 
 
 def _watch_spawn(name, ws):
@@ -7434,6 +7755,21 @@ def swarm_watch_status(w, rd, inflight):
     if pid_alive(w.get("pid")):
         return "working: thinking, last activity %ds ago" % ago
     return "idle: its run ended; waits for a leader message (%ds)" % ago
+
+
+def swarm_pace_line(w, now=None):
+    """A leader's line on one worker: what it does now and how long its scripts take, so a slow worker is not taken for a stuck one."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): over SSHFS each worker script took 45 to 56 s and the whole task about 4.5 minutes; the leader saw no new script for 3 minutes, called the worker stuck and stopped checking, though it reported a minute later
+    now = time.time() if now is None else now
+    rd = os.path.join(w.get("git_dir") or "", "llm_harness", "runs")
+    infl = load_json(os.path.join(w.get("git_dir") or "", "llm_harness", "inflight.json"), {}) or {}
+    marks = sorted(os.path.getmtime(os.path.join(rd, f)) for f in (os.listdir(rd) if os.path.isdir(rd) else []) if f.endswith(".json") and not f.startswith("side_"))
+    status = swarm_watch_status(w, rd, infl)
+    begun = w.get("resumed") or w.get("started") or (marks[0] if marks else now)
+    if not marks:
+        return "%s; no script finished yet, %ds after it started (a first script, the handshake, can take a minute or more)" % (status, now - begun)
+    each = max(1.0, (marks[-1] - begun) / len(marks))
+    return "%s; %d script(s) finished, about %ds each including its thinking, the last %ds ago: before calling it stuck, wait at least %ds with no new script" % (status, len(marks), each, now - marks[-1], max(120, 3 * each))
 
 
 def swarm_watch_all_open(roster):
@@ -7712,7 +8048,7 @@ def desk_queue_review():
     item = desk_queued_same(session, "@DESK --trust review")
     if item is None:
         item = desk_cmd_item(session, ws, ["--trust", "review"], "--trust review")
-        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself" % session)
+        print("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat %s'; it shows every commit made until the user answers it, so never send one yourself; say which answer fits this work with '@DESK --recommend <k|c|p|d> | <why>' (shown under its keys)" % session)
     desk_open(session, ws)
     return item
 
@@ -8015,12 +8351,77 @@ def desk_item_summary(item):
     return ("'%s': " % aim if aim else "") + ("; ".join(bits) or "reads only")
 
 
+REVIEW_RECOMMEND_KEYS = ("k", "c", "p", "d")
+
+
+def parse_recommend(args):
+    """'--recommend <k|c|p|d> | <why>' -> (key, why), or None when it is not one of the review's single-key answers."""
+    m = re.match(r"\s*--recommend\s+(\S+)\s*(?:\|\s*(.*))?$", args or "", re.S)
+    if not m or m.group(1).lower() not in REVIEW_RECOMMEND_KEYS:
+        return None
+    return m.group(1).lower(), (m.group(2) or "").strip()
+
+
+def recommend_path():
+    return os.path.join(home_dir(), "review_recommend.json")
+
+
+def branch_head(branch):
+    rc, out, _ = run_git(["rev-parse", "--verify", "-q", "refs/heads/" + branch])
+    return out.strip() if rc == 0 else ""
+
+
+def save_recommendation(tkey, branch, rkey, why, session, head=""):
+    """Keep the chat's recommended answer for one checkpoint branch and the commit it was given for; a new checkpoint has a new branch, and a later commit a new head, so an old recommendation never shows on either."""
+    data = load_json(recommend_path(), {}) or {}
+    data[tkey] = {"branch": branch, "key": rkey, "why": why, "session": session, "at": time.time(), "head": head}
+    os.makedirs(home_dir(), exist_ok=True)
+    save_json(recommend_path(), data)
+
+
+def review_recommendation(tkey, branch):
+    rec = (load_json(recommend_path(), {}) or {}).get(tkey) or {}
+    if rec.get("branch") != branch or rec.get("key") not in REVIEW_RECOMMEND_KEYS:
+        return None
+    # Comment (invariant): a recommendation is for the commits the chat had made when it gave it; one saved before a later commit would show under work it never saw
+    return rec if not rec.get("head") or rec["head"] == branch_head(branch) else None
+
+
+def desk_recommend(P, args):
+    """@DESK --recommend <k|c|p|d> | <why>: the chat says which answer it recommends for the waiting --trust review; the review shows it under its keys, and the user still chooses. Nothing is queued."""
+    # Comment (decision): the owner pressed p (push) out of habit on a checkpoint that should only have been kept (2026-12-13), and asked for the AI's recommended option under the review's key guide
+    got = parse_recommend(args)
+    if not got:
+        print("  [REFUSED] @DESK %s: write '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard). Nothing changed." % args)
+        return False
+    cp = ((load_json(trust_path(), {}) or {}).get(trust_key()) or {}).get("checkpoint")
+    if not cp:
+        print("  [REFUSED] @DESK --recommend: this project has no checkpoint to review. Nothing changed.")
+        return False
+    head = branch_head(cp["branch"])
+    # Comment (workaround): the owner answered a review before the chat's '@DESK --recommend' arrived; that script waited for the keep, then saved its words on the new, still empty checkpoint, and the next review showed them under different work (three times, 2026-12-14)
+    if not head or head == cp.get("base_sha"):
+        print("  [NOT RECOMMENDED] %s has no commit to review yet: the review this was meant for has ended (the user already answered it), so nothing was saved; recommend again after your next commit" % cp["branch"])
+        return False
+    save_recommendation(trust_key(), cp["branch"], got[0], got[1], P.get("session") or "", head)
+    print("  [RECOMMENDED] the review of %s now shows '%s' as your recommendation%s; the user still chooses" % (cp["branch"], got[0], (": " + got[1]) if got[1] else ""))
+    return True
+
+
 def desk_is_review(item):
     """True for a queued --trust review, whose choices the desk tab takes as single keys."""
     return list(item.get("argv") or [])[:2] == ["--trust", "review"]
 
 
 DESK_REVIEW_KEYS = ("k", "c", "p", "d", "r", "m", "x")
+DESK_REC = {}
+
+
+def desk_review_hint(item):
+    """The bottom bar's words for a waiting review: its keys, and the chat's recommended one when it gave one (the listing above may be scrolled off)."""
+    # Comment (decision): the owner asked for the recommendation in the bottom bar too (2026-12-13), the line the eye lands on before pressing a key
+    rec = DESK_REC.get(item.get("id"))
+    return "k, c, p or d answers it here, y opens the whole review" + (" | THE CHAT RECOMMENDS %s" % rec[0] if rec else "")
 
 
 def desk_review_choices(text):
@@ -8047,18 +8448,26 @@ def desk_review_rows(item):
         text = subprocess.run([sys.executable, os.path.abspath(__file__), "--workspace", ws, "--trust", "review"], env=env, cwd=ws, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         return [paint("  (the review could not be listed here: %s; y runs it and asks at this console)" % e, "33")]
-    rows = []
+    rows, rec = [], None
     for line in text.replace("\r", "").splitlines():
         if "to choose:" in line or line.startswith("=== THIS SESSION"):
             break
+        m = re.match(r"\s*RECOMMENDED by chat (\S*): (\S+) \| ?(.*)$", line)
+        if m:
+            rec = (m.group(2), m.group(3).strip())
+            continue
         if line.strip() and not line.startswith("==="):
             rows.append(paint_line("  " + line))
     choices = desk_review_choices(text)
     if not choices:
         return rows + [paint("  (nothing to choose here: y runs the review, n drops it)", "2")]
     rows.append(paint("  ANSWER HERE WITH ONE KEY (no y first):", "1;33"))
+    if rec:
+        rows.append(paint("  the chat recommends %s%s" % (rec[0], (": " + rec[1]) if rec[1] else ""), "1;33"))
+    DESK_REC[item.get("id")] = rec
     for k, what in choices:
-        rows.append(paint("    %-6s %s%s" % (k, what, "  (asks for the number)" if " " in k else ""), "1;36"))
+        mark = rec and k == rec[0]
+        rows.append(paint("    %-6s %s%s%s" % (k, what, "  (asks for the number)" if " " in k else "", "   <- recommended" if mark else ""), "1;33" if mark else "1;36"))
     rows.append(paint("    y      the whole review at this console, as before; n drops it", "2"))
     return rows
 
@@ -8072,6 +8481,8 @@ def desk_send_cmd(P, args):
         argv, err = [], str(e)
     else:
         err = ""
+    if argv[:1] == ["--recommend"]:
+        return desk_recommend(P, args)
     if err or not argv or not argv[0].startswith("--") or any(a.split("=")[0] in ("--workspace", "--desk") for a in argv):
         print("  [REFUSED] @DESK %s: give the harness's own options, starting with -- and without --workspace (the desk adds this project)%s. Nothing was sent." % (args, (": " + err) if err else ""))
         return False
@@ -8134,7 +8545,7 @@ def desk_watch_close(session):
         pass
 
 
-DESK_ARM_S = 1.5
+DESK_ARM_S = float(os.environ.get("LLM_HARNESS_DESK_ARM") or 1.5)
 
 
 def desk_key_too_soon(st, now=None):
@@ -9526,7 +9937,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     elif running:
         bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
     elif target:
-        bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], "k, c, p or d answers it here, y opens the whole review" if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
+        bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], desk_review_hint(target["item"]) if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
         bar = paint(" %d script(s) wait for you (off-screen) — press g to jump to it " % len(waiting), "1;7;33")
     elif st.get("note"):
@@ -10293,6 +10704,9 @@ def swarm_watch_cli():
         if name:
             if name not in roster:
                 hist = os.path.join(SHARED_DIR, "swarm", name + ".history.txt")
+                if swarm_watch_waits(hist, once, t0):
+                    time.sleep(0.5)
+                    continue
                 print(open(hist, encoding="utf-8").read() if os.path.isfile(hist) else "No worker named %s on this project's swarm roster." % name)
                 return
             tracks.setdefault(name, _WatchTrack(name))
@@ -10358,7 +10772,7 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     except Exception:
         pass
     if host == "antigravity" and not override:
-        note = agy_allow_harness([wt["git_dir"]])
+        note = agy_allow_harness(swarm_agy_dirs(wt))
         if note:
             print("  " + note)
     import hashlib, uuid
@@ -10381,10 +10795,16 @@ def swarm_launch(reg, me, name, aim, brief, host, wt):
     env["LLM_HARNESS_SWARM_TOKEN"] = token
     log = os.path.join(SHARED_DIR, "swarm", name + ".log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
+    host_log = None
+    if host == "antigravity" and not override:
+        host_log = os.path.abspath(os.path.join(os.path.dirname(log), name + ".agy.log"))
+        cmd[1:1] = ["--log-file", host_log]
     roster = load_json(swarm_path(), {}) or {}
     entry = {"leader": me, "aim": aim, "host": host, "worktree": wt["path"], "git_dir": wt["git_dir"], "branch": wt["branch"], "log": log, "started": time.time(), "leader_ws": os.path.abspath("."),
              "leader_messages": os.path.abspath(messages_path()), "worker_messages": os.path.join(wt["git_dir"], "llm_harness", "messages.json")}
-    pid, err = swarm_spawn(cmd, wt["path"], env, log)
+    if host_log:
+        entry["host_log"] = host_log
+    pid, err = swarm_spawn_host(name, "" if override else host, cmd, wt["path"], env, log)
     entry.update(pid=pid, state="running") if pid else entry.update(pid=None, state="failed", error=err)
     if pid:
         entry["watch_pid"] = swarm_watch_open(name, entry)
@@ -10499,21 +10919,548 @@ SWARM_RESUME = {"claude-code": ["claude", "-p", "--resume", "{session}", "{promp
 SWARM_RESUME_PROMPT = "New messages from your swarm leader {leader} are waiting. Send a harness script as session {name} (for example @LIST_DIR /) to read them in its footer, then go on with your task and report back with @MESSAGE {leader} | ... | wait none."
 
 
+# Comment (decision): the owner, 2026-12-13: rules reprinted on every harness run pile up in a worker's history long before the host's own compaction comes, so before a wake the harness cuts the old prints out of a copy and resumes that; the newest run prints the rules again at the end, where the cache is cold anyway (docs/context-surgery.md, experiment 3)
+COMPACT_L1_RE = re.compile(r"^=== L1 CONTRACT \(standing rules[^\n]*\n(?:(?!===)[^\n]*(?:\n|$))*", re.M)
+COMPACT_MARK = "(standing rules cut here by the harness's compactor; the newest harness run prints them)\n"
+COMPACT_MIN_CHARS = 20000
+COMPACT_COLD_S = 300
+
+
+def claude_session_file(sid):
+    """The session file Claude Code keeps for a session id, or None."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    hits = glob.glob(os.path.join(root, "projects", "*", "%s.jsonl" % sid))
+    return hits[0] if hits else None
+
+
+def compact_strip(lines, rx, mark, new_id):
+    """Cut every match of rx out of the user side of a Claude Code history (typed prompts and tool results, where harness output lands), leaving mark in its place; the AI's own turns stay whole (their thinking is signed); every sessionId becomes new_id. -> (lines, blocks cut, characters cut)."""
+    n, chars = [0], [0]
+
+    def cut(s):
+        def one(m):
+            n[0] += 1
+            chars[0] += len(m.group(0)) - len(mark)
+            return mark
+        return rx.sub(one, s)
+
+    out = []
+    for l in lines:
+        if not l.strip():
+            continue
+        e = json.loads(l)
+        msg = e.get("message")
+        if e.get("type") == "user" and isinstance(msg, dict):
+            c = msg.get("content")
+            if isinstance(c, str):
+                msg["content"] = cut(c)
+            elif isinstance(c, list):
+                for b in c:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "text":
+                        b["text"] = cut(b.get("text", ""))
+                    elif b.get("type") == "tool_result":
+                        tc = b.get("content")
+                        if isinstance(tc, str):
+                            b["content"] = cut(tc)
+                        elif isinstance(tc, list):
+                            for x in tc:
+                                if isinstance(x, dict) and x.get("type") == "text":
+                                    x["text"] = cut(x.get("text", ""))
+        if "sessionId" in e:
+            e["sessionId"] = new_id
+        out.append(json.dumps(e, ensure_ascii=False))
+    return out, n[0], chars[0]
+
+
+SURGERY_MODES = ("off", "shadow", "on")
+
+
+def session_surgery_path():
+    return os.path.join(home_dir(), "session_surgery.json")
+
+
+def session_surgery_log_path():
+    return os.path.join(home_dir(), "session_surgery_log.jsonl")
+
+
+def session_surgery():
+    """The swarm compactor's switch, per machine (--session-surgery off|shadow|on): shadow, the default, measures at each claude-code worker wake what a compaction would cut and logs it, but resumes the original session; on resumes the trimmed copy; off does nothing. LLM_HARNESS_SESSION_SURGERY overrides it (tests)."""
+    # Comment (decision): owner 2026-12-13: editing a worker's context is the one experimental part a test cannot judge, and watching it with a second model is too costly, so it first only measures during normal swarm use
+    env = (os.environ.get("LLM_HARNESS_SESSION_SURGERY") or "").lower()
+    if env in SURGERY_MODES:
+        return env
+    try:
+        mode = (load_json(session_surgery_path(), {}) or {}).get("mode")
+    except (OSError, ValueError, AttributeError):
+        mode = None
+    return mode if mode in SURGERY_MODES else "shadow"
+
+
+def session_context_tokens(lines):
+    """The context the host last sent for a Claude Code session, in tokens, from the last assistant message's usage (input, cache read and cache write), or None."""
+    for l in reversed(lines):
+        try:
+            u = ((json.loads(l).get("message") or {}).get("usage") or {}) if l.strip() else {}
+        except (ValueError, AttributeError):
+            continue
+        if u:
+            return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return None
+
+
+def session_surgery_report(path=None):
+    """What the shadow and real compactions measured so far: wakes, how many a compaction would have paid on, characters cut, and their share of the history."""
+    path = path or session_surgery_log_path()
+    recs = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f if l.strip()]
+    except (OSError, ValueError):
+        pass
+    if not recs:
+        return "SESSION SURGERY LOG: empty; each claude-code swarm worker's wake adds a line (mode now %s)" % session_surgery()
+    wakes = [r for r in recs if r.get("kind", "worker") == "worker"]
+    chats = [r for r in recs if r.get("kind") == "chat"]
+    out = ["SESSION SURGERY LOG (%s, mode now %s): %d swarm worker wake(s) of %d worker(s), %d ordinary chat prompt(s) of %d chat(s); %d in shadow, %d trimmed for real" % (
+        path, session_surgery(), len(wakes), len({r.get("worker") or "?" for r in wakes}), len(chats), len({r.get("worker") or "?" for r in chats}),
+        sum(1 for r in recs if r.get("mode") == "shadow"), sum(1 for r in recs if r.get("done")))]
+    for label, group in (("swarm workers", wakes), ("ordinary chats", chats)):
+        if not group:
+            continue
+        worth = [r for r in group if r.get("worth")]
+        cut = sum(r.get("chars") or 0 for r in worth)
+        hist = sum(r.get("history_chars") or 0 for r in worth)
+        out.append("  %s: a compaction would have paid on %d of %d: %d characters of old rule prints cut (about %d tokens), %s of those histories" % (
+            label, len(worth), len(group), cut, cut // 4, ("%.0f%%" % (100.0 * cut / hist)) if hist else "an unknown share"))
+    for r in recs[-10:]:
+        out.append("  %s %s %s %s: %d print(s), %d characters of %s, context %s tokens, idle %ds%s" % (
+            time.strftime("%m-%d %H:%M", time.localtime(r.get("at") or 0)), r.get("mode"), r.get("kind", "worker"), r.get("worker") or "?", r.get("blocks") or 0, r.get("chars") or 0,
+            r.get("history_chars") or "?", r.get("context_tokens") if r.get("context_tokens") is not None else "?", int(r.get("idle") or 0), " (would pay)" if r.get("worth") else ""))
+    return "\n".join(out)
+
+
+def session_surgery_log(rec):
+    try:
+        os.makedirs(home_dir(), exist_ok=True)
+        with open(session_surgery_log_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+
+
+def session_surgery_chat(hid, name=None, now=None):
+    """At each prompt of an ordinary Claude Code auto-shell chat (the --new-turn hook): measure, read-only, what a cut of old standing-rule prints would remove from its session and log it (kind chat). A live chat is never trimmed: the host holds its history in memory and only appends to the file, so a copy would only matter once resumed by hand. Silent; never raises."""
+    # Comment (decision): owner 2026-12-13: shadow data should come from everyday solo chats too, not only from swarm worker wakes
+    try:
+        mode = session_surgery()
+        if mode == "off" or not hid or (os.environ.get("LLM_HARNESS_AGENT") or "") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT"):
+            return None
+        src = claude_session_file(hid)
+        if not src:
+            return None
+        with open(src, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        _out, n, chars = compact_strip(lines, COMPACT_L1_RE, COMPACT_MARK, hid)
+        idle = (now if now is not None else time.time()) - os.path.getmtime(src)
+        rec = {"at": time.time(), "mode": mode, "kind": "chat", "worker": name or "chat " + hid[:8], "session": hid, "blocks": n, "chars": chars,
+               "history_chars": sum(len(l) for l in lines), "context_tokens": session_context_tokens(lines), "idle": round(idle),
+               "worth": bool(n) and (chars >= COMPACT_MIN_CHARS or idle >= COMPACT_COLD_S), "done": False}
+        session_surgery_log(rec)
+        return rec
+    except Exception:
+        return None
+
+
+def session_surgery_cli():
+    """User-only command: harness.py --session-surgery [off | shadow | on | report]."""
+    args = sys.argv[1:]
+    i = args.index("--session-surgery")
+    word = args[i + 1].lower() if len(args) > i + 1 and not args[i + 1].startswith("--") else ""
+    if word == "report":
+        print(session_surgery_report())
+        return
+    if word not in ("",) + SURGERY_MODES:
+        print("usage: harness.py --session-surgery [off | shadow | on | report]")
+        return
+    if word:
+        os.makedirs(home_dir(), exist_ok=True)
+        save_json(session_surgery_path(), {"mode": word, "at": time.time()})
+    mode = session_surgery()
+    print("SESSION SURGERY IS %s on this machine: %s" % (mode.upper(), {
+        "off": "a woken swarm worker resumes its own session and nothing is measured",
+        "shadow": "each claude-code worker wake measures what a compaction would cut and logs it (--session-surgery report), but resumes the original session",
+        "on": "a woken claude-code worker resumes on a copy of its session with old standing-rule prints cut, the original kept for a rollback"}[mode]))
+
+
+def swarm_compact(w, sid, now=None, name=None):
+    """Before a claude-code worker is resumed, by the session-surgery switch: shadow measures what a compaction would cut and logs it, on resumes a copy of its session with the old standing-rule prints cut when that pays (enough cut, or the cache has gone cold anyway), off does nothing. The original stays for a rollback. -> (the session id to resume, a note or None)."""
+    mode = session_surgery()
+    if w.get("host") != "claude-code" or os.environ.get("LLM_HARNESS_NO_COMPACT") or mode == "off":
+        return sid, None
+    src = claude_session_file(sid)
+    if not src:
+        return sid, None
+    import uuid
+    try:
+        with open(src, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        new = str(uuid.uuid4())
+        out, n, chars = compact_strip(lines, COMPACT_L1_RE, COMPACT_MARK, new)
+    except (OSError, ValueError) as e:
+        return sid, "not compacted: %s" % e
+    idle = (now if now is not None else time.time()) - os.path.getmtime(src)
+    # Comment (decision): each cut makes the host process the history after the first cut again, once (experiment 3: 8,411 tokens written against 110), so it waits for a batch worth that, unless the cache has expired anyway
+    worth = bool(n) and (chars >= COMPACT_MIN_CHARS or idle >= COMPACT_COLD_S)
+    rec = {"at": time.time(), "mode": mode, "kind": "worker", "worker": name or w.get("name"), "session": sid, "blocks": n, "chars": chars, "history_chars": sum(len(l) for l in lines),
+           "context_tokens": session_context_tokens(lines), "idle": round(idle), "worth": worth, "done": worth and mode == "on"}
+    session_surgery_log(rec)
+    if mode == "shadow":
+        return sid, ("shadow: a compaction would cut %d standing-rule print(s), %d of %d characters%s; resumed on the original (--session-surgery report sums them up)" % (
+            n, chars, rec["history_chars"], "" if worth else ", too little to pay yet") if n else None)
+    if not worth:
+        return sid, None
+    dst = os.path.join(os.path.dirname(src), new + ".jsonl")
+    with open(dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    w.setdefault("compactions", []).append({"from": sid, "to": new, "at": time.time(), "blocks": n, "chars": chars})
+    return new, "compacted: %d standing-rule print(s) cut (%d characters) into a copy, session %s; the original %s is kept" % (n, chars, new, sid)
+
+
+def swarm_compact_move(name, w, old, new):
+    """The worker's trust and harness session follow it to the compacted copy: trust names the new host session, and the session forgets its rules anchor, so the next run prints the rules in full."""
+    # Comment (invariant): trust is per host chat; the copy is the same worker made by the harness itself, so its trust moves with it rather than sending the user a --trust prompt for every wake
+    key = os.path.normcase(os.path.realpath(w.get("worktree") or ""))
+    rec = (load_json(trust_path(), {}) or {}).get(key)
+    if rec and rec.get("host_session_id") == old:
+        rec["host_session_id"] = new
+        save_trust(key, rec)
+    reg = load_json(sessions_path(), {}) or {}
+    if name in reg:
+        for k in ("l1_anchor", "l1_token", "turn_seen", "l1_shown_full"):
+            reg[name].pop(k, None)
+        reg[name]["l1_compact_turns"] = 0
+        reg[name]["host_session_id"] = new
+        reg[name]["compacted_reason"] = "COMPACTED: the harness cut the old standing-rule prints out of this worker's history, so the rules print in full again"
+        save_json(sessions_path(), reg)
+
+
 def swarm_spawn(cmd, cwd, env, log):
     """Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why)."""
     # Comment (constraint): CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the shells the host starts for its tool calls share one hidden console instead of each opening a window (the owner saw no window open during three real worker runs, 2026-12-08); elsewhere a new session makes the worker its own process group for pid_stop
-    detach = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
-    try:
-        with open(log, "ab") as lf:
-            return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach).pid, None
-    except OSError as e:
-        return None, str(e)
+    if os.name != "nt":
+        tries = [({"start_new_session": True}, "")]
+    else:
+        # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w7, w8): the worker's loop and its agy vanished together, with nothing in its log, a few seconds after its first harness script, around the leader's next command; the leader's own host likely runs its commands in a job that ends their processes, so the worker is started outside that job when the job allows it (CREATE_BREAKAWAY_FROM_JOB), and its log says which way it started
+        tries = [({"creationflags": 0x08000000 | 0x00000200 | 0x01000000}, "[swarm] started outside the job of the command that opened it\n"),
+                 ({"creationflags": 0x08000000 | 0x00000200}, "[swarm] that job refused a start outside it (%s), so this worker runs inside it: if the job ends with that command, the worker stops with it\n")]
+    why = ""
+    for detach, note in tries:
+        try:
+            with open(log, "ab") as lf:
+                if note:
+                    lf.write((note % why if "%s" in note else note).encode("utf-8"))
+                    lf.flush()
+                return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, **detach).pid, None
+        except OSError as e:
+            why = str(e)
+    return None, why
+
+
+SWARM_CONTINUE_PROMPT = ("Your last run ended while your last harness script was still running in the background, so you never saw its output. "
+                         "Send that same script again, word for word: the harness answers at once with its saved output. Then go on with your task as session {name}, "
+                         "and when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_CONTINUE_OUTPUT_PROMPT = ("{why} Here is its output{cut}:\n"
+                                "{output}\n"
+                                "Read it as that script's result and go on with your task as session {name}; when it is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_CONTINUE_WHY_BACKGROUND = "Your last run ended while your harness script {id} was still running in the background, so you never saw its output. It has finished."
+SWARM_CONTINUE_WHY_ENDED = "Your last run ended right after your harness script {id}, before you reported back to your leader {leader}."
+SWARM_CONTINUE_OUTPUT_MAX = 12000
+SWARM_CONTINUE_MAX = 60
+
+
+def swarm_runs(w):
+    """The run files this worker has saved, in its own worktree's git folder."""
+    return set(glob.glob(os.path.join(w.get("git_dir") or "", "llm_harness", "runs", "*.json")))
+
+
+def swarm_new_runs(w, before):
+    """The harness runs this worker saved that are not among before, oldest first, each a dict with its id, output and payload."""
+    # Comment (constraint): new files are told apart by name (their numbered names sort in run order), never by modification time, which on an SSHFS drive comes from the server's clock
+    runs = [load_json(p, None) for p in sorted(swarm_runs(w) - set(before), key=os.path.basename)]
+    return [r for r in runs if isinstance(r, dict)]
+SWARM_CUT_OFF_RE = re.compile(r"waiting for \d+ background task")
+
+
+def swarm_run_path(name):
+    return os.path.join(SHARED_DIR, "swarm", name + ".run.json")
+
+
+def swarm_spawn_host(name, host, cmd, cwd, env, log):
+    """Start a worker run: an antigravity one under the harness's own --swarm-run loop, which continues it while each run ends with a harness script left in the background; any other host directly. -> (pid, None) or (None, why)."""
+    if host != "antigravity":
+        return swarm_spawn(cmd, cwd, env, log)
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w5): agy -p moves each harness command to the background after a few seconds, then waits for it and exits without showing the AI its output, so a worker got one harness script per run; the loop resumes it after each such run, and the same script sent again is answered from its saved output
+    # Comment (decision): live probe 2026-12-13 (agy 1.5.30, tests/probes/agy_stream_probe.py): one agy process with --input-format and --output-format stream-json ran two turns, an 11-second command in the foreground, resumed with --conversation, and ended cleanly when stdin closed; so a worker runs as one such process (swarm_stream_cli), and LLM_HARNESS_AGY_STREAM=0 goes back to the -p restart loop
+    save_json(swarm_run_path(name), {"cmd": cmd, "cwd": os.path.abspath(cwd), "log": os.path.abspath(log), "stream": os.environ.get("LLM_HARNESS_AGY_STREAM") != "0",
+                                     "env": {k: v for k, v in env.items() if k.startswith("LLM_HARNESS_SWARM")}, "drop": [k for k in os.environ if k not in env]})
+    loop = [os.path.abspath(__file__), "--workspace", os.path.abspath("."), "--swarm-run", name]
+    # Comment (workaround): trials 2026-12-13 (swarm_smoke_w7 to w10): a worker loop started from the leader's Antigravity command died with its agy right after the worker's first harness script, every time, while the same loop started the same way from the desk console ran the whole task (tests/probes/swarm_detached_probe.py); Antigravity ends the processes its commands leave behind (see desktop_shell_launch), so the loop starts through the desktop shell, hidden, writes its own log and process id, and the direct start is the fallback
+    if os.name == "nt" and desktop_shell_launch(sys.executable, loop + ["--swarm-log", os.path.abspath(log)], os.path.abspath("."), 0):
+        t0 = time.time()
+        while time.time() - t0 < 20:
+            pid = (load_json(swarm_run_path(name), {}) or {}).get("pid")
+            if pid:
+                return pid, None
+            time.sleep(0.5)
+        return None, "its loop, started through the desktop shell, did not report its process id within 20s (see %s)" % os.path.abspath(log)
+    return swarm_spawn([sys.executable] + loop, os.path.abspath("."), env, log)
+
+
+def swarm_run_cli():
+    """harness.py --workspace <leader's folder> --swarm-run <worker>: runs an antigravity worker's host command (saved by swarm_spawn_host), and while a run ends with a harness script left in the background and the worker is still running, resumes its conversation to fetch that script's saved output and go on; at most SWARM_CONTINUE_MAX times."""
+    import shlex
+    err = enter_workspace(arg_value("--workspace"))
+    name = arg_value("--swarm-run")
+    spec = {} if err else (load_json(swarm_run_path(name), None) or {})
+    cmd = spec.get("cmd")
+    if not cmd:
+        print("[swarm-run] %s: no run saved for this worker (%s)" % (name, err or swarm_run_path(name)))
+        return
+    logp = arg_value("--swarm-log")
+    if logp:
+        # Comment (constraint): the desktop shell gives a program no redirection and its own environment, so a loop it started (swarm_spawn_host) opens its log itself and takes the worker's environment from its saved run
+        sys.stdout = sys.stderr = open(logp, "a", encoding="utf-8", buffering=1)
+        os.environ.update(spec.get("env") or {})
+        for k in spec.get("drop") or []:
+            os.environ.pop(k, None)
+        spec["pid"] = os.getpid()
+        save_json(swarm_run_path(name), spec)
+        print("[swarm] started through the desktop shell, outside the leader's host (pid %d)" % os.getpid(), flush=True)
+    if spec.get("stream"):
+        return swarm_stream_cli(name, spec)
+    log, n = spec["log"], 0
+
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w6, w7): the loop stopped twice with nothing in the worker's log, so no one could tell why; every stop now says so there
+    def stop(why):
+        print("[swarm-run] %s: not continued: %s" % (name, why), flush=True)
+    while True:
+        start = os.path.getsize(log) if os.path.isfile(log) else 0
+        before = swarm_runs((load_json(swarm_path(), {}) or {}).get(name) or {})
+        try:
+            # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w7, w8, w9, the last started outside any job): each time a worker's harness script finished in the foreground, agy and this loop vanished together with nothing logged, while agy runs whose script it moved to the background exited normally; agy likely ends everything on its console when a foreground command finishes, so it gets a console of its own (CREATE_NO_WINDOW) and this loop survives to continue it
+            with open(log, "ab") as lf:
+                rc = subprocess.run(cmd, cwd=spec["cwd"], stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, **({"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {})).returncode
+        except OSError as e:
+            print("[swarm-run] %s: the host could not start (%s)" % (name, e), flush=True)
+            return
+        try:
+            with open(log, "rb") as f:
+                f.seek(start)
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            tail = ""
+        w = (load_json(swarm_path(), {}) or {}).get(name) or {}
+        leader = w.get("leader") or ""
+        runs = swarm_new_runs(w, before)
+        cut_off = bool(SWARM_CUT_OFF_RE.search(tail))
+        reported = any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in runs)
+        if w.get("state") != "running":
+            return stop("the worker is %s (host exit %s)" % (w.get("state") or "not in the roster", rc))
+        # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w7): agy ran the worker's handshake, then exited with no output at all and no background-task line, so the worker stopped after one script; a run that sent a harness script and ended before the worker reported to its leader is continued too
+        if not cut_off and (reported or not runs):
+            return stop("its run ended normally (host exit %s), %s" % (rc, "after it reported to " + leader if reported else "having sent no harness script"))
+        if n >= SWARM_CONTINUE_MAX:
+            print("[swarm-run] %s: stopped after %d automatic continues; a message from the leader resumes it" % (name, n), flush=True)
+            return
+        sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id") or swarm_host_conversation(w)
+        if not sid:
+            return stop("no conversation to resume: the worker has not claimed its session and its host log names none (host exit %s)" % rc)
+        override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
+        template = swarm_lean(shlex.split(override) if override else list(SWARM_RESUME["antigravity"]), "antigravity")
+        # Comment (decision): the finished script's output goes in the prompt, because a script sent again is itself slow to start on a network drive and agy may move it to the background too; the same script again is the fallback when no output was saved
+        last = runs[-1] if runs else None
+        if last and (last.get("output") or "").strip():
+            out = last["output"]
+            cut = " (its first %d characters; send the same script again to see it whole)" % SWARM_CONTINUE_OUTPUT_MAX if len(out) > SWARM_CONTINUE_OUTPUT_MAX else ""
+            why = (SWARM_CONTINUE_WHY_BACKGROUND if cut_off else SWARM_CONTINUE_WHY_ENDED).format(id=last.get("id") or "", leader=leader)
+            prompt = SWARM_CONTINUE_OUTPUT_PROMPT.format(why=why, cut=cut, output=out[:SWARM_CONTINUE_OUTPUT_MAX], leader=leader, name=name)
+        else:
+            prompt = SWARM_CONTINUE_PROMPT.format(leader=leader, name=name)
+        cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
+        if not override and w.get("host_log"):
+            cmd[1:1] = ["--log-file", w["host_log"]]
+        n += 1
+        print("[swarm-run] %s: %s, so it is resumed to read that script's output (continue %d)" % (name, "its run ended with a harness script in the background" if cut_off else "its run ended after a harness script, before it reported to " + leader, n), flush=True)
+
+
+SWARM_STREAM_CONTINUE_PROMPT = ("Your turn ended, but you have not reported back to your leader {leader} yet. Go on with your task as session {name}; "
+                                "if a harness command was moved to the background, wait for it or send it again in the foreground. "
+                                "When the task is done or you are blocked, report back with @MESSAGE {leader} | ... | wait none.")
+SWARM_STREAM_RESTARTS = 3
+
+
+def agy_stream_args(cmd):
+    """An agy command line from the swarm (agy [--log-file f] -p <prompt> [--conversation id]) -> (its options without -p, the prompt or None, and the conversation id or None)."""
+    base, prompt, conv, i = [], None, None, 0
+    while i < len(cmd):
+        a = cmd[i]
+        if a in ("-p", "--print", "--prompt") and i + 1 < len(cmd):
+            prompt, i = cmd[i + 1], i + 2
+            continue
+        if a in ("--conversation", "--resume", "-r") and i + 1 < len(cmd):
+            conv, i = cmd[i + 1], i + 2
+            continue
+        base.append(a)
+        i += 1
+    return base, prompt, conv
+
+
+def swarm_stream_cli(name, spec):
+    """--swarm-run for an antigravity worker: one agy process in stream-json mode; the leader's prompt is its first turn, and while a turn ends before the worker reported to its leader (and it is still running), another turn asks it to go on; when agy ends on its own before that, its conversation is resumed in a new process. Every step goes to the worker's log."""
+    log = spec["log"]
+    base, prompt, conv = agy_stream_args(spec["cmd"])
+    nt = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {}
+
+    def note(text):
+        print("[swarm-run] %s: %s" % (name, text), flush=True)
+
+    def worker():
+        return (load_json(swarm_path(), {}) or {}).get(name) or {}
+    before = swarm_runs(worker())
+    turns, restarts = 0, 0
+    while True:
+        args = base + (["--conversation", conv] if conv else []) + ["--input-format", "stream-json", "--output-format", "stream-json"]
+        try:
+            with open(log, "ab") as lf:
+                p = subprocess.Popen(args, cwd=spec["cwd"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=lf, **nt)
+        except OSError as e:
+            return note("agy could not start (%s)" % e)
+
+        def send(text):
+            try:
+                p.stdin.write((json.dumps({"event": "user", "message": {"content": text}}) + "\n").encode("utf-8"))
+                p.stdin.flush()
+                return True
+            except (OSError, ValueError):
+                return False
+
+        def close():
+            try:
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+        send(prompt)
+        turns += 1
+        closed, why = False, ""
+        for raw in iter(p.stdout.readline, b""):
+            line = raw.decode("utf-8", "replace").strip()
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                print("[agy] " + line[:300], flush=True)
+                continue
+            kind = ev.get("event")
+            body = ev.get(kind) if isinstance(ev.get(kind), dict) else {}
+            conv = body.get("conversation_id") or ev.get("conversation_id") or conv
+            if kind == "step_update" and body.get("step_type") == "tool" and body.get("state") in ("DONE", "ERROR"):
+                info = body.get("tool_info") or {}
+                params = info.get("parameters") or {}
+                what = params.get("CommandLine") or json.dumps(params)[:200]
+                out = str(info.get("output") or info.get("error") or "")
+                print("[agy] %s %s: %s -> %s" % (body.get("tool_name") or "tool", body.get("state"), what[:200], out.strip().replace("\n", " | ")[:300]), flush=True)
+            elif kind == "result":
+                print("[agy] turn %d ended (%s): %s" % (turns, body.get("status") or "?", str(body.get("response") or "").strip().replace("\n", " | ")[:300]), flush=True)
+                w = worker()
+                leader = w.get("leader") or ""
+                reported = any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in swarm_new_runs(w, before))
+                if w.get("state") != "running":
+                    why = "the worker is %s" % (w.get("state") or "not in the roster")
+                elif reported:
+                    why = "it reported to " + leader
+                elif turns >= SWARM_CONTINUE_MAX:
+                    why = "it used %d turns without reporting; a message from the leader resumes it" % turns
+                elif send(SWARM_STREAM_CONTINUE_PROMPT.format(leader=leader, name=name)):
+                    turns += 1
+                    note("its turn ended before it reported to %s, so it is asked to go on (turn %d)" % (leader, turns))
+                    continue
+                if why:
+                    closed = True
+                    close()
+        rc = p.wait()
+        if closed:
+            return note("done: %s (agy exit %s)" % (why, rc))
+        w = worker()
+        leader = w.get("leader") or ""
+        if w.get("state") != "running":
+            return note("agy ended (exit %s) and the worker is %s" % (rc, w.get("state") or "not in the roster"))
+        if any(("@MESSAGE " + leader) in (r.get("payload") or "") for r in swarm_new_runs(w, before)):
+            return note("agy ended (exit %s) after the worker reported to %s" % (rc, leader))
+        conv = conv or ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id") or swarm_host_conversation(w)
+        if restarts >= SWARM_STREAM_RESTARTS or turns >= SWARM_CONTINUE_MAX or not conv:
+            return note("agy ended (exit %s) before the worker reported, and it is not restarted (%s)" % (rc, "no conversation to resume" if not conv else "%d restarts, %d turns" % (restarts, turns)))
+        restarts += 1
+        prompt = SWARM_STREAM_CONTINUE_PROMPT.format(leader=leader, name=name)
+        note("agy ended (exit %s) before the worker reported, so its conversation %s is resumed in a new process (restart %d)" % (rc, conv, restarts))
 
 
 def swarm_env(me, name):
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_TOKEN")}
     env["LLM_HARNESS_SWARM_WORKER"] = "%s/%s" % (me, name)
     return env
+
+
+def swarm_log_tail(w, n=20):
+    """The last n lines of a worker's output log, indented, for a leader that cannot read .git/ itself; '' when there is none."""
+    try:
+        with open(w.get("log") or "", encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip() for l in f.read().splitlines() if l.strip()][-n:]
+    except (OSError, ValueError):
+        return ""
+    return "\n".join("    | " + l[:300] for l in lines)
+
+
+def swarm_agy_dirs(wt):
+    """The git folders an antigravity worker's sandbox must be allowed to write: its own worktree git folder and the repository's shared one, which holds the config, objects and refs git needs and the harness's shared state (state.lock, swarm.json, messages)."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w4): with only the worktree's git folder allowed, agy's sandbox refused git's read of the shared .git/config and the harness's .git/llm_harness/state.lock, so the first harness run waited 30s for the lock and failed, which also made agy background it
+    common = (gitfile_dirs(wt["path"]) or (None, None))[1] or os.path.dirname(os.path.dirname(wt["git_dir"]))
+    return [wt["git_dir"], common]
+
+
+AGY_CONVERSATION_RE = re.compile(r"Print mode: conversation=([0-9A-Za-z-]+)")
+SWARM_UNCLAIMED_PROMPT = ("Your last run ended while your first harness script was still running in the background, so it never finished and you have not claimed session {name} yet. "
+                          "Send that first script again exactly as it was given, in the foreground, and wait for its output however long it takes; then go on with your task and report back with @MESSAGE {leader} | ... | wait none.")
+
+
+def swarm_host_conversation(w):
+    """The conversation id an antigravity worker's own log (agy --log-file) names, or None: agy writes it before the model runs, so a run cut short before the worker claimed its session still leaves the id to resume."""
+    # Comment (workaround): antigravity trial 2026-12-13: agy -p backgrounded the worker's slow first harness run (an SSHFS drive), ended the turn and exited, so the worker never claimed its session and the leader had nothing to resume; agy's own log held the conversation id ("Print mode: conversation=<id>, sending message")
+    if w.get("host") != "antigravity":
+        return None
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w4): the --log-file path was relative to the leader's folder while agy ran in the worktree, where .git is a file, so agy wrote its log to stderr, which lands in the worker's output log; look there too
+    for path in (w.get("host_log"), w.get("log")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                hits = AGY_CONVERSATION_RE.findall(f.read())
+        except (OSError, TypeError):
+            continue
+        if hits:
+            return hits[-1]
+    return None
+
+
+def swarm_unclaimed_dead(name):
+    """Why a message to this worker can never be read, or None: its run has ended before it ever claimed its host session, so nothing can resume it (an antigravity worker whose own log names its conversation can still be resumed)."""
+    w = (load_json(swarm_path(), {}) or {}).get(name) or {}
+    if w.get("state") != "running" or pid_alive(w.get("pid")):
+        return None
+    sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
+    if sid or swarm_host_conversation(w):
+        return None
+    tail = swarm_log_tail(w)
+    return "its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one. %s" % (
+        name, ("The last lines of its log (%s):\n%s" % (w.get("log"), tail)) if tail else "Its log (%s) is empty or missing: the host exited before writing anything." % w.get("log"))
 
 
 def swarm_wake(me, name, prompt=None):
@@ -10528,8 +11475,12 @@ def swarm_wake(me, name, prompt=None):
     if w.get("state") != "running" or pid_alive(w.get("pid")):
         return False
     sid = ((load_json(trust_path(), {}) or {}).get(os.path.normcase(os.path.realpath(w.get("worktree") or ""))) or {}).get("host_session_id")
+    unclaimed = False
     if not sid:
-        print("  [WORKER NOT RESUMED] %s: its run has ended and it never claimed its session with the harness, so there is no host session to resume; close it with @SESSION_END %s and open a new one" % (name, name))
+        sid = swarm_host_conversation(w)
+        unclaimed = bool(sid)
+    if not sid:
+        print("  [WORKER NOT RESUMED] %s: %s" % (name, swarm_unclaimed_dead(name) or "it has no host session to resume"))
         return False
     override = os.environ.get("LLM_HARNESS_SWARM_RESUME_CMD")
     template = shlex.split(override) if override else list(SWARM_RESUME.get(w.get("host")) or [])
@@ -10537,10 +11488,18 @@ def swarm_wake(me, name, prompt=None):
         print("  [WORKER NOT RESUMED] %s: no resume command is known for %s" % (name, w.get("host")))
         return False
     template = swarm_lean(template, w.get("host"))
-    why = "to read the message" if prompt is None else "to go on with its task"
-    prompt = (prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
+    new_sid, note = swarm_compact(w, sid, name=name)
+    if new_sid != sid:
+        swarm_compact_move(name, w, sid, new_sid)
+        sid = new_sid
+    if note:
+        print("  [WORKER %s] %s: %s" % ("COMPACTION MEASURED" if note.startswith("shadow") else "COMPACTED" if note.startswith("compacted") else "NOT COMPACTED", name, note))
+    why = "to send its first harness script again" if unclaimed else "to read the message" if prompt is None else "to go on with its task"
+    prompt = (SWARM_UNCLAIMED_PROMPT if unclaimed else prompt or SWARM_RESUME_PROMPT).format(leader=me, name=name)
     cmd = [host_cli_path(template[0]) or template[0]] + [prompt if a == "{prompt}" else sid if a == "{session}" else a for a in template[1:]]
-    pid, err = swarm_spawn(cmd, w["worktree"], swarm_env(me, name), w["log"])
+    if w.get("host") == "antigravity" and not override and w.get("host_log"):
+        cmd[1:1] = ["--log-file", w["host_log"]]
+    pid, err = swarm_spawn_host(name, "" if override else w.get("host"), cmd, w["worktree"], swarm_env(me, name), w["log"])
     if not pid:
         print("  [WORKER NOT RESUMED] %s: %s" % (name, err))
         return False
@@ -11014,9 +11973,15 @@ def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text
             for m in store.get("msgs", []):
                 if m.get("key") == key:
                     return m["id"], True
+        # Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w10, w12): a worker whose @MESSAGE command ran for about 50 s over SSHFS sent its report again under a new script, so the leader got the same report twice; a message nearly the same as one still unread by the same receiver, from the same sender within SAME_MESSAGE_S, is that message
+        now = time.time()
+        for m in reversed(store.get("msgs", [])):
+            if (_norm_ws(m.get("from_ws") or "") == _norm_ws(from_ws) and m.get("from_session") == from_session and _norm_ws(m.get("to_ws") or "") == _norm_ws(to_ws)
+                    and (m.get("to_session") or "").lower() == to_session.lower() and (m.get("receipt") or {}).get("state") == "queued"
+                    and now - (m.get("time") or 0) < SAME_MESSAGE_S and same_message(m.get("text") or "", text)):
+                return m["id"], True
         store["seq"] = int(store.get("seq", 0)) + 1
         mid = "PM-%03d" % store["seq"]
-        now = time.time()
         rec = {
             "id": mid,
             "from_ws": os.path.abspath(from_ws),
@@ -11033,6 +11998,16 @@ def record_peer_message(from_ws, from_session, to_ws, to_alias, to_session, text
         store["msgs"] = (store.get("msgs", []) + [rec])[-500:]
         save_json(peer_messages_path(), store)
         return mid, False
+
+SAME_MESSAGE_S = 1800
+
+
+def same_message(a, b):
+    """Two message texts that say the same thing: equal once case, punctuation and spacing are set aside, or at least 85% alike."""
+    import difflib
+    na, nb = [" ".join(re.sub(r"[^\w]+", " ", t.lower()).split()) for t in (a, b)]
+    return na == nb or difflib.SequenceMatcher(None, na, nb).ratio() >= 0.85
+
 
 def mark_peer_message_delivered(ids):
     if not ids:
@@ -11086,6 +12061,134 @@ def mark_messages_delivered(me, ids):
                     changed = True
         if changed:
             save_json(messages_path(), store)
+
+def unsend_core(me, args, force=False):
+    """Take back this session's messages named by args (ids, 'last', 'all'): a message no one has read is removed; a read one only with force (the user's --unsend), and then its readers are told to disregard it. Ends the session's wait on what was taken. -> the read messages left, as (id, states)."""
+    here = _norm_ws(os.getcwd())
+    words = [w.strip() for a in args for w in re.split(r"[,\s]+", a) if w.strip()]
+    taken, kept, notify = [], [], []
+
+    def pick(mine, unread):
+        out = set()
+        for w in words:
+            wl = w.lower()
+            if wl == "all":
+                out |= {m["id"].upper() for m in mine if force or unread(m)}
+            elif wl == "last":
+                if mine:
+                    out.add(mine[-1]["id"].upper())
+            else:
+                out.add(w.upper())
+        return out
+
+    with state_lock():
+        store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+        mine = sorted([m for m in store.get("msgs", []) if m.get("from") == me], key=lambda m: float(m.get("time") or 0))
+        unread = lambda m: all((r or {}).get("state", "queued") == "queued" for r in (m.get("receipts") or {}).values())
+        want = pick(mine, unread)
+        left = []
+        for m in store.get("msgs", []):
+            if m.get("from") == me and (m.get("id") or "").upper() in want:
+                readers = sorted((m.get("receipts") or {}).keys())
+                if unread(m) or force:
+                    taken.append((m["id"], ", ".join(readers), m.get("text", ""), not unread(m)))
+                    if not unread(m):
+                        notify.append(("local", m, readers))
+                    continue
+                kept.append((m["id"], ", ".join("%s %s" % (t, (r or {}).get("state")) for t, r in sorted((m.get("receipts") or {}).items()))))
+            left.append(m)
+        if len(left) != len(store.get("msgs", [])):
+            store["msgs"] = left
+            save_json(messages_path(), store)
+    if os.path.isfile(peer_messages_path()):
+        with peer_bus_lock():
+            pstore = load_json(peer_messages_path(), {"seq": 0, "msgs": []}) or {"seq": 0, "msgs": []}
+            pmine = sorted([m for m in pstore.get("msgs", []) if _norm_ws(m.get("from_ws") or "") == here and (m.get("from_session") or "").lower() == me.lower()], key=lambda m: float(m.get("time") or 0))
+            punread = lambda m: ((m.get("receipt") or {}).get("state", "queued")) == "queued"
+            pwant = pick(pmine, punread)
+            pleft = []
+            for m in pstore.get("msgs", []):
+                if m in pmine and (m.get("id") or "").upper() in pwant:
+                    if punread(m) or force:
+                        taken.append((m["id"], m.get("to_session", "?"), m.get("text", ""), not punread(m)))
+                        if not punread(m):
+                            notify.append(("peer", m, [m.get("to_session")]))
+                        continue
+                    kept.append((m["id"], "%s %s" % (m.get("to_session", "?"), (m.get("receipt") or {}).get("state"))))
+                pleft.append(m)
+            if len(pleft) != len(pstore.get("msgs", [])):
+                pstore["msgs"] = pleft
+                save_json(peer_messages_path(), pstore)
+    for kind, m, readers in notify:
+        note = "I took back my message [%s], which you had already read (\"%s\"): disregard it" % (m["id"], (m.get("text") or "")[:160])
+        try:
+            if kind == "local":
+                with state_lock():
+                    record_message(me, readers, note, None)
+            else:
+                record_peer_message(os.getcwd(), me, m.get("to_ws") or "", m.get("to_alias") or "peer", m.get("to_session") or "", note, None)
+        except Exception as e:
+            print("  [NOTE] %s: its reader could not be told (%s)" % (m["id"], e))
+    gone = {t[0].upper() for t in taken}
+    for mid, to, text, was_read in taken:
+        print("  [UNSENT] [%s] to %s, %s: %s" % (mid, to, "already read, so the reader is told to disregard it" if was_read else "never read", text[:120]))
+    for mid, states in kept:
+        print("  [NOT UNSENT] [%s] was already read (%s): taking it back is the user's call" % (mid, states))
+    found = gone | {k[0].upper() for k in kept}
+    for w in words:
+        if w.lower() not in ("all", "last") and w.upper() not in found:
+            print("  [NOT UNSENT] %s: no message of yours by that id" % w)
+    if not taken and not kept and any(w.lower() in ("all", "last") for w in words):
+        print("  [NOT UNSENT] you have no %smessage to take back" % ("" if force else "unread "))
+    if gone:
+        with state_lock():
+            reg = load_json(sessions_path(), {})
+            cur = (reg.get(me) or {}).get("waiting_msg")
+            if cur and cur.get("mids"):
+                rest = [x for x in cur["mids"] if x.upper() not in gone]
+                if rest:
+                    cur["mids"] = rest
+                    reg[me]["waiting_msg"] = cur
+                    print("  [WAIT_MSG] still waiting on %s" % ", ".join(rest))
+                else:
+                    reg[me].pop("waiting_msg", None)
+                    print("  [WAIT_MSG] the wait on %s ended: its message was taken back" % ", ".join(cur["mids"]))
+                save_json(sessions_path(), reg)
+    return kept
+
+
+def unsend_messages(P):
+    """@UNSEND <id> | last | all: take back messages this session sent that no one has read yet (still queued for every recipient), local M-### or peer and swarm PM-###, and drop them from its wait. A read one goes to the user: in auto-shell its desk tab asks y or n, and on y it is taken back and its reader told to disregard it. Runs before the wait lock, so a chat held by a wait on an unread message can free itself."""
+    # Comment (decision): antigravity trial 2026-12-13: a leader's wait on a message its dead worker could never read held every next script until the user typed BREAK at a terminal an auto-shell chat does not have
+    # Comment (decision): owner 2026-12-13: an unread message is the chat's own to take back, with no confirmation; one already read has been acted on, so taking it back asks the user
+    args = P.get("unsends") or []
+    me = P.get("session")
+    if not args:
+        return
+    if not me:
+        print("  [UNSEND REFUSED] @UNSEND needs an @SESSION line. Nothing changed.")
+        return
+    kept = unsend_core(me, args)
+    if not kept:
+        return
+    ids = ",".join(k[0] for k in kept)
+    if agent_mode() and desk_available():
+        desk_send_cmd(P, "--unsend %s %s" % (me, ids))
+    else:
+        print("  -> the user can take it back anyway, which tells its reader to disregard it: %s --workspace '%s' --unsend %s %s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), me, ids))
+
+
+def unsend_cli():
+    """User command: harness.py --workspace <project> --unsend <session> <id>[,<id>...]: take back that session's messages even when already read; their readers are told to disregard them."""
+    args = sys.argv[1:]
+    i = args.index("--unsend")
+    rest = [a for a in args[i + 1:] if not a.startswith("--")][:2]
+    err = enter_workspace(arg_value("--workspace"))
+    if err or len(rest) < 2:
+        print("usage: harness.py --workspace <project folder> --unsend <session> <message id>[,<id>...]%s" % ((" | " + err) if err else ""))
+        return
+    unsend_core(rest[0], [rest[1]], force=True)
+
 
 def record_message(me, targets, text, script_id, broadcast=False):
     store = load_json(messages_path(), {"seq": 0, "msgs": []})
@@ -11227,7 +12330,7 @@ def _wait_idle_note(w):
                 notes.append("%s is not a known session in that folder" % t)
             elif time.time() - rec.get("last_active", 0) > 600:
                 notes.append("%s has not run a script for %dm" % (t, (time.time() - rec.get("last_active", 0)) // 60))
-        return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
+        return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait, or @UNSEND <id> while its message is unread)") if notes else ""
     reg = load_json(sessions_path(), {})
     notes = []
     for t in (w.get("targets") or []):
@@ -11238,7 +12341,7 @@ def _wait_idle_note(w):
         age = time.time() - rec.get("last_active", 0)
         if age > 600:
             notes.append("%s has not run a script for %dm" % (t, age // 60))
-    return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait)") if notes else ""
+    return (" | NOTE: " + "; ".join(notes) + " (only BREAK ends this wait, or @UNSEND <id> while its message is unread)") if notes else ""
 
 
 def _notify_break(w):
@@ -11331,7 +12434,7 @@ def print_wait_tail():
 @footer_rule("STILL WAITING", "waits-for-message")
 def _foot_still_waiting(why):
     w = foot_mine()["waiting_msg"]
-    return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
+    return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits; a chat may send @UNSEND all alone, which takes back its messages no one has read yet and ends the wait on them)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
 
 
 def _prompt_break_wait(w):
@@ -11610,6 +12713,11 @@ def print_ping(P):
             print("    [%s] %s -> %s" % (m["id"], m["text"][:60], summary))
     if not incoming and not sent:
         print("  no messages or receipts")
+    mine = {n: w for n, w in (load_json(swarm_path(), {}) or {}).items() if w.get("leader") == me and w.get("state") in ("running", "paused")}
+    if mine:
+        print("  Your workers:")
+        for n, w in sorted(mine.items()):
+            print("    %s: %s" % (n, swarm_pace_line(w)))
 
 def send_messages(P):
     """@MESSAGE, @SCOPE_REQUEST and @BRAKE: notes this session writes for another one, delivered once on that session's next run."""
@@ -11653,6 +12761,11 @@ def send_messages(P):
                 continue
             if swarm_ws:
                 to = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
+                # Comment (decision): antigravity trial 2026-12-13: a message to a worker that died before claiming its session was queued and its wait latched the leader until BREAK, though nothing could ever read it; it is refused before it is queued, with the worker's log
+                dead = swarm_unclaimed_dead(to) if (load_json(swarm_path(), {}) or {}).get(to, {}).get("leader") == me else None
+                if dead:
+                    print("  [NOT SENT] message to %s (nothing waits for it): %s" % (to, dead))
+                    continue
                 mid, dup = record_peer_message(os.getcwd(), me, swarm_ws, "swarm", to, text, P.get("id"))
                 if not dup:
                     _queue_auto_wait(P, mid, text, wait_rule)
@@ -11888,7 +13001,7 @@ def enforce_session_wait(P):
         _set_session_wait(me, None)
         print("  [WAIT_BROKEN] user broke persisted wait on [%s] (%s)" % (primary, req))
         return
-    print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI." % (me, primary, req, primary))
+    print("  [WAIT_LOCKED] session %s is still waiting on [%s] (%s); Ctrl+C does not clear — rerun and type 'BREAK %s' to break and report to the AI; a chat may send '@UNSEND %s' alone to take back a message no one has read yet, which ends its wait." % (me, primary, req, primary, primary))
     for row_mid, to, st, note in rows:
         print("    %s %s: %s%s" % (row_mid, to, st, (" (" + note + ")") if note else ""))
     for rep_m in replies:
@@ -12667,7 +13780,7 @@ def unclaim_directive(P):
 
 
 def l1_roles(rules_text=None):
-    """[(name, limits, definition)] from the '- **L1 Role - `[name]` (limits):** `<definition>`' lines of workflow_commands.txt's Roles section; the limits, when given, are words the harness enforces ('one per project', 'docs/ only')."""
+    """[(name, limits, definition)] from the '- **L1 Role — `[name]` (limits):** `<definition>`' lines of workflow_commands.txt's Roles section; the limits, when given, are words the harness enforces ('one per project', 'docs/ only')."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:
@@ -14241,6 +15354,9 @@ def checkpoint_review(data, key):
             choices += [("m b<n>", "merge that work into %s" % (cp["base_branch"] + " (after k or d)" if cp else cur)), ("x b<n>", "delete that branch")]
         if not choices:
             return
+        rec = review_recommendation(key, cp["branch"]) if cp else None
+        if rec:
+            print("  RECOMMENDED by chat %s: %s | %s" % (rec.get("session") or "-", rec["key"], rec.get("why") or ""))
         # Comment (decision): the review asks instead of handing the user more flags; a run with prompts off (LLM_HARNESS_NO_PROMPT) only lists
         if os.environ.get("LLM_HARNESS_NO_PROMPT"):
             print("  -> run --trust review at your terminal to choose: " + "; ".join("%s %s" % c for c in choices))
@@ -15986,8 +17102,12 @@ def new_turn_cli():
         if event:
             t["events"] = (t.get("events", []) + [event])[-50:]
         save_json(agent_turn_path(), data)
-    print("AGENT TURN %d starts%s: the next harness run in it briefs the full standing rules once | harness session: %s" % (
-        t["turn"], " for host session " + hid if hid else "", t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
+    session_surgery_chat(hid, t.get("session"))
+    brings = ("briefs the full standing rules once" if not compact_on() else
+              "brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH" if experimental_context() else
+              "brings the goal, session state and any new or changed rule; the unchanged standing rules and the user's notes come in full on a chat's first run, after a compaction or on @L1_REFRESH")
+    print("AGENT TURN %d starts%s: the next harness run in it %s | harness session: %s" % (
+        t["turn"], " for host session " + hid if hid else "", brings, t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
     try:
         trim = host_context_trim(os.environ.get("LLM_HARNESS_AGENT") or "")
         if trim:
@@ -16001,11 +17121,14 @@ def new_turn_cli():
     # Comment (decision): when the user approves a --trust review (p/k/c) or runs a desk item and then sends a plain chat message, the AI should see it right at prompt start instead of waiting for a later harness script footer (2026-12-11)
     if t.get("session"):
         globals()["CURRENT_SESSION"] = t["session"]
+        globals()["USER_RUNS_ROOM"] = 6000
         try:
             # Comment (decision): Antigravity's PreInvocation hook does not always surface injectSteps.systemMessage to the model (seen live 2026-12-11); preview with mark_seen=False so hosts that do render it see it at prompt start while hosts that drop it still receive it in the next script footer
             user_runs_line(mark_seen=False)
         except Exception:
             pass
+        finally:
+            globals()["USER_RUNS_ROOM"] = None
 
 def turn_end_cli():
     """Host-hook command: harness.py --workspace <folder> --turn-end. The host's end-of-turn hook (Claude Code's Stop) marks the chat's prompt turn ended, so its desk tab shows it done and waiting for the user instead of working."""
@@ -17200,11 +18323,30 @@ def layer_rule_go(op, key, r):
         print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
 
 
+SESSION_GAP = {}
+
+
+def script_gap_note(prev, now):
+    """A footer line when numbers between this session's previous script and this one went to other sessions: numbers are shared by the whole project, so the chat does not read the jump as lost history."""
+    # Comment (decision): the compaction rule counts jumping script numbers as a sign of lost history, and a live worker saw 1311 -> 1314 only because other sessions ran in between (2026-12-13)
+    m, n = re.search(r"(\d+)$", str(prev or "")), re.search(r"(\d+)$", str(now or ""))
+    if not (m and n):
+        return ""
+    prev, now = int(m.group(1)), int(n.group(1))
+    if now - prev < 2:
+        return ""
+    skipped = str(prev + 1) if now - prev == 2 else "%d-%d" % (prev + 1, now - 1)
+    return "=== NUMBERS SKIPPED: %s went to other sessions of this project (script numbers are shared); this session's previous script was %d, so the jump is no lost history ===" % (skipped, prev)
+
+
 def print_footer_body(state):
     """Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode."""
     repeat = False
     if state is not None:
         print("\n=== NEXT SCRIPT NUMBER: %d ===" % (state["last_num"] + 1))
+        gap = script_gap_note(SESSION_GAP.get("prev"), SESSION_GAP.get("now"))
+        if gap:
+            print(gap)
         if PING_ONLY:
             return
         if CURRENT_PART and CURRENT_PART[0] < CURRENT_PART[1]:
@@ -17218,8 +18360,9 @@ def print_footer_body(state):
             ctx("goal", "", "shown")
         else:
             ctx("goal", "and notes", "held back", "unchanged since this prompt's first run (@L1_REFRESH prints them again)")
+        # Comment (decision): owner 2026-12-13: in the experimental context mode only standing rules that never change ride on compaction awareness; the user's notes can change at any time, so each prompt's first run shows them instead of hiding them behind the compact L1 anchor
         compact_hide_pinned = False
-        if bool(CURRENT_SESSION) and compact_on():
+        if bool(CURRENT_SESSION) and compact_on() and not experimental_context():
             _s = load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}
             _anc, _turns, _hook = _s.get("l1_anchor", ""), int(_s.get("l1_compact_turns") or 0), _s.get("compacted_reason", "")
             compact_hide_pinned = bool(_anc and _s.get("rules_seen") and not L1_REFRESH and not _hook and (_turns + 1) < compact_max_turns())
@@ -17475,18 +18618,52 @@ def inspect_cli():
     print("inspect mode %s for %s: %s" % (args[0].lower(), full, "the harness keeps all its state under ~/.llm_harness/inspect and refuses edits, @RUN, git changes and undo there" if args[0].lower() == "on" else "the harness writes its usual state in the project again"))
 
 
+def gitfile_dirs(root="."):
+    """(git folder, common git folder) of a worktree, read from its .git file ('gitdir: <path>') and that folder's commondir file, without running git; None when root/.git is not such a file."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as f:
+            line = f.readline().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gd = line[len("gitdir:"):].strip()
+    if not os.path.isabs(gd):
+        gd = os.path.normpath(os.path.join(root, gd))
+    common = gd
+    try:
+        with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
+            c = f.readline().strip()
+        if c:
+            common = c if os.path.isabs(c) else os.path.normpath(os.path.join(gd, c))
+    except OSError:
+        pass
+    return gd, common
+
+
 def set_mode(mode):
     """git mode keeps harness state in the checkout's git folder (llm_harness/), no-git mode in .llm_harness next to the notes. In a git worktree the numbering and its lock live in the repository's common git folder, shared by every worktree; sessions, scopes, the undo journal and saved runs stay with each worktree, because each has its own files."""
     global MODE, HARNESS_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, SHARED_DIR, GIT_DIR
     MODE = mode
     GIT_DIR, common = ".git", ".git"
     if mode == "git":
+        err = ""
         try:
-            out = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode("utf-8", "replace").split()
+            r = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+            # Comment (invariant): git prints one path per line and a path may hold spaces, so split on lines, never on whitespace
+            out = [ln.strip() for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
             if len(out) == 2:
                 GIT_DIR, common = out
-        except (OSError, subprocess.SubprocessError):
-            pass
+            else:
+                err = r.stderr.decode("utf-8", "replace").strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+        # Comment (workaround): in a worktree .git is a file, so the ".git" fallback put state at .git/llm_harness, which cannot be made (an antigravity swarm worker on an SSHFS drive died on it with WinError 5 when git rev-parse failed there); read the worktree's gitdir pointer without git instead
+        if GIT_DIR == ".git" and os.path.isfile(".git"):
+            found = gitfile_dirs(".")
+            if found:
+                GIT_DIR, common = found
+                print("[GIT] git rev-parse failed in this worktree (%s), so the harness read its .git file instead: git folder %s" % ((err.splitlines() or ["no output"])[0][:200], GIT_DIR))
     HARNESS_DIR = os.path.join(GIT_DIR, "llm_harness") if mode == "git" else WORKSPACE_NOTES_DIR
     SHARED_DIR = os.path.join(common, "llm_harness") if mode == "git" else WORKSPACE_NOTES_DIR
     HISTORY_DIR = os.path.join(HARNESS_DIR, "history")
@@ -17521,7 +18698,8 @@ def clone_role(root="."):
     # Comment (constraint): git var gives the identity commits really get, GIT_AUTHOR_EMAIL included (the trust sandbox sets it), which user.email alone misses
     email = (re.search(r"<([^>]*)>", run_git(["var", "GIT_AUTHOR_IDENT"])[1]) or re.search("()", "")).group(1).strip()
     # Comment (decision): only memory the upstream already has counts, so a user whose harness committed memory locally (the failure this fixes) is not taken for a contributor
-    if email and run_git(["log", "-1", "--format=%H", "--author=<%s>" % email, "@{u}", "--", ".llm_harness"])[1].strip():
+    # Comment (workaround): checked against @{u} alone, a contributor on a branch with no upstream (every trust checkpoint branch) was taken for a user from 2026-12-12 to 12-13, so the chats there silently lost the committed notes and tree hashes; any remote-tracking branch counts
+    if email and run_git(["log", "-1", "--format=%H", "--author=<%s>" % email, "--remotes", "--", ".llm_harness"])[1].strip():
         return "contributor"
     return "user"
 
@@ -17548,7 +18726,9 @@ def apply_clone_role():
 
 def role_cli():
     """--role contributor|user|auto <harness folder>: the user's own switch for how the harness treats a checkout of its repository on this machine (clone_role); auto goes back to detection."""
-    args = [a for a in sys.argv[1:] if a != "--role"]
+    # Comment (workaround): sent from a chat as '@DESK --role contributor <folder>' (2026-12-13), the desk added its own options to the command line, so taking every other word gave a usage error; the two words after --role are its arguments
+    i = sys.argv.index("--role") if "--role" in sys.argv else len(sys.argv)
+    args = sys.argv[i + 1:i + 3]
     if len(args) != 2 or args[0].lower() not in ("contributor", "user", "auto") or not os.path.isdir(os.path.expanduser(args[1])):
         print("usage: harness.py --role contributor|user|auto <harness folder>")
         return 1
@@ -18179,6 +19359,11 @@ KB_CODE_EXTS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".g
 
 def kb_project_facts(root="."):
     """What the project itself says it uses: (extensions, file names, manifests, imports); manifests are (path, lower-case text) pairs and imports (path, line) pairs, so a reason can name the file. A bounded walk: dependency, build and hidden folders are skipped, at most 3000 files, 300 code files (their first 120 lines) and manifests up to 200 KB; in a .csproj or .fsproj only the PackageReference lines count."""
+    # Comment (workaround): swarm_smoke_w17 (2026-12-14): one footer walked the project 4 times for the knowledge lines, 15 s on an SSHFS drive inside agy's sandbox; while the footer prints, the walk is done once
+    cache = _FOOTER_GIT[0]
+    ck = ("kb_facts", os.path.realpath(root))
+    if cache is not None and ck in cache:
+        return cache[ck]
     exts, names, manifests, imports, seen, code = set(), set(), [], [], 0, 0
     for dirpath, dirs, files in os.walk(root):
         rel = os.path.relpath(dirpath, root)
@@ -18212,6 +19397,8 @@ def kb_project_facts(root="."):
                 continue
         if seen > 3000:
             break
+    if cache is not None:
+        cache[ck] = (exts, names, manifests, imports)
     return exts, names, manifests, imports
 
 def kb_import_line(s):
@@ -19423,7 +20610,7 @@ def history_listing(arg):
         print("  no journaled scripts for session '%s' (pure reads are not journaled)" % session)
 
 def l1_cases(rules_text=None):
-    """[(name, parent, trigger, body)] from the '- **L1 Case - `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt; parent 'top' marks a case listed in the footer's [L1-Cases] index, any other parent a sub-case that only its parent's @HELP CASE lists."""
+    """[(name, parent, trigger, body)] from the '- **L1 Case — `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt; parent 'top' marks a case listed in the footer's [L1-Cases] index, any other parent a sub-case that only its parent's @HELP CASE lists."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:
@@ -19596,6 +20783,19 @@ def print_help(name, shell):
     if key == "@COMMANDS":
         print("\n=== HELP: all commands ===\n  " + " ".join(DIRECTIVES.split()) + "\n  syntax of any one: @HELP <name>")
         return
+    # Comment (decision): antigravity trial 2026-12-13: a chat asked for swarm help found no @SWARM directive and pieced the entry point together by guessing; the topic gives the leader's whole path
+    if key == "@SWARM":
+        print("\n=== HELP: SWARM (a leader chat opening headless workers; auto-shell, git mode) ===")
+        print("  1. @ROLE leader                       once; a session that holds files cannot become the leader")
+        print("  2. @DESK --trust <this session>       the user answers y in the desk tab; workers run under that trust")
+        print("  3. the host must pass its check: @DESK --swarm-hosts <host> installs, signs in and checks it")
+        print("  4. @SPLIT <worker> | <aim> | <paths, comma-separated, or empty> | <brief> | run <host>")
+        print("     hosts: %s; each worker gets its own worktree, branch and watcher window" % ", ".join(sorted(CONFORMANCE_HOSTS)))
+        print("  5. @MESSAGE <worker> | <text>         wakes a worker whose run has ended; @WAIT_MSG last | <secs> waits for its answer")
+        print("  6. @BRAKE <worker> | <reason>         pauses it; @BRAKE <worker> | resume resumes it")
+        print("  7. @SESSION_END <worker>              closes it (| discard drops what its branch holds)")
+        print("  a worker that died before claiming its session: the [WORKER NOT RESUMED] or [NOT SENT] line shows its log's last lines")
+        return
     # Comment (decision): a line used to match when it merely mentioned the directive, so @HELP LIST_RECURSIVE printed @ATTACH's line; a line now belongs to the directives in its command part (card_entries)
     out = help_lines([key], shell)
     print("\n=== HELP: %s ===" % key)
@@ -19642,7 +20842,8 @@ def print_card(shell, workspace):
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
-  @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason
+  @CONTEXT                                        after the footer, lists what this run sent this chat (goal, notes, standing rules, verdicts) and what it held back, each with its reason; @MORE prints the next part of results a run cut to stay under the host's output limit
+  @UNSEND <M-### or PM-###> | last | all         takes back a message you sent that no one has read yet and ends your wait on it, with no confirmation; one already read goes to the user (in auto-shell, y or n in the desk tab), and on y its reader is told to disregard it; it runs first, even while a wait holds this chat's scripts
   @SCOPE_REQUEST <session> | <paths> | <reason>   asks that session to give up those paths; only its owner or the user can
   @DELEGATE <session> | <paths> | <task>          hands those files (entries of your scope) and a task to that session at once, with your uncommitted work in them; its footer says INHERITED
   @SPLIT <name> | <aim> | <paths> | <brief>       sets up an UNCLAIMED session for a new chat (a trusted leader ending it with '| run <host>' opens it as a swarm worker that host runs in its own worktree and branch; @SESSION_END <name> closes it) and hands it those files the way @DELEGATE does, with the waits on them (leave <paths> empty for a session with no files); the brief (goal, decisions, what is done, code locations, what is left) prints once when a chat claims it with @SESSION <name>
@@ -19723,7 +20924,14 @@ def print_rules_file():
     except OSError:
         return
     print("\n=== WORKFLOW AND RULES (workflow_commands.txt, printed once per chat; the footers repeat the standing rules after every run) ===")
-    print(text)
+    print(rules_for_mode(text, agent_mode()))
+
+
+def rules_for_mode(text, agent):
+    """workflow_commands.txt without the [L1-Harness] rule of the other mode: a chat that runs the harness itself gets only the agent rule, a chat whose user pastes scripts only the chat rule."""
+    # Comment (decision): a live claude-code worker got the chat rule (its fixed 11-part reply) three brief parts before the agent rule that replaces it, and could follow the wrong one in between (2026-12-13)
+    drop = "`[L1-Harness]` (chat)" if agent else "`[L1-Harness]` (agent)"
+    return "\n".join(l for l in text.split("\n") if drop not in l)
 
 INSTALL_FOLDERS = ("knowledge", "playbooks")
 
@@ -20335,15 +21543,21 @@ def menu_allowlist():
 
 def menu_settings():
     """The switches that are kept per project on this machine."""
-    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"))
+    switches = (("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"), ("2", "--auto", auto_cli, auto_on, "the AUTO status line"), ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"), ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
+                ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"))
+    # Comment (decision): session surgery has three modes, so its item steps off -> shadow -> on -> off instead of flipping; it stays apart from item 5 (owner 2026-12-13: the two switches stay separate)
+    surgery_next = {"off": "shadow", "shadow": "on", "on": "off"}
     while True:
         print("\n  settings for this project on this machine:")
         for key, flag, cli, on, label in switches:
             print("  %s) %s: %s" % (key, label, "ON" if on() else "OFF"))
+        print("  6) session surgery (every project on this machine; off, shadow measures only, on trims a woken swarm worker's session): %s" % session_surgery().upper())
         print("  type a number to switch it, b to go back")
         ans = ask_line("choose: ")
         if ans is None or ans.lower() in ("", "b", "back"):
             return
+        if ans == "6":
+            run_cli_as(session_surgery_cli, "--session-surgery", surgery_next[session_surgery()])
         for key, flag, cli, on, label in switches:
             if ans == key:
                 run_cli_as(cli, flag, "off" if on() else "on")
@@ -21044,6 +22258,8 @@ def main():
     # Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if not any(a in sys.argv[1:] for a in ("--menu", "--launch")) and (any(a in sys.argv[1:] for a in ("--workspace", "--shell")) or not sys.stdin.isatty()):
         sys.stdout = OutputTee(sys.stdout)
+        if agent_mode() and experimental_context() and not os.environ.get("LLM_HARNESS_DESK_SESSION") and not os.environ.get("LLM_HARNESS_NO_PAGE"):
+            sys.stdout.hold()
     if "--version" in sys.argv[1:]:
         print("llm_harness v%s" % VERSION)
         return
@@ -21065,6 +22281,12 @@ def main():
         return auto_cli()
     if "--compact" in sys.argv[1:]:
         return compact_cli()
+    if "--experimental-context" in sys.argv[1:]:
+        return experimental_context_cli()
+    if "--session-surgery" in sys.argv[1:]:
+        return session_surgery_cli()
+    if "--unsend" in sys.argv[1:]:
+        return unsend_cli()
     if "--compacted" in sys.argv[1:]:
         return compacted_cli()
     if "--conformance" in sys.argv[1:]:
@@ -21077,6 +22299,8 @@ def main():
         sys.exit(push_kept_cli())
     if "--swarm-watch" in sys.argv[1:]:
         return swarm_watch_cli()
+    if "--swarm-run" in sys.argv[1:]:
+        return swarm_run_cli()
     if "--desk-run" in sys.argv[1:]:
         i = sys.argv.index("--desk-run")
         if len(sys.argv) > i + 1:
@@ -21172,6 +22396,7 @@ def main():
     tee = sys.stdout if isinstance(sys.stdout, OutputTee) else OutputTee(sys.stdout)
     sys.stdout = tee
     t_start = time.time()
+    RUN_MARKS.update(run=t_start, id=P["id"] or "")
     print("=== llm_harness v%s | EXECUTING [%s: %s] ===" % (VERSION, P["id"] or "UNKNOWN", P["title"]))
     where = P["workspace"]
     # Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git
@@ -21290,7 +22515,8 @@ def main():
     if P["repeatable"]:
         print("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed")
     # Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
-    no_replay = P["repeatable"] or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
+    # Comment (decision): @MORE is sent word for word again for each next part, so it is never answered with the saved output of the last one
+    no_replay = P["repeatable"] or bool(P.get("more")) or bool(P.get("unsends")) or bool(os.environ.get("LLM_HARNESS_DESK_SESSION"))
     if P["side"]:
         if not side_allowed(P):
             print("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.")
@@ -21376,6 +22602,7 @@ def main():
     globals()["CURRENT_PART"] = P.get("part")
     globals()["L1_REFRESH"] = P.get("l1_refresh") or False; globals()["PROOF_TITLE"] = P.get("title") or ""; CONTEXT_WANTED[0] = bool(P.get("context"))
     globals()["PING_ONLY"] = bool(P.get("ping")) and not (P["ops"] or P["runs"] or P["probes"] or P["xrefs"] or P["greps"] or P["finds"] or P["list_dir"] or P["list_rec"] or P["notes"] or P["helps"] or P["git"] or P["git_status"] or P["msgs"] or P["msg_acks"] or P["wait_msgs"])
+    unsend_messages(P)
     enforce_session_wait(P)
     enforce_brake(P)
     if P.get("peer"):
@@ -21519,6 +22746,8 @@ def main():
     wait_for_messages(P)
     for a in P.get("kb_adds") or []:
         kb_add(a["tech"], a["text"])
+    if P.get("more"):
+        print_more()
     for h in P["helps"]:
         print_help(h, machine_shell(state.get("shell") or shell))
     for arg in P["verdict_lists"]:
@@ -21544,9 +22773,79 @@ def main():
         print_card(machine_shell((state or {}).get("shell")), os.path.abspath("."))
         print_rules_file()
     print("\n=== RUN TIME: %.1fs ===" % (time.time() - t_start))
+    RUN_MARKS.update(footer=time.time(), id=P.get("id") or RUN_MARKS.get("id") or "")
     # Comment (decision): desk-approved child runs discard everything from === THIS SESSION / === L1 CONTRACT onward when recording for the chat, and print_footer's git status stalled SSH returns for 10-30s on SSHFS while spamming L1 rules into the desk view (2026-12-11); skip it under LLM_HARNESS_DESK_SESSION
     if not os.environ.get("LLM_HARNESS_DESK_SESSION"):
-        print_footer(state)
+        # Comment (workaround): swarm_smoke_w13 (2026-12-14): inside agy's sandbox a worker's footer took 20-55 s while its run took 5-7 s, and the same footer run from a console took under a second, so a worker's footer is profiled and a slow one names what it waited on in the timing log
+        prof = None
+        if os.environ.get("LLM_HARNESS_SWARM_WORKER"):
+            RUN_MARKS["git_times"] = []
+            import cProfile
+            prof = cProfile.Profile()
+            prof.enable()
+        try:
+            print_footer(state)
+        finally:
+            if prof is not None:
+                prof.disable()
+                RUN_MARKS["footer_profile"] = footer_profile_text(prof) if time.time() - RUN_MARKS["footer"] > 5 else ""
+    RUN_MARKS["footer_done"] = time.time()
+
+
+def footer_profile_text(prof, top=14):
+    """The harness functions and outside calls (subprocesses, sleeps, file opens) a slow footer spent its time in, slowest first, one per line."""
+    import io
+    import pstats
+    s = io.StringIO()
+    st = pstats.Stats(prof, stream=s)
+    rows = []
+    for (fn, line, name), (cc, nc, tt, ct, callers) in st.stats.items():
+        base = os.path.basename(fn)
+        if base.startswith("harness") or "subprocess" in base or any(k in name for k in ("sleep", "communicate", "wait", "Wait", "_io.open", "CreateProcess")):
+            rows.append((ct, "%s:%d %s" % (base, line, name), nc))
+    rows.sort(reverse=True)
+    return "".join("    %6.1fs %5d call(s)  %s\n" % (ct, nc, label) for ct, label, nc in rows[:top])
+
+
+def process_started():
+    """When this process was created (Windows: its creation time, so Python's own start counts too), or None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        c, e, k, u = (wintypes.FILETIME() for _ in range(4))
+        if not ctypes.windll.kernel32.GetProcessTimes(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+            return None
+        return ((c.dwHighDateTime << 32) + c.dwLowDateTime - 116444736000000000) / 1e7
+    except Exception:
+        return None
+
+
+def run_timing_log(marks=None, now=None):
+    """A swarm worker's run (or any run with LLM_HARNESS_TIMING=1) appends one line on where its time went: Python's start, the work before the run, the run (its RUN TIME), the footer, and what came after, to <shared>/swarm/<worker>.timing.log (or timing.log in the harness's home). -> the line, or None."""
+    # Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): a worker's harness runs printed RUN TIME 12-16 s while agy reported 45-60 s for each command; RUN TIME leaves out the footer and everything before the run, so each phase is logged where the leader and the owner can read it
+    marks = RUN_MARKS if marks is None else marks
+    worker = (os.environ.get("LLM_HARNESS_SWARM_WORKER") or "").split("/")[-1]
+    if not worker and os.environ.get("LLM_HARNESS_TIMING") != "1":
+        return None
+    now = time.time() if now is None else now
+    born = marks.get("process") or marks.get("import") or now
+    run = marks.get("run") or now
+    foot = marks.get("footer") or now
+    done = marks.get("footer_done") or foot
+    line = "%s %s: python start %.1fs, before the run %.1fs, run %.1fs, footer %.1fs, after it %.1fs, total %.1fs\n" % (
+        time.strftime("%H:%M:%S", time.localtime(born)), marks.get("id") or "-", (marks.get("import") or born) - born, run - (marks.get("import") or born), foot - run, done - foot, now - done, now - born)
+    try:
+        path = os.path.join(SHARED_DIR, "swarm", worker + ".timing.log") if worker else os.path.join(home_dir(), "timing.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        slow = sorted(marks.get("git_times") or [], reverse=True)
+        gits = "".join("    git %5.1fs (exit %s)  git %s\n" % (dt, rc, a) for dt, a, rc in slow[:8] if dt >= 0.5) if marks.get("footer_profile") else ""
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + (marks.get("footer_profile") or "") + gits)
+    except OSError:
+        pass
+    return line
 
 if __name__ == "__main__":
     try:
@@ -21557,4 +22856,8 @@ if __name__ == "__main__":
             pass
         offer_copy()
     finally:
+        if isinstance(sys.stdout, OutputTee):
+            sys.stdout.release()
         stop_tty_focus()
+        RUN_MARKS["process"] = process_started()
+        run_timing_log()
