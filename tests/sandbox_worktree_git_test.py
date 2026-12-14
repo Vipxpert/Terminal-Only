@@ -59,7 +59,8 @@ def main():
     try:
         h.docker_installed = lambda: True
         h.docker_up = lambda wait: (True, "")
-        h.docker_run = lambda a, timeout=60: calls.append(a) or (0, "")
+        # the mount check lists /work after the start (main's 3b61e16); a working mount shows the worktree's own entries
+        h.docker_run = lambda a, timeout=60: calls.append(a) or (0, " ".join(os.listdir(os.getcwd())) if a[:1] == ["exec"] and a[-2:] == ["-A", "/work"] else "")
         os.chdir(wt)
         err = h.sandbox_start("python:3.12")
     finally:
