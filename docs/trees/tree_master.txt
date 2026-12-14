@@ -422,3 +422,4 @@
     └── #* Anti-loop debug ledger & functionality checklist ([L1-Debug])
 ├── /docs/knowledge (Verified Tech Knowledge Bases)
 └── /docs/debug (Active Bug & Checklist Ledgers)
+    └── bug_desk_size_after_ssh.txt (OPEN: the desk keeps the old size after a resize during an ssh password prompt; waits on one reproduction and the size probe lines in the tab log)
