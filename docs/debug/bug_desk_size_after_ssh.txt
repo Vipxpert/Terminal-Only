@@ -12,6 +12,8 @@ Facts measured:
 # Stage: Eliminated Approaches & Touched Scopes
 - First probe (2026-12-14 11:55, pwm chat hybrid_gray_m2-review, a harmless ssh -t run): right after the run os, buf and win all said 89x47; the CSI 18 t answer said 120x30, which is ConPTY's default size, so the answer comes from the console host, not Windows Terminal's window: ELIMINATED as a size source. One second later the desk saw a new size (89x47) and redrew; at 11:55:15 a resize gave 89x55. Not known: whether the owner resized during that prompt, and whether 89x47 was the window's real size then. Next: the owner repeats it, saying the window's rough size before and after, or a screenshot.
 
+- Second probe (2026-12-14 12:58, same chat; the owner says the bug showed): after the run every console API said 89x76, and each later resize was seen at once (57, 54, 46, 44, 25 rows), so the desk follows the console; the console itself held the wrong size after the run. Suspect: ssh.exe sets the console back to its start size on exit, and Windows Terminal resizes the console again only on its next resize. Telemetry added: the size the console reports every 0.25 s during the run, logged with the size at the start.
+
 # Stage: Isolation & Telemetry Plan
 1. Read the tab log after one reproduction (the desk shows it with '@DESK --run powershell -NoProfile -Command Get-Content <tab log> -Tail 20').
 2. If vt is right and os/win are old: use the CSI 18 t answer after a console run until the console reports a change (ChatGPT, 2026-12-14: Windows Terminal answers CSI 18 t since 1.18; issue #20876, closed as not planned, reported a stale console size after a resize).

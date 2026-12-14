@@ -10469,6 +10469,20 @@ def desk_tui(session, ws, read_key=None, out=None):
                     # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
                     win_modes = win_console_modes() if real else None
                     raw(False)
+                    # Comment (decision): after a resize during an ssh password prompt the console reported the pre-run size until the next resize, every API agreeing (2026-12-14 probes); the suspect is ssh.exe putting its start size back on exit, so the size is watched during the run to see whether the console knew the new size before ssh ended
+                    size_seen, size_watch = [], None
+                    if real and os.name == "nt":
+                        import threading
+                        size_watch = threading.Event()
+
+                        def _watch_size():
+                            last = None
+                            while not size_watch.wait(0.25):
+                                now = tuple(shutil.get_terminal_size((0, 0)))
+                                if now != last:
+                                    size_seen.append("%s %dx%d" % (time.strftime("%H:%M:%S"), now[0], now[1]))
+                                    last = now
+                        threading.Thread(target=_watch_size, daemon=True).start()
                     try:
                         while True:
                             shown = []
@@ -10506,6 +10520,9 @@ def desk_tui(session, ws, read_key=None, out=None):
                         out.flush()
                         raw(True)
                     desk_flush_keys()
+                    if size_watch is not None:
+                        size_watch.set()
+                        desk_exit_log(session, "size at the start of a console run: %dx%d; seen during it: %s" % (cols, rows_n, ", ".join(size_seen[-12:]) or "none"))
                     if real and os.name == "nt":
                         desk_exit_log(session, "size after a console run: %s" % desk_size_probe())
                         st["_probe_until"] = time.time() + 120
