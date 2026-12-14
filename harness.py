@@ -8578,7 +8578,7 @@ def ps_quote_problem(cmd):
     """Why a run would be mangled by Windows PowerShell before the program sees it: a backslash before $ inside double quotes, written for bash, which PowerShell does not take as an escape, so it expands the $VAR or runs the $(...) on this computer. -> the refusal text, or None."""
     if not re.search(r'"[^"]*\\\$[^"]*"', cmd):
         return None
-    return "on Windows a run goes through PowerShell, where a backslash does not escape $: inside \"...\" PowerShell expands $VAR and runs $(...) on this computer before the program (ssh) sees it. Put the remote command in single quotes, which PowerShell passes as they are, or write `$ (backtick) for a $ the remote shell should get. Nothing was run."
+    return "on Windows a run goes through PowerShell, where a backslash does not escape $: inside \"...\" PowerShell expands $VAR and runs $(...) on this computer before the program (ssh) sees it. Put the remote command in single quotes, which PowerShell passes as they are (double a ' inside them), or write `$ (backtick) for a $ the remote shell should get; for a remote script with pipes, quotes or loops, send it on ssh's standard input instead: a single-quoted here-string piped to ssh -T <host> bash -s. Nothing was run."
 
 
 def desk_needs_console(cmd):

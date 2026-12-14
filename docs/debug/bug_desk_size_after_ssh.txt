@@ -1,0 +1,19 @@
+# /llm_harness/docs/debug/bug_desk_size_after_ssh.txt
+# Stage: Symptom & Target Invariant
+Observed (2026-12-14, owner's Windows 11 machine, Windows Terminal): the owner resized the window while an ssh password prompt from a desk console run showed; back in the desk tab the frame kept the old size until the window was resized a second time.
+Required: after a console run the desk draws at the window's current size.
+Facts measured:
+- The desk measures shutil.get_terminal_size on every frame and clears and redraws when it changes (desk_tui, the resized/cleared lines), so a stale size must come from what that call reports, not from a cached value in the desk.
+- Python's os.get_terminal_size on Windows reports the console window rectangle (srWindow) [optimal, CPython's implementation as remembered].
+
+# Stage: Functionality & Prerequisite Checklist
+[UNVERIFIED - TEST NEXT] 706a382 logs to _tab_<session>.log, after each console run, 'size after a console run: {os, buf, win, vt}' (Python's size, the console buffer, the window rectangle, Windows Terminal's answer to CSI 18 t) and, for 120 s after, 'size changed: ...' when the size next changes. Next: the owner reproduces once (resize during an ssh password prompt), then the log tells which side stays old.
+
+# Stage: Eliminated Approaches & Touched Scopes
+(none yet)
+
+# Stage: Isolation & Telemetry Plan
+1. Read the tab log after one reproduction (the desk shows it with '@DESK --run powershell -NoProfile -Command Get-Content <tab log> -Tail 20').
+2. If vt is right and os/win are old: use the CSI 18 t answer after a console run until the console reports a change (ChatGPT, 2026-12-14: Windows Terminal answers CSI 18 t since 1.18; issue #20876, closed as not planned, reported a stale console size after a resize).
+3. If vt is old too, or there is no answer: ConPTY itself was not resized; look at how ssh.exe leaves the console (buffer size, modes) and whether a write or a mode reset makes the size current.
+4. Once fixed and confirmed by the owner: drop the probe logging, mark this ledger RESOLVED.
