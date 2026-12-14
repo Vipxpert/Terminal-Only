@@ -1166,7 +1166,8 @@ def parse_payload(txt):
         elif d == "RULES":
             P["notes"].append({"action": "rules"})
         elif d == "NOTE_EDIT":
-            nm = re.match(r"^([NG]\d+)\s+(.+)$", arg)
+            # Comment (workaround): other directives separate their arguments with '|', so '@NOTE_EDIT N030 | Todo: ...' was written from habit and kept the pipe in the note's text (seen 2026-12-14 in a Gemini chat); a pipe right after the id is dropped
+            nm = re.match(r"^([NG]\d+)\s*(?:\|(?!\|)\s*)?(\S.*)$", arg)
             if not nm:
                 P["warnings"].append("expected '@NOTE_EDIT <note-id> <text>'")
             else:
@@ -17839,6 +17840,27 @@ def layer_signal_known(name):
     return name in LAYER_SIGNALS or (name.startswith("tag:") and name[4:] in tag_registry()[0])
 
 
+LAYER_REST_MAX = 160
+LAYER_REST_HOW = {"note": "; a note does it with ' || ': '<short brief> || <the rest>' (or a condition first: '(when: <signal>) <text>', which shows nothing until the signal holds)"}
+
+
+def layer_rest_text(rule):
+    """What a layered rule shows while none of its exits has fired, which a chat pays for on every turn it is shown: its first layer's text (an empty waiting layer shows nothing)."""
+    layers = rule.get("layers") or []
+    return (layers[0].get("text") or "") if layers and isinstance(layers[0], dict) else ""
+
+
+def layer_rest_problem(rule, where=""):
+    """The one authoring check every layered kind shares (a note, a skill's rule, any rule a package brings): the text shown before anything opens it stays short, and the rest goes behind an exit. -> [problem] or []."""
+    # Comment (decision): owner 2026-12-14, after a Gemini chat wrote long flat notes past the layered standard: the rule is enforced where any layered thing is written, not taught in the always-on rules, and the template is printed only when a write fails it; standing rules (sized by briefs and compaction) and knowledge (its footers print only the id) are left out
+    if rule.get("kind") in ("rule", "knowledge"):
+        return []
+    rest = layer_rest_text(rule)
+    if len(rest) <= LAYER_REST_MAX:
+        return []
+    return ["%s%s: the text shown before anything opens it is %d characters (at most %d): put a short first layer (what it is for, or when it matters) and the rest behind its exit%s" % (where, rule.get("id"), len(rest), LAYER_REST_MAX, LAYER_REST_HOW.get(rule.get("kind"), ""))]
+
+
 def layer_rule_check(rule, where=""):
     """What is wrong with one layered rule before anything uses it: an id, layers with unique ids, each exit with exactly one condition (any or none of registered signals, or words) and a destination that exists, no next from the last layer, every layer reachable from the first, and a way back out (back, first or discard) from every deeper layer. -> [problems]."""
     if not isinstance(rule, dict) or not isinstance(rule.get("id"), str) or not rule["id"].strip():
@@ -17932,6 +17954,8 @@ def layer_skill_check(skill):
             probs.append("%s/%s: two rules have this id" % (skill["id"], rid))
         seen.add(rid)
         probs += layer_rule_check(r, skill["id"] + "/")
+        if isinstance(r, dict):
+            probs += layer_rest_problem(r, skill["id"] + "/")
     return probs
 
 
@@ -19331,6 +19355,10 @@ def execute_note_ops(ops):
                         continue
                     who = [CURRENT_SESSION]
                 note_id = "N%03d" % next_id
+                bad = layer_rest_problem(note_rule({"id": note_id, "text": op["text"]})) if (op.get("own") or agent_mode()) else []
+                if bad:
+                    print("  [NOTE REFUSED] %s. Nothing was added." % bad[0])
+                    continue
                 notes.append({"id": note_id, "text": op["text"], "for": who, "own": bool(op.get("own"))})
                 write_workspace_notes(notes, next_id + 1)
                 print("  [NOTE ADDED] %s" % note_id)
@@ -19341,6 +19369,10 @@ def execute_note_ops(ops):
                 found = next((n for n in notes if n["id"] == op["id"]), None)
                 if found is None:
                     print("  [NOTE ERROR] note ID not found: %s" % op["id"])
+                    continue
+                bad = layer_rest_problem(note_rule({"id": op["id"], "text": op["text"]})) if (op.get("own") or found.get("own") or agent_mode()) else []
+                if bad:
+                    print("  [NOTE REFUSED] %s. The note was not changed." % bad[0])
                     continue
                 found["text"] = op["text"]
                 if op.get("own"):

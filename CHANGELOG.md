@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(layers): one authoring check for every layered kind keeps the text a rule shows before anything opens it at most 160 characters; a chat's long flat note and an imported skill rule that break it are refused with the template; a pipe written after a note id in @NOTE_EDIT is dropped
+
 - docs(knowledge): windows-terminal.txt, a full-screen tool loses its top rows after the window was resized while a child program held the console (leave and re-enter the alternate screen)
 - docs(readme): the work mode (@WORK_MODE, --work-mode, SHARED PROJECT?) and finding or filtering by verdicts
 
