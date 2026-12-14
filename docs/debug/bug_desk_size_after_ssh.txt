@@ -10,7 +10,7 @@ Facts measured:
 [UNVERIFIED - TEST NEXT] 706a382 logs to _tab_<session>.log, after each console run, 'size after a console run: {os, buf, win, vt}' (Python's size, the console buffer, the window rectangle, Windows Terminal's answer to CSI 18 t) and, for 120 s after, 'size changed: ...' when the size next changes. Next: the owner reproduces once (resize during an ssh password prompt), then the log tells which side stays old.
 
 # Stage: Eliminated Approaches & Touched Scopes
-(none yet)
+- First probe (2026-12-14 11:55, pwm chat hybrid_gray_m2-review, a harmless ssh -t run): right after the run os, buf and win all said 89x47; the CSI 18 t answer said 120x30, which is ConPTY's default size, so the answer comes from the console host, not Windows Terminal's window: ELIMINATED as a size source. One second later the desk saw a new size (89x47) and redrew; at 11:55:15 a resize gave 89x55. Not known: whether the owner resized during that prompt, and whether 89x47 was the window's real size then. Next: the owner repeats it, saying the window's rough size before and after, or a screenshot.
 
 # Stage: Isolation & Telemetry Plan
 1. Read the tab log after one reproduction (the desk shows it with '@DESK --run powershell -NoProfile -Command Get-Content <tab log> -Tail 20').
