@@ -13,6 +13,8 @@ def main():
     subprocess.run(["git", "init", "-q", repo], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     subprocess.run(["git", "-C", repo, "config", "user.name", "Tess Ter"])
     subprocess.run(["git", "-C", repo, "config", "user.email", "tess@example.com"])
+    # Comment (constraint): Git for Windows sets core.autocrlf=true in its system config, so 'no autocrlf here' holds only once the repo says false itself
+    subprocess.run(["git", "-C", repo, "config", "core.autocrlf", "false"])
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     h = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(h)
