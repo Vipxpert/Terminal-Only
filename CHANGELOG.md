@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): y (or n) pressed again counts as the same answer, not as typing: the owner's repeated presses were each refused as coming within 0.8s of the one before
+
 - fix(desk): the '@WORKSPACE' line the desk adds goes second only after an @SCRIPT or @SESSION header, else first; a script that began with @GIT_COMMIT got it inside its path list, and the commit was dropped
 
 - fix(messages): in auto-shell a message's automatic wait holds nothing up: the run does not wait, later scripts are not locked (they waited up to 600s each and asked a console no one saw for BREAK), the recipient still sees the reply is owed, and the sender's next run shows the answer; a running '@WAIT_MSG inbox' beats, so a sender is told when the recipient cannot be woken, and a LISTEN line tells a chat with no inbox wait to start one in the background, whose end on a message wakes it; a wait the chat chose with @WAIT_MSG still waits, then holds changes back at once with the ways out named

@@ -10696,7 +10696,11 @@ def desk_key_assemble(first, nxt):
 def desk_note_raw(seq, key, now=None):
     """Keep what the console gave the desk: the time of the input before this one (an answer right after any input, even input that is no key, is no answer), the last reads for the answer record, and a line in desk_keys.log in the harness home."""
     now = now if now is not None else time.time()
-    DESK_RAW["prev"], DESK_RAW["last"] = DESK_RAW["last"], now
+    last = DESK_RAW["log"][-1] if DESK_RAW["log"] else None
+    # Comment (decision): owner 2026-12-15: the records showed the owner pressing y two or three times, each press within the burst window of the one before and so refused; the same answer key pressed again is the same answer, not typing, so it keeps the time of the input before the first press
+    if not (last and last[1] == seq and seq.lower() in ("y", "n")):
+        DESK_RAW["prev"] = DESK_RAW["last"]
+    DESK_RAW["last"] = now
     DESK_RAW["log"] = (DESK_RAW["log"] + [(now, seq, key)])[-20:]
     try:
         p = os.path.join(home_dir(), "desk_keys.log")
@@ -10927,7 +10931,12 @@ def desk_tui(session, ws, read_key=None, out=None):
             key = _fed_key or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
                 continue
-            st["_prev_typed"] = st.get("_typed_at", -1e9)
+            if key in ("y", "n") and st.get("_typed_key") == key:
+                st["_prev_typed"] = st.get("_run_before", -1e9)
+            else:
+                st["_prev_typed"] = st["_run_before"] = st.get("_typed_at", -1e9)
+            if len(key) == 1 and key.isprintable():
+                st["_typed_key"] = key
             if real and not _fed_key:
                 # Comment (decision): owner 2026-12-15: input the desk takes as no key (the rest of a terminal reply, a digit, a ;) did not count as typing, so a y right after it read as a key pressed on its own; any console input before an answer now counts
                 st["_prev_typed"] = max(st["_prev_typed"], DESK_RAW["prev"])
