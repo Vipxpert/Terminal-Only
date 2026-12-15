@@ -886,7 +886,7 @@ def check_files(changed, pre):
 DIRECTIVES = ("@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK "
               "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE "
               "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END "
-              "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
+              "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO")
 DEBUG_SKELETON = """# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
 
@@ -1265,6 +1265,13 @@ def parse_payload(txt):
             m_on = re.match(r"(?is)^(\S+)\s+on\s+(.+)$", arg.strip())
             P["role"] = (m_on.group(1) if m_on else arg.strip()).lower() or "list"
             P["territory"] = [x.strip().replace("\\", "/").lstrip("/") for x in m_on.group(2).split(",") if x.strip()] if m_on else []
+        elif d == "CONTRACT":
+            m_c = re.match(r"(?is)^(standing\s+)?(.+?)\s*\|\s*(.+)$", arg.strip())
+            P.setdefault("contracts", []).append({"action": "add", "standing": bool(m_c.group(1)), "paths": [x.strip().replace("\\", "/").lstrip("/") for x in m_c.group(2).split(",") if x.strip()], "text": m_c.group(3).strip()} if m_c else {"action": "bad"})
+        elif d == "CONTRACT_CLOSE":
+            P.setdefault("contracts", []).append({"action": "close", "id": arg.strip().upper()})
+        elif d == "CONTRACTS":
+            P.setdefault("contracts", []).append({"action": "list"})
         elif d == "GIT_FOLD":
             P["git"].append({"kind": "fold", "n": int(arg) if arg.isdigit() else 0})
         elif d == "GIT_BRANCH":
@@ -2031,6 +2038,7 @@ GITIGNORE_DEFAULT = """# Machine-local harness state (numbering, undo journal, s
 !.llm_harness/tokens.json
 !.llm_harness/tree_hashes.json
 !.llm_harness/git.json
+!.llm_harness/contracts.json
 __pycache__/
 """
 
@@ -6635,6 +6643,148 @@ def advisor_for(reg, me):
     return next((n for n, t in advs if not t), None)
 
 
+CONTRACT_STANDING_CAP = 800
+
+
+def contract_files():
+    """(delivery file, standing file): a delivery contract lives beside the session registry on this machine, since it ends with the session that opened its work; a standing one lives in the project memory git carries; in a no-git project both are one file."""
+    return os.path.join(os.path.dirname(sessions_path()), "contracts.json"), os.path.join(WORKSPACE_NOTES_DIR, "contracts.json")
+
+
+def contracts_open(cs, reg):
+    """The contracts still open: every standing one, and each delivery one whose opening session still exists (the work it was set for is not over); its advisor ending does not close it."""
+    return {k: c for k, c in cs.items() if isinstance(c, dict) and (c.get("kind") == "standing" or isinstance(reg.get(c.get("opener")), dict))}
+
+
+def load_contracts(reg=None):
+    """{id: contract} from both contract files, the closed delivery contracts left out (contracts_open)."""
+    d, s = contract_files()
+    out = {}
+    for p in ([d] if os.path.abspath(d) == os.path.abspath(s) else [d, s]):
+        got = load_json(p, {})
+        out.update(got if isinstance(got, dict) else {})
+    return contracts_open(out, load_json(sessions_path(), {}) if reg is None else reg)
+
+
+def save_contracts(cs):
+    d, s = contract_files()
+    if os.path.abspath(d) == os.path.abspath(s):
+        save_json(d, cs)
+        return
+    for path, part in ((d, {k: c for k, c in cs.items() if c.get("kind") != "standing"}), (s, {k: c for k, c in cs.items() if c.get("kind") == "standing"})):
+        if part or os.path.isfile(path):
+            save_json(path, part)
+
+
+def next_contract_id(cs):
+    """C### from a counter kept beside the registry, so a closed contract's id is never given again (a message citing it keeps meaning that one)."""
+    seq = os.path.join(os.path.dirname(sessions_path()), "contracts_seq.json")
+    got = load_json(seq, {})
+    n = max([int(got.get("n") or 0) if isinstance(got, dict) else 0] + [int(k[1:]) for k in cs if k[1:].isdigit()]) + 1
+    save_json(seq, {"n": n})
+    return "C%03d" % n
+
+
+def held_paths(rec):
+    """The files a session holds: its scope and the work handed to it."""
+    rec = rec if isinstance(rec, dict) else {}
+    return list(((rec.get("scope") or {}).get("paths")) or []) + [p for d in (rec.get("inherited") or []) if isinstance(d, dict) for p in (d.get("paths") or [])]
+
+
+def contract_pin_outside(pins, territory):
+    """The pins an advisor with <territory> may not set: one outside every territory glob, except tests/<p> when src/<p> lies inside, so the qa of that code sees it ([] for an advisor of the whole project)."""
+    # Comment (decision): owner 2026-12-15: a contract binds without the user's y, so its advisor may pin only inside the territory the user gave it; the tests twin of a src path is allowed so a qa kept to tests/ is not blind to the contract it tests
+    bases = [literal_base(scope_item(t)[0]) for t in territory]
+    if not territory or "" in bases:
+        return []
+    out = []
+    for p in pins:
+        pb = literal_base(scope_item(p)[0])
+        cands = [pb] + (["src/" + pb[6:]] if pb.startswith("tests/") else [])
+        if not any(c == b or c.startswith(b + "/") for b in bases for c in cands):
+            out.append(p)
+    return out
+
+
+def contracts_for(reg, me, cs=None):
+    """[(id, contract)] binding session <me>: the open contracts with a pin over the files it holds, its own left out."""
+    held = held_paths(reg.get(me))
+    cs = load_contracts(reg) if cs is None else cs
+    return [(k, c) for k, c in sorted(cs.items()) if c.get("by") != me and held and territory_overlap(held, c.get("paths") or [])]
+
+
+def contract_line(k, c, reg):
+    """One contract as the footer and @CONTRACTS show it, always with the advisor that set it, never as the user's."""
+    by = c.get("by") or "?"
+    who = by if isinstance(reg.get(by), dict) else "%s (ended: ask %s, then the user)" % (by, c.get("opener") or "the user")
+    return "CONTRACT %s, set by advisor %s, for %s%s: %s" % (k, who, ", ".join(c.get("paths") or []), " (standing)" if c.get("kind") == "standing" else "", c.get("text") or "")
+
+
+def contract_op(reg, cs, me, op):
+    """One @CONTRACT, @CONTRACT_CLOSE or @CONTRACTS -> the text it prints; a change is saved here."""
+    rec = reg.get(me) if isinstance(reg.get(me), dict) else {}
+    if op["action"] == "list":
+        return "\n=== CONTRACTS (set by advisors; a note of the user's outranks any) ===\n" + ("\n".join("  " + contract_line(k, c, reg) for k, c in sorted(cs.items())) or "  no open contracts")
+    if op["action"] == "bad":
+        return "  [CONTRACT REFUSED] the form is '@CONTRACT [standing] <glob>, ... | <text>'. Nothing changed."
+    if op["action"] == "close":
+        c = cs.get(op["id"])
+        allowed = (c or {}).get("by"), (c or {}).get("opener"), (reg.get((c or {}).get("by")) or {}).get("created_by")
+        if not c or not me or me not in allowed:
+            return "  [CONTRACT REFUSED] %s. Nothing changed." % ("no open contract %s" % op["id"] if not c else "%s is %s's: only it, the session that opened that work (%s) or the user closes it ('@DESK --contract-close %s' sent in a script); ask %s by @MESSAGE" % (op["id"], c.get("by"), c.get("opener"), op["id"], c.get("by")))
+        cs.pop(op["id"])
+        save_contracts(cs)
+        return "  [CONTRACT CLOSED] %s" % op["id"]
+    if not me or session_role(rec) != "advisor":
+        return "  [CONTRACT REFUSED] only an advisor sets a contract, and this session is the %s: a decision its files need goes to the advisor of those files by @MESSAGE. Nothing changed." % session_role(rec)
+    outside = contract_pin_outside(op["paths"], advisor_territory(rec))
+    if not op["paths"] or not op["text"] or outside:
+        return "  [CONTRACT REFUSED] %s. Nothing changed." % ("%s lies outside this advisor's territory (%s)" % (", ".join(outside), ", ".join(advisor_territory(rec))) if outside else "it needs at least one glob and a text")
+    kind = "standing" if op["standing"] else "delivery"
+    if kind == "standing":
+        bases = {literal_base(scope_item(p)[0]) for p in op["paths"]}
+        used = sum(len(c.get("text") or "") for c in cs.values() if c.get("kind") == "standing" and bases & {literal_base(scope_item(p)[0]) for p in c.get("paths") or []})
+        if used + len(op["text"]) > CONTRACT_STANDING_CAP:
+            return "  [CONTRACT REFUSED] standing contracts on %s would hold %d characters, past the cap of %d: fold the old ones into one shorter contract (close them, then set it) first. Nothing changed." % (", ".join(sorted(bases)), used + len(op["text"]), CONTRACT_STANDING_CAP)
+    parent = rec.get("created_by")
+    opener = parent if isinstance(reg.get(parent), dict) else me
+    cid = next_contract_id(cs)
+    cs[cid] = {"by": me, "paths": op["paths"], "text": op["text"], "kind": kind, "opener": opener, "at": time.time()}
+    save_contracts(cs)
+    return "  [CONTRACT SET] %s (%s): it binds every session holding files under %s, shown in its footer with your name; %s" % (cid, kind, ", ".join(op["paths"]), "it stays until it is closed" if kind == "standing" else "it closes when %s ends, the session that opened this work, not when you do" % opener)
+
+
+def contract_directive(P):
+    """@CONTRACT [standing] <globs> | <text>: an advisor sets a decision that binds the sessions holding files under those globs, without the user's y (owner, 2026-12-15); @CONTRACT_CLOSE <id>; @CONTRACTS lists the open ones."""
+    for op in P.get("contracts") or []:
+        with state_lock():
+            reg = load_json(sessions_path(), {})
+            msg = contract_op(reg, load_contracts(reg), P.get("session"), op)
+        print(msg)
+
+
+def contract_close_cli():
+    """User-only command: harness.py --workspace <folder> --contract-close <id> closes any contract, whoever set it; a script can never run it."""
+    args = sys.argv[1:]
+    i = args.index("--contract-close")
+    cid = (args[i + 1] if len(args) > i + 1 and not args[i + 1].startswith("--") else "").upper()
+    err = enter_workspace(arg_value("--workspace"))
+    if err or not cid:
+        print("usage: harness.py --workspace <project folder> --contract-close <contract id>" + ((" | " + err) if err else ""))
+        return
+    with state_lock():
+        cs = load_contracts()
+        found = cs.pop(cid, None)
+        if found:
+            save_contracts(cs)
+    print(("CONTRACT CLOSED BY THE USER: %s" % cid) if found else ("CONTRACT NOT CLOSED: no open contract %s here" % cid))
+
+
+def foot_contracts():
+    """The contracts binding this chat's work (contracts_for)."""
+    return contracts_for(foot_reg(), foot_session())
+
+
 def foot_advisor():
     """The advisor of this chat's work (advisor_for), or None."""
     return advisor_for(foot_reg(), foot_session())
@@ -6716,6 +6866,12 @@ def _foot_split_from(why):
     p = foot_mine().get("created_by")
     # Comment (decision): owner 2026-12-15: questions climb the split tree one step at a time, so the user hears only what the sessions above cannot settle, instead of every leaf asking the user
     return "SPLIT FROM %s%s: a question this task raises (what it should do, an interface, a choice inside its files) goes first to %s by @MESSAGE, which settles what lies inside its own work and passes on to the user only what it cannot; a question about the requirements of an area an advisor keeps goes to that advisor, as the ADVISOR line says" % (p, chat_link(p), p)
+
+
+@footer_rule("CONTRACTS", "contracts-bind")
+def _foot_contracts(why):
+    reg = foot_reg()
+    return ["CONTRACTS (set by an advisor, not by the user: they bind your work on these files and you never change one; a note of the user's outranks them; one the code cannot meet goes to its advisor by @MESSAGE, or, once that advisor has ended, to the session that opened the work, then the user)"] + ["  " + contract_line(k, c, reg) for k, c in foot_contracts()]
 
 
 @footer_rule("LENT", "work-lent")
@@ -6909,7 +7065,7 @@ def print_sessions(current, full=False):
         footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
         if current in reg:
             footer_rules_print("UNSETTLED CLASH")
-        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "SPLIT FROM", "LENT", "BORROWING", "MILESTONES")
+        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "SPLIT FROM", "CONTRACTS", "LENT", "BORROWING", "MILESTONES")
         mine = reg.get(current) or {}
         older = len(mine.get("milestones", [])) - len(recent_milestones(mine))
         if older > 0:
@@ -7014,12 +7170,12 @@ def auto_commit_memory(P):
     """In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it: no chat lists these files in its own commits, so they would never travel with the project. Left alone, with a note, on a protected branch, during an unfinished git operation, on a detached HEAD, and when .gitignore hides them."""
     if MODE != "git":
         return
-    present = [n for n in (os.path.join(WORKSPACE_NOTES_DIR, f).replace("\\", "/") for f in ("goal.md", "notes.md", "verdicts.json", "tokens.json", "git.json", "tree_hashes.json")) if os.path.isfile(n)]
+    present = [n for n in (os.path.join(WORKSPACE_NOTES_DIR, f).replace("\\", "/") for f in ("goal.md", "notes.md", "verdicts.json", "tokens.json", "git.json", "tree_hashes.json", "contracts.json")) if os.path.isfile(n)]
     if not present:
         return
     _, out, _ = run_git(["status", "--porcelain", "--"] + present)
     changed = [l[3:].strip().strip('"') for l in out.splitlines() if l.strip()]
-    touched = bool(P["notes"] or P["goal"] or P["verdicts"] or P["campaigns"])
+    touched = bool(P["notes"] or P["goal"] or P["verdicts"] or P["campaigns"] or P.get("contracts"))
     # Comment (decision): the token counts change on every paste, so they are committed only along with other memory changes or when a session ends; a commit after every script buried the history in chore commits
     if changed and all(os.path.basename(c) == "tokens.json" for c in changed) and not P.get("session_end"):
         return
@@ -17874,6 +18030,12 @@ def _sig_has_advisor():
     return ("%s is the %s" % (g, ("advisor of " + ", ".join(advisor_territory(foot_reg().get(g)))) if advisor_territory(foot_reg().get(g)) else "project's advisor")) if g and g != foot_session() else ""
 
 
+@signal("contracts-bind", "an advisor's contract covers this chat's files")
+def _sig_contracts_bind():
+    n = len(foot_contracts())
+    return ("%d contract(s) cover this chat's files" % n) if n else ""
+
+
 @signal("split-from", "a live session split this one off")
 def _sig_split_from():
     p = (foot_mine() or {}).get("created_by")
@@ -21401,6 +21563,9 @@ def print_card(shell, workspace):
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @SESSIONS tree                                  the sessions as a tree of who split off whom, drawn by the harness from its registry, each with its role, marks, aim, files and chat address, and the page (session_tree.html beside the registry) it rewrites whenever the sessions change
+  @CONTRACT [standing] <globs> | <text>           an advisor sets a decision that binds every session holding files under those globs (inside its territory; tests/<p> too when src/<p> is), shown in their footers with its name; a delivery contract closes when the session that opened the work ends, a standing one stays (capped per glob) and travels with the project memory
+  @CONTRACT_CLOSE <id>                            closes a contract: its advisor, the session that opened that work, or the user ('@DESK --contract-close <id>')
+  @CONTRACTS                                      lists the open contracts with their advisors and globs
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script
@@ -22830,7 +22995,7 @@ def print_cli_help(shell, unknown=()):
                  "--menu   the interactive menu (also a bare call at a terminal)",
                  "--version"):
         print("  %s %s" % (call, line))
-    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --step, --session-role <session> <role>, --auto, --compact, --confirm-verdict <path> [<session>]")
+    print("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --step, --session-role <session> <role>, --contract-close <id>, --auto, --compact, --confirm-verdict <path> [<session>]")
 
 
 def arg_value(name):
@@ -22903,6 +23068,8 @@ def main():
         return solo_cli()
     if "--session-role" in sys.argv[1:]:
         return session_role_cli()
+    if "--contract-close" in sys.argv[1:]:
+        return contract_close_cli()
     if "--swarm-hosts" in sys.argv[1:]:
         return swarm_hosts_cli()
     if "--auto" in sys.argv[1:]:
@@ -23285,6 +23452,8 @@ def main():
         unclaim_directive(P)
     if P.get("role"):
         role_directive(P)
+    if P.get("contracts"):
+        contract_directive(P)
     if P.get("attach"):
         attach_directive(P)
     if P.get("inspect"):

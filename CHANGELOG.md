@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): an advisor sets contracts in its territory, '@CONTRACT [standing] <globs> | <text>', that bind every session holding files under those globs without the user's y (owner, 2026-12-15), shown in its CONTRACTS footer line as set by that advisor and outranked by the user's notes; a pin outside the territory is refused (tests/<p> is allowed when src/<p> is inside); a delivery contract closes when the session that opened the work ends, not when the advisor does; a standing one is capped at 800 characters per folder and kept in .llm_harness/contracts.json, which the memory commit carries (an existing project adds '!.llm_harness/contracts.json' after '.llm_harness/*' in its .gitignore); '@CONTRACT_CLOSE <id>', '@CONTRACTS' and the user's '--contract-close <id>'
+
 - feat(roles): an advisor may keep a territory ('@ROLE advisor on <globs>', '@SPLIT <name> as <advisor or lens> on <globs>'), apart from its docs/ write scope; the advisor is now one per territory (territories may not overlap, one with none keeps the whole project), a worker's ADVISOR footer line names the advisor whose territory covers its files, a split session's SPLIT FROM line sends its questions to the session that split it off before the user, and the session tree shows each territory
 
 - fix(adapters): on Windows the Claude Code, Codex and Antigravity hook and the OpenCode plugin refuse a harness call whose command line would pass Windows' 32,767-character cap, saying to split it into scripts sent one after another (the host itself failed such a call with ENAMETOOLONG after the hook allowed it); the per-turn line names the limit, about 30,000 characters
