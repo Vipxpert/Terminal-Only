@@ -6722,6 +6722,8 @@ def wait_inbox(me, secs):
     """@WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; the message itself is delivered in this run's footer, as always. While it runs it beats (inbox_listening), so a sender learns whether its message can wake this chat."""
     # Comment (decision): owner 2026-12-15: a message should wake the other chat when it is an auto-shell chat too; the only wake a host offers an idle chat is the end of a background command, so the inbox wait beats while it runs, and a sender and the footer (LISTEN) can tell a chat that can be woken from one that cannot
     deadline, checked, gone = time.time() + secs, 0.0, False
+    # Comment (decision): owner 2026-12-15: a wait's own condition (an ack, a done, a reply naming the message) should wake the chat too, not only a new message, since an ack or done changes a receipt and sends no message; every 2 seconds the inbox wait looks whether one of this session's message waits is met
+    met_checked, met = 0.0, []
     beat_path = inbox_listener_path(me)
     try:
         while True:
@@ -6734,7 +6736,11 @@ def wait_inbox(me, secs):
                     save_json(beat_path, {"at": time.time(), "pid": os.getpid()})
                 except OSError:
                     pass
-            if waiting or gone or time.time() >= deadline:
+            if time.time() - met_checked > 2:
+                met_checked = time.time()
+                w = (((load_json(sessions_path(), {}) or {}).get(me) or {}).get("waiting_msg")) or {}
+                met = [m for m in (w.get("mids") or []) if not w.get("peer") and _wait_status(dict(w, mids=[m]), me)[0]]
+            if waiting or gone or met or time.time() >= deadline:
                 break
             time.sleep(0.5)
     finally:
@@ -6744,6 +6750,9 @@ def wait_inbox(me, secs):
             pass
     if gone and not waiting:
         print("\n=== INBOX: session %s has ended, so the wait stops ===" % me)
+        return
+    if met and not waiting:
+        print("\n=== INBOX: the wait on %s is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it ===" % ", ".join(met))
         return
     print("\n=== INBOX: " + (("%d message(s) for %s from %s: delivered in this run's footer below" % (len(waiting), me, ", ".join(sorted({m.get("from") or "?" for m in waiting})))) if waiting else ("no message for %s within %gs: send @WAIT_MSG inbox again, in the background, to keep listening" % (me, secs))) + " ===")
 
@@ -9425,6 +9434,21 @@ def desk_key_too_soon(st, now=None):
     return now - st.get("_armed_at", 0) < DESK_ARM_S or now - st.get("_prev_typed", -1e9) < DESK_BURST_S or front is None or now - front < DESK_ARM_S
 
 
+def desk_too_soon_reason(st, now=None):
+    """Why desk_key_too_soon refuses a key now, with its numbers, for the bar and the key log; '' when it does not."""
+    now = now if now is not None else time.time()
+    front = st.get("_front_at", 0)
+    if now - st.get("_armed_at", 0) < DESK_ARM_S:
+        return "the script showed %.1fs ago (an answer needs %.1fs)" % (now - st.get("_armed_at", 0), DESK_ARM_S)
+    if front is None:
+        return "this window is not the one in front (the desk found %s)" % ("its own window" if st.get("_hwnd_titled") else "only a guess at its window")
+    if now - front < DESK_ARM_S:
+        return "this window came to the front %.1fs ago (an answer needs %.1fs)" % (now - front, DESK_ARM_S)
+    if now - st.get("_prev_typed", -1e9) < DESK_BURST_S:
+        return "another key came %.1fs before it (an answer is a key pressed on its own, %.1fs apart)" % (now - st.get("_prev_typed", -1e9), DESK_BURST_S)
+    return ""
+
+
 def desk_in_front(session, st):
     """Whether this tab's window is the one in front on Windows; True when its window cannot be found (the answer guard then rests on the other checks)."""
     try:
@@ -11037,6 +11061,15 @@ def desk_key_assemble(first, nxt):
     return seq
 
 
+def desk_log_line(text):
+    """One line in desk_keys.log in the harness home, with no effect on the key timing desk_note_raw keeps (an ignored key's reason must not count as input)."""
+    try:
+        with open(os.path.join(home_dir(), "desk_keys.log"), "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except OSError:
+        pass
+
+
 def desk_note_raw(seq, key, now=None):
     """Keep what the console gave the desk: the time of the input before this one (an answer right after any input, even input that is no key, is no answer), the last reads for the answer record, and a line in desk_keys.log in the harness home."""
     now = now if now is not None else time.time()
@@ -11320,10 +11353,15 @@ def desk_tui(session, ws, read_key=None, out=None):
                     tell_chat(session, msg)
                     st["note"] = "told chat %s; it sees this at its next harness run" % session
                 continue
+            # Comment (decision): owner 2026-12-15: y pressed again and again for 15 seconds did nothing and said nothing; every answer key the desk does not take now says why on screen, with its numbers, and the same line goes to the key log
             if key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"] and desk_key_too_soon(st):
-                st["note"] = "that key came as the script appeared, amid other typing, or while this window was not in front, so it was not taken as an answer: read the script, then press it on its own"
+                why = desk_too_soon_reason(st)
+                st["note"] = "%s not taken: %s; wait a moment and press it once" % (key, why)
+                desk_log_line("[ignored %s: %s]" % (key, why))
                 continue
             if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
+                st["note"] = "%s not taken: a run from this tab is still going; it is taken once the run ends" % key
+                desk_log_line("[ignored %s: a run is going]" % key)
                 continue
             target = frame["target"] if frame["waiting"] else None
             if target and desk_is_review(target["item"]) and key in DESK_REVIEW_KEYS:

@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): an answer key the desk does not take (too soon after the script or the window came up, right after another key, window not in front, or a run still going) now says why on screen with its numbers, and the line goes to the key log; it was dropped in silence, so y pressed for 15 seconds did nothing and said nothing
+
+- feat(messages): a background '@WAIT_MSG inbox' also ends, and so wakes its chat, when one of the session's own message waits is met by its own condition (an ack or done receipt, which sends no message, or a reply), not only when a new message comes; with no inbox wait running, the chat sees it at its next run, as before
+
 - fix(messages): a @MESSAGE in an auto-shell chat's script that the user runs in the desk only expects its reply, as when the chat runs it; it set a wait with no time limit that held the desk tab until the user ended the process, and a message taken back with @UNSEND now also ends a wait already running on it
 
 - fix(lock): the harness's state, trust and peer-bus locks are the system's lock (msvcrt.locking on Windows, flock elsewhere) on a lock file that stays; the old lock file was deleted after each use and one older than 120 seconds was taken as left behind, so a run paused that long could lose its lock while still writing; a holder that dies now frees the lock at once, waits or holds of 0.25s or more are logged to lock_times.log in the harness home, and the session tree page is written after the lock is released, not while other runs wait
