@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(footer): the OWNER line asks for a 'Harness friction' section only at the end of a finished task, only for frictions the harness should change, and never in short replies or status updates
+
 - fix(messages): a second '@WAIT_MSG inbox' for a chat that already has one running ends at once, so the chat is no longer woken twice for the same event
 
 - feat(messages): when a chat's background '@WAIT_MSG inbox' ends, its next harness run says why in a WOKE footer line (a message, a met wait, a desk run, or the time ran out), since the host only says the command completed and its hooks keep the chat from reading the background output

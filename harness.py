@@ -17922,7 +17922,7 @@ def _foot_not_trusted(why):
 def _foot_owner(why):
     if not gloss_due("OWNER"):
         return ""
-    return "OWNER: the user builds Terminal-Only itself (%s), so in every project, unasked: (1) when the work is more than a question and this chat is NOT TRUSTED, hand the trust command in your first reply, so one y covers the job; (2) note each time the harness slowed you (a refusal, a syntax guess, a missing line, a slow run, a detour through the user); (3) end your final report with 'Harness friction': your story in brief, then each friction and whether the harness should change for it (yes, with the fix, or no)" % why
+    return "OWNER: the user builds Terminal-Only itself (%s), so in every project, unasked: (1) when the work is more than a question and this chat is NOT TRUSTED, hand the trust command in your first reply, so one y covers the job; (2) note each time the harness slowed you (a refusal, a syntax guess, a missing line, a slow run, a detour through the user); (3) only when a task is finished, end that report with 'Harness friction': one line per friction the harness should change, with the fix, or nothing at all when there is none; never in a short reply, a status update or a wake-up, since the owner wants to hear from a chat only when they are needed" % why
 
 
 @footer_rule("CHECKPOINT", "checkpoint")
