@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): the session tree page follows the settled prototype: the Terminal Only logo at the top left (copied beside the installed page), the root is the white goal card alone, the tab reads "<project> - Session tree", and a session idle past a day is dimmed with a stale chip and a Stale filter under Has; @SESSIONS tree run by the user opens the installed page (a chat's run prints the link)
+
 - feat(messages): the background inbox wait also ends when the user runs one of this chat's scripts at the desk, so pressing y wakes the chat and it reads the result
 
 - fix(messages): the background inbox wait no longer ends with no message when a read of sessions.json fails while another chat replaces it; a session counts as ended only when a registry that loaded lacks it on two checks in a row

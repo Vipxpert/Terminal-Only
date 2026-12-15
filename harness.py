@@ -7204,7 +7204,7 @@ def session_tree_one(reg, name, current=None, now=None):
 # Comment (decision): owner 2026-12-15 (contract C001): the page matches docs/prototypes/session_tree_live.html, the design the owner settled with proj-advisor; it holds no data, so it is the same for every registry, and reads session_tree_data.js beside it
 SESSION_TREE_PAGE_HEAD = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sessions &middot; llm_harness</title>
+<title>Session tree</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
 <style>
@@ -7216,9 +7216,9 @@ SESSION_TREE_PAGE_HEAD = r"""<!doctype html>
 *{box-sizing:border-box}
 body{margin:0;font-family:var(--font-sans);background:var(--bg-canvas);color:var(--ink-strong);-webkit-font-smoothing:antialiased;height:100vh;display:flex;flex-direction:column;overflow:hidden}
 .topbar{position:sticky;top:0;min-height:54px;background:rgba(255,255,255,0.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--hair);display:flex;align-items:center;gap:12px;padding:8px 18px;z-index:20}
-.brand{display:flex;align-items:center;gap:9px}
-.brand-box{padding:4px 8px;border-radius:7px;background:var(--bg-subtle);border:1px solid var(--hair);font:700 12px var(--font-display);letter-spacing:0.04em;display:flex;align-items:center;gap:5px}
-.brand-dot{width:7px;height:7px;border-radius:50%;background:#d97706}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-home{display:flex;align-items:center;border-radius:8px;transition:transform 0.25s var(--ease-soft)}.brand-home:hover{transform:scale(1.06)}
+.brand-logo{display:block;width:32px;height:32px;border-radius:8px;object-fit:contain}
 .brand-sub{font-size:12.5px;font-weight:500;color:var(--ink-muted)}
 .goal-pill{margin:0 auto;max-width:680px;min-width:0;min-height:34px;border-radius:9px;background:var(--bg-subtle);display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:12.5px;color:var(--ink-body)}
 .goal-pill b{font:700 10.5px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:var(--gold-ink);flex:none}
@@ -7284,13 +7284,13 @@ kbd{font:500 10.5px var(--font-mono);padding:1px 5px;border-radius:5px;backgroun
 .node:hover{transform:translateY(-2px);border-color:var(--gold);box-shadow:var(--card-shadow-hover)}
 .node.sel{border-color:var(--gold);background:#fffdf7;box-shadow:0 0 0 3px rgba(245,158,11,0.18),var(--card-shadow-hover)}
 .node.unclaimed{border-style:dashed;background:#fafafa}
-.node.dim{opacity:0.35}
+.node.dim{opacity:0.35}.node.stale{opacity:0.6;background:#fafafa}.st-chip{margin-left:6px;font-size:10.5px;font-weight:600;color:var(--ink-muted);background:var(--bg-subtle);border:1px solid var(--hair);border-radius:999px;padding:0 6px}
 .node.flash{animation:flash 1.4s var(--ease-soft)}
   @keyframes flash{0%{box-shadow:0 0 0 0 rgba(245,158,11,0.55)}100%{box-shadow:0 0 0 12px rgba(245,158,11,0)}}
-.node.root{width:auto;max-width:340px;background:var(--ink-strong);border-color:var(--ink-strong);color:#fff;cursor:default;align-items:center;text-align:center}
+.node.root{width:auto;max-width:360px;background:#fff;border:1px solid var(--hair);cursor:default;align-items:center;text-align:center;gap:6px;box-shadow:var(--card-shadow)}
 .node.root:hover{transform:none;box-shadow:var(--card-shadow)}
-.node.root .goal{font-size:12px;color:#d4d4d8;line-height:1.45}
-.node.root .goal b{font:700 10px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:#fbbf24;margin-right:4px}
+.node.root .goal{font-size:12.5px;color:var(--ink-body);line-height:1.5}
+.node.root .goal b{font:700 10px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:#1d4ed8;margin-right:5px}
 .n-top{display:flex;align-items:center;gap:7px;width:100%}
 .n-name{font:700 13.5px var(--font-display)}
 .c-badge{margin-left:auto;font:500 10.5px var(--font-mono);color:#92400e;background:#fef3c7;border-radius:999px;padding:1px 7px}
@@ -7324,7 +7324,7 @@ kbd{font:500 10.5px var(--font-mono);padding:1px 5px;border-radius:5px;backgroun
 .foot{text-align:center;font-size:11.5px;color:var(--ink-faint);padding:0 0 18px}
 </style></head><body>
 <div class="topbar">
- <div class="brand"><div class="brand-box"><i class="brand-dot"></i>TERMINAL-ONLY</div><span class="brand-sub"><span id="proj"></span> &middot; sessions</span></div>
+ <div class="brand"><a class="brand-home" href="#" title="Terminal Only: all projects (the home screen comes later)"><img class="brand-logo" src="session_tree_logo.png" alt="Terminal Only" onerror="this.style.display='none'"></a><span class="brand-sub"><span id="proj"></span> &middot; sessions</span></div>
  <div class="goal-pill"><b>Goal</b><span id="goalTop"></span></div>
  <div class="live"><i class="dot stale" id="liveDot"></i>Live <small id="upd">waiting for data</small></div>
 </div>
@@ -7344,28 +7344,28 @@ var GOAL='',PROJ='',COL={leader:'#d97706',advisor:'#8b5cf6',worker:'#3b82f6',qa:
 var TREE=[],IDX={},ALL=[],FOLD={},SEL='',PREV={},LAST='',SKEW=0,GOT=0,CHG=0,BUILT=0;
 function norm(n){n.kids=n.kids||[];n.marks=n.marks||[];n.files=n.files||[];n.contracts=n.contracts||[];n.roles=(n.roles&&n.roles.length)?n.roles:['worker'];n.now=n.now||'';n.aim=n.aim||'';n.brief=n.brief||'';n.chat=n.chat||'';IDX[n.name]=n;ALL.push(n);n.kids.forEach(norm);}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-function age(n){return n.at?Math.max(0,Math.floor(Date.now()/1000-SKEW-n.at)):1e9;}
+function age(n){return n.at?Math.max(0,Math.floor(Date.now()/1000-SKEW-n.at)):1e9;}var STALE_S=86400;function stale(n){return n.status=='idle'&&age(n)>STALE_S;}
 function ago(s){return s>=1e9?'never':s<5?'just now':s<60?s+'s ago':s<3600?Math.floor(s/60)+'m ago':s<172800?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';}
 function chips(n){return n.roles.map(function(r){return '<span class="chip" style="--c:'+(COL[r]||'#a1a1aa')+'"><i></i>'+esc(r)+'</span>';}).join('');}
 function stat(n){return '<span class="t-'+n.status+'">'+n.status+'</span>';}
 function badge(n){return n.contracts.length?'<span class="c-badge">'+esc(n.contracts[0].id)+(n.contracts.length>1?' +'+(n.contracts.length-1):'')+'</span>':'';}
 // A session that misses the filters is dimmed; with "Hide non-matching" it is dropped unless a session under it matches, so a hit always keeps its path to the root
 function li(n){if(HIDE&&active()&&!vis(n))return '';var q="'"+n.name+"'",un=n.marks.indexOf('unclaimed')>=0;
- var cls='node'+(SEL==n.name?' sel':'')+(un?' unclaimed':'')+(active()&&!match(n)?' dim':'');
+ var cls='node'+(SEL==n.name?' sel':'')+(un?' unclaimed':'')+(active()&&!match(n)?' dim':'')+(stale(n)?' stale':'');
  var sub=n.kids.length&&!FOLD[n.name]?n.kids.map(li).join(''):'';
  return '<li><div class="'+cls+'" data-n="'+esc(n.name)+'" onclick="pick('+q+')">'
   +'<div class="n-top"><i class="dot '+n.status+'"></i><span class="n-name">'+hl(n.name)+'</span>'+badge(n)+'</div>'
   +'<div class="chips">'+chips(n)+'</div>'
   +'<div class="n-now'+(n.now?'':' idle')+'" title="'+esc(n.now)+'">'+hl(n.now||(un?'unclaimed, waiting for a chat':'idle'))+'</div>'
-  +'<div class="n-meta">'+stat(n)+' &middot; <span data-age="'+esc(n.name)+'">'+ago(age(n))+'</span></div>'
+  +'<div class="n-meta">'+stat(n)+' &middot; <span data-age="'+esc(n.name)+'">'+ago(age(n))+'</span>'+(stale(n)?'<span class="st-chip">stale</span>':'')+'</div>'
   +(n.kids.length?'<span class="fold" onclick="event.stopPropagation();fold('+q+')">'+(FOLD[n.name]?'+'+n.kids.length:'&minus;')+'</span>':'')
   +'</div>'+(sub?'<ul>'+sub+'</ul>':'')+'</li>';}
 function render(){var k=TREE.map(li).join('');
- document.getElementById('tree').innerHTML='<ul><li><div class="node root"><span class="n-name">&#9679; you</span><div class="goal"><b>Goal</b>'+esc(GOAL||'not set')+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">'+(ALL.length?'No session matches these filters.':'No sessions yet in this project.')+'</div>')+'</li></ul>';counts();drawer();}
+ document.getElementById('tree').innerHTML='<ul><li><div class="node root"><div class="goal"><b>Goal</b>'+esc(GOAL||'not set')+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">'+(ALL.length?'No session matches these filters.':'No sessions yet in this project.')+'</div>')+'</li></ul>';counts();drawer();}
 var F,HIDE=false;
 function resetF(){F={q:{v:'',x:false},status:{v:[],x:false},role:{v:[],x:false},file:{v:'',x:false},flag:{v:[],x:false},act:{v:'',x:false}};HIDE=false;}
 resetF();
-var FLAGS={contract:['a contract',function(n){return n.contracts.length>0;}],unclaimed:['unclaimed',function(n){return n.marks.indexOf('unclaimed')>=0;}],splits:['splits',function(n){return n.kids.length>0;}],nofiles:['no files',function(n){return !n.files.length;}]};
+var FLAGS={contract:['a contract',function(n){return n.contracts.length>0;}],unclaimed:['unclaimed',function(n){return n.marks.indexOf('unclaimed')>=0;}],splits:['splits',function(n){return n.kids.length>0;}],nofiles:['no files',function(n){return !n.files.length;}],stale:['stale (idle 1d+)',function(n){return stale(n);}]};
 function terms(){return F.q.v.toLowerCase().split(/\s+/).filter(Boolean);}
 function glob(p){return new RegExp(p.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*\*/g,'\u0000').replace(/\*/g,'[^/]*').replace(/\u0000/g,'.*').replace(/\?/g,'.'),'i');}
 // Search: every word must appear in the name, now, session aim or brief. Files: a path piece or a glob (* within a folder, ** across folders), checked against the files and the advised territory
@@ -7413,7 +7413,7 @@ function fold(n){FOLD[n]=!FOLD[n];render();}
 // Each data file calls this: a redraw only when the tree changed; a session whose status or current aim changed flashes and its line slides in
 function treeData(d){GOT=Date.now();SKEW=Date.now()/1000-(d.now||Date.now()/1000);
  var key=JSON.stringify([d.goal,d.project,d.tree]);if(key===LAST&&BUILT)return;LAST=key;CHG=Date.now();
- GOAL=d.goal||'';PROJ=d.project||'';document.getElementById('goalTop').textContent=GOAL||'not set: a chat pins it with @GOAL';document.getElementById('proj').textContent=PROJ;document.title='Sessions \u00b7 '+PROJ;
+ GOAL=d.goal||'';PROJ=d.project||'';document.getElementById('goalTop').textContent=GOAL||'not set: a chat pins it with @GOAL';document.getElementById('proj').textContent=PROJ;document.title=(PROJ||'Terminal Only')+' - Session tree';
  IDX={};ALL=[];TREE=d.tree||[];TREE.forEach(norm);
  var ch=[];ALL.forEach(function(n){var k=n.status+'|'+n.now,p=PREV[n.name];if(p!==undefined&&p!==k)ch.push(n.name);PREV[n.name]=k;});
  if(SEL&&!IDX[SEL])SEL='';
@@ -7454,6 +7454,23 @@ def write_session_tree(reg):
             pass
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
+    # Comment (decision): owner 2026-12-15 (M-010): the Terminal Only logo sits at the top left of the page; the page lives in project state, outside the source, so the logo is copied beside it
+    src, dst = session_tree_logo_src(), os.path.join(os.path.dirname(path), "session_tree_logo.png")
+    if src and (not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src)):
+        try:
+            import shutil
+            shutil.copyfile(src, dst)
+        except OSError:
+            pass
+
+
+def session_tree_logo_src():
+    """The Terminal Only logo (docs/assets/logo.png) beside the installed harness, else in this project; '' when neither has it (the page then shows no logo)."""
+    for base in (os.path.dirname(os.path.abspath(__file__)), os.path.abspath(".")):
+        p = os.path.join(base, "docs", "assets", "logo.png")
+        if os.path.isfile(p):
+            return p
+    return ""
 
 
 def session_tree_after_save(path, obj):
@@ -7505,7 +7522,16 @@ def sessions_tree_listing(name=None):
         print("\n=== SESSION %s ===\n%s" % (name, "\n".join("  " + x for x in session_tree_one(reg, name, CURRENT_SESSION))))
         return
     lines = session_tree_lines(reg, CURRENT_SESSION) if reg else ["no sessions yet in this project"]
-    print("\n=== SESSION TREE (built by the harness from its registry: a session hangs under the one that split it off; one opened with a plain @SESSION is a root, under the user; '@SESSIONS tree <name>' shows one in full) ===\n%s\n  page: file:///%s (live: it reads the harness's data again every 2 seconds, keeping its scroll, filters and open panel)" % ("\n".join("  " + x for x in lines), os.path.abspath(session_tree_path()).replace("\\", "/").lstrip("/")))
+    url = "file:///" + os.path.abspath(session_tree_path()).replace("\\", "/").lstrip("/")
+    # Comment (decision): owner 2026-12-15 (M-008): launching the page should be obvious and point at the installed page in project state, never the source; a user's run opens it in the browser, a chat's run only prints the link, so a chat never pops windows up
+    opened = False
+    if not agent_mode():
+        try:
+            import webbrowser
+            opened = bool(webbrowser.open(url))
+        except Exception:
+            opened = False
+    print("\n=== SESSION TREE (built by the harness from its registry: a session hangs under the one that split it off; one opened with a plain @SESSION is a root, under the user; '@SESSIONS tree <name>' shows one in full) ===\n%s\n  page: %s (%slive: it reads the harness's data again every 2 seconds, keeping its scroll, filters and open panel)" % ("\n".join("  " + x for x in lines), url, "opened in your browser; " if opened else ""))
 
 
 def print_sessions(current, full=False):
