@@ -6655,17 +6655,44 @@ def tree_link(reg, me, to):
 INBOX_WAIT_S = 86400
 
 
+def inbox_listener_path(me):
+    """The beat file of session <me>'s running @WAIT_MSG inbox, beside the session registry."""
+    return os.path.join(os.path.dirname(sessions_path()), "listeners", re.sub(r"[^A-Za-z0-9_.-]", "_", me or "") + ".json")
+
+
+def inbox_listening(me):
+    """Whether a @WAIT_MSG inbox runs for session <me> now (its beat is under 30s old), so a message to it ends that wait and wakes its chat."""
+    try:
+        rec = load_json(inbox_listener_path(me), {}) or {}
+        return time.time() - float(rec.get("at") or 0) < 30
+    except Exception:
+        return False
+
+
 def wait_inbox(me, secs):
-    """@WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; the message itself is delivered in this run's footer, as always."""
-    deadline, checked, gone = time.time() + secs, time.time(), False
-    while True:
-        store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
-        waiting = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
-        if time.time() - checked > 10:
-            checked, gone = time.time(), me not in (load_json(sessions_path(), {}) or {})
-        if waiting or gone or time.time() >= deadline:
-            break
-        time.sleep(0.5)
+    """@WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; the message itself is delivered in this run's footer, as always. While it runs it beats (inbox_listening), so a sender learns whether its message can wake this chat."""
+    # Comment (decision): owner 2026-12-15: a message should wake the other chat when it is an auto-shell chat too; the only wake a host offers an idle chat is the end of a background command, so the inbox wait beats while it runs, and a sender and the footer (LISTEN) can tell a chat that can be woken from one that cannot
+    deadline, checked, gone = time.time() + secs, 0.0, False
+    beat_path = inbox_listener_path(me)
+    try:
+        while True:
+            store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
+            waiting = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
+            if time.time() - checked > 10:
+                checked, gone = time.time(), me not in (load_json(sessions_path(), {}) or {})
+                try:
+                    os.makedirs(os.path.dirname(beat_path), exist_ok=True)
+                    save_json(beat_path, {"at": time.time(), "pid": os.getpid()})
+                except OSError:
+                    pass
+            if waiting or gone or time.time() >= deadline:
+                break
+            time.sleep(0.5)
+    finally:
+        try:
+            os.remove(beat_path)
+        except OSError:
+            pass
     if gone and not waiting:
         print("\n=== INBOX: session %s has ended, so the wait stops ===" % me)
         return
@@ -6859,6 +6886,8 @@ def _foot_this_session(why):
 @footer_rule("WAITING_MSG", "waits-for-message")
 def _foot_waiting_msg(why):
     wm = foot_mine()["waiting_msg"]
+    if set(wm.get("mids") or []) <= set(wm.get("soft") or []):
+        return ""
     return "WAITING_MSG (session-level wait; Ctrl+C does not clear — break requires typing 'BREAK %s'): %s" % ((wm.get("mids") or ["WAIT"])[0], _format_wait_requirements(wm))
 
 
@@ -6873,7 +6902,7 @@ def _foot_owed_reply(why):
     for waiter, to, m in unanswered_reply_waits(foot_reg()):
         if to == foot_session():
             mins = int(max(0, time.time() - float(m.get("time") or time.time())) // 60)
-            out.append("WAITING ON YOU: %s%s is blocked until you reply to %s (\"%s\"), sent %s ago; an @MSG_ACK, even with a note or accepted, does not end its wait: answer with @MESSAGE %s | re %s <your answer> (a reply creates no wait of yours)" % (waiter, chat_link(waiter), m["id"], (m.get("text") or "")[:100], "%dm" % mins if mins < 120 else "%dh" % (mins // 60), waiter, m["id"]))
+            out.append("WAITING ON YOU: %s%s %s %s (\"%s\"), sent %s ago; an @MSG_ACK, even with a note or accepted, does not end its wait: answer with @MESSAGE %s | re %s <your answer> (a reply creates no wait of yours)" % (waiter, chat_link(waiter), "waits for your reply to" if m["id"] in ((((foot_reg().get(waiter) or {}).get("waiting_msg")) or {}).get("soft") or []) else "is blocked until you reply to", m["id"], (m.get("text") or "")[:100], "%dm" % mins if mins < 120 else "%dh" % (mins // 60), waiter, m["id"]))
     return out
 
 
@@ -7116,7 +7145,7 @@ def print_sessions(current, full=False):
         return
     _FOOT_CTX.update(session=current, reg=reg, full=full)
     try:
-        footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
+        footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK", "LISTEN")
         if current in reg:
             footer_rules_print("UNSETTLED CLASH")
         footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "SPLIT FROM", "CONTRACTS", "LENT", "BORROWING", "MILESTONES")
@@ -12999,6 +13028,7 @@ def _set_session_wait(me, wait_info, clear_mids=None):
                 merged["targets"] = sorted(set(cur.get("targets") or []) | set(wait_info.get("targets") or []))
                 merged["rules"] = dict(cur.get("rules") or {}, **(wait_info.get("rules") or {}))
                 merged["correlated"] = list(cur.get("correlated") or []) + [m for m in wait_info.get("correlated") or [] if m not in (cur.get("correlated") or [])]
+                merged["soft"] = list(cur.get("soft") or []) + [m for m in wait_info.get("soft") or [] if m not in (cur.get("soft") or [])]
                 reg[me]["waiting_msg"] = merged
             elif wait_info:
                 reg[me]["waiting_msg"] = wait_info
@@ -13133,6 +13163,8 @@ def print_wait_tail():
 @footer_rule("STILL WAITING", "waits-for-message")
 def _foot_still_waiting(why):
     w = foot_mine()["waiting_msg"]
+    if set(w.get("mids") or []) <= set(w.get("soft") or []):
+        return "STILL WAITING (holds nothing up): session %s waits %s; its scripts run as usual, and the answer wakes this chat through a background '@WAIT_MSG inbox'" % (foot_session(), wait_plain(w))
     return "STILL WAITING: session %s waits %s; its next script waits for that first (to stop it, type BREAK %s at the terminal while it waits; a chat may send @UNSEND all alone, which takes back its messages no one has read yet and ends the wait on them)" % (foot_session(), wait_plain(w), (w.get("mids") or ["WAIT"])[0])
 
 
@@ -13239,6 +13271,24 @@ def default_wait_secs():
     return 600.0 if agent_mode() else float("inf")
 
 
+def expect_replies(me, autos):
+    """Auto-shell: a message's automatic wait holds nothing up. It is recorded (the recipient's WAITING ON YOU line and the sender's footer still show it, and the sender's next run shows the answer), but this run does not wait and later scripts are not locked; the answer wakes the chat through its background @WAIT_MSG inbox. -> the automatic waits left to run here (messages to another project's chats, whose answers no inbox wait sees)."""
+    # Comment (decision): owner 2026-12-15: a chat that sent one question was held about ten minutes on each later script until the answer came (some 40 minutes in all), and BREAK had to be typed at a console no one saw; in auto-shell no one is at a terminal, so the wait waits in the background instead
+    store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
+    by_id = {(m.get("id") or "").upper(): m for m in store.get("msgs", [])}
+    left = []
+    for mid, rule, secs in autos:
+        rec = by_id.get((mid or "").upper())
+        if not rec:
+            left.append((mid, rule, secs))
+            continue
+        rcpts = rec.get("receipts") or {}
+        _set_session_wait(me, {"mids": [rec["id"]], "targets": sorted(rcpts), "target_state": "ack", "session": me, "started_at": float(rec.get("time") or time.time()), "rules": {rec["id"]: rule}, "correlated": [rec["id"]], "soft": [rec["id"]]})
+        deaf = [t for t in sorted(rcpts) if t not in ("*", me) and not inbox_listening(t)]
+        print("  [REPLY EXPECTED] %s: not waited for here, and this chat's next scripts run as usual; %s wakes this chat through its background '@WAIT_MSG inbox', so keep one running%s" % (rec["id"], "the reply" if rule in ("reply", "both") else "a reply (an acknowledgement settles it too)", ("; %s runs no inbox wait, so it reads the message at its own next run (tell the user if that chat is idle)" % ", ".join(deaf)) if deaf else ""))
+    return left
+
+
 def wait_for_messages(P):
     me = P.get("session")
     explicit = list(P.get("wait_msgs") or [])
@@ -13268,6 +13318,8 @@ def wait_for_messages(P):
         first = (x.split("|")[0] or "").strip()
         explicit_ids.add(first.upper() if first and first.lower() != "last" else (default_mids[-1].upper() if default_mids else ""))
     autos = [a for a in (P.get("auto_waits") or []) if a[0].upper() not in explicit_ids]
+    if agent_mode() and autos and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
+        autos = expect_replies(me, autos)
     # Comment (decision): a wait without a number lasts default_wait_secs(): until answered in the chat flow, 600s in auto-shell; LLM_HARNESS_AUTO_WAIT_SECS still sets a shorter limit (the tests use it)
     auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "")
     args = explicit + ["%s | rule:%s | %s" % (mid, rule, secs or auto_secs) for mid, rule, secs in autos]
@@ -13667,6 +13719,26 @@ def enforce_session_wait(P):
     mids = w.get("mids") or []
     # Comment (invariant): a waiting session must still be able to answer, or two chats waiting on each other could never release one another; so a script that only sends messages or acks (no edits, notes, git, @RUN, scope or session changes) skips the lock, and everything else still waits
     if (P["msgs"] or P["msg_acks"]) and not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["runs"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"]):
+        return
+    if agent_mode() and not w.get("peer") and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
+        # Comment (decision): owner 2026-12-15: in auto-shell the lock polled up to 600s on every script and then asked a console no one sees for BREAK; an answered wait is settled here, an expected reply (expect_replies) holds nothing up, and a wait the chat chose with @WAIT_MSG holds its changes back at once, with the ways out named
+        soft = set(w.get("soft") or [])
+        done = [m for m in mids if _wait_status(dict(w, mids=[m]), me)[0]]
+        if done:
+            replies = _wait_status(dict(w, mids=done), me)[2]
+            _set_session_wait(me, None, clear_mids=done)
+            if replies:
+                mark_messages_delivered(me, [m["id"] for m in replies])
+                for rep_m in replies:
+                    print("  [REPLY] [%s] from %s: %s" % (rep_m["id"], rep_m.get("from", "?"), rep_m.get("text", "")))
+            print("  [WAIT_MSG] %s answered (the answer is above); this script goes on" % ", ".join(done)); wait_done(dict(w, mids=done), "answered")
+        hard = [m for m in mids if m not in soft and m not in done]
+        if not hard:
+            return
+        req = _format_wait_requirements(w)
+        print("  [WAIT_LOCKED] session %s still waits on [%s] (%s), a wait this chat chose with @WAIT_MSG, so its changes are held back; wait for it in the background with '@WAIT_MSG %s', or take the message back with '@UNSEND %s'" % (me, hard[0], req, hard[0], hard[0]))
+        for op in P.get("ops") or []:
+            op["blocked"] = "session %s is locked in @WAIT_MSG (%s)" % (me, req)
         return
     if _poll_session_wait(me, w) == "broken":
         return
@@ -18222,6 +18294,23 @@ def _sig_has_session():
 @signal("waits-for-message", "this session waits for a message (@WAIT_MSG), broken only by typing BREAK at the terminal")
 def _sig_waits_for_message():
     return "this session waits for a message" if foot_mine().get("waiting_msg") else ""
+
+
+@signal("not-listening", "an auto-shell chat in a project with other sessions runs no background @WAIT_MSG inbox, so no message can wake it once its turn ends")
+def _sig_not_listening():
+    reg, cur = foot_reg(), foot_session()
+    if not (agent_mode() and cur and cur in reg):
+        return ""
+    others = [n for n, r in reg.items() if n != cur and isinstance(r, dict)]
+    return ("%d other session(s) in this project" % len(others)) if others and not inbox_listening(cur) else ""
+
+
+@footer_rule("LISTEN", "not-listening")
+def _foot_listen(why):
+    w = foot_mine().get("waiting_msg") or {}
+    if not (w.get("soft") or gloss_due("LISTEN")):
+        return ""
+    return "LISTEN: no '@WAIT_MSG inbox' runs for this chat (%s), so once your turn ends no message can wake you%s: before you end the turn, send a script holding only '@WAIT_MSG inbox' as a background command (Claude Code: run_in_background); it ends, and so wakes you, when a message comes" % (why, ", not even the reply you expect" if w.get("soft") else "")
 
 
 @signal("waits-on-files", "this session waits for files or a scope another chat holds")
