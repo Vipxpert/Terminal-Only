@@ -38,8 +38,19 @@ def main():
     with contextlib.redirect_stdout(out):
         hh.wait_inbox("alice", 30)
     check("a receipt reaching the wait's state ends the inbox wait, which wakes the chat", time.time() - t < 5 and "the wait on M-001 is met" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
-    kept = hh.inbox_woke_take("alice")
-    check("why it woke is kept for the next run, and given once", "the wait on M-001 is met" in kept and hh.inbox_woke_take("alice") == "", kept)
+    kept_first = hh.inbox_woke_take("alice")
+    import subprocess
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    hh.inbox_listener_path = lambda me: os.path.join(tmp, "listen_%s.json" % me)
+    json.dump({"at": time.time(), "pid": other.pid}, open(hh.inbox_listener_path("alice"), "w"))
+    out2 = io.StringIO()
+    t2 = time.time()
+    with contextlib.redirect_stdout(out2):
+        hh.wait_inbox("alice", 20)
+    other.kill()
+    check("a second listener ends at once while one runs, and keeps no wake reason of its own", time.time() - t2 < 3 and "already runs" in out2.getvalue() and "already runs" not in kept_first, out2.getvalue())
+    os.remove(hh.inbox_listener_path("alice"))
+    check("why it woke is kept for the next run, and given once", "the wait on M-001 is met" in kept_first and hh.inbox_woke_take("alice") == "", kept_first)
 
     json.dump({"seq": 1, "msgs": []}, open(mp, "w"))
     json.dump({}, open(sp, "w"))

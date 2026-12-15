@@ -6729,6 +6729,16 @@ def wait_inbox(me, secs):
     # Comment (decision): owner 2026-12-15: the owner pressed y in the desk tab and expected the chat to wake; a desk run of this chat's script records a .done.json, and the inbox wait now ends when one lands after the wait started, so the chat reads the result in its next run's footer
     started, ran = time.time(), []
     beat_path = inbox_listener_path(me)
+    # Comment (decision): owner 2026-12-15: a chat started a second listener while the first still ran, and each later woke it for the same event; a listener that finds a live one for its session ends at once (still inside the chat's turn, so its end wakes nothing) and leaves no WOKE reason
+    rec = load_json(beat_path, {}) or {}
+    if inbox_listening(me) and rec.get("pid") and int(rec["pid"]) != os.getpid() and pid_alive(int(rec["pid"])):
+        print("\n=== INBOX: a listener already runs for %s (process %s), so this one ends at once; that one wakes the chat ===" % (me, rec["pid"]))
+        return
+    try:
+        os.makedirs(os.path.dirname(beat_path), exist_ok=True)
+        save_json(beat_path, {"at": time.time(), "pid": os.getpid()})
+    except OSError:
+        pass
     try:
         while True:
             store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}

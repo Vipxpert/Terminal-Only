@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): a second '@WAIT_MSG inbox' for a chat that already has one running ends at once, so the chat is no longer woken twice for the same event
+
 - feat(messages): when a chat's background '@WAIT_MSG inbox' ends, its next harness run says why in a WOKE footer line (a message, a met wait, a desk run, or the time ran out), since the host only says the command completed and its hooks keep the chat from reading the background output
 
 - fix(desk): a desk run whose process died after it began (killed, crashed, the computer restarted) no longer shows as waiting for y, where a second y could run a half-done script twice; the chat hears it ran with exit "interrupted", with what it printed
