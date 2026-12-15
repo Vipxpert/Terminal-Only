@@ -7789,7 +7789,9 @@ SCOPE_LAPSE_S = 2 * 3600
 def scope_lapsed(name, rec):
     """Why session name's write scope no longer protects anything, so another session's @SCOPE may take it, or None: in git mode, idle for SCOPE_LAPSE_S or more with none of its own changes left uncommitted, and nothing it waits on, was handed or holds for another chat."""
     # Comment (decision): owner 2026-12-15: a chat that released msg-visibility (@UNCLAIM) was refused by its own claim when it went on under another session name; a claim the same chat released, with nothing left uncommitted, lapses at once
-    if rec.get("unclaimed") and rec.get("host_session_id") and rec.get("host_session_id") == host_session_id() and not own_uncommitted(name):
+    # Comment (constraint): a script the desk runs as the user has no host session id of its own, so the chat is also known from the record of the session it runs under
+    mine = {host_session_id(), ((load_json(sessions_path(), {}) or {}).get(CURRENT_SESSION) or {}).get("host_session_id") if CURRENT_SESSION else ""} - {"", None}
+    if rec.get("unclaimed") and rec.get("host_session_id") in mine and not own_uncommitted(name):
         return "released by this same chat, with nothing uncommitted"
     last = float(rec.get("last_active") or 0)
     if MODE != "git" or not last or time.time() - last < SCOPE_LAPSE_S:
@@ -14572,7 +14574,7 @@ GLOSSARY = {
     "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message, without asking the user first (each commit queues a --trust review in their desk tab by itself, and that review is their confirmation): each commit is a point they can return to",
     "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits; a command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to them as '@DESK --run <command>', never handed to them to type",
     "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
-    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c .\run.cmd --install-only (sh run.sh --install-only)",
+    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only)",
     "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line and pass on the --trust offer as the line names it (through @DESK when there is a desk), never move it yourself",
     "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
     "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",

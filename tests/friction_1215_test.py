@@ -22,6 +22,14 @@ now = time.time()
 check("a scope this chat released lapses at once", hh.scope_lapsed("s", {"unclaimed": True, "host_session_id": "H1", "last_active": now}))
 check("one another chat released does not", not hh.scope_lapsed("s", {"unclaimed": True, "host_session_id": "H2", "last_active": now}))
 check("a claimed session of this chat does not", not hh.scope_lapsed("s", {"host_session_id": "H1", "last_active": now}))
+hh.host_session_id = lambda: ""
+_sess = os.path.join(tempfile.mkdtemp(prefix="fr1215s-"), "sessions.json")
+with open(_sess, "w") as f:
+    json.dump({"me": {"host_session_id": "H1"}}, f)
+hh.sessions_path = lambda: _sess
+hh.CURRENT_SESSION = "me"
+check("at the desk (no host id) the session record names the chat", hh.scope_lapsed("s", {"unclaimed": True, "host_session_id": "H1", "last_active": now}))
+check("at the desk another chat's released scope still holds", not hh.scope_lapsed("s", {"unclaimed": True, "host_session_id": "H2", "last_active": now}))
 
 tmp = tempfile.mkdtemp(prefix="fr1215-")
 hh.trust_path = lambda: os.path.join(tmp, "trust.json")

@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(footer): the INSTALL STALE line named '.\run.cmd' in a plain string, so '\r' printed as a carriage return and chats copied '.un.cmd'; it now says 'run.cmd'
+- fix(scope): a released scope of the same chat also lapses in a script the desk runs, where no host id is set
+
 - fix(trust): --trust review clears a checkpoint whose branch git no longer has, instead of refusing every keep
 - fix(git): a @GIT_PUSH after a @GIT_COMMIT that waits for the runs now pushes after that commit, not before it
 - fix(scope): a scope released with @UNCLAIM by the same chat lapses at once when that chat goes on under another session
