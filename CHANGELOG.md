@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(notes): a chat's own 'Todo:' note that does not say when it is done gets a [TODO NO EXIT] line naming the 'Done when: <condition>' edit to send and the @NOTE_REMOVE for once it holds, so a to-do no longer outlives its work unnoticed
+
+- fix(roles): a delivery contract is dropped for good when the session that opened its work leaves the registry (any way: end, merge, takeover), so a new session given the same name later does not bring it back
+
 - fix(run): a @RUN's child no longer inherits the variables that describe only the harness run that started it (the desk's colour, the chat it ran for, its label, a review's key), so a test suite run from the desk tab behaves as at a plain terminal instead of failing on coloured output
 
 - fix(roles): the user's '--session-role <session> <name>' takes a lens name (ba, architect, pm) and gives its role, as @ROLE and @SPLIT already did; @BORROW checks the borrower's role limits before asking the user, so a leader (no files), an advisor (docs/ only) or a qa (tests/, docs/) cannot borrow work outside them

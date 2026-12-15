@@ -7047,8 +7047,19 @@ def session_tree_after_save(path, obj):
     try:
         if os.path.basename(path) == "sessions.json" and os.path.abspath(path) == os.path.abspath(sessions_path()):
             write_session_tree(obj)
+            purge_closed_contracts(obj)
     except Exception:
         pass
+
+
+def purge_closed_contracts(reg):
+    """Drops, for good, each delivery contract whose opening session is no longer in the saved registry: closed means closed, so a new session given the same name later does not bring it back."""
+    # Comment (decision): every way a session leaves the registry (end, merge, takeover, discard) saves it through save_json, so this one hook catches them all, where a check at each of the eight removals would miss the next one added
+    d, _ = contract_files()
+    raw = load_json(d, {}) if os.path.isfile(d) else {}
+    keep = {k: c for k, c in raw.items() if not (isinstance(c, dict) and c.get("kind") != "standing" and c.get("opener") not in reg)}
+    if isinstance(raw, dict) and len(keep) != len(raw):
+        save_json(d, keep)
 
 
 def sessions_tree_listing():
@@ -15522,6 +15533,15 @@ def todo_aim_mark(note_id):
             save_json(sessions_path(), reg)
 
 
+def todo_no_exit(note):
+    """'[TODO NO EXIT] ...' while this chat's own 'Todo:' note does not say when it is done, '' otherwise."""
+    # Comment (decision): a to-do that never says when it is done outlives its work: a later chat, or this one after a compaction, cannot tell whether to keep it; the chat writes the condition in words and removes the note once it holds (N021: the chat reports, the code moves)
+    text = note.get("text") or ""
+    if not re.match(r"(?i)\s*todo\b", text) or re.search(r"(?i)\bdone when\b", text):
+        return ""
+    return "[TODO NO EXIT] %s does not say when it is done, so no later chat can tell whether to keep it -> add 'Done when: <a condition you can check>' with @NOTE_EDIT %s, and send @NOTE_REMOVE %s once it holds" % (note["id"], note["id"], note["id"])
+
+
 def todo_behind(note):
     """'[TODO BEHIND] ...' while this chat's own 'Todo:' note was last written under another session aim, '' otherwise."""
     if not re.match(r"(?i)\s*todo\b", note.get("text") or "") or not CURRENT_SESSION or not HARNESS_DIR:
@@ -15563,6 +15583,9 @@ def print_footer_notes(hide_pinned=False, only_fired=False):
             behind = todo_behind(note)
             if behind:
                 print(behind)
+            no_exit = todo_no_exit(note)
+            if no_exit:
+                print(no_exit)
             ctx("note", note["id"], "shown", "this chat's own to-do, " + how)
         elif hide_pinned and not why:
             hidden_pinned.append(note["id"])
