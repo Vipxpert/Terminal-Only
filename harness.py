@@ -23217,6 +23217,10 @@ def main():
             _hit = _hit - {"@MESSAGE", "@BRAKE"}
             P["swarm_messages_only"] = True
         # Comment (decision): the owner wanted no paste scripts at all once the desk exists (2026-12-10): with a desk, a script with session operations goes there after the project is known (nothing of it runs before), and only without one is it refused here
+        # Comment (decision): @SIDE is never needed in auto-shell, so sending it to the desk asked the user to approve a line that does nothing for them (agent_advisor_test failed on Windows, where the desk exists); it is refused with the hint wherever the desk is
+        if "@SIDE" in _hit:
+            print("  [REFUSED] @SIDE is not used in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send the same script without it (reads, searches and allowed @RUN run at once; changes go to the user's desk tab).")
+            return
         if _hit and desk_available() and P.get("session"):
             P["desk_ops"] = sorted(_hit)
         elif _hit:
