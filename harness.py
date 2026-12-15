@@ -9020,6 +9020,23 @@ DESK_ARM_S = float(os.environ.get("LLM_HARNESS_DESK_ARM") or 1.5)
 DESK_BURST_S = float(os.environ.get("LLM_HARNESS_DESK_BURST") or (0.8 if DESK_ARM_S else 0))
 
 
+def desk_mark_answer(item, st, now=None):
+    """Write into the queued item how its answer key came: seconds after the script showed, and after the key before it, so the chat's 'approved with y' line says it and the user can check an answer they do not remember giving."""
+    # Comment (decision): owner 2026-12-15: asked whether they pressed y for a run reported 'approved with y', the owner could only say 'maybe'; the record now says how the key came
+    now = now if now is not None else time.time()
+    prev = st.get("_prev_typed", -1e9)
+    item["answered"] = "the key came %.1fs after the script showed, %s" % (now - st.get("_armed_at", now), ("%.1fs after the key before it" % (now - prev)) if prev > 0 else "with no key before it")
+    try:
+        save_json(desk_item_path(item), item)
+    except (OSError, KeyError):
+        pass
+
+
+def desk_answer_label(item):
+    """The line the chat reads for a run the user approved in the tab, with how the key came when the tab recorded it."""
+    return "the chat's script %s, approved with y in its desk tab%s" % (item.get("id"), (" (%s)" % item["answered"]) if item.get("answered") else "")
+
+
 def desk_key_too_soon(st, now=None):
     """Whether a y, n or review key cannot be an answer to the waiting script: it came within DESK_ARM_S of the script showing, or within DESK_BURST_S of another typed key, as a letter of text the user was typing for another window when the tab rose and took the focus."""
     # Comment (decision): the owner was typing elsewhere when a script popped up, and a typed letter cancelled it (2026-12-13): the first DESK_ARM_S seconds after a script shows take no answer keys
@@ -9520,7 +9537,7 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         return "taken"
     if key == "y":
         env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
-        env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": "the chat's script %s, approved with y in its desk tab" % item.get("id")})
+        env.update({"LLM_HARNESS_NO_COPY": "1", "LLM_HARNESS_COLOR": "1", "PYTHONIOENCODING": "utf-8", "LLM_HARNESS_DESK_SESSION": item.get("session") or "", "LLM_HARNESS_RUN_LABEL": desk_answer_label(item)})
         # Comment (constraint): the detached runner itself records nothing (LLM_HARNESS_NO_RECORD), but the run it starts is the user's and is recorded for the chat
         env.pop("LLM_HARNESS_NO_RECORD", None)
         if item.get("console"):
@@ -9583,7 +9600,7 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         state = "cancelled"
         print(paint("  cancelled: nothing from it ran, and the chat is told", "33"))
     if key == "y" and captured:
-        desk_ensure_user_run(item, ws, captured, env.get("LLM_HARNESS_RUN_LABEL") or ("the chat's script %s, approved with y in its desk tab" % item.get("id")))
+        desk_ensure_user_run(item, ws, captured, env.get("LLM_HARNESS_RUN_LABEL") or (desk_answer_label(item)))
     save_json(desk_result_path(item), dict({"state": state, "exit": rc, "at": time.time()}, **({"output": [l[:300] for l in captured if l.strip()][-400:]} if captured else {})))
     return state
 
@@ -10832,6 +10849,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     if not ans:
                         continue
                     choice = key + " " + ans
+                desk_mark_answer(target["item"], st)
                 run_here(target["item"], choice)
                 continue
             if key in ("y", "n") and frame["waiting"]:
@@ -10840,6 +10858,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if target is None:
                     continue
                 item = target["item"]
+                if key == "y":
+                    desk_mark_answer(item, st)
                 if key == "n":
                     with contextlib.redirect_stdout(io.StringIO()):
                         desk_act(item, "n")

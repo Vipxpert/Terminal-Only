@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): a run approved in the tab is reported with how its key came ('the key came 6.5s after the script showed, 2.5s after the key before it'), so an approval the user does not remember can be checked
+
 - fix(desk): a y, n or review key counts as an answer only when pressed on its own: one that comes within 0.8s of another typed key is taken as text meant for another window (the tab rises and takes the focus) and ignored, however long the script has shown; a script ran 'approved with y' while the owner saw nothing to confirm
 
 - fix(messages): @WAIT_MSG inbox with no number waits until a message comes or the session ends (at most a day), instead of ten minutes, so a chat waiting in the background is woken only by a message

@@ -24,6 +24,10 @@ check("with no script waiting nothing is held back", not hh.desk_key_too_soon({"
 typing = dict(st, _prev_typed=109.8)
 check("a y long after the script showed but right after another typed key is no answer (text typed for another window)", hh.desk_key_too_soon(typing, 110.0))
 check("a y pressed on its own, after a pause, is an answer", not hh.desk_key_too_soon(dict(st, _prev_typed=100.0 + hh.DESK_ARM_S), 110.0))
+it = {"id": "x-1"}
+hh.desk_mark_answer(it, {"_armed_at": 100.0, "_prev_typed": 104.0}, 106.5)
+check("an approval says how its key came", hh.desk_answer_label(it) == "the chat's script x-1, approved with y in its desk tab (the key came 6.5s after the script showed, 2.5s after the key before it)", hh.desk_answer_label(it))
+check("an item with no record keeps the plain line", hh.desk_answer_label({"id": "x-2"}) == "the chat's script x-2, approved with y in its desk tab")
 ssh = {"script": "@SESSION s | x\n@RUN_BLOCK\nssh pi@board sudo systemctl restart app\n@END_RUN_BLOCK\n"}
 git = {"script": "@SESSION s | x\n@RUN_BLOCK\ngit switch -c feature/x\n@END_RUN_BLOCK\n"}
 check("a failed ssh run gets the retry", hh.desk_retry_fits(ssh, ["-> exited with code 255"]))
