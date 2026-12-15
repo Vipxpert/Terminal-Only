@@ -21,6 +21,9 @@ st = {"_armed_for": "1-abc", "_armed_at": 100.0}
 check("a key half a second after the script shows is too soon", hh.desk_key_too_soon(st, 100.5))
 check("a key after the arm delay counts", not hh.desk_key_too_soon(st, 100.0 + hh.DESK_ARM_S + 0.1))
 check("with no script waiting nothing is held back", not hh.desk_key_too_soon({"_armed_for": None, "_armed_at": 100.0}, 100.1))
+typing = dict(st, _prev_typed=109.8)
+check("a y long after the script showed but right after another typed key is no answer (text typed for another window)", hh.desk_key_too_soon(typing, 110.0))
+check("a y pressed on its own, after a pause, is an answer", not hh.desk_key_too_soon(dict(st, _prev_typed=100.0 + hh.DESK_ARM_S), 110.0))
 ssh = {"script": "@SESSION s | x\n@RUN_BLOCK\nssh pi@board sudo systemctl restart app\n@END_RUN_BLOCK\n"}
 git = {"script": "@SESSION s | x\n@RUN_BLOCK\ngit switch -c feature/x\n@END_RUN_BLOCK\n"}
 check("a failed ssh run gets the retry", hh.desk_retry_fits(ssh, ["-> exited with code 255"]))

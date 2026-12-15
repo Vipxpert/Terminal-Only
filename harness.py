@@ -9017,10 +9017,17 @@ def desk_watch_close(session):
 DESK_ARM_S = float(os.environ.get("LLM_HARNESS_DESK_ARM") or 1.5)
 
 
+DESK_BURST_S = float(os.environ.get("LLM_HARNESS_DESK_BURST") or (0.8 if DESK_ARM_S else 0))
+
+
 def desk_key_too_soon(st, now=None):
-    """Whether a y, n or review key came too soon after the waiting script showed in the tab to be an answer to it (the tab rises over what the user was typing in)."""
+    """Whether a y, n or review key cannot be an answer to the waiting script: it came within DESK_ARM_S of the script showing, or within DESK_BURST_S of another typed key, as a letter of text the user was typing for another window when the tab rose and took the focus."""
     # Comment (decision): the owner was typing elsewhere when a script popped up, and a typed letter cancelled it (2026-12-13): the first DESK_ARM_S seconds after a script shows take no answer keys
-    return st.get("_armed_for") is not None and (now if now is not None else time.time()) - st.get("_armed_at", 0) < DESK_ARM_S
+    # Comment (decision): owner 2026-12-15: a script that edited, committed, pushed and installed ran 'approved with y' while the owner, with four windows open, saw nothing to confirm; the arm delay counts only from the script showing, so a sentence typed into the risen tab past that delay could answer it; an answer now has to be a key pressed on its own
+    if st.get("_armed_for") is None:
+        return False
+    now = now if now is not None else time.time()
+    return now - st.get("_armed_at", 0) < DESK_ARM_S or now - st.get("_prev_typed", -1e9) < DESK_BURST_S
 
 
 DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
@@ -10770,6 +10777,9 @@ def desk_tui(session, ws, read_key=None, out=None):
             key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
                 continue
+            st["_prev_typed"] = st.get("_typed_at", -1e9)
+            if len(key) == 1 and key.isprintable():
+                st["_typed_at"] = time.time()
             if key == "q":
                 return "quit"
             st.pop("note", None)
@@ -10805,7 +10815,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     st["note"] = "told chat %s; it sees this at its next harness run" % session
                 continue
             if key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"] and desk_key_too_soon(st):
-                st["note"] = "a key came as the script appeared, so it was not taken as an answer: press it again"
+                st["note"] = "that key came as the script appeared or amid other typing, so it was not taken as an answer: read the script, then press it on its own"
                 continue
             if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
                 continue

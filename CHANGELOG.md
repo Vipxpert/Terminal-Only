@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a y, n or review key counts as an answer only when pressed on its own: one that comes within 0.8s of another typed key is taken as text meant for another window (the tab rises and takes the focus) and ignored, however long the script has shown; a script ran 'approved with y' while the owner saw nothing to confirm
+
 - fix(messages): @WAIT_MSG inbox with no number waits until a message comes or the session ends (at most a day), instead of ten minutes, so a chat waiting in the background is woken only by a message
 
 - feat(owner): on a machine whose harness is installed from a Terminal-Only checkout, every auto-shell chat, in any project, is told once per rules window to offer trust in its first reply and to end its report with its harness friction and whether the harness should change; the NOT TRUSTED line says edits go to the desk tab (or that a hand-off carries @WORKSPACE); a script pasted outside every project runs in the one listed project that knows its session; the hook's refusal of a host tool carries the read syntax
