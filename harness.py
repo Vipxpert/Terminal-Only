@@ -2253,7 +2253,8 @@ def parse_gh_accounts(text, host):
 def run_gh(args):
     """Run the gh CLI: (exit code, stdout, stderr); 127 when it is not installed or hangs."""
     try:
-        p = subprocess.run(["gh"] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        # Comment (constraint): on Windows a bare 'gh' finds only gh.exe, so a gh.cmd or gh.bat shim on PATH was taken for no gh at all; shutil.which looks through PATHEXT as the shell does
+        p = subprocess.run([shutil.which("gh") or "gh"] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return 127, "", "gh is not available"
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")

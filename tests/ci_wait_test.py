@@ -111,9 +111,12 @@ def main():
     base = tempfile.mkdtemp(prefix="harness-ciwait-")
     os.makedirs(os.path.join(base, "bin"))
     os.makedirs(os.path.join(base, "home"))
-    gh = os.path.join(base, "bin", "gh")
+    gh = os.path.join(base, "bin", "gh.py" if os.name == "nt" else "gh")
     open(gh, "w").write(FAKE_GH)
     os.chmod(gh, os.stat(gh).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    if os.name == "nt":
+        # Comment (constraint): Windows runs no shebang script by name, so gh is a .cmd that hands the fake to this Python
+        open(os.path.join(base, "bin", "gh.cmd"), "w").write('@"%s" "%%~dp0gh.py" %%*\n' % sys.executable)
     ws, bare = os.path.join(base, "ws"), os.path.join(base, "bare.git")
     subprocess.run(["git", "init", "-q", "--bare", bare])
     subprocess.run(["git", "init", "-q", ws])
@@ -180,7 +183,8 @@ def main():
             git(ws, "config", "--unset-all", "credential.helper")
             git(ws, "config", "credential.helper", "")
             if signed:
-                git(ws, "config", "--add", "credential.helper", helper)
+                # Comment (constraint): git runs a helper path through its sh, which cannot start a shebang script on Windows, so there it is a '!' command naming this Python
+                git(ws, "config", "--add", "credential.helper", ("!'%s' '%s'" % (sys.executable.replace("\\", "/"), helper.replace("\\", "/"))) if os.name == "nt" else helper)
             out = push(ws, base, n, rest, gh=False)[0]
             return out, list(srv.state["auth"])
 
