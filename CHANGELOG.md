@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(desk): e in a desk tab stops the run going there (its runner and every process under it); the chat hears it ran with exit "stopped", with the output so far, and the script is not offered again for a second y
+
 - fix(replay): a host chat's read-only script (a status check, a probe) runs fresh every time; it got the saved output of its first run, so the chat read an old git status as the current one
 
 - feat(sessions): the session tree shows a session whose script waits for the user's y as waiting, with "waits for your y in the desk tab: chat <name>" on its card and in its panel, and redraws when a desk script is queued or answered

@@ -9094,6 +9094,36 @@ def desk_live_path(item):
     return desk_result_path(item) + ".live"
 
 
+def desk_stop_run(item):
+    """Stop a run the user started with y (the e key in its tab): its runner and every process under it end, and the chat gets a result saying the user stopped it, with what it printed so far. -> a line for the tab."""
+    # Comment (decision): owner 2026-12-15: a desk run could not be stopped from the tab (y and n waited until it ended); a stopped run is recorded as run with exit "stopped", so the chat hears of it and the script is never offered again for a second y
+    claim = desk_result_path(item) + ".claim"
+    if (load_json(desk_result_path(item), {}) or {}).get("state"):
+        return "%s already ended; nothing to stop" % item.get("id")
+    try:
+        with open(claim, encoding="utf-8") as fh:
+            pid = fh.read().strip()
+    except OSError:
+        pid = ""
+    # Comment (order): a run still starting has no claim yet; writing a result then would let the runner start anyway and overwrite it, so nothing is stopped until the claim names a live process
+    if not (pid.isdigit() and int(pid) != os.getpid() and pid_alive(int(pid))):
+        return "%s is still starting (or ran in this tab's own console); press e again in a moment" % item.get("id")
+    pid_stop(int(pid))
+    try:
+        with open(desk_live_path(item), encoding="utf-8", errors="replace") as fh:
+            got = [l.rstrip("\r\n") for l in fh if l.strip()]
+    except OSError:
+        got = []
+    got.insert(0, "[STOPPED] the user stopped this run with e in the desk tab; below is what it printed before, and a change it was making may be half done")
+    desk_ensure_user_run(item, item.get("ws") or os.getcwd(), got, desk_answer_label(item) + ", then stopped by the user")
+    save_json(desk_result_path(item), {"state": "ran", "exit": "stopped", "at": time.time(), "output": [l[:300] for l in got][-400:]})
+    try:
+        os.remove(claim)
+    except OSError:
+        pass
+    return "stopped %s; the chat is told at its next harness run" % item.get("id")
+
+
 def desk_spawn_run(item, choice=None):
     """Start a queued item's run as a process of its own (harness.py --desk-run), detached from the tab, so it goes on and reports to the chat even when the tab or its window closes. -> True when it started."""
     # Comment (decision): the owner wanted a run's output appended under its script while the tab stays usable, and a run that a closed tab does not cut off (2026-12-10); the tab only follows the live file
@@ -11010,7 +11040,7 @@ def desk_frame(st, session, entries, cols=None, lines=None):
     if sel and rows:
         bar = paint(" SELECTING %d line(s): Up/Down/wheel extends | c copies selection | Esc or v cancels " % (hi - lo + 1), "1;7;35")
     elif running:
-        bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
+        bar = paint(" RUNNING %s: its output is added under it as it comes (End follows it); e stops it; y and n wait until it ends " % desk_item_summary(running["item"])[:60], "1;7;36")
     elif target:
         bar = paint(" %s waits for you: %s | n cancels it%s " % (desk_item_summary(target["item"])[:70], desk_review_hint(target["item"]) if desk_is_review(target["item"]) else "y runs it as you", (" | %d more wait" % (len(waiting) - 1)) if len(waiting) > 1 else ""), "1;7;33")
     elif waiting:
@@ -11406,6 +11436,10 @@ def desk_tui(session, ws, read_key=None, out=None):
                 if msg:
                     tell_chat(session, msg)
                     st["note"] = "told chat %s; it sees this at its next harness run" % session
+                continue
+            if key == "e" and any(e.get("running") for e in entries):
+                st["note"] = desk_stop_run(next(e for e in entries if e.get("running"))["item"])
+                desk_log_line("[e: %s]" % st["note"])
                 continue
             # Comment (decision): owner 2026-12-15: y pressed again and again for 15 seconds did nothing and said nothing; every answer key the desk does not take now says why on screen, with its numbers, and the same line goes to the key log
             if key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"] and desk_key_too_soon(st):
