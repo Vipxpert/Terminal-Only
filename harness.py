@@ -9027,6 +9027,7 @@ def desk_mark_answer(item, st, now=None):
     prev = st.get("_prev_typed", -1e9)
     front = st.get("_front_at", 0)
     item["answered"] = "the key came %.1fs after the script showed, %s%s" % (now - st.get("_armed_at", now), ("%.1fs after the key before it" % (now - prev)) if prev > 0 else "with no key before it", (", the tab's window in front for %.1fs" % (now - front)) if front else "")
+    item["answered"] += desk_answer_context(st, now)
     try:
         save_json(desk_item_path(item), item)
     except (OSError, KeyError):
@@ -9057,7 +9058,7 @@ def desk_in_front(session, st):
         from ctypes import wintypes
         if not st.get("_hwnd") and time.time() - st.get("_hwnd_at", 0) > 5:
             st["_hwnd_at"] = time.time()
-            st["_hwnd"] = desk_find_window(session)[0]
+            st["_hwnd"], st["_hwnd_titled"] = desk_find_window(session)
         if not st.get("_hwnd"):
             return True
         u32 = ctypes.windll.user32
@@ -9065,6 +9066,30 @@ def desk_in_front(session, st):
         return u32.GetForegroundWindow() == st["_hwnd"]
     except Exception:
         return True
+
+
+def desk_answer_context(st, now):
+    """What else the answer record says, for an answer the user does not remember giving: the console input that came just before the key, and on Windows the titles of the window in front and of the window the tab takes for its own. -> text to add, or ''."""
+    recent = [(t, s) for t, s, _k in DESK_RAW["log"] if t < DESK_RAW["last"] and now - t < 30][-8:]
+    parts = []
+    if recent:
+        parts.append("the console's input before it: " + ", ".join("%r %.1fs before" % (s, now - t) for t, s in recent))
+    if os.name == "nt" and st.get("_hwnd"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32 = ctypes.windll.user32
+            u32.GetForegroundWindow.restype = wintypes.HWND
+            u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+
+            def title(h):
+                buf = ctypes.create_unicode_buffer(200)
+                u32.GetWindowTextW(h, buf, 200)
+                return buf.value
+            parts.append("window in front %r, the tab's window %r%s" % (title(u32.GetForegroundWindow()), title(st["_hwnd"]), "" if st.get("_hwnd_titled") else " (a guess: no window title names this chat)"))
+        except Exception:
+            pass
+    return "".join("; " + p for p in parts)
 
 
 DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
@@ -10603,37 +10628,92 @@ def desk_key_decode(seq):
     return {" ": "pgdn", "b": "pgup", "\x03": "q", "=": "+"}.get(ch, ch if len(ch) == 1 and ch in "1234oyngqikjcpdrmxthfsv+-0" else None)
 
 
+DESK_RAW = {"log": [], "prev": -1e9, "last": -1e9}
+
+
+def desk_key_assemble(first, nxt):
+    """The whole of one console input that begins with first, reading on with nxt(seconds) -> the next character, or None when none comes in that time: a Windows key pair, a whole escape sequence (CSI up to its final byte, SS3 with its letter, OSC or DCS up to its end), or the one character."""
+    # Comment (decision): owner 2026-12-15: y keys the owner never pressed approved desk scripts three times; the reader cut an escape sequence at 6 characters or at the first moment nothing waited, so the rest of a longer terminal reply (a mode report ends in $y) came through one character at a time and its last y could read as an approval; a sequence is now read whole, and one the desk does not know is dropped whole
+    if first in ("\x00", "\xe0"):
+        return first + (nxt(0.05) or "")
+    if first != "\x1b":
+        return first
+    c = nxt(0.05)
+    if c is None:
+        return first
+    seq = first + c
+    if c == "[":
+        while len(seq) < 256:
+            c = nxt(0.05)
+            if c is None:
+                break
+            seq += c
+            if "\x40" <= c <= "\x7e":
+                break
+    elif c == "O":
+        seq += nxt(0.05) or ""
+    elif c in ("]", "P", "_", "^", "X"):
+        while len(seq) < 4096:
+            c = nxt(0.05)
+            if c is None:
+                break
+            seq += c
+            if c == "\x07" or seq.endswith("\x1b\\"):
+                break
+    return seq
+
+
+def desk_note_raw(seq, key, now=None):
+    """Keep what the console gave the desk: the time of the input before this one (an answer right after any input, even input that is no key, is no answer), the last reads for the answer record, and a line in desk_keys.log in the harness home."""
+    now = now if now is not None else time.time()
+    DESK_RAW["prev"], DESK_RAW["last"] = DESK_RAW["last"], now
+    DESK_RAW["log"] = (DESK_RAW["log"] + [(now, seq, key)])[-20:]
+    try:
+        p = os.path.join(home_dir(), "desk_keys.log")
+        if os.path.exists(p) and os.path.getsize(p) > 256 * 1024:
+            os.replace(p, p + ".old")
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s.%03d %r -> %r\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), int(now * 1000) % 1000, seq, key))
+    except OSError:
+        pass
+
+
 def desk_read_key(timeout, raw=False):
     """One key for the desk within timeout seconds (desk_key_decode), or None."""
     end = time.time() + timeout
     if os.name == "nt":
         import msvcrt
+
+        def nxt(wait):
+            stop = time.time() + wait
+            while not msvcrt.kbhit():
+                if time.time() >= stop:
+                    return None
+                time.sleep(0.005)
+            return msvcrt.getwch()
         # Comment (constraint): the console is asked at least once, so a timeout of 0 reads a key that is already waiting (the desk takes queued scroll keys together)
+        # Comment (decision): ssh.exe on Windows can leave ENABLE_VIRTUAL_TERMINAL_INPUT on CONIN$, turning arrow keys into ESC[A instead of 0xE0 pairs (2026-12-11); VT sequences are read here too, whole (desk_key_assemble)
         while True:
             if msvcrt.kbhit():
-                ch = msvcrt.getwch()
-                if ch in ("\x00", "\xe0"):
-                    ch += msvcrt.getwch()
-                elif ch == "\x1b":
-                    # Comment (decision): ssh.exe on Windows can leave ENABLE_VIRTUAL_TERMINAL_INPUT on CONIN$, turning arrow keys into ESC[A instead of 0xE0 pairs (2026-12-11); read full VT sequences here too
-                    while len(ch) < 6 and msvcrt.kbhit():
-                        nxt = msvcrt.getwch()
-                        ch += nxt
-                        if nxt.isalpha() or nxt == "~":
-                            break
-                return desk_key_decode(ch) or ("any" if raw else None)
+                seq = desk_key_assemble(msvcrt.getwch(), nxt)
+                key = desk_key_decode(seq)
+                desk_note_raw(seq, key)
+                return key or ("any" if raw else None)
             if time.time() >= end:
                 return None
             time.sleep(0.01)
     import select
+
+    def nxt_posix(wait):
+        if not select.select([sys.stdin], [], [], wait)[0]:
+            return None
+        return os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore") or None
     if not select.select([sys.stdin], [], [], timeout)[0]:
         return None
-    seq = os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
-    while seq == "\x1b" or (seq.startswith("\x1b") and len(seq) < 5 and not seq[-1].isalpha() and seq[-1] != "~"):
-        if not select.select([sys.stdin], [], [], 0.05)[0]:
-            break
-        seq += os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
-    return desk_key_decode(seq) or ("any" if raw else None)
+    seq = desk_key_assemble(os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore"), nxt_posix)
+    key = desk_key_decode(seq)
+    desk_note_raw(seq, key)
+    return key or ("any" if raw else None)
 
 
 def desk_offer_pygments():
@@ -10813,10 +10893,14 @@ def desk_tui(session, ws, read_key=None, out=None):
                 st["_geo_at"] = time.time()
                 desk_window_remember(session, win_group)
             st["seen_end"].update(k for k in frame["win"] if frame["ends"].get(k, 1 << 30) < frame["top"] + frame["height"])
-            key = st.pop("_next", None) or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
+            _fed_key = st.pop("_next", None)
+            key = _fed_key or read_key(0.1 if any(e.get("running") for e in entries) else 0.4)
             if key is None:
                 continue
             st["_prev_typed"] = st.get("_typed_at", -1e9)
+            if real and not _fed_key:
+                # Comment (decision): owner 2026-12-15: input the desk takes as no key (the rest of a terminal reply, a digit, a ;) did not count as typing, so a y right after it read as a key pressed on its own; any console input before an answer now counts
+                st["_prev_typed"] = max(st["_prev_typed"], DESK_RAW["prev"])
             if len(key) == 1 and key.isprintable():
                 st["_typed_at"] = time.time()
             if key == "q":

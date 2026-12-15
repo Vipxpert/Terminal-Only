@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): the tab reads an escape sequence whole (to its final byte, or to the end of an OSC or DCS reply) and drops one it does not know, where it cut one at 6 characters and let the rest through as keys (a terminal mode report ends in $y); any console input, even one that is no key, now counts as typing before an answer; every input the tab reads goes to desk_keys.log in the harness home, and an approval record lists the input before its key and the windows in front, to find the y the owner did not press
+
 - fix(desk): on Windows the tab takes y, n or a review key only while its window has been in front for 1.5s, and the approval record says for how long; a y the owner did not press approved a script while they saw no tab (source not yet found)
 
 - feat(desk): a run approved in the tab is reported with how its key came ('the key came 6.5s after the script showed, 2.5s after the key before it'), so an approval the user does not remember can be checked

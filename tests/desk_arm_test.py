@@ -36,5 +36,37 @@ git = {"script": "@SESSION s | x\n@RUN_BLOCK\ngit switch -c feature/x\n@END_RUN_
 check("a failed ssh run gets the retry", hh.desk_retry_fits(ssh, ["-> exited with code 255"]))
 check("a plain command gets no retry", not hh.desk_retry_fits(git, ["-> exited with code 1"]))
 check("a harness refusal gets no retry, even for ssh", not hh.desk_retry_fits(ssh, ["  [REFUSED] git commands that change history"]))
+def feed(stream, gaps=()):
+    """Every key the desk reads from stream, its characters arriving together except at the indexes in gaps, where a pause outlasts the reader's wait."""
+    chars, gaps, keys, seqs = list(stream), set(gaps), [], []
+
+    def nxt(_wait):
+        at = len(stream) - len(chars)
+        if not chars or at in gaps:
+            gaps.discard(at)
+            return None
+        return chars.pop(0)
+    while chars:
+        seq = hh.desk_key_assemble(chars.pop(0), nxt)
+        seqs.append(seq)
+        keys.append(hh.desk_key_decode(seq))
+    return keys, seqs
+
+
+keys, seqs = feed("\x1b[?2026;2$y")
+check("a terminal mode report ending in $y is read whole and gives no y", "y" not in keys and seqs == ["\x1b[?2026;2$y"], (keys, seqs))
+keys, seqs = feed("\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\")
+check("a colour reply (OSC) is read whole and gives no key", keys == [None], (keys, seqs))
+keys, seqs = feed("\x1b[A\x00H\x1bOHy\x1b[5~")
+check("arrows, Windows pairs, SS3 keys, y and page keys still read", keys == ["up", "up", "home", "y", "pgup"], (keys, seqs))
+check("a lone Escape is Escape", feed("\x1b")[0] == ["esc"])
+keys, seqs = feed("\x1b[?2026;2$y", gaps={7})
+check("a reply cut by a pause can still end in a y (the reader cannot know)", "y" in keys, (keys, seqs))
+hh.desk_note_raw(";", None, 200.0)
+hh.desk_note_raw("y", "y", 200.05)
+check("so input the desk takes as no key still counts as the input before an answer", hh.DESK_RAW["prev"] == 200.0 and hh.desk_key_too_soon(dict(st, _prev_typed=hh.DESK_RAW["prev"]), 200.05))
+it3 = {"id": "x-3"}
+hh.desk_mark_answer(it3, {"_armed_at": 195.0}, 200.06)
+check("the answer record lists the console input that came before the key", "the console's input before it: ';' 0.1s before" in it3["answered"], it3["answered"])
 print("desk arm: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
