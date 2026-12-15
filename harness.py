@@ -6634,6 +6634,36 @@ def territory_overlap(a, b):
     return False
 
 
+def tree_link(reg, me, to):
+    """How session <to> is linked to <me> on the session tree, '' when it is not: one split the other off, or one is the advisor of the other's files. Auto-shell messages travel these links."""
+    # Comment (decision): owner 2026-12-15: one shared protocol, not a new channel: a split session asks its parent, a parent answers its splits, an advisor and the sessions it advises talk; every other message still goes through the user
+    a, b = reg.get(me), reg.get(to)
+    if not isinstance(b, dict) or not to or to == me:
+        return ""
+    a = a if isinstance(a, dict) else {}
+    if a.get("created_by") == to:
+        return "it split this session off"
+    if b.get("created_by") == me:
+        return "this session split it off"
+    if advisor_for(reg, me) == to:
+        return "it advises this session's files"
+    if advisor_for(reg, to) == me:
+        return "this session advises its files"
+    return ""
+
+
+def wait_inbox(me, secs):
+    """@WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; the message itself is delivered in this run's footer, as always."""
+    deadline = time.time() + secs
+    while True:
+        store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
+        waiting = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
+        if waiting or time.time() >= deadline:
+            break
+        time.sleep(0.5)
+    print("\n=== INBOX: " + (("%d message(s) for %s from %s: delivered in this run's footer below" % (len(waiting), me, ", ".join(sorted({m.get("from") or "?" for m in waiting})))) if waiting else ("no message for %s within %gs: send @WAIT_MSG inbox again, in the background, to keep listening" % (me, secs))) + " ===")
+
+
 def advisor_for(reg, me):
     """The advisor of session <me>'s work: itself when it is an advisor, else the advisor whose territory covers its files (the narrowest when several do), else the advisor with no territory (the whole project), else None."""
     # Comment (decision): owner 2026-12-15: advisors may split the project into territories (a BA for the game UI, another for the API), so a worker is pointed at the advisor of the files it holds, not at whichever advisor was registered first
@@ -13073,6 +13103,12 @@ def wait_for_messages(P):
     if not me:
         print("  [WAIT_MSG REFUSED] @WAIT_MSG needs an @SESSION line.")
         return
+    for x in [x for x in explicit if (x.split("|")[0] or "").strip().lower() == "inbox"]:
+        explicit.remove(x)
+        secs = next((float(p.strip().rstrip("s")) for p in x.split("|")[1:] if re.fullmatch(r"\s*\d+(?:\.\d+)?s?\s*", p)), default_wait_secs())
+        wait_inbox(me, secs)
+    if not explicit and not P.get("auto_waits"):
+        return
     # Comment (decision): resolve 'last'/empty IDs to messages sent in the same script (local M-### or peer PM-###) so a single turn can send a question and wait for the reply or ack
     here_norm = _norm_ws(os.getcwd())
     sent_local = [m for m in (load_json(messages_path(), {"seq": 0, "msgs": []}) or {}).get("msgs", [])
@@ -13281,8 +13317,8 @@ def send_messages(P):
                 if P.get("swarm_messages_only"):
                     print("  [NOT SENT] brake on '%s': in auto-shell @BRAKE only pauses this leader's own swarm workers (@BRAKE <worker> | <reason>) and resumes them (@BRAKE <worker> | resume)" % raw_to)
                     continue
-            if kind == "message" and P.get("swarm_messages_only") and not swarm_ws:
-                print("  [NOT SENT] message to '%s': in auto-shell @MESSAGE goes only between a swarm leader and its own running workers; other chats get it from the user, at their terminal" % raw_to)
+            if kind == "message" and P.get("swarm_messages_only") and not swarm_ws and not tree_link(reg, me, re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")):
+                print("  [NOT SENT] message to '%s': in auto-shell @MESSAGE goes along the session tree (to the session that split this one off, one it split off, or between an advisor and the sessions whose files it advises) and between a swarm leader and its own workers; other chats get it from the user, at their terminal" % raw_to)
                 continue
             if swarm_ws:
                 to = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_to).strip("-")
@@ -21607,7 +21643,7 @@ def print_card(shell, workspace):
   @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
-  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
+  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI; '@WAIT_MSG inbox [| <sec>]' instead ends as soon as any message to this session is waiting, so a chat that starts it in the background is woken, and that run's footer delivers it
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @SESSIONS tree                                  the sessions as a tree of who split off whom, drawn by the harness from its registry, each with its role, marks, aim, files and chat address, and the page (session_tree.html beside the registry) it rewrites whenever the sessions change

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): in auto-shell @MESSAGE travels the session tree (a split session and the session that split it off, an advisor and the sessions whose files it advises), on the same protocol and receipts; '@WAIT_MSG inbox [| <sec>]' ends as soon as a message to the session is waiting, so a chat that starts it in the background is woken, and that run's footer delivers it
+
 - feat(roles): any session splits off workers, but in a chat acting alone only a leader gives a new session another role, and a chat's own '@ROLE leader' is refused with the user's '--session-role' command; a run the user started (their terminal, or y in the desk tab) may give any role
 
 - fix(git): the harness finds gh through PATHEXT on Windows, so a gh.cmd or gh.bat on PATH is used instead of taken for no gh
