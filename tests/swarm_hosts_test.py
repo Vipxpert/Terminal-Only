@@ -18,6 +18,9 @@ def check(name, ok, out=""):
 
 
 def main():
+    # Comment (constraint): the recipe table is chosen by os.name when the harness loads (PowerShell installers on Windows); these checks are about an npm install and a host with no recipe, so they pin those recipes on every system
+    hh.SWARM_HOST_SETUP["codex"]["install"] = ["npm", "install", "-g", "@openai/codex"]
+    hh.SWARM_HOST_SETUP["antigravity"]["install"] = None
     installed = {"claude": "/bin/claude", "opencode": "/bin/opencode"}
     ran, asked, checks = [], [], {"claude-code": ["NOT SIGNED IN", "PASS"], "codex": ["PASS"]}
 
