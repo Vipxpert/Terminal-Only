@@ -9122,7 +9122,7 @@ def desk_answer_context(st, now):
     return "".join("; " + p for p in parts)
 
 
-DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
+DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Connection closed by|kex_exchange_identification|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
 
 
 def desk_retry_fits(item, shown):
@@ -11020,7 +11020,8 @@ def desk_tui(session, ws, read_key=None, out=None):
                     hist_rows = list(frame["body"])
                     while hist_rows and not hist_rows[-1].strip():
                         hist_rows.pop()
-                    banner = paint("=== running %s from chat %s as you; answer any prompt here ===" % (desk_item_summary(item), session), "1;36")
+                    # Comment (decision): owner 2026-12-15: after y the screen went dark, the owner looked away and missed ssh's password prompt again and again; ssh asks at the console itself, so the harness cannot see the prompt, and the whole run is marked instead: a yellow bar here, and Windows Terminal's yellow (paused) progress state on the tab and the taskbar button until the run ends
+                    banner = paint("  PASSWORD? %s from chat %s runs as you: type any password or key it asks for HERE; the tab and its taskbar button stay yellow until it ends  " % (desk_item_summary(item), session), "1;30;43")
                     scroll_top = min(rows_n, len(hdr) + 1)
                     avail = max(1, rows_n - len(hdr) - 1)
                     kept = [desk_settled_row(l) for l in (hist_rows[-avail:] if len(hist_rows) > avail else hist_rows)]
@@ -11028,7 +11029,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     out.write("\x1b[H" + "".join(l + "\x1b[0m\x1b[K\r\n" for l in hdr + kept) + "\x1b[J")
                     # Comment (decision): in Windows Terminal's alt screen, mouse-wheel scrolling injects ^[[A/^[[B into CONIN$ via Alternate Scroll Mode (?1007h), corrupting ssh/sudo password prompts (2026-12-11); disable ?1007l during console runs and restore ?1007h on return
                     out.write("\x1b[?1007l\x1b[%d;%dr\x1b[%d;1H\x1b[?25h" % (scroll_top, rows_n, cur_row))
-                    out.write(banner + "\r\n")
+                    out.write("\x1b]9;4;4;100\x07" + banner + "\r\n")
                     out.flush()
                     # Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
                     win_modes = win_console_modes() if real else None
@@ -11067,7 +11068,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                         if win_modes is not None:
                             win_restore_console_modes(win_modes)
                         # Comment (workaround): after the window grew during an ssh run the redraw lost its header and left the bottom of the window empty (2026-12-14, fourth probe: every console API said 59x54), as if the full screen kept the height it had when the run began and the 54-row frame scrolled its top away; ?1049h while already on it does not make a new one, so it is left and entered again to get one of the current size (the owner confirmed the fix the same day)
-                        out.write("\x1b[?1049l\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
+                        out.write("\x1b]9;4;0;0\x07\x1b[?1049l\x1b[?1049h\x1b[?1007h\x1b[r\x1b[?25l")
                         out.flush()
                         raw(True)
                     desk_flush_keys()

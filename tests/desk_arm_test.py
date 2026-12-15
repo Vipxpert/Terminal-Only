@@ -77,5 +77,6 @@ check("a y pressed again keeps the time of the input before the first y, so it i
 hh.desk_note_raw(";", None, 306.0)
 hh.desk_note_raw("y", "y", 306.1)
 check("a y right after other input is still input after input", hh.DESK_RAW["prev"] == 306.0, hh.DESK_RAW["prev"])
+check("an ssh login the server closed (a missed password) gets the retry", hh.desk_retry_fits(ssh, ["Connection closed by 192.168.50.30 port 22", "-> exited with code 1"]))
 print("desk arm: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

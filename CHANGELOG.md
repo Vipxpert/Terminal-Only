@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a console run (ssh, sudo) shows a yellow PASSWORD? bar and puts the tab and its taskbar button in Windows Terminal's yellow state until it ends, so a password prompt is not missed after y; an ssh login the server closed ('Connection closed by', as when the password came too late) now gets the instant retry
+
 - fix(desk): y (or n) pressed again counts as the same answer, not as typing: the owner's repeated presses were each refused as coming within 0.8s of the one before
 
 - fix(desk): the '@WORKSPACE' line the desk adds goes second only after an @SCRIPT or @SESSION header, else first; a script that began with @GIT_COMMIT got it inside its path list, and the commit was dropped
