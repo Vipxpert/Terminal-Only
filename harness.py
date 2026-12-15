@@ -24140,7 +24140,9 @@ def main():
             return print_footer(state)
         print("  [SIDE] runs outside the numbering: no script number used, nothing journaled")
     elif P["num"] is None:
-        prior = None if no_replay else find_run_by_key(payload_key(raw_txt))
+        # Comment (decision): owner 2026-12-15: a chat re-sent a status check and got the saved output of the first one, so it read an old git status as now and told the user to press y on a script that had already run; replay guards against a duplicated human paste, and a host chat's read-only script is no paste, so it runs fresh
+        fresh_read = agent_mode() and read_only(P)
+        prior = None if (no_replay or fresh_read) else find_run_by_key(payload_key(raw_txt))
         choice = repaste_choice(prior.get("id"), P["session"]) if prior else "R"
         if prior and choice == "U":
             m = re.search(r"-(\d+)$", prior.get("id") or "")
@@ -24157,7 +24159,7 @@ def main():
             print("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.")
             return print_footer(state)
         # Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
-        held = None if no_replay else claim_inflight(payload_key(raw_txt), raw_txt)
+        held = None if (no_replay or fresh_read) else claim_inflight(payload_key(raw_txt), raw_txt)
         if held:
             print("  [DUPLICATE PASTE: STILL RUNNING] this identical script has been running since %s (process %d), so this paste was not run. Pasting it again after the first run has finished replays that run's saved output." % (time.strftime("%H:%M:%S", time.localtime(held.get("started") or 0)), int(held.get("pid") or 0)))
             print("  -> for the AI: this is not a result; the script is still running, so wait for the user to paste its output.")

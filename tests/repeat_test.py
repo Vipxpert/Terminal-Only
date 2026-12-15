@@ -33,6 +33,10 @@ def main():
     run(*plain)
     again = run(*plain)
     check("an ordinary identical script still replays", "[REPLAY]" in again, again)
+    look = ["@SCRIPT [R: look]", "@WORKSPACE " + WS, "@LIST_DIR /"]
+    env = dict(os.environ, LLM_HARNESS_AGENT="1")
+    outs = [subprocess.run([sys.executable, HARNESS], input=("\n".join(look) + "\n").encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env).stdout.decode("utf-8", "replace") for _ in range(2)]
+    check("a host chat's identical read-only script runs fresh, never a replay of the old output", "[REPLAY]" not in outs[1] and "a.txt" in outs[1], outs[1])
     bad = run("@SCRIPT [C: change]", "@REPEATABLE", "@WORKSPACE " + WS, "@DELETE_FILE /a.txt")
     check("a @REPEATABLE script cannot change files", "[REFUSED] a @REPEATABLE script" in bad and os.path.exists(os.path.join(WS, "a.txt")), bad)
     numbered = run("@SCRIPT [R-999: numbered]", "@REPEATABLE", "@WORKSPACE " + WS, "@RUN python -c \"print(1)\"")

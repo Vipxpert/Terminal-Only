@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(replay): a host chat's read-only script (a status check, a probe) runs fresh every time; it got the saved output of its first run, so the chat read an old git status as the current one
+
 - feat(sessions): the session tree shows a session whose script waits for the user's y as waiting, with "waits for your y in the desk tab: chat <name>" on its card and in its panel, and redraws when a desk script is queued or answered
 
 - feat(sessions): the session tree page follows the settled prototype: the Terminal Only logo at the top left (copied beside the installed page), the root is the white goal card alone, the tab reads "<project> - Session tree", and a session idle past a day is dimmed with a stale chip and a Stale filter under Has; @SESSIONS tree run by the user opens the installed page (a chat's run prints the link)
