@@ -14,6 +14,8 @@ SHELL_TOOL = {"codex": "Bash", "antigravity": ANTIGRAVITY_SHELL}.get(AGENT, "Pow
 
 
 LAST = {}
+# Comment (invariant): Windows caps a whole command line at 32,767 characters, and the host passes the script inside it as one argument (each double quote escaped, so it counts twice); a longer call fails in the host's own spawn (ENAMETOOLONG) after this hook allowed it, so it is refused here with the way out; 1,000 characters are left for the shell's own words
+WINDOWS_CMD_MAX = 32767 - 1000
 
 
 def decide(kind, reason):
@@ -34,6 +36,8 @@ def allowed_command(cmd, prefix=""):
         if not cmd.lstrip().startswith(prefix):
             return "the command does not open with %s, which tells the harness that this Antigravity chat runs it" % prefix.strip()
         cmd = cmd.lstrip()[len(prefix):]
+    if os.name == "nt" and len(cmd) + cmd.count('"') > WINDOWS_CMD_MAX:
+        return "the script is %d characters, too long for one Windows command line (the host cannot start a call past about %d): split it into scripts sent one after another, each under about 30,000 characters; their edits apply in order, and only the last needs the @RUN checks and the @GIT_COMMIT" % (len(cmd), WINDOWS_CMD_MAX)
     m = re.fullmatch(r"\s*@'\r?\n(.*?)\r?\n'@[ \t]*\|[ \t]*(\S+)[ \t]+'([^'\r\n]+)'\s*", cmd, re.S)
     if not m:
         return "the command is not one here-string piped into the harness"

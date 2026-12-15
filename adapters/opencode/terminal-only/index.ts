@@ -80,6 +80,9 @@ async function sessionFolder(ctx: any, sessionID: string): Promise<string | null
 }
 
 function harnessCallProblem(cmd: string): string {
+  // Comment (invariant): Windows caps a whole command line at 32,767 characters (each double quote escaped, so it counts twice); a longer call fails in the spawn after this check, so it is refused here with the way out, as the Claude Code hook does
+  const capped = cmd.length + (cmd.match(/"/g) || []).length;
+  if (process.platform === "win32" && capped > 32767 - 1000) return "the script is " + cmd.length + " characters, too long for one Windows command line: split it into scripts sent one after another, each under about 30,000 characters; their edits apply in order, and only the last needs the @RUN checks and the @GIT_COMMIT";
   const m = /^\s*@'\r?\n([\s\S]*?)\r?\n'@[ \t]*\|[ \t]*(\S+)[ \t]+'([^'\r\n]+)'\s*$/.exec(cmd);
   if (!m) return "the command is not one here-string piped into the harness";
   const body = m[1], exe = m[2], target = m[3];
@@ -105,7 +108,7 @@ export default Plugin.define({
       event.prompt.text += "\n\nMODE: auto-shell (this folder is a Terminal-Only project: " + root + ")";
       event.prompt.text += "\n\n--- Terminal-Only briefing ---\n" + briefing +
         "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  @'<script>'@ | " + HARNESS_CMD +
-        "  (the only command allowed: no other command and no $OutputEncoding prefix). Its first output in this prompt brings the standing rules this chat needs (unchanged ones stay as one compact line until a compaction); follow them, and answer the user in plain prose.";
+        "  (the only command allowed: no other command and no $OutputEncoding prefix; keep one under about 30,000 characters, since Windows caps a command line, and send a longer change as several scripts, whose edits apply in order). Its first output in this prompt brings the standing rules this chat needs (unchanged ones stay as one compact line until a compaction); follow them, and answer the user in plain prose.";
     });
     await ctx.shell.hook("create.before", (event: any) => {
       event.env.LLM_HARNESS_AGENT = "1";
