@@ -13650,7 +13650,7 @@ def wait_for_messages(P):
         first = (x.split("|")[0] or "").strip()
         explicit_ids.add(first.upper() if first and first.lower() != "last" else (default_mids[-1].upper() if default_mids else ""))
     autos = [a for a in (P.get("auto_waits") or []) if a[0].upper() not in explicit_ids]
-    if agent_mode() and autos and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
+    if agent_audience() and autos and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
         autos = expect_replies(me, autos)
     # Comment (decision): a wait without a number lasts default_wait_secs(): until answered in the chat flow, 600s in auto-shell; LLM_HARNESS_AUTO_WAIT_SECS still sets a shorter limit (the tests use it)
     auto_secs = os.environ.get("LLM_HARNESS_AUTO_WAIT_SECS", "")
@@ -13751,12 +13751,19 @@ def wait_for_messages(P):
             wait_banner(me, wait_info)
         deadline = wait_started + timeout_s
         reached, broken = False, False
+        # Comment (decision): owner 2026-12-15: @UNSEND cleared the session's wait but a run already waiting kept waiting and held the desk tab; once a second the loop looks whether the session still waits on this message
+        withdrawn, checked = False, time.time()
         # Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
         while True:
             try:
                 reached = _wait_status(wait_info, me)[0]
                 if reached or time.time() >= deadline:
                     break
+                if time.time() - checked >= 1.0:
+                    checked = time.time()
+                    if rec["id"] not in (((((load_json(sessions_path(), {}) or {}).get(me) or {}).get("waiting_msg")) or {}).get("mids") or []):
+                        withdrawn = True
+                        break
                 time.sleep(min(0.25, max(0.05, deadline - time.time())))
             except KeyboardInterrupt:
                 print("\n  [WAIT_PERSISTED] Ctrl+C ignored for breaking wait on [%s]; session %s remains locked until satisfied or broken with 'BREAK %s' (%s)" % (rec["id"], me, rec["id"], _format_wait_requirements(wait_info)))
@@ -13777,6 +13784,8 @@ def wait_for_messages(P):
         elif reached:
             _set_session_wait(me, None, clear_mids=[rec["id"]])
             print("  [WAIT_MSG] reached"); wait_done(wait_info, "answered" + ((" by " + ", ".join(m["id"] for m in replies)) if replies else ""))
+        elif withdrawn:
+            print("  [WAIT_MSG] the wait on %s ended: its message was taken back, or its wait was ended elsewhere" % rec["id"])
         else:
             print("  [WAIT_MSG] timed out after %gs (session %s remains in waiting_msg until satisfied or broken with 'BREAK %s')" % (timeout_s, me, rec["id"]))
 
