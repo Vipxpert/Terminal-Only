@@ -88,21 +88,12 @@ kbd{font:500 10.5px var(--font-mono);padding:1px 5px;border-radius:5px;backgroun
 .node.dim{opacity:0.35}
 .node.flash{animation:flash 1.4s var(--ease-soft)}
   @keyframes flash{0%{box-shadow:0 0 0 0 rgba(245,158,11,0.55)}100%{box-shadow:0 0 0 12px rgba(245,158,11,0)}}
-.node.root{width:auto;max-width:360px;background:#fff7ed;border:1px solid #fdba74;cursor:default;align-items:center;text-align:center;gap:6px;box-shadow:0 1px 2px rgba(194,65,12,0.08)}
-.node.root:hover{transform:none;box-shadow:0 1px 2px rgba(194,65,12,0.08)}
-.node.root .proj-name{display:inline-flex;align-items:center;gap:6px;color:#c2410c}
+.node.root{width:auto;max-width:360px;background:#fff;border:1px solid var(--hair);cursor:default;align-items:center;text-align:center;gap:6px;box-shadow:var(--card-shadow)}
+.node.root:hover{transform:none;box-shadow:var(--card-shadow)}
 .node.root .goal{font-size:12.5px;color:var(--ink-body);line-height:1.5}
-.node.root .goal b{font:700 10px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:#c2410c;margin-right:5px}
-.home-pill{display:none;align-items:center;gap:6px;padding:5px 11px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;color:#1d4ed8;font:700 12.5px var(--font-display);text-decoration:none;transition:background 0.2s var(--ease-soft)}
+.node.root .goal b{font:700 10px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:#1d4ed8;margin-right:5px}
+.home-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;color:#1d4ed8;font:700 12.5px var(--font-display);text-decoration:none;transition:background 0.2s var(--ease-soft)}
 .home-pill:hover{background:#dbeafe}
-.rootB .node.root{background:#fff;border:1px solid var(--hair);box-shadow:var(--card-shadow)}
-.rootB .node.root .proj-name{display:none}
-.rootB .home-pill{display:inline-flex}
-.rootB .node.root .goal b{color:#1d4ed8}
-.rootsw{position:fixed;left:14px;bottom:14px;z-index:60;display:flex;align-items:center;gap:4px;padding:4px;background:#fff;border:1px solid var(--hair);border-radius:10px;box-shadow:var(--card-shadow);font:600 12px var(--font-sans);color:var(--ink-muted)}
-.rootsw span{padding:0 6px}
-.rootsw button{border:0;background:none;padding:5px 10px;border-radius:7px;cursor:pointer;color:var(--ink-muted);font:inherit}
-.rootsw button.on{background:var(--bg-subtle);color:var(--ink-strong)}
 .n-top{display:flex;align-items:center;gap:7px;width:100%}
 .n-name{font:700 13.5px var(--font-display)}
 .c-badge{margin-left:auto;font:500 10.5px var(--font-mono);color:#92400e;background:#fef3c7;border-radius:999px;padding:1px 7px}
@@ -135,7 +126,6 @@ kbd{font:500 10.5px var(--font-mono);padding:1px 5px;border-radius:5px;backgroun
 .kv span:nth-child(odd){color:var(--ink-faint)}
 .foot{text-align:center;font-size:11.5px;color:var(--ink-faint);padding:0 0 18px}
 </style></head><body>
-<div class="rootsw"><span>Root</span><button class="on" data-r="A" onclick="setRoot('A')">A &middot; amber project</button><button data-r="B" onclick="setRoot('B')">B &middot; blue home pill</button></div>
 <div class="topbar">
  <div class="brand"><div class="brand-box"><i class="brand-dot"></i>TERMINAL-ONLY</div><span class="brand-sub">llm_harness &middot; sessions</span></div>
  <div class="goal-pill"><b>Goal</b><span id="goalTop"></span></div>
@@ -178,11 +168,9 @@ function li(n){if(HIDE&&active()&&!vis(n))return '';var q="'"+n.name+"'",un=n.ma
   +(n.kids.length?'<span class="fold" onclick="event.stopPropagation();fold('+q+')">'+(FOLD[n.name]?'+'+n.kids.length:'&minus;')+'</span>':'')
   +'</div>'+(sub?'<ul>'+sub+'</ul>':'')+'</li>';}
 function render(){var k=TREE.map(li).join('');
- document.getElementById('tree').innerHTML='<ul><li><div class="node root"><a class="home-pill" href="#" title="Home: all projects">'+ICON_HOME+' Home &middot; '+esc(PROJECT)+'</a><span class="n-name proj-name">'+ICON_PROJ+' '+esc(PROJECT)+'</span><div class="goal"><b>Goal</b>'+esc(GOAL)+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">No session matches these filters.</div>')+'</li></ul>';counts();drawer();}
+ document.getElementById('tree').innerHTML='<ul><li><div class="node root"><a class="home-pill" href="#" title="Home: all projects">'+ICON_HOME+' Home &middot; '+esc(PROJECT)+'</a><div class="goal"><b>Goal</b>'+esc(GOAL)+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">No session matches these filters.</div>')+'</li></ul>';counts();drawer();}
 var PROJECT='shop';
-var ICON_PROJ='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 var ICON_HOME='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>';
-function setRoot(x){document.body.classList.toggle('rootB',x=='B');var b=document.querySelectorAll('.rootsw button');for(var i=0;i<b.length;i++)b[i].classList.toggle('on',b[i].getAttribute('data-r')==x);}
 var F,HIDE=false;
 function resetF(){F={q:{v:'',x:false},status:{v:[],x:false},role:{v:[],x:false},file:{v:'',x:false},flag:{v:[],x:false},act:{v:'',x:false}};HIDE=false;}
 resetF();
