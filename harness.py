@@ -4285,6 +4285,7 @@ def run_command(cmd, timeout, shell, explicit=True):
         return
     # Comment (workaround): a desk run of ssh -t host "... \$(basename \$f) ..." ran basename in PowerShell on the owner's computer, sent the remote shell a broken loop and still built for 7 minutes (2026-12-14)
     # Comment (constraint): only a run that really goes through PowerShell mangles \$; this project's runs go through Git Bash (shell bash), where \$ is right, and a chat's own @RUN runs in the sandbox's sh or with no shell (2026-12-14)
+    run_extra = {}
     ps_bad = ps_quote_problem(cmd) if (os.name == "nt" and not agent_mode() and (shell == "powershell" or not run_bash())) else None
     if ps_bad:
         print("  [REFUSED] " + ps_bad)
@@ -4314,7 +4315,7 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  -> to allow it here, hand the user the ready command: %s --workspace '%s' --agent-allow %s%s ; for a one-off command, hand them a harness script with this @RUN instead (it runs at their terminal, without this restriction), never the bare command" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), toks[0] if toks else "<program>", (' "%s *"' % toks[1]) if len(toks) > 1 else ""))
             return
     elif shell != "powershell" and run_bash():
-        args = [run_bash(), "-c", RUN_PATH_PREFIX + cmd]
+        args, run_extra = bash_run_args(cmd)
     else:
         if shell != "powershell":
             print("  (no Git Bash on this machine, and WSL's bash would not find its Windows programs by their usual names: this runs in PowerShell)")
@@ -4332,7 +4333,7 @@ def run_command(cmd, timeout, shell, explicit=True):
         console = os.environ.get("LLM_HARNESS_CONSOLE_RUN") == "1"
         cin = run_console_input() if console else None
         cout = run_console_output() if console else None
-        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE if console else subprocess.STDOUT, env=run_env(),
+        proc = subprocess.Popen(args, stdin=cin if cin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE if console else subprocess.STDOUT, env=dict(run_env(), **run_extra),
                                 start_new_session=(os.name != "nt"))
     except OSError as e:
         for _fh in (cin, cout):
@@ -4451,6 +4452,21 @@ def wsl_launcher(path):
     """True for WSL's bash launchers on Windows (in System32, or the WindowsApps alias)."""
     p = (path or "").replace("/", "\\").lower()
     return "\\system32\\" in p or "\\windowsapps\\" in p
+
+
+def bash_keep_win_paths(cmd):
+    """A command for Git Bash on Windows with its unquoted Windows paths (.\\x, ..\\x, C:\\x) kept whole: bash reads a lone backslash as an escape, so each one in such a word is doubled; a word that already holds a doubled backslash is left as it is."""
+    # Comment (decision): owner 2026-12-15: '@RUN cmd.exe /c .\run.cmd --install-only', the install line the rules name, ran in Git Bash as '.run.cmd' and failed
+    def keep(m):
+        w = m.group(1)
+        return w if "\\\\" in w else w.replace("\\", "\\\\")
+    return re.sub(r"(?<![\w\"'\\$/])((?:\.{1,2}|[A-Za-z]:)\\[^\s\"'|&;<>]*)", keep, cmd)
+
+
+def bash_run_args(cmd):
+    """The Git Bash call for an @RUN and the environment it adds: the command reaches bash through LLM_HARNESS_RUN_CMD, so bash alone reads its backslashes."""
+    # Comment (constraint): a command passed as bash's -c argument on Windows lost a level of backslashes in the argument parsing before bash read it (a doubled .\\run.cmd still ran as .run.cmd, seen 2026-12-15); the environment passes it untouched
+    return [run_bash(), "-c", 'eval "$LLM_HARNESS_RUN_CMD"'], {"LLM_HARNESS_RUN_CMD": RUN_PATH_PREFIX + (bash_keep_win_paths(cmd) if os.name == "nt" else cmd)}
 
 
 def run_bash():
@@ -22599,8 +22615,12 @@ def checkpoint_unreviewed(src, cp):
         except (OSError, subprocess.SubprocessError):
             return None
         return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
-    count = git("rev-list", "--count", "%s..refs/heads/%s" % (cp.get("base_sha") or cp.get("base_branch") or "HEAD", cp.get("branch") or ""))
     status = git("status", "--porcelain", "-uall")
+    # Comment (decision): owner 2026-12-15: every install was refused as 'git could not say what it holds' while the checkpoint record named a branch git no longer has (rev-list on it fails); a gone branch has no commits left to review, so it counts as none and the changed files below are still checked
+    if status is not None and git("rev-parse", "--verify", "--quiet", "refs/heads/%s" % (cp.get("branch") or "")) is None:
+        count = "0"
+    else:
+        count = git("rev-list", "--count", "%s..refs/heads/%s" % (cp.get("base_sha") or cp.get("base_branch") or "HEAD", cp.get("branch") or ""))
     if count is None or status is None:
         return None
     work = ["%s commit(s) on %s" % (count.strip(), cp.get("branch"))] if count.strip() not in ("", "0") else []

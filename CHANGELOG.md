@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(install): a trust checkpoint whose branch git no longer has stops blocking every install as 'git could not say what it holds'; files changed since are still reviewed
+- fix(run): on Windows a command run through Git Bash keeps the backslashes of its paths (.\run.cmd ran as .run.cmd)
+
 - fix(desk): y was refused as 'not the one in front' while the user typed into the tab, since the desk kept a window handle it had looked up once; a window in front whose title names the tab's chat now counts as its own
 
 - fix(footer): the OWNER line asks for a 'Harness friction' section only at the end of a finished task, only for frictions the harness should change, and never in short replies or status updates
