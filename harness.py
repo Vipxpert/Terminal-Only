@@ -7139,10 +7139,17 @@ def session_tree_data(reg, now=None):
     for depth, n, rec, note in session_tree(reg):
         f = session_tree_facts(rec)
         status = session_tree_status(n, rec)
+        # Comment (decision): owner 2026-12-15 (M-009): the y stays in the desk tab for now; the page shows which session has a script waiting for it, on its card and in its panel, naming the tab
+        try:
+            pend = desk_pending(n) if desk_available() else []
+        except Exception:
+            pend = []
+        if pend:
+            status = "waiting"
         roles = [str(r) for r in rec["roles"]] if isinstance(rec.get("roles"), list) and rec.get("roles") else [f["role"]]
         held = held_paths(rec)
         cons = [{"id": k, "by": c.get("by") or "?", "on": ", ".join(c.get("paths") or []), "text": c.get("text") or "", "sets": c.get("by") == n} for k, c in sorted(cs.items()) if isinstance(c, dict) and (c.get("by") == n or (held and territory_overlap(held, c.get("paths") or [])))]
-        node = {"name": n, "roles": roles, "status": status, "now": f["aim"] if status != "idle" else "", "aim": f["aim"], "brief": str(rec.get("brief") or ""), "files": f["paths"], "marks": f["marks"] + ([note] if note else []), "last": f["script"], "at": f["last"], "chat": f["link"] or f["host"], "contracts": cons, "kids": []}
+        node = {"name": n, "roles": roles, "status": status, "now": ("waits for your y in the desk tab: chat %s" % n) if pend else f["aim"] if status != "idle" else "", "aim": f["aim"], "brief": str(rec.get("brief") or ""), "files": f["paths"], "marks": f["marks"] + ([note] if note else []), "last": f["script"], "at": f["last"], "chat": f["link"] or f["host"], "contracts": cons, "kids": []}
         while len(stack) > depth:
             stack.pop()
         (stack[-1]["kids"] if stack else nodes).append(node)
@@ -7481,6 +7488,8 @@ def session_tree_after_save(path, obj):
             purge_closed_contracts(obj)
             request_session_tree()
         elif os.path.abspath(path) == os.path.abspath(agent_turn_path()) and os.path.isfile(sessions_path()):
+            request_session_tree()
+        elif os.path.dirname(os.path.abspath(path)) == os.path.abspath(desk_dir()) and re.match(r"^.+\.\d+-[0-9a-f]{6}(\.done)?\.json$", os.path.basename(path)) and os.path.isfile(sessions_path()):
             request_session_tree()
     except Exception:
         pass

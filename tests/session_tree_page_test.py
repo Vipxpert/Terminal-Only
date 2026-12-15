@@ -31,5 +31,18 @@ hh.write_session_tree({})
 check("the page and its data are written beside the registry", os.path.isfile(os.path.join(tmp, "session_tree.html")) and os.path.isfile(os.path.join(tmp, "session_tree_data.js")))
 check("the logo is copied beside the page", os.path.isfile(os.path.join(tmp, "session_tree_logo.png")), hh.session_tree_logo_src())
 
+import time  # noqa: E402
+os.environ["LLM_HARNESS_DESK_TEST_TAB"] = "1"
+dd = os.path.join(tmp, "desk")
+os.makedirs(dd)
+hh.desk_dir = lambda: dd
+reg = {"alice": {"aim": "build the page", "last_active": time.time()}}
+item = {"id": "123-abcdef", "session": "alice", "script": "x", "at": time.time()}
+hh.save_json(hh.desk_item_path(item), item)
+nd = hh.session_tree_data(reg)["tree"][0]
+check("a session whose script waits in the desk tab is waiting, and its line names the tab", nd["status"] == "waiting" and nd["now"] == "waits for your y in the desk tab: chat alice", nd)
+hh.save_json(hh.desk_result_path(item), {"state": "ran", "at": time.time()})
+nd = hh.session_tree_data(reg)["tree"][0]
+check("once the user answered it, the card shows its own aim again", nd["now"] != "waits for your y in the desk tab: chat alice", nd)
 print("session tree page: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
