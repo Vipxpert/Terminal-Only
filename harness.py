@@ -9109,19 +9109,24 @@ def desk_stop_run(item):
     if not (pid.isdigit() and int(pid) != os.getpid() and pid_alive(int(pid))):
         return "%s is still starting (or ran in this tab's own console); press e again in a moment" % item.get("id")
     pid_stop(int(pid))
+    desk_record_halt(item, "stopped", "[STOPPED] the user stopped this run with e in the desk tab; below is what it printed before, and a change it was making may be half done")
+    return "stopped %s; the chat is told at its next harness run" % item.get("id")
+
+
+def desk_record_halt(item, word, head):
+    """Record a run that ended before its runner could (stopped with e, or died) as run with exit <word>, its output so far under head, for the chat and its footer, and drop its claim."""
     try:
         with open(desk_live_path(item), encoding="utf-8", errors="replace") as fh:
             got = [l.rstrip("\r\n") for l in fh if l.strip()]
     except OSError:
         got = []
-    got.insert(0, "[STOPPED] the user stopped this run with e in the desk tab; below is what it printed before, and a change it was making may be half done")
-    desk_ensure_user_run(item, item.get("ws") or os.getcwd(), got, desk_answer_label(item) + ", then stopped by the user")
-    save_json(desk_result_path(item), {"state": "ran", "exit": "stopped", "at": time.time(), "output": [l[:300] for l in got][-400:]})
+    got.insert(0, head)
+    desk_ensure_user_run(item, item.get("ws") or os.getcwd(), got, desk_answer_label(item) + (", then stopped by the user" if word == "stopped" else ", then cut off before it ended"))
+    save_json(desk_result_path(item), {"state": "ran", "exit": word, "at": time.time(), "output": [l[:300] for l in got][-400:]})
     try:
-        os.remove(claim)
+        os.remove(desk_result_path(item) + ".claim")
     except OSError:
         pass
-    return "stopped %s; the chat is told at its next harness run" % item.get("id")
 
 
 def desk_spawn_run(item, choice=None):
@@ -10377,6 +10382,11 @@ def desk_entries(session, ws, cache):
                     got = fh.read().splitlines()
                 cache[("live", key)] = (size, [paint_line("  " + l) for l in got[-400:]] or [paint("  (starting...)", "2")])
             cache[(key, state)] = cache[("live", key)][1]
+        # Comment (decision): owner 2026-12-15: a run whose runner died after it began (its claim names a process that ended, and its live file has output) showed WAITS FOR YOU again, so a second y could run a half-done script twice; it is recorded as run with exit "interrupted" and the chat decides what to resend. A console run (no live file) or one cut with Ctrl+C (claim removed) still waits for y, as decided 2026-12-10/11
+        elif state == "waiting" and os.path.exists(desk_result_path(item) + ".claim") and os.path.exists(live) and os.path.getsize(live) > 0 and not desk_claim_live(item):
+            desk_record_halt(item, "interrupted", "[INTERRUPTED] this run's process ended before it finished (it was killed, crashed, or the computer restarted); below is what it printed, and a change it was making may be half done")
+            starting.pop(item["id"], None)
+            state, res = "ran", load_json(desk_result_path(item), {}) or {}
         # Comment (decision): the runner opens its live file before it writes its claim, so the first look found a live file with no claim, dropped the starting mark and showed WAITS FOR YOU again, and the bar went yellow, blue, yellow, blue (the owner, 2026-12-12); the mark now goes only once the run has a result
         elif res.get("state") not in (None, "waiting"):
             starting.pop(item["id"], None)
