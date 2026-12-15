@@ -109,13 +109,15 @@ def save_json(path, obj):
     for _ in range(60):
         try:
             os.replace(tmp, path)
-            return
+            break
         except OSError:
             # Comment (workaround): on Windows the replace fails while a reader has the file open; wait for it to finish (a network drive such as sshfs may refuse it with another error, and then the in-place write below is used)
             time.sleep(0.05)
-    # Comment (workaround): after about three seconds of a reader holding the file open, an in-place write beats crashing the run; the half-written window is then back, but only under that much contention
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(obj, f, ensure_ascii=True, indent=1)
+    else:
+        # Comment (workaround): after about three seconds of a reader holding the file open, an in-place write beats crashing the run; the half-written window is then back, but only under that much contention
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(obj, f, ensure_ascii=True, indent=1)
+    session_tree_after_save(path, obj)
     try:
         os.remove(tmp)
     except OSError:
@@ -1208,7 +1210,7 @@ def parse_payload(txt):
         elif d == "PLAYBOOK":
             P["helps"].append("PLAYBOOK " + arg)
         elif d == "SESSIONS":
-            P["helps"].append("SESSIONS")
+            P["helps"].append(("SESSIONS " + arg).strip())
         elif d == "HISTORY":
             P["helps"].append("HISTORY " + arg)
         elif d == "L1_REFRESH":
@@ -6710,6 +6712,154 @@ def _foot_others(why):
     return "OTHER SESSIONS: %d (%d active): %s%s%s" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else "")
 
 
+def session_tree(reg):
+    """The sessions as a tree, from the registry alone: [(depth, name, record, note)] in drawing order. A session another one split off (created_by) hangs under it, newest first; one opened with a plain @SESSION is a root, and so is one whose creator has ended (its note says so); a loop of creators cannot hang the walk."""
+    # Comment (decision): owner 2026-12-15: the split tree is drawn by code from sessions.json, never written by a chat, so it cannot drift from what the harness enforces
+    names = [n for n, r in reg.items() if isinstance(r, dict)]
+    kids, roots = {}, []
+    for n in names:
+        p = reg[n].get("created_by")
+        if p and p != n and isinstance(reg.get(p), dict):
+            kids.setdefault(p, []).append(n)
+        else:
+            roots.append(n)
+
+    def newest(ns):
+        return sorted(ns, key=lambda n: -(reg[n].get("last_active") or 0))
+
+    out, seen = [], set()
+
+    def walk(n, depth):
+        seen.add(n)
+        p = reg[n].get("created_by")
+        out.append((depth, n, reg[n], ("split off by %s, which has ended" % p) if p and p != n and not isinstance(reg.get(p), dict) else ""))
+        for k in newest(kids.get(n, [])):
+            if k not in seen:
+                walk(k, depth + 1)
+
+    for n in newest(roots) + newest(names):
+        if n not in seen:
+            walk(n, 0)
+    return out
+
+
+def session_tree_facts(rec):
+    """What the tree says of one session: its role, marks (unclaimed, braked, lent, holding another's work, inherited work, swarm worker), aim, files, last script and time, and its chat address (a stored web link, else its host and host session id; never an address made up)."""
+    def part(k):
+        return rec.get(k) if isinstance(rec.get(k), dict) else {}
+
+    def dicts(k):
+        return [d for d in rec.get(k) if isinstance(d, dict)] if isinstance(rec.get(k), list) else []
+
+    held, inh = dicts("borrowed"), dicts("inherited")
+    paths = [str(p) for p in (part("scope").get("paths") or [])]
+    paths += [str(p) for d in inh for p in (d.get("paths") or []) if str(p) not in paths]
+    marks = (["unclaimed"] if rec.get("unclaimed") else []) + (["braked"] if rec.get("brake") else []) + (["lent to %s" % (part("lent").get("to") or "?")] if part("lent") else [])
+    marks += (["holds the work of %s" % ", ".join(str(b.get("from") or "?") for b in held)] if held else []) + (["inherited from %s" % ", ".join(str(d.get("from") or "?") for d in inh)] if inh else [])
+    marks += ["swarm worker on %s" % (part("swarm").get("host") or "?")] if part("swarm") else []
+    link = rec.get("link") if isinstance(rec.get("link"), str) and valid_link(rec.get("link")) else ""
+    host = ("%s session %s" % (rec.get("host") or "agent", rec["host_session_id"])) if rec.get("host_session_id") else ""
+    return {"role": session_role(rec), "marks": marks, "aim": str(rec.get("aim") or ""), "paths": paths, "link": link.strip(), "host": host, "last": rec.get("last_active") or 0, "script": rec.get("last_script") or "?"}
+
+
+def session_tree_lines(reg, current=None, now=None):
+    """The tree as text, a line a session: '+- ' under the session that split it off, then its name, [role], marks, aim, files, last script and chat address."""
+    now = time.time() if now is None else now
+    lines = []
+    for depth, n, rec, note in session_tree(reg):
+        f = session_tree_facts(rec)
+        age = max(0, now - f["last"])
+        when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago" % (age // 86400)
+        files = (", ".join(f["paths"][:6]) + (", +%d more" % (len(f["paths"]) - 6) if len(f["paths"]) > 6 else "")) if f["paths"] else "none"
+        where = ("chat: %s" % f["link"]) if f["link"] else ("host: %s" % f["host"]) if f["host"] else "no chat address"
+        head = "%s%s [%s]%s" % (("|  " * (depth - 1) + "+- ") if depth else "", n, f["role"], " (this chat)" if n == current else "")
+        bits = [head] + f["marks"] + ["aim: %s" % (f["aim"][:120] or "not set"), "files: %s" % files, "last %s, %s" % (f["script"], when), where]
+        lines.append(" | ".join(bits) + ((" (%s)" % note) if note else ""))
+    return lines
+
+
+SESSION_TREE_COLORS = {"worker": "#4c8dff", "advisor": "#b07cff", "leader": "#ff9f43", "qa": "#2ecc71"}
+SESSION_TREE_CSS = ("body{font:14px/1.45 'Segoe UI',system-ui,sans-serif;background:#0f1115;color:#e6e6e6;margin:24px}"
+                    "h1{font-size:18px;margin:0 0 4px}.sub{color:#9aa0a6;margin:0 0 12px;max-width:900px}"
+                    ".legend span{margin-right:14px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:middle}"
+                    "ul{list-style:none;margin:0;padding-left:26px}ul.tree{padding-left:0}ul ul{border-left:1px dashed #3a3f4b;margin-left:12px}"
+                    "li{margin:8px 0;position:relative}ul ul>li:before{content:'';position:absolute;left:-26px;top:20px;width:22px;border-top:1px dashed #3a3f4b}"
+                    ".card{display:inline-block;min-width:360px;max-width:820px;background:#171a21;border:1px solid #2a2f3a;border-left:4px solid var(--c);border-radius:8px;padding:8px 12px}"
+                    ".head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.name{font-weight:600}"
+                    ".role{background:var(--c);color:#0f1115;border-radius:10px;padding:0 8px;font-size:12px;font-weight:600}"
+                    ".mark{border:1px solid #5a5f6b;border-radius:10px;padding:0 7px;font-size:12px;color:#ffd166}"
+                    ".aim{margin:4px 0;color:#cfd3da}.files code{background:#0f1115;border:1px solid #2a2f3a;border-radius:4px;padding:0 4px;margin:0 4px 2px 0;font-size:12px;display:inline-block}"
+                    ".none{color:#6b7280;font-size:12px}.meta{color:#9aa0a6;font-size:12px;margin-top:2px}.meta a{color:#7fb3ff}.note{color:#ff8a80;font-size:12px}")
+
+
+def session_tree_html(reg):
+    """The session tree as a self-contained page: a card a session, under the session that split it off, with its role, marks, aim, files and chat address (a link when one is stored); built from the registry alone and with no clock in it, so the same registry gives the same page."""
+    import html as html_mod
+
+    def esc(s):
+        return html_mod.escape(str(s), quote=True)
+
+    def card(n, rec, note):
+        f = session_tree_facts(rec)
+        files = "".join("<code>%s</code>" % esc(p) for p in f["paths"][:12]) + (("<span class=\"none\">+%d more</span>" % (len(f["paths"]) - 12)) if len(f["paths"]) > 12 else "")
+        where = ("<a href=\"%s\" target=\"_blank\">open the chat</a>" % esc(f["link"])) if f["link"] else esc(f["host"] or "no chat address")
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(f["last"])) if f["last"] else "never"
+        return ("<div class=\"card\" style=\"--c:%s\"><div class=\"head\"><span class=\"name\">%s</span><span class=\"role\">%s</span>%s</div>" % (SESSION_TREE_COLORS.get(f["role"], "#9aa0a6"), esc(n), esc(f["role"]), "".join("<span class=\"mark\">%s</span>" % esc(m) for m in f["marks"]))
+                + "<div class=\"aim\">%s</div><div class=\"files\">%s</div>" % (esc(f["aim"] or "no aim"), files or "<span class=\"none\">no files</span>")
+                + "<div class=\"meta\">last %s at %s | %s</div>%s</div>" % (esc(f["script"]), when, where, ("<div class=\"note\">%s</div>" % esc(note)) if note else ""))
+
+    parts, prev = ["<ul class=\"tree\">"], -1
+    for depth, n, rec, note in session_tree(reg):
+        parts.append("<ul>" if depth > prev >= 0 else ("</li>" + "</ul></li>" * max(0, prev - depth)) if prev >= 0 else "")
+        parts.append("<li>" + card(n, rec, note))
+        prev = depth
+    parts.append(("</li>" + "</ul></li>" * prev) if prev >= 0 else "<li class=\"none\">no sessions yet</li>")
+    parts.append("</ul>")
+    legend = "".join("<span><i class=\"dot\" style=\"background:%s\"></i>%s</span>" % (c, r) for r, c in SESSION_TREE_COLORS.items())
+    project = esc(os.path.basename(os.path.abspath(".")))
+    return ("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\"><title>Sessions: %s</title><style>%s</style></head><body>\n"
+            "<h1>Sessions: %s</h1><p class=\"sub\">The user is the root. A session hangs under the one that split it off (@SPLIT); a split hands its files over, so a file sits in one card only. The harness rewrites this page from its registry whenever the sessions change, and the page reloads itself every 10 seconds.</p>\n"
+            "<p class=\"legend\">%s</p>\n%s\n</body></html>\n") % (project, SESSION_TREE_CSS, project, legend, "".join(parts))
+
+
+def session_tree_path():
+    """The tree page, beside the registry (in git mode inside .git, so it is never committed or shown as a change)."""
+    return os.path.join(os.path.dirname(sessions_path()), "session_tree.html")
+
+
+def write_session_tree(reg):
+    """Rewrite the session tree page from the registry when it changed."""
+    page = session_tree_html(reg)
+    path = session_tree_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            if f.read() == page:
+                return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(page)
+
+
+def session_tree_after_save(path, obj):
+    """save_json's hook: after this project's registry is saved, rewrite the tree page (a worktree's copy and every other file are skipped)."""
+    # Comment (decision): owner 2026-12-15: the tree is kept by code on every change of the registry; the page is only a view, so a failure to write it never fails the save
+    try:
+        if os.path.basename(path) == "sessions.json" and os.path.abspath(path) == os.path.abspath(sessions_path()):
+            write_session_tree(obj)
+    except Exception:
+        pass
+
+
+def sessions_tree_listing():
+    """@SESSIONS tree: the sessions as the tree of who split off whom (session_tree_lines), and the page the harness keeps of it."""
+    reg = load_json(sessions_path(), {})
+    session_tree_after_save(sessions_path(), reg)
+    lines = session_tree_lines(reg, CURRENT_SESSION) or ["no sessions yet in this project"]
+    print("\n=== SESSION TREE (built by the harness from its registry: a session hangs under the one that split it off; one opened with a plain @SESSION is a root, under the user) ===\n%s\n  page: file:///%s (rewritten whenever the sessions change; it reloads itself every 10 seconds)" % ("\n".join("  " + x for x in lines), os.path.abspath(session_tree_path()).replace("\\", "/").lstrip("/")))
+
+
 def print_sessions(current, full=False):
     SESSIONS_SHOWN[0] = True
     reg = load_json(sessions_path(), {})
@@ -7027,11 +7177,11 @@ def apply_scope_change(P):
                 print("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.")
                 return
             # Comment (decision): the advisor keeps the direction and never changes code, and the leader changes no file at all, so its claims stay inside docs/ (plans, the tree, the backlog); edits outside a session's scope are refused already
-            if "docs/ only" in role_limit(session_role(rec)) or "no files" in role_limit(session_role(rec)):
-                code = [x for x in paths if "no files" in role_limit(session_role(rec)) or not scope_item(x)[0].replace("\\", "/").lstrip("/").startswith("docs/")]
-                if code:
-                    print("  [REFUSED] this session is the project's %s: it %s, not %s. Scopes are unchanged." % (session_role(rec), "claims no files, its workers change them" if "no files" in role_limit(session_role(rec)) else "may claim only docs/ (plans, the tree, the backlog)", ", ".join(code[:4])))
-                    return
+            allowed = limit_paths(role_limit(session_role(rec)))
+            code = outside_paths(paths, allowed)
+            if code:
+                print("  [REFUSED] this session is the project's %s: it %s, not %s. Scopes are unchanged." % (session_role(rec), "claims no files, its workers change them" if allowed == [] else "may claim only docs/ (plans, the tree, the backlog)" if allowed == ["docs/"] else "may claim only %s" % ", ".join(allowed), ", ".join(code[:4])))
+                return
             spaced = [x for x in paths if spaced_entry_problem(scope_item(x)[0])]
             if spaced:
                 P["scope_refused"] = True
@@ -7438,8 +7588,9 @@ def hand_over_work(reg, me, arg):
         problem = "the form is @DELEGATE <session> | <paths> | <task>"
     elif reg[to].get("brake"):
         problem = "session %s is braked and cannot take work on" % to
-    elif "no files" in role_limit(session_role(reg[to])):
-        problem = "session %s is the %s, which holds no files: hand the work to a worker" % (to, session_role(reg[to]))
+    elif outside_paths(paths, limit_paths(role_limit(session_role(reg[to])))):
+        allowed = limit_paths(role_limit(session_role(reg[to])))
+        problem = ("session %s is the %s, which holds no files: hand the work to a worker" % (to, session_role(reg[to]))) if allowed == [] else ("session %s is the %s, which claims only %s: hand %s to a worker" % (to, session_role(reg[to]), ", ".join(allowed), ", ".join(outside_paths(paths, allowed)[:4])))
     else:
         for p in paths:
             if p not in held:
@@ -11696,7 +11847,7 @@ def create_session(reg, me, kind, arg):
     role = None
     m_role = re.fullmatch(r"(?i)(.+?)\s+as\s+([\w-]+)", parts[0]) if parts else None
     if m_role:
-        parts[0], role = m_role.group(1), m_role.group(2).lower()
+        parts[0], role = m_role.group(1), lens_role(m_role.group(2).lower())
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -14032,6 +14183,48 @@ def session_role(rec):
     return "advisor" if r == "guide" else r
 
 
+def limit_paths(lim):
+    """The folders a role's limits let it claim: None with no such limit, [] for 'no files', ['docs/'] for 'docs/ only', and the listed folders for 'only <folder>/, <folder>/' (qa: only tests/, docs/)."""
+    # Comment (decision): owner 2026-12-15: a role's write area is data in workflow_commands.txt, so a qa or any later role kept to some folders needs no code of its own; 'docs/ only' stays as the advisor's older wording
+    parts = [p.strip() for p in (lim or "").lower().split(";")]
+    if "no files" in parts:
+        return []
+    if "docs/ only" in parts:
+        return ["docs/"]
+    only = next((p[5:] for p in parts if p.startswith("only ")), None)
+    return None if only is None else [x.strip().lstrip("/") for x in only.split(",") if x.strip()]
+
+
+def outside_paths(paths, allowed):
+    """The entries of <paths> a role kept to the folders <allowed> may not claim: every one when allowed is [], none when it is None; a glob counts by its fixed part, so '**/*.py' is outside any folder."""
+    if allowed is None:
+        return []
+
+    def fixed(x):
+        return scope_item(x)[0].replace("\\", "/").lstrip("/")
+
+    return [x for x in paths if not any(fixed(x) == a.rstrip("/") or fixed(x).startswith(a) for a in allowed)]
+
+
+def l1_lenses(rules_text=None):
+    """[(name, role, tag, definition)] from the '- **L1 Lens - `[name]` (<role>; <workflow tag>):** `<definition>`' lines of workflow_commands.txt's Roles section: a lens is a role worn with a workflow tag (a ba is the advisor planning), not a role of its own, so every check of that role holds for it."""
+    if rules_text is None:
+        try:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
+                rules_text = f.read()
+        except OSError:
+            return []
+    found = re.findall(r"(?m)^- \*\*L1 Lens\W*\[([\w-]+)\]`?\s*\(([\w-]+)\s*;\s*([\w-]+)\):\*\*\s*`(.*)`\s*$", rules_text)
+    return [(n.lower(), r.lower(), t.lower(), b.strip()) for n, r, t, b in found]
+
+
+def lens_role(name):
+    """The role a name stands for: a role itself, or a lens's role (ba -> advisor); an unknown name is returned as it is, for the caller to refuse."""
+    if name in {n for n, _, _ in l1_roles()}:
+        return name
+    return next((r for n, r, _, _ in l1_lenses() if n == name), name)
+
+
 def role_limit(role):
     """The limits workflow_commands.txt gives a role ('' for none)."""
     return next((lim for n, lim, _ in l1_roles() if n == role), "")
@@ -14050,14 +14243,12 @@ def role_problem(reg, name, rec, want, roles):
         other = next((n for n, r in reg.items() if n != name and r.get("role") and session_role(r) == want), None)
         if other:
             return "%s is already the project's %s (one per project)" % (other, want)
-    if "no files" in lim:
-        held = ((rec or {}).get("scope") or {}).get("paths") or []
-        if held:
-            return "%s holds files (%s), and the %s holds none, its workers change them: commit and release them, or hand them over, first" % (name, ", ".join("/" + p for p in held[:4]), want)
-    if "docs/ only" in lim:
-        code = [p for p in (((rec or {}).get("scope") or {}).get("paths") or []) if not scope_item(p)[0].replace("\\", "/").lstrip("/").startswith("docs/")]
-        if code:
-            return "%s holds code files (%s), and the %s claims only docs/: commit and release them, or hand them over, first" % (name, ", ".join("/" + p for p in code[:4]), want)
+    allowed = limit_paths(lim)
+    out = outside_paths(((rec or {}).get("scope") or {}).get("paths") or [], allowed)
+    if out and allowed == []:
+        return "%s holds files (%s), and the %s holds none, its workers change them: commit and release them, or hand them over, first" % (name, ", ".join("/" + p for p in out[:4]), want)
+    if out:
+        return "%s holds %s (%s), and the %s claims only %s: commit and release them, or hand them over, first" % (name, "code files" if allowed == ["docs/"] else "files outside %s" % ", ".join(allowed), ", ".join("/" + p for p in out[:4]), want, ", ".join(allowed))
     return ""
 
 
@@ -14076,10 +14267,12 @@ def role_directive(P):
     me = P.get("session")
     want = P.get("role") or "list"
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
+    lens = next(((n, r, t) for n, r, t, _ in l1_lenses() if n == want and want not in roles), None)
+    want = lens[1] if lens else want
     if want == "list":
-        print("  [ROLES] a session with no role is a worker; @ROLE <name> picks one, once, and a later change is the user's:")
-        for n, (lim, b) in roles.items():
-            print("    %s%s: %s" % (n, (" (%s)" % lim) if lim else "", b))
+        print("  [ROLES] a session with no role is a worker; @ROLE <name> picks one, once, and a later change is the user's; a lens is a role worn with a workflow tag, and @ROLE <lens> picks its role:")
+        for line in ["    %s%s: %s" % (n, (" (%s)" % lim) if lim else "", b) for n, (lim, b) in roles.items()] + ["    lens %s = the %s with the %s tag: %s" % (n, r, t, b) for n, r, t, b in l1_lenses()]:
+            print(line)
         return
     if P.get("side") or P.get("repeatable") or not me:
         print("  [ROLE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.")
@@ -14103,7 +14296,7 @@ def role_directive(P):
             return
         rec["role"] = want
         save_json(sessions_path(), reg)
-    print("  [ROLE] %s is now the %s: its definition stays in the rules print as [L1-Role], and changing it is the user's" % (me, want))
+    print("  [ROLE] %s is now the %s: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, want, (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
 
 
 def session_role_cli():
@@ -21070,6 +21263,9 @@ def print_help(name, shell):
     if tg:
         print_tag(tg.group(1) or "")
         return
+    if re.match(r"(?is)^@?sessions\s+tree\s*$", name.strip()):
+        sessions_tree_listing()
+        return
     if re.match(r"(?is)^@?sessions\s*$", name.strip()):
         sessions_listing()
         return
@@ -21150,6 +21346,7 @@ def print_card(shell, workspace):
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
+  @SESSIONS tree                                  the sessions as a tree of who split off whom, drawn by the harness from its registry, each with its role, marks, aim, files and chat address, and the page (session_tree.html beside the registry) it rewrites whenever the sessions change
   @HISTORY <session> [| files] [| n]              read-only list of a session's recent journaled scripts (id, title, age, status; '| files' adds changed paths; default 10)
   @L1_REFRESH [<how detected> | <certainty>]      restores full L1 standing rules and rotates the footer anchor (send whenever compaction is detected via missing raw anchor, summary block, or context gap, and explain how + certainty in Talk)
   @HANDSHAKE                                      prints this card and the whole workflow and rules, as the handshake does: only in the first script of a chat started from a split's output, which carries that script

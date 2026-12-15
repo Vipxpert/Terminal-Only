@@ -30,12 +30,12 @@ def reg(ws):
 
 def main():
     roles = {n: lim for n, lim, _ in hh.l1_roles()}
-    check("workflow_commands.txt defines worker, advisor (one per project, docs/ only) and leader", list(roles) == ["worker", "advisor", "leader"] and "one per project" in roles["advisor"] and "docs/ only" in roles["advisor"], roles)
+    check("workflow_commands.txt defines worker, advisor (one per project, docs/ only) and leader", list(roles) == ["worker", "advisor", "leader", "qa"] and roles["qa"] == "only tests/, docs/" and "one per project" in roles["advisor"] and "docs/ only" in roles["advisor"], roles)
     check("a stored 'guide' reads as advisor, and no role is a worker", hh.session_role({"role": "guide"}) == "advisor" and hh.session_role({}) == "worker", "")
     ws = tempfile.mkdtemp(prefix="harness-role-")
     out = run(ws, "alpha", "@ROLE list")
     check("@ROLE list describes each role with its limits", "[ROLES]" in out and "advisor (one per project; docs/ only):" in out and "    leader (no files; without l1-debug, l1-script, l1-git gate):" in out, out[:2500])
-    check("a session with no role is told it is a worker and which roles it may pick", "[L1-Role] you are a worker, the default" in out and "(advisor, leader)" in out, out[-3000:])
+    check("a session with no role is told it is a worker and which roles it may pick", "[L1-Role] you are a worker, the default" in out and "(advisor, leader, qa)" in out, out[-3000:])
     out = run(ws, "alpha", "@ROLE leader")
     check("@ROLE picks a role", "[ROLE] alpha is now the leader" in out and reg(ws)["alpha"].get("role") == "leader", out[:1500])
     out = run(ws, "alpha", "@L1_REFRESH test | High", "@LIST_DIR /")
@@ -45,7 +45,7 @@ def main():
     cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", "alpha", "advisor"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
     check("the user's --session-role changes it", "SESSION ROLE: alpha is now the advisor (it was the leader)" in cli and reg(ws)["alpha"]["role"] == "advisor", cli)
     bad = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", "alpha", "boss"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
-    check("an unknown role is refused with the roles there are", "usage:" in bad and "<worker|advisor|leader>" in bad and reg(ws)["alpha"]["role"] == "advisor", bad)
+    check("an unknown role is refused with the roles there are", "usage:" in bad and "<worker|advisor|leader|qa>" in bad and reg(ws)["alpha"]["role"] == "advisor", bad)
     out = run(ws, "alpha", "@SPLIT helper as leader | help with the swarm | | the swarm needs a leader; Decisions: none yet; Left: everything")
     check("@SPLIT <name> as <role> gives the new session its role", reg(ws).get("helper", {}).get("role") == "leader" and reg(ws)["helper"].get("unclaimed"), out[:2000])
     out = run(ws, "alpha", "@SPLIT second as advisor | plan | | another planner; Decisions: none yet; Left: everything")
@@ -63,6 +63,33 @@ def main():
     check("work cannot be handed to the leader", "[DELEGATE REFUSED] session boss is the leader, which holds no files" in out, out[:2000])
     out = run(ws2, "boss", "@L1_REFRESH test | High", "@LIST_DIR /")
     check("the leader's rules print leaves out the rules for changing work", "[L1-Role] you are the leader" in out and "\n[L1-Debug]" not in out and "\n[L1-Script]" not in out and "\n[L1-Scope]" in out, out[-3000:])
+    check("limits read as folders: none, no files, docs/ only, only <folders>", hh.limit_paths("") is None and hh.limit_paths("no files; without l1-debug") == [] and hh.limit_paths("one per project; docs/ only") == ["docs/"] and hh.limit_paths("only tests/, docs/") == ["tests/", "docs/"], "")
+    outside = hh.outside_paths(["tests/a_test.py", "tests", "src/a.py", "**/*.py"], ["tests/", "docs/"])
+    check("a path or glob outside a role's folders is outside them", outside == ["src/a.py", "**/*.py"], outside)
+    lenses = {n: (r, t) for n, r, t, _ in hh.l1_lenses()}
+    check("workflow_commands.txt defines the ba, architect and pm lenses on existing roles", lenses == {"ba": ("advisor", "planning"), "architect": ("advisor", "review"), "pm": ("leader", "planning")} and hh.lens_role("ba") == "advisor" and hh.lens_role("qa") == "qa", lenses)
+    ws3 = tempfile.mkdtemp(prefix="harness-role-qa-")
+    for p in ("tests/t_test.py", "src/a.py"):
+        os.makedirs(os.path.dirname(os.path.join(ws3, p)), exist_ok=True)
+        with open(os.path.join(ws3, p), "w") as f:
+            f.write("x = 1\n")
+    run(ws3, "lead", "@SCOPE work | src/a.py, tests/t_test.py")
+    out = run(ws3, "lead", "@SPLIT checker as qa | test it | src/a.py | qa brief; Decisions: none yet; Left: the tests")
+    check("a split refuses to hand product code to the qa", "[SESSION REFUSED] checker was not created" in out and "checker" not in reg(ws3), out[:2000])
+    out = run(ws3, "lead", "@SPLIT checker as qa | test it | tests/t_test.py | qa brief; Decisions: none yet; Left: the tests")
+    check("a split hands tests to the qa", reg(ws3).get("checker", {}).get("role") == "qa" and "tests/t_test.py" in json.dumps(reg(ws3).get("checker")), out[:2000])
+    out = run(ws3, "lead", "@SPLIT thinker as ba | settle the invite rules | | ba brief; Decisions: none yet; Left: the requirements")
+    check("a split as a lens gives the session that lens's role", reg(ws3).get("thinker", {}).get("role") == "advisor", out[:2000])
+    out = run(ws3, "lead", "@SESSIONS tree")
+    page_path = os.path.join(ws3, ".llm_harness", "session_tree.html")
+    page = open(page_path, encoding="utf-8").read() if os.path.exists(page_path) else ""
+    check("@SESSIONS tree draws each split under the session that split it off", "lead [worker] (this chat)" in out and "+- checker [qa]" in out and "+- thinker [advisor]" in out and "session_tree.html" in out, out[:3000])
+    check("each registry save rewrites the tree page", "checker" in page and "thinker" in page and ">qa<" in page, page[:1500])
+    fake = {"root": {"aim": "a <b>", "last_active": 3}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}
+    tree = [(d, n, note) for d, n, _, note in hh.session_tree(fake)]
+    check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", [(d, n) for d, n, _ in tree] == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in tree[2][2], tree)
+    page = hh.session_tree_html(fake)
+    check("the page links a stored chat address and escapes text", 'href="https://example.com/c/1"' in page and "a &lt;b&gt;" in page and "a <b>" not in page, page[:800])
     print("roles: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

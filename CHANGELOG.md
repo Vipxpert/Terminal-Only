@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): a role's limits may name the folders it claims ('only tests/, docs/'), enforced the same way for @SCOPE, @DELEGATE and @SPLIT; a qa role claims only tests/ and docs/; ba, architect and pm are lenses (a role worn with a workflow tag) that @ROLE and '@SPLIT <name> as <lens>' resolve to the advisor or the leader; '@SESSIONS tree' draws the sessions as a tree of who split off whom, with role, marks, aim, files and chat address, built by code from the registry, and every save of the registry rewrites session_tree.html beside it
+
 - feat(desk): a chat whose host sends no end-of-turn sign (Codex, OpenCode, Antigravity, or a Claude Code chat before its first Stop) shows the green CHAT WORKING sign while its session ran a script in the last 3 minutes, and "chat quiet" after that, instead of "chat's turn began"
 
 - fix(tests): the suite runner drops the caller's LLM_HARNESS_ variables (a run from the desk tab failed 240 checks on its colour codes) and sets LLM_SUITE_RUN, which keeps every desk tab, watcher window and notification shut even in tests that drop the LLM_HARNESS_ prefix (test chats had opened real desk tabs)
