@@ -6096,7 +6096,51 @@ def payload_key(txt):
 def runs_dir():
     return os.path.join(HARNESS_DIR, "runs")
 
-LOCK_STALE_S, LOCK_WAIT_S = 120, 30
+LOCK_WAIT_S, LOCK_LOG_S = 30, 0.25
+LOCK_DEPTH, TREE_PENDING = [0], [False]
+
+
+def lock_times_path():
+    return os.path.join(home_dir(), "lock_times.log")
+
+
+def lock_time_note(path, by, wait, hold):
+    """After a lock is released: a line in the harness home's lock_times.log when the wait for it or the hold of it took LOCK_LOG_S or more, so slow locks can be measured before anything is changed for them."""
+    if wait < LOCK_LOG_S and hold < LOCK_LOG_S:
+        return
+    try:
+        p = lock_times_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.isfile(p) and os.path.getsize(p) > 256 * 1024:
+            os.replace(p, p + ".1")
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s %s wait=%.3fs hold=%.3fs by=%s pid=%d\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(path), wait, hold, by, os.getpid()))
+    except OSError:
+        pass
+
+
+def _os_lock(fd):
+    """Takes the system's lock on the first byte of the open lock file, or raises OSError at once when another process has it."""
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, 0)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _os_unlock(fd):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
 
 def state_lock():
     """Cross-process lock around shared state updates; held only for those updates, never while commands run."""
@@ -6113,32 +6157,37 @@ def home_lock():
 
 @contextlib.contextmanager
 def file_lock(path):
-    """Cross-process lock file at path, held only for a state update, never while commands run."""
-    deadline = time.time() + LOCK_WAIT_S
+    """Cross-process lock at path, held only for a state update, never while commands run: the system's lock (msvcrt.locking on Windows, flock elsewhere) on a file that stays, so the system frees it when its holder dies; wait and hold times of LOCK_LOG_S or more go to lock_times.log, and a session tree asked for while it was held is written once it is free."""
+    # Comment (decision): owner 2026-12-15, after ChatGPT checked Microsoft's docs: the old lock was a file created and deleted, and one older than 120s was taken as left behind and deleted, so a run paused that long (a suspended process, a slow disk) lost its lock while still writing and two runs changed the state at once; a lock the system holds has no such guess, and with no delete there is no Windows "delete pending" race either
+    try:
+        by = sys._getframe(2).f_code.co_name
+    except Exception:
+        by = "?"
+    t0, deadline, fd = time.perf_counter(), time.time() + LOCK_WAIT_S, None
     while True:
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
+            if fd is None:
+                fd = os.open(path, os.O_RDWR | os.O_CREAT)
+            _os_lock(fd)
             break
-        except (FileExistsError, PermissionError):
-            # Windows refuses to create a file another process is deleting ("delete pending"): the lock is still busy
-            try:
-                if time.time() - os.path.getmtime(path) > LOCK_STALE_S:
-                    os.remove(path)
-                    continue
-            except OSError:
-                pass
+        except OSError:
             if time.time() > deadline:
-                raise RuntimeError("could not get the harness state lock at %s within %ds" % (path, LOCK_WAIT_S))
+                if fd is not None:
+                    os.close(fd)
+                raise RuntimeError("could not get the harness state lock at %s within %ds (another harness run holds it)" % (path, LOCK_WAIT_S))
             time.sleep(0.05)
+    t1 = time.perf_counter()
+    LOCK_DEPTH[0] += 1
     try:
         yield
     finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        LOCK_DEPTH[0] -= 1
+        _os_unlock(fd)
+        os.close(fd)
+        lock_time_note(path, by, t1 - t0, time.perf_counter() - t1)
+        if LOCK_DEPTH[0] == 0 and TREE_PENDING[0]:
+            TREE_PENDING[0] = False
+            flush_session_tree()
 
 def assign_number(P, state):
     """Give an unnumbered script the next free number, atomically across concurrent harness processes."""
@@ -7384,10 +7433,28 @@ def session_tree_after_save(path, obj):
     # Comment (decision): owner 2026-12-15: the tree is kept by code on every change of the registry; the page is only a view, so a failure to write it never fails the save
     try:
         if os.path.basename(path) == "sessions.json" and os.path.abspath(path) == os.path.abspath(sessions_path()):
-            write_session_tree(obj)
             purge_closed_contracts(obj)
+            request_session_tree()
         elif os.path.abspath(path) == os.path.abspath(agent_turn_path()) and os.path.isfile(sessions_path()):
-            write_session_tree(load_json(sessions_path(), {}))
+            request_session_tree()
+    except Exception:
+        pass
+
+
+def request_session_tree():
+    """Writes the session tree now, or, while this process holds a harness lock, once the last one is released, so the page is never built while other runs wait."""
+    if LOCK_DEPTH[0] > 0:
+        TREE_PENDING[0] = True
+    else:
+        flush_session_tree()
+
+
+def flush_session_tree():
+    """Writes the tree from the registry as it is on disk now, under a lock of its own, so a run that read an older registry never writes after one that read a newer one."""
+    try:
+        if os.path.isfile(sessions_path()):
+            with file_lock(os.path.join(os.path.dirname(sessions_path()), "tree.lock")):
+                write_session_tree(load_json(sessions_path(), {}))
     except Exception:
         pass
 
@@ -12667,31 +12734,8 @@ def _peer_alias_for_ws(peers_doc, ws_norm, fallback=""):
 def peer_bus_lock():
     base = peer_dir()
     os.makedirs(base, exist_ok=True)
-    path = os.path.join(base, "peer_bus.lock")
-    deadline = time.time() + LOCK_WAIT_S
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
-        except (FileExistsError, PermissionError):
-            try:
-                if time.time() - os.path.getmtime(path) > LOCK_STALE_S:
-                    os.remove(path)
-                    continue
-            except OSError:
-                pass
-            if time.time() > deadline:
-                raise RuntimeError("could not get the peer bus lock at %s within %ds" % (path, LOCK_WAIT_S))
-            time.sleep(0.05)
-    try:
+    with file_lock(os.path.join(base, "peer_bus.lock")):
         yield
-    finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
 
 def peer_cli():
     """User terminal command: harness.py --peer <alias> <workspace_path> | list | remove <alias>."""
@@ -14008,7 +14052,8 @@ def enforce_session_wait(P):
     # Comment (invariant): a waiting session must still be able to answer, or two chats waiting on each other could never release one another; so a script that only sends messages or acks (no edits, notes, git, @RUN, scope or session changes) skips the lock, and everything else still waits
     if (P["msgs"] or P["msg_acks"]) and not (P["ops"] or P["notes"] or P["goal"] or P["git"] or P["undo"] or P["runs"] or P["git_init"] or P["scope"] is not None or P["scope_end"] or P["session_end"]):
         return
-    if agent_mode() and not w.get("peer") and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
+    # Comment (decision): owner 2026-12-15: an auto-shell chat's scripts run in the desk as the user, outside agent mode, and there its expected-reply wait (soft) locked the edits; a wait of only soft messages goes this way wherever the script runs
+    if (agent_mode() or (mids and set(mids) <= set(w.get("soft") or []))) and not w.get("peer") and not os.environ.get("LLM_HARNESS_WAIT_POLL", "").strip():
         # Comment (decision): owner 2026-12-15: in auto-shell the lock polled up to 600s on every script and then asked a console no one sees for BREAK; an answered wait is settled here, an expected reply (expect_replies) holds nothing up, and a wait the chat chose with @WAIT_MSG holds its changes back at once, with the ways out named
         soft = set(w.get("soft") or [])
         done = [m for m in mids if _wait_status(dict(w, mids=[m]), me)[0]]
