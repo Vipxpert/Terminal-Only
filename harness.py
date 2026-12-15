@@ -6726,6 +6726,8 @@ def wait_inbox(me, secs):
     met_checked, met = 0.0, []
     # Comment (constraint): the background listener kept ending with no message: while another chat replaces sessions.json a read can fail past its retries and give {}, which looked like this session had ended; a session counts as ended only when a registry that did load lacks it on two checks in a row
     absent_before = False
+    # Comment (decision): owner 2026-12-15: the owner pressed y in the desk tab and expected the chat to wake; a desk run of this chat's script records a .done.json, and the inbox wait now ends when one lands after the wait started, so the chat reads the result in its next run's footer
+    started, ran = time.time(), []
     beat_path = inbox_listener_path(me)
     try:
         while True:
@@ -6744,7 +6746,17 @@ def wait_inbox(me, secs):
                 met_checked = time.time()
                 w = (((load_json(sessions_path(), {}) or {}).get(me) or {}).get("waiting_msg")) or {}
                 met = [m for m in (w.get("mids") or []) if not w.get("peer") and _wait_status(dict(w, mids=[m]), me)[0]]
-            if waiting or gone or met or time.time() >= deadline:
+                try:
+                    ddir, pre = desk_dir(), desk_name(me) + "."
+                    for f in os.listdir(ddir):
+                        p = os.path.join(ddir, f)
+                        if f.startswith(pre) and f.endswith(".done.json") and os.path.getmtime(p) > started:
+                            d = load_json(p, None)
+                            if isinstance(d, dict) and d.get("state") == "ran" and float(d.get("at") or 0) > started:
+                                ran.append(f[len(pre):-len(".done.json")])
+                except OSError:
+                    pass
+            if waiting or gone or met or ran or time.time() >= deadline:
                 break
             time.sleep(0.5)
     finally:
@@ -6754,6 +6766,9 @@ def wait_inbox(me, secs):
             pass
     if gone and not waiting:
         print("\n=== INBOX: session %s has ended, so the wait stops ===" % me)
+        return
+    if ran and not waiting:
+        print("\n=== INBOX: the user ran this chat's script %s at the desk, so the wait ends; its output is in this chat's next run's footer ===" % ", ".join(ran))
         return
     if met and not waiting:
         print("\n=== INBOX: the wait on %s is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it ===" % ", ".join(met))

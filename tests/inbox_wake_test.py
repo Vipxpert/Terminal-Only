@@ -53,6 +53,29 @@ def main():
         hh.wait_inbox("alice", 40)
     check("a session really gone from the registry still ends the wait, on the second check", time.time() - t < 16 and "has ended" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
 
+    json.dump({"alice": {}}, open(sp, "w"))
+    dd = os.path.join(tmp, "desk")
+    os.makedirs(dd)
+    hh.desk_dir = lambda: dd
+    old = os.path.join(dd, hh.desk_name("alice") + ".111-aaa.done.json")
+    json.dump({"state": "ran", "at": time.time() - 100, "output": ["x"]}, open(old, "w"))
+    out = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stdout(out):
+        hh.wait_inbox("alice", 4)
+    check("a desk run from before the wait started does not end it", time.time() - t >= 3.8 and "at the desk" not in out.getvalue(), out.getvalue())
+
+    import threading
+    def land():
+        time.sleep(1)
+        json.dump({"state": "ran", "at": time.time(), "output": ["x"]}, open(os.path.join(dd, hh.desk_name("alice") + ".222-bbb.done.json"), "w"))
+    threading.Thread(target=land).start()
+    out = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stdout(out):
+        hh.wait_inbox("alice", 30)
+    check("a desk run of this chat's script landing during the wait ends it, which wakes the chat", time.time() - t < 6 and "222-bbb" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
+
     print("inbox wake: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
