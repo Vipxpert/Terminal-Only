@@ -1,6 +1,6 @@
 # /llm_harness/tests/role_test.py
 """Roles: workflow_commands.txt defines them (worker, advisor, leader); @ROLE list describes them; a session with none is a worker and its [L1-Role] says so and names the others; @ROLE <name> picks one once and the rules print then carries only that definition; a change is refused with the user's --session-role to send, which changes it; '@SPLIT <name> as <role>' gives a new session its role and enforces the role's limits; a stored 'guide' reads as advisor."""
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 sys.path.insert(0, os.path.dirname(HARNESS))
@@ -83,13 +83,17 @@ def main():
     out = run(ws3, "lead", "@SESSIONS tree")
     page_path = os.path.join(ws3, ".llm_harness", "session_tree.html")
     page = open(page_path, encoding="utf-8").read() if os.path.exists(page_path) else ""
-    check("@SESSIONS tree draws each split under the session that split it off", "lead [worker] (this chat)" in out and "+- checker [qa]" in out and "+- thinker [advisor]" in out and "session_tree.html" in out, out[:3000])
-    check("each registry save rewrites the tree page", "checker" in page and "thinker" in page and ">qa<" in page, page[:1500])
+    check("@SESSIONS tree draws the goal line, then each split under the session that split it off, with status, roles, age, files and aim", "goal: " in out and re.search(r"`- lead  \w+  \[worker\]  \S+  1 file  role test  \(this chat\)", out) and re.search(r"\n\s+   [|`]- thinker  idle  \[advisor\]  \S+  0 files  settle the invite rules", out) and re.search(r"\n\s+   [|`]- checker  idle  \[qa\]  \S+  1 file  test it", out) and "session_tree.html" in out, out[out.find("SESSION TREE"):][:1500])
+    data_path = os.path.join(ws3, ".llm_harness", "session_tree_data.js")
+    data = open(data_path, encoding="utf-8").read() if os.path.exists(data_path) else ""
+    check("each registry save rewrites the page's data beside it", "checker" in data and "thinker" in data and '"qa"' in data and data.startswith("treeData("), data[:1500])
     fake = {"root": {"aim": "a <b>", "last_active": 3}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}
     tree = [(d, n, note) for d, n, _, note in hh.session_tree(fake)]
     check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", [(d, n) for d, n, _ in tree] == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in tree[2][2], tree)
     page = hh.session_tree_html(fake)
-    check("the page links a stored chat address and escapes text", 'href="https://example.com/c/1"' in page and "a &lt;b&gt;" in page and "a <b>" not in page, page[:800])
+    js = hh.session_tree_data_js(fake, 100)
+    check("the page holds no data and reads it live, with no reload", page == hh.session_tree_html({}) and "session_tree_data.js" in page and "http-equiv" not in page and "setInterval(poll,2000)" in page, page[-800:])
+    check("the data carries the chat address and escapes text", "https://example.com/c/1" in js and "a \\u003cb>" in js and "a <b>" not in js, js[:800])
     ws4 = tempfile.mkdtemp(prefix="harness-role-territory-")
     for p in ("src/ui/a.py", "src/api/b.py"):
         os.makedirs(os.path.dirname(os.path.join(ws4, p)), exist_ok=True)
@@ -111,8 +115,12 @@ def main():
     check("a worker's footer names the advisor whose territory covers its files, and its parent first", "ADVISOR: ui-ba keeps the direction of src/ui/**, tests/ui/**" in out and "SPLIT FROM root" in out, out[-3000:])
     out = run(ws4, "root", "@LIST_DIR /")
     check("the parent hears the advisor of the files it kept, and has no parent line", "ADVISOR: api-ba keeps the direction of src/api/**" in out and "SPLIT FROM" not in out, out[-3000:])
-    out = run(ws4, "root", "@SESSIONS tree")
-    check("the tree shows each advisor's territory", "+- ui-ba [advisor] | unclaimed | advises src/ui/**, tests/ui/**" in out, out[:3000])
+    out = run(ws4, "root", "@SESSIONS tree ui-ba")
+    check("@SESSIONS tree <name> shows one session in full, its territory too", "session: ui-ba" in out and "advises src/ui/**, tests/ui/**" in out and "split off by: root" in out and "roles: advisor" in out, out[:3000])
+    run(ws4, "root", "@SPLIT dev2 | help | | dev brief; Decisions: none yet; Left: all")
+    run(ws4, "root", "@DELEGATE ui-dev | src/api/b.py | wire the api")
+    run(ws4, "ui-dev", "@DELEGATE dev2 | src/api/b.py | you take the api")
+    check("a file handed on by the session it was handed to leaves that session, so it sits in one card", "src/api/b.py" not in hh.held_paths(reg(ws4).get("ui-dev")) and "src/api/b.py" in hh.held_paths(reg(ws4).get("dev2")), json.dumps(reg(ws4).get("ui-dev")))
     ws5 = tempfile.mkdtemp(prefix="harness-role-loose-")
     with open(os.path.join(ws5, "a.py"), "w") as f:
         f.write("x = 1\n")

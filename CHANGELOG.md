@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): the session tree page is the design settled with the owner (contract C001): white, top-down, each session with a status dot (running, waiting, idle), one chip per role, its current aim and age, a docked details panel (aim, brief, files, contracts, chat) and a filter bar where each tool has an Exclude box; it is live without a reload, reading session_tree_data.js beside it every 2 seconds and keeping its scroll, filters and open panel; '@SESSIONS tree' prints the goal line and one line per session (status, roles, age, file count, aim) and '@SESSIONS tree <name>' one session in full
+- fix(sessions): a file a session handed on with @DELEGATE after it had been handed it leaves that session's inherited work, so it shows in one place only
+
 - fix(desk): a console run (ssh, sudo) shows a yellow PASSWORD? bar and puts the tab and its taskbar button in Windows Terminal's yellow state until it ends, so a password prompt is not missed after y; an ssh login the server closed ('Connection closed by', as when the password came too late) now gets the instant retry
 
 - fix(desk): y (or n) pressed again counts as the same answer, not as typing: the owner's repeated presses were each refused as coming within 0.8s of the one before
