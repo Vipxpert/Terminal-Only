@@ -7788,6 +7788,9 @@ SCOPE_LAPSE_S = 2 * 3600
 
 def scope_lapsed(name, rec):
     """Why session name's write scope no longer protects anything, so another session's @SCOPE may take it, or None: in git mode, idle for SCOPE_LAPSE_S or more with none of its own changes left uncommitted, and nothing it waits on, was handed or holds for another chat."""
+    # Comment (decision): owner 2026-12-15: a chat that released msg-visibility (@UNCLAIM) was refused by its own claim when it went on under another session name; a claim the same chat released, with nothing left uncommitted, lapses at once
+    if rec.get("unclaimed") and rec.get("host_session_id") and rec.get("host_session_id") == host_session_id() and not own_uncommitted(name):
+        return "released by this same chat, with nothing uncommitted"
     last = float(rec.get("last_active") or 0)
     if MODE != "git" or not last or time.time() - last < SCOPE_LAPSE_S:
         return None
@@ -16799,6 +16802,14 @@ def checkpoint_review(data, key):
         cp = (data.get(key) or {}).get("checkpoint")
         cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
         commits, choices, live = [], [], False
+        # Comment (decision): owner 2026-12-15: the record named trust/msg-visibility-20261215-170617, a branch git no longer had, so every keep tried to switch to it and was refused, and the install was blocked with it; a gone branch holds nothing to review, so its record is cleared
+        if cp and run_git(["rev-parse", "--verify", "--quiet", "refs/heads/%s" % cp.get("branch", "")])[0] != 0:
+            print("CHECKPOINT %s: git no longer has this branch (kept or deleted earlier), so there is nothing of it to review; its record is cleared" % cp.get("branch"))
+            whole = load_json(trust_path(), {}) or {}
+            (whole.get(key) or {}).pop("checkpoint", None)
+            save_json(trust_path(), whole)
+            (data.get(key) or {}).pop("checkpoint", None)
+            cp = None
         if cp:
             br, base = cp["branch"], cp["base_branch"]
             print("CHECKPOINT %s, started from %s at %s on %s (the project is on %s):" % (br, base, cp["base_sha"][:7], time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cp["since"]))), cur))
@@ -24411,6 +24422,9 @@ def main():
                     if op["kind"] in ("fold", "commit"):
                         op["after_run"] = True
             P["deferred_git"] = [op for op in P["git"] if op.get("after_run")]
+            # Comment (order): owner 2026-12-15: a @GIT_PUSH after a @GIT_COMMIT that waits for the runs pushed first ('nothing to push') and the commit stayed local; the push now waits for that commit
+            P["late_push"] = [op for op in repo_ops if op["kind"] == "push"] if P["deferred_git"] else []
+            repo_ops = [op for op in repo_ops if op not in P["late_push"]]
             git_rest = [op for op in P["git"] if op["kind"] not in REPO_KINDS and op["kind"] != "remote" and not op.get("after_run")]
             git_ok = run_git_ops(git_rest) if git_rest else True
             if git_ok and git_rest:
@@ -24461,9 +24475,13 @@ def main():
     if late and git_ok and runs_ok and not RUN_FAILED:
         if run_git_ops(late):
             state["committed_through"] = P["num"]
+            if P.get("late_push") and not run_repo_ops(P["late_push"]):
+                FAIL_KINDS.add("git")
         else:
             FAIL_KINDS.add("git")
     elif late:
+        if P.get("late_push"):
+            print("\n  [PUSH HELD] the @GIT_PUSH waits for the @GIT_COMMIT before it, which did not commit, so nothing was pushed")
         print("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and %s, so nothing was committed -> fix it and send the commit again with the fix." % ("an earlier commit failed" if not git_ok else "a run failed or was skipped" if not runs_ok else "an edit did not apply"))
     if watched:
         report_scope_changes(watched)

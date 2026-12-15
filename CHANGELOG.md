@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): --trust review clears a checkpoint whose branch git no longer has, instead of refusing every keep
+- fix(git): a @GIT_PUSH after a @GIT_COMMIT that waits for the runs now pushes after that commit, not before it
+- fix(scope): a scope released with @UNCLAIM by the same chat lapses at once when that chat goes on under another session
+
 - fix(install): a trust checkpoint whose branch git no longer has stops blocking every install as 'git could not say what it holds'; files changed since are still reviewed
 - fix(run): on Windows a command run through Git Bash keeps the backslashes of its paths (.\run.cmd ran as .run.cmd)
 
