@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(owner): on a machine whose harness is installed from a Terminal-Only checkout, every auto-shell chat, in any project, is told once per rules window to offer trust in its first reply and to end its report with its harness friction and whether the harness should change; the NOT TRUSTED line says edits go to the desk tab (or that a hand-off carries @WORKSPACE); a script pasted outside every project runs in the one listed project that knows its session; the hook's refusal of a host tool carries the read syntax
+
 - feat(messages): in auto-shell @MESSAGE travels the session tree (a split session and the session that split it off, an advisor and the sessions whose files it advises), on the same protocol and receipts; '@WAIT_MSG inbox [| <sec>]' ends as soon as a message to the session is waiting, so a chat that starts it in the background is woken, and that run's footer delivers it
 
 - feat(roles): any session splits off workers, but in a chat acting alone only a leader gives a new session another role, and a chat's own '@ROLE leader' is refused with the user's '--session-role' command; a run the user started (their terminal, or y in the desk tab) may give any role

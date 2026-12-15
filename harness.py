@@ -17186,7 +17186,16 @@ def trust_until_text(t):
 def _foot_not_trusted(why):
     if not gloss_due("NOT TRUSTED"):
         return ""
-    return "NOT TRUSTED: this chat's edits, commits and git changes go to the user as a script to run; when the user wants this chat to apply its own (they say so, or ask to go trusted), hand them this ready command before any edit, rather than after a refusal: %s" % trust_offer(CURRENT_SESSION)
+    # Comment (decision): a new chat with the desk open still handed the user a paste script, and left out @WORKSPACE, so the user's terminal refused it (2026-12-15)
+    how = "; edits and commits you send in a script go to the user's desk tab by themselves, so never hand the user a script to paste" if desk_available() else "; a script you hand the user to paste carries '@WORKSPACE %s' as its line 2, since their terminal starts elsewhere" % os.path.abspath(".")
+    return "NOT TRUSTED: this chat's edits, commits and git changes go to the user as a script to run%s; when the user wants this chat to apply its own (they say so, or ask to go trusted), hand them this ready command before any edit, rather than after a refusal: %s" % (how, trust_offer(CURRENT_SESSION))
+
+
+@footer_rule("OWNER", "owner")
+def _foot_owner(why):
+    if not gloss_due("OWNER"):
+        return ""
+    return "OWNER: the user builds Terminal-Only itself (%s), so in every project, unasked: (1) when the work is more than a question and this chat is NOT TRUSTED, hand the trust command in your first reply, so one y covers the job; (2) note each time the harness slowed you (a refusal, a syntax guess, a missing line, a slow run, a detour through the user); (3) end your final report with 'Harness friction': your story in brief, then each friction and whether the harness should change for it (yes, with the fix, or no)" % why
 
 
 @footer_rule("CHECKPOINT", "checkpoint")
@@ -18292,6 +18301,18 @@ def _sig_untrusted():
     return "this chat is not trusted"
 
 
+def harness_owner():
+    """True when the user is Terminal-Only's owner: the installed harness comes from a source checkout on this machine (LLM_HARNESS_SOURCE, or the source_dir.txt the launcher writes), a folder holding harness.py and git. Machine state only, so no project's files can claim it."""
+    src = install_source()
+    return bool(src) and os.path.isfile(os.path.join(src, "harness.py")) and os.path.exists(os.path.join(src, ".git"))
+
+
+@signal("owner", "the user is Terminal-Only's owner: the installed harness comes from their own source checkout")
+def _sig_owner():
+    # Comment (decision): owner 2026-12-15: the owner asked each chat, in every project, for its story and the harness friction it hit, and to work trusted, every time by hand; a chat on the owner's machine now does both unasked
+    return ("this machine's harness is installed from %s" % install_source()) if agent_mode() and CURRENT_SESSION and harness_owner() else ""
+
+
 # ---- project: the project's goal and its links to other repositories ----
 signal_section("project", "the project's goal and its links to other repositories")
 
@@ -19197,7 +19218,7 @@ def print_footer_body(state):
     if rules:
         user_runs_line()
         footer_rules_print("UPSTREAM", "PARKED", "SHARED PROJECT?", "WORK MODE NOT SET")
-        footer_rules_print("INSTALL STALE", *TRUST_FOOTER)
+        footer_rules_print("INSTALL STALE", *TRUST_FOOTER, "OWNER")
         footer_rules_print("CODEX HOOKS NOT RUNNING", "UNPUSHED")
         footer_rules_print("GIT ACCOUNT")
     footer_rules_print("LOOP CHECK")
@@ -19344,7 +19365,7 @@ def registered_project(start, session):
     while d:
         # Comment (invariant): the walk up from a folder that is no project reaches the home folder, whose .llm_harness is the installed harness; it is never taken as a project, so a script pasted outside every project stops instead of running against the install
         if is_install_home(d):
-            return None
+            return registered_anywhere(session)
         if os.path.isdir(os.path.join(d, ".llm_harness")) or os.path.exists(os.path.join(d, ".git")):
             for reg in (os.path.join(d, ".git", "llm_harness", "sessions.json"), os.path.join(d, ".llm_harness", "sessions.json")):
                 if session in (load_json(reg, {}) or {}):
@@ -19352,7 +19373,19 @@ def registered_project(start, session):
             return None
         up = os.path.dirname(d)
         d = up if up != d else ""
-    return None
+    return registered_anywhere(session)
+
+
+def registered_anywhere(session):
+    """The one project on this machine's project list whose session registry holds this session; None when none or several do. A script pasted at a terminal outside every project (the home folder) finds its workspace; one pasted inside another project still stops."""
+    # Comment (decision): a chat handed the user a script without @WORKSPACE and the user's terminal, in the home folder, refused it (2026-12-15); the project list already knows every project the harness ran in
+    hits = {}
+    for p in ((load_json(projects_path(), {}) or {}).get("projects") or {}):
+        if not session or not os.path.isdir(p) or is_install_home(p):
+            continue
+        if any(session in (load_json(reg, {}) or {}) for reg in (os.path.join(p, ".git", "llm_harness", "sessions.json"), os.path.join(p, ".llm_harness", "sessions.json"))):
+            hits[os.path.normcase(os.path.abspath(p))] = p
+    return list(hits.values())[0] if len(hits) == 1 else None
 
 
 def enter_workspace(path):

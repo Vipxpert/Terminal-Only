@@ -176,7 +176,7 @@ def main():
                 return decide("auto_approve" if AGENT == "antigravity" else "allow", "Terminal-Only auto-shell: the harness call")
             return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, call))
         extra = " (allowed besides: update_steps, and view_file on the .system_generated/steps/<N>/output.txt that holds a clipped output in full)" if AGENT == "antigravity" else ""
-        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with @PROBE or @GREP, edit with @FILE hunks), sent exactly as  %s%s" % (tool or "requested", root, call, extra))
+        return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with '@PROBE /<file> | Lines | 1-200' or '@GREP /<regex>/ | in /<folder>', edit with @FILE hunks; the first run prints the full syntax card), sent exactly as  %s%s" % (tool or "requested", root, call, extra))
     except Exception as e:
         if root:
             # Comment (decision): Antigravity ignores a failing hook exit (it fails open), so there a failed check answers deny
