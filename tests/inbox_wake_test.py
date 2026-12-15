@@ -38,6 +38,21 @@ def main():
         hh.wait_inbox("alice", 30)
     check("a receipt reaching the wait's state ends the inbox wait, which wakes the chat", time.time() - t < 5 and "the wait on M-001 is met" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
 
+    json.dump({"seq": 1, "msgs": []}, open(mp, "w"))
+    json.dump({}, open(sp, "w"))
+    out = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stdout(out):
+        hh.wait_inbox("alice", 12)
+    check("a sessions.json read as empty (a read during another chat's replace) does not end the wait", time.time() - t >= 11.5 and "has ended" not in out.getvalue(), out.getvalue())
+
+    json.dump({"bob": {}}, open(sp, "w"))
+    out = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stdout(out):
+        hh.wait_inbox("alice", 40)
+    check("a session really gone from the registry still ends the wait, on the second check", time.time() - t < 16 and "has ended" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
+
     print("inbox wake: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

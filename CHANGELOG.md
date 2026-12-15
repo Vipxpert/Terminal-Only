@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): the background inbox wait no longer ends with no message when a read of sessions.json fails while another chat replaces it; a session counts as ended only when a registry that loaded lacks it on two checks in a row
+
 - fix(desk): an answer key the desk does not take (too soon after the script or the window came up, right after another key, window not in front, or a run still going) now says why on screen with its numbers, and the line goes to the key log; it was dropped in silence, so y pressed for 15 seconds did nothing and said nothing
 
 - feat(messages): a background '@WAIT_MSG inbox' also ends, and so wakes its chat, when one of the session's own message waits is met by its own condition (an ack or done receipt, which sends no message, or a reply), not only when a new message comes; with no inbox wait running, the chat sees it at its next run, as before

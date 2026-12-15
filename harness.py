@@ -6724,13 +6724,17 @@ def wait_inbox(me, secs):
     deadline, checked, gone = time.time() + secs, 0.0, False
     # Comment (decision): owner 2026-12-15: a wait's own condition (an ack, a done, a reply naming the message) should wake the chat too, not only a new message, since an ack or done changes a receipt and sends no message; every 2 seconds the inbox wait looks whether one of this session's message waits is met
     met_checked, met = 0.0, []
+    # Comment (constraint): the background listener kept ending with no message: while another chat replaces sessions.json a read can fail past its retries and give {}, which looked like this session had ended; a session counts as ended only when a registry that did load lacks it on two checks in a row
+    absent_before = False
     beat_path = inbox_listener_path(me)
     try:
         while True:
             store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
             waiting = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
             if time.time() - checked > 10:
-                checked, gone = time.time(), me not in (load_json(sessions_path(), {}) or {})
+                reg_now = load_json(sessions_path(), {}) or {}
+                absent = bool(reg_now) and me not in reg_now
+                checked, gone, absent_before = time.time(), absent and absent_before, absent
                 try:
                     os.makedirs(os.path.dirname(beat_path), exist_ok=True)
                     save_json(beat_path, {"at": time.time(), "pid": os.getpid()})
