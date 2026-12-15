@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): a @RUN's child no longer inherits the variables that describe only the harness run that started it (the desk's colour, the chat it ran for, its label, a review's key), so a test suite run from the desk tab behaves as at a plain terminal instead of failing on coloured output
+
 - fix(roles): the user's '--session-role <session> <name>' takes a lens name (ba, architect, pm) and gives its role, as @ROLE and @SPLIT already did; @BORROW checks the borrower's role limits before asking the user, so a leader (no files), an advisor (docs/ only) or a qa (tests/, docs/) cannot borrow work outside them
 
 - feat(roles): an advisor sets contracts in its territory, '@CONTRACT [standing] <globs> | <text>', that bind every session holding files under those globs without the user's y (owner, 2026-12-15), shown in its CONTRACTS footer line as set by that advisor and outranked by the user's notes; a pin outside the territory is refused (tests/<p> is allowed when src/<p> is inside); a delivery contract closes when the session that opened the work ends, not when the advisor does; a standing one is capped at 800 characters per folder and kept in .llm_harness/contracts.json, which the memory commit carries (an existing project adds '!.llm_harness/contracts.json' after '.llm_harness/*' in its .gitignore); '@CONTRACT_CLOSE <id>', '@CONTRACTS' and the user's '--contract-close <id>'

@@ -4433,9 +4433,13 @@ def run_command(cmd, timeout, shell, explicit=True):
     return code
 
 
+# Comment (decision): these describe one harness run (the desk's colour, the chat it ran for, its label, a review's key), not the user's setup; a test suite started by a @RUN from the desk inherited them, printed in colour and took itself for a desk run, so five checks failed that pass at a plain terminal (2026-12-15)
+RUN_OWN_ENV = ("LLM_HARNESS_COLOR", "LLM_HARNESS_DESK_SESSION", "LLM_HARNESS_RUN_LABEL", "LLM_HARNESS_CONSOLE_RUN", "LLM_HARNESS_DESK_HOST", "LLM_HARNESS_REVIEW_CHOICE", "LLM_HARNESS_NO_COPY", "LLM_HARNESS_DESK_PARENT", "LLM_HARNESS_NO_RECORD")
+
+
 def run_env():
     """The environment of an @RUN: this one, with Python children told to write UTF-8, and on Windows Git Bash told to pass arguments as written."""
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = dict({k: v for k, v in os.environ.items() if k not in RUN_OWN_ENV}, PYTHONIOENCODING="utf-8")
     # Comment (constraint): Git Bash rewrites arguments that look like Unix paths for Windows programs, so 'cmd.exe /c setup.cmd' started an interactive cmd in C:\ and 'dotnet build /p:X' got a path; chats write Windows-style arguments, so they go through unchanged
     if os.name == "nt":
         env.update(MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*")
