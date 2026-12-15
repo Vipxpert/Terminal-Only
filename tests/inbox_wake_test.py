@@ -21,6 +21,7 @@ def main():
     sp, mp = os.path.join(tmp, "sessions.json"), os.path.join(tmp, "messages.json")
     hh.sessions_path = lambda: sp
     hh.messages_path = lambda: mp
+    hh.SHARED_DIR = tmp
     wait = {"mids": ["M-001"], "targets": ["bob"], "target_state": "completed", "session": "alice", "started_at": 1, "rules": {"M-001": "ack"}, "correlated": []}
     json.dump({"alice": {"waiting_msg": wait}, "bob": {}}, open(sp, "w"))
 
@@ -37,6 +38,8 @@ def main():
     with contextlib.redirect_stdout(out):
         hh.wait_inbox("alice", 30)
     check("a receipt reaching the wait's state ends the inbox wait, which wakes the chat", time.time() - t < 5 and "the wait on M-001 is met" in out.getvalue(), "%.1fs %s" % (time.time() - t, out.getvalue()))
+    kept = hh.inbox_woke_take("alice")
+    check("why it woke is kept for the next run, and given once", "the wait on M-001 is met" in kept and hh.inbox_woke_take("alice") == "", kept)
 
     json.dump({"seq": 1, "msgs": []}, open(mp, "w"))
     json.dump({}, open(sp, "w"))

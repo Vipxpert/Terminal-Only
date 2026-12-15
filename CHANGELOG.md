@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): when a chat's background '@WAIT_MSG inbox' ends, its next harness run says why in a WOKE footer line (a message, a met wait, a desk run, or the time ran out), since the host only says the command completed and its hooks keep the chat from reading the background output
+
 - fix(desk): a desk run whose process died after it began (killed, crashed, the computer restarted) no longer shows as waiting for y, where a second y could run a half-done script twice; the chat hears it ran with exit "interrupted", with what it printed
 
 - feat(desk): e in a desk tab stops the run going there (its runner and every process under it); the chat hears it ran with exit "stopped", with the output so far, and the script is not offered again for a second y

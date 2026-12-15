@@ -6765,15 +6765,37 @@ def wait_inbox(me, secs):
         except OSError:
             pass
     if gone and not waiting:
-        print("\n=== INBOX: session %s has ended, so the wait stops ===" % me)
-        return
-    if ran and not waiting:
-        print("\n=== INBOX: the user ran this chat's script %s at the desk, so the wait ends; its output is in this chat's next run's footer ===" % ", ".join(ran))
-        return
-    if met and not waiting:
-        print("\n=== INBOX: the wait on %s is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it ===" % ", ".join(met))
-        return
-    print("\n=== INBOX: " + (("%d message(s) for %s from %s: delivered in this run's footer below" % (len(waiting), me, ", ".join(sorted({m.get("from") or "?" for m in waiting})))) if waiting else ("no message for %s within %gs: send @WAIT_MSG inbox again, in the background, to keep listening" % (me, secs))) + " ===")
+        why = "session %s has ended, so the wait stops" % me
+    elif ran and not waiting:
+        why = "the user ran this chat's script %s at the desk, so the wait ends; its output is in this chat's next run's footer" % ", ".join(ran)
+    elif met and not waiting:
+        why = "the wait on %s is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it" % ", ".join(met)
+    elif waiting:
+        why = "%d message(s) for %s from %s: delivered in this run's footer below" % (len(waiting), me, ", ".join(sorted({m.get("from") or "?" for m in waiting})))
+    else:
+        why = "no message for %s within %gs: send @WAIT_MSG inbox again, in the background, to keep listening" % (me, secs)
+    print("\n=== INBOX: " + why + " ===")
+    # Comment (decision): owner 2026-12-15: a chat woken by its background listener is told only "completed" by its host, and its hooks keep it from reading the background output, so it spent a script finding out why it woke; the reason is kept and the next run's footer says it once
+    try:
+        with open(inbox_woke_path(me), "w", encoding="utf-8") as f:
+            f.write("%s %s" % (time.strftime("%H:%M:%S"), why))
+    except OSError:
+        pass
+
+
+def inbox_woke_path(me):
+    return os.path.join(SHARED_DIR, "inbox_woke_%s.txt" % desk_name(me))
+
+
+def inbox_woke_take(me):
+    """Why session <me>'s last @WAIT_MSG inbox ended, once: the text is removed as it is read. -> the text or ''."""
+    try:
+        with open(inbox_woke_path(me), encoding="utf-8") as f:
+            text = f.read().strip()
+        os.remove(inbox_woke_path(me))
+    except OSError:
+        return ""
+    return text
 
 
 def advisor_for(reg, me):
@@ -18789,6 +18811,18 @@ def _foot_listen(why):
     if not (w.get("soft") or gloss_due("LISTEN")):
         return ""
     return "LISTEN: no '@WAIT_MSG inbox' runs for this chat (%s), so once your turn ends no message can wake you%s: before you end the turn, send a script holding only '@WAIT_MSG inbox' as a background command (Claude Code: run_in_background); it ends, and so wakes you, when a message comes" % (why, ", not even the reply you expect" if w.get("soft") else "")
+
+
+@signal("listener-woke", "this chat's background @WAIT_MSG inbox ended since its last run; the host shows only that it completed")
+def _sig_listener_woke():
+    cur = foot_session()
+    return "its listener ended" if cur and os.path.isfile(inbox_woke_path(cur)) else ""
+
+
+@footer_rule("WOKE", "listener-woke")
+def _foot_woke(why):
+    text = inbox_woke_take(foot_session())
+    return ("WOKE: your background '@WAIT_MSG inbox' ended at %s; start it again before your turn ends" % text) if text else ""
 
 
 @signal("waits-on-files", "this session waits for files or a scope another chat holds")
