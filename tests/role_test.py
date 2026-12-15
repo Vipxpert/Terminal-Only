@@ -113,6 +113,18 @@ def main():
     check("the parent hears the advisor of the files it kept, and has no parent line", "ADVISOR: api-ba keeps the direction of src/api/**" in out and "SPLIT FROM" not in out, out[-3000:])
     out = run(ws4, "root", "@SESSIONS tree")
     check("the tree shows each advisor's territory", "+- ui-ba [advisor] | unclaimed | advises src/ui/**, tests/ui/**" in out, out[:3000])
+    ws5 = tempfile.mkdtemp(prefix="harness-role-loose-")
+    with open(os.path.join(ws5, "a.py"), "w") as f:
+        f.write("x = 1\n")
+    run(ws5, "coder", "@SCOPE code | a.py")
+    run(ws5, "plain", "@LIST_DIR /")
+    cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws5, "--session-role", "plain", "ba"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
+    check("the user's --session-role takes a lens name and gives its role", "SESSION ROLE: plain is now the advisor (it was the worker)" in cli and reg(ws5)["plain"]["role"] == "advisor", cli)
+    run(ws5, "boss", "@ROLE leader")
+    out = run(ws5, "boss", "@BORROW coder")
+    check("a leader cannot borrow work, since it holds no files", "[BORROW REFUSED] this session is the leader (no files" in out and "a.py" in str(reg(ws5)["coder"].get("scope")), out[:2000])
+    out = run(ws5, "plain", "@BORROW coder")
+    check("an advisor cannot borrow code outside docs/", "[BORROW REFUSED] this session is the advisor" in out and "/a.py" in out, out[:2000])
     print("roles: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

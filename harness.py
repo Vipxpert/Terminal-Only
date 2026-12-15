@@ -14284,6 +14284,13 @@ def borrow_directive(P):
         print("  [BORROW REFUSED] %s holds no files to lend. Nothing changed." % src)
         return
     files = ", ".join("/" + p for p in paths[:6])
+    # Comment (decision): a loan moves files to this chat like @SCOPE and @SPLIT do, so the role's folder limits hold here too, checked before the user is asked: a leader holds no files and a qa only its folders
+    lim = {n: l for n, l, _ in l1_roles()}.get(session_role(reg.get(me) or {}), "")
+    allowed = limit_paths(lim)
+    beyond = outside_paths(paths, allowed) if allowed is not None else []
+    if beyond:
+        print("  [BORROW REFUSED] this session is the %s (%s), and %s's work includes %s. Nothing changed; a session whose role may hold those files borrows them instead." % (session_role(reg.get(me) or {}), lim, src, ", ".join("/" + p for p in beyond[:6])))
+        return
     # Comment (decision): a loan has one owner and at most one holder; borrowing work that is already lent moves the loan from its holder to this chat, so the work always returns to its owner and loans never chain
     if holder:
         q = "\nSession %s asks to take over the loan of %s's work from %s (%s; %s was last active %s; the work stays %s's).\n  What this is: a loan lets one chat work on another session's files while they still belong to their owner; this moves the loan to this chat.\nPress Enter to move the loan to %s, or type n to only ask %s to return it to %s: " % (me, src, holder, files, holder, ago(holder), src, me, holder, src)
@@ -14510,9 +14517,9 @@ def session_role_cli():
     rest = [a for a in args[i + 1:i + 3] if not a.startswith("--")]
     err = enter_workspace(arg_value("--workspace"))
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
-    want = rest[1].lower() if len(rest) == 2 else ""
+    want = lens_role(rest[1].lower()) if len(rest) == 2 else ""
     if err or want not in roles:
-        print("usage: harness.py --workspace <project folder> --session-role <session> <%s>" % "|".join(roles) + ((" | " + err) if err else ""))
+        print("usage: harness.py --workspace <project folder> --session-role <session> <%s> or a lens <%s>" % ("|".join(roles), "|".join(n for n, _, _, _ in l1_lenses())) + ((" | " + err) if err else ""))
         return
     name = rest[0]
     with state_lock():
