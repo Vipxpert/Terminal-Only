@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): the '@WORKSPACE' line the desk adds goes second only after an @SCRIPT or @SESSION header, else first; a script that began with @GIT_COMMIT got it inside its path list, and the commit was dropped
+
 - fix(messages): in auto-shell a message's automatic wait holds nothing up: the run does not wait, later scripts are not locked (they waited up to 600s each and asked a console no one saw for BREAK), the recipient still sees the reply is owed, and the sender's next run shows the answer; a running '@WAIT_MSG inbox' beats, so a sender is told when the recipient cannot be woken, and a LISTEN line tells a chat with no inbox wait to start one in the background, whose end on a message wakes it; a wait the chat chose with @WAIT_MSG still waits, then holds changes back at once with the ways out named
 
 - fix(desk): the tab reads an escape sequence whole (to its final byte, or to the end of an OSC or DCS reply) and drops one it does not know, where it cut one at 6 characters and let the rest through as keys (a terminal mode report ends in $y); any console input, even one that is no key, now counts as typing before an answer; every input the tab reads goes to desk_keys.log in the harness home, and an approval record lists the input before its key and the windows in front, to find the y the owner did not press

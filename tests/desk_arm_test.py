@@ -68,5 +68,7 @@ check("so input the desk takes as no key still counts as the input before an ans
 it3 = {"id": "x-3"}
 hh.desk_mark_answer(it3, {"_armed_at": 195.0}, 200.06)
 check("the answer record lists the console input that came before the key", "the console's input before it: ';' 0.1s before" in it3["answered"], it3["answered"])
+check("a script that starts with a commit block gets the workspace line first, so the block stays whole", hh.desk_script("@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT", "W").split("\n")[:2] == ["@WORKSPACE W", "@GIT_COMMIT fix: x"])
+check("after a @SESSION header it goes second", hh.desk_script("@SESSION s | x\n@GIT_STATUS", "W").split("\n")[1] == "@WORKSPACE W")
 print("desk arm: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

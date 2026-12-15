@@ -8379,7 +8379,8 @@ def desk_script(raw, ws):
     """The text the desk shows and runs: the chat's script as it came, with '@WORKSPACE <project>' as its second line when it has none (as a pasted hand-over needed)."""
     lines = raw.replace("\r", "").split("\n")
     if not any(re.match(r"^\s*@WORKSPACE\b", l) for l in lines):
-        lines.insert(1 if lines and lines[0].strip() else 0, "@WORKSPACE " + ws)
+        # Comment (decision): a script that began with @GIT_COMMIT got the line inside its path list, which closed the list early, and the commit was dropped with only a warning (2026-12-15); it goes second only after a one-line header (@SCRIPT or @SESSION), else first
+        lines.insert(1 if lines and re.match(r"^\s*@(SCRIPT|SESSION)\b", lines[0]) else 0, "@WORKSPACE " + ws)
     return "\n".join(lines)
 
 
