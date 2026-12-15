@@ -56,7 +56,12 @@ ok = h.checkpoint_return("trust/b", "trust/a")
 check("an uncommitted change refuses the switch", not ok and here() == "trust/b", here())
 
 repo()
-os.chmod("run.sh", 0o644)
+if os.name == "nt":
+    # Comment (constraint): Windows files have no executable bit for os.chmod to clear, so the branch records run.sh as executable instead; the file on disk then differs from it in mode only
+    git("update-index", "--chmod=+x", "run.sh")
+    git("commit", "-q", "-m", "exec")
+else:
+    os.chmod("run.sh", 0o644)
 check("a mode-only change on a local drive still refuses", not h.checkpoint_return("trust/b", "trust/a") and here() == "trust/b", here())
 os.environ["LLM_HARNESS_DESK_NETWORK"] = "1"
 ok = h.checkpoint_return("trust/b", "trust/a")
