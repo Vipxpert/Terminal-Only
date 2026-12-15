@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): an advisor may keep a territory ('@ROLE advisor on <globs>', '@SPLIT <name> as <advisor or lens> on <globs>'), apart from its docs/ write scope; the advisor is now one per territory (territories may not overlap, one with none keeps the whole project), a worker's ADVISOR footer line names the advisor whose territory covers its files, a split session's SPLIT FROM line sends its questions to the session that split it off before the user, and the session tree shows each territory
+
 - fix(adapters): on Windows the Claude Code, Codex and Antigravity hook and the OpenCode plugin refuse a harness call whose command line would pass Windows' 32,767-character cap, saying to split it into scripts sent one after another (the host itself failed such a call with ENAMETOOLONG after the hook allowed it); the per-turn line names the limit, about 30,000 characters
 
 - feat(roles): a role's limits may name the folders it claims ('only tests/, docs/'), enforced the same way for @SCOPE, @DELEGATE and @SPLIT; a qa role claims only tests/ and docs/; ba, architect and pm are lenses (a role worn with a workflow tag) that @ROLE and '@SPLIT <name> as <lens>' resolve to the advisor or the leader; '@SESSIONS tree' draws the sessions as a tree of who split off whom, with role, marks, aim, files and chat address, built by code from the registry, and every save of the registry rewrites session_tree.html beside it

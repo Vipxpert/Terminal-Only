@@ -175,7 +175,7 @@ A session has a role, and its rules adapt to it. The roles are defined in `workf
 | Role | What it does | Limits the harness enforces |
 |---|---|---|
 | worker | the default for a session with no role: claims the files of its task, changes and verifies them, commits | none |
-| advisor | keeps the direction: plans, reviews proposals, answers workers' questions, builds HTML prototypes in `docs/prototypes/` | one per project; claims only `docs/` |
+| advisor | keeps the direction: plans, reviews proposals, answers workers' questions, builds HTML prototypes in `docs/prototypes/` | one per territory (an advisor with none keeps the whole project); claims only `docs/` |
 | leader | runs a swarm: splits the work, opens and steers workers, reviews what they commit, reports to you | claims no files and is handed no work; its rules print leaves out the rules for changing code |
 | qa | tests the work: writes and runs tests against the settled requirements, and sends a failure to the worker that owns the code | claims only `tests/` and `docs/` |
 
@@ -183,6 +183,8 @@ A session has a role, and its rules adapt to it. The roles are defined in `workf
 - `@SPLIT <name> as <role> | ...` gives the next chat its role, and `@UNCLAIM` keeps it.
 - A lens is a role worn with a workflow tag: `ba` is the advisor with `planning`, `architect` the advisor with `review`, `pm` the leader with `planning`. `@ROLE ba` or `@SPLIT <name> as ba | ...` gives the advisor role, so every advisor check holds. The product owner is you, never a session.
 - A role's write area is data: `only tests/, docs/` in its limits keeps it to those folders for `@SCOPE`, `@DELEGATE` and `@SPLIT` alike, so a new limited role needs no code.
+- An advisor may keep one part of the project: `@ROLE advisor on src/ui/**, tests/ui/**` or `@SPLIT <name> as ba on src/ui/** | ...` gives it that territory. Advisors' territories may not overlap (one with none keeps the whole project), a worker may still hold files inside one, and each worker's footer names the advisor whose territory covers its files.
+- A session split off another has a SPLIT FROM line in its footer: its questions go to that session first, which passes on to you only what it cannot settle.
 - `@SESSIONS tree` draws the sessions as a tree of who split off whom, each with its role, marks, aim, files and chat address. The harness builds it from its registry, never from a chat's words, and rewrites `session_tree.html` beside the registry (inside `.git/llm_harness/` in a git project) whenever the sessions change: a page with a card per session and clickable chat links, which reloads itself every 10 seconds.
 - Once picked, the role's definition stays in the chat's rules print for good, through every compaction, and the other roles' definitions never print.
 - Changing a picked role is yours: `python harness.py --workspace <project> --session-role <session> <role>`. A chat that tries is refused and sends you that command through the desk tab.

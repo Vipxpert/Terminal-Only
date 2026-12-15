@@ -30,11 +30,11 @@ def reg(ws):
 
 def main():
     roles = {n: lim for n, lim, _ in hh.l1_roles()}
-    check("workflow_commands.txt defines worker, advisor (one per project, docs/ only) and leader", list(roles) == ["worker", "advisor", "leader", "qa"] and roles["qa"] == "only tests/, docs/" and "one per project" in roles["advisor"] and "docs/ only" in roles["advisor"], roles)
+    check("workflow_commands.txt defines worker, advisor (one per project, docs/ only) and leader", list(roles) == ["worker", "advisor", "leader", "qa"] and roles["qa"] == "only tests/, docs/" and "one per territory" in roles["advisor"] and "docs/ only" in roles["advisor"], roles)
     check("a stored 'guide' reads as advisor, and no role is a worker", hh.session_role({"role": "guide"}) == "advisor" and hh.session_role({}) == "worker", "")
     ws = tempfile.mkdtemp(prefix="harness-role-")
     out = run(ws, "alpha", "@ROLE list")
-    check("@ROLE list describes each role with its limits", "[ROLES]" in out and "advisor (one per project; docs/ only):" in out and "    leader (no files; without l1-debug, l1-script, l1-git gate):" in out, out[:2500])
+    check("@ROLE list describes each role with its limits", "[ROLES]" in out and "advisor (one per territory; docs/ only):" in out and "    leader (no files; without l1-debug, l1-script, l1-git gate):" in out, out[:2500])
     check("a session with no role is told it is a worker and which roles it may pick", "[L1-Role] you are a worker, the default" in out and "(advisor, leader, qa)" in out, out[-3000:])
     out = run(ws, "alpha", "@ROLE leader")
     check("@ROLE picks a role", "[ROLE] alpha is now the leader" in out and reg(ws)["alpha"].get("role") == "leader", out[:1500])
@@ -90,6 +90,29 @@ def main():
     check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", [(d, n) for d, n, _ in tree] == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in tree[2][2], tree)
     page = hh.session_tree_html(fake)
     check("the page links a stored chat address and escapes text", 'href="https://example.com/c/1"' in page and "a &lt;b&gt;" in page and "a <b>" not in page, page[:800])
+    ws4 = tempfile.mkdtemp(prefix="harness-role-territory-")
+    for p in ("src/ui/a.py", "src/api/b.py"):
+        os.makedirs(os.path.dirname(os.path.join(ws4, p)), exist_ok=True)
+        with open(os.path.join(ws4, p), "w") as f:
+            f.write("x = 1\n")
+    run(ws4, "root", "@SCOPE work | src/ui/a.py, src/api/b.py")
+    out = run(ws4, "root", "@SPLIT ui-ba as ba on src/ui/**, tests/ui/** | settle the ui | | ba brief; Decisions: none yet; Left: all")
+    check("a split as an advisor on globs gives it that territory", reg(ws4).get("ui-ba", {}).get("territory") == ["src/ui/**", "tests/ui/**"] and reg(ws4)["ui-ba"].get("role") == "advisor", out[:2000])
+    out = run(ws4, "root", "@SPLIT api-ba as advisor on src/api/** | settle the api | | ba brief; Decisions: none yet; Left: all")
+    check("a second advisor on a territory that does not overlap is allowed", reg(ws4).get("api-ba", {}).get("territory") == ["src/api/**"], out[:2000])
+    out = run(ws4, "root", "@SPLIT ui-ba2 as advisor on src/ui/game/** | x | | ba brief; Decisions: none yet; Left: all")
+    check("an advisor whose territory overlaps another's is refused", "[SESSION REFUSED] ui-ba2 was not created: ui-ba is already the advisor of src/ui/**, tests/ui/** (one per territory)" in out and "ui-ba2" not in reg(ws4), out[:2000])
+    out = run(ws4, "root", "@SPLIT whole as advisor | x | | ba brief; Decisions: none yet; Left: all")
+    check("an advisor of the whole project overlaps every territory", "[SESSION REFUSED] whole was not created" in out and "whole" not in reg(ws4), out[:2000])
+    out = run(ws4, "root", "@SPLIT dev as qa on tests/** | x | | qa brief; Decisions: none yet; Left: all")
+    check("a role that is not one per territory takes no territory", "[SESSION REFUSED] dev was not created: the qa takes no territory" in out, out[:2000])
+    run(ws4, "root", "@SPLIT ui-dev | build the ui | src/ui/a.py | dev brief; Decisions: none yet; Left: all")
+    out = run(ws4, "ui-dev", "@LIST_DIR /")
+    check("a worker's footer names the advisor whose territory covers its files, and its parent first", "ADVISOR: ui-ba keeps the direction of src/ui/**, tests/ui/**" in out and "SPLIT FROM root" in out, out[-3000:])
+    out = run(ws4, "root", "@LIST_DIR /")
+    check("the parent hears the advisor of the files it kept, and has no parent line", "ADVISOR: api-ba keeps the direction of src/api/**" in out and "SPLIT FROM" not in out, out[-3000:])
+    out = run(ws4, "root", "@SESSIONS tree")
+    check("the tree shows each advisor's territory", "+- ui-ba [advisor] | unclaimed | advises src/ui/**, tests/ui/**" in out, out[:3000])
     print("roles: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

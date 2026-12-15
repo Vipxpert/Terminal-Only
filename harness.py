@@ -1262,7 +1262,9 @@ def parse_payload(txt):
         elif d == "UNCLAIM":
             P["unclaim"] = arg.strip()
         elif d == "ROLE":
-            P["role"] = arg.strip().lower() or "list"
+            m_on = re.match(r"(?is)^(\S+)\s+on\s+(.+)$", arg.strip())
+            P["role"] = (m_on.group(1) if m_on else arg.strip()).lower() or "list"
+            P["territory"] = [x.strip().replace("\\", "/").lstrip("/") for x in m_on.group(2).split(",") if x.strip()] if m_on else []
         elif d == "GIT_FOLD":
             P["git"].append({"kind": "fold", "n": int(arg) if arg.isdigit() else 0})
         elif d == "GIT_BRANCH":
@@ -6603,9 +6605,39 @@ def foot_state():
     return _FOOT_CTX["state"] if "state" in _FOOT_CTX else load_state()
 
 
+def advisor_territory(rec):
+    """The globs a session advises (its territory, set with '@ROLE advisor on <globs>' or '@SPLIT <name> as advisor on <globs>'); [] for an advisor of the whole project."""
+    t = (rec or {}).get("territory")
+    return [str(x) for x in t] if isinstance(t, list) else []
+
+
+def territory_overlap(a, b):
+    """Whether two territories can share a file, by their fixed folder parts alone: a territory covers files not written yet, so the files that exist now (scope_overlap's test for globs) cannot settle it; one nesting in the other counts."""
+    for x in a:
+        for y in b:
+            p, q = literal_base(scope_item(x)[0]), literal_base(scope_item(y)[0])
+            if p == "" or q == "" or p == q or p.startswith(q + "/") or q.startswith(p + "/"):
+                return True
+    return False
+
+
+def advisor_for(reg, me):
+    """The advisor of session <me>'s work: itself when it is an advisor, else the advisor whose territory covers its files (the narrowest when several do), else the advisor with no territory (the whole project), else None."""
+    # Comment (decision): owner 2026-12-15: advisors may split the project into territories (a BA for the game UI, another for the API), so a worker is pointed at the advisor of the files it holds, not at whichever advisor was registered first
+    advs = [(n, advisor_territory(r)) for n, r in reg.items() if isinstance(r, dict) and r.get("role") and session_role(r) == "advisor"]
+    if any(n == me for n, _ in advs):
+        return me
+    rec = reg.get(me) if isinstance(reg.get(me), dict) else {}
+    held = list(((rec.get("scope") or {}).get("paths")) or []) + [p for d in (rec.get("inherited") or []) if isinstance(d, dict) for p in (d.get("paths") or [])]
+    covering = [(n, t) for n, t in advs if t and held and scope_overlap(held, t)]
+    if covering:
+        return max(covering, key=lambda nt: max(len(scope_item(x)[0]) for x in nt[1]))[0]
+    return next((n for n, t in advs if not t), None)
+
+
 def foot_advisor():
-    """The project's advisor, or None."""
-    return next((n for n, r in foot_reg().items() if r.get("role") and session_role(r) == "advisor"), None)
+    """The advisor of this chat's work (advisor_for), or None."""
+    return advisor_for(foot_reg(), foot_session())
 
 
 def recent_milestones(rec):
@@ -6670,13 +6702,20 @@ def _foot_delegated(why):
 
 @footer_rule("YOU ARE THE PROJECT'S ADVISOR", "is-advisor")
 def _foot_advisor(why):
-    return "YOU ARE THE PROJECT'S ADVISOR: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>)"
+    return "YOU ARE THE PROJECT'S ADVISOR: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>)" + ((" | YOUR TERRITORY: %s; another advisor may hold another part, and a worker whose files lie in yours asks you" % ", ".join(advisor_territory(foot_mine()))) if advisor_territory(foot_mine()) else "")
 
 
 @footer_rule("ADVISOR", "has-advisor")
 def _foot_advised(why):
     adv = foot_advisor()
-    return "ADVISOR: %s%s keeps the project's direction and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the advisor cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (adv, chat_link(adv))
+    return "ADVISOR: %s%s keeps the %s and settled the design it handed out: a question about requirements, design, cross-worker interfaces, data ownership or direction goes to it by @MESSAGE, not to the user (the user hears only what the advisor cannot settle); when the user asks you to pass something to it, make the message stand alone, since it sees neither your chat nor the screen: the user's ask in their words, what exists now and where its code lives (paths, components, routes, prototype or reference files), what is settled, and what you need back (a prototype, a decision, a review); never wait on it for local work" % (adv, chat_link(adv), ("direction of " + ", ".join(advisor_territory(foot_reg().get(adv)))) if advisor_territory(foot_reg().get(adv)) else "project's direction")
+
+
+@footer_rule("SPLIT FROM", "split-from")
+def _foot_split_from(why):
+    p = foot_mine().get("created_by")
+    # Comment (decision): owner 2026-12-15: questions climb the split tree one step at a time, so the user hears only what the sessions above cannot settle, instead of every leaf asking the user
+    return "SPLIT FROM %s%s: a question this task raises (what it should do, an interface, a choice inside its files) goes first to %s by @MESSAGE, which settles what lies inside its own work and passes on to the user only what it cannot; a question about the requirements of an area an advisor keeps goes to that advisor, as the ADVISOR line says" % (p, chat_link(p), p)
 
 
 @footer_rule("LENT", "work-lent")
@@ -6756,7 +6795,7 @@ def session_tree_facts(rec):
     paths += [str(p) for d in inh for p in (d.get("paths") or []) if str(p) not in paths]
     marks = (["unclaimed"] if rec.get("unclaimed") else []) + (["braked"] if rec.get("brake") else []) + (["lent to %s" % (part("lent").get("to") or "?")] if part("lent") else [])
     marks += (["holds the work of %s" % ", ".join(str(b.get("from") or "?") for b in held)] if held else []) + (["inherited from %s" % ", ".join(str(d.get("from") or "?") for d in inh)] if inh else [])
-    marks += ["swarm worker on %s" % (part("swarm").get("host") or "?")] if part("swarm") else []
+    marks += (["swarm worker on %s" % (part("swarm").get("host") or "?")] if part("swarm") else []) + (["advises %s" % ", ".join(advisor_territory(rec))] if advisor_territory(rec) else [])
     link = rec.get("link") if isinstance(rec.get("link"), str) and valid_link(rec.get("link")) else ""
     host = ("%s session %s" % (rec.get("host") or "agent", rec["host_session_id"])) if rec.get("host_session_id") else ""
     return {"role": session_role(rec), "marks": marks, "aim": str(rec.get("aim") or ""), "paths": paths, "link": link.strip(), "host": host, "last": rec.get("last_active") or 0, "script": rec.get("last_script") or "?"}
@@ -6870,7 +6909,7 @@ def print_sessions(current, full=False):
         footer_rules_print("THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK")
         if current in reg:
             footer_rules_print("UNSETTLED CLASH")
-        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "LENT", "BORROWING", "MILESTONES")
+        footer_rules_print("INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "SPLIT FROM", "LENT", "BORROWING", "MILESTONES")
         mine = reg.get(current) or {}
         older = len(mine.get("milestones", [])) - len(recent_milestones(mine))
         if older > 0:
@@ -11844,10 +11883,10 @@ def create_session(reg, me, kind, arg):
     if len(parts) > 4 and re.fullmatch(r"(?i)run\s+\S+", parts[-1]):
         run_host = parts.pop().split(None, 1)[1].lower()
     # Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
-    role = None
-    m_role = re.fullmatch(r"(?i)(.+?)\s+as\s+([\w-]+)", parts[0]) if parts else None
+    role, territory = None, []
+    m_role = re.fullmatch(r"(?is)(.+?)\s+as\s+([\w-]+)(?:\s+on\s+(.+))?", parts[0]) if parts else None
     if m_role:
-        parts[0], role = m_role.group(1), lens_role(m_role.group(2).lower())
+        parts[0], role, territory = m_role.group(1), lens_role(m_role.group(2).lower()), [x.strip().replace("\\", "/").lstrip("/") for x in (m_role.group(3) or "").split(",") if x.strip()]
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -11861,7 +11900,7 @@ def create_session(reg, me, kind, arg):
     paths = [x.strip().replace("\\", "/").lstrip("/") for x in parts[2].split(",") if x.strip()]
     if role:
         roles = {n: (lim, b) for n, lim, b in l1_roles()}
-        problem = ("no role named %s (roles: %s)" % (role, ", ".join(roles))) if role not in roles else role_problem(reg, name, {"scope": {"paths": paths}}, role, roles)
+        problem = ("no role named %s (roles: %s)" % (role, ", ".join(roles))) if role not in roles else role_problem(reg, name, {"scope": {"paths": paths}, "territory": territory}, role, roles)
         if problem:
             print("  [SESSION REFUSED] %s was not created: %s" % (name, problem))
             return
@@ -11874,7 +11913,7 @@ def create_session(reg, me, kind, arg):
             return
     reg[name] = {"aim": aim, "unclaimed": True, "brief": brief, "created_by": me, "last_active": time.time(), "last_script": CURRENT_SCRIPT}
     if role:
-        reg[name]["role"] = role
+        reg[name].update({"role": role}, **({"territory": territory} if territory else {}))
     if paths:
         hand_over_work(reg, me, "%s | %s | %s" % (name, ", ".join(paths), aim))
         if not reg[name].get("inherited"):
@@ -14243,6 +14282,15 @@ def role_problem(reg, name, rec, want, roles):
         other = next((n for n, r in reg.items() if n != name and r.get("role") and session_role(r) == want), None)
         if other:
             return "%s is already the project's %s (one per project)" % (other, want)
+    terr = [str(x) for x in ((rec or {}).get("territory") or [])]
+    if terr and "one per territory" not in lim:
+        return "the %s takes no territory ('on <glob>, ...' is for a role kept to one per territory, the advisor)" % want
+    if "one per territory" in lim:
+        other = next((n for n, r in reg.items() if n != name and isinstance(r, dict) and r.get("role") and session_role(r) == want and (not terr or not advisor_territory(r) or territory_overlap(terr, advisor_territory(r)))), None)
+        if other and not terr and not advisor_territory(reg[other]):
+            return "%s is already the project's %s (one per project)" % (other, want)
+        if other:
+            return "%s is already the %s of %s (one per territory): give this one a territory that does not overlap, '@ROLE %s on <glob>, ...' or '@SPLIT <name> as %s on <glob>, ... | ...'" % (other, want, ", ".join(advisor_territory(reg[other])) or "the whole project", want, want)
     allowed = limit_paths(lim)
     out = outside_paths(((rec or {}).get("scope") or {}).get("paths") or [], allowed)
     if out and allowed == []:
@@ -14290,11 +14338,11 @@ def role_directive(P):
         if cur:
             print("  [ROLE REFUSED] %s picked the %s role earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, cur, me, want))
             return
-        problem = role_problem(reg, me, rec, want, roles)
+        problem = role_problem(reg, me, dict(rec, territory=P.get("territory") or []), want, roles)
         if problem:
             print("  [ROLE REFUSED] %s. Nothing changed." % problem)
             return
-        rec["role"] = want
+        rec.update({"role": want}, **({"territory": P["territory"]} if P.get("territory") else {}))
         save_json(sessions_path(), reg)
     print("  [ROLE] %s is now the %s: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, want, (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
 
@@ -17820,10 +17868,16 @@ def _sig_is_advisor():
     return "this chat is the project's advisor" if foot_advisor() and foot_advisor() == foot_session() else ""
 
 
-@signal("has-advisor", "another chat is the project's advisor")
+@signal("has-advisor", "another chat is the advisor of this chat's work")
 def _sig_has_advisor():
     g = foot_advisor()
-    return ("%s is the project's advisor" % g) if g and g != foot_session() else ""
+    return ("%s is the %s" % (g, ("advisor of " + ", ".join(advisor_territory(foot_reg().get(g)))) if advisor_territory(foot_reg().get(g)) else "project's advisor")) if g and g != foot_session() else ""
+
+
+@signal("split-from", "a live session split this one off")
+def _sig_split_from():
+    p = (foot_mine() or {}).get("created_by")
+    return ("%s split this session off" % p) if p and p != foot_session() and isinstance(foot_reg().get(p), dict) else ""
 
 
 @signal("work-lent", "another chat holds this session's work")
@@ -21364,7 +21418,7 @@ def print_card(shell, workspace):
   @BORROW <session>                               asks the user at the terminal to lend that session's work to this chat, which keeps its own name and files (or to move an existing loan of it here); the work stays that session's: @RETURN <session> | <result> puts it back in its scope
   @RECLAIM                                        the owner of lent work asks for it back: Enter takes it now with the holder's uncommitted changes, n only asks the holder to return it; after a loan returns, @UNDO of a borrower's script on that work asks the user too
   @UNCLAIM <brief>                                hands this chat's own session to the next chat: it becomes UNCLAIMED with the brief and keeps its files, uncommitted work, notes and messages; the next chat claims it with @SESSION <name>; send nothing more under that name
-  @ROLE [<name> | list]                           picks this session's role once from those workflow_commands.txt defines (worker, the default; advisor: docs/ only, one per project; leader: runs the swarm), and its definition then stays in the rules print as [L1-Role]; changing it is the user's (--session-role)
+  @ROLE [<name> | list]                           picks this session's role once from those workflow_commands.txt defines (worker, the default; advisor: docs/ only, one per territory; leader: runs the swarm), and its definition then stays in the rules print as [L1-Role]; changing it is the user's (--session-role)
   @NOTE_ADD <text>                                adds a persistent workspace note ('(when: <signal>, tag:<tag>) <text>' shows it only while one of them holds, decided by the harness); '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
   @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
