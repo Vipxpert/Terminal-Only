@@ -6652,15 +6652,23 @@ def tree_link(reg, me, to):
     return ""
 
 
+INBOX_WAIT_S = 86400
+
+
 def wait_inbox(me, secs):
     """@WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; the message itself is delivered in this run's footer, as always."""
-    deadline = time.time() + secs
+    deadline, checked, gone = time.time() + secs, time.time(), False
     while True:
         store = load_json(messages_path(), {"seq": 0, "msgs": []}) or {}
         waiting = [m for m in store.get("msgs", []) if ((m.get("receipts") or {}).get(me) or {}).get("state") == "queued"]
-        if waiting or time.time() >= deadline:
+        if time.time() - checked > 10:
+            checked, gone = time.time(), me not in (load_json(sessions_path(), {}) or {})
+        if waiting or gone or time.time() >= deadline:
             break
         time.sleep(0.5)
+    if gone and not waiting:
+        print("\n=== INBOX: session %s has ended, so the wait stops ===" % me)
+        return
     print("\n=== INBOX: " + (("%d message(s) for %s from %s: delivered in this run's footer below" % (len(waiting), me, ", ".join(sorted({m.get("from") or "?" for m in waiting})))) if waiting else ("no message for %s within %gs: send @WAIT_MSG inbox again, in the background, to keep listening" % (me, secs))) + " ===")
 
 
@@ -13105,7 +13113,8 @@ def wait_for_messages(P):
         return
     for x in [x for x in explicit if (x.split("|")[0] or "").strip().lower() == "inbox"]:
         explicit.remove(x)
-        secs = next((float(p.strip().rstrip("s")) for p in x.split("|")[1:] if re.fullmatch(r"\s*\d+(?:\.\d+)?s?\s*", p)), default_wait_secs())
+        # Comment (decision): owner 2026-12-15: a background inbox wait that ended every ten minutes woke the chat for nothing each time ("such waste of turns"); with no number it now lasts until a message comes or the session ends
+        secs = next((float(p.strip().rstrip("s")) for p in x.split("|")[1:] if re.fullmatch(r"\s*\d+(?:\.\d+)?s?\s*", p)), INBOX_WAIT_S)
         wait_inbox(me, secs)
     if not explicit and not P.get("auto_waits"):
         return
@@ -21676,7 +21685,7 @@ def print_card(shell, workspace):
   @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
-  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI; '@WAIT_MSG inbox [| <sec>]' instead ends as soon as any message to this session is waiting, so a chat that starts it in the background is woken, and that run's footer delivers it
+  @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI; '@WAIT_MSG inbox [| <sec>]' instead ends as soon as any message to this session is waiting (with no number it lasts until one comes or the session ends, not ten minutes), so a chat that starts it in the background is woken, and that run's footer delivers it
   @PING                                           lightweight message & receipt check (works with @REPEATABLE; suppresses L1 footer when run alone)
   @SESSIONS                                       lists every session with its aim, write scope and chat address (the footer shows only a count of the others unless this chat is waiting, delegated or braked)
   @SESSIONS tree                                  the sessions as a tree of who split off whom, drawn by the harness from its registry, each with its role, marks, aim, files and chat address, and the page (session_tree.html beside the registry) it rewrites whenever the sessions change
