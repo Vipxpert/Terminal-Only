@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a desk run whose process died after it began (killed, crashed, the computer restarted) no longer shows as waiting for y, where a second y could run a half-done script twice; the chat hears it ran with exit "interrupted", with what it printed
+
 - feat(desk): e in a desk tab stops the run going there (its runner and every process under it); the chat hears it ran with exit "stopped", with the output so far, and the script is not offered again for a second y
 
 - fix(replay): a host chat's read-only script (a status check, a probe) runs fresh every time; it got the saved output of its first run, so the chat read an old git status as the current one
