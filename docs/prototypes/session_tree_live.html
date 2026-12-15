@@ -1,0 +1,229 @@
+<!doctype html>
+<!-- /llm_harness/docs/prototypes/session_tree_live.html -->
+<!-- Session tree page, settled direction: white theme in the HalaGames studio style (calm monochrome, gold accents, spring easing), top-down tree, neutral nodes with one chip per role, live status. The data and its changes are simulated here; which harness field feeds each part is the worker's to wire. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions &middot; llm_harness</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--font-sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--font-display:'Plus Jakarta Sans','Inter',sans-serif;--font-mono:'JetBrains Mono',Consolas,monospace;
+ --ease-spring:cubic-bezier(0.22,1,0.36,1);--ease-soft:cubic-bezier(0.16,1,0.3,1);
+ /* Comment (decision): owner 2026-12-15: the first light palette was too faint; every text colour here holds at least 4.5:1 on white, and lines and borders are dark enough to read on the canvas */
+ --bg-canvas:#f3f4f6;--bg-card:#ffffff;--bg-subtle:#eef0f3;--hair:#d9dce1;--line:#a1a1aa;--gold:#f59e0b;--gold-ink:#92400e;
+ --ink-strong:#18181b;--ink-body:#27272a;--ink-muted:#52525b;--ink-faint:#71717a;
+ --card-shadow:0 1px 2px rgba(24,24,27,0.06),0 1px 3px rgba(24,24,27,0.04);--card-shadow-hover:0 10px 24px -8px rgba(24,24,27,0.14),0 2px 6px -1px rgba(245,158,11,0.16)}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font-sans);background:var(--bg-canvas);color:var(--ink-strong);-webkit-font-smoothing:antialiased;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.topbar{position:sticky;top:0;min-height:54px;background:rgba(255,255,255,0.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--hair);display:flex;align-items:center;gap:12px;padding:8px 18px;z-index:20}
+.brand{display:flex;align-items:center;gap:9px}
+.brand-box{padding:4px 8px;border-radius:7px;background:var(--bg-subtle);border:1px solid var(--hair);font:700 12px var(--font-display);letter-spacing:0.04em;display:flex;align-items:center;gap:5px}
+.brand-dot{width:7px;height:7px;border-radius:50%;background:#d97706}
+.brand-sub{font-size:12.5px;font-weight:500;color:var(--ink-muted)}
+/* Comment (decision): owner 2026-12-15: the goal is never cut short; the pill wraps and the top bar grows with it */
+.goal-pill{margin:0 auto;max-width:680px;min-width:0;min-height:34px;border-radius:9px;background:var(--bg-subtle);display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:12.5px;color:var(--ink-body)}
+.goal-pill b{font:700 10.5px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:var(--gold-ink);flex:none}
+.goal-pill span{line-height:1.4}
+.live{display:flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;border:1px solid var(--hair);background:#fff;font-size:12px;font-weight:600}
+.live small{color:var(--ink-faint);font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ink-faint);flex:none}
+.dot.running{background:#10b981;animation:ping 1.6s var(--ease-soft) infinite}
+.dot.waiting{background:var(--gold)}
+  @keyframes ping{0%{box-shadow:0 0 0 0 rgba(16,185,129,0.45)}100%{box-shadow:0 0 0 8px rgba(16,185,129,0)}}
+.bar{display:flex;align-items:center;gap:14px;padding:18px 24px 0}
+.bar h1{font:700 18px var(--font-display);margin:0}
+/* Filter bar: one box per tool; tools combine with AND, chips inside one tool with OR; each tool's unlabelled checkbox (tooltip "Exclude") turns it into "everything but these" */
+.filters{position:sticky;left:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 24px 0}
+.ft{display:flex;align-items:center;gap:6px;min-height:34px;padding:4px 9px;background:#fff;border:1px solid var(--hair);border-radius:9px;box-shadow:var(--card-shadow);transition:border-color 0.18s ease,background-color 0.18s ease,box-shadow 0.2s var(--ease-spring)}
+.ft:focus-within{border-color:var(--gold);box-shadow:0 0 0 3px rgba(245,158,11,0.15)}
+.ft.excl{border-color:#f87171;background:#fef2f2}
+.ft.excl .ft-l{color:#b91c1c;text-decoration:line-through}
+.ft-l{font:700 10.5px var(--font-display);letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-muted);margin-right:2px}
+.ft input[type=text],.ft select{border:0;outline:0;background:transparent;font:500 12.5px var(--font-sans);color:var(--ink-strong);width:190px}
+.ft input.mono{font-family:var(--font-mono);font-size:12px;width:150px}
+.ft select{width:auto;cursor:pointer}
+.ft input::placeholder{color:var(--ink-faint)}
+.ft svg{color:var(--ink-muted);flex:none}
+.fc{border:1px solid var(--hair);background:var(--bg-subtle);color:var(--ink-body);font:500 12px var(--font-sans);border-radius:999px;padding:2px 9px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:background-color 0.18s ease,border-color 0.18s ease,color 0.18s ease,transform 0.15s ease}
+.fc:hover{border-color:var(--gold)}.fc:active{transform:scale(0.96)}
+.fc.on{background:#fef3c7;border-color:var(--gold);color:#78350f}
+.ft.excl .fc.on{background:#fee2e2;border-color:#ef4444;color:#991b1b;text-decoration:line-through}
+.fc i{width:7px;height:7px;border-radius:50%}
+.fc .cnt{font-size:11px;color:var(--ink-muted)}
+.ex{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin:0;border:1.5px solid var(--ink-faint);border-radius:4px;background:#fff center/11px no-repeat;cursor:pointer;transition:background-color 0.15s ease,border-color 0.15s ease}
+.ex:hover{border-color:#dc2626}
+.ex:checked{background-color:#dc2626;border-color:#dc2626;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E")}
+.ex:focus-visible{outline:2px solid #dc2626;outline-offset:2px}
+.exw{position:relative;display:inline-flex}
+.exw::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translate(-50%,4px);background:var(--ink-strong);color:#fff;font:600 11px var(--font-sans);padding:4px 8px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 0.15s ease,transform 0.2s var(--ease-spring);z-index:40}
+.exw:hover::after{opacity:1;transform:translate(-50%,0)}
+.ftools{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-muted)}
+.ftools b{color:var(--ink-strong)}
+.clr{border:0;background:transparent;font:600 12px var(--font-sans);color:var(--gold-ink);cursor:pointer;padding:4px 8px;border-radius:7px}
+.clr:hover{background:var(--bg-subtle)}
+mark.hl{background:#fde68a;color:inherit;border-radius:3px;padding:0 1px}
+.empty{margin-top:18px;font-size:12.5px;color:var(--ink-muted)}
+kbd{font:500 10.5px var(--font-mono);padding:1px 5px;border-radius:5px;background:#fff;border:1px solid var(--hair);color:var(--ink-muted)}
+.hint{margin-left:auto;font-size:12px;color:var(--ink-faint)}
+/* Comment (decision): owner 2026-12-15: the details panel docks beside the tree and pushes it narrower, and the tree area scrolls both ways, so an open panel never covers nodes or stops horizontal scrolling */
+.shell{flex:1;min-height:0;display:flex}
+.main{flex:1;min-width:0;overflow:auto;background-image:radial-gradient(#d4d7dd 1px,transparent 1px);background-size:18px 18px;background-attachment:local}
+.bar,.foot{position:sticky;left:0}
+.canvas{padding:30px 24px 50px}
+.tree{width:max-content;min-width:100%}
+.tree ul{display:flex;justify-content:center;list-style:none;margin:0;padding:24px 0 0;position:relative}
+.tree>ul{padding-top:0}
+.tree li{position:relative;padding:24px 7px 0;display:flex;flex-direction:column;align-items:center}
+.tree li::before,.tree li::after{content:'';position:absolute;top:0;right:50%;width:50%;height:24px;border-top:1.5px solid var(--line)}
+.tree li::after{right:auto;left:50%;border-left:1.5px solid var(--line)}
+.tree li:only-child::before,.tree li:only-child::after{display:none}
+.tree li:only-child{padding-top:0}
+.tree li:first-child::before,.tree li:last-child::after{border:0 none}
+.tree li:last-child::before{border-right:1.5px solid var(--line);border-radius:0 10px 0 0}
+.tree li:first-child::after{border-radius:10px 0 0 0}
+.tree ul ul::before{content:'';position:absolute;top:0;left:50%;height:24px;border-left:1.5px solid var(--line)}
+.node{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;width:200px;background:var(--bg-card);border:1px solid var(--hair);border-radius:12px;padding:10px 12px 13px;box-shadow:var(--card-shadow);cursor:pointer;text-align:left;transition:transform 0.25s var(--ease-spring),box-shadow 0.25s var(--ease-spring),border-color 0.2s ease,opacity 0.25s ease,background-color 0.2s ease}
+.node:hover{transform:translateY(-2px);border-color:var(--gold);box-shadow:var(--card-shadow-hover)}
+.node.sel{border-color:var(--gold);background:#fffdf7;box-shadow:0 0 0 3px rgba(245,158,11,0.18),var(--card-shadow-hover)}
+.node.unclaimed{border-style:dashed;background:#fafafa}
+.node.dim{opacity:0.35}
+.node.flash{animation:flash 1.4s var(--ease-soft)}
+  @keyframes flash{0%{box-shadow:0 0 0 0 rgba(245,158,11,0.55)}100%{box-shadow:0 0 0 12px rgba(245,158,11,0)}}
+.node.root{width:auto;max-width:340px;background:var(--ink-strong);border-color:var(--ink-strong);color:#fff;cursor:default;align-items:center;text-align:center}
+.node.root:hover{transform:none;box-shadow:var(--card-shadow)}
+.node.root .goal{font-size:12px;color:#d4d4d8;line-height:1.45}
+.node.root .goal b{font:700 10px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:#fbbf24;margin-right:4px}
+.n-top{display:flex;align-items:center;gap:7px;width:100%}
+.n-name{font:700 13.5px var(--font-display)}
+.c-badge{margin-left:auto;font:500 10.5px var(--font-mono);color:#92400e;background:#fef3c7;border-radius:999px;padding:1px 7px}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:var(--ink-body);background:var(--bg-subtle);border-radius:999px;padding:1px 8px 1px 6px}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--c)}
+.n-now{font-size:12px;line-height:1.4;color:var(--ink-body);width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.n-now.idle{color:var(--ink-faint);font-style:italic}
+.n-now.swap{animation:swap 0.45s var(--ease-spring)}
+  @keyframes swap{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.n-meta{font-size:11px;color:var(--ink-faint)}
+.t-running{color:#047857;font-weight:600}.t-waiting{color:var(--gold-ink);font-weight:600}.t-idle{color:var(--ink-muted);font-weight:600}
+.fold{position:absolute;bottom:-11px;left:50%;transform:translateX(-50%);height:20px;min-width:20px;padding:0 6px;border-radius:999px;background:#fff;border:1px solid var(--hair);font:600 11px var(--font-sans);color:var(--ink-muted);display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer;transition:border-color 0.18s var(--ease-spring),color 0.18s ease}
+.fold:hover{border-color:var(--gold);color:var(--gold-ink)}
+.drawer{flex:none;width:0;overflow:hidden;background:#fff;border-left:1px solid transparent;transition:width 0.34s var(--ease-spring),border-color 0.2s ease,box-shadow 0.2s ease}
+.drawer.open{width:380px;border-left-color:var(--hair);box-shadow:-12px 0 28px -18px rgba(15,23,42,0.22)}
+.d-in{width:380px;height:100%;overflow:auto;padding:16px 18px;opacity:0;transform:translateX(16px);transition:opacity 0.2s ease,transform 0.34s var(--ease-spring)}
+.drawer.open .d-in{opacity:1;transform:none}
+.d-head{display:flex;align-items:center;gap:8px}.d-head .n-name{font-size:16px}
+.x{margin-left:auto;border:0;background:transparent;width:28px;height:28px;border-radius:8px;cursor:pointer;color:var(--ink-muted);font-size:15px;transition:background-color 0.18s var(--ease-spring)}
+.x:hover{background:var(--bg-subtle);color:var(--ink-strong)}
+.d-status{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:12px}
+.sec{margin-top:16px;font:700 10.5px var(--font-display);letter-spacing:0.08em;text-transform:uppercase;color:var(--gold-ink)}
+.val{margin-top:4px;font-size:13px;color:var(--ink-body);line-height:1.5}
+.val.idle{color:var(--ink-faint);font-style:italic}
+.files{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.files code{font:500 11.5px var(--font-mono);background:var(--bg-subtle);border:1px solid var(--hair);border-radius:6px;padding:2px 6px}
+.contract{margin-top:6px;padding:8px 10px;border-radius:9px;background:#fff8eb;border:1px solid rgba(245,158,11,0.3);font-size:12.5px;color:#78350f;line-height:1.45}
+.kv{display:grid;grid-template-columns:70px 1fr;gap:4px 8px;margin-top:6px;font-size:12.5px;color:var(--ink-body)}
+.kv span:nth-child(odd){color:var(--ink-faint)}
+.foot{text-align:center;font-size:11.5px;color:var(--ink-faint);padding:0 0 18px}
+</style></head><body>
+<div class="topbar">
+ <div class="brand"><div class="brand-box"><i class="brand-dot"></i>TERMINAL-ONLY</div><span class="brand-sub">llm_harness &middot; sessions</span></div>
+ <div class="goal-pill"><b>Goal</b><span id="goalTop"></span></div>
+ <div class="live"><i class="dot running"></i>Live <small id="upd">updated just now</small></div>
+</div>
+<div class="shell"><main class="main">
+<div class="bar"><h1>Session tree</h1>
+ <span class="hint">Click a session for details &middot; the button under a node folds its branch &middot; <kbd>/</kbd> to search</span></div>
+<div class="filters" id="filters"></div>
+<div class="canvas"><div class="tree" id="tree"></div></div>
+<div class="foot">Mockup: the sessions and their changes are simulated. Which harness field feeds each part is the worker's to wire.</div>
+</main><aside class="drawer" id="drawer"><div class="d-in" id="dIn"></div></aside></div>
+<script>
+// Mockup data. Each session holds a SET of roles (one chip each); status is live: running (its chat is in a turn), waiting (on a message, a scope or the user), idle
+var GOAL='Ship the shop: a storefront with a themed widget set, a tested ui and a reviewed api.';
+var COL={leader:'#d97706',advisor:'#8b5cf6',worker:'#3b82f6',qa:'#10b981'};
+var C1={id:'C1',by:'ui-ba',on:'src/ui/**, tests/ui/**',text:'buttons take their colours from theme.py, never hex in code'};
+var TREE=[{name:'lead',roles:['leader','worker'],status:'running',now:'merging ui-dev into main',aim:'build the shop',brief:'Owns the shop build; splits the ui and api work and merges it back.',files:['src/api/routes.py'],last:'S-12',age:40,chat:'claude-code 862d26f0',kids:[
+ {name:'ui-qa',roles:['qa'],status:'waiting',now:'waiting on ui-dev for app.py',aim:'test the ui',brief:'Writes and runs the ui tests against the behaviour ui-ba settles.',files:['tests/ui/test_app.py'],last:'S-11',age:190,chat:'claude-code 1a7c03e9',bound:1},
+ {name:'ui-dev',roles:['worker'],status:'running',now:'wiring the cart page to the api',aim:'build the ui',brief:'Builds src/ui/app.py; handed the widget set to ui-widgets.',files:['src/ui/app.py'],last:'S-9',age:12,chat:'claude-code 77b2e410',bound:1,kids:[
+  {name:'ui-widgets',roles:['worker'],status:'idle',now:'',aim:'build the widget set',brief:'Builds the widget set, colours from theme.py (C1).',files:['src/ui/widgets.py'],marks:['unclaimed'],last:'S-10',age:260,chat:'',bound:1}]},
+ {name:'api-arch',roles:['advisor'],status:'idle',now:'',aim:'review the api design',brief:'Reviews the api design and answers interface questions.',files:[],marks:['advises src/api/**'],last:'S-7',age:540,chat:'https://claude.ai/code/session_01Hx'},
+ {name:'ui-ba',roles:['advisor','qa'],status:'running',now:'answering ui-qa on the empty-cart state',aim:'settle how the ui behaves',brief:'Settles how the ui behaves and sets the ui contracts.',files:[],marks:['advises src/ui/**, tests/ui/**'],last:'S-13',age:5,chat:'claude-code 5e02bb91',sets:1}]}];
+var IDX={},ALL=[],FOLD={},SEL='';
+function norm(n){n.kids=n.kids||[];n.marks=n.marks||[];IDX[n.name]=n;ALL.push(n);n.kids.forEach(norm);}
+TREE.forEach(norm);
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function ago(s){return s<5?'just now':s<60?s+'s ago':s<3600?Math.floor(s/60)+'m ago':Math.floor(s/3600)+'h ago';}
+function chips(n){return n.roles.map(function(r){return '<span class="chip" style="--c:'+(COL[r]||'#a1a1aa')+'"><i></i>'+esc(r)+'</span>';}).join('');}
+function stat(n){return '<span class="t-'+n.status+'">'+n.status+'</span>';}
+// A session that misses the filters is dimmed; with "Hide non-matching" it is dropped unless a session under it matches, so a hit always keeps its path to the root
+function li(n){if(HIDE&&active()&&!vis(n))return '';var q="'"+n.name+"'",un=n.marks.indexOf('unclaimed')>=0;
+ var cls='node'+(SEL==n.name?' sel':'')+(un?' unclaimed':'')+(active()&&!match(n)?' dim':'');
+ var sub=n.kids.length&&!FOLD[n.name]?n.kids.map(li).join(''):'';
+ return '<li><div class="'+cls+'" data-n="'+esc(n.name)+'" onclick="pick('+q+')">'
+  +'<div class="n-top"><i class="dot '+n.status+'"></i><span class="n-name">'+hl(n.name)+'</span>'+(n.sets||n.bound?'<span class="c-badge">C1</span>':'')+'</div>'
+  +'<div class="chips">'+chips(n)+'</div>'
+  +'<div class="n-now'+(n.now?'':' idle')+'" title="'+esc(n.now)+'">'+hl(n.now||(un?'unclaimed, waiting for a chat':'idle'))+'</div>'
+  +'<div class="n-meta">'+stat(n)+' &middot; <span data-age="'+esc(n.name)+'">'+ago(n.age)+'</span></div>'
+  +(n.kids.length?'<span class="fold" onclick="event.stopPropagation();fold('+q+')">'+(FOLD[n.name]?'+'+n.kids.length:'&minus;')+'</span>':'')
+  +'</div>'+(sub?'<ul>'+sub+'</ul>':'')+'</li>';}
+function render(){var k=TREE.map(li).join('');
+ document.getElementById('tree').innerHTML='<ul><li><div class="node root"><span class="n-name">&#9679; you</span><div class="goal"><b>Goal</b>'+esc(GOAL)+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">No session matches these filters.</div>')+'</li></ul>';counts();drawer();}
+var F,HIDE=false;
+function resetF(){F={q:{v:'',x:false},status:{v:[],x:false},role:{v:[],x:false},file:{v:'',x:false},flag:{v:[],x:false},act:{v:'',x:false}};HIDE=false;}
+resetF();
+var FLAGS={contract:['a contract',function(n){return !!(n.sets||n.bound);}],unclaimed:['unclaimed',function(n){return n.marks.indexOf('unclaimed')>=0;}],splits:['splits',function(n){return n.kids.length>0;}],nofiles:['no files',function(n){return !n.files.length;}]};
+function terms(){return F.q.v.toLowerCase().split(/\s+/).filter(Boolean);}
+function glob(p){return new RegExp(p.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*\*/g,'\u0000').replace(/\*/g,'[^/]*').replace(/\u0000/g,'.*').replace(/\?/g,'.'),'i');}
+// Search: every word must appear in the name, now, session aim or brief. Files: a path piece or a glob (* within a folder, ** across folders), checked against the files and the advised territory
+var PRED={q:function(n){var h=(n.name+' '+n.now+' '+n.aim+' '+n.brief).toLowerCase();return terms().every(function(t){return h.indexOf(t)>=0;});},
+ status:function(n){return F.status.v.indexOf(n.status)>=0;},
+ role:function(n){return n.roles.some(function(r){return F.role.v.indexOf(r)>=0;});},
+ file:function(n){var re=glob(F.file.v);return n.files.concat(n.marks).some(function(f){return re.test(f);});},
+ flag:function(n){return F.flag.v.some(function(k){return FLAGS[k][1](n);});},
+ act:function(n){return n.age<=+F.act.v;}};
+function on(k){var v=F[k].v;return Array.isArray(v)?v.length>0:v!=='';}
+function active(){return Object.keys(F).some(on);}
+function match(n){return Object.keys(F).every(function(k){if(!on(k))return true;var r=PRED[k](n);return F[k].x?!r:r;});}
+function vis(n){return match(n)||n.kids.some(vis);}
+function hl(s){var e=esc(s),t=terms();if(!t.length||F.q.x)return e;t.forEach(function(w){e=e.replace(new RegExp('('+esc(w).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<mark class="hl">$1</mark>');});return e;}
+function grp(k,label,body){return '<div class="ft'+(F[k].x?' excl':'')+'" id="ft-'+k+'"><label class="exw" data-tip="Exclude"><input type="checkbox" class="ex" aria-label="Exclude"'+(F[k].x?' checked':'')+' onchange="exq(\''+k+'\',this.checked)"></label><span class="ft-l">'+label+'</span>'+body+'</div>';}
+function fchips(k,opts){return opts.map(function(o){return '<button class="fc'+(F[k].v.indexOf(o[0])>=0?' on':'')+'" onclick="tog(this,\''+k+'\',\''+o[0]+'\')">'+(o[2]?'<i style="background:'+o[2]+'"></i>':'')+esc(o[1])+'<span class="cnt" data-cnt="'+k+':'+o[0]+'"></span></button>';}).join('');}
+function buildFilters(){document.getElementById('filters').innerHTML=
+  grp('q','Search','<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="text" id="fq" placeholder="name, now, aim, brief" oninput="setv(\'q\',this.value)">')
+ +grp('status','Status',fchips('status',[['running','running','#10b981'],['waiting','waiting','#f59e0b'],['idle','idle','#a1a1aa']]))
+ +grp('role','Role',fchips('role',Object.keys(COL).map(function(r){return [r,r,COL[r]];})))
+ +grp('file','Files','<input type="text" class="mono" placeholder="src/ui/** or routes" oninput="setv(\'file\',this.value)">')
+ +grp('flag','Has',fchips('flag',Object.keys(FLAGS).map(function(k){return [k,FLAGS[k][0]];})))
+ +grp('act','Active','<select onchange="setv(\'act\',this.value)"><option value="">any time</option><option value="60">last minute</option><option value="300">last 5 min</option><option value="3600">last hour</option></select>')
+ +'<div class="ftools"><button class="fc" onclick="HIDE=!HIDE;this.classList.toggle(\'on\',HIDE);render()">Hide non-matching</button><button class="clr" onclick="resetF();buildFilters();render()">Clear</button><span id="shown"></span></div>';}
+function setv(k,v){F[k].v=v;render();}
+function tog(b,k,v){var a=F[k].v,i=a.indexOf(v);if(i>=0)a.splice(i,1);else a.push(v);b.classList.toggle('on',i<0);render();}
+function exq(k,c){F[k].x=c;document.getElementById('ft-'+k).classList.toggle('excl',c);render();}
+function counts(){Array.prototype.forEach.call(document.querySelectorAll('[data-cnt]'),function(s){var p=s.getAttribute('data-cnt').split(':');
+  s.textContent=ALL.filter(function(n){return p[0]=='status'?n.status==p[1]:p[0]=='role'?n.roles.indexOf(p[1])>=0:FLAGS[p[1]][1](n);}).length;});
+ var sh=document.getElementById('shown');if(sh)sh.innerHTML=active()?'<b>'+ALL.filter(match).length+'</b> of '+ALL.length+' match':ALL.length+' sessions';}
+document.addEventListener('keydown',function(e){var a=document.activeElement;if(e.key=='/'&&a.tagName!='INPUT'&&a.tagName!='SELECT'){e.preventDefault();document.getElementById('fq').focus();}else if(e.key=='Escape'&&a.id=='fq'){a.blur();}});
+function drawer(){var a=document.getElementById('drawer'),d=document.getElementById('dIn'),n=IDX[SEL];a.classList.toggle('open',!!n);if(!n)return;
+ d.innerHTML='<div class="d-head"><span class="n-name">'+esc(n.name)+'</span>'+(n.sets||n.bound?'<span class="c-badge" style="margin-left:0">C1</span>':'')+'<button class="x" onclick="pick(\'\')">&#10005;</button></div>'
+  +'<div class="chips" style="margin-top:8px">'+chips(n)+'</div>'
+  +'<div class="d-status"><i class="dot '+n.status+'"></i>'+stat(n)+'<span style="color:var(--ink-faint)">&middot; last '+esc(n.last)+', <span data-age="'+esc(n.name)+'">'+ago(n.age)+'</span></span></div>'
+  +'<div class="sec">Now</div><div class="val'+(n.now?'':' idle')+'">'+esc(n.now||'no current aim')+'</div>'
+  +'<div class="sec">Session aim</div><div class="val">'+esc(n.aim)+'</div>'
+  +'<div class="sec">Brief</div><div class="val">'+esc(n.brief||'none')+'</div>'
+  +'<div class="sec">Files</div>'+(n.files.length?'<div class="files">'+n.files.map(function(f){return '<code>'+esc(f)+'</code>';}).join('')+'</div>':'<div class="val idle">none</div>')
+  +(n.sets||n.bound?'<div class="sec">Contract</div><div class="contract"><b>C1</b> '+(n.sets?'set here':'set by '+esc(C1.by))+' on '+esc(C1.on)+': '+esc(C1.text)+'</div>':'')
+  +'<div class="sec">Session</div><div class="kv">'+(n.marks.length?'<span>marks</span><span>'+esc(n.marks.join(', '))+'</span>':'')+'<span>chat</span><span>'+(n.chat.indexOf('http')==0?'<a href="'+esc(n.chat)+'" target="_blank">open the chat</a>':esc(n.chat||'no chat address'))+'</span></div>';}
+function pick(n){SEL=SEL==n?'':n;render();
+ if(SEL)setTimeout(function(){var el=document.querySelector('.node[data-n="'+SEL+'"]');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});},360);}
+function fold(n){FOLD[n]=!FOLD[n];render();}
+// Simulated live feed for the mockup only: every few seconds one session changes, its node flashes and its "now" line slides in
+var FEED=[['ui-qa','running','running ui tests 4/12'],['ui-dev','running','cart page: hooking up the remove button'],['api-arch','running','answering ui-dev on cart totals'],['ui-qa','running','running ui tests 9/12'],['ui-ba','idle',''],['api-arch','waiting','waiting on lead to merge routes.py'],['ui-qa','idle',''],['ui-ba','running','writing C2: empty states show a hint, never a blank list'],['lead','waiting','waiting on you to approve the merge'],['ui-qa','waiting','waiting on ui-dev for app.py'],['lead','running','merging ui-dev into main'],['api-arch','idle','']];
+var fi=0,since=0;
+function live(){var e=FEED[fi++%FEED.length],n=IDX[e[0]];n.status=e[1];n.now=e[2];n.age=0;since=0;render();
+ var el=document.querySelector('.node[data-n="'+n.name+'"]');if(el){el.classList.add('flash');var nw=el.querySelector('.n-now');if(nw)nw.classList.add('swap');}}
+function tick(){ALL.forEach(function(n){n.age++;});since++;if(on('act'))render();
+ Array.prototype.forEach.call(document.querySelectorAll('[data-age]'),function(s){s.textContent=ago(IDX[s.getAttribute('data-age')].age);});
+ document.getElementById('upd').textContent='updated '+ago(since);}
+document.getElementById('goalTop').textContent=GOAL;
+buildFilters();render();setInterval(tick,1000);setInterval(live,4500);
+</script>
+</body></html>
