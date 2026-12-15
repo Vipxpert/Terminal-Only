@@ -24,6 +24,9 @@ check("with no script waiting nothing is held back", not hh.desk_key_too_soon({"
 typing = dict(st, _prev_typed=109.8)
 check("a y long after the script showed but right after another typed key is no answer (text typed for another window)", hh.desk_key_too_soon(typing, 110.0))
 check("a y pressed on its own, after a pause, is an answer", not hh.desk_key_too_soon(dict(st, _prev_typed=100.0 + hh.DESK_ARM_S), 110.0))
+check("a key while the tab's window is not in front is no answer", hh.desk_key_too_soon(dict(st, _front_at=None), 110.0))
+check("a key just after the window came to the front is no answer", hh.desk_key_too_soon(dict(st, _front_at=109.5), 110.0))
+check("a key once the window has been in front a while is an answer", not hh.desk_key_too_soon(dict(st, _front_at=105.0), 110.0))
 it = {"id": "x-1"}
 hh.desk_mark_answer(it, {"_armed_at": 100.0, "_prev_typed": 104.0}, 106.5)
 check("an approval says how its key came", hh.desk_answer_label(it) == "the chat's script x-1, approved with y in its desk tab (the key came 6.5s after the script showed, 2.5s after the key before it)", hh.desk_answer_label(it))

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): on Windows the tab takes y, n or a review key only while its window has been in front for 1.5s, and the approval record says for how long; a y the owner did not press approved a script while they saw no tab (source not yet found)
+
 - feat(desk): a run approved in the tab is reported with how its key came ('the key came 6.5s after the script showed, 2.5s after the key before it'), so an approval the user does not remember can be checked
 
 - fix(desk): a y, n or review key counts as an answer only when pressed on its own: one that comes within 0.8s of another typed key is taken as text meant for another window (the tab rises and takes the focus) and ignored, however long the script has shown; a script ran 'approved with y' while the owner saw nothing to confirm

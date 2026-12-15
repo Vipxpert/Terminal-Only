@@ -9025,7 +9025,8 @@ def desk_mark_answer(item, st, now=None):
     # Comment (decision): owner 2026-12-15: asked whether they pressed y for a run reported 'approved with y', the owner could only say 'maybe'; the record now says how the key came
     now = now if now is not None else time.time()
     prev = st.get("_prev_typed", -1e9)
-    item["answered"] = "the key came %.1fs after the script showed, %s" % (now - st.get("_armed_at", now), ("%.1fs after the key before it" % (now - prev)) if prev > 0 else "with no key before it")
+    front = st.get("_front_at", 0)
+    item["answered"] = "the key came %.1fs after the script showed, %s%s" % (now - st.get("_armed_at", now), ("%.1fs after the key before it" % (now - prev)) if prev > 0 else "with no key before it", (", the tab's window in front for %.1fs" % (now - front)) if front else "")
     try:
         save_json(desk_item_path(item), item)
     except (OSError, KeyError):
@@ -9044,7 +9045,26 @@ def desk_key_too_soon(st, now=None):
     if st.get("_armed_for") is None:
         return False
     now = now if now is not None else time.time()
-    return now - st.get("_armed_at", 0) < DESK_ARM_S or now - st.get("_prev_typed", -1e9) < DESK_BURST_S
+    # Comment (decision): owner 2026-12-15: a y the owner did not press approved a script (the record: 2.0s after it showed, no key before it) while the owner saw no tab; the source was not found, so a key is taken as an answer only while the tab's window has been in front for DESK_ARM_S, where the user can see what they approve
+    front = st.get("_front_at", 0)
+    return now - st.get("_armed_at", 0) < DESK_ARM_S or now - st.get("_prev_typed", -1e9) < DESK_BURST_S or front is None or now - front < DESK_ARM_S
+
+
+def desk_in_front(session, st):
+    """Whether this tab's window is the one in front on Windows; True when its window cannot be found (the answer guard then rests on the other checks)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if not st.get("_hwnd") and time.time() - st.get("_hwnd_at", 0) > 5:
+            st["_hwnd_at"] = time.time()
+            st["_hwnd"] = desk_find_window(session)[0]
+        if not st.get("_hwnd"):
+            return True
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        return u32.GetForegroundWindow() == st["_hwnd"]
+    except Exception:
+        return True
 
 
 DESK_RETRY_RE = re.compile(r"\[exit 255\b|exited with code 255\b|Permission denied|Connection timed out|Connection refused|Operation timed out|Timeout, server|No route to host|Too many authentication failures|incorrect password|Sorry, try again|Connection reset", re.I)
@@ -10772,6 +10792,8 @@ def desk_tui(session, ws, read_key=None, out=None):
             tgt = ((frame.get("target") or {}).get("item") or {}).get("id") if frame.get("waiting") else None
             if tgt != st.get("_armed_for"):
                 st["_armed_for"], st["_armed_at"] = tgt, time.time()
+            if real and os.name == "nt":
+                st["_front_at"] = (st.get("_front_at") or time.time()) if desk_in_front(session, st) else None
             # Comment (decision): after the owner resized the window, the terminal's re-wrapped leftovers stayed until a second resize (2026-12-10): a new size clears the screen before the frame, and every frame clears below its last row
             size = tuple(shutil.get_terminal_size((100, 30)))
             resized = st.get("_size") != size
@@ -10832,7 +10854,7 @@ def desk_tui(session, ws, read_key=None, out=None):
                     st["note"] = "told chat %s; it sees this at its next harness run" % session
                 continue
             if key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"] and desk_key_too_soon(st):
-                st["note"] = "that key came as the script appeared or amid other typing, so it was not taken as an answer: read the script, then press it on its own"
+                st["note"] = "that key came as the script appeared, amid other typing, or while this window was not in front, so it was not taken as an answer: read the script, then press it on its own"
                 continue
             if any(e.get("running") for e in entries) and key in ("y", "n") + DESK_REVIEW_KEYS and frame["waiting"]:
                 continue
