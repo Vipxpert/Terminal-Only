@@ -83,7 +83,7 @@ def main():
     runs = (json.load(open(hh.user_runs_path())) or {}).get(os.path.normcase(os.path.realpath(ws))) or []
     check("y runs it as a pasted script runs: the file changes, the exit code is kept, and its output is recorded for the chat", st2 == "ran" and "TWO" in open(a).read() and (hh.desk_wait(item2, 0.1) or {}).get("exit") == 0 and any("approved with y" in r.get("what", "") for r in runs), (st2, open(a).read(), runs))
 
-    check("outside Windows there is no desk, so the old hand-over text stays", not hh.desk_available())
+    check("the desk exists only on Windows; outside it the old hand-over text stays", hh.desk_available() == (os.name == "nt"), (os.name, hh.desk_available()))
     P = hh.parse_payload(ok_script)
     hh.desk_available = lambda: True
     hh.desk_open = lambda s, w: "wt"

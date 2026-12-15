@@ -396,7 +396,7 @@ finally:
     h.desk_act = orig_act
 check("r on a failed console/SSH run immediately retries desk_act", len(attempts) == 2, attempts)
 probe_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===", "--- [On-Disk Lines 1-2 of 2] ---", "def hi():", "    return 'ok'", "  (0.1s)"])
-check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in l for l in probe_colored), probe_colored)
+check("printed @PROBE code blocks are syntax-highlighted in desk output", any("\x1b[" in l and "def" in l for l in probe_colored) and any("\x1b[" in l and "'ok'" in __import__("re").sub(r"\x1b\[[0-9;]*m", "", l) for l in probe_colored), probe_colored)
 toc_colored = h.desk_color_output(["=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===", "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---", "  L4104: def wsl_launcher(path):", "  (0.1s)"])
 check("Signature TOC lines (L4104: def ...) are syntax-highlighted in desk output", any("L4104:" in l and "\x1b[" in l and "def" in l and "wsl_launcher" in l for l in toc_colored), toc_colored)
 h.save_json(h.desk_feed_path("s_sort"), [{"id": "S-1", "at": 100.0, "script": "@SESSION s_sort | run\n@PROBE /a.py | Lines | 1-1", "output": "ok"}])
