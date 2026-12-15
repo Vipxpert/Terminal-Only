@@ -125,6 +125,15 @@ def main():
     check("a leader cannot borrow work, since it holds no files", "[BORROW REFUSED] this session is the leader (no files" in out and "a.py" in str(reg(ws5)["coder"].get("scope")), out[:2000])
     out = run(ws5, "plain", "@BORROW coder")
     check("an advisor cannot borrow code outside docs/", "[BORROW REFUSED] this session is the advisor" in out and "/a.py" in out, out[:2000])
+    reg5 = {"w": {"role": "worker"}, "lead": {"role": "leader"}}
+    check("a run the user started may give any role", not hh.role_grant_problem(reg5, "w", "advisor") and not hh.role_grant_problem(reg5, "w", "leader", own=True), "")
+    real = hh.agent_mode
+    hh.agent_mode = lambda: True
+    try:
+        check("in a chat anyone spawns a worker, only a leader gives another role, and no chat makes itself the leader",
+              not hh.role_grant_problem(reg5, "w", "worker") and "only a leader" in hh.role_grant_problem(reg5, "w", "advisor") and not hh.role_grant_problem(reg5, "lead", "advisor") and not hh.role_grant_problem(reg5, "lead", "leader") and "the user's" in hh.role_grant_problem(reg5, "w", "leader", own=True) and not hh.role_grant_problem(reg5, "w", "advisor", own=True), "")
+    finally:
+        hh.agent_mode = real
     print("roles: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

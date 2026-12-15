@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): any session splits off workers, but in a chat acting alone only a leader gives a new session another role, and a chat's own '@ROLE leader' is refused with the user's '--session-role' command; a run the user started (their terminal, or y in the desk tab) may give any role
+
 - fix(git): the harness finds gh through PATHEXT on Windows, so a gh.cmd or gh.bat on PATH is used instead of taken for no gh
 
 - fix(agent): in auto-shell a script with @SIDE is refused with the hint that it is not needed, also where a desk exists, instead of going to the user's desk tab for a y that changes nothing

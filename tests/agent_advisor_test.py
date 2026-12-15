@@ -26,6 +26,8 @@ def main():
     check("auto-shell lets a chat pick its role, once, with @ROLE advisor", "[ROLE]" in out and "is now the advisor" in out and "not allowed in auto-shell" not in out, out)
     out = run(ws, "@SIDE")
     check("auto-shell refuses @SIDE and says it is not needed", "@SIDE" in out and "need no @SIDE" in out, out)
+    out = run(tempfile.mkdtemp(prefix="harness-agadv-lead-"), "@ROLE leader")
+    check("a chat cannot make itself the leader: that goes to the user", "[ROLE REFUSED] becoming the leader is the user's" in out and "--session-role a leader" in out and "is now the leader" not in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

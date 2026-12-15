@@ -12072,7 +12072,7 @@ def create_session(reg, me, kind, arg):
     paths = [x.strip().replace("\\", "/").lstrip("/") for x in parts[2].split(",") if x.strip()]
     if role:
         roles = {n: (lim, b) for n, lim, b in l1_roles()}
-        problem = ("no role named %s (roles: %s)" % (role, ", ".join(roles))) if role not in roles else role_problem(reg, name, {"scope": {"paths": paths}, "territory": territory}, role, roles)
+        problem = ("no role named %s (roles: %s)" % (role, ", ".join(roles))) if role not in roles else (role_grant_problem(reg, me, role) or role_problem(reg, name, {"scope": {"paths": paths}, "territory": territory}, role, roles))
         if problem:
             print("  [SESSION REFUSED] %s was not created: %s" % (name, problem))
             return
@@ -14488,6 +14488,19 @@ def role_rule(rec, roles):
     return "you are a worker, the default with no role picked: %s | another role fits this chat's task (%s) -> pick it once with @ROLE <name> (@ROLE list describes them)" % (defs.get("worker", "claim, change, verify and commit the files of your task"), ", ".join(n for n in defs if n != "worker"))
 
 
+def role_grant_problem(reg, me, role, own=False):
+    """Why this chat may not give <role> on its own ('' when it may): anyone spawns a worker; only a leader gives any other role; becoming the leader is the user's. A run the user started (their terminal, or y in the desk tab) is their approval, so it may give any role."""
+    # Comment (decision): owner 2026-12-15: only a leader spawns a leader or another role, and a promotion needs the owner's approval; in auto-shell every @SPLIT already waits for the owner's y in the desk, so this binds what a chat does alone (its own @ROLE, a leader's unattended splits)
+    if role == "worker" or not agent_mode():
+        return ""
+    mine = session_role(reg.get(me) or {})
+    if own and role == "leader":
+        return "becoming the leader is the user's: '@DESK --session-role %s leader' sent in a script (the user runs it with y in the desk tab)" % me
+    if not own and mine != "leader":
+        return "only a leader gives a new session a role other than worker, and %s is the %s: split it as a worker, or leave it to a @SPLIT the user approves in the desk tab" % (me, mine)
+    return ""
+
+
 def role_directive(P):
     """@ROLE <name>: this session picks its role, once, from the roles workflow_commands.txt defines; @ROLE list (or @ROLE alone) describes them. A session with none is a worker. Changing a picked role is the user's (--session-role)."""
     # Comment (decision): owner 2026-12-12: one @ROLE in place of the earlier advisor commands, its definitions in workflow_commands.txt beside the cases (that file orchestrates everything of Terminal-Only); the chat picks its own role once, also in auto-shell where @GUIDE was refused, since the owner wants the AI to pick from the roles it is shown; changing a picked role needs the owner's approval
@@ -14517,7 +14530,7 @@ def role_directive(P):
         if cur:
             print("  [ROLE REFUSED] %s picked the %s role earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, cur, me, want))
             return
-        problem = role_problem(reg, me, dict(rec, territory=P.get("territory") or []), want, roles)
+        problem = role_grant_problem(reg, me, want, own=True) or role_problem(reg, me, dict(rec, territory=P.get("territory") or []), want, roles)
         if problem:
             print("  [ROLE REFUSED] %s. Nothing changed." % problem)
             return
