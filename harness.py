@@ -9582,9 +9582,27 @@ def desk_in_front(session, st):
             return True
         u32 = ctypes.windll.user32
         u32.GetForegroundWindow.restype = wintypes.HWND
-        return u32.GetForegroundWindow() == st["_hwnd"]
+        fg = u32.GetForegroundWindow()
+        title = ""
+        if fg and fg != st["_hwnd"]:
+            u32.GetWindowTextW.argtypes, u32.GetWindowTextW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
+            buf = ctypes.create_unicode_buffer(512)
+            u32.GetWindowTextW(fg, buf, 512)
+            title = buf.value
+        return desk_front_is_mine(fg, title, session, st)
     except Exception:
         return True
+
+
+def desk_front_is_mine(fg, title, session, st):
+    """Whether the window in front (handle fg, its title) is this desk tab's: the handle found before, or a window whose title names this session, which then becomes the handle."""
+    # Comment (decision): owner 2026-12-15: y was refused as 'not the one in front' while the owner typed into the tab (desk_keys.log 17:54); the handle was looked up once by title and kept, and with several desk tabs and Windows Terminal windows it went stale; a window in front whose title names this session is this tab's window
+    if fg and fg == st.get("_hwnd"):
+        return True
+    if fg and desk_title_names(title or "", session):
+        st["_hwnd"], st["_hwnd_titled"] = fg, True
+        return True
+    return False
 
 
 def desk_answer_context(st, now):

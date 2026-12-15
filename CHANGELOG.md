@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): y was refused as 'not the one in front' while the user typed into the tab, since the desk kept a window handle it had looked up once; a window in front whose title names the tab's chat now counts as its own
+
 - fix(footer): the OWNER line asks for a 'Harness friction' section only at the end of a finished task, only for frictions the harness should change, and never in short replies or status updates
 
 - fix(messages): a second '@WAIT_MSG inbox' for a chat that already has one running ends at once, so the chat is no longer woken twice for the same event
