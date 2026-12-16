@@ -82,24 +82,61 @@ def main():
     out = run(ws2, "pm1", "@SCOPE pm | docs/plan.md")
     check("leader+advisor still has zero file writes", "[REFUSED]" in out and "claims no files" in out, out[:1500])
 
-    # 6. BA lens (advisor+worker, only docs/) and QA (advisor+worker, only tests/, docs/).
+    # 5b. Watch-only pm does NOT block ba/architect or downgrade default [worker, advisor], and cannot set @CONTRACT.
+    out = run(ws2, "pm1", "@CONTRACT src/a.py | pm try")
+    check("watch-only pm cannot set @CONTRACT", "[CONTRACT REFUSED]" in out, out[:1500])
+    out = run(ws2, "dev2", "@SCOPE work | src/a.py")
+    check("watch-only pm does NOT downgrade default [worker, advisor] session", "roles: worker, advisor" in out, out[-2500:])
+    out = run(ws2, "pm1", "@L1_REFRESH test | High")
+    check("pm keeps [L1-Compaction] while shedding [L1-Debug] and [L1-Script]",
+          "[L1-Compaction]" in out and "\n[L1-Debug]" not in out and "\n[L1-Script]" not in out, out[-4000:])
+    out = run(ws, "boss", "@L1_REFRESH test | High")
+    check("pure leader keeps [L1-Compaction] while shedding [L1-Script]",
+          "[L1-Compaction]" in out and "\n[L1-Script]" not in out, out[-4000:])
+    out = run(ws, "adv", "@L1_REFRESH test | High")
+    check("pure advisor sheds [L1-Debug] and [L1-Git Gate] while keeping [L1-Compaction]",
+          "[L1-Compaction]" in out and "\n[L1-Debug]" not in out and "\n[L1-Git Gate]" not in out, out[-4000:])
+
+    # 6. Narrowed doc sub-scopes + ba/architect coexistence + qa watch-only contracts + preemptive scope + tree-sync exemption.
     ws3 = tempfile.mkdtemp(prefix="harness-role-kernel3-")
-    for p, body in (("src/a.py", "x = 1\n"), ("docs/plan.md", "# plan\n"), ("tests/t_test.py", "assert True\n")):
+    for p, body in (
+        ("src/ui/a.py", "x = 1\n"),
+        ("docs/specs/ui.md", "# spec\n"),
+        ("docs/prototypes/ui.html", "<h1>ui</h1>\n"),
+        ("docs/trees/tree_master.txt", "/proj\n|-- src/\n"),
+        ("docs/plan.md", "# plan\n"),
+        ("tests/t_test.py", "assert True\n"),
+    ):
         full = os.path.join(ws3, p)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(body)
-    out = run(ws3, "ba1", "@ROLE ba")
-    check("ba lens expands to [advisor+worker] with worker_limit docs/",
-          reg(ws3)["ba1"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba1"].get("worker_limit") == ["docs/"], out[:1500])
-    out = run(ws3, "ba1", "@SCOPE plan | docs/plan.md")
-    check("ba lens can claim docs/", "[SCOPE] ba1 scope set" in out, out[:1500])
-    out = run(ws3, "ba1", "@SCOPE code | src/a.py")
-    check("ba lens cannot claim src/", "[REFUSED]" in out and "may claim only docs/" in out, out[:1500])
-    out = run(ws3, "qa1", "@ROLE qa")
-    out2 = run(ws3, "qa1", "@SCOPE tests | tests/t_test.py")
-    out3 = run(ws3, "qa1", "@SCOPE code | src/a.py")
-    check("qa claims tests/ and is refused src/", "[SCOPE] qa1 scope set" in out2 and "[REFUSED]" in out3 and "tests/, docs/" in out3, out2 + out3)
+    out = run(ws3, "ba1", "@ROLE ba on src/ui/**")
+    check("ba lens expands to [advisor+worker] with narrowed docs/prototypes/, docs/specs/ limit",
+          reg(ws3)["ba1"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba1"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"] and reg(ws3)["ba1"].get("advisor_domain") == "ba", out[:1500])
+    out = run(ws3, "ba1", "@SCOPE spec | docs/specs/ui.md", "@CONTRACT src/ui/** | keep ui responsive")
+    check("ba claims docs/specs/ and sets behavioral @CONTRACT on src/ui/**", "[SCOPE] ba1 scope set" in out and "[CONTRACT SET] C001" in out, out[:2000])
+    out = run(ws3, "ba1", "@SCOPE tree | docs/trees/tree_master.txt")
+    check("ba cannot claim docs/trees/tree_master.txt", "[REFUSED]" in out and "docs/prototypes/, docs/specs/" in out, out[:1500])
+
+    # Architect coexists with BA on overlapping src/ui/** territory, owns docs/trees/ and docs/plan.md.
+    out = run(ws3, "arch1", "@ROLE architect on src/ui/**")
+    check("architect coexists with ba on overlapping src/ui/** territory",
+          "[ROLE] arch1 now holds [advisor+worker]" in out and reg(ws3)["arch1"].get("advisor_domain") == "architect" and reg(ws3)["arch1"].get("worker_limit") == ["docs/trees/", "docs/plan.md"], out[:1500])
+    out = run(ws3, "ba2", "@ROLE ba on src/ui/**")
+    check("second ba on overlapping src/ui/** is still refused", "[ROLE REFUSED]" in out and "ba1 is already the advisor" in out, out[:1500])
+
+    # QA is watch-only on src/ui/**: sees BA's @CONTRACT on src/ui/**, cannot set @CONTRACT, claims non-existent tests/new_suite/invite_test.py preemptively, and gets no TREE SYNC REMINDER.
+    out = run(ws3, "qa1", "@ROLE qa on src/ui/**")
+    check("qa lens is watch-only on src/ui/** and sees BA contract",
+          reg(ws3)["qa1"].get("advisor_watch") is True and reg(ws3)["qa1"].get("worker_limit") == ["tests/", "docs/debug/"] and "CONTRACT C001" in out, out[-3000:])
+    out = run(ws3, "qa1", "@CONTRACT src/ui/** | qa try")
+    check("watch-only qa cannot set @CONTRACT", "[CONTRACT REFUSED]" in out, out[:1500])
+    out2 = run(ws3, "qa1", "@SCOPE new tests | tests/new_suite/invite_test.py", "@NEW_FILE /tests/new_suite/invite_test.py", "def test_invite():\n    assert True", "@END_NEW_FILE")
+    check("qa preemptively claims non-existent subfolder and gets no TREE SYNC REMINDER",
+          "[SCOPE] qa1 scope set" in out2 and "TREE SYNC REMINDER" not in out2 and os.path.isfile(os.path.join(ws3, "tests", "new_suite", "invite_test.py")), out2[:2500])
+    out3 = run(ws3, "qa1", "@SCOPE code | src/ui/a.py")
+    check("qa is refused src/", "[REFUSED]" in out3 and "tests/, docs/debug/" in out3, out3[:1500])
 
     print("role kernel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

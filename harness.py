@@ -1383,6 +1383,12 @@ def tree_sync_reminder(changed, pre):
     """Say so when a script changed code structure (or added/removed files) without touching any tree file in the same script."""
     if not os.path.isfile(TREE_MASTER) or any(is_tree_file(rel) for rel in changed):
         return
+    # Comment (decision): owner 2026-12-16: lenses whose write scope excludes docs/trees/tree_master.txt (e.g. qa, ba) cannot claim it, so skip the reminder
+    if CURRENT_SESSION:
+        _reg = load_json(sessions_path(), {})
+        _allowed = session_write_limit(_reg.get(CURRENT_SESSION) or {}, _reg, CURRENT_SESSION)
+        if _allowed is not None and outside_paths([TREE_MASTER], _allowed):
+            return
     notes = []
     tree_text = "\n".join(read_text(t) for t in sorted(glob.glob(os.path.join("docs", "trees", "*.txt"))))
     def in_trees(anchor):
@@ -6908,9 +6914,9 @@ def inbox_woke_take(me):
 
 
 def advisor_for(reg, me):
-    """The advisor of session <me>'s work: itself when it is an advisor, else the advisor whose territory covers its files (the narrowest when several do), else the advisor with no territory (the whole project), else None."""
-    # Comment (decision): owner 2026-12-15: advisors may split the project into territories (a BA for the game UI, another for the API), so a worker is pointed at the advisor of the files it holds, not at whichever advisor was registered first
-    advs = [(n, advisor_territory(r)) for n, r in reg.items() if isinstance(r, dict) and (r.get("role") or r.get("roles")) and "advisor" in session_roles(r)]
+    """The advisor of session <me>'s work: itself when it is a contract-owning advisor, else the contract-owning advisor whose territory covers its files (the narrowest when several do), else the contract-owning advisor with no territory (the whole project), else None."""
+    # Comment (decision): owner 2026-12-15 & 2026-12-16: advisors may split the project into territories (a BA for the game UI, another for the API), so a worker is pointed at the advisor of the files it holds, not at whichever advisor was registered first; watch-only advisors (pm, qa) read without owning territory or routing workers
+    advs = [(n, advisor_territory(r)) for n, r in reg.items() if isinstance(r, dict) and (r.get("role") or r.get("roles")) and session_owns_advisor_scope(r)]
     if any(n == me for n, _ in advs):
         return me
     rec = reg.get(me) if isinstance(reg.get(me), dict) else {}
@@ -6985,10 +6991,15 @@ def contract_pin_outside(pins, territory):
 
 
 def contracts_for(reg, me, cs=None):
-    """[(id, contract)] binding session <me>: the open contracts with a pin over the files it holds, its own left out."""
-    held = held_paths(reg.get(me))
+    """[(id, contract)] binding session <me>: the open contracts with a pin over the files it holds or watches (for watch-only advisors like qa/pm), its own left out."""
+    rec = reg.get(me) if isinstance(reg.get(me), dict) else {}
+    targets = held_paths(rec)
+    if session_is_watch_advisor(rec):
+        for p in advisor_territory(rec):
+            if p not in targets:
+                targets.append(p)
     cs = load_contracts(reg) if cs is None else cs
-    return [(k, c) for k, c in sorted(cs.items()) if c.get("by") != me and held and territory_overlap(held, c.get("paths") or [])]
+    return [(k, c) for k, c in sorted(cs.items()) if c.get("by") != me and targets and territory_overlap(targets, c.get("paths") or [])]
 
 
 def contract_line(k, c, reg):
@@ -13105,12 +13116,13 @@ def create_session(reg, me, kind, arg):
     if len(parts) > 4 and re.fullmatch(r"(?i)run\s+\S+", parts[-1]):
         run_host = parts.pop().split(None, 1)[1].lower()
     # Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
-    role, role_set, worker_limit, territory, raw_role = None, None, None, [], None
+    role, role_set, worker_limit, territory, raw_role, lens_info, watch_only, adv_domain = None, None, None, [], None, None, False, ""
     m_role = re.fullmatch(r"(?is)(.+?)\s+as\s+([\w+-]+)(?:\s+on\s+(.+))?", parts[0]) if parts else None
     if m_role:
         parts[0], raw_role = m_role.group(1), m_role.group(2).lower()
         territory = [x.strip().replace("\\", "/").lstrip("/") for x in (m_role.group(3) or "").split(",") if x.strip()]
-        role, role_set, worker_limit, _ = parse_role_spec(raw_role)
+        role, role_set, worker_limit, lens_info = parse_role_spec(raw_role)
+        watch_only, adv_domain = role_spec_flags(raw_role)
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -13124,10 +13136,10 @@ def create_session(reg, me, kind, arg):
     paths = [x.strip().replace("\\", "/").lstrip("/") for x in parts[2].split(",") if x.strip()]
     if raw_role:
         roles = {n: (lim, b) for n, lim, b in l1_roles()}
-        cand = {"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set}
+        cand = {"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set, "advisor_watch": watch_only, "advisor_domain": adv_domain}
         if worker_limit is not None:
             cand["worker_limit"] = worker_limit
-        problem = ("no role named %s (roles: %s)" % (raw_role, ", ".join(roles))) if not role else (role_grant_problem(reg, me, role, role_set=role_set) or role_problem(reg, name, cand, role, roles, role_set=role_set, worker_limit=worker_limit))
+        problem = ("no role named %s (roles: %s)" % (raw_role, ", ".join(roles))) if not role else (role_grant_problem(reg, me, role, role_set=role_set) or role_problem(reg, name, cand, role, roles, role_set=role_set, worker_limit=worker_limit, watch_only=watch_only, domain=adv_domain))
         if problem:
             print("  [SESSION REFUSED] %s was not created: %s" % (name, problem))
             return
@@ -13140,7 +13152,14 @@ def create_session(reg, me, kind, arg):
             return
     reg[name] = {"aim": aim, "unclaimed": True, "brief": brief, "created_by": me, "last_active": time.time(), "last_script": CURRENT_SCRIPT}
     if role:
-        reg[name].update({"role": role, "roles": role_set}, **({"territory": territory} if territory else {}), **({"worker_limit": worker_limit} if worker_limit is not None else {}))
+        reg[name].update(
+            {"role": role, "roles": role_set},
+            **({"territory": territory} if territory else {}),
+            **({"worker_limit": worker_limit} if worker_limit is not None else {}),
+            **({"advisor_watch": True} if watch_only else {}),
+            **({"advisor_domain": adv_domain} if adv_domain else {}),
+            **({"lens": lens_info[0]} if lens_info else {}),
+        )
     if paths:
         hand_over_work(reg, me, "%s | %s | %s" % (name, ", ".join(paths), aim))
         if not reg[name].get("inherited"):
@@ -15506,8 +15525,19 @@ def session_role(rec):
     return "worker"
 
 
+def session_is_watch_advisor(rec):
+    """True when rec wears advisor in watch/read-only mode (pm, qa, leader+advisor): reads code and sees @CONTRACTs on watched paths without locking territory, issuing @CONTRACTs, or downgrading workers."""
+    rec = rec or {}
+    return bool(rec.get("advisor_watch") or rec.get("role") == "qa" or rec.get("lens") in ("qa", "pm"))
+
+
+def session_owns_advisor_scope(rec, reg=None, name=None):
+    """True when rec holds contract-owning advisor authority (not watch-only)."""
+    return "advisor" in session_roles(rec, reg, name) and not session_is_watch_advisor(rec)
+
+
 def explicit_advisor_covers(reg, me, rec):
-    """True when another session in reg explicitly holds advisor covering me's files (or the whole project)."""
+    """True when another session in reg explicitly holds contract-owning advisor covering me's files (or the whole project)."""
     if not isinstance(reg, dict):
         return False
     held = held_paths(rec)
@@ -15515,6 +15545,8 @@ def explicit_advisor_covers(reg, me, rec):
         if n == me or not isinstance(r, dict):
             continue
         if not (r.get("role") or r.get("roles")):
+            continue
+        if session_is_watch_advisor(r):
             continue
         rs = [str(x).lower() for x in (r.get("roles") or [])] if isinstance(r.get("roles"), list) else [session_role(r)]
         if "advisor" not in rs:
@@ -15559,7 +15591,7 @@ def session_write_limit(rec, reg=None, name=None):
     if isinstance(rec.get("worker_limit"), list):
         return list(rec["worker_limit"])
     if rec.get("role") == "qa":
-        return ["tests/", "docs/"]
+        return ["tests/", "docs/debug/"]
     return None
 
 
@@ -15570,8 +15602,8 @@ def session_can_read(rec, reg=None, name=None):
 
 
 def session_has_advisor(rec, reg=None, name=None):
-    """Whether this session holds advisor authority (can set @CONTRACT on its advisor_scope)."""
-    return "advisor" in session_roles(rec, reg, name)
+    """Whether this session holds contract-owning advisor authority (can set @CONTRACT on its advisor_scope)."""
+    return session_owns_advisor_scope(rec, reg, name)
 
 
 def limit_paths(lim):
@@ -15625,7 +15657,7 @@ def parse_role_spec(spec, roles_map=None):
     if lens:
         ln, rspec, ltag, llim, ldef = lens
         parts = [p.strip() for p in rspec.split("+") if p.strip()]
-        wlim = limit_paths(llim) if llim else (None if "worker" in parts else [])
+        wlim = [] if "worker" not in parts else limit_paths(llim)
         primary = "leader" if "leader" in parts else ("advisor" if "advisor" in parts else parts[0])
         return primary, parts, wlim, (ln, primary, ltag, ldef)
     if "+" in raw:
@@ -15651,6 +15683,23 @@ def parse_role_spec(spec, roles_map=None):
     return raw, [raw], limit_paths(lim), None
 
 
+def role_spec_flags(spec):
+    """(watch_only, advisor_domain) for a role, lens, or '+'-joined role spec."""
+    raw = (spec or "").strip().lower()
+    lens = next((x for x in l1_lenses_full() if x[0] == raw), None)
+    if lens:
+        ln, _, _, llim, _ = lens
+        parts = [p.strip() for p in (llim or "").lower().split(";")]
+        watch_only = "watch" in parts
+        domain = ln if (not watch_only and ln in ("ba", "architect")) else ""
+        return watch_only, domain
+    if "+" in raw:
+        parts = [p.strip() for p in raw.split("+") if p.strip()]
+        if "leader" in parts and "advisor" in parts:
+            return True, ""
+    return False, ""
+
+
 def lens_role(name):
     """The primary role a name stands for: a role itself, or a lens's primary role (ba -> advisor); an unknown name is returned as it is, for the caller to refuse."""
     if name in {n for n, _, _ in l1_roles()}:
@@ -15669,8 +15718,8 @@ def role_without(role, roles):
     return {"[%s]" % t.strip().lower() for part in lim.split(";") if part.strip().startswith("without ") for t in part.strip()[8:].split(",") if t.strip()}
 
 
-def role_problem(reg, name, rec, want, roles, role_set=None, worker_limit=None):
-    """Why session <name> cannot take role(s) <want> now ('' when it can): overlapping advisor territory, territory on a non-advisor role, or held files outside its worker_scope limit."""
+def role_problem(reg, name, rec, want, roles, role_set=None, worker_limit=None, watch_only=False, domain=""):
+    """Why session <name> cannot take role(s) <want> now ('' when it can): overlapping same-domain advisor territory, territory on a non-advisor role, or held files outside its worker_scope limit."""
     rs = list(role_set) if role_set else [want]
     lim = (roles.get(want) or ("", ""))[0]
     if "one per project" in lim:
@@ -15678,11 +15727,19 @@ def role_problem(reg, name, rec, want, roles, role_set=None, worker_limit=None):
         if other:
             return "%s is already the project's %s (one per project)" % (other, want)
     terr = [str(x) for x in ((rec or {}).get("territory") or [])]
-    takes_terr = ("advisor" in rs and want != "qa")
+    is_watch = bool(watch_only or session_is_watch_advisor(rec))
+    my_dom = domain or ((rec or {}).get("advisor_domain") or "")
+    takes_terr = ("advisor" in rs)
     if terr and not takes_terr:
         return "the %s takes no territory ('on <glob>, ...' is for a role holding advisor)" % want
-    if takes_terr:
-        other = next((n for n, r in reg.items() if n != name and isinstance(r, dict) and (r.get("role") or r.get("roles")) and "advisor" in session_roles(r) and r.get("role") != "qa" and (not terr or not advisor_territory(r) or territory_overlap(terr, advisor_territory(r)))), None)
+    if takes_terr and not is_watch:
+        # Comment (decision): owner 2026-12-16: watch-only advisors (pm, qa) never lock territory; ba (behavioral) and architect (structural) may coexist on overlapping paths while same-domain or generic advisors remain mutually exclusive
+        def _same_domain_clash(r):
+            other_dom = r.get("advisor_domain") or ""
+            if my_dom and other_dom and my_dom != other_dom:
+                return False
+            return not terr or not advisor_territory(r) or territory_overlap(terr, advisor_territory(r))
+        other = next((n for n, r in reg.items() if n != name and isinstance(r, dict) and (r.get("role") or r.get("roles")) and session_owns_advisor_scope(r) and _same_domain_clash(r)), None)
         if other and not terr and not advisor_territory(reg[other]):
             return "%s is already the project's advisor (one per project)" % other
         if other:
@@ -15703,12 +15760,20 @@ def role_rule(rec, roles, reg=None, name=None):
     rlabel = "+".join(rs)
     wlim = session_write_limit(rec, reg, name)
     wdesc = "no file writes" if wlim == [] else ("write scope limited to %s" % ", ".join(wlim)) if wlim else "write scope via @SCOPE"
-    adesc = ("advisor_scope: %s (@CONTRACT allowed)" % (", ".join(advisor_territory(rec)) or "project")) if "advisor" in rs else "no advisor_scope (escalate design/contract needs to advisor or user)"
+    if "advisor" in rs and session_is_watch_advisor(rec):
+        adesc = "watch-only advisor (%s; reads & @CONTRACT visibility, no territory lock or @CONTRACT writes)" % (", ".join(advisor_territory(rec)) or "project")
+    elif "advisor" in rs:
+        dom = (" [%s]" % rec.get("advisor_domain")) if (rec or {}).get("advisor_domain") else ""
+        adesc = "advisor_scope%s: %s (@CONTRACT allowed)" % (dom, ", ".join(advisor_territory(rec)) or "project")
+    else:
+        adesc = "no advisor_scope (escalate design/contract needs to advisor or user)"
     rdesc = " | no file reads (session states & orchestration only)" if not session_can_read(rec, reg, name) else ""
     explicit = bool((rec or {}).get("role") or (rec or {}).get("roles"))
     if explicit:
         r = session_role(rec)
-        body = defs.get(r) if len(rs) == 1 or r == "qa" else " | ".join(defs[x] for x in rs if x in defs)
+        lens_name = (rec or {}).get("lens") or ("qa" if r == "qa" else "")
+        lens_body = next((b for n, _, _, _, b in l1_lenses_full() if n == lens_name), "") if lens_name else ""
+        body = lens_body or (defs.get(r) if len(rs) == 1 else " | ".join(defs[x] for x in rs if x in defs))
         return "you hold [%s] (%s; %s%s; changing it is the user's): %s" % (rlabel, wdesc, adesc, rdesc, body or "role not defined in workflow_commands.txt")
     return "default role set [%s] (%s; %s): one session wears both worker and advisor on its project by default (no split needed); narrow with @ROLE <worker|advisor|leader|leader+advisor|ba|architect|qa|pm> only when friction calls for it (@ROLE list describes them)" % (rlabel, wdesc, adesc)
 
@@ -15742,6 +15807,7 @@ def role_directive(P):
         print("  [ROLE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.")
         return
     want, role_set, worker_limit, lens = parse_role_spec(raw_want, roles)
+    watch_only, adv_domain = role_spec_flags(raw_want)
     if not want:
         print("  [ROLE REFUSED] no role named %s; roles: %s (or '+' combinations like leader+advisor). Nothing changed." % (raw_want, ", ".join(roles) or "none (workflow_commands.txt defines none)"))
         return
@@ -15749,18 +15815,25 @@ def role_directive(P):
         reg = load_json(sessions_path(), {})
         rec = reg.setdefault(me, {})
         cur = session_roles(rec) if (rec.get("role") or rec.get("roles")) else None
-        if cur == role_set and (rec.get("worker_limit") == worker_limit):
+        if cur == role_set and (rec.get("worker_limit") == worker_limit) and bool(rec.get("advisor_watch")) == watch_only and (rec.get("advisor_domain") or "") == adv_domain:
             print("  [ROLE] %s already holds [%s]; nothing changed" % (me, "+".join(role_set)))
             return
         if cur:
             print("  [ROLE REFUSED] %s picked [%s] earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, "+".join(cur), me, raw_want))
             return
-        cand = dict(rec, territory=P.get("territory") or [])
-        problem = role_grant_problem(reg, me, want, own=True, role_set=role_set) or role_problem(reg, me, cand, want, roles, role_set=role_set, worker_limit=worker_limit)
+        cand = dict(rec, territory=P.get("territory") or [], advisor_watch=watch_only, advisor_domain=adv_domain)
+        problem = role_grant_problem(reg, me, want, own=True, role_set=role_set) or role_problem(reg, me, cand, want, roles, role_set=role_set, worker_limit=worker_limit, watch_only=watch_only, domain=adv_domain)
         if problem:
             print("  [ROLE REFUSED] %s. Nothing changed." % problem)
             return
-        rec.update({"role": want, "roles": role_set}, **({"territory": P["territory"]} if P.get("territory") else {}), **({"worker_limit": worker_limit} if worker_limit is not None else {}))
+        rec.update(
+            {"role": want, "roles": role_set},
+            **({"territory": P["territory"]} if P.get("territory") else {}),
+            **({"worker_limit": worker_limit} if worker_limit is not None else {}),
+            **({"advisor_watch": True} if watch_only else {}),
+            **({"advisor_domain": adv_domain} if adv_domain else {}),
+            **({"lens": lens[0]} if lens else {}),
+        )
         save_json(sessions_path(), reg)
     print("  [ROLE] %s now holds [%s]: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, "+".join(role_set), (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
 
@@ -15773,7 +15846,8 @@ def session_role_cli():
     err = enter_workspace(arg_value("--workspace"))
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
     raw_want = rest[1].lower() if len(rest) == 2 else ""
-    want, role_set, worker_limit, _ = parse_role_spec(raw_want, roles)
+    want, role_set, worker_limit, lens = parse_role_spec(raw_want, roles)
+    watch_only, adv_domain = role_spec_flags(raw_want)
     if err or not want:
         print("usage: harness.py --workspace <project folder> --session-role <session> <%s> (or '+' combination like leader+advisor) or a lens <%s>" % ("|".join(roles), "|".join(n for n, _, _, _ in l1_lenses())) + ((" | " + err) if err else ""))
         return
@@ -15783,17 +15857,19 @@ def session_role_cli():
         if name not in reg:
             print("SESSION ROLE NOT CHANGED: no session named %s here; sessions: %s" % (name, ", ".join(sorted(reg)) or "none"))
             return
-        problem = role_problem(reg, name, reg[name], want, roles, role_set=role_set, worker_limit=worker_limit)
+        cand = dict(reg[name], advisor_watch=watch_only, advisor_domain=adv_domain)
+        problem = role_problem(reg, name, cand, want, roles, role_set=role_set, worker_limit=worker_limit, watch_only=watch_only, domain=adv_domain)
         if problem:
             print("SESSION ROLE NOT CHANGED: %s" % problem)
             return
         was = "+".join(session_roles(reg[name], reg, name))
         reg[name]["role"] = want
         reg[name]["roles"] = role_set
-        if worker_limit is not None:
-            reg[name]["worker_limit"] = worker_limit
-        else:
-            reg[name].pop("worker_limit", None)
+        for k, v in (("worker_limit", worker_limit), ("advisor_watch", True if watch_only else None), ("advisor_domain", adv_domain or None), ("lens", lens[0] if lens else None)):
+            if v is not None:
+                reg[name][k] = v
+            else:
+                reg[name].pop(k, None)
         save_json(sessions_path(), reg)
     print("SESSION ROLE: %s now holds [%s] (it held [%s]); its chat reads the new definition as [L1-Role] in its next rules print" % (name, "+".join(role_set), was))
 
