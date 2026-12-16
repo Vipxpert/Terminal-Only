@@ -4362,10 +4362,12 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  " + ln)
         rc = int(res.get("rc") or 0)
         print("  [exit %d | %.1fs]" % (rc, time.time() - t0))
-        if rc != 0:
-            print("  -> exited with code %d: judge it from the output above (some tools use non-zero codes for 'nothing found')." % rc)
         record_run(cmd, rc)
-        return rc == 0
+        if rc != 0:
+            globals()["RUN_FAILED"] = True
+            FAIL_KINDS.add("code")
+            print("  -> exited with code %d: judge it from the output above (some tools use non-zero codes for 'nothing found')." % rc)
+        return rc
     if sandbox:
         args, why = sandbox_args(sandbox, cmd, timeout)
         if args is None:

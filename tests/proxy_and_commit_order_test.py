@@ -121,6 +121,46 @@ def main():
     check("post-edit code @GIT_COMMIT with no @RUN is refused with recovery hint",
           "[COMMIT REFUSED]" in out and "->" in out and "x = 1" in committed_app, (committed_app, out[:1500]))
 
+    # 3. Desk-proxy run_command returns int rc (not bool, since True == 0 is False and False == 0 is True) and sets RUN_FAILED on rc != 0.
+    old_agent = hh.agent_mode
+    had_trusted = hasattr(hh, "TRUSTED")
+    old_trusted = getattr(hh, "TRUSTED", None)
+    old_cur = hh.CURRENT_SESSION
+    old_ready = hh.desk_proxy_ready
+    old_call = hh.desk_proxy_call
+    old_rec = hh.record_run
+    old_rf = hh.RUN_FAILED
+    old_fk = set(hh.FAIL_KINDS)
+    try:
+        hh.agent_mode = lambda: True
+        hh.TRUSTED = {"sandbox": "dummy-container"}
+        hh.CURRENT_SESSION = "s1"
+        hh.desk_proxy_ready = lambda s: True
+        hh.record_run = lambda c, r: None
+        hh.RUN_FAILED = False
+        hh.FAIL_KINDS.clear()
+        hh.desk_proxy_call = lambda s, req, wait_secs=60: {"ok": True, "rc": 0, "out": "ok\n"}
+        rc0 = hh.run_command("echo ok", 30, "bash")
+        check("desk-proxy run_command rc=0 returns int 0 so post-RUN @GIT_COMMIT passes (not COMMIT HELD)",
+              type(rc0) is int and rc0 == 0 and not hh.RUN_FAILED, (type(rc0), rc0, hh.RUN_FAILED))
+        hh.desk_proxy_call = lambda s, req, wait_secs=60: {"ok": True, "rc": 2, "out": "boom\n"}
+        rc2 = hh.run_command("false", 30, "bash")
+        check("desk-proxy run_command rc!=0 returns int rc and sets RUN_FAILED + FAIL_KINDS",
+              type(rc2) is int and rc2 == 2 and hh.RUN_FAILED and "code" in hh.FAIL_KINDS, (type(rc2), rc2, hh.RUN_FAILED, hh.FAIL_KINDS))
+    finally:
+        hh.agent_mode = old_agent
+        if had_trusted:
+            hh.TRUSTED = old_trusted
+        elif hasattr(hh, "TRUSTED"):
+            delattr(hh, "TRUSTED")
+        hh.CURRENT_SESSION = old_cur
+        hh.desk_proxy_ready = old_ready
+        hh.desk_proxy_call = old_call
+        hh.record_run = old_rec
+        hh.RUN_FAILED = old_rf
+        hh.FAIL_KINDS.clear()
+        hh.FAIL_KINDS.update(old_fk)
+
     print("proxy and commit order: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
