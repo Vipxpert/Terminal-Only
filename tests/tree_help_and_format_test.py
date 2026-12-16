@@ -177,6 +177,41 @@ def main():
     check("auto-inserted @TREE sync branch passes @TREE check with 0 stale",
           "2 file(s)" in out_chk and "0 stale" in out_chk, out_chk)
 
+    # 11. @TREE fix deterministically repairs consistent format errors (wrong root, [Section], flattened /file paths, '&' files) preserving descriptions.
+    old_cwd2 = os.getcwd()
+    try:
+        os.chdir(ws)
+        hh.MODE = "nogit"
+        hh.GIT_DIR = None
+        roas_like = [
+            "# /%s/docs/trees/tree_fixme.txt" % proj,
+            "/%s/docs/trees/tree_fixme.txt (Wrong root)" % proj,
+            MID + "[1. Workers Section]",
+            "    " + MID + "/workers/engine.py (Engine desc preserved)",
+            "    " + END + "/workers/sub/solver.py & workers/engine.py (Combined desc)",
+        ]
+        fixed, summary, ferr = hh.tree_fix_file(roas_like)
+        fixed_text = "\n".join(fixed or [])
+        check("@TREE fix repairs wrong root, [Section], flattened /paths, and '&' files while preserving descriptions",
+              ferr is None
+              and fixed[1] == "/" + proj
+              and "/workers" in fixed_text
+              and "engine.py (Engine desc preserved)" in fixed_text
+              and "solver.py (Combined desc)" in fixed_text
+              and hh._tree_format_issues(fixed) == [], (ferr, summary, fixed_text))
+
+        # 12. @TREE fix refuses cleanly when a flattened path does not exist on disk (no guessing).
+        missing_tree = [
+            "# /%s/docs/trees/tree_missing.txt" % proj,
+            "/%s/docs/trees/tree_missing.txt (Wrong root)" % proj,
+            END + "/workers/does_not_exist.py (Ghost file)",
+        ]
+        _, _, ferr2 = hh.tree_fix_file(missing_tree)
+        check("@TREE fix refuses cleanly when flattened path is missing on disk",
+              bool(ferr2) and "missing/ambiguous" in ferr2, ferr2)
+    finally:
+        os.chdir(old_cwd2)
+
     print("tree help and format: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

@@ -1025,12 +1025,15 @@ def parse_payload(txt):
                 P["probes"].append("/%s | Lines | 1-200" % path)
         elif d == "TREE":
             raw_arg = arg.strip()
-            m_sub = re.match(r"^(sync|check)\s+(.*)$", raw_arg, re.I)
+            m_sub = re.match(r"^(sync|check|fix)\s+(.*)$", raw_arg, re.I)
             sub = m_sub.group(1).lower() if m_sub else ""
             body = m_sub.group(2).strip() if m_sub else raw_arg
             parts = [x.strip() for x in body.split("|") if x.strip()]
             if not parts:
-                P["warnings"].append("@TREE needs a path or subcommand: '@TREE /file.py', '@TREE sync /file.py [| prune]', or '@TREE check /docs/trees/tree_master.txt'")
+                P["warnings"].append("@TREE needs a path or subcommand: '@TREE /file.py', '@TREE sync /file.py [| prune]', '@TREE check /docs/trees/tree_master.txt', or '@TREE fix /docs/trees/tree_master.txt'")
+            elif sub == "fix":
+                tf = parts[0].lstrip("/")
+                P["ops"].append({"type": "tree_fix", "file": tf, "scope": "TOP", "label": "Fix canonical tree format for /" + tf})
             elif sub == "sync":
                 src = parts[0].lstrip("/")
                 rest = parts[1:]
@@ -1530,7 +1533,7 @@ def tree_sync_reminder(changed, pre):
         for rel, iss in fmt_warns:
             for idx, label, why in iss[:8]:
                 print("  /%s:L%d: %s\n      -> %s" % (rel, idx + 1, label[:100], why))
-        print("  -> fix the tree format (canonical /<project> -> /<folder> -> bare filename; or run '@TREE check /docs/trees/<tree>.txt').")
+        print("  -> fix the tree format (run '@TREE fix /docs/trees/<tree>.txt' to auto-repair consistent format errors, or '@TREE check /docs/trees/<tree>.txt').")
     if CURRENT_SESSION and os.path.isfile(TREE_MASTER) and _tree_can_touch(CURRENT_SESSION):
         reg = load_json(sessions_path(), {}) or {}
         rec = reg.get(CURRENT_SESSION)
@@ -1774,6 +1777,17 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "OK", "%d line(s) removed, from line %d" % (len(gone), gone[0] + 1)
             else:
                 op["status"], op["detail"] = "OK", "line %d now: %s" % (at[0] + 1, shown if len(shown) <= 110 else shown[:110] + "...")
+        elif op["type"] == "tree_fix":
+            if text is None:
+                op["status"], op["detail"] = "MISMATCH", "tree file does not exist: /" + rel
+            else:
+                fixed, summary, ferr = tree_fix_file(text.split("\n"))
+                if ferr:
+                    op["status"], op["detail"] = "MISMATCH", ferr
+                else:
+                    cur[rel] = "\n".join(fixed)
+                    touch(rel)
+                    op["status"], op["detail"] = "OK", summary
         elif op["type"] == "tree_sync":
             src = safe_rel(op.get("src") or "")
             stext = load(src) if src else None
@@ -4920,6 +4934,154 @@ def tree_find_file(rel):
         if any(p == target for p in paths.values()):
             return t.replace("\\", "/")
     return None
+
+
+def tree_fix_file(lines):
+    """Deterministically repair consistent tree format errors (wrong root, tabs/guide-bars/connectors, [Section] wrappers, flattened leading-/ file paths, and '&'-combined file nodes) while preserving every description and child symbol; refuses when any flattened/combined path is missing on disk. -> (fixed_lines, summary, err)."""
+    proj = "/" + project_name()
+    headers = []
+    idx = 0
+    while idx < len(lines) and (not lines[idx].strip() or lines[idx].lstrip().startswith("#")):
+        headers.append(lines[idx])
+        idx += 1
+    body = [ln.replace("\t", "    ") for ln in lines[idx:]]
+    # Normalize ASCII connectors and vertical guide bars first
+    norm = sanitize_tree("docs/trees/_tmp.txt", "\n".join(body)).split("\n")
+    # Build generic parsed tree of body lines
+    root_line_idx = next((k for k, ln in enumerate(norm) if ln.strip()), -1)
+    if root_line_idx < 0:
+        return None, "", "tree file has no root node"
+    root_raw = norm[root_line_idx].strip()
+    changes = []
+    if root_raw.startswith("/") and tree_key(root_raw) != proj:
+        changes.append("root -> " + proj)
+    elif not root_raw.startswith("/"):
+        return None, "", "unrecognized root line '%s' (expected %s); cannot auto-fix safely" % (root_raw[:60], proj)
+
+    # Parse remaining lines into a hierarchy preserving indent, label, and children
+    raw_root = {"ind": -1, "label": proj, "children": []}
+    stack = [raw_root]
+    for ln in norm[root_line_idx + 1:]:
+        if not ln.strip():
+            continue
+        ind = indent_of(ln)
+        _, label = tree_split(ln)
+        if not label:
+            continue
+        node = {"ind": ind, "label": label, "children": []}
+        while len(stack) > 1 and ind <= stack[-1]["ind"]:
+            stack.pop()
+        stack[-1]["children"].append(node)
+        stack.append(node)
+
+    # Unwrap top-level [Section] brackets whose children are flattened leading-/ file paths
+    unwrapped = []
+    for ch in raw_root["children"]:
+        head = ch["label"].split(" (", 1)[0].strip()
+        if head.startswith("[") and head.endswith("]") and ch["children"] and all(tree_key(c["label"]).startswith("/") for c in ch["children"]):
+            changes.append("unwrapped " + head[:30])
+            unwrapped.extend(ch["children"])
+        else:
+            unwrapped.append(ch)
+
+    # Group any flattened leading-/ file paths or '&'-combined file nodes under canonical /folder nodes
+    dir_buckets = {}   # rel_dir -> {"label": "/dir", "children": [...]}
+    top_nodes = []     # preserves order of canonical top-level nodes and newly created dir buckets
+    ambiguous = []
+
+    def add_file_to_bucket(rel_path, desc, children):
+        rel_path = rel_path.replace("\\", "/").lstrip("/")
+        if not os.path.isfile(rel_path):
+            ambiguous.append("/" + rel_path + " (file not found on disk)")
+            return
+        d_rel = os.path.dirname(rel_path)
+        fname = os.path.basename(rel_path)
+        flabel = ("%s %s" % (fname, desc)).strip() if desc else fname
+        fnode = {"label": flabel, "children": children}
+        if not d_rel:
+            top_nodes.append(fnode)
+            return
+        if d_rel not in dir_buckets:
+            b = {"label": "/" + d_rel, "children": []}
+            dir_buckets[d_rel] = b
+            top_nodes.append(b)
+        dir_buckets[d_rel]["children"].append(fnode)
+
+    def _split_desc(label):
+        if " (" in label:
+            h, rest = label.split(" (", 1)
+            return h.strip(), "(" + rest
+        return label.strip(), ""
+
+    def walk_canonical(node, cur_dir):
+        head, desc = _split_desc(node["label"])
+        key = tree_key(node["label"])
+        # '&'-combined files inside a canonical folder
+        if " & " in key and not key.startswith("/") and any(tree_file_name(p.strip().split("/")[-1], cur_dir) for p in key.split(" & ")):
+            out = []
+            for p in [x.strip().lstrip("/") for x in key.split(" & ") if x.strip()]:
+                full = (cur_dir + "/" + p).lstrip("/") if "/" not in p else p
+                if not os.path.isfile(full):
+                    ambiguous.append("/" + full + " (from '&'-combined node, not found on disk)")
+                    return []
+                out.append({"label": ("%s %s" % (os.path.basename(full), desc)).strip() if desc else os.path.basename(full), "children": node["children"]})
+            changes.append("split '&' node")
+            return out
+        sub_dir = cur_dir
+        if key.startswith("/"):
+            path = key[len(proj):] if key == proj or key.startswith(proj + "/") else key
+            segs = [s for s in path.split("/") if s]
+            sub_dir = "/".join(segs) if len(segs) != 1 or not cur_dir else cur_dir + "/" + segs[0]
+            sub_dir = sub_dir.strip("/")
+        new_kids = []
+        for c in node["children"]:
+            new_kids.extend(walk_canonical(c, sub_dir))
+        return [{"label": node["label"], "children": new_kids}]
+
+    for ch in unwrapped:
+        head, desc = _split_desc(ch["label"])
+        key = tree_key(ch["label"])
+        if key.startswith("/") and " & " in key:
+            parts = [x.strip() for x in key.split(" & ") if x.strip()]
+            base_dir = os.path.dirname(parts[0].lstrip("/")) if parts else ""
+            for p in parts:
+                rp = p.lstrip("/") if p.startswith("/") or "/" in p else ((base_dir + "/" + p).lstrip("/"))
+                add_file_to_bucket(rp, desc, ch["children"])
+            changes.append("split & regrouped '&' files")
+            continue
+        if key.startswith("/"):
+            path = key[len(proj):] if key == proj or key.startswith(proj + "/") else key
+            segs = [s for s in path.split("/") if s]
+            if segs and tree_file_name(segs[-1], "/".join(segs[:-1])) and not os.path.isdir("/".join(segs)):
+                add_file_to_bucket("/".join(segs), desc, ch["children"])
+                changes.append("grouped /" + "/".join(segs))
+                continue
+            # Existing canonical folder node: register in dir_buckets so later flattened files merge into it
+            d_rel = "/".join(segs).strip("/")
+            fixed_list = walk_canonical(ch, "")
+            for fn in fixed_list:
+                if d_rel and d_rel not in dir_buckets:
+                    dir_buckets[d_rel] = fn
+                top_nodes.append(fn)
+            continue
+        top_nodes.extend(walk_canonical(ch, ""))
+
+    if ambiguous:
+        return None, "", "cannot auto-fix safely — missing/ambiguous path(s): " + "; ".join(ambiguous[:5])
+
+    rendered = headers + [proj]
+    def emit(children, prefix):
+        for k, c in enumerate(children):
+            conn = T_END if k == len(children) - 1 else T_MID
+            rendered.append("%s%s%s" % (prefix, conn, c["label"]))
+            emit(c["children"], prefix + "    ")
+    emit(top_nodes, "")
+
+    leftover = _tree_format_issues(rendered)
+    if leftover:
+        return None, "", "auto-fix left %d format issue(s) (first at L%d: %s) — fix manually" % (len(leftover), leftover[0][0] + 1, leftover[0][2])
+    summary = "canonicalized tree (%s)" % (", ".join(dict.fromkeys(changes)) if changes else "connectors/indentation normalized")
+    return rendered, summary, None
 
 
 def _tree_insert_new_file(tree_lines, target, file_desc=""):
@@ -23766,6 +23928,7 @@ def print_card(shell, workspace):
   @TREE /<file> [| <scope>]                       prints a canonical tree skeleton for that code file (ASCII |-- / \\-- connectors, normalized to space-indented box glyphs by the harness)
   @TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]   programmatically inserts/syncs a file's folder branch, classes (->), functions (()), and layered # Stage comments into a valid tree (refuses broken-format trees); add optional 'file: <desc>', '<Symbol>: <desc>', or '# Stage ... | <desc>' lines right underneath (no spaces/connectors to write; ends at next @ or @END_TREE); '| prune' deletes confirmed-gone nodes (asks the user to confirm)
   @TREE check /docs/trees/<tree>.txt              runs the drift and format check (same as @PROBE /<tree> | Check)
+  @TREE fix /docs/trees/<tree>.txt                deterministically repairs consistent format errors (wrong root, connectors/tabs, [Section] wrappers, flattened leading-/ file paths, '&'-combined files) while preserving all descriptions; refuses if any path is missing/ambiguous
   @TREE /docs/trees/<tree>.txt | <node or TOP> | <depth>   views the tree (same as @PROBE /<tree> | Tree | ...)
   @PROBE /<file> | Refs | <scope>                 what a scope uses: each project name with its use lines and definition site, plus external calls
   @XREF <symbol>                                  whole-word references across the repo, definitions first

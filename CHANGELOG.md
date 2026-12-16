@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Trees — `@TREE fix` deterministic format repair**: added `@TREE fix /docs/trees/<tree>.txt` (`tree_fix_file()`) to deterministically repair consistent tree format errors (wrong root, tabs/guide-bars/connectors, `[Section]` wrappers, flattened leading-`/` file paths, and `&`-combined file nodes) while preserving every description and child symbol; refuses without guessing if any flattened/combined path is missing on disk.
+
 - **Multi-session safety & noise reduction**:
   - **Vertical tree `# tree-scope:`**: `check_tree()` now reads an optional `# tree-scope: <globs>` header in vertical `docs/trees/tree_*.txt` files so `[UNDOCUMENTED]` only flags files inside that domain's scope.
   - **Session-to-branch pinning (`[BRANCH MISMATCH]`)**: claiming `@SCOPE` records the session's expected branch; `@GIT_COMMIT` and `@GIT_PUSH` now refuse committing/pushing onto another session's `trust/*` checkpoint branch or a diverged branch.
