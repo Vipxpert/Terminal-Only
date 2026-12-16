@@ -51,6 +51,7 @@ def main():
     git("add", "-A")
     git("commit", "-qm", "init")
     a, b = "alpha | fix the alpha feature", "beta | fix the beta feature"
+    run(a, "@WORK_MODE solo")
     out = run(a, "@SCOPE alpha work | src/a/**, src/shared.py", *hunk("/src/shared.py", "x = 0", "x = 1"))
     check("a session shows its own aim under THIS SESSION", "=== THIS SESSION: alpha | aim: fix the alpha feature" in out, out)
     out = run(a, "@SCOPE_END")
@@ -65,7 +66,9 @@ def main():
     run(c, "@SCOPE gamma | src/c.py", *hunk("/src/c.py", "x = 0", "x = 3"))
     run(c, "@SCOPE gamma narrowed | src/c/**")
     out = run(d, "@SCOPE delta | src/c.py", *hunk("/src/c.py", "x = 3", "x = 4"))
-    check("editing a file with another session's uncommitted work warns", "[SHARED FILE] /src/c.py" in out and "gamma" in out, out)
+    with open(os.path.join(WS, "src/c.py")) as fh:
+        c_text = fh.read()
+    check("editing a file with another session's uncommitted work is refused", "[SHARED FILE] /src/c.py" in out and "gamma" in out and "@GIT_WORKTREE" in out and "x = 3" in c_text and "x = 4" not in c_text, out)
     out = run(d, *commit("feat: delta", "src/c.py"))
     check("committing another active session's uncommitted work is refused", "gamma" in out and "[COMMITTED]" not in out, out)
     out = run(d, "@RUN python \"" + HARNESS + "\" --workspace . --release gamma")

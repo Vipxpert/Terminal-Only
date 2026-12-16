@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git,scopes): preflight foreign-session uncommitted edits across all @GIT_COMMIT blocks before the first commit runs, and refuse same-checkout edits to files with another active session's uncommitted changes (steering parallel work to @GIT_WORKTREE)
 - fix(swarm): a leader's @PING now reports a worker whose loop process has exited as ended instead of telling the leader to keep waiting
 - fix(antigravity,tests): return pass/fail from the desk-tab sandbox proxy so trailing @GIT_COMMIT sees passed runs, and default attach_edit_normal_test / sandbox_worktree_git_test to the repo's harness.py in sandboxes without ~/.llm_harness
 - fix(rules): @RULES now reports harness-expanded advisory rules (such as R-output-limit in Claude Code) as "expanded by the harness" instead of "not expanded"

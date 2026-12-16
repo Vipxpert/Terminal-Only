@@ -3687,6 +3687,22 @@ def run_git_ops(ops):
             if rel and os.path.exists(rel) and run_git(["check-ignore", "-q", "--", rel])[0] == 0 and run_git(["ls-files", "--error-unmatch", "--", rel])[0] != 0:
                 print("  [COMMIT REFUSED] /%s is ignored by .gitignore and not tracked, so '%s' could not commit it. Nothing was committed. -> add a '!' line to .gitignore or drop the path, then resend" % (rel, op["msg"][:80]))
                 return False
+    # Comment (order): check cross-session uncommitted edits across every @GIT_COMMIT before the first commit or @GIT_FOLD runs, so a later blocked block cannot create and roll back an earlier clean commit
+    if CURRENT_SESSION and commits:
+        foreign = []
+        seen_foreign = set()
+        for op in commits:
+            for p in op["paths"]:
+                rel = MEMORY_FILES.get(p.strip().replace("\\", "/").lstrip("/")) or safe_rel(p)
+                if not rel or rel in seen_foreign:
+                    continue
+                who = foreign_uncommitted(rel)
+                if who:
+                    seen_foreign.add(rel)
+                    foreign.append((rel, who))
+        if foreign:
+            print("  [COMMIT REFUSED] these paths hold uncommitted changes from other active sessions, and committing them would take that work along: %s (they commit theirs, hand it over, or the user runs --release). Nothing was committed." % "; ".join("%s: %s" % (p, ", ".join(n + chat_link(n) for n in s)) for p, s in foreign))
+            return False
 
     def fail(msg):
         print("  [FAILED] " + msg)
@@ -8182,10 +8198,14 @@ def guard_ops(P):
             if rel and P["session"] and not own_scope_covers(P["session"], rel) and not stray_file(op, rel):
                 op["blocked"] = "outside this session's write scope: claim it with @SCOPE <aim> | <paths> (a claim in the same script runs before the changes) and resend; when nothing in this script was applied, send @REDO <this script's number> with the @SCOPE line corrected instead of resending it whole"
                 break
+            # Comment (decision): two sessions editing the same file in one checkout (even via disjoint sub-file scopes) mutually deadlock file-level git commits via foreign_uncommitted; refuse before dirty edits mix and steer parallel work to @GIT_WORKTREE
             others = foreign_uncommitted(rel) if rel and P["session"] else []
-            if others and rel not in warned:
-                warned.add(rel)
-                print("  [SHARED FILE] /%s holds uncommitted changes from session %s: your edit lands in the same file, and you cannot commit it until they commit or hand theirs over." % (rel, ", ".join(others)))
+            if others:
+                if rel not in warned:
+                    warned.add(rel)
+                    print("  [SHARED FILE] /%s holds uncommitted changes from session %s: editing it in the same checkout deadlocks commits (use @GIT_WORKTREE add <branch> for parallel work, or wait until they commit, hand it over, or the user runs --release)." % (rel, ", ".join(others)))
+                op["blocked"] = "holds uncommitted changes from session %s: editing it in the same checkout deadlocks commits; use @GIT_WORKTREE add <branch> for parallel work, or wait until they commit, hand it over, or the user runs --release" % ", ".join(others)
+                break
     # Comment (invariant): file changes of one script are applied together or not at all, so a refusal never leaves a half-patched set of files that a later @RUN would run against
     if any(op.get("blocked") for op in P["ops"]):
         for op in P["ops"]:
