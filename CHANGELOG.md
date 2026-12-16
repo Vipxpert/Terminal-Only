@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(playbooks): Step 7 of playbooks/review.txt now defaults to a cold self-audit in the same chat and never emits an unasked manual @SPLIT review during wrap-up (automated | run <host> swarm reviews and user-requested reviews keep the blind-brief rule)
 - fix(scopes,git): run @SCOPE_END and @SESSION_END after deferred @GIT_COMMIT blocks (moved after edits or placed after @RUN) so an edit + commit + release script no longer triggers [RELEASE REFUSED] before its own commit runs
 - fix(git,scopes): preflight foreign-session uncommitted edits across all @GIT_COMMIT blocks before the first commit runs, and refuse same-checkout edits to files with another active session's uncommitted changes (steering parallel work to @GIT_WORKTREE)
 - fix(swarm): a leader's @PING now reports a worker whose loop process has exited as ended instead of telling the leader to keep waiting
