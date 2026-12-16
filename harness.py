@@ -21035,9 +21035,49 @@ def layer_brief_reason(conds):
     return next((why[c] for c in LAYER_SIGNALS if why.get(c)), "") if pos["at"] == "full" else ""
 
 
+CASE_ASPECTS = {"advisor": "ui-design", "knowledge": "task-stage", "handover": "task-stage", "plan": "task-stage", "done": "task-stage"}
+
+
+def layer_core_case_skill(rules_text=None):
+    """Built-in layered skill 'case' from workflow_commands.txt's ## Cases so situational cases live in [L1-Layered] and open/fold via @RULE_GO instead of the legacy [L1-Cases] / @HELP CASE path."""
+    cases = l1_cases(rules_text)
+    if not cases:
+        return None
+    kids = {}
+    for n, p, t, b in cases:
+        if p != "top":
+            kids.setdefault(p, []).append((n, t, b))
+    rules = []
+    for n, p, t, b in cases:
+        if p != "top":
+            continue
+        ex = {"when": {"words": t}, "go": "open"}
+        if n in CASE_ASPECTS:
+            ex["aspect"] = CASE_ASPECTS[n]
+        layers, done = [{"id": "trigger", "text": "", "exits": [ex]}], set()
+
+        def add(lid, body, parent, depth):
+            done.add(lid)
+            ly = {"id": lid, "text": body, "retain": True, "exits": []}
+            layers.append(ly)
+            for kn, kt, kb in kids.get(parent, []):
+                if kn not in done and depth < 8:
+                    ly["exits"].append({"when": {"words": kt}, "go": kn})
+                    add(kn, kb, kn, depth + 1)
+            if depth:
+                ly["exits"].append({"when": {"words": "this part is handled"}, "go": "back"})
+
+        add("open", b, n, 0)
+        rules.append({"id": n, "kind": "case", "layers": layers, "exits": [{"when": {"words": "the situation is handled"}, "go": "first"}]})
+    return {"id": "case", "builtin": True, "rules": rules} if rules else None
+
+
 def layer_skills_active():
-    """The layered skills whose rules join this session's rules print: a skill folder with a layers.json that passes the checks, approved by the owner as it is now, with no tags or a tag of this session. -> [layered skill, its id the folder's name]."""
+    """The layered skills whose rules join this session's rules print: the built-in 'case' skill from workflow_commands.txt plus every skill folder with a valid, owner-approved layers.json matching this session's tags. -> [layered skill, its id the folder's name]."""
     tags, out = layer_tags_now(), []
+    core_cases = layer_core_case_skill()
+    if core_cases:
+        out.append(core_cases)
     for r in skills_all()[0]:
         lj, _ = layer_skill_read(r["dir"])
         if lj is None:
@@ -21237,7 +21277,7 @@ def layered_skill_rules():
             ids = [l["id"] for l in r["layers"]]
             out.append(("[%s]" % key, "(layer %s, %d of %d%s) %s%s" % (new["at"], ids.index(new["at"]) + 1, len(ids), ("; " + new["why"]) if new.get("why") else "", " || ".join(texts), (" | when one of these holds, send @RULE_GO %s <n> | <why>: %s" % (key, layer_words_list(words))) if words else "")))
     if waiting:
-        out.insert(0, ("[L1-Layered]", "layered skills: when one of these holds, send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it: " + " | ".join(waiting)))
+        out.insert(0, ("[L1-Layered]", "layered rules: when one of these holds, send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it: " + " | ".join(waiting)))
     return out
 
 
@@ -21296,6 +21336,11 @@ def layer_rule_go(op, key, r, src_skill_id=""):
         layer_fan_out(fired, src_skill_id, op["why"])
     if r.get("kind") == "note" and not new.get("off") and layer_view(r, new)[0]:
         print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
+    if r.get("kind") == "case" and not new.get("off") and new.get("at") != r["layers"][0]["id"]:
+        texts = layer_view(r, new)[0]
+        if texts:
+            working_set_add("cases", [r["id"] if new["at"] == "open" else new["at"]])
+            print_named_syntax(texts[-1], None)
 
 
 SESSION_GAP = {}
@@ -21363,9 +21408,6 @@ def print_footer_body(state):
         rules = [(t, b) for t, b in rules if t.lower() not in _without]
         if _my_rec is not None and _roles:
             rules.append(("[L1-Role]", role_rule(_my_rec, _roles, _all_reg, CURRENT_SESSION)))
-        index = case_index(l1_cases(rules_text))
-        if index:
-            rules.append(("[L1-Cases]", index))
         rules += expanded_rules(rules_text)
     except OSError:
         print("=== L1 CONTRACT: workflow_commands.txt not found next to harness.py (%s); no standing rules printed ===" % SELF_DIR)

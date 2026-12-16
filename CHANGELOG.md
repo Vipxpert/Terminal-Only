@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Layered rules — built-in `case/*` rules replace `[L1-Cases]`**: migrated `workflow_commands.txt`'s `## Cases` (`advisor`, `knowledge`, `handover`, `coordination`, `plan`, `done` and their sub-cases) onto the built-in `case` layered skill (`layer_core_case_skill()`) inside `[L1-Layered]`, grouped under canonical aspects (`task-stage`, `ui-design`), so chats open, advance into sub-cases, receive named command syntax, and fold cases back with `@RULE_GO` instead of the legacy `[L1-Cases]` / `@HELP CASE` path (`@HELP CASE <name>` stays as a backwards-compatible alias).
+
 - **Trees — `@TREE fix` deterministic format repair**: added `@TREE fix /docs/trees/<tree>.txt` (`tree_fix_file()`) to deterministically repair consistent tree format errors (wrong root, tabs/guide-bars/connectors, `[Section]` wrappers, flattened leading-`/` file paths, and `&`-combined file nodes) while preserving every description and child symbol; refuses without guessing if any flattened/combined path is missing on disk.
 
 - **Multi-session safety & noise reduction**:
