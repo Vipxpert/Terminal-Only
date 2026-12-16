@@ -9081,6 +9081,9 @@ def desk_open(session, ws):
     # Comment (decision): a test run on the owner's Windows machine (sent from the desk) opened real tabs again and again (2026-12-10); the suite runner sets LLM_HARNESS_NO_REAL_TABS, and no tab or window opens under it
     if no_real_tabs():
         return None
+    # Comment (decision): inside Antigravity's Windows sandbox, Explorer COM and wt fail and CREATE_BREAKAWAY_FROM_JOB is denied, so spawning a console here flashes and dies when harness.py exits (2026-12-16); the outside-sandbox PreInvocation hook (--new-turn) opens the desk tab instead
+    if os.environ.get("LLM_HARNESS_AGENT") == "antigravity" and "--new-turn" not in sys.argv[1:]:
+        return None
     cmd = [sys.executable, os.path.abspath(__file__), "--workspace", ws, "--desk", session]
     env = {k: v for k, v in os.environ.items() if k not in DESK_AGENT_ENV}
     def _wait_tab(timeout=8, proc=None):
@@ -18629,19 +18632,34 @@ def new_turn_cli():
         return
     hid = host_session_id()
     os.makedirs(HARNESS_DIR, exist_ok=True)
+    def _ensure_antigravity_desk(sess):
+        # Comment (decision): Antigravity's PreInvocation hook runs outside the terminal sandbox, where Windows Terminal and Explorer COM work and child tabs survive; open the chat's desk tab here on both turn start and continues (2026-12-16)
+        if os.environ.get("LLM_HARNESS_AGENT") == "antigravity" and sess and desk_available() and desk_follow_on():
+            rec = load_json(desk_tab_path(sess), {}) or {}
+            if not desk_tab_alive(rec):
+                try:
+                    desk_open(sess, os.getcwd())
+                except Exception:
+                    pass
+
+    continued = False
     with state_lock():
         data = load_json(agent_turn_path(), {}) or {}
         t = data.setdefault("hosts", {}).setdefault(hid, {"turn": 0, "events": []})
         # Comment (decision): --last-only compares with the previous event alone, for a host whose prompt key repeats when the user repeats a prompt (Antigravity keys a prompt by the user's input, so a second "yes" later in the chat must still brief)
         seen = t.get("events", [])[-1:] if "--last-only" in args else t.get("events", [])
         if event and event in seen:
-            print("AGENT TURN %d continues (event %s was already counted)" % (t.get("turn", 0), event))
-            return
-        t["turn"] = t.get("turn", 0) + 1
-        t["turn_at"] = time.time()
-        if event:
-            t["events"] = (t.get("events", []) + [event])[-50:]
-        save_json(agent_turn_path(), data)
+            continued = True
+        else:
+            t["turn"] = t.get("turn", 0) + 1
+            t["turn_at"] = time.time()
+            if event:
+                t["events"] = (t.get("events", []) + [event])[-50:]
+            save_json(agent_turn_path(), data)
+    if continued:
+        print("AGENT TURN %d continues (event %s was already counted)" % (t.get("turn", 0), event))
+        _ensure_antigravity_desk(t.get("session"))
+        return
     session_surgery_chat(hid, t.get("session"))
     brings = ("briefs the full standing rules once" if not compact_on() else
               "brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH" if experimental_context() else
@@ -18669,6 +18687,7 @@ def new_turn_cli():
             pass
         finally:
             globals()["USER_RUNS_ROOM"] = None
+        _ensure_antigravity_desk(t["session"])
 
 def turn_end_cli():
     """Host-hook command: harness.py --workspace <folder> --turn-end. The host's end-of-turn hook (Claude Code's Stop) marks the chat's prompt turn ended, so its desk tab shows it done and waiting for the user instead of working."""

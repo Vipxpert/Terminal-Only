@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity,desk): open the desk tab from the outside-sandbox PreInvocation hook (--new-turn) instead of spawning a sandbox-trapped console window that dies on script exit
 - fix(antigravity): the prompt hook adds the project's .git/llm_harness state folder to the app's sandbox Allow rules, so a git project's first harness call is no longer refused
 - fix(lock): a state lock the system refuses to open is reported at once as a permission problem, not after 30s as 'another harness run holds it'
 
