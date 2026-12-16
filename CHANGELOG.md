@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a waiting --trust review reloads automatically whenever new commits land on the checkpoint branch, and @DESK preserves Windows backslashes in command arguments
 - feat(antigravity,desk): trusted Antigravity chats proxy Docker sandbox @RUN and checkpoint-branch @GIT_COMMIT / [MEMORY] commits through their live outside-sandbox desk tab, so Antigravity keeps its Windows sandbox on while still getting Docker sandboxes and git commits
 - fix(trust): --trust review keep and discard now auto-commit dirty .llm_harness/ project memory before switching back to the base branch, so notes edited by a sandboxed Antigravity chat do not block checkout
 - fix(antigravity,desk): trust a fresh (<20s) desk heartbeat inside Antigravity's sandbox where tasklist cannot see host PIDs, and default Antigravity --trust to --no-sandbox so Docker Desktop is not launched from inside the sandbox

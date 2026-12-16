@@ -9646,6 +9646,34 @@ def desk_review_choices(text):
     return out
 
 
+def git_head_stamp(ws):
+    """Fast, zero-subprocess fingerprint of a git repo's current HEAD (branch + commit SHA) so a waiting --trust review reloads whenever a new commit lands."""
+    try:
+        gd = os.path.join(ws, ".git")
+        if os.path.isfile(gd):
+            txt = open(gd, encoding="utf-8", errors="replace").read().strip()
+            if txt.startswith("gitdir:"):
+                gd = os.path.normpath(os.path.join(ws, txt.split(":", 1)[1].strip()))
+        head_p = os.path.join(gd, "HEAD")
+        if not os.path.isfile(head_p):
+            return ""
+        head = open(head_p, encoding="utf-8", errors="replace").read().strip()
+        if head.startswith("ref:"):
+            ref = head.split(":", 1)[1].strip()
+            ref_p = os.path.join(gd, *ref.split("/"))
+            if os.path.isfile(ref_p):
+                return ref + ":" + open(ref_p, encoding="utf-8", errors="replace").read().strip()
+            pk = os.path.join(gd, "packed-refs")
+            if os.path.isfile(pk):
+                for ln in open(pk, encoding="utf-8", errors="replace"):
+                    parts = ln.strip().split()
+                    if len(parts) == 2 and parts[1] == ref:
+                        return ref + ":" + parts[0]
+        return head
+    except OSError:
+        return ""
+
+
 def desk_review_rows(item):
     """A waiting --trust review in the desk tab: its listing, made by a run that only lists, and the keys that answer it right there."""
     # Comment (decision): the owner found y and then p at the review's own prompt one step too many (2026-12-10); the tab lists the review itself and takes the choice as one key
@@ -9684,7 +9712,9 @@ def desk_send_cmd(P, args):
     """@DESK <harness options>: a harness command the chat used to hand the user (--trust review, --trust <session>, --agent-allow and the like) opens in its desk tab, where the user runs it as them with y. -> True when it went there."""
     import shlex
     try:
-        argv = shlex.split(args)
+        # Comment (constraint): shlex.split defaults to posix=True, which strips backslashes from Windows paths like E:\Work\Me\llm_harness (backlog 2026-12-13); posix=False on Windows keeps backslashes and we strip matching outer quotes
+        raw_argv = shlex.split(args, posix=(os.name != "nt"))
+        argv = [a[1:-1] if os.name == "nt" and len(a) >= 2 and a[0] == a[-1] and a[0] in ("'", '"') else a for a in raw_argv]
     except ValueError as e:
         argv, err = [], str(e)
     else:
@@ -10675,16 +10705,25 @@ def desk_entries(session, ws, cache):
         # Comment (decision): the runner opens its live file before it writes its claim, so the first look found a live file with no claim, dropped the starting mark and showed WAITS FOR YOU again, and the bar went yellow, blue, yellow, blue (the owner, 2026-12-12); the mark now goes only once the run has a result
         elif res.get("state") not in (None, "waiting"):
             starting.pop(item["id"], None)
+        # Comment (decision): a waiting --trust review queued at commit 1 stayed cached while commits 2 and 3 landed, so the desk showed 1 commit and merged 3 (backlog 2026-12-13); track HEAD via .git files (zero subprocesses) and reload the review whenever HEAD moves
+        rev_head = None
+        if state == "waiting" and item.get("argv") and desk_is_review(item):
+            rev_head = git_head_stamp(item.get("ws") or ws)
+            if key in cache and cache.get(("rev_head", key)) != rev_head:
+                cache.pop(key, None)
         if key not in cache:
             if item.get("argv"):
                 base_rows = desk_cmd_rows(item)
                 if state == "waiting" and desk_is_review(item) and cache.get("_async_review"):
                     # Comment (decision): desk_review_rows runs a git subprocess (1-3s) which froze the desk TUI on arrival/restart (2026-12-11); load it in a background thread so keys stay responsive
+                    cache[("rev_head", key)] = rev_head
                     cache[key] = base_rows + [paint("  (loading review...)", "2")]
                     def _load_rev(k=key, it=item, br=base_rows):
                         cache[k] = br + desk_review_rows(it)
                     __import__("threading").Thread(target=_load_rev, daemon=True).start()
                 else:
+                    if state == "waiting" and desk_is_review(item):
+                        cache[("rev_head", key)] = rev_head
                     cache[key] = base_rows + (desk_review_rows(item) if state == "waiting" and desk_is_review(item) else [])
             else:
                 cache[key] = desk_preview(item.get("script") or "", item.get("ws") or ws)
