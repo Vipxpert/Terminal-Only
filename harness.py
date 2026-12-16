@@ -2593,6 +2593,8 @@ def user_runs_line(mark_seen=True):
         alt_key = os.path.normcase(os.path.abspath("."))
         if alt_key not in keys:
             keys.append(alt_key)
+        # Comment (decision): claiming an unclaimed session from a new host replayed dozens of already-seen desk runs from the prior chat and blew past the output limit (2026-12-16); runs seen before this chat claimed the session are skipped, while unseen runs from while it was unclaimed still show
+        claimed_at = float(((load_json(sessions_path(), {}) or {}).get(CURRENT_SESSION) or {}).get("claimed_at") or 0) if CURRENT_SESSION else 0.0
         fresh = []
         seen_ids = set()
         for k in keys:
@@ -2603,6 +2605,8 @@ def user_runs_line(mark_seen=True):
                     m_id = re.search(r"script (\d+-[0-9a-f]+)", r.get("what") or "")
                     if m_id:
                         seen_ids.add(m_id.group(1))
+                elif claimed_at and r.get("seen") and float(r.get("at") or 0) < claimed_at:
+                    continue
                 elif time.time() - float(r.get("at") or 0) < 86400:
                     fresh.append(r)
                     m_id = re.search(r"script (\d+-[0-9a-f]+)", r.get("what") or "")
@@ -6325,18 +6329,23 @@ def touch_session(P):
         claimed = False if P.get("unclaimed_now") else rec.pop("unclaimed", False)
         if claimed:
             rec["link_asked"] = False
+            rec["claimed_at"] = time.time()
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
         # Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)
         if not rec.get("unclaimed"):
             h = rec.pop("handoff", None)
             if h:
                 print("=== HANDOFF FACTS (seen by the harness when %s's work came to this chat): %s ===" % (h.get("by", "?"), h.get("text", "")))
-                # Comment (decision): the brief describes the checkout at the handoff, so commits made since are named, and the claiming chat checks them before trusting the brief
+                # Comment (decision): the brief describes the checkout at the handoff, so commits made since are named with their oneline subjects right here, because auto-shell chats cannot run raw git log (2026-12-16)
                 now, br = run_git(["rev-parse", "HEAD"]), run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
                 if h.get("head") and now[0] == 0 and now[1] != h["head"]:
                     rc, n, _ = run_git(["rev-list", "--count", "%s..HEAD" % h["head"]])
                     moved = "%s new commit(s) on %s" % (n, br) if rc == 0 and br == h.get("branch") else "the checkout moved from %s at %s to %s at %s" % (h.get("branch"), h["head"][:7], br, now[1][:7])
                     print("=== SINCE THE HANDOFF: %s; check them before trusting the brief ===" % moved)
+                    lrc, lout, _ = run_git(["log", "--oneline", "-n", "10", "%s..HEAD" % h["head"]])
+                    if lrc == 0 and lout:
+                        for ln in lout.splitlines():
+                            print("  " + ln)
         SESSION_GAP["prev"], SESSION_GAP["now"] = rec.get("last_script"), P["id"]
         rec["last_active"], rec["last_script"] = time.time(), P["id"]
         rec["runs"] = rec.get("runs", 0) + 1
@@ -6750,8 +6759,9 @@ def wait_inbox(me, secs):
     met_checked, met = 0.0, []
     # Comment (constraint): the background listener kept ending with no message: while another chat replaces sessions.json a read can fail past its retries and give {}, which looked like this session had ended; a session counts as ended only when a registry that did load lacks it on two checks in a row
     absent_before = False
-    # Comment (decision): owner 2026-12-15: the owner pressed y in the desk tab and expected the chat to wake; a desk run of this chat's script records a .done.json, and the inbox wait now ends when one lands after the wait started, so the chat reads the result in its next run's footer
-    started, ran = time.time(), []
+    # Comment (decision): owner 2026-12-15 & 2026-12-16: a desk run (.done.json), a user terminal run (--trust, --trust review, user script in user_runs.json) or a user terminal message (user_messages.json) for this session wakes the inbox wait so the user never has to report it manually
+    started, ran, user_ran, user_said = time.time(), [], [], []
+    host = host_session_id()
     beat_path = inbox_listener_path(me)
     # Comment (decision): owner 2026-12-15: a chat started a second listener while the first still ran, and each later woke it for the same event; a listener that finds a live one for its session ends at once (still inside the chat's turn, so its end wakes nothing) and leaves no WOKE reason
     rec = load_json(beat_path, {}) or {}
@@ -6790,7 +6800,23 @@ def wait_inbox(me, secs):
                                 ran.append(f[len(pre):-len(".done.json")])
                 except OSError:
                     pass
-            if waiting or gone or met or ran or time.time() >= deadline:
+                try:
+                    ur = load_json(user_runs_path(), {}) or {}
+                    keys = [trust_key()]
+                    alt = os.path.normcase(os.path.abspath("."))
+                    if alt not in keys:
+                        keys.append(alt)
+                    for k in keys:
+                        for r in ur.get(k) or []:
+                            if isinstance(r, dict) and r.get("session") in (None, me) and float(r.get("at") or 0) > started and (not host or host not in (r.get("seen") or [])):
+                                user_ran.append(str(r.get("what") or "a terminal command"))
+                    um = load_json(user_messages_path(), {}) or {}
+                    for m in um.get(trust_key()) or []:
+                        if isinstance(m, dict) and m.get("session") == me and float(m.get("at") or 0) > started and (not host or host not in (m.get("seen") or [])):
+                            user_said.append(str(m.get("text") or "")[:80])
+                except OSError:
+                    pass
+            if waiting or gone or met or ran or user_ran or user_said or time.time() >= deadline:
                 break
             time.sleep(0.5)
     finally:
@@ -6802,6 +6828,10 @@ def wait_inbox(me, secs):
         why = "session %s has ended, so the wait stops" % me
     elif ran and not waiting:
         why = "the user ran this chat's script %s at the desk, so the wait ends; its output is in this chat's next run's footer" % ", ".join(ran)
+    elif user_ran and not waiting:
+        why = "the user ran %s at their terminal, so the wait ends; its output is in this chat's next run's footer" % ", ".join(user_ran[:3])
+    elif user_said and not waiting:
+        why = "the user sent a terminal message to %s, so the wait ends; it is in this chat's next run's footer" % me
     elif met and not waiting:
         why = "the wait on %s is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it" % ", ".join(met)
     elif waiting:
@@ -8911,9 +8941,13 @@ def desk_wait(item, secs, ws=None):
 def desk_tab_alive(rec):
     """Whether a desk tab's record belongs to a tab that still runs: its process lives and, once it beats, its last beat is under 20 seconds old."""
     # Comment (decision): after the owner closed every window, a chat's --trust opened no tab (2026-12-10): Windows reuses process ids, so a closed tab's id could name another program; a tab now beats every 5 seconds and a stale beat counts as closed
-    if not (rec.get("pid") and pid_alive(rec["pid"])):
+    if not rec.get("pid"):
         return False
-    return "beat" not in rec or time.time() - float(rec.get("beat") or 0) < 20
+    fresh_beat = "beat" in rec and time.time() - float(rec.get("beat") or 0) < 20
+    # Comment (decision): inside Antigravity's Windows sandbox, tasklist cannot see host PIDs outside the sandbox, so pid_alive returns False even for a live desk tab (2026-12-16); a fresh <20s heartbeat proves the outside-sandbox tab is alive
+    if not pid_alive(rec["pid"]):
+        return fresh_beat and os.environ.get("LLM_HARNESS_AGENT") == "antigravity" and "--new-turn" not in sys.argv[1:]
+    return "beat" not in rec or fresh_beat
 
 
 def desk_beat(session):
@@ -18103,6 +18137,11 @@ def trust_cli():
                 told = True
                 print("  [NO SANDBOX] this project is on a network drive (%s), which Docker Desktop cannot mount, so trust goes on without the %s sandbox and Docker is not started: its @RUN runs only what you allow with --agent-allow, on this machine" % (os.path.abspath("."), fit))
                 fit = None
+            # Comment (decision): Antigravity's Windows terminal sandbox blocks docker from reaching Docker Desktop and pops up launcher.lock Access Denied (2026-12-16); Antigravity already runs inside its own sandbox, so trust skips Docker by default
+            if fit and (rec.get("host") or "").lower() == "antigravity":
+                told = True
+                print("  [NO SANDBOX] Antigravity runs inside its own terminal sandbox where Docker Desktop cannot be reached, so trust goes on without the %s sandbox: its @RUN runs only what you allow with --agent-allow, on this machine" % fit)
+                fit = None
             if fit:
                 # Comment (decision): a minimal install offers Docker Desktop here, where it is first needed (the owner, 2026-12-10)
                 if not docker_installed() and setup_interactive() and setup_ask("Docker is not installed, and the %s sandbox for this chat needs it. Install Docker Desktop now?" % fit):
@@ -18664,8 +18703,17 @@ def new_turn_cli():
     brings = ("briefs the full standing rules once" if not compact_on() else
               "brings the goal, notes, session state and any new or changed rule; the unchanged standing rules come in full on a chat's first run, after a compaction or on @L1_REFRESH" if experimental_context() else
               "brings the goal, session state and any new or changed rule; the unchanged standing rules and the user's notes come in full on a chat's first run, after a compaction or on @L1_REFRESH")
+    sess_label = t.get("session")
+    if not sess_label:
+        # Comment (decision): listing unclaimed sessions right in turn 1 avoids a blind @SESSIONS round-trip on a fresh chat (2026-12-16)
+        uncl = [(n, (r.get("aim") or "")[:60]) for n, r in sorted((load_json(sessions_path(), {}) or {}).items()) if isinstance(r, dict) and r.get("unclaimed")]
+        if uncl:
+            uncl_s = "; ".join(("%s (%s)" % (n, a)) if a else n for n, a in uncl[:5])
+            sess_label = "none yet: name one with @SESSION <name> | <aim> | UNCLAIMED: %s (@SESSIONS lists all)" % uncl_s
+        else:
+            sess_label = "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"
     print("AGENT TURN %d starts%s: the next harness run in it %s | harness session: %s" % (
-        t["turn"], " for host session " + hid if hid else "", brings, t.get("session") or "none yet: name one with @SESSION <name> | <aim> (@SESSIONS lists them)"))
+        t["turn"], " for host session " + hid if hid else "", brings, sess_label))
     try:
         trim = host_context_trim(os.environ.get("LLM_HARNESS_AGENT") or "")
         if trim:

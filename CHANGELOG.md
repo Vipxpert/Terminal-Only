@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity,desk): trust a fresh (<20s) desk heartbeat inside Antigravity's sandbox where tasklist cannot see host PIDs, and default Antigravity --trust to --no-sandbox so Docker Desktop is not launched from inside the sandbox
+- fix(inbox): @WAIT_MSG inbox now wakes on user terminal runs (--trust, --trust review, user scripts) and user terminal messages, not only desk .done.json runs
+- fix(handoff): claiming an unclaimed session skips pre-claim desk runs already seen by the prior chat, SINCE THE HANDOFF prints commit subjects inline, and the turn-1 hook lists unclaimed sessions
+- fix(antigravity): deny Antigravity's internal update_steps checklist and redirect to-do lists to Terminal-Only (@NOTE_ADD own | Todo:) so work stays transferable across chats
 - fix(antigravity,desk): open the desk tab from the outside-sandbox PreInvocation hook (--new-turn) instead of spawning a sandbox-trapped console window that dies on script exit
 - fix(antigravity): the prompt hook adds the project's .git/llm_harness state folder to the app's sandbox Allow rules, so a git project's first harness call is no longer refused
 - fix(lock): a state lock the system refuses to open is reported at once as a permission problem, not after 30s as 'another harness run holds it'

@@ -63,8 +63,6 @@ def task_output(path):
 
 
 PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "directory", "absolutepath", "targetfile", "directorypath", "searchpath")
-# Comment (decision): a fresh Gemini chat on Antigravity found update_steps, its own checklist, refused (2026-12-12); it touches no file and gains the harness nothing to block
-ANTIGRAVITY_OWN = {"update_steps"}
 STEP_OUTPUT = re.compile(r"(^|[\\/])\.system_generated[\\/]steps[\\/]\d+[\\/]output\.txt$", re.I)
 
 
@@ -159,8 +157,9 @@ def main():
         if AGENT == "claude-code" and tool == "Read" and task_output(str((data.get("tool_input") or {}).get("file_path") or "")):
             # Comment (decision): a background harness run prints only when it ends, into Claude Code's own task output file; denying that read made the chat rerun minutes-long suites just to see a result
             return decide("allow", "Terminal-Only auto-shell: Claude Code's own background-task output")
-        if AGENT == "antigravity" and tool in ANTIGRAVITY_OWN:
-            return decide("allow", "Terminal-Only auto-shell: Antigravity's own checklist")
+        # Comment (decision): owner 2026-12-16: host-internal checklists like Antigravity's update_steps do not transfer across chats or tools; redirect to Terminal-Only's own Todo note instead
+        if AGENT == "antigravity" and tool == "update_steps":
+            return decide("deny", "Terminal-Only auto-shell: update_steps is not used in a Terminal-Only project (%s) because host-internal checklists do not transfer across chats; keep to-do lists in Terminal-Only with '@NOTE_ADD own | Todo: <brief> || <details>. Done when: <check>' in your harness script" % root)
         # Comment (decision): Antigravity keeps only the head and tail of an output over about 10 KB and saves the whole under .system_generated, which the guard refused to read, so the middle of a long harness output was lost (Gemini, 2026-12-12)
         if AGENT == "antigravity" and step_output_read(tool, f["tool_input"]):
             return decide("allow", "Terminal-Only auto-shell: Antigravity's saved copy of a clipped output")
@@ -175,7 +174,7 @@ def main():
                 # Comment (decision): in Antigravity's hook docs (relayed 2026-12-07) allow only means not blocked and still leaves the approval prompt of the default mode, so every harness call waited for a click unless the user ran Turbo, which also drops the sandbox; auto_approve skips that prompt and still honours the user's own Ask and Deny rules, and only a call that passed every check above gets it
                 return decide("auto_approve" if AGENT == "antigravity" else "allow", "Terminal-Only auto-shell: the harness call")
             return decide("deny", "Terminal-Only auto-shell: %s. Send the terminal work as ONE harness script, exactly as  %s" % (why, call))
-        extra = " (allowed besides: update_steps, and view_file on the .system_generated/steps/<N>/output.txt that holds a clipped output in full)" if AGENT == "antigravity" else ""
+        extra = " (allowed besides: view_file on the .system_generated/steps/<N>/output.txt that holds a clipped output in full)" if AGENT == "antigravity" else ""
         return decide("deny", "Terminal-Only auto-shell: the %s tool is not used in a Terminal-Only project (%s); do this through a harness script (read with '@PROBE /<file> | Lines | 1-200' or '@GREP /<regex>/ | in /<folder>', edit with @FILE hunks; the first run prints the full syntax card), sent exactly as  %s%s" % (tool or "requested", root, call, extra))
     except Exception as e:
         if root:

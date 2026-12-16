@@ -64,7 +64,7 @@ def main():
                 rule += " and %s" % srule
         except Exception:
             pass
-        context += "\nANTIGRAVITY: if the harness call fails with PermissionError [Errno 13] or says it may not write its state folder, Antigravity's terminal sandbox cannot reach the harness folder: stop and tell the user to add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions), keeping the sandbox on, and to start a new chat if the rule was only just added; never retry it, bypass the sandbox or work around it. When a run's output is clipped in the middle, read it whole with view_file on the .system_generated/steps/<N>/output.txt Antigravity names. update_steps (your checklist) is allowed." % rule
+        context += "\nANTIGRAVITY: if the harness call fails with PermissionError [Errno 13] or says it may not write its state folder, Antigravity's terminal sandbox cannot reach the harness folder: stop and tell the user to add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions), keeping the sandbox on, and to start a new chat if the rule was only just added; never retry it, bypass the sandbox or work around it. When a run's output is clipped in the middle, read it whole with view_file on the .system_generated/steps/<N>/output.txt Antigravity names. Do not use update_steps; keep to-do lists in Terminal-Only with '@NOTE_ADD own | Todo: ...' so work transfers across chats." % rule
     if AGENT == "codex":
         from python_check import sandbox_python_risk
         risk = sandbox_python_risk()
