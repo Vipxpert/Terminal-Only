@@ -6186,6 +6186,14 @@ def file_lock(path):
                 fd = os.open(path, os.O_RDWR | os.O_CREAT)
             _os_lock(fd)
             break
+        except PermissionError as e:
+            # Comment (decision): owner 2026-12-16: Antigravity's sandbox refused to create .git\llm_harness\state.lock, and after 30s the run said another harness run held the lock; a refused open is not a busy lock, so it says so at once
+            if fd is None:
+                raise RuntimeError("the harness may not write its state folder %s (%s): nothing ran. In an AI app's terminal sandbox (Antigravity), allow writing to that folder in its permissions; it is not another harness run" % (os.path.dirname(os.path.abspath(path)), e))
+            if time.time() > deadline:
+                os.close(fd)
+                raise RuntimeError("could not get the harness state lock at %s within %ds (another harness run holds it)" % (path, LOCK_WAIT_S))
+            time.sleep(0.05)
         except OSError:
             if time.time() > deadline:
                 if fd is not None:

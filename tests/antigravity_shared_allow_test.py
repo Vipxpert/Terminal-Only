@@ -39,5 +39,18 @@ if os.name == "nt":
     import harness as hh
     names = [rel for _, rel in hh.install_shipped(ROOT)]
     check("setup's change check covers the Antigravity and Codex installers", "install_antigravity_hooks.py" in names and "install_codex_hooks.py" in names, names[-12:])
+proj = os.path.join(tmp, "proj")
+os.makedirs(os.path.join(proj, ".git"))
+check("a git project gets its .git/llm_harness rule", agi.state_rule(proj) == "write_file(%s/.git/llm_harness)" % proj.replace("\\", "/"), agi.state_rule(proj))
+check("a folder without .git gets none", agi.state_rule(tmp) == "")
+if os.name == "nt":
+    import time as _t
+    t0, msg = _t.time(), ""
+    try:
+        with hh.file_lock(tmp):
+            pass
+    except RuntimeError as e:
+        msg = str(e)
+    check("a lock the system refuses to open says so at once, not 'another run holds it'", "may not write its state folder" in msg and _t.time() - t0 < 5, msg)
 print("antigravity shared allow: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity): the prompt hook adds the project's .git/llm_harness state folder to the app's sandbox Allow rules, so a git project's first harness call is no longer refused
+- fix(lock): a state lock the system refuses to open is reported at once as a permission problem, not after 30s as 'another harness run holds it'
+
 - fix(install): a change to the Codex or Antigravity adapter now counts as something to install; setup said 'up to date' and skipped it
 
 - fix(antigravity): setup also puts the harness folder's sandbox Allow rule in the app's shared permissions (~/.gemini/config/config.json), so a new Antigravity app chat no longer fails its first harness call with Errno 13

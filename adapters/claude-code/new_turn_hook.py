@@ -55,7 +55,16 @@ def main():
     if AGENT == "antigravity":
         # Comment (decision): a fresh Gemini chat on Antigravity deadlocked on turn 1: its sandbox refused harness.py (Errno 13) and the guard refused everything else, and it could not say why (2026-12-12); the briefing names the one fix and the two things allowed besides the harness call
         rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
-        context += "\nANTIGRAVITY: if the harness call fails with PermissionError [Errno 13], Antigravity's terminal sandbox cannot reach the harness folder: stop and tell the user to add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions), keeping the sandbox on; never retry it, bypass the sandbox or work around it. When a run's output is clipped in the middle, read it whole with view_file on the .system_generated/steps/<N>/output.txt Antigravity names. update_steps (your checklist) is allowed." % rule
+        # Comment (decision): owner 2026-12-16: in a git project the harness keeps its state in .git/llm_harness, which Antigravity's sandbox refused to write, so the first call failed; this hook runs outside the sandbox, so it puts that folder's rule in the app's shared permissions before the chat's call
+        try:
+            from install_antigravity_hooks import shared_allow, state_rule
+            srule = state_rule(root)
+            if srule:
+                shared_allow(os.path.join(os.path.expanduser("~"), ".gemini", "config", "config.json"), srule)
+                rule += " and %s" % srule
+        except Exception:
+            pass
+        context += "\nANTIGRAVITY: if the harness call fails with PermissionError [Errno 13] or says it may not write its state folder, Antigravity's terminal sandbox cannot reach the harness folder: stop and tell the user to add the Allow rule %s in Settings > Projects > <this project> permissions (or Settings > General > Global Permissions), keeping the sandbox on, and to start a new chat if the rule was only just added; never retry it, bypass the sandbox or work around it. When a run's output is clipped in the middle, read it whole with view_file on the .system_generated/steps/<N>/output.txt Antigravity names. update_steps (your checklist) is allowed." % rule
     if AGENT == "codex":
         from python_check import sandbox_python_risk
         risk = sandbox_python_risk()

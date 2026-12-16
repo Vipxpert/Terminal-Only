@@ -22,6 +22,12 @@ def shared_allow(path, rule, remove=False):
     return allow_in(path, ("userSettings", "globalPermissionGrants"), rule, remove, "Antigravity app") if os.path.exists(path) else ""
 
 
+def state_rule(root):
+    """The Allow rule for a git project's harness state folder (<root>/.git/llm_harness), or '' when the project has no .git folder."""
+    git = os.path.join(root, ".git")
+    return "write_file(%s)" % os.path.join(git, "llm_harness").replace("\\", "/") if os.path.isdir(git) else ""
+
+
 def allow_in(path, keys, rule, remove, label):
     """Add rule to the allow list under keys in the JSON file path (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
     data, existed = {}, os.path.exists(path)
