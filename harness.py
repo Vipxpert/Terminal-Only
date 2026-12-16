@@ -3349,6 +3349,11 @@ def run_repo_ops(ops):
                 why = "HEAD is detached; switch to a branch first"
             elif branch in (policy.get("protected") or []):
                 why = "%s is a protected branch (git.json): push a feature branch and merge it by pull request" % branch
+            if not tag and not why:
+                bm = session_branch_mismatch(branch)
+                if bm:
+                    print("  [BRANCH MISMATCH] %s. Nothing was pushed -> switch back, use @GIT_WORKTREE add <branch>, or re-claim @SCOPE on '%s' if intentional." % (bm, branch))
+                    return False
             why = why or repo_guard("pushing", clean=False, alone=False)
             if why:
                 print("  [PUSH REFUSED] %s. Nothing was pushed." % why)
@@ -3850,6 +3855,11 @@ def run_git_ops(ops):
         why = commit_message_problem(op["msg"], policy)
         if why:
             print("  [COMMIT REFUSED] '%s': %s. Nothing was committed. -> resend the commit with a fixed message" % (op["msg"][:80], why))
+            return False
+    if commits:
+        bm = session_branch_mismatch(branch)
+        if bm:
+            print("  [BRANCH MISMATCH] %s. Nothing was committed -> switch back, use @GIT_WORKTREE add <branch>, or re-claim @SCOPE on '%s' if intentional." % (bm, branch))
             return False
     if commits and branch in (policy.get("protected") or []):
         print("  [COMMIT REFUSED] %s is a protected branch in .llm_harness/git.json: commit on a feature branch; it reaches %s through a pull request. Nothing was committed." % (branch, branch))
@@ -5337,9 +5347,19 @@ def check_tree(rel, lines, target):
         print("  L%d: %s\n      -> %s" % (i + 1, label[:110], why))
     if stale:
         print("  -> fix a stale node in the script that next touches its file; a tree-only cleanup needs the user's request.")
-    # Comment (decision): UNDOCUMENTED covers the project root and the folders the tree names, so a folder the tree never mentions cannot flood the list; it only reports, the AI writes the node
+    # Comment (decision): UNDOCUMENTED covers the project root and the folders the tree names, so a folder the tree never mentions cannot flood the list; vertical domain trees may add '# tree-scope: <glob>, ...' in their top lines to restrict UNDOCUMENTED to that domain only
+    scope_globs = []
+    for hdr_ln in lines[:8]:
+        m_ts = re.match(r"^\s*#\s*tree-scope\s*:\s*(.+)$", hdr_ln, re.I)
+        if m_ts:
+            scope_globs = [g.strip().replace("\\", "/").lstrip("/") for g in m_ts.group(1).split(",") if g.strip()]
+            break
     try:
-        undoc = sorted(f for f in (x.replace("\\", "/") for x in repo_files(".")) if f not in documented and f.rpartition("/")[0] in tree_dirs)
+        all_repo = [x.replace("\\", "/") for x in repo_files(".")]
+        if scope_globs:
+            undoc = sorted(f for f in all_repo if f not in documented and any(scope_path_covers(f, g) for g in scope_globs))
+        else:
+            undoc = sorted(f for f in all_repo if f not in documented and f.rpartition("/")[0] in tree_dirs)
     except Exception:
         undoc = []
     if undoc:
@@ -8402,6 +8422,13 @@ def apply_scope_change(P):
                 save_json(sessions_path(), reg)
                 return
             rec["scope"] = {"aim": aim.strip(), "paths": paths}
+            if MODE == "git":
+                rc_br, cur_br, _ = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+                cur_br = cur_br.strip() if rc_br == 0 else ""
+                m_tr = re.match(r"^trust/(.+)-\d{8}-\d{6}$", cur_br)
+                if cur_br and cur_br != "HEAD" and not (m_tr and m_tr.group(1) != me):
+                    if not (m_tr and m_tr.group(1) == me and rec.get("branch")):
+                        rec["branch"] = cur_br
             event = {"session": me, "kind": "scope set", "aim": aim.strip(), "paths": paths}
         save_json(sessions_path(), reg)
         log = load_json(events_path(), {"seq": 0, "events": []})
@@ -8700,9 +8727,51 @@ def announce_scope_changes(me, ack=False):
         return
     new = [e for e in log["events"] if e["seq"] > cursor and e["session"] != me and not e.get("to")]
     if new:
-        print("\n=== SCOPE CHANGES FROM OTHER SESSIONS (shown once) ===")
-        for e in new:
-            print("  %s %s%s" % (e["session"], e["kind"], (": " + e["aim"] + " | " + ", ".join(e["paths"])) if e["paths"] else ""))
+        me_rec = reg.get(me) or {}
+        my_paths = list((me_rec.get("scope") or {}).get("paths") or []) + [w.get("path", "") for w in (me_rec.get("waiting") or []) if w.get("path")]
+        my_dirs = {os.path.dirname(scope_item(p)[0].lstrip("/")) for p in my_paths if p}
+        def _rel_event(ev):
+            eps = ev.get("paths") or []
+            if not eps:
+                return False
+            for ep in eps:
+                eb = scope_item(ep)[0].lstrip("/")
+                if os.path.dirname(eb) in my_dirs:
+                    return True
+                if any(scope_path_covers(eb, scope_item(mp)[0].lstrip("/")) or scope_path_covers(scope_item(mp)[0].lstrip("/"), eb) for mp in my_paths):
+                    return True
+            return False
+        if my_paths:
+            shown = [e for e in new if _rel_event(e)]
+            hidden = len(new) - len(shown)
+        elif len(new) > 8:
+            shown = new[-5:]
+            hidden = len(new) - len(shown)
+        else:
+            shown, hidden = new, 0
+        if shown or hidden:
+            print("\n=== SCOPE CHANGES FROM OTHER SESSIONS (shown once) ===")
+            for e in shown:
+                print("  %s %s%s" % (e["session"], e["kind"], (": " + e["aim"] + " | " + ", ".join(e["paths"])) if e["paths"] else ""))
+            if hidden:
+                print("  (+%d unrelated scope change(s) in other sessions hidden; @SESSIONS lists all)" % hidden)
+
+
+def session_branch_mismatch(branch):
+    """Return a refusal reason if CURRENT_SESSION should not commit/push on branch (e.g. another session's trust/* branch or diverged from pinned branch), else ''."""
+    if MODE != "git" or not CURRENT_SESSION or not branch or branch == "HEAD":
+        return ""
+    m_tr = re.match(r"^trust/(.+)-\d{8}-\d{6}$", branch)
+    if m_tr:
+        owner = m_tr.group(1)
+        if owner != CURRENT_SESSION:
+            return "session '%s' cannot write to another session's trusted checkpoint branch '%s'" % (CURRENT_SESSION, branch)
+        return ""
+    reg = load_json(sessions_path(), {}) or {}
+    expected = (reg.get(CURRENT_SESSION) or {}).get("branch") or ""
+    if expected and expected != branch and not expected.startswith("trust/%s-" % CURRENT_SESSION):
+        return "session '%s' expects branch '%s', but HEAD is on '%s'" % (CURRENT_SESSION, expected, branch)
+    return ""
 
 _DIRTY = []
 
@@ -20081,9 +20150,11 @@ LAYER_TARGET_RE = re.compile(r"^(?:([\w.-]+)/)?([\w.-]+)#([\w.-]+)$")
 
 
 def layer_signal_known(name):
-    """True for a registered signal or tag:<official tag>."""
+    """True for a registered signal, tag:<official tag>, or path:<glob>."""
     if not isinstance(name, str):
         return False
+    if name.startswith("path:") and name[5:].strip():
+        return True
     return name in LAYER_SIGNALS or (name.startswith("tag:") and name[4:] in tag_registry()[0])
 
 
@@ -20777,9 +20848,20 @@ def layer_tags_now():
 
 
 def layer_signal_reason(name):
-    """Why a registered signal holds now ('' while it does not): its check in SIGNAL_CHECKS, and tag:<tag> for this session's tags."""
+    """Why a registered signal holds now ('' while it does not): its check in SIGNAL_CHECKS, tag:<tag> for this session's tags, and path:<glob> for this session's scope."""
     if name.startswith("tag:"):
         return ("this session is tagged %s" % name[4:]) if name[4:] in layer_tags_now() else ""
+    if name.startswith("path:"):
+        pat = name[5:].strip().replace("\\", "/").lstrip("/")
+        if not pat or not CURRENT_SESSION:
+            return ""
+        reg = load_json(sessions_path(), {}) or {}
+        sc_paths = ((reg.get(CURRENT_SESSION) or {}).get("scope") or {}).get("paths") or []
+        for sp in sc_paths:
+            sb = scope_item(sp)[0].lstrip("/")
+            if scope_path_covers(sb, pat) or scope_path_covers(pat, sb):
+                return "session scope matches %s" % pat
+        return ""
     fn = SIGNAL_CHECKS.get(name)
     return fn() if fn else ""
 
@@ -23645,7 +23727,7 @@ def print_card(shell, workspace):
   @RECLAIM                                        the owner of lent work asks for it back: Enter takes it now with the holder's uncommitted changes, n only asks the holder to return it; after a loan returns, @UNDO of a borrower's script on that work asks the user too
   @UNCLAIM <brief>                                hands this chat's own session to the next chat: it becomes UNCLAIMED with the brief and keeps its files, uncommitted work, notes and messages; the next chat claims it with @SESSION <name>; send nothing more under that name
   @ROLE [<name> | list]                           picks this session's role once from those workflow_commands.txt defines (worker, the default; advisor: docs/ only, one per territory; leader: runs the swarm), and its definition then stays in the rules print as [L1-Role]; changing it is the user's (--session-role)
-  @NOTE_ADD <text>                                adds a persistent workspace note ('(when: <signal>, tag:<tag>) <text>' shows it only while one of them holds, decided by the harness); '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
+  @NOTE_ADD <text>                                adds a persistent workspace note ('(when: <signal>, tag:<tag>, path:<glob>) <text>' shows it only while one of them holds, decided by the harness); '@NOTE_ADD pin <session>, <pattern> | <text>' pins it to those chats' footers only (patterns like migration-*; 'pin *' reaches every chat with a session, those that appear later too); '@NOTE_ADD own | <text>' is the running chat's own to-do, pinned to it and shown as its own, never as the user's; any chat can still list it; a leading 'Category: ' (Bug:, Decision:, Env:, Todo:...) makes it searchable
   @NOTE_EDIT <note-id> <text>                     edits an existing note
   @KB <technology or symptom words>               searches the shared knowledge library of pitfalls (every project's, by technology): @KB alone lists the technologies, @KB <id> prints one entry, @KB tags lists the official tags (a session tags its task by ending its @SESSION line with '| tags: <official names>'); '@KB add <technology>', then the entry, then @END_KB, each on its own line, adds one from any project: ## <id>, then one 'field: value' line each for tags (with one confidence tag: high-confidence, medium-confidence or low-confidence), symptom, trap, fix, observed, variables and verified; it is checked, refused with the reason when a field is missing or the id exists, and searchable at once
   @RULE_EXPAND <id> | <why>                       keeps an advisory rule from the catalog in this session's rules print, with the reason, until it is discarded

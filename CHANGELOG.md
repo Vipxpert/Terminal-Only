@@ -4,6 +4,13 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Multi-session safety & noise reduction**:
+  - **Vertical tree `# tree-scope:`**: `check_tree()` now reads an optional `# tree-scope: <globs>` header in vertical `docs/trees/tree_*.txt` files so `[UNDOCUMENTED]` only flags files inside that domain's scope.
+  - **Session-to-branch pinning (`[BRANCH MISMATCH]`)**: claiming `@SCOPE` records the session's expected branch; `@GIT_COMMIT` and `@GIT_PUSH` now refuse committing/pushing onto another session's `trust/*` checkpoint branch or a diverged branch.
+  - **Filtered `SCOPE CHANGES FROM OTHER SESSIONS`**: `announce_scope_changes()` now shows only events intersecting or sharing a parent folder with the current session's `@SCOPE`/`WAITING ON`, collapsing unrelated firehose into a single `(+N unrelated scope change(s)...)` line.
+  - **`path:<glob>` note triggers**: `@NOTE_ADD (when: path:<glob>)` is now supported in `layer_signal_known()` / `layer_signal_reason()` so domain-specific standing notes only appear when a session's scope touches those paths.
+  - **Plain-prose discussion exception (`[L1-Harness]`)**: exempted pure Q&A / design / post-mortem chat turns (where all action labels are `None`) from emitting the 11-label manifest, an empty script fence, and a checklist.
+
 - **Perf — `kb_entries()` & `write_session_tree()` caching**: cached `kb_entries()` per folder by `scandir` `(name, mtime_ns, size)` signature (eliminating ~140 redundant `knowledge/*.txt` `open()+read()` calls per script run) and cached `session_tree_logo_src()` / skipped repeated bind-mount `logo.png` stat/copy once `session_tree_logo.png` exists, slashing Docker/WSL2 test latency.
 
 - **Trees — native `@TREE sync` branch fill & inline descriptions**: `@TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]` now gates on canonical tree format (refusing broken-format trees until fixed), auto-inserts newly added files and missing intermediate `/folder` branches, auto-formats classes (`-> Name`), functions/methods (`name()`), and layered `# Stage` comments (normalizing `->`/`()` prefixes in `_tree_norm_key`), and accepts native inline description lines (`file: <desc>`, `<Symbol>: <desc>`, `# Stage ... | <desc>`) right below `@TREE sync` so AIs never have to hand-write tree spaces, connectors, or symbol prefixes.
