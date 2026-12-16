@@ -1,0 +1,109 @@
+# /llm_harness/tests/role_kernel_test.py
+"""3-primitive role-set (worker, advisor, leader) and 2-scope (worker_scope, advisor_scope) kernel tests."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
+RESULTS = []
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and out:
+        print("    ..." + str(out)[-1200:].replace("\n", "\n    "))
+
+
+def run(ws, session, *lines):
+    text = "\n".join(["@WORKSPACE " + ws, "@SESSION %s | kernel test" % session] + list(lines)) + "\n"
+    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=ENV)
+    return p.stdout.decode("utf-8", "replace").replace("\r", "")
+
+
+def reg(ws):
+    with open(os.path.join(ws, ".llm_harness", "sessions.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def main():
+    ws = tempfile.mkdtemp(prefix="harness-role-kernel-")
+    for p, body in (("src/a.py", "x = 1\n"), ("docs/plan.md", "# plan\n"), ("tests/t_test.py", "assert True\n")):
+        full = os.path.join(ws, p)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(body)
+
+    # 1. Default root session holds [worker, advisor], shown in THIS SESSION, can edit code and set @CONTRACT.
+    out = run(ws, "root", "@SCOPE work | src/a.py", "@CONTRACT src/a.py | keep x positive")
+    check("default root session holds [worker, advisor] and shows roles in THIS SESSION",
+          "roles: worker, advisor" in out and "[L1-Role] default role set [worker+advisor]" in out, out[-2500:])
+    check("default root [worker, advisor] can claim code and set @CONTRACT",
+          "[SCOPE] root scope set" in out and "[CONTRACT SET] C001" in out, out[:2000])
+
+    # 2. Pure advisor has zero file writes, can probe, and can set @CONTRACT.
+    out = run(ws, "adv", "@ROLE advisor")
+    check("pure advisor picks [advisor]", "[ROLE] adv now holds [advisor]" in out and reg(ws)["adv"].get("roles") == ["advisor"], out[:1500])
+    out = run(ws, "adv", "@SCOPE docs | docs/plan.md")
+    check("pure advisor cannot claim or write even docs/", "[REFUSED]" in out and "claims no files" in out, out[:1500])
+    out = run(ws, "adv", "@PROBE /src/a.py | Lines | 1-5", "@CONTRACT src/a.py | advisor invariant")
+    check("pure advisor can read/probe and set @CONTRACT", "x = 1" in out and "[CONTRACT SET] C002" in out, out[:2000])
+
+    # 3. Existing unlabeled session (root) automatically aligns to true pure [worker] once an explicit advisor owns its territory.
+    out = run(ws, "root", "@CONTRACT src/a.py | worker try")
+    check("unlabeled session aligns to pure [worker] under explicit advisor and cannot set @CONTRACT",
+          "roles: worker |" in out and "[CONTRACT REFUSED]" in out and "no advisor_scope" in out, out[:2500])
+
+    # 4. Pure leader cannot write files AND cannot read/probe files.
+    out = run(ws, "boss", "@ROLE leader")
+    check("pure leader picks [leader]", "[ROLE] boss now holds [leader]" in out and reg(ws)["boss"].get("roles") == ["leader"], out[:1500])
+    out = run(ws, "boss", "@PROBE /src/a.py | Lines | 1-5")
+    check("pure leader is refused file reads (@PROBE)", "[REFUSED] pure leader cannot read project files" in out and "x = 1" not in out, out[:1500])
+    out = run(ws, "boss", "@SCOPE boss | src/a.py")
+    check("pure leader is refused file writes (@SCOPE)", "[REFUSED]" in out and "claims no files" in out, out[:1500])
+
+    # 5. Functional leader+advisor (or pm lens) CAN read/probe files, CANNOT write files.
+    cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", "boss", "leader+advisor"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
+    # Note: adv already holds whole-project advisor, so test leader+advisor in a fresh workspace without a whole-project advisor.
+    ws2 = tempfile.mkdtemp(prefix="harness-role-kernel2-")
+    for p, body in (("src/a.py", "x = 1\n"), ("docs/plan.md", "# plan\n"), ("tests/t_test.py", "assert True\n")):
+        full = os.path.join(ws2, p)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(body)
+    out = run(ws2, "pm1", "@ROLE pm")
+    check("pm lens expands to [leader+advisor]", "[ROLE] pm1 now holds [leader+advisor]" in out and reg(ws2)["pm1"].get("roles") == ["leader", "advisor"], out[:1500])
+    out = run(ws2, "pm1", "@PROBE /src/a.py | Lines | 1-5")
+    check("leader+advisor CAN read/probe files", "x = 1" in out and "pure leader cannot read" not in out, out[:1500])
+    out = run(ws2, "pm1", "@SCOPE pm | docs/plan.md")
+    check("leader+advisor still has zero file writes", "[REFUSED]" in out and "claims no files" in out, out[:1500])
+
+    # 6. BA lens (advisor+worker, only docs/) and QA (advisor+worker, only tests/, docs/).
+    ws3 = tempfile.mkdtemp(prefix="harness-role-kernel3-")
+    for p, body in (("src/a.py", "x = 1\n"), ("docs/plan.md", "# plan\n"), ("tests/t_test.py", "assert True\n")):
+        full = os.path.join(ws3, p)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(body)
+    out = run(ws3, "ba1", "@ROLE ba")
+    check("ba lens expands to [advisor+worker] with worker_limit docs/",
+          reg(ws3)["ba1"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba1"].get("worker_limit") == ["docs/"], out[:1500])
+    out = run(ws3, "ba1", "@SCOPE plan | docs/plan.md")
+    check("ba lens can claim docs/", "[SCOPE] ba1 scope set" in out, out[:1500])
+    out = run(ws3, "ba1", "@SCOPE code | src/a.py")
+    check("ba lens cannot claim src/", "[REFUSED]" in out and "may claim only docs/" in out, out[:1500])
+    out = run(ws3, "qa1", "@ROLE qa")
+    out2 = run(ws3, "qa1", "@SCOPE tests | tests/t_test.py")
+    out3 = run(ws3, "qa1", "@SCOPE code | src/a.py")
+    check("qa claims tests/ and is refused src/", "[SCOPE] qa1 scope set" in out2 and "[REFUSED]" in out3 and "tests/, docs/" in out3, out2 + out3)
+
+    print("role kernel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+    sys.exit(0 if all(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

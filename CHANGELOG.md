@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): 3-primitive role-set (`worker`, `advisor`, `leader`) and 2-scope (`worker_scope`, `advisor_scope`) kernel: default sessions hold `[worker, advisor]` on the project (auto-aligning to pure `[worker]` when an explicit advisor covers their territory), pure `advisor` is read-only (zero file writes), pure `leader` has zero file reads/writes (`leader+advisor` / `pm` adds read-only inspection), `ba`/`architect`/`qa` expand to `advisor+worker` with narrowed `worker_scope` (`docs/` or `tests/, docs/`), and `THIS SESSION` + `[L1-Role]` print the active role set so existing sessions align on their next run
+
 ## 3.21 (2026-12-16)
 
 - docs(readme): update README.md for 3.21 (Antigravity outside-sandbox desk launch and trusted Docker/@GIT_COMMIT proxy, foreign-dirty edit refusal and multi-commit preflight, @SCOPE_END after deferred commits, live --trust review reload, cold self-audit default in review Step 7, and @PING ended-worker status)

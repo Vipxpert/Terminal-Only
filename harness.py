@@ -6910,7 +6910,7 @@ def inbox_woke_take(me):
 def advisor_for(reg, me):
     """The advisor of session <me>'s work: itself when it is an advisor, else the advisor whose territory covers its files (the narrowest when several do), else the advisor with no territory (the whole project), else None."""
     # Comment (decision): owner 2026-12-15: advisors may split the project into territories (a BA for the game UI, another for the API), so a worker is pointed at the advisor of the files it holds, not at whichever advisor was registered first
-    advs = [(n, advisor_territory(r)) for n, r in reg.items() if isinstance(r, dict) and r.get("role") and session_role(r) == "advisor"]
+    advs = [(n, advisor_territory(r)) for n, r in reg.items() if isinstance(r, dict) and (r.get("role") or r.get("roles")) and "advisor" in session_roles(r)]
     if any(n == me for n, _ in advs):
         return me
     rec = reg.get(me) if isinstance(reg.get(me), dict) else {}
@@ -7013,8 +7013,8 @@ def contract_op(reg, cs, me, op):
         cs.pop(op["id"])
         save_contracts(cs)
         return "  [CONTRACT CLOSED] %s" % op["id"]
-    if not me or session_role(rec) != "advisor":
-        return "  [CONTRACT REFUSED] only an advisor sets a contract, and this session is the %s: a decision its files need goes to the advisor of those files by @MESSAGE. Nothing changed." % session_role(rec)
+    if not me or not session_has_advisor(rec, reg, me):
+        return "  [CONTRACT REFUSED] only an advisor sets a contract, and this session holds [%s] (no advisor_scope): a decision its files need goes to the advisor of those files by @MESSAGE. Nothing changed." % ", ".join(session_roles(rec, reg, me))
     outside = contract_pin_outside(op["paths"], advisor_territory(rec))
     if not op["paths"] or not op["text"] or outside:
         return "  [CONTRACT REFUSED] %s. Nothing changed." % ("%s lies outside this advisor's territory (%s)" % (", ".join(outside), ", ".join(advisor_territory(rec))) if outside else "it needs at least one glob and a text")
@@ -7072,7 +7072,7 @@ def recent_milestones(rec):
     return [m for m in rec.get("milestones", []) if time.time() - m.get("time", 0) < 7 * 86400][-3:]
 
 
-def session_describe(rec, own=False):
+def session_describe(rec, own=False, reg=None, name=None):
     age = time.time() - rec.get("last_active", 0)
     when = "%dm ago" % (age // 60) if age < 7200 else "%dh ago" % (age // 3600) if age < 3 * 86400 else "%dd ago, IDLE (no script for days: the user may end it, or a chat may @TAKEOVER it)" % (age // 86400)
     sc = rec.get("scope")
@@ -7080,15 +7080,17 @@ def session_describe(rec, own=False):
     # Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
     short = bool(own and paths) and not gloss_due("THIS SESSION scope " + hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()[:8])
     scope = ("%s (%d path%s, listed in full earlier in this rules window)" % (sc.get("aim") or "no aim", len(paths), "" if len(paths) == 1 else "s")) if short else ("%s (%s)" % (sc.get("aim") or "no aim", ", ".join(paths))) if sc else "none"
+    rs = session_roles(rec, reg, name)
+    rtxt = " | roles: %s" % ", ".join(rs) if rs else ""
     brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
     link = " | chat: %s" % rec["link"] if valid_link(rec.get("link")) else (" | host: %s session %s" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
-    return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", scope, rec.get("last_script", "?"), when, brake, link)
+    return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s%s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", rtxt, scope, rec.get("last_script", "?"), when, brake, link)
 
 
 @footer_rule("THIS SESSION", "has-session")
 def _foot_this_session(why):
     ctx("session", foot_session(), "shown", "this chat's own session line")
-    return "THIS SESSION: %s | %s" % (foot_session(), session_describe(foot_mine(), own=not _FOOT_CTX.get("full")))
+    return "THIS SESSION: %s | %s" % (foot_session(), session_describe(foot_mine(), own=not _FOOT_CTX.get("full"), reg=foot_reg(), name=foot_session()))
 
 
 @footer_rule("WAITING_MSG", "waits-for-message")
@@ -7277,7 +7279,7 @@ def session_tree_data(reg, now=None):
             pend = []
         if pend:
             status = "waiting"
-        roles = [str(r) for r in rec["roles"]] if isinstance(rec.get("roles"), list) and rec.get("roles") else [f["role"]]
+        roles = session_roles(rec, reg, n)
         held = held_paths(rec)
         cons = [{"id": k, "by": c.get("by") or "?", "on": ", ".join(c.get("paths") or []), "text": c.get("text") or "", "sets": c.get("by") == n} for k, c in sorted(cs.items()) if isinstance(c, dict) and (c.get("by") == n or (held and territory_overlap(held, c.get("paths") or [])))]
         node = {"name": n, "roles": roles, "status": status, "now": ("waits for your y in the desk tab: chat %s" % n) if pend else f["aim"] if status != "idle" else "", "aim": f["aim"], "brief": str(rec.get("brief") or ""), "files": f["paths"], "marks": f["marks"] + ([note] if note else []), "last": f["script"], "at": f["last"], "chat": f["link"] or f["host"], "contracts": cons, "kids": []}
@@ -8002,11 +8004,12 @@ def apply_scope_change(P):
                 P["scope_refused"] = True
                 print("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.")
                 return
-            # Comment (decision): the advisor keeps the direction and never changes code, and the leader changes no file at all, so its claims stay inside docs/ (plans, the tree, the backlog); edits outside a session's scope are refused already
-            allowed = limit_paths(role_limit(session_role(rec)))
+            # Comment (decision): pure advisor and pure leader hold no write scope (allowed == []); narrowed worker presets (ba/architect docs/, qa tests/ & docs/) limit worker_scope to those folders
+            allowed = session_write_limit(rec, reg, me)
             code = outside_paths(paths, allowed)
             if code:
-                print("  [REFUSED] this session is the project's %s: it %s, not %s. Scopes are unchanged." % (session_role(rec), "claims no files, its workers change them" if allowed == [] else "may claim only docs/ (plans, the tree, the backlog)" if allowed == ["docs/"] else "may claim only %s" % ", ".join(allowed), ", ".join(code[:4])))
+                rlabel = "+".join(session_roles(rec, reg, me))
+                print("  [REFUSED] this session holds [%s]: it %s, not %s. Scopes are unchanged." % (rlabel, "claims no files (no worker write scope)" if allowed == [] else "may claim only docs/ (plans, the tree, the backlog)" if allowed == ["docs/"] else "may claim only %s" % ", ".join(allowed), ", ".join(code[:4])))
                 return
             spaced = [x for x in paths if spaced_entry_problem(scope_item(x)[0])]
             if spaced:
@@ -8418,9 +8421,10 @@ def hand_over_work(reg, me, arg):
         problem = "the form is @DELEGATE <session> | <paths> | <task>"
     elif reg[to].get("brake"):
         problem = "session %s is braked and cannot take work on" % to
-    elif outside_paths(paths, limit_paths(role_limit(session_role(reg[to])))):
-        allowed = limit_paths(role_limit(session_role(reg[to])))
-        problem = ("session %s is the %s, which holds no files: hand the work to a worker" % (to, session_role(reg[to]))) if allowed == [] else ("session %s is the %s, which claims only %s: hand %s to a worker" % (to, session_role(reg[to]), ", ".join(allowed), ", ".join(outside_paths(paths, allowed)[:4])))
+    elif outside_paths(paths, session_write_limit(reg[to], reg, to)):
+        allowed = session_write_limit(reg[to], reg, to)
+        rlabel = "+".join(session_roles(reg[to], reg, to))
+        problem = ("session %s holds [%s], which holds no files: hand the work to a worker" % (to, rlabel)) if allowed == [] else ("session %s holds [%s], which claims only %s: hand %s to a worker" % (to, rlabel, ", ".join(allowed), ", ".join(outside_paths(paths, allowed)[:4])))
     else:
         for p in paths:
             if p not in held:
@@ -8577,7 +8581,7 @@ def swarm_gate(reg, me, host, paths):
     if len(live) >= SWARM_CAP:
         return "this leader already runs %d workers (%s), the most at a time for now; close one with @SESSION_END <worker> first" % (len(live), ", ".join(live))
     # Comment (decision): owner 2026-12-12: only a session with the leader role opens swarm workers
-    if session_role(reg.get(me)) != "leader":
+    if "leader" not in session_roles(reg.get(me), reg, me):
         return "only a session with the leader role opens workers: '@ROLE leader' picks it once (a session with another role asks the user to change it)"
     # Comment (invariant): the worker's worktree starts from the last commit, so uncommitted changes in the files it takes would stay behind in the leader's checkout, unseen by the worker
     # Comment (decision): git status, not the harness's own edit record, since a change made by any means (a tool, the user's editor) stays behind just the same
@@ -13101,10 +13105,12 @@ def create_session(reg, me, kind, arg):
     if len(parts) > 4 and re.fullmatch(r"(?i)run\s+\S+", parts[-1]):
         run_host = parts.pop().split(None, 1)[1].lower()
     # Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
-    role, territory = None, []
-    m_role = re.fullmatch(r"(?is)(.+?)\s+as\s+([\w-]+)(?:\s+on\s+(.+))?", parts[0]) if parts else None
+    role, role_set, worker_limit, territory, raw_role = None, None, None, [], None
+    m_role = re.fullmatch(r"(?is)(.+?)\s+as\s+([\w+-]+)(?:\s+on\s+(.+))?", parts[0]) if parts else None
     if m_role:
-        parts[0], role, territory = m_role.group(1), lens_role(m_role.group(2).lower()), [x.strip().replace("\\", "/").lstrip("/") for x in (m_role.group(3) or "").split(",") if x.strip()]
+        parts[0], raw_role = m_role.group(1), m_role.group(2).lower()
+        territory = [x.strip().replace("\\", "/").lstrip("/") for x in (m_role.group(3) or "").split(",") if x.strip()]
+        role, role_set, worker_limit, _ = parse_role_spec(raw_role)
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", parts[0]).strip("-")
     need = 4
     form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>"
@@ -13116,9 +13122,12 @@ def create_session(reg, me, kind, arg):
         return
     aim, brief = parts[1], " | ".join(parts[need - 1:])
     paths = [x.strip().replace("\\", "/").lstrip("/") for x in parts[2].split(",") if x.strip()]
-    if role:
+    if raw_role:
         roles = {n: (lim, b) for n, lim, b in l1_roles()}
-        problem = ("no role named %s (roles: %s)" % (role, ", ".join(roles))) if role not in roles else (role_grant_problem(reg, me, role) or role_problem(reg, name, {"scope": {"paths": paths}, "territory": territory}, role, roles))
+        cand = {"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set}
+        if worker_limit is not None:
+            cand["worker_limit"] = worker_limit
+        problem = ("no role named %s (roles: %s)" % (raw_role, ", ".join(roles))) if not role else (role_grant_problem(reg, me, role, role_set=role_set) or role_problem(reg, name, cand, role, roles, role_set=role_set, worker_limit=worker_limit))
         if problem:
             print("  [SESSION REFUSED] %s was not created: %s" % (name, problem))
             return
@@ -13131,7 +13140,7 @@ def create_session(reg, me, kind, arg):
             return
     reg[name] = {"aim": aim, "unclaimed": True, "brief": brief, "created_by": me, "last_active": time.time(), "last_script": CURRENT_SCRIPT}
     if role:
-        reg[name].update({"role": role}, **({"territory": territory} if territory else {}))
+        reg[name].update({"role": role, "roles": role_set}, **({"territory": territory} if territory else {}), **({"worker_limit": worker_limit} if worker_limit is not None else {}))
     if paths:
         hand_over_work(reg, me, "%s | %s | %s" % (name, ", ".join(paths), aim))
         if not reg[name].get("inherited"):
@@ -15384,11 +15393,11 @@ def borrow_directive(P):
         return
     files = ", ".join("/" + p for p in paths[:6])
     # Comment (decision): a loan moves files to this chat like @SCOPE and @SPLIT do, so the role's folder limits hold here too, checked before the user is asked: a leader holds no files and a qa only its folders
-    lim = {n: l for n, l, _ in l1_roles()}.get(session_role(reg.get(me) or {}), "")
-    allowed = limit_paths(lim)
+    allowed = session_write_limit(reg.get(me) or {}, reg, me)
     beyond = outside_paths(paths, allowed) if allowed is not None else []
     if beyond:
-        print("  [BORROW REFUSED] this session is the %s (%s), and %s's work includes %s. Nothing changed; a session whose role may hold those files borrows them instead." % (session_role(reg.get(me) or {}), lim, src, ", ".join("/" + p for p in beyond[:6])))
+        rlabel = "+".join(session_roles(reg.get(me) or {}, reg, me))
+        print("  [BORROW REFUSED] this session holds [%s], and %s's work includes %s. Nothing changed; a session whose write scope covers those files borrows them instead." % (rlabel, src, ", ".join("/" + p for p in beyond[:6])))
         return
     # Comment (decision): a loan has one owner and at most one holder; borrowing work that is already lent moves the loan from its holder to this chat, so the work always returns to its owner and loans never chain
     if holder:
@@ -15479,9 +15488,90 @@ def l1_roles(rules_text=None):
 
 
 def session_role(rec):
-    """The role a session record holds: worker when none was picked; 'guide', stored before @ROLE, reads as advisor."""
-    r = str((rec or {}).get("role") or "worker").lower()
-    return "advisor" if r == "guide" else r
+    """The primary role name a session record holds: worker when none was picked; 'guide', stored before @ROLE, reads as advisor."""
+    rec = rec or {}
+    if rec.get("role"):
+        r = str(rec["role"]).lower()
+        return "advisor" if r == "guide" else r
+    rs = rec.get("roles")
+    if isinstance(rs, list) and rs:
+        low = [str(x).lower() for x in rs if str(x).strip()]
+        if "leader" in low:
+            return "leader"
+        if low == ["advisor"]:
+            return "advisor"
+        if "qa" in low:
+            return "qa"
+        return low[0]
+    return "worker"
+
+
+def explicit_advisor_covers(reg, me, rec):
+    """True when another session in reg explicitly holds advisor covering me's files (or the whole project)."""
+    if not isinstance(reg, dict):
+        return False
+    held = held_paths(rec)
+    for n, r in reg.items():
+        if n == me or not isinstance(r, dict):
+            continue
+        if not (r.get("role") or r.get("roles")):
+            continue
+        rs = [str(x).lower() for x in (r.get("roles") or [])] if isinstance(r.get("roles"), list) else [session_role(r)]
+        if "advisor" not in rs:
+            continue
+        t = advisor_territory(r)
+        if not t or (held and scope_overlap(held, t)):
+            return True
+    return False
+
+
+def session_roles(rec, reg=None, name=None):
+    """The effective role set of a session (subset of worker, advisor, leader; legacy qa kept as [advisor, worker]). Default with no explicit role: [worker, advisor] unless another explicit advisor already owns its territory, in which case it aligns to pure [worker]."""
+    rec = rec or {}
+    if isinstance(rec.get("roles"), list) and rec["roles"]:
+        out = []
+        for x in rec["roles"]:
+            k = "advisor" if str(x).lower() == "guide" else str(x).lower()
+            if k == "qa":
+                for p in ("advisor", "worker"):
+                    if p not in out:
+                        out.append(p)
+            elif k and k not in out:
+                out.append(k)
+        return out or ["worker"]
+    if rec.get("role"):
+        r = session_role(rec)
+        if r == "qa":
+            return ["advisor", "worker"]
+        return [r]
+    # Comment (decision): owner 2026-12-16: a new or pre-role session defaults to [worker, advisor] on its project (2 roles in one session, no split needed), unless an explicit advisor already owns its territory, in which case it aligns to a true pure [worker]
+    if reg is not None and explicit_advisor_covers(reg, name, rec):
+        return ["worker"]
+    return ["worker", "advisor"]
+
+
+def session_write_limit(rec, reg=None, name=None):
+    """Allowed write folders for rec: None (unrestricted worker), [] (no file writes: pure advisor, pure leader, leader+advisor), or ['docs/'] / ['tests/', 'docs/'] for narrowed worker_scope."""
+    rec = rec or {}
+    rs = session_roles(rec, reg, name)
+    if "worker" not in rs:
+        return []
+    if isinstance(rec.get("worker_limit"), list):
+        return list(rec["worker_limit"])
+    if rec.get("role") == "qa":
+        return ["tests/", "docs/"]
+    return None
+
+
+def session_can_read(rec, reg=None, name=None):
+    """Pure leader cannot read project files; worker and advisor can."""
+    rs = session_roles(rec, reg, name)
+    return bool(set(rs) & {"advisor", "worker"})
+
+
+def session_has_advisor(rec, reg=None, name=None):
+    """Whether this session holds advisor authority (can set @CONTRACT on its advisor_scope)."""
+    return "advisor" in session_roles(rec, reg, name)
 
 
 def limit_paths(lim):
@@ -15507,20 +15597,62 @@ def outside_paths(paths, allowed):
     return [x for x in paths if not any(fixed(x) == a.rstrip("/") or fixed(x).startswith(a) for a in allowed)]
 
 
-def l1_lenses(rules_text=None):
-    """[(name, role, tag, definition)] from the '- **L1 Lens - `[name]` (<role>; <workflow tag>):** `<definition>`' lines of workflow_commands.txt's Roles section: a lens is a role worn with a workflow tag (a ba is the advisor planning), not a role of its own, so every check of that role holds for it."""
+def l1_lenses_full(rules_text=None):
+    """[(name, role_spec, tag, limit_str, definition)] from '- **L1 Lens - `[name]` (<role_spec>; <tag>[; <limit>]):** `<def>`' lines."""
     if rules_text is None:
         try:
             with open(RULES_PATH, "r", encoding="utf-8") as f:
                 rules_text = f.read()
         except OSError:
             return []
-    found = re.findall(r"(?m)^- \*\*L1 Lens\W*\[([\w-]+)\]`?\s*\(([\w-]+)\s*;\s*([\w-]+)\):\*\*\s*`(.*)`\s*$", rules_text)
-    return [(n.lower(), r.lower(), t.lower(), b.strip()) for n, r, t, b in found]
+    found = re.findall(r"(?m)^- \*\*L1 Lens\W*\[([\w-]+)\]`?\s*\(([\w+-]+)\s*;\s*([\w-]+)(?:\s*;\s*([^)]+))?\):\*\*\s*`(.*)`\s*$", rules_text)
+    return [(n.lower(), r.lower(), t.lower(), (lim or "").strip().lower(), b.strip()) for n, r, t, lim, b in found]
+
+
+def l1_lenses(rules_text=None):
+    """[(name, role, tag, definition)] for compatibility with existing callers; role is the primary role of the lens."""
+    return [(n, r.split("+")[0], t, b) for n, r, t, _, b in l1_lenses_full(rules_text)]
+
+
+def parse_role_spec(spec, roles_map=None):
+    """Resolve a role name, lens name, or '+'-joined role set (e.g. 'worker+advisor', 'leader+advisor', 'ba', 'qa') -> (primary_role, roles_list, worker_limit, lens_tuple_or_None) or (None, None, None, None) if unknown."""
+    raw = (spec or "").strip().lower()
+    if roles_map is None:
+        roles_map = {n: (lim, b) for n, lim, b in l1_roles()}
+    if not raw:
+        return None, None, None, None
+    lens = next((x for x in l1_lenses_full() if x[0] == raw and raw not in roles_map), None)
+    if lens:
+        ln, rspec, ltag, llim, ldef = lens
+        parts = [p.strip() for p in rspec.split("+") if p.strip()]
+        wlim = limit_paths(llim) if llim else (None if "worker" in parts else [])
+        primary = "leader" if "leader" in parts else ("advisor" if "advisor" in parts else parts[0])
+        return primary, parts, wlim, (ln, primary, ltag, ldef)
+    if "+" in raw:
+        parts = [p.strip() for p in raw.split("+") if p.strip()]
+        if not parts or any(p not in roles_map for p in parts):
+            return None, None, None, None
+        dedup = []
+        for p in parts:
+            if p == "qa":
+                for q in ("advisor", "worker"):
+                    if q not in dedup:
+                        dedup.append(q)
+            elif p not in dedup:
+                dedup.append(p)
+        wlim = ["tests/", "docs/"] if "qa" in parts else (None if "worker" in dedup else [])
+        primary = "leader" if "leader" in dedup else ("advisor" if dedup == ["advisor"] else "worker")
+        return primary, dedup, wlim, None
+    if raw not in roles_map:
+        return None, None, None, None
+    if raw == "qa":
+        return "qa", ["advisor", "worker"], ["tests/", "docs/"], None
+    lim = (roles_map.get(raw) or ("", ""))[0]
+    return raw, [raw], limit_paths(lim), None
 
 
 def lens_role(name):
-    """The role a name stands for: a role itself, or a lens's role (ba -> advisor); an unknown name is returned as it is, for the caller to refuse."""
+    """The primary role a name stands for: a role itself, or a lens's primary role (ba -> advisor); an unknown name is returned as it is, for the caller to refuse."""
     if name in {n for n, _, _ in l1_roles()}:
         return name
     return next((r for n, r, _, _ in l1_lenses() if n == name), name)
@@ -15537,23 +15669,25 @@ def role_without(role, roles):
     return {"[%s]" % t.strip().lower() for part in lim.split(";") if part.strip().startswith("without ") for t in part.strip()[8:].split(",") if t.strip()}
 
 
-def role_problem(reg, name, rec, want, roles):
-    """Why session <name> cannot take role <want> now ('' when it can): a role of one per project that another session holds, or a docs/-only role while the session claims code."""
+def role_problem(reg, name, rec, want, roles, role_set=None, worker_limit=None):
+    """Why session <name> cannot take role(s) <want> now ('' when it can): overlapping advisor territory, territory on a non-advisor role, or held files outside its worker_scope limit."""
+    rs = list(role_set) if role_set else [want]
     lim = (roles.get(want) or ("", ""))[0]
     if "one per project" in lim:
-        other = next((n for n, r in reg.items() if n != name and r.get("role") and session_role(r) == want), None)
+        other = next((n for n, r in reg.items() if n != name and (r.get("role") or r.get("roles")) and want in session_roles(r)), None)
         if other:
             return "%s is already the project's %s (one per project)" % (other, want)
     terr = [str(x) for x in ((rec or {}).get("territory") or [])]
-    if terr and "one per territory" not in lim:
-        return "the %s takes no territory ('on <glob>, ...' is for a role kept to one per territory, the advisor)" % want
-    if "one per territory" in lim:
-        other = next((n for n, r in reg.items() if n != name and isinstance(r, dict) and r.get("role") and session_role(r) == want and (not terr or not advisor_territory(r) or territory_overlap(terr, advisor_territory(r)))), None)
+    takes_terr = ("advisor" in rs and want != "qa")
+    if terr and not takes_terr:
+        return "the %s takes no territory ('on <glob>, ...' is for a role holding advisor)" % want
+    if takes_terr:
+        other = next((n for n, r in reg.items() if n != name and isinstance(r, dict) and (r.get("role") or r.get("roles")) and "advisor" in session_roles(r) and r.get("role") != "qa" and (not terr or not advisor_territory(r) or territory_overlap(terr, advisor_territory(r)))), None)
         if other and not terr and not advisor_territory(reg[other]):
-            return "%s is already the project's %s (one per project)" % (other, want)
+            return "%s is already the project's advisor (one per project)" % other
         if other:
-            return "%s is already the %s of %s (one per territory): give this one a territory that does not overlap, '@ROLE %s on <glob>, ...' or '@SPLIT <name> as %s on <glob>, ... | ...'" % (other, want, ", ".join(advisor_territory(reg[other])) or "the whole project", want, want)
-    allowed = limit_paths(lim)
+            return "%s is already the advisor of %s (one per territory): give this one a territory that does not overlap, '@ROLE advisor on <glob>, ...' or '@SPLIT <name> as advisor on <glob>, ... | ...'" % (other, ", ".join(advisor_territory(reg[other])) or "the whole project")
+    allowed = worker_limit if worker_limit is not None else ([] if "worker" not in rs else limit_paths(lim))
     out = outside_paths(((rec or {}).get("scope") or {}).get("paths") or [], allowed)
     if out and allowed == []:
         return "%s holds files (%s), and the %s holds none, its workers change them: commit and release them, or hand them over, first" % (name, ", ".join("/" + p for p in out[:4]), want)
@@ -15562,76 +15696,86 @@ def role_problem(reg, name, rec, want, roles):
     return ""
 
 
-def role_rule(rec, roles):
-    """The [L1-Role] standing rule: the definition of the role this session picked, or, with none picked, the worker's and the roles it may pick."""
+def role_rule(rec, roles, reg=None, name=None):
+    """The [L1-Role] standing rule: active role set (3 orthogonal primitives: worker, advisor, leader) and its 2-scope boundaries (worker_scope for writes, advisor_scope for reads/@CONTRACT)."""
     defs = {n: b for n, _, b in roles}
-    if (rec or {}).get("role"):
+    rs = session_roles(rec, reg, name)
+    rlabel = "+".join(rs)
+    wlim = session_write_limit(rec, reg, name)
+    wdesc = "no file writes" if wlim == [] else ("write scope limited to %s" % ", ".join(wlim)) if wlim else "write scope via @SCOPE"
+    adesc = ("advisor_scope: %s (@CONTRACT allowed)" % (", ".join(advisor_territory(rec)) or "project")) if "advisor" in rs else "no advisor_scope (escalate design/contract needs to advisor or user)"
+    rdesc = " | no file reads (session states & orchestration only)" if not session_can_read(rec, reg, name) else ""
+    explicit = bool((rec or {}).get("role") or (rec or {}).get("roles"))
+    if explicit:
         r = session_role(rec)
-        return "you are the %s (changing it is the user's): %s" % (r, defs.get(r, "this role is no longer defined in workflow_commands.txt: tell the user"))
-    return "you are a worker, the default with no role picked: %s | another role fits this chat's task (%s) -> pick it once with @ROLE <name> (@ROLE list describes them)" % (defs.get("worker", "claim, change, verify and commit the files of your task"), ", ".join(n for n in defs if n != "worker"))
+        body = defs.get(r) if len(rs) == 1 or r == "qa" else " | ".join(defs[x] for x in rs if x in defs)
+        return "you hold [%s] (%s; %s%s; changing it is the user's): %s" % (rlabel, wdesc, adesc, rdesc, body or "role not defined in workflow_commands.txt")
+    return "default role set [%s] (%s; %s): one session wears both worker and advisor on its project by default (no split needed); narrow with @ROLE <worker|advisor|leader|leader+advisor|ba|architect|qa|pm> only when friction calls for it (@ROLE list describes them)" % (rlabel, wdesc, adesc)
 
 
-def role_grant_problem(reg, me, role, own=False):
+def role_grant_problem(reg, me, role, own=False, role_set=None):
     """Why this chat may not give <role> on its own ('' when it may): anyone spawns a worker; only a leader gives any other role; becoming the leader is the user's. A run the user started (their terminal, or y in the desk tab) is their approval, so it may give any role."""
     # Comment (decision): owner 2026-12-15: only a leader spawns a leader or another role, and a promotion needs the owner's approval; in auto-shell every @SPLIT already waits for the owner's y in the desk, so this binds what a chat does alone (its own @ROLE, a leader's unattended splits)
-    if role == "worker" or not agent_mode():
+    rs = list(role_set) if role_set else [role]
+    if rs == ["worker"] or not agent_mode():
         return ""
-    mine = session_role(reg.get(me) or {})
-    if own and role == "leader":
-        return "becoming the leader is the user's: '@DESK --session-role %s leader' sent in a script (the user runs it with y in the desk tab)" % me
-    if not own and mine != "leader":
-        return "only a leader gives a new session a role other than worker, and %s is the %s: split it as a worker, or leave it to a @SPLIT the user approves in the desk tab" % (me, mine)
+    mine_rs = session_roles(reg.get(me) or {}, reg, me)
+    if own and "leader" in rs:
+        return "becoming the leader is the user's: '@DESK --session-role %s %s' sent in a script (the user runs it with y in the desk tab)" % (me, "+".join(rs))
+    if not own and "leader" not in mine_rs:
+        return "only a leader gives a new session a role other than worker, and %s holds [%s]: split it as a worker, or leave it to a @SPLIT the user approves in the desk tab" % (me, "+".join(mine_rs))
     return ""
 
 
 def role_directive(P):
-    """@ROLE <name>: this session picks its role, once, from the roles workflow_commands.txt defines; @ROLE list (or @ROLE alone) describes them. A session with none is a worker. Changing a picked role is the user's (--session-role)."""
-    # Comment (decision): owner 2026-12-12: one @ROLE in place of the earlier advisor commands, its definitions in workflow_commands.txt beside the cases (that file orchestrates everything of Terminal-Only); the chat picks its own role once, also in auto-shell where @GUIDE was refused, since the owner wants the AI to pick from the roles it is shown; changing a picked role needs the owner's approval
+    """@ROLE <name or a+b>: this session picks its role set, once, from the 3 primitives (worker, advisor, leader), qa, or a lens (ba, architect, pm); @ROLE list describes them. Changing a picked role is the user's (--session-role)."""
+    # Comment (decision): owner 2026-12-12 & 2026-12-16: 3 orthogonal primitives (worker, advisor, leader) + 2 scopes (worker_scope, advisor_scope); a default session holds [worker, advisor] until narrowed
     me = P.get("session")
-    want = P.get("role") or "list"
+    raw_want = P.get("role") or "list"
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
-    lens = next(((n, r, t) for n, r, t, _ in l1_lenses() if n == want and want not in roles), None)
-    want = lens[1] if lens else want
-    if want == "list":
-        print("  [ROLES] a session with no role is a worker; @ROLE <name> picks one, once, and a later change is the user's; a lens is a role worn with a workflow tag, and @ROLE <lens> picks its role:")
-        for line in ["    %s%s: %s" % (n, (" (%s)" % lim) if lim else "", b) for n, (lim, b) in roles.items()] + ["    lens %s = the %s with the %s tag: %s" % (n, r, t, b) for n, r, t, b in l1_lenses()]:
+    if raw_want == "list":
+        print("  [ROLES] default session holds [worker, advisor] on its project (or pure [worker] when an advisor already owns its territory); @ROLE <name or a+b> narrows it once, and a later change is the user's:")
+        for line in ["    %s%s: %s" % (n, (" (%s)" % lim) if lim else "", b) for n, (lim, b) in roles.items()] + ["    lens %s = %s (%s%s): %s" % (n, rspec, t, ("; " + lim) if lim else "", b) for n, rspec, t, lim, b in l1_lenses_full()]:
             print(line)
         return
     if P.get("side") or P.get("repeatable") or not me:
         print("  [ROLE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.")
         return
-    if want not in roles:
-        print("  [ROLE REFUSED] no role named %s; roles: %s. Nothing changed." % (want, ", ".join(roles) or "none (workflow_commands.txt defines none)"))
+    want, role_set, worker_limit, lens = parse_role_spec(raw_want, roles)
+    if not want:
+        print("  [ROLE REFUSED] no role named %s; roles: %s (or '+' combinations like leader+advisor). Nothing changed." % (raw_want, ", ".join(roles) or "none (workflow_commands.txt defines none)"))
         return
     with state_lock():
         reg = load_json(sessions_path(), {})
         rec = reg.setdefault(me, {})
-        cur = session_role(rec) if rec.get("role") else None
-        if cur == want:
-            print("  [ROLE] %s is already the %s; nothing changed" % (me, want))
+        cur = session_roles(rec) if (rec.get("role") or rec.get("roles")) else None
+        if cur == role_set and (rec.get("worker_limit") == worker_limit):
+            print("  [ROLE] %s already holds [%s]; nothing changed" % (me, "+".join(role_set)))
             return
         if cur:
-            print("  [ROLE REFUSED] %s picked the %s role earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, cur, me, want))
+            print("  [ROLE REFUSED] %s picked [%s] earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, "+".join(cur), me, raw_want))
             return
-        problem = role_grant_problem(reg, me, want, own=True) or role_problem(reg, me, dict(rec, territory=P.get("territory") or []), want, roles)
+        cand = dict(rec, territory=P.get("territory") or [])
+        problem = role_grant_problem(reg, me, want, own=True, role_set=role_set) or role_problem(reg, me, cand, want, roles, role_set=role_set, worker_limit=worker_limit)
         if problem:
             print("  [ROLE REFUSED] %s. Nothing changed." % problem)
             return
-        rec.update({"role": want}, **({"territory": P["territory"]} if P.get("territory") else {}))
+        rec.update({"role": want, "roles": role_set}, **({"territory": P["territory"]} if P.get("territory") else {}), **({"worker_limit": worker_limit} if worker_limit is not None else {}))
         save_json(sessions_path(), reg)
-    print("  [ROLE] %s is now the %s: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, want, (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
+    print("  [ROLE] %s now holds [%s]: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, "+".join(role_set), (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
 
 
 def session_role_cli():
-    """User-only command: harness.py --workspace <folder> --session-role <session> <role>: sets or changes a session's role (a chat picks its own only once). A script can never run it."""
+    """User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>: sets or changes a session's role set. A script can never run it."""
     args = sys.argv[1:]
     i = args.index("--session-role")
     rest = [a for a in args[i + 1:i + 3] if not a.startswith("--")]
     err = enter_workspace(arg_value("--workspace"))
     roles = {n: (lim, b) for n, lim, b in l1_roles()}
-    want = lens_role(rest[1].lower()) if len(rest) == 2 else ""
-    if err or want not in roles:
-        print("usage: harness.py --workspace <project folder> --session-role <session> <%s> or a lens <%s>" % ("|".join(roles), "|".join(n for n, _, _, _ in l1_lenses())) + ((" | " + err) if err else ""))
+    raw_want = rest[1].lower() if len(rest) == 2 else ""
+    want, role_set, worker_limit, _ = parse_role_spec(raw_want, roles)
+    if err or not want:
+        print("usage: harness.py --workspace <project folder> --session-role <session> <%s> (or '+' combination like leader+advisor) or a lens <%s>" % ("|".join(roles), "|".join(n for n, _, _, _ in l1_lenses())) + ((" | " + err) if err else ""))
         return
     name = rest[0]
     with state_lock():
@@ -15639,14 +15783,19 @@ def session_role_cli():
         if name not in reg:
             print("SESSION ROLE NOT CHANGED: no session named %s here; sessions: %s" % (name, ", ".join(sorted(reg)) or "none"))
             return
-        problem = role_problem(reg, name, reg[name], want, roles)
+        problem = role_problem(reg, name, reg[name], want, roles, role_set=role_set, worker_limit=worker_limit)
         if problem:
             print("SESSION ROLE NOT CHANGED: %s" % problem)
             return
-        was = session_role(reg[name])
+        was = "+".join(session_roles(reg[name], reg, name))
         reg[name]["role"] = want
+        reg[name]["roles"] = role_set
+        if worker_limit is not None:
+            reg[name]["worker_limit"] = worker_limit
+        else:
+            reg[name].pop("worker_limit", None)
         save_json(sessions_path(), reg)
-    print("SESSION ROLE: %s is now the %s (it was the %s); its chat reads the new definition as [L1-Role] in its next rules print" % (name, want, was))
+    print("SESSION ROLE: %s now holds [%s] (it held [%s]); its chat reads the new definition as [L1-Role] in its next rules print" % (name, "+".join(role_set), was))
 
 def takeover_directive(P):
     """@TAKEOVER <session>: this chat asks to absorb another chat's work (write scope, grants, notes, verdicts, queues and unread messages), the same as the user's --merge; only the user's answer at the terminal does it (no terminal, no change), and only a numbered script of a named chat can ask."""
@@ -20317,15 +20466,17 @@ def print_footer_body(state):
         modes = {"git": "git", "nogit": "nogit", "no-git": "nogit"}
         # Comment (decision): owner 2026-12-12: the rules adapt to the session's role, so a standing rule may name a role as its condition the way it names git or agent; a session with no role is a worker
         _roles = l1_roles(rules_text)
-        _my_rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else None
-        _role_names, _my_role = {n for n, _, _ in _roles}, session_role(_my_rec)
-        rules = [(tag, body) for tag, cond, body in found if not cond or ((_my_role == cond.lower()) if cond.lower() in _role_names else bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else step_on() if cond.lower() == "step" else (not step_on()) if cond.lower() == "nostep" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
+        _all_reg = load_json(sessions_path(), {}) if CURRENT_SESSION else {}
+        _my_rec = (_all_reg.get(CURRENT_SESSION) or {}) if CURRENT_SESSION else None
+        _role_names = {n for n, _, _ in _roles}
+        _my_roles = session_roles(_my_rec, _all_reg, CURRENT_SESSION) if _my_rec is not None else ["worker"]
+        rules = [(tag, body) for tag, cond, body in found if not cond or ((cond.lower() in _my_roles) if cond.lower() in _role_names else bool(active_campaigns()) if cond.lower() == "campaign" else steward_on() if cond.lower() == "steward" else step_on() if cond.lower() == "step" else (not step_on()) if cond.lower() == "nostep" else agent_audience() if cond.lower() == "agent" else (not agent_audience() and bool(CURRENT_SESSION)) if cond.lower() == "chat" else modes.get(cond.lower(), MODE) == MODE)]
         # Comment (decision): owner 2026-12-12: once picked, the role's definition stays in the rules print for good (a standing rule, so it survives every compaction) and other roles' definitions never print, so the chat is always reminded what it is
         # Comment (decision): owner 2026-12-12: a leader is not handed the ways to change work itself, so a role's 'without <rules>' leaves those standing rules out of its rules print
-        _without = role_without(_my_role, _roles)
+        _without = set() if "worker" in _my_roles else {t for r in _my_roles for t in role_without(r, _roles)}
         rules = [(t, b) for t, b in rules if t.lower() not in _without]
         if _my_rec is not None and _roles:
-            rules.append(("[L1-Role]", role_rule(_my_rec, _roles)))
+            rules.append(("[L1-Role]", role_rule(_my_rec, _roles, _all_reg, CURRENT_SESSION)))
         index = case_index(l1_cases(rules_text))
         if index:
             rules.append(("[L1-Cases]", index))
@@ -24816,20 +24967,27 @@ def main():
         report_scope_changes(watched)
     if P["git_status"]:
         git_status_report()
-    for d in P["list_dir"]:
-        timed(attached_read, run_list, d, False)
-    for d in P["list_rec"]:
-        timed(attached_read, run_list, d, True)
-    for f in P["finds"]:
-        timed(attached_read, run_find, f)
-    for g in P["greps"]:
-        timed(attached_read, run_grep, g)
-    for s in P["xrefs"]:
-        timed(run_xref, s)
-    apply_campaigns(P)
-    record_verdicts(P)
-    for pr in P["probes"]:
-        timed(attached_read, run_probe, pr)
+    _read_reg = load_json(sessions_path(), {}) if CURRENT_SESSION else {}
+    _can_read = session_can_read(_read_reg.get(CURRENT_SESSION) or {}, _read_reg, CURRENT_SESSION) if CURRENT_SESSION else True
+    if not _can_read and (P["list_dir"] or P["list_rec"] or P["finds"] or P["greps"] or P["xrefs"] or P["probes"]):
+        print("\n  [REFUSED] pure leader cannot read project files (it only watches session states, routes @MESSAGE, and spawns/gates workers; add advisor via '@DESK --session-role %s leader+advisor' if read-only code inspection is needed)" % CURRENT_SESSION)
+        apply_campaigns(P)
+        record_verdicts(P)
+    else:
+        for d in P["list_dir"]:
+            timed(attached_read, run_list, d, False)
+        for d in P["list_rec"]:
+            timed(attached_read, run_list, d, True)
+        for f in P["finds"]:
+            timed(attached_read, run_find, f)
+        for g in P["greps"]:
+            timed(attached_read, run_grep, g)
+        for s in P["xrefs"]:
+            timed(run_xref, s)
+        apply_campaigns(P)
+        record_verdicts(P)
+        for pr in P["probes"]:
+            timed(attached_read, run_probe, pr)
     # Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
     wait_for_messages(P)
     for a in P.get("kb_adds") or []:

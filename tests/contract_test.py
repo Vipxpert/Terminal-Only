@@ -55,7 +55,7 @@ def main():
     out = run(ws, "root", "@LIST_DIR /")
     check("a session whose files no pin covers does not see it", "CONTRACT C001" not in out, out[-3000:])
     out = run(ws, "ui-dev", "@CONTRACT src/ui/** | mine")
-    check("only an advisor sets a contract", "[CONTRACT REFUSED] only an advisor sets a contract, and this session is the worker" in out, out[:2000])
+    check("only an advisor sets a contract", "[CONTRACT REFUSED] only an advisor sets a contract, and this session holds [worker]" in out, out[:2000])
     out = run(ws, "ui-dev", "@CONTRACT_CLOSE C001")
     check("a worker it binds cannot close it", "[CONTRACT REFUSED] C001 is ui-ba's" in out and "C001" in load(os.path.join(ws, ".llm_harness", "contracts.json")), out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT standing src/ui/** | " + "x" * 700)
