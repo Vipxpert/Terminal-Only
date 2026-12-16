@@ -1,5 +1,7 @@
 # /llm_harness/docs/trees/tree_master.txt
 /llm_harness (Source of the LLM coding harness: one stdlib Python CLI, the workflow rules it prints, and installers that copy both into ~/.llm_harness)
+└── /docs
+    └── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
 ├── .gitattributes (The harness's merge rules for its committed notes, verdicts, and tokens: notes by note id, verdicts by key, tokens by <account>@<machine> bucket, run by git through a merge driver the harness registers in each clone)
 ├── .gitignore (Keeps machine-local harness state out of git; .llm_harness/goal.md, notes.md, verdicts.json, and tokens.json stay tracked)
 ├── CHANGELOG.md (Notable changes per version, newest first; feat, fix and perf commits add their line under Unreleased)
