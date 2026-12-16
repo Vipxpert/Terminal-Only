@@ -1,0 +1,38 @@
+# /llm_harness/tests/antigravity_shared_allow_test.py
+"""Setup puts the harness folder's Allow rule in the Antigravity app's shared config.json (userSettings.globalPermissionGrants.allow) as well as the CLI's settings.json, keeps the rest of the file, adds it once, removes it on uninstall, and leaves a missing config.json alone."""
+import importlib.util, json, os, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location("agi", os.path.join(ROOT, "adapters", "antigravity", "install_antigravity_hooks.py"))
+agi = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agi)
+
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and detail:
+        print("    " + str(detail)[:800])
+
+
+tmp = tempfile.mkdtemp(prefix="agyallow-")
+cfg = os.path.join(tmp, "config.json")
+rule = "write_file(C:/Users/x/.llm_harness)"
+check("no config.json: nothing written", agi.shared_allow(cfg, rule) == "" and not os.path.exists(cfg))
+with open(cfg, "w") as f:
+    json.dump({"theme": "dark", "userSettings": {"other": 1, "globalPermissionGrants": {"allow": ["command(git)"], "deny": ["command(rm -rf)"]}}}, f)
+agi.shared_allow(cfg, rule)
+agi.shared_allow(cfg, rule)
+d = json.load(open(cfg))
+g = d["userSettings"]["globalPermissionGrants"]
+check("the rule is added once, next to the user's own", g["allow"] == ["command(git)", rule], g)
+check("the rest of the file is kept", d["theme"] == "dark" and d["userSettings"]["other"] == 1 and g["deny"] == ["command(rm -rf)"], d)
+agi.shared_allow(cfg, rule, remove=True)
+check("uninstall removes only the rule", json.load(open(cfg))["userSettings"]["globalPermissionGrants"]["allow"] == ["command(git)"])
+cli = os.path.join(tmp, "settings.json")
+agi.cli_allow(cli, rule)
+check("the CLI's settings.json still gets permissions.allow", json.load(open(cli))["permissions"]["allow"] == [rule])
+print("antigravity shared allow: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+sys.exit(0 if all(RESULTS) else 1)

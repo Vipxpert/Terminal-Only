@@ -12,7 +12,18 @@ def command(launcher, mode):
 
 
 def cli_allow(path, rule, remove=False):
-    """Add the sandbox Allow rule for the harness folder to the Antigravity CLI's settings.json permissions.allow (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
+    """Add the sandbox Allow rule for the harness folder to the Antigravity CLI's settings.json permissions.allow (with remove, take it out). -> a line to print."""
+    return allow_in(path, ("permissions",), rule, remove, "Antigravity CLI")
+
+
+def shared_allow(path, rule, remove=False):
+    """The same rule in the Antigravity app's shared permissions, config.json userSettings.globalPermissionGrants.allow, only when that file exists (it is the app's own). -> a line to print."""
+    # Comment (decision): owner 2026-12-16: a new Antigravity app chat failed its first harness call with Errno 13 although setup had run, since setup wrote the rule only to the CLI's settings.json; the app reads ~/.gemini/config/config.json (layout relayed from Antigravity's docs and forum)
+    return allow_in(path, ("userSettings", "globalPermissionGrants"), rule, remove, "Antigravity app") if os.path.exists(path) else ""
+
+
+def allow_in(path, keys, rule, remove, label):
+    """Add rule to the allow list under keys in the JSON file path (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
     data, existed = {}, os.path.exists(path)
     if existed:
         try:
@@ -21,25 +32,31 @@ def cli_allow(path, rule, remove=False):
             if not isinstance(data, dict):
                 raise ValueError("not a JSON object")
         except (ValueError, OSError) as e:
-            return "WARNING: Antigravity CLI: %s could not be read as JSON (%s); it was left untouched: add %s to its permissions.allow yourself." % (path, e, rule)
+            return "WARNING: %s: %s could not be read as JSON (%s); it was left untouched: add %s to its %s.allow yourself." % (label, path, e, rule, ".".join(keys))
     elif remove:
         return ""
-    perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+    nodes = [data]
+    for k in keys:
+        nodes.append(nodes[-1].get(k) if isinstance(nodes[-1].get(k), dict) else {})
+    perms = nodes[-1]
     old = perms.get("allow") if isinstance(perms.get("allow"), list) else []
     new = [r for r in old if r != rule] + ([] if remove else [rule])
     if existed and new == old:
-        return "" if remove else "Antigravity CLI: the sandbox Allow rule %s is already in %s." % (rule, path)
+        return "" if remove else "%s: the sandbox Allow rule %s is already in %s." % (label, rule, path)
     if existed:
         shutil.copy2(path, path + ".llm_harness-backup")
-    data["permissions"] = dict(perms, allow=new)
+    node = dict(perms, allow=new)
+    for i in range(len(keys) - 1, -1, -1):
+        nodes[i][keys[i]] = node
+        node = nodes[i]
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
     os.replace(tmp, path)
     if remove:
-        return "Antigravity CLI: the sandbox Allow rule %s was removed from %s." % (rule, path)
-    return "Antigravity CLI: the sandbox Allow rule %s was added to %s, so harness calls there reach the harness folder with the sandbox still on." % (rule, path)
+        return "%s: the sandbox Allow rule %s was removed from %s." % (label, rule, path)
+    return "%s: the sandbox Allow rule %s was added to %s, so harness calls there reach the harness folder with the sandbox still on." % (label, rule, path)
 
 
 def entry(hooks_dir):
@@ -91,6 +108,8 @@ def main(argv):
     rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
     cli = os.path.join(gemini, "antigravity-cli", "settings.json")
     note = cli_allow(cli, rule, uninstall) if os.path.isdir(os.path.dirname(cli)) else ""
+    shared = shared_allow(os.path.join(os.path.dirname(target), "config.json"), rule, uninstall)
+    note = "\n  ".join(n for n in (note, shared) if n)
     if uninstall:
         print("Antigravity auto-shell: hooks removed from %s." % target)
     else:
