@@ -1037,7 +1037,37 @@ def parse_payload(txt):
                 prune = any(x.lower() == "prune" for x in rest)
                 tf_parts = [x.lstrip("/") for x in rest if x.lower() != "prune"]
                 tf = tf_parts[0] if tf_parts else ""
-                P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "prune": prune, "scope": "TOP", "label": ("Prune & sync" if prune else "Sync") + " tree branch for /" + src})
+                descs = {}
+                j = i + 1
+                while j < n:
+                    s = lines[j].strip()
+                    if not s:
+                        j += 1
+                        continue
+                    if s == "@END_TREE":
+                        j += 1
+                        break
+                    if s.startswith("@"):
+                        break
+                    if " | " in s:
+                        k, v = s.split(" | ", 1)
+                    elif s.startswith("#") and ": " in s:
+                        k, v = s.rsplit(": ", 1)
+                    elif ": " in s:
+                        k, v = s.split(": ", 1)
+                    else:
+                        break
+                    k, v = k.strip(), v.strip()
+                    if k and v:
+                        if k.lower() == "file" or k == os.path.basename(src):
+                            descs["__file__"] = v
+                        else:
+                            nk = _tree_norm_key(k)
+                            if nk:
+                                descs[nk] = v
+                    j += 1
+                i = j - 1
+                P["ops"].append({"type": "tree_sync", "file": tf, "src": src, "auto_tree": not tf, "prune": prune, "descs": descs, "scope": "TOP", "label": ("Prune & sync" if prune else "Sync") + " tree branch for /" + src})
             elif sub == "check":
                 P["probes"].append(" | ".join([parts[0], "Check"] + parts[1:]))
             else:
@@ -1475,6 +1505,7 @@ def session_tree_pending_line(session):
             parts.append("/%s (%d format issue(s))" % (rel, info.get("count") or 1))
         elif kind == "added":
             parts.append("/%s (file added)" % rel)
+            sync_cmds.append("@TREE sync /%s" % rel)
         elif kind == "removed":
             parts.append("/%s (file removed)" % rel)
         elif kind == "symbols":
@@ -1752,7 +1783,7 @@ def execute_ops(ops):
                 op["status"], op["detail"] = "MISMATCH", "code file does not exist: /" + (op.get("src") or "?")
             else:
                 do_prune = bool(op.get("prune"))
-                merged, added, preserved, unmatched, err = tree_sync_branch(text.split("\n"), src, stext.split("\n"), prune=do_prune)
+                merged, added, preserved, unmatched, err = tree_sync_branch(text.split("\n"), src, stext.split("\n"), prune=do_prune, descs=op.get("descs"))
                 if err:
                     op["status"], op["detail"] = "MISMATCH", err
                 else:
@@ -4835,6 +4866,7 @@ def _tree_norm_key(head):
     h = (head or "").strip()
     if h.startswith("#"):
         return "#" + norm_ws(h.lstrip("#").lstrip("*-= ").strip()).lower()
+    h = re.sub(r"^(?:->|\(\))\s*", "", h)
     return h.split("(")[0].strip()
 
 
@@ -4850,7 +4882,8 @@ def _code_struct_tree(rel, lines, scope=""):
         ln = lines[i]
         info = def_info(ln)
         if info:
-            label = info[0]
+            is_type = bool(re.match(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+|public\s+|private\s+|protected\s+|internal\s+|static\s+|final\s+|sealed\s+|open\s+|data\s+)?(?:class|struct|interface|enum|trait|record|type)\b", ln))
+            label = ("-> " + info[0]) if is_type else (info[0] + "()" if not info[0].startswith("<") else info[0])
             _, end = block_bounds(lines, i, False)
             ind = indent_of(ln)
         elif ANCHOR_RE.match(ln):
@@ -4879,14 +4912,89 @@ def tree_find_file(rel):
     return None
 
 
-def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False):
-    """Safely merge a code file's definitions and layered # stage comments into its branch in tree_lines: preserves every existing description on matched nodes, inserts missing branches sorted in code order, and keeps unmatched/typo nodes intact unless prune=True (confirmed by the user). -> (new_tree_lines, added, preserved_count, unmatched_reports, err)."""
+def _tree_insert_new_file(tree_lines, target, file_desc=""):
+    """Insert a new bare-filename node (and any missing intermediate /folder nodes) under the deepest matching folder in a valid tree. -> (new_lines, file_idx, err)."""
+    proj = "/" + project_name()
+    nodes = tree_nodes(tree_lines)
+    folders = []
+    dir_map = {}  # rel_dir -> (line_idx, indent)
+    for i, d, label in nodes:
+        while folders and folders[-1][0] >= d:
+            folders.pop()
+        key = tree_key(label)
+        if key.startswith("/"):
+            path = key[len(proj):] if key == proj or key.startswith(proj + "/") else key
+            segs = [s for s in path.split("/") if s]
+            base = "/".join(segs) if len(segs) != 1 or not folders else folders[-1][1] + "/" + segs[0]
+            base = base.strip("/")
+            folders.append((d, base))
+            if base not in dir_map:
+                dir_map[base] = (i, indent_of(tree_lines[i]))
+    if "" not in dir_map:
+        return None, -1, "tree file has no %s root node; cannot insert /%s automatically" % (proj, target)
+    parts = [s for s in target.split("/") if s]
+    fname = parts[-1]
+    dir_parts = parts[:-1]
+    best_len = 0
+    for k in range(len(dir_parts), 0, -1):
+        cand = "/".join(dir_parts[:k])
+        if cand in dir_map:
+            best_len = k
+            break
+    parent_key = "/".join(dir_parts[:best_len])
+    p_idx, p_ind = dir_map[parent_key]
+    ins_at = p_idx + 1
+    while ins_at < len(tree_lines):
+        ln = tree_lines[ins_at]
+        if ln.strip() and indent_of(ln) <= p_ind:
+            break
+        ins_at += 1
+    while ins_at > p_idx + 1 and not tree_lines[ins_at - 1].strip():
+        ins_at -= 1
+    new_lines = list(tree_lines)
+    child_ind = 0 if parent_key == "" and p_ind == 0 else p_ind + 4
+    # Flip previous last direct child under parent from └── to ├──
+    for k in range(ins_at - 1, p_idx, -1):
+        if new_lines[k].strip() and indent_of(new_lines[k]) == child_ind:
+            if new_lines[k].lstrip().startswith(T_END):
+                new_lines[k] = (" " * child_ind) + T_MID + new_lines[k].lstrip()[len(T_END):]
+            break
+    added_lines = []
+    cur_ind = child_ind
+    for seg in dir_parts[best_len:]:
+        added_lines.append("%s%s/%s" % (" " * cur_ind, T_END, seg))
+        cur_ind += 4
+    f_text = "%s (%s)" % (fname, file_desc) if file_desc else fname
+    added_lines.append("%s%s%s" % (" " * cur_ind, T_END, f_text))
+    new_lines = new_lines[:ins_at] + added_lines + new_lines[ins_at:]
+    return new_lines, ins_at + len(added_lines) - 1, None
+
+
+def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
+    """Safely merge a code file's definitions and layered # stage comments into its branch in tree_lines: refuses broken-format trees, inserts new files/subfolders cleanly, applies native inline descriptions, preserves existing descriptions on matched nodes, and keeps unmatched nodes intact unless prune=True. -> (new_tree_lines, added, preserved_count, unmatched_reports, err)."""
+    # Comment (decision): owner 2026-12-16: only auto-fill when the target tree is already canonically formatted so @TREE sync never builds on top of a broken tree
+    fmt_iss = _tree_format_issues(tree_lines)
+    if fmt_iss:
+        return None, [], 0, [], "tree file has %d format issue(s) (first at L%d: %s) — fix format first (@TREE check) before using @TREE sync" % (len(fmt_iss), fmt_iss[0][0] + 1, fmt_iss[0][2])
+    descs = descs or {}
     target = rel.replace("\\", "/").lstrip("/")
     paths = tree_node_paths(tree_lines)
     matches = [i for i, p in paths.items() if p == target]
+    tree_lines = list(tree_lines)
     if not matches:
-        return None, [], 0, [], "file /%s has no node in this tree file yet" % target
-    file_idx = matches[0]
+        tree_lines, file_idx, ierr = _tree_insert_new_file(tree_lines, target, descs.get("__file__", ""))
+        if ierr:
+            return None, [], 0, [], ierr
+    else:
+        file_idx = matches[0]
+        if descs.get("__file__"):
+            ln = tree_lines[file_idx]
+            ind_s = " " * indent_of(ln)
+            s = ln.lstrip()
+            conn = T_END if s.startswith(T_END) else (T_MID if s.startswith(T_MID) else "")
+            rest = s[len(conn):].strip()
+            head = rest.split(" (", 1)[0].strip()
+            tree_lines[file_idx] = "%s%s%s (%s)" % (ind_s, conn, head, descs["__file__"])
     file_ind = indent_of(tree_lines[file_idx])
     sub_end = file_idx + 1
     while sub_end < len(tree_lines):
@@ -4938,14 +5046,20 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False):
         out_nodes = []
         for cn in code_children:
             ex = ex_by_key.get(cn["key"])
+            nd = descs.get(cn["key"])
             if ex is not None and not ex["matched"]:
                 ex["matched"] = True
                 preserved[0] += 1
-                text = (cn["label"] + " " + ex["desc"]).strip() if ex["desc"] else cn["label"]
+                head = ex["head"] or cn["label"]
+                desc_s = ("(%s)" % nd) if nd else ex["desc"]
+                text = (head + " " + desc_s).strip() if desc_s else head
                 kids = merge_children(cn["children"], ex["children"])
             else:
                 added.append(cn)
-                text = "%s (L%d-L%d)" % (cn["label"], cn["start"] + 1, max(cn["start"] + 1, cn["end"]))
+                if nd:
+                    text = "%s (%s)" % (cn["label"], nd)
+                else:
+                    text = "%s (L%d-L%d)" % (cn["label"], cn["start"] + 1, max(cn["start"] + 1, cn["end"]))
                 kids = merge_children(cn["children"], [])
             out_nodes.append({"text": text, "children": kids})
         for ex_c in ex_parent_children:
@@ -7804,21 +7918,32 @@ def write_session_tree(reg):
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     # Comment (decision): owner 2026-12-15 (M-010): the Terminal Only logo sits at the top left of the page; the page lives in project state, outside the source, so the logo is copied beside it
-    src, dst = session_tree_logo_src(), os.path.join(os.path.dirname(path), "session_tree_logo.png")
-    if src and (not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src)):
-        try:
-            import shutil
-            shutil.copyfile(src, dst)
-        except OSError:
-            pass
+    # Comment (perf): owner 2026-12-16: avoid repeated stat/copyfile of logo.png across slow Docker/WSL2 bind mounts on every file_lock exit once dst already exists and is non-empty
+    dst = os.path.join(os.path.dirname(path), "session_tree_logo.png")
+    if not (os.path.isfile(dst) and os.path.getsize(dst) > 0):
+        src = session_tree_logo_src()
+        if src:
+            try:
+                import shutil
+                shutil.copyfile(src, dst)
+            except OSError:
+                pass
+
+
+_LOGO_SRC_CACHE = None
 
 
 def session_tree_logo_src():
     """The Terminal Only logo (docs/assets/logo.png) beside the installed harness, else in this project; '' when neither has it (the page then shows no logo)."""
+    global _LOGO_SRC_CACHE
+    if _LOGO_SRC_CACHE is not None:
+        return _LOGO_SRC_CACHE
     for base in (os.path.dirname(os.path.abspath(__file__)), os.path.abspath(".")):
         p = os.path.join(base, "docs", "assets", "logo.png")
         if os.path.isfile(p):
+            _LOGO_SRC_CACHE = p
             return p
+    _LOGO_SRC_CACHE = ""
     return ""
 
 
@@ -21825,21 +21950,47 @@ def knowledge_dir():
     """The knowledge library: the 'knowledge' folder next to the running harness.py (LLM_HARNESS_KNOWLEDGE overrides it for tests)."""
     return os.environ.get("LLM_HARNESS_KNOWLEDGE") or os.path.join(os.path.dirname(os.path.abspath(SELF_PATH)), "knowledge")
 
+_KB_FOLDER_CACHE = {}
+
+
 def kb_entries(folder=None):
     """[{tech, id, file, detect, <fields>}] from the knowledge files. A file may start with '# tech: <name>' (default: the file name) and '# detect: <words>' (how to tell that a project uses the technology, see kb_active); an entry starts with '## <id>' and continues with 'key: value' lines (keys in KB_FIELDS); a line indented by two spaces continues the previous value. The default call adds the entries waiting in the inbox ('@KB add'), except those whose id the library already has."""
+    # Comment (perf): owner 2026-12-16: print_footer_body calls kb_entries() up to 12 times per run; caching per folder by (name, mtime_ns, size) eliminates ~140 redundant open()+read() calls per script
     lib = folder is None
-    folder, out = folder or knowledge_dir(), []
-    try:
-        names = sorted(n for n in os.listdir(folder) if n.endswith(".txt"))
-    except OSError:
-        names = []
-    for name in names:
+    folder = folder or knowledge_dir()
+    abs_folder = os.path.abspath(folder)
+    now_m = time.monotonic()
+    cached = _KB_FOLDER_CACHE.get(abs_folder)
+    if cached and (now_m - cached[0]) < 2.0:
+        out = [dict(e) for e in cached[2]]
+    else:
+        sig = []
         try:
-            with open(os.path.join(folder, name), "r", encoding="utf-8", errors="replace") as f:
-                text = f.read()
+            with os.scandir(abs_folder) as it:
+                for ent in it:
+                    if ent.name.endswith(".txt"):
+                        try:
+                            st = ent.stat()
+                            sig.append((ent.name, st.st_mtime_ns, st.st_size))
+                        except OSError:
+                            pass
         except OSError:
-            continue
-        out += kb_parse_text(text, name)
+            sig = []
+        sig.sort()
+        sig_key = tuple(sig)
+        if cached and cached[1] == sig_key:
+            _KB_FOLDER_CACHE[abs_folder] = (now_m, sig_key, cached[2])
+            out = [dict(e) for e in cached[2]]
+        else:
+            out = []
+            for name, _, _ in sig:
+                try:
+                    with open(os.path.join(abs_folder, name), "r", encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                out += kb_parse_text(text, name)
+            _KB_FOLDER_CACHE[abs_folder] = (now_m, sig_key, [dict(e) for e in out])
     if lib:
         # Comment (invariant): global library lives in llm_harness/knowledge; project-specific knowledge lives tracked in .llm_harness/knowledge; an entry folded into global drops out of project/inbox copies instead of showing twice
         have = set(e["id"] for e in out)
@@ -23530,8 +23681,8 @@ def print_card(shell, workspace):
   @PROBE /<tree file> | Tree | <node path or TOP> | <depth> [| skip|only <verdict words>]
   @PROBE /<tree file> | Check                     drift and format check: tree nodes whose file, name() or # Stage anchor is missing or whose format breaks the canonical /project -> /folder -> file layout
   @PROBE /<file> | Unused                         deletion candidates: definitions that nothing calls (call graph) and nothing else mentions (text)
-  @TREE /<file> [| <scope>]                       prints a canonical tree skeleton for that code file (ASCII |-- / \-- connectors, normalized to space-indented box glyphs by the harness)
-  @TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]   programmatically syncs a code file's symbols into its tree file; '| prune' deletes confirmed-gone nodes (asks the user to confirm)
+  @TREE /<file> [| <scope>]                       prints a canonical tree skeleton for that code file (ASCII |-- / \\-- connectors, normalized to space-indented box glyphs by the harness)
+  @TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]   programmatically inserts/syncs a file's folder branch, classes (->), functions (()), and layered # Stage comments into a valid tree (refuses broken-format trees); add optional 'file: <desc>', '<Symbol>: <desc>', or '# Stage ... | <desc>' lines right underneath (no spaces/connectors to write; ends at next @ or @END_TREE); '| prune' deletes confirmed-gone nodes (asks the user to confirm)
   @TREE check /docs/trees/<tree>.txt              runs the drift and format check (same as @PROBE /<tree> | Check)
   @TREE /docs/trees/<tree>.txt | <node or TOP> | <depth>   views the tree (same as @PROBE /<tree> | Tree | ...)
   @PROBE /<file> | Refs | <scope>                 what a scope uses: each project name with its use lines and definition site, plus external calls

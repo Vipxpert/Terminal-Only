@@ -1,5 +1,7 @@
 # /llm_harness/tests/tree_help_and_format_test.py
 """Verify @HELP TREE prints @TREE syntax and check_tree flags non-canonical tree formats."""
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -7,6 +9,9 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
+sys.path.insert(0, os.path.dirname(HARNESS))
+import harness as hh  # noqa: E402
+
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
 RESULTS = []
 
@@ -20,120 +25,157 @@ def check(name, ok, out=""):
 
 def run(ws, *lines):
     text = "\n".join(["@WORKSPACE " + ws, "@SESSION tree-test | verify @HELP TREE and format checks"] + list(lines)) + "\n"
-    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=ENV)
-    return p.stdout.decode("utf-8", "replace").replace("\r", "")
+    old_stdin, old_cwd, old_argv = sys.stdin, os.getcwd(), sys.argv
+    old_env = dict(os.environ)
+    buf = io.StringIO()
+    try:
+        for k in list(os.environ.keys()):
+            if k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE")):
+                os.environ.pop(k, None)
+        sys.argv = [HARNESS]
+        sys.stdin = io.TextIOWrapper(io.BytesIO(text.encode("utf-8")), encoding="utf-8")
+        with contextlib.redirect_stdout(buf):
+            hh.main()
+    finally:
+        sys.stdin, sys.argv = old_stdin, old_argv
+        os.chdir(old_cwd)
+        os.environ.clear()
+        os.environ.update(old_env)
+    return buf.getvalue().replace("\r", "")
 
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-tree-fmt-")
     os.makedirs(os.path.join(ws, "docs", "trees"), exist_ok=True)
-    os.makedirs(os.path.join(ws, "workers"), exist_ok=True)
+    os.makedirs(os.path.join(ws, "workers", "sub"), exist_ok=True)
     with open(os.path.join(ws, "workers", "engine.py"), "w", encoding="utf-8") as f:
         f.write("def run_engine():\n    return 1\n")
+    with open(os.path.join(ws, "workers", "sub", "solver.py"), "w", encoding="utf-8") as f:
+        f.write("\n".join([
+            "class CurveSolver:",
+            "    def fit(self):",
+            "        # Stage 1: Validate inputs",
+            "        return 42",
+            "",
+            "def top_helper():",
+            "    return 1",
+        ]) + "\n")
 
-    # 1. @HELP TREE prints @TREE sync / check / skeleton syntax (never 'no directive named @TREE').
-    out = run(ws, "@HELP TREE")
-    check("@HELP TREE lists @TREE sync and @TREE check without 'no directive named'",
-          "no directive named" not in out and "@TREE sync" in out and "@TREE check" in out, out)
-
-    # 2. Non-canonical tree triggers format diagnostics in @TREE check.
     proj = os.path.basename(ws)
     MID = "\u251c\u2500\u2500 "
     END = "\u2514\u2500\u2500 "
     bad_tree = os.path.join(ws, "docs", "trees", "tree_bad.txt")
+    bad_lines = [
+        "# /%s/docs/trees/tree_bad.txt" % proj,
+        "/%s/docs/trees/tree_bad.txt (Wrong root)" % proj,
+        MID + "/workers/engine.py (Leading-slash file node)",
+        END + "/workers/a.py & b.py (Ampersand-combined file node)",
+    ]
     with open(bad_tree, "w", encoding="utf-8") as f:
-        f.write("\n".join([
-            "# /%s/docs/trees/tree_bad.txt" % proj,
-            "/%s/docs/trees/tree_bad.txt (Wrong root)" % proj,
-            MID + "/workers/engine.py (Leading-slash file node)",
-            END + "/workers/a.py & b.py (Ampersand-combined file node)",
-        ]) + "\n")
-    out2 = run(ws, "@TREE check /docs/trees/tree_bad.txt")
-    check("check_tree flags wrong root node",
-          "root node should be /%s" % proj in out2, out2)
-    check("check_tree flags leading-slash file node",
-          "bare filename under its /folder node" in out2, out2)
-    check("check_tree flags '&'-combined file node",
-          "split '&'-combined files" in out2, out2)
+        f.write("\n".join(bad_lines) + "\n")
 
-    # 3. Canonical tree passes with 0 stale.
-    good_tree = os.path.join(ws, "docs", "trees", "tree_good.txt")
-    with open(good_tree, "w", encoding="utf-8") as f:
-        f.write("\n".join([
-            "# /%s/docs/trees/tree_good.txt" % proj,
-            "/%s" % proj,
-            END + "/workers (Workers)",
-            "    " + END + "engine.py (Engine)",
-            "        " + END + "run_engine() (Entrypoint)",
-        ]) + "\n")
-    out3 = run(ws, "@TREE check /docs/trees/tree_good.txt")
-    check("canonical tree passes @TREE check with 0 stale",
-          "1 file(s), 1 name(s), 0 anchor(s) checked | 0 stale" in out3, out3)
-
-    # 4. Post-edit TREE FORMAT WARNING + persistent TREE SYNC PENDING across turns until fixed.
     master_tree = os.path.join(ws, "docs", "trees", "tree_master.txt")
+    good_lines = [
+        "# /%s/docs/trees/tree_master.txt" % proj,
+        "/%s" % proj,
+        END + "/workers (Workers)",
+        "    " + END + "engine.py (Engine)",
+        "        " + END + "run_engine() (Entrypoint)",
+    ]
     with open(master_tree, "w", encoding="utf-8") as f:
-        f.write("\n".join([
-            "# /%s/docs/trees/tree_master.txt" % proj,
-            "/%s" % proj,
-            END + "/workers (Workers)",
-            "    " + END + "engine.py (Engine)",
-            "        " + END + "run_engine() (Entrypoint)",
-        ]) + "\n")
-    out4 = run(ws,
-               "@SCOPE edit bad tree | docs/trees/tree_bad.txt",
-               "@FILE /docs/trees/tree_bad.txt",
-               "@HUNK TOP | keep bad root",
-               "=== OLD ===",
-               "/%s/docs/trees/tree_bad.txt (Wrong root)" % proj,
-               "=== NEW ===",
-               "/%s/docs/trees/tree_bad.txt (Still wrong root)" % proj,
-               "=== END ===")
-    check("editing a broken tree file triggers immediate TREE FORMAT WARNING and TREE SYNC PENDING",
-          "=== TREE FORMAT WARNING ===" in out4 and "=== TREE SYNC PENDING (this session):" in out4, out4)
+        f.write("\n".join(good_lines) + "\n")
 
-    # 5. Adding a new symbol triggers @TREE sync guidance AND persists TREE SYNC PENDING on next turn, then @TREE sync clears it.
-    out5 = run(ws,
-               "@SCOPE add helper_fn | workers/engine.py, docs/trees/tree_master.txt",
-               "@FILE /workers/engine.py",
-               "@HUNK TOP | add helper_fn",
-               "=== OLD ===",
-               "def run_engine():",
-               "    return 1",
-               "=== NEW ===",
-               "def run_engine():",
-               "    return 1",
-               "",
-               "def helper_fn():",
-               "    return 2",
-               "=== END ===")
-    check("adding a symbol points TREE SYNC REMINDER to @TREE sync /workers/engine.py",
-          "@TREE sync /workers/engine.py" in out5 and "=== TREE SYNC PENDING (this session):" in out5, out5)
+    # In-process fast unit checks for format issues, tree_sync_branch, and persistent session tree_pending.
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(ws)
+        hh.MODE = "nogit"
+        hh.GIT_DIR = None
+        hh.CURRENT_SESSION = "tree-test"
+        hh.save_json(hh.sessions_path(), {"tree-test": {"aim": "test", "roles": ["worker", "advisor"]}})
 
-    out6 = run(ws, "@PING")
-    check("TREE SYNC PENDING persists automatically on the next turn without user prompting",
-          "=== TREE SYNC PENDING (this session):" in out6 and "/workers/engine.py" in out6 and "@TREE sync /workers/engine.py" in out6, out6)
+        # 1-3: _tree_format_issues flags wrong root, leading-slash file, '&'-combined files.
+        iss = hh._tree_format_issues(bad_lines)
+        whys = "\n".join(w for _, _, w in iss)
+        check("check_tree flags wrong root node", "root node should be /%s" % proj in whys, whys)
+        check("check_tree flags leading-slash file node", "bare filename under its /folder node" in whys, whys)
+        check("check_tree flags '&'-combined file node", "split '&'-combined files" in whys, whys)
+        check("canonical tree has 0 format issues", hh._tree_format_issues(good_lines) == [], hh._tree_format_issues(good_lines))
 
-    out7 = run(ws, "@TREE sync /workers/engine.py | /docs/trees/tree_master.txt")
-    check("@TREE sync automatically clears /workers/engine.py from TREE SYNC PENDING",
-          "/workers/engine.py" not in out7.split("=== TREE SYNC PENDING")[-1] if "=== TREE SYNC PENDING" in out7 else True, out7)
+        # 4: tree_sync_branch refuses broken-format tree cleanly.
+        _, _, _, _, err_broken = hh.tree_sync_branch(bad_lines, "workers/sub/solver.py", open("workers/sub/solver.py").read().splitlines())
+        check("@TREE sync refuses broken-format tree cleanly", err_broken and "format issue(s)" in err_broken, err_broken)
 
-    # Fix tree_bad.txt and confirm TREE SYNC PENDING disappears completely.
-    out8 = run(ws,
-               "@SCOPE fix tree_bad | docs/trees/tree_bad.txt",
-               "@FILE /docs/trees/tree_bad.txt",
-               "@HUNK TOP | fix format",
-               "=== OLD ===",
-               "/%s/docs/trees/tree_bad.txt (Still wrong root)" % proj,
-               MID + "/workers/engine.py (Leading-slash file node)",
-               END + "/workers/a.py & b.py (Ampersand-combined file node)",
-               "=== NEW ===",
-               "/%s" % proj,
-               END + "/workers (Workers)",
-               "    " + END + "engine.py (Engine)",
-               "=== END ===")
-    check("fixing tree format clears TREE SYNC PENDING completely (zero footer noise)",
-          "=== TREE FORMAT WARNING ===" not in out8 and "=== TREE SYNC PENDING" not in out8, out8)
+        # 5: Post-edit TREE FORMAT WARNING + persistent TREE SYNC PENDING.
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            hh.tree_sync_reminder(["docs/trees/tree_bad.txt"], {"docs/trees/tree_bad.txt": {"raw": b""}})
+        out_fmt = buf.getvalue()
+        pend_line = hh.session_tree_pending_line("tree-test")
+        check("editing a broken tree file triggers immediate TREE FORMAT WARNING and TREE SYNC PENDING",
+              "=== TREE FORMAT WARNING ===" in out_fmt and "=== TREE SYNC PENDING (this session):" in pend_line, (out_fmt, pend_line))
+
+        # 6: Adding a symbol points TREE SYNC REMINDER to @TREE sync and persists TREE SYNC PENDING.
+        old_raw = open("workers/engine.py", "rb").read()
+        with open("workers/engine.py", "w", encoding="utf-8") as f:
+            f.write("def run_engine():\n    return 1\n\ndef helper_fn():\n    return 2\n")
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            hh.tree_sync_reminder(["workers/engine.py"], {"workers/engine.py": {"raw": old_raw}})
+        out_rem = buf2.getvalue()
+        pend_line2 = hh.session_tree_pending_line("tree-test")
+        check("adding a symbol points TREE SYNC REMINDER to @TREE sync /workers/engine.py",
+              "@TREE sync /workers/engine.py" in out_rem, out_rem)
+        check("TREE SYNC PENDING persists automatically on the next turn without user prompting",
+              "=== TREE SYNC PENDING (this session):" in pend_line2 and "/workers/engine.py" in pend_line2 and "@TREE sync /workers/engine.py" in pend_line2, pend_line2)
+
+        # 7: Fixing bad tree and syncing engine.py clears TREE SYNC PENDING completely.
+        with open(bad_tree, "w", encoding="utf-8") as f:
+            f.write("\n".join(good_lines) + "\n")
+        merged_e, _, _, _, err_e = hh.tree_sync_branch(good_lines, "workers/engine.py", open("workers/engine.py").read().splitlines(), descs={"helper_fn": "Helper"})
+        check("in-process tree_sync_branch merges new symbol with inline description",
+              err_e is None and any("helper_fn() (Helper)" in ln for ln in merged_e), (err_e, merged_e))
+        with open(master_tree, "w", encoding="utf-8") as f:
+            f.write("\n".join(merged_e) + "\n")
+        pend_after = hh.session_tree_pending_line("tree-test")
+        check("syncing code + fixing tree format clears TREE SYNC PENDING completely (zero footer noise)",
+              pend_after == "", pend_after)
+    finally:
+        os.chdir(old_cwd)
+
+    # Subprocess E2E checks (only 3 fast invocations):
+    # 8. @HELP TREE prints @TREE sync / check / inline description syntax (never 'no directive named @TREE').
+    out_help = run(ws, "@HELP TREE")
+    check("@HELP TREE lists @TREE sync and @TREE check without 'no directive named'",
+          "no directive named" not in out_help and "@TREE sync" in out_help and "@TREE check" in out_help, out_help)
+
+    # 9. Native @TREE sync on brand-new file in new subfolder with inline descriptions (class ->, method (), layered # Stage).
+    out_sync = run(ws,
+                   "@SCOPE sync new solver | docs/trees/tree_master.txt",
+                   "@TREE sync /workers/sub/solver.py | /docs/trees/tree_master.txt",
+                   "file: Curve solver module",
+                   "CurveSolver: Main Weibull solver class",
+                   "fit: Fits curve to cohort series",
+                   "# Stage 1: Validate inputs | Checks positive days and bounds",
+                   "top_helper: Convenience wrapper",
+                   "@END_TREE")
+    master_after = open(master_tree, encoding="utf-8").read()
+    sync_checks = {
+        "ok": "[OK (" in out_sync or "[OK]" in out_sync,
+        "sub": "/sub" in master_after,
+        "file": "solver.py (Curve solver module)" in master_after,
+        "cls": "-> CurveSolver (Main Weibull solver class)" in master_after,
+        "meth": "fit() (Fits curve to cohort series)" in master_after,
+        "stage": "# Stage 1: Validate inputs (Checks positive days and bounds)" in master_after,
+        "fn": "top_helper() (Convenience wrapper)" in master_after,
+    }
+    check("native @TREE sync auto-inserts new subfolder, file, class (->), method (()), and layered # Stage with inline descriptions",
+          all(sync_checks.values()), (sync_checks, out_sync[:500]))
+
+    # 10. Auto-inserted branch passes @TREE check with 0 stale!
+    out_chk = run(ws, "@TREE check /docs/trees/tree_master.txt")
+    check("auto-inserted @TREE sync branch passes @TREE check with 0 stale",
+          "2 file(s)" in out_chk and "0 stale" in out_chk, out_chk)
 
     print("tree help and format: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Perf — `kb_entries()` & `write_session_tree()` caching**: cached `kb_entries()` per folder by `scandir` `(name, mtime_ns, size)` signature (eliminating ~140 redundant `knowledge/*.txt` `open()+read()` calls per script run) and cached `session_tree_logo_src()` / skipped repeated bind-mount `logo.png` stat/copy once `session_tree_logo.png` exists, slashing Docker/WSL2 test latency.
+
+- **Trees — native `@TREE sync` branch fill & inline descriptions**: `@TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]` now gates on canonical tree format (refusing broken-format trees until fixed), auto-inserts newly added files and missing intermediate `/folder` branches, auto-formats classes (`-> Name`), functions/methods (`name()`), and layered `# Stage` comments (normalizing `->`/`()` prefixes in `_tree_norm_key`), and accepts native inline description lines (`file: <desc>`, `<Symbol>: <desc>`, `# Stage ... | <desc>`) right below `@TREE sync` so AIs never have to hand-write tree spaces, connectors, or symbol prefixes.
+
 - **Trees — automatic session tree reporting & post-edit format check**: editing any `docs/trees/*.txt` file now immediately validates canonical tree format (`=== TREE FORMAT WARNING ===`); `TREE SYNC REMINDER` now points symbol changes directly to `@TREE sync /<file>` and records unsynced files/symbols in the session's `tree_pending` state, surfacing a compact `=== TREE SYNC PENDING (this session): ... ===` auto-report at the bottom of every footer until `@TREE sync` or a tree edit resolves it (silent for roles like `qa`/`ba`/`leader` that cannot edit `docs/trees/`).
 
 - **Trees — `@HELP TREE` & `check_tree()` format validation**: added `@TREE` (`/file`, `sync`, `check`, and tree view) to `print_card()` so `@HELP TREE` prints the programmatic tree-sync syntax instead of reporting `no directive named @TREE`, and taught `check_tree()` to flag non-canonical tree roots, leading-`/` file paths flattened outside folder nodes, and `&`-combined multi-file nodes.
