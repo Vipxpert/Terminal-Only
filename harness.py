@@ -15868,24 +15868,36 @@ def role_directive(P):
         if cur == role_set and (rec.get("worker_limit") == worker_limit) and bool(rec.get("advisor_watch")) == watch_only and (rec.get("advisor_domain") or "") == adv_domain:
             print("  [ROLE] %s already holds [%s]; nothing changed" % (me, "+".join(role_set)))
             return
-        if cur:
-            print("  [ROLE REFUSED] %s picked [%s] earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, "+".join(cur), me, raw_want))
-            return
-        cand = dict(rec, territory=P.get("territory") or [], advisor_watch=watch_only, advisor_domain=adv_domain)
+        cand = dict(rec, territory=(P.get("territory") if P.get("territory") else rec.get("territory")) or [], advisor_watch=watch_only, advisor_domain=adv_domain)
         problem = role_grant_problem(reg, me, want, own=True, role_set=role_set) or role_problem(reg, me, cand, want, roles, role_set=role_set, worker_limit=worker_limit, watch_only=watch_only, domain=adv_domain)
         if problem:
             print("  [ROLE REFUSED] %s. Nothing changed." % problem)
             return
-        rec.update(
-            {"role": want, "roles": role_set},
-            **({"territory": P["territory"]} if P.get("territory") else {}),
-            **({"worker_limit": worker_limit} if worker_limit is not None else {}),
-            **({"advisor_watch": True} if watch_only else {}),
-            **({"advisor_domain": adv_domain} if adv_domain else {}),
-            **({"lens": lens[0]} if lens else {}),
-        )
+        if cur:
+            # Comment (decision): owner 2026-12-16 (N015/N031): in manual chat (not agent_mode), confirm role changes directly at the user's terminal with ask_console instead of forcing @DESK --session-role (which is auto-shell only)
+            if not agent_mode():
+                ans = ask_console("\nThe AI asks to change session %s's role from [%s] to [%s] (%s).\nPress Enter or y to agree, or type n to keep [%s]: " % (me, "+".join(cur), "+".join(role_set), raw_want, "+".join(cur)))
+                if ans is None:
+                    print("  [ROLE REFUSED] %s picked [%s] earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y), or confirm '@ROLE %s' interactively at your terminal. Nothing changed." % (me, "+".join(cur), me, raw_want, raw_want))
+                    return
+                if ans.strip().lower() not in ("", "y", "yes"):
+                    print("  [ROLE REFUSED] you answered no; %s stays [%s]. Nothing changed." % (me, "+".join(cur)))
+                    return
+            else:
+                print("  [ROLE REFUSED] %s picked [%s] earlier, and changing a picked role is the user's: '@DESK --session-role %s %s' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed." % (me, "+".join(cur), me, raw_want))
+                return
+        rec["role"] = want
+        rec["roles"] = role_set
+        if P.get("territory"):
+            rec["territory"] = P["territory"]
+        for k, v in (("worker_limit", worker_limit), ("advisor_watch", True if watch_only else None), ("advisor_domain", adv_domain or None), ("lens", lens[0] if lens else None)):
+            if v is not None:
+                rec[k] = v
+            else:
+                rec.pop(k, None)
         save_json(sessions_path(), reg)
-    print("  [ROLE] %s now holds [%s]: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, "+".join(role_set), (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
+    changed_note = (" (changed from [%s] by your answer at the terminal)" % "+".join(cur)) if cur else ""
+    print("  [ROLE] %s now holds [%s]%s: its definition stays in the rules print as [L1-Role], and changing it is the user's%s" % (me, "+".join(role_set), changed_note, (" | the %s lens: keep the %s tag in this session's @SESSION line ('| tags: ..., %s')" % (lens[0], lens[2], lens[2])) if lens else ""))
 
 
 def session_role_cli():

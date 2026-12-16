@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Roles — manual-chat in-script `@ROLE` change (`N015`/`N031` parity)**: in manual chat (`not agent_mode()`), sending `@ROLE <new_role>` on a session that already picked a role now prompts interactively at the user's terminal (`ask_console`) and applies the change in-script on `y`/Enter instead of refusing with auto-shell-only `@DESK --session-role`.
+
 - **Inbox listener — eliminate false wakeups & idle token drip**: `record_user_run()` now tags manual terminal scripts with `CURRENT_SESSION`; `wait_inbox()` ignores other sessions' scripts, generic `session=None` scripts, and clean `k`/`c`/`p` `--trust review` keeps (still waking on `--trust <me>`, messages, and discards/failures); `_sig_not_listening()` (`LISTEN`) only fires when another sibling session is actively running or this session has open waits/delegations.
 
 - **Sessions & proxied memory — automatic manual-chat host switch and `MEMORY_FILES` completeness**: claiming an `UNCLAIMED` session from a manual chat or setting a web URL with `@CHAT_LINK` now clears stale auto-shell `host` / `host_session_id` metadata, and `agent_audience()` / `_sig_claude_code()` derive host mode from the current invocation and web-URL state so manual web chats never inherit auto-shell `[L1-Harness]` or Claude Code `[R-output-limit]`; added `.llm_harness/tokens.json`, `git.json`, and `contracts.json` to `MEMORY_FILES` so proxied memory commits succeed cleanly.

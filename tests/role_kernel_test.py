@@ -138,6 +138,40 @@ def main():
     out3 = run(ws3, "qa1", "@SCOPE code | src/ui/a.py")
     check("qa is refused src/", "[REFUSED]" in out3 and "tests/, docs/debug/" in out3, out3[:1500])
 
+    # 7. Manual chat in-script @ROLE change confirmed interactively at the terminal (N015/N031 parity).
+    sys.path.insert(0, os.path.dirname(HARNESS))
+    import harness as hh
+    import contextlib, io
+    ws4 = tempfile.mkdtemp(prefix="harness-role-manual-")
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(ws4)
+        hh.MODE = "nogit"
+        hh.GIT_DIR = None
+        os.makedirs(hh.HARNESS_DIR, exist_ok=True)
+        hh.save_json(hh.sessions_path(), {"proj-advisor": {"aim": "advise", "role": "advisor", "roles": ["advisor"]}})
+        old_ask, old_agent = hh.ask_console, hh.agent_mode
+        hh.agent_mode = lambda: False
+        try:
+            hh.ask_console = lambda prompt: "n"
+            buf_no = io.StringIO()
+            with contextlib.redirect_stdout(buf_no):
+                hh.role_directive({"session": "proj-advisor", "role": "ba"})
+            check("manual chat @ROLE change refused when user answers n at terminal",
+                  "you answered no" in buf_no.getvalue() and hh.load_json(hh.sessions_path(), {})["proj-advisor"]["roles"] == ["advisor"], buf_no.getvalue())
+
+            hh.ask_console = lambda prompt: "y"
+            buf_yes = io.StringIO()
+            with contextlib.redirect_stdout(buf_yes):
+                hh.role_directive({"session": "proj-advisor", "role": "ba"})
+            r4 = hh.load_json(hh.sessions_path(), {})["proj-advisor"]
+            check("manual chat @ROLE ba confirmed with y switches advisor -> ba in-script",
+                  "changed from [advisor]" in buf_yes.getvalue() and r4.get("roles") == ["advisor", "worker"] and r4.get("lens") == "ba" and r4.get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (buf_yes.getvalue(), r4))
+        finally:
+            hh.ask_console, hh.agent_mode = old_ask, old_agent
+    finally:
+        os.chdir(old_cwd)
+
     print("role kernel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
