@@ -2,7 +2,8 @@
 """Worktree git in the sandbox test: a swarm worker's checkout is a git worktree whose .git file names the main repository's folder by its path on this machine, which a Linux container cannot open; sandbox_git_mounts gives the container the main git folder read-only at a fixed path and a .git file pointing there, and sandbox_start uses it in place of the plain .git mount. The container's view is emulated with a link at the mount path and a copy of the worktree; Docker itself is faked. Imports the given harness."""
 import importlib.util, os, shutil, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+_REPO_HARNESS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.py")
+HARNESS = sys.argv[1] if len(sys.argv) > 1 else (_REPO_HARNESS if os.path.isfile(_REPO_HARNESS) else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
 
 

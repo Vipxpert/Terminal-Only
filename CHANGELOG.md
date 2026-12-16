@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(antigravity,tests): return pass/fail from the desk-tab sandbox proxy so trailing @GIT_COMMIT sees passed runs, and default attach_edit_normal_test / sandbox_worktree_git_test to the repo's harness.py in sandboxes without ~/.llm_harness
 - fix(rules): @RULES now reports harness-expanded advisory rules (such as R-output-limit in Claude Code) as "expanded by the harness" instead of "not expanded"
 - fix(desk): a waiting --trust review reloads automatically whenever new commits land on the checkpoint branch, and @DESK preserves Windows backslashes in command arguments
 - feat(antigravity,desk): trusted Antigravity chats proxy Docker sandbox @RUN and checkpoint-branch @GIT_COMMIT / [MEMORY] commits through their live outside-sandbox desk tab, so Antigravity keeps its Windows sandbox on while still getting Docker sandboxes and git commits

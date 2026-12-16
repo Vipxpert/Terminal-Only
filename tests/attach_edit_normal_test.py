@@ -2,7 +2,8 @@
 """Normal attached-folder edit test: a claimed @HUNK in a normal attached folder is applied, nothing but the edited file is created in the folder (the undo journal is kept outside it), and an unclaimed file and a path that leaves the folder are refused. The folder list is written into a temp dir."""
 import glob, json, os, subprocess, sys, tempfile
 
-HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
+_REPO_HARNESS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.py")
+HARNESS = sys.argv[1] if len(sys.argv) > 1 else (_REPO_HARNESS if os.path.isfile(_REPO_HARNESS) else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
 COUNT = [0]
 
