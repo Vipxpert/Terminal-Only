@@ -1,0 +1,10 @@
+# Dual-runner dev image for llm_harness Rust migration (M0-M4):
+# provides cargo/rustc AND python3 + git so both `cargo test` and
+# `python3 tests/run_all.py` run inside the same Docker sandbox.
+FROM rust:1-bookworm
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work

@@ -1,0 +1,36 @@
+# Rust Migration Log — Skipped Conversions, Nuances & Gaps
+
+Living log of every skipped conversion, behavioral nuance, and environment gap encountered while progressing `docs/plan-rust.md`, so nothing is silently dropped during long/unattended sessions.
+
+## 2026-12-17 — M0 / M1a Overnight Scaffold (`worker`)
+
+### Environment / Verification Gaps
+1. **Rust code not compiled or executed yet (`cargo check` / `cargo test` pending):**
+   - The active Docker sandbox for this session was `python:3.12` (chosen because `Cargo.toml` did not exist at repo root when trust started; `which rustc cargo` returned empty).
+   - All files under `rust/` were written and statically reviewed by hand, not compiled by `rustc`.
+   - **Next step when awake:** build/use `rust/Dockerfile.dev` (or switch the sandbox image to `rust:1-bookworm` with `python3` + `git`) and run `cargo test --manifest-path rust/Cargo.toml` + `cargo build --release --manifest-path rust/Cargo.toml`.
+2. **`tests/run_all.py` native binary dispatch deferred:**
+   - `tests/run_all.py` currently invokes `[sys.executable, path, harness]` and individual tests invoke `[sys.executable, HARNESS]`. Wiring the 222 pure-CLI suites to execute a native binary directly (without `python3` prefix when `HARNESS` is not `.py`) was skipped until a compiled `llm_harness` binary exists to test against.
+
+### Implemented in M0 / M1a
+- `rust/Cargo.toml`: workspace with `harness-core`, `harness-fs`, `harness-cli` (pure-Rust deps only: `serde`, `serde_json`, `regex`, `globset`, `walkdir`).
+- `rust/Dockerfile.dev`: `rust:1-bookworm` + `python3` + `git` dual-runner image.
+- `harness-core::state`: typed `TokensDoc` / `TokenBucket` / `SessionTokens` + 3-way `merge_tokens_text()` port (including legacy flat `tokens.json` normalization) + unit test.
+- `harness-core::hunk`: `unescape_unicode_tokens()` (`<<U+hex>>`), `apply_line_edits()` (`0+`, `N:`, `N-`, `N+`), `apply_whole_line_hunk()` (whole-line matching, CRLF preservation, ambiguous/mismatch errors), `write_atomic()` + unit tests.
+- `harness-core::script`: `@SCRIPT` header and directive parser (`@WORKSPACE`, `@SESSION`, `@SCOPE`, `@FILE`/`@HUNK` with modern and legacy markers, `@NEW_FILE`, `@DELETE_FILE`, `@RENAME`, `@RUN`, `@RUN_ALWAYS`, `@RUN_BLOCK`, `@PROBE`, `@GREP`, `@FIND`, `@LIST_DIR`, `@LIST_RECURSIVE`, `@GIT_STATUS`, `@GIT_COMMIT`, `@DESK`, `@RULE_GO`, `@NOTE_ADD`, `@NOTE_REMOVE`, `@TREE`, `@HELP`, `Other`) + unit test.
+- `harness-fs::probe`: `list_dir()`, `find_files()`, `grep_files()` (literal & regex, binary-file skip via NUL byte check, glob filter), `probe_lines()` (`all`, `a-b`, `line | +N`) + unit test.
+- `harness-cli`: native `--version` (`llm_harness v3.21`), `--help`, `--merge-tokens <base> <ours> <theirs>`, `--parse-check`, plus transparent Strangler Fig fallback to `harness.py` (via `LLM_HARNESS_PY`, ancestor `harness.py`, cwd `harness.py`, or `~/.llm_harness/harness.py`).
+
+### Skipped Conversions & Behavioral Nuances (to resolve in M1b — M4)
+1. **`merge_tokens_text()` JSON indentation & ASCII escaping:**
+   - Python uses `json.dumps(..., ensure_ascii=True, indent=1, sort_keys=True)`. Rust's `serde_json::to_string_pretty()` uses 2-space indent and UTF-8 output (keys are sorted via `BTreeMap`). If byte-for-byte diff parity with Python's 1-space indent matters, switch to a custom `serde_json::ser::PrettyFormatter::with_indent(b" ")`.
+2. **`@HUNK` elided middle (`=== ... ===`), `@TEXT_REPLACE`, and `@NEW_FILE ... from /old`:**
+   - `harness-core::script` parses standard `@HUNK` (`=== OLD ===` / `=== NEW ===` / `=== LINE EDITS ===` / `=== END ===`) and plain `@NEW_FILE`, but does **not** yet parse elided-middle `=== ... ===` hunks, `@TEXT_REPLACE` blocks, `@NEW_FILE /new from /old | start | stop`, or `@REDO`. Currently these fall through to `harness.py`.
+3. **`@PROBE | Scope` and `@PROBE | Refs` and `@PROBE | Tree`:**
+   - Only `@PROBE | Lines` is implemented in `harness-fs::probe`. Language-aware symbol/scope extraction (`Scope`, `Refs`) and `Tree` probes remain in `harness.py` until M1b/M2.
+4. **`.gitignore` filtering in `harness-fs::probe`:**
+   - `list_dir`, `find_files`, and `grep_files` skip hardcoded noise dirs (`.git`, `node_modules`, `target`, `__pycache__`, `.venv`, `venv`) rather than full `.gitignore` rule evaluation (can add the `ignore` crate in M1b for full `.gitignore` parity).
+5. **Windows `write_atomic()` rename semantics:**
+   - `std::fs::rename` on Windows can fail if the target already exists or is briefly locked by AV/indexers (`tests/write_retry_test.py` tests retry logic in `harness.py`). M1b should add retry-with-backoff and replace-existing semantics on Windows.
+6. **Directives still delegated to `harness.py`:**
+   - All stdin `@SCRIPT` execution (end-to-end runner, scope enforcement, undo journal, footer, layered rules, git gate, trust checkpoints, desk proxy, swarm, web UI) still delegates to `harness.py` via `delegate_to_python()`.

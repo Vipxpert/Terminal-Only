@@ -1,0 +1,10 @@
+# /llm_harness/rust/crates/harness-fs/Cargo.toml
+[package]
+name = "harness-fs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+globset.workspace = true
+regex.workspace = true
+walkdir.workspace = true

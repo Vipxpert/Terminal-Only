@@ -1,0 +1,357 @@
+// /llm_harness/rust/crates/harness-core/src/script.rs
+//! Declarative `@SCRIPT` payload parser for `llm_harness`.
+
+use crate::hunk::unescape_unicode_tokens;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptHeader {
+    pub action_letters: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HunkBody {
+    Replace(String),
+    LineEdits(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Directive {
+    Workspace(String),
+    Session { name: String, aim: String },
+    Scope { aim: String, paths: Vec<String> },
+    ScopeEnd(Option<String>),
+    SessionEnd(Option<String>),
+    File(String),
+    Hunk {
+        scope: String,
+        label: String,
+        old: String,
+        body: HunkBody,
+    },
+    NewFile { path: String, content: String },
+    DeleteFile(String),
+    Rename { from: String, to: String },
+    Run(String),
+    RunAlways(String),
+    RunBlock(String),
+    Probe { path: String, mode: String, arg: String },
+    Grep { pattern: String, filter: Option<String> },
+    Find { pattern: String, filter: Option<String> },
+    ListDir { path: String, all: bool },
+    ListRecursive { path: String, all: bool },
+    GitStatus,
+    GitCommit { message: String, paths: Vec<String> },
+    Desk(String),
+    RuleGo(String),
+    NoteAdd(String),
+    NoteRemove(String),
+    Tree(String),
+    Help(String),
+    Other { name: String, rest: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    pub header: Option<ScriptHeader>,
+    pub directives: Vec<Directive>,
+}
+
+fn parse_header(line: &str) -> Option<ScriptHeader> {
+    let rest = line.strip_prefix("@SCRIPT")?.trim();
+    if rest.starts_with('[') && rest.ends_with(']') {
+        let inner = &rest[1..rest.len() - 1];
+        if let Some((letters, title)) = inner.split_once(':') {
+            return Some(ScriptHeader {
+                action_letters: letters.trim().to_string(),
+                title: title.trim().to_string(),
+            });
+        }
+    }
+    Some(ScriptHeader {
+        action_letters: String::new(),
+        title: rest.to_string(),
+    })
+}
+
+/// Parse a harness script payload into a structured `Script`.
+pub fn parse_script(input: &str) -> Result<Script, String> {
+    let lines: Vec<&str> = input.lines().map(|l| l.trim_end_matches('\r')).collect();
+    let mut header = None;
+    let mut directives = Vec::new();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("@SCRIPT") && header.is_none() {
+            header = parse_header(trimmed);
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("@WORKSPACE ") {
+            directives.push(Directive::Workspace(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@SESSION ") {
+            let (name, aim) = rest
+                .split_once('|')
+                .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+                .unwrap_or_else(|| (rest.trim().to_string(), String::new()));
+            directives.push(Directive::Session { name, aim });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@SCOPE ") {
+            let (aim, paths) = match rest.split_once('|') {
+                Some((a, p)) => (
+                    a.trim().to_string(),
+                    p.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                ),
+                None => (rest.trim().to_string(), Vec::new()),
+            };
+            directives.push(Directive::Scope { aim, paths });
+            i += 1;
+        } else if trimmed == "@SCOPE_END" || trimmed.starts_with("@SCOPE_END ") {
+            let arg = trimmed.strip_prefix("@SCOPE_END").unwrap().trim();
+            directives.push(Directive::ScopeEnd(if arg.is_empty() {
+                None
+            } else {
+                Some(arg.to_string())
+            }));
+            i += 1;
+        } else if trimmed == "@SESSION_END" || trimmed.starts_with("@SESSION_END ") {
+            let arg = trimmed.strip_prefix("@SESSION_END").unwrap().trim();
+            directives.push(Directive::SessionEnd(if arg.is_empty() {
+                None
+            } else {
+                Some(arg.to_string())
+            }));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@FILE ") {
+            directives.push(Directive::File(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@HUNK ") {
+            let (scope, label) = rest
+                .split_once('|')
+                .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+                .unwrap_or_else(|| (rest.trim().to_string(), String::new()));
+            i += 1;
+            let mut old_lines = Vec::new();
+            let mut new_lines = Vec::new();
+            let mut mode = 0u8; // 0=before OLD, 1=OLD, 2=NEW, 3=LINE EDITS
+            let mut closed = false;
+            while i < lines.len() {
+                let l = lines[i];
+                let t = l.trim();
+                if t == "=== OLD ===" || t == "---" {
+                    mode = 1;
+                } else if t == "=== NEW ===" || t == "+++" {
+                    mode = 2;
+                } else if t == "=== LINE EDITS ===" {
+                    mode = 3;
+                } else if t == "=== END ===" || (t == "===" && mode >= 2) {
+                    closed = true;
+                    i += 1;
+                    break;
+                } else if mode == 1 {
+                    old_lines.push(unescape_unicode_tokens(l));
+                } else if mode == 2 || mode == 3 {
+                    new_lines.push(unescape_unicode_tokens(l));
+                }
+                i += 1;
+            }
+            if !closed {
+                return Err(format!("unclosed @HUNK '{label}'"));
+            }
+            let body = if mode == 3 {
+                HunkBody::LineEdits(new_lines)
+            } else {
+                HunkBody::Replace(new_lines.join("\n"))
+            };
+            directives.push(Directive::Hunk {
+                scope,
+                label,
+                old: old_lines.join("\n"),
+                body,
+            });
+        } else if let Some(rest) = trimmed.strip_prefix("@NEW_FILE ") {
+            let path = rest.trim().to_string();
+            i += 1;
+            let mut buf = Vec::new();
+            let mut closed = false;
+            while i < lines.len() {
+                if lines[i].trim() == "@END_NEW_FILE" {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                buf.push(unescape_unicode_tokens(lines[i]));
+                i += 1;
+            }
+            if !closed {
+                return Err(format!("unclosed @NEW_FILE '{path}'"));
+            }
+            directives.push(Directive::NewFile {
+                path,
+                content: buf.join("\n") + "\n",
+            });
+        } else if trimmed == "@RUN_BLOCK" {
+            i += 1;
+            let mut buf = Vec::new();
+            let mut closed = false;
+            while i < lines.len() {
+                if lines[i].trim() == "@END_RUN_BLOCK" {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                buf.push(lines[i].to_string());
+                i += 1;
+            }
+            if !closed {
+                return Err("unclosed @RUN_BLOCK".to_string());
+            }
+            directives.push(Directive::RunBlock(buf.join("\n")));
+        } else if let Some(rest) = trimmed.strip_prefix("@GIT_COMMIT ") {
+            let message = rest.trim().to_string();
+            i += 1;
+            let mut paths = Vec::new();
+            let mut closed = false;
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if t == "@END_GIT_COMMIT" {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                if !t.is_empty() {
+                    paths.push(t.to_string());
+                }
+                i += 1;
+            }
+            if !closed {
+                return Err(format!("unclosed @GIT_COMMIT '{message}'"));
+            }
+            directives.push(Directive::GitCommit { message, paths });
+        } else if let Some(rest) = trimmed.strip_prefix("@DELETE_FILE ") {
+            directives.push(Directive::DeleteFile(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@RENAME ") {
+            let (from, to) = rest
+                .split_once("->")
+                .ok_or_else(|| format!("invalid @RENAME syntax: {rest}"))?;
+            directives.push(Directive::Rename {
+                from: from.trim().to_string(),
+                to: to.trim().to_string(),
+            });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@RUN_ALWAYS ") {
+            directives.push(Directive::RunAlways(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@RUN ") {
+            directives.push(Directive::Run(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@PROBE ") {
+            let parts: Vec<&str> = rest.splitn(3, '|').map(|s| s.trim()).collect();
+            if parts.len() < 3 {
+                return Err(format!("invalid @PROBE syntax: {rest}"));
+            }
+            directives.push(Directive::Probe {
+                path: parts[0].to_string(),
+                mode: parts[1].to_string(),
+                arg: parts[2].to_string(),
+            });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@GREP ") {
+            let (pattern, filter) = match rest.split_once('|') {
+                Some((p, f)) => (p.trim().to_string(), Some(f.trim().to_string())),
+                None => (rest.trim().to_string(), None),
+            };
+            directives.push(Directive::Grep { pattern, filter });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@FIND ") {
+            let (pattern, filter) = match rest.split_once('|') {
+                Some((p, f)) => (p.trim().to_string(), Some(f.trim().to_string())),
+                None => (rest.trim().to_string(), None),
+            };
+            directives.push(Directive::Find { pattern, filter });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@LIST_DIR ") {
+            let (p, all) = match rest.split_once('|') {
+                Some((a, b)) => (a.trim().to_string(), b.trim().eq_ignore_ascii_case("all")),
+                None => (rest.trim().to_string(), false),
+            };
+            directives.push(Directive::ListDir { path: p, all });
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@LIST_RECURSIVE ") {
+            let (p, all) = match rest.split_once('|') {
+                Some((a, b)) => (a.trim().to_string(), b.trim().eq_ignore_ascii_case("all")),
+                None => (rest.trim().to_string(), false),
+            };
+            directives.push(Directive::ListRecursive { path: p, all });
+            i += 1;
+        } else if trimmed == "@GIT_STATUS" {
+            directives.push(Directive::GitStatus);
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@DESK ") {
+            directives.push(Directive::Desk(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@RULE_GO ") {
+            directives.push(Directive::RuleGo(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@NOTE_ADD ") {
+            directives.push(Directive::NoteAdd(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@NOTE_REMOVE ") {
+            directives.push(Directive::NoteRemove(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@TREE ") {
+            directives.push(Directive::Tree(rest.trim().to_string()));
+            i += 1;
+        } else if let Some(rest) = trimmed.strip_prefix("@HELP ") {
+            directives.push(Directive::Help(rest.trim().to_string()));
+            i += 1;
+        } else if trimmed.starts_with('@') {
+            let (name, rest) = trimmed
+                .split_once(' ')
+                .map(|(a, b)| (a.to_string(), b.trim().to_string()))
+                .unwrap_or_else(|| (trimmed.to_string(), String::new()));
+            directives.push(Directive::Other { name, rest });
+            i += 1;
+        } else {
+            return Err(format!("unexpected non-directive line {}: {}", i + 1, trimmed));
+        }
+    }
+
+    Ok(Script { header, directives })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_hybrid_script_with_hunk_and_commit() {
+        let src = r#"@SCRIPT [CG: test script]
+@SESSION worker | aim
+@FILE /a.txt
+@HUNK TOP | edit a
+=== OLD ===
+hello
+=== NEW ===
+world
+=== END ===
+@GIT_COMMIT feat(a): update a
+/a.txt
+@END_GIT_COMMIT
+"#;
+        let parsed = parse_script(src).unwrap();
+        assert_eq!(parsed.header.as_ref().unwrap().action_letters, "CG");
+        assert_eq!(parsed.directives.len(), 4);
+    }
+}

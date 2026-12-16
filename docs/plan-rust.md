@@ -90,6 +90,10 @@ Non-goals:
   |   |   |-- harness-desk/ (Desk queue/proxy, TUI menu, swarm runner, HTML UI generator)
 ```
 
+## Progress
+
+- **2026-12-17 (M0 + M1a scaffolded, compile/test pending in Rust Docker):** created `rust/Cargo.toml` workspace (`harness-core`, `harness-fs`, `harness-cli`), `rust/Dockerfile.dev` (`rust:1-bookworm` + `python3` + `git`), initial ports of `@SCRIPT` parser, `hunk` / `LINE EDITS` engine, `merge_tokens_text()`, read-only FS probes, and Strangler Fig CLI fallback to `harness.py`. All skipped conversions, nuances, and verification gaps are logged in `docs/rust-migration-log.md`.
+
 ## Open Questions for Owner
 
 1. **Architecture**: Approve Option A (Strangler Fig in `rust/` with transparent `harness.py` fallback during M0-M3)?

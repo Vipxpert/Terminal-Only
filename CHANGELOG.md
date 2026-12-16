@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M0/M1a scaffold & log)**: added `docs/plan-rust.md`, `docs/rust-migration-log.md`, `rust/Dockerfile.dev`, and the initial `rust/` Cargo workspace (`harness-core`, `harness-fs`, `harness-cli` with native `--version`, `--help`, `--merge-tokens`, `--parse-check`, and transparent fallback to `harness.py`); updated `[L1-Steward]` to require logging every skipped conversion/nuance during unattended runs.
+
 - **Standing rule & launcher hardening**:
   - Updated `[L1-Git Gate]` in `workflow_commands.txt` so trusted chats hold commits and `--trust review` until the end of the work instead of interrupting mid-task.
   - Hardened `run.cmd` and `run.sh` to refuse installing while `.git/MERGE_HEAD` exists (an unfinished merge), aligned `tests/install_guard_test.py` with the gone-checkpoint behavior, and added a conflict-marker regression test (column-0 vs string-literal) in `tests/git_merge_check_test.py`.
