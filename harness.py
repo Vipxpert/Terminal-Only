@@ -4312,9 +4312,22 @@ def kill_tree(proc):
         pass
 
 # Comment (decision): a manual chat has no default run limit, since its user can stop a command at the terminal; auto-shell keeps RUN_TIMEOUT because a hung command there would block the host's tool call, and only an explicit --timeout overrides it
+def _run_banner(cmd):
+    """One-line summary for the === RUN: ... === header: keep short single-line commands intact, and collapse multi-line @RUN_BLOCK commands to their first non-empty line (max 80 chars) + (+N lines) so output never echoes the whole script."""
+    lines = [l.strip() for l in str(cmd or "").replace("\r", "").splitlines() if l.strip()]
+    if not lines:
+        return ""
+    head = lines[0]
+    if len(lines) == 1:
+        return head if len(head) <= 120 else head[:117] + "..."
+    if len(head) > 80:
+        head = head[:77] + "..."
+    return "%s (+%d lines)" % (head, len(lines) - 1)
+
+
 def run_command(cmd, timeout, shell, explicit=True):
     """Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time."""
-    print("\n=== RUN: %s ===" % cmd)
+    print("\n=== RUN: %s ===" % _run_banner(cmd))
     # Comment (workaround): @RUN already runs through a shell, so a nested sh -c "...; e=$?; ...; exit $e" had $? and $e expanded by the outer shell before the inner one ran: e became 0 and exit took the last command's status, which let a failing test pass and its commit land
     if re.search(r"\b(?:ba|da|z)?sh\s+-c\s+\"[^\"]*\$", cmd):
         print("  [QUOTING] this command already runs through a shell, so the $ inside the double-quoted sh -c \"...\" is expanded by that outer shell first ($? and variables set inside become 0 or empty, so an exit $e exits with the wrong status): drop the sh -c wrapper, or put its command in single quotes")
