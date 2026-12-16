@@ -20011,7 +20011,13 @@ def execute_rule_op(op):
         print("=== EXPANDABLE RULES (advisory; @RULE_EXPAND <id> | <why> keeps one in the rules print, @RULE_DISCARD <id> | <why> drops it) ===")
         for rid, (signals, text) in sorted(cat.items()):
             st = states.get(rid) or {}
-            print("  [%s] %s | %s" % (rid, ("%s%s: %s" % (st["state"], (" by " + st["by"]) if str(st.get("by", "")).startswith("the user") else "", st.get("why"))) if st.get("state") else "not expanded (expands on: %s)" % ", ".join(signals or ["chat"]), text[:120] + ("..." if len(text) > 120 else "")))
+            # Comment (decision): @RULES showed R-output-limit as "not expanded" even while expanded_rules() printed "(expanded by the harness: ...)" (backlog 2026-12-13); check brief_reason(signals) so both views agree
+            if st.get("state"):
+                status = "%s%s: %s" % (st["state"], (" by " + st["by"]) if str(st.get("by", "")).startswith("the user") else "", st.get("why"))
+            else:
+                why = brief_reason(signals)
+                status = ("expanded by the harness: %s" % why) if why else ("not expanded (expands on: %s)" % ", ".join(signals or ["chat"]))
+            print("  [%s] %s | %s" % (rid, status, text[:120] + ("..." if len(text) > 120 else "")))
         if not cat:
             print("  none: workflow_commands.txt has no L1 Expandable lines")
         stored = layer_positions()

@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): @RULES now reports harness-expanded advisory rules (such as R-output-limit in Claude Code) as "expanded by the harness" instead of "not expanded"
 - fix(desk): a waiting --trust review reloads automatically whenever new commits land on the checkpoint branch, and @DESK preserves Windows backslashes in command arguments
 - feat(antigravity,desk): trusted Antigravity chats proxy Docker sandbox @RUN and checkpoint-branch @GIT_COMMIT / [MEMORY] commits through their live outside-sandbox desk tab, so Antigravity keeps its Windows sandbox on while still getting Docker sandboxes and git commits
 - fix(trust): --trust review keep and discard now auto-commit dirty .llm_harness/ project memory before switching back to the base branch, so notes edited by a sandboxed Antigravity chat do not block checkout
