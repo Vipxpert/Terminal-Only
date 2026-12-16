@@ -19,6 +19,8 @@ def check(name, ok, out=""):
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items() if not (k.startswith("CLAUDE_CODE") or k.startswith("CODEX_") or k.startswith("LLM_HARNESS_"))}
     env["LLM_HARNESS_PATH"] = HARNESS
+    # Comment (decision): owner 2026-12-16: each run of this test opened a 'chat ag' tab in the owner's own desk window for the throwaway project; the desk stays off for test runs
+    env["LLM_HARNESS_DESK"] = "0"
     env.update(extra)
     return env
 
