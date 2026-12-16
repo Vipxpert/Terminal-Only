@@ -8,7 +8,7 @@ import os, sys, re, json, glob, time, zlib, base64, fnmatch, hashlib, shutil, co
 # when this run's phases began, for run_timing_log
 RUN_MARKS = {"import": time.time()}
 
-VERSION = "3.20"
+VERSION = "3.21"
 WORKSPACE_NOTES_DIR = ".llm_harness"
 MODE = "git"
 HARNESS_DIR = os.path.join(".git", "llm_harness")
