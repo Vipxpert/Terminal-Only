@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Trees — `@HELP TREE` & `check_tree()` format validation**: added `@TREE` (`/file`, `sync`, `check`, and tree view) to `print_card()` so `@HELP TREE` prints the programmatic tree-sync syntax instead of reporting `no directive named @TREE`, and taught `check_tree()` to flag non-canonical tree roots, leading-`/` file paths flattened outside folder nodes, and `&`-combined multi-file nodes.
+
 - **Desk proxy — `run_command()` return code**: the desk-tab proxy branch of `run_command()` now returns integer `rc` (and sets `RUN_FAILED` / `FAIL_KINDS` on non-zero exit) instead of `rc == 0` (`bool`), which had inverted `== 0` checks in `main()` (`True == 0` is `False`, holding passing post-`@RUN` `@GIT_COMMIT`s as `[COMMIT HELD]`, while `False == 0` is `True`).
 
 - **Roles — `@SCOPE_END` before `@ROLE` in the same script**: when a script contains both `@SCOPE_END` and `@ROLE`, `harness.py` now runs `@SCOPE_END` first so releasing held files and switching to a narrower or zero-file role (such as `ba` or `leader`) succeeds in one script.

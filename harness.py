@@ -5012,14 +5012,25 @@ def check_tree(rel, lines, target):
         head = label.split(" (", 1)[0].strip()
         key = tree_key(label)
         if key.startswith("/"):
+            if d == 0 and key != proj:
+                stale.append((i, label, "root node should be %s (not a file or subpath)" % proj))
+            if " & " in key and any(tree_file_name(p.strip().split("/")[-1], "") for p in key.split(" & ")):
+                stale.append((i, label, "split '&'-combined files into separate bare-filename nodes under their /folder node"))
+                continue
             path = key[len(proj):] if key == proj or key.startswith(proj + "/") else key
             segs = [s for s in path.split("/") if s]
+            if d > 0 and segs and tree_file_name(segs[-1], "/".join(segs[:-1])) and not os.path.isdir("/".join(segs)):
+                stale.append((i, label, "file node should be a bare filename under its /folder node, not a leading-/ path"))
+                continue
             base = "/".join(segs) if len(segs) != 1 or not folders else folders[-1][1] + "/" + segs[0]
             folders.append((d, base.strip("/")))
             tree_dirs.add(base.strip("/"))
             continue
-        parts = [p.strip() for p in key.split(" / ")]
         here = folders[-1][1] if folders else ""
+        if " & " in key and any(tree_file_name(p.strip().lstrip("/").split("/")[-1], here) for p in key.split(" & ")):
+            stale.append((i, label, "split '&'-combined files into separate nodes (or ' / ' pair)"))
+            continue
+        parts = [p.strip() for p in key.split(" / ")]
         if parts and all(tree_file_name(p, here) for p in parts):
             paths = [(here + "/" + p).lstrip("/") for p in parts]
             files.append((d, paths[0]))
@@ -23367,8 +23378,12 @@ def print_card(shell, workspace):
   @PROBE /<path> | Lines | <start>-<end>
   @PROBE /<path> | TOC                            signatures and # Stage anchors
   @PROBE /<tree file> | Tree | <node path or TOP> | <depth> [| skip|only <verdict words>]
-  @PROBE /<tree file> | Check                     drift check: tree nodes whose file, name() or # Stage anchor no longer exists in the code
+  @PROBE /<tree file> | Check                     drift and format check: tree nodes whose file, name() or # Stage anchor is missing or whose format breaks the canonical /project -> /folder -> file layout
   @PROBE /<file> | Unused                         deletion candidates: definitions that nothing calls (call graph) and nothing else mentions (text)
+  @TREE /<file> [| <scope>]                       prints a canonical tree skeleton for that code file (ASCII |-- / \-- connectors, normalized to space-indented box glyphs by the harness)
+  @TREE sync /<file> [| /docs/trees/<tree>.txt] [| prune]   programmatically syncs a code file's symbols into its tree file; '| prune' deletes confirmed-gone nodes (asks the user to confirm)
+  @TREE check /docs/trees/<tree>.txt              runs the drift and format check (same as @PROBE /<tree> | Check)
+  @TREE /docs/trees/<tree>.txt | <node or TOP> | <depth>   views the tree (same as @PROBE /<tree> | Tree | ...)
   @PROBE /<file> | Refs | <scope>                 what a scope uses: each project name with its use lines and definition site, plus external calls
   @XREF <symbol>                                  whole-word references across the repo, definitions first
   @XREF <symbol> | callers|callees|impact         call graph via codebase-memory-mcp when installed (impact = callers up to 5 levels; callers also list each call line); qualify shared names as <package or Type>.<name>
