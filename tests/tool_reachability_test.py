@@ -16,7 +16,7 @@ HINTS = {
     "@RULE_EXPAND": "send @RULE_EXPAND <id> | <why>",
     "@RULE_DISCARD": "@RULE_DISCARD <id> | <why> drops it",
     "@RULES": "(@RULES lists them)",
-    "@RULE_GO": "send @RULE_GO <rule> <n> | <why> and the harness moves that rule",
+    "@RULE_GO": "send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it",
     "@MSG_ACK": "@MSG_ACK <id> to acknowledge",
     "@VERDICTS": "@VERDICTS all lists them",
     "@MILESTONE": "record it with @MILESTONE <what is done>",

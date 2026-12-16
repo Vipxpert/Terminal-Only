@@ -3563,12 +3563,12 @@ def run_repo_ops(ops):
                 if still:
                     print("  [MERGE REFUSED] conflict markers remain in: %s. Resolve them before '@GIT_MERGE --continue'." % ", ".join(still))
                     return False
-                if unmerged:
-                    run_git(["add", "--"] + unmerged)
-                # Comment (decision): a conflicting trial is left to the merge's own conflict report, so a hand-resolved merge is checked here, on the tree as it stands, before its commit
+                # Comment (decision): a conflicting trial is left to the merge's own conflict report, so a hand-resolved merge is checked here, on the tree as it stands, before staging and committing (keeping unmerged files unmerged on retry so conflict markers and updated edits are re-checked)
                 if not merge_check("MERGE_HEAD", as_is=True):
                     print("  [MERGE REFUSED] the resolved merge fails the project's check, so it is not committed and stays in progress: fix it with hunks and send '@GIT_MERGE --continue' again, or '@GIT_MERGE --abort'.")
                     return False
+                if unmerged:
+                    run_git(["add", "--"] + unmerged)
                 rc, out, err = run_git(["commit", "--no-edit"])
                 if rc:
                     print("  [MERGE FAILED] %s" % ((err or out).splitlines()[-1] if (err or out) else "exit code %d" % rc))

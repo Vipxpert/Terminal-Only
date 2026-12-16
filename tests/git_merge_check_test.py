@@ -45,7 +45,7 @@ def main():
     git("commit", "-qam", "rename old to new")
     before = git("rev-parse", "HEAD").strip()
 
-    titles = iter(["merge that breaks", "merge that passes", "merge that conflicts", "resolution that breaks", "resolution that passes"])
+    titles = iter(["merge that breaks", "merge that passes", "merge that conflicts", "resolution that breaks", "resolution with real marker", "resolution with string marker passes"])
 
     # Comment (constraint): the harness replays a script it has already run under the same title instead of running it again, so each merge gets its own
     def merge(what="feature"):
@@ -77,9 +77,12 @@ def main():
     write("mod.py", "def newer():\n    return 2\n")
     out = merge("--continue")
     check("a resolution that fails the check is not committed and the merge stays in progress", "MERGED RESULT FAILS THE CHECK" in out and "[MERGE REFUSED] the resolved merge fails" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() != "", out.split("=== THIS SESSION")[0])
-    write("mod.py", "def new():\n    return 2\n\n\ndef newer():\n    return 2\n")
+    write("mod.py", "DOC = '''\n<<<<<<< HEAD\n'''\n\n\ndef new():\n    return 2\n\n\ndef newer():\n    return 2\n")
     out = merge("--continue")
-    check("a resolution that passes is committed", "[CHECK PASSED]" in out and "[MERGED] merge commit completed" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() == "", out.split("=== THIS SESSION")[0])
+    check("a resolution with a conflict marker at column 0 is refused", "[MERGE REFUSED]" in out and "conflict markers" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() != "", out.split("=== THIS SESSION")[0])
+    write("mod.py", "MARKER = '<<<<<<< HEAD'\n\n\ndef new():\n    return 2\n\n\ndef newer():\n    return 2\n")
+    out = merge("--continue")
+    check("a resolution with a marker only inside a string literal passes and is committed", "[CHECK PASSED]" in out and "[MERGED] merge commit completed" in out and git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip() == "", out.split("=== THIS SESSION")[0])
     print("\n%d passed, %d failed" % (RESULTS.count(True), RESULTS.count(False)))
     sys.exit(0 if all(RESULTS) else 1)
 

@@ -112,7 +112,11 @@ for %%F in (harness.py workflow_commands.txt) do (
     )
 )
 
-:: Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
+:: Comment (invariant): an unfinished merge or a marker at the start of a line means the checkout may hold broken or half-merged files; installing it would replace a working harness with a broken one, so nothing is installed
+if exist "%SOURCE_DIR%.git\MERGE_HEAD" (
+    echo ERROR: an unfinished git merge is in progress in %SOURCE_DIR%, so nothing was installed. Finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort.
+    goto :failed
+)
 for %%F in (harness.py workflow_commands.txt harness_launcher.py) do (
     findstr /b /r /c:"<<<<<<< " /c:">>>>>>> " "%SOURCE_DIR%%%F" >nul 2>&1
     if not errorlevel 1 (

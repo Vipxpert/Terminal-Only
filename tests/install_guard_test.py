@@ -60,12 +60,12 @@ def main():
     git(src, "commit", "-qam", "chat work")
     why = m.install_blocked(src)
     check("a commit on the checkpoint branch blocks", why and "1 commit(s) on trust/s-1" in why, why)
-    put({"checkpoint": dict(cp, branch="trust/gone")})
-    why = m.install_blocked(src)
-    check("a checkpoint whose branch git cannot find fails closed", why is not None, why)
     r = m.install_refusal(src) or ""
     lines = r.split("\n")
     check("the refusal is a few short lines that hand the review command", "[NOT UPDATED]" in r and "--trust review" in lines[-1] and len(lines) == 3 and max(len(l) for l in lines) < 220, r)
+    put({"checkpoint": dict(cp, branch="trust/gone")})
+    why = m.install_blocked(src)
+    check("a checkpoint whose branch is gone with no uncommitted changes does not block", why is None, why)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

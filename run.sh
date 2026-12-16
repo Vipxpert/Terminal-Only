@@ -105,7 +105,11 @@ if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -
         fi
     fi
 fi
-# Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
+# Comment (invariant): an unfinished merge or a marker at the start of a line means the checkout may hold broken or half-merged files; installing it would replace a working harness with a broken one, so nothing is installed
+if [ -f "$SOURCE_DIR/.git/MERGE_HEAD" ]; then
+    echo "ERROR: an unfinished git merge is in progress in $SOURCE_DIR, so nothing was installed. Finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort."
+    exit 1
+fi
 for f in harness.py workflow_commands.txt harness_launcher.py; do
     if [ -f "$SOURCE_DIR/$f" ] && grep -Eq '^(<<<<<<<|>>>>>>>) ' "$SOURCE_DIR/$f"; then
         echo "ERROR: $f has unresolved merge conflict markers, so nothing was installed. Finish the merge first."
