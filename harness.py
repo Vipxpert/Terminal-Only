@@ -1160,11 +1160,12 @@ def parse_payload(txt):
                 P["desk"] = True
         elif d == "RULE_GO":
             head, _sep, why = arg.partition("|")
-            m = re.match(r"^\s*(\S+)\s+(\d+)\s*$", head)
+            m = re.match(r"^\s*(\S+)\s+(\d+(?:\s*,\s*\d+)*)\s*$", head)
             if not m or not why.strip():
-                P["warnings"].append("expected '@RULE_GO <rule> <exit number> | <why>': the rule as the rules print names it, the number of the exit it lists, and the reason")
+                P["warnings"].append("expected '@RULE_GO <rule or aspect> <exit number[, ...]> | <why>': the rule or aspect as the rules print names it, one or more exit numbers, and the reason")
             else:
-                P["notes"].append({"action": "rule_go", "id": m.group(1).strip("[]`"), "n": int(m.group(2)), "why": why.strip()})
+                nums = [int(x.strip()) for x in m.group(2).split(",") if x.strip()]
+                P["notes"].append({"action": "rule_go", "id": m.group(1).strip("[]`"), "n": nums[0], "nums": nums, "why": why.strip()})
         elif d == "RULES":
             P["notes"].append({"action": "rules"})
         elif d == "NOTE_EDIT":
@@ -19699,8 +19700,10 @@ def _sig_knowledge_new():
 
 
 # ---- end of the signal table ----
-LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep")
+LAYER_AUDIENCES = ("chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep", "worker", "advisor", "leader")
 LAYER_GO = ("next", "back", "first", "discard")
+LAYER_ASPECTS = ("user-intent", "ui-design", "code-shape", "failure-pattern", "task-stage")
+LAYER_TARGET_RE = re.compile(r"^(?:([\w.-]+)/)?([\w.-]+)#([\w.-]+)$")
 
 
 def layer_signal_known(name):
@@ -19708,6 +19711,40 @@ def layer_signal_known(name):
     if not isinstance(name, str):
         return False
     return name in LAYER_SIGNALS or (name.startswith("tag:") and name[4:] in tag_registry()[0])
+
+
+def layer_rule_applies(rule):
+    """True when a layered rule's optional 'for' (mode/role) and 'requires' (role/signal/!signal) preconditions hold right now."""
+    reg = load_json(sessions_path(), {}) if CURRENT_SESSION else {}
+    rec = reg.get(CURRENT_SESSION) if isinstance(reg.get(CURRENT_SESSION), dict) else {}
+    roles = set(session_roles(rec, reg, CURRENT_SESSION)) if CURRENT_SESSION else {"worker", "advisor"}
+    for a in rule.get("for") or []:
+        if a in ("worker", "advisor", "leader") and a not in roles:
+            return False
+        if a == "git" and not GIT_MODE:
+            return False
+        if a == "nogit" and GIT_MODE:
+            return False
+        if a == "agent" and not agent_mode():
+            return False
+        if a == "chat" and agent_mode():
+            return False
+    for req in rule.get("requires") or []:
+        if not isinstance(req, str) or not req.strip():
+            continue
+        neg = req.startswith("!")
+        key = req[1:] if neg else req
+        if key in ("worker", "advisor", "leader"):
+            ok = key in roles
+        elif key == "git":
+            ok = bool(GIT_MODE)
+        elif key == "nogit":
+            ok = not bool(GIT_MODE)
+        else:
+            ok = bool(layer_signal_reason(key))
+        if (not ok) if not neg else ok:
+            return False
+    return True
 
 
 LAYER_REST_MAX = 160
@@ -19754,6 +19791,14 @@ def layer_rule_check(rule, where=""):
     for a in rule.get("for") or []:
         if a not in LAYER_AUDIENCES:
             probs.append("%s: for %s is not one of %s" % (at, a, ", ".join(LAYER_AUDIENCES)))
+    if rule.get("requires") is not None:
+        if not isinstance(rule["requires"], list):
+            probs.append("%s: requires must be a list of signals or roles" % at)
+        else:
+            for req in rule["requires"]:
+                rk = req[1:] if isinstance(req, str) and req.startswith("!") else req
+                if not isinstance(rk, str) or (rk not in ("worker", "advisor", "leader", "git", "nogit") and not layer_signal_known(rk)):
+                    probs.append("%s: requires %r is neither a role/mode nor a registered signal" % (at, req))
     for owner, exits in [("layer %s" % ly.get("id"), ly.get("exits")) for ly in layers] + [("the whole rule", rule.get("exits"))]:
         if exits is None:
             continue
@@ -19775,6 +19820,14 @@ def layer_rule_check(rule, where=""):
                 for s in v:
                     if not layer_signal_known(s):
                         probs.append("%s: an exit of %s waits for the signal %s, which the code never sends (signals: %s, or tag:<official tag>)" % (at, owner, s, ", ".join(sorted(LAYER_SIGNALS))))
+            if "aspect" in e and e.get("aspect") is not None:
+                if k != "words":
+                    probs.append("%s: an exit of %s sets aspect on a non-word exit" % (at, owner))
+                elif e["aspect"] not in LAYER_ASPECTS:
+                    probs.append("%s: aspect %r is not one of the official aspects (%s)" % (at, e["aspect"], ", ".join(LAYER_ASPECTS)))
+            if "also" in e and e.get("also") is not None:
+                if not isinstance(e["also"], list) or not all(isinstance(t, str) and LAYER_TARGET_RE.match(t) for t in e["also"]):
+                    probs.append("%s: also on %s must be a list of '<rule>#<layer>' or '<skill>/<rule>#<layer>' targets" % (at, owner))
             go = e.get("go")
             if go not in LAYER_GO and go not in ids:
                 probs.append("%s: an exit of %s goes to %s, which is neither %s nor a layer of this rule" % (at, owner, go, ", ".join(LAYER_GO)))
@@ -19811,21 +19864,53 @@ def layer_rule_check(rule, where=""):
     return probs
 
 
-def layer_skill_check(skill):
-    """What is wrong with a layered skill: an id, a list of rules with unique ids, each rule as layer_rule_check sees it. -> [problems]."""
+def layer_skill_check(skill, known_skills=None, warnings_out=None):
+    """What is wrong with a layered skill: an id, a list of rules with unique ids, each rule as layer_rule_check sees it, plus two-tier validation of fan-out 'also' targets (hard-fail on same-skill, core, and installed external targets; warn on not-yet-installed external skills). -> [problems]."""
     if not isinstance(skill, dict) or not isinstance(skill.get("id"), str) or not skill["id"].strip():
         return ["a layered skill has no id"]
     if not isinstance(skill.get("rules"), list):
         return ["%s: a layered skill needs a list of rules" % skill["id"]]
     probs, seen = [], set()
+    by_rule = {}
     for r in skill["rules"]:
         rid = r.get("id") if isinstance(r, dict) else None
         if rid in seen:
             probs.append("%s/%s: two rules have this id" % (skill["id"], rid))
         seen.add(rid)
+        if isinstance(r, dict) and isinstance(rid, str):
+            by_rule[rid] = {ly.get("id") for ly in (r.get("layers") or []) if isinstance(ly, dict)}
         probs += layer_rule_check(r, skill["id"] + "/")
         if isinstance(r, dict):
             probs += layer_rest_problem(r, skill["id"] + "/")
+    if probs:
+        return probs
+    core_cases = {c[0] for c in l1_cases()} if known_skills is not None or warnings_out is not None else None
+    for r in skill["rules"]:
+        if not isinstance(r, dict):
+            continue
+        all_exits = [e for ly in (r.get("layers") or []) if isinstance(ly, dict) for e in (ly.get("exits") or [])] + list(r.get("exits") or [])
+        for e in all_exits:
+            for tgt in (e.get("also") or []) if isinstance(e, dict) else []:
+                m = LAYER_TARGET_RE.match(tgt)
+                if not m:
+                    continue
+                tskill, trule, tlayer = m.group(1), m.group(2), m.group(3)
+                if not tskill or tskill == skill["id"]:
+                    if trule not in by_rule or tlayer not in by_rule[trule]:
+                        probs.append("%s/%s: fan-out target %s does not exist in skill %s" % (skill["id"], r.get("id"), tgt, skill["id"]))
+                elif tskill == "core":
+                    cases = core_cases if core_cases is not None else {c[0] for c in l1_cases()}
+                    if trule not in cases or tlayer != "open":
+                        probs.append("%s/%s: core fan-out target %s is not a known core case (<name>#open)" % (skill["id"], r.get("id"), tgt))
+                elif known_skills is not None:
+                    ext = known_skills.get(tskill.lower())
+                    if ext is None:
+                        if warnings_out is not None:
+                            warnings_out.append("warning: %s/%s fan-out target %s references skill '%s', which is not installed locally yet" % (skill["id"], r.get("id"), tgt, tskill))
+                    else:
+                        ext_rules = {er.get("id"): {ly.get("id") for ly in (er.get("layers") or []) if isinstance(ly, dict)} for er in (ext.get("rules") or []) if isinstance(er, dict)}
+                        if trule not in ext_rules or tlayer not in ext_rules[trule]:
+                            probs.append("%s/%s: fan-out target %s does not exist in installed skill %s" % (skill["id"], r.get("id"), tgt, tskill))
     return probs
 
 
@@ -20088,9 +20173,14 @@ def context_import(doc, check_only=False):
         skills, probs = doc, []
     else:
         return [], ["not a layered context: expected a document with 'skills', one layered skill (with 'rules') or a list of them"]
-    seen = set()
+    cur = dict((x["id"].lower(), x) for x in context_export()["skills"])
+    known = dict(cur)
     for s in skills:
-        p = layer_skill_check(s)
+        if isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"].strip():
+            known[s["id"].lower()] = s
+    seen, import_warnings = set(), []
+    for s in skills:
+        p = layer_skill_check(s, known_skills=known, warnings_out=import_warnings)
         probs += p
         if not p:
             if s["id"].lower() in seen:
@@ -20098,12 +20188,11 @@ def context_import(doc, check_only=False):
             seen.add(s["id"].lower())
     if probs:
         return [], probs
-    cur = dict((x["id"].lower(), x) for x in context_export()["skills"])
     found = dict((r["name"].lower(), r) for r in skills_all()[0])
     lib = dict((e["id"], e) for e in kb_entries())
     kinds = tag_registry()[0]
     norm = lambda d: dict((k, " ".join(str(d[k]).split())) for k in KB_FIELDS if str(d.get(k) or "").strip())
-    acts, writes = [], []
+    acts, writes = list(import_warnings), []
     for s in skills:
         sid, kind = s["id"], s.get("kind") or "skill"
         bad = [t for t in s.get("tags") or [] if t not in kinds]
@@ -20253,10 +20342,10 @@ def expanded_rules(rules_text):
     return out
 
 
-def execute_rule_op(op):
+def execute_rule_op(op, snap=None):
     """@RULE_EXPAND, @RULE_DISCARD, @RULE_GO and @RULES: this session's expandable rules, each change with its reason, and the rules of its layered skills."""
     if op["action"] == "rule_go":
-        return execute_rule_go(op)
+        return execute_rule_go(op, snap=snap)
     cat = rule_catalog()
     if op["action"] == "rules":
         states = rule_states()
@@ -20406,14 +20495,85 @@ def layer_words_list(words):
     return "; ".join("%d) %s" % (i, e["when"]["words"]) for i, e in enumerate(words, 1))
 
 
+def layer_waiting_snapshot(sks=None, positions=None):
+    """Snapshot of waiting word exits across active approved skills: aspect_groups (only aspects with >=2 waiting exits), waiting_entries, and per-rule word exits. Captured once at start-of-script so firing option 1 never shifts option 2."""
+    sks = layer_skills_active() if sks is None else sks
+    stored = layer_positions() if positions is None else positions
+    by_aspect, by_rule_waiting, rule_words = {}, [], {}
+    for sk in sks:
+        for r in sk["rules"]:
+            if not layer_rule_applies(r):
+                continue
+            key = layer_rule_key(sk, r)
+            pos = layer_pos_for(r, stored.get(key))
+            if pos.get("off"):
+                continue
+            texts, words = layer_view(r, pos)
+            rule_words[key] = (sk, r, words)
+            if not texts and words:
+                for idx, e in enumerate(words, 1):
+                    asp = e.get("aspect")
+                    if asp in LAYER_ASPECTS:
+                        by_aspect.setdefault(asp, []).append((key, sk, r, idx, e))
+                by_rule_waiting.append((key, sk, r, words))
+    aspect_groups = {asp: items for asp, items in by_aspect.items() if len(items) >= 2}
+    grouped_exits = {(key, idx) for items in aspect_groups.values() for key, _, _, idx, _ in items}
+    return {"aspect_groups": aspect_groups, "grouped_exits": grouped_exits, "by_rule_waiting": by_rule_waiting, "rule_words": rule_words}
+
+
+def layer_fan_out(fired, src_skill_id, why):
+    """Single-hop cross-skill & core fan-out for an exit's 'also' targets: respects approval boundary, role/state preconditions, never resets a rule already open past layer 0, and marks targets moved for this turn (no cascades)."""
+    targets = (fired or {}).get("also") or []
+    if not targets:
+        return
+    sks = layer_skills_active()
+    sk_map = {sk["id"].lower(): sk for sk in sks}
+    stored = layer_positions()
+    upd = {}
+    for tgt in targets:
+        m = LAYER_TARGET_RE.match(tgt)
+        if not m:
+            continue
+        tskill, trule, tlayer = m.group(1) or src_skill_id, m.group(2), m.group(3)
+        if tskill.lower() == "core":
+            if any(c[0] == trule for c in l1_cases()):
+                print_case(trule)
+            continue
+        sk = sk_map.get(tskill.lower())
+        if not sk:
+            print("  [RULE FAN-OUT SKIPPED] %s: skill '%s' is not approved or active for this session" % (tgt, tskill))
+            continue
+        r = next((x for x in sk["rules"] if x.get("id") == trule), None)
+        if not r:
+            print("  [RULE FAN-OUT SKIPPED] %s: rule '%s' not found in skill '%s'" % (tgt, trule, tskill))
+            continue
+        if not layer_rule_applies(r):
+            continue
+        key = layer_rule_key(sk, r)
+        pos = layer_pos_for(r, upd.get(key) or stored.get(key))
+        first_id = r["layers"][0]["id"]
+        # Comment (invariant): never clobber a fan-out target already open past layer 0
+        if not pos.get("off") and pos.get("at") != first_id:
+            continue
+        new = layer_move(r, pos, tlayer)
+        new["why"] = "opened by fan-out (%s)" % why
+        upd[key] = new
+        _LAYER_MOVED.add(key)
+        print("  [RULE FAN-OUT] %s -> layer %s (%s)" % (key, new["at"], why))
+    if upd:
+        layer_positions(upd)
+
+
 def layered_skill_rules():
-    """The rules of this session's layered skills as (tag, body) for the rules print, as expanded_rules gives the advisory ones: each rule stepped once on the signals that hold now from where this session left it, showing its visible layers and the word exits a chat reports with @RULE_GO; a moved rule's body changes, so the rules print shows it again; rules waiting unseen for words are gathered into one index line, and discarded ones are left out."""
+    """The rules of this session's layered skills as (tag, body) for the rules print, as expanded_rules gives the advisory ones: each rule stepped once on the signals that hold now from where this session left it, showing its visible layers and the word exits a chat reports with @RULE_GO; a moved rule's body changes, so the rules print shows it again; rules waiting unseen for words are gathered into one index line (grouped by official aspect when >=2 share it), and discarded ones are left out."""
     sks = layer_skills_active()
     if not sks:
         return []
-    stored, upd, out, waiting, cache = layer_positions(), {}, [], [], {}
+    stored, upd, out, cache = layer_positions(), {}, [], {}
     for sk in sks:
         for r in sk["rules"]:
+            if not layer_rule_applies(r):
+                continue
             key = layer_rule_key(sk, r)
             pos = layer_pos_for(r, stored.get(key))
             names = sorted(set(s for o in r["layers"] + [r] for e in (o.get("exits") or []) for k, v in e["when"].items() if k != "words" for s in v))
@@ -20429,33 +20589,62 @@ def layered_skill_rules():
                 if fired:
                     k, v = list(fired["when"].items())[0]
                     new["why"] = "; ".join(cache[n] for n in v if cache[n]) if k == "any" else "none of %s holds now" % ", ".join(v)
+                    if fired.get("also"):
+                        layer_fan_out(fired, sk["id"], new["why"])
             if new != stored.get(key):
                 upd[key] = new
+    if upd:
+        layer_positions(upd)
+    latest = layer_positions()
+    snap = layer_waiting_snapshot(sks, latest)
+    waiting = []
+    for asp in LAYER_ASPECTS:
+        items = snap["aspect_groups"].get(asp)
+        if items:
+            waiting.append("%s: %s" % (asp, "; ".join("%d) %s" % (i, e["when"]["words"]) for i, (_, _, _, _, e) in enumerate(items, 1))))
+    for sk in sks:
+        for r in sk["rules"]:
+            if not layer_rule_applies(r):
+                continue
+            key = layer_rule_key(sk, r)
+            new = layer_pos_for(r, latest.get(key))
             if new.get("off"):
                 continue
             texts, words = layer_view(r, new)
             if not texts:
-                if words:
-                    waiting.append("%s: %s" % (key, layer_words_list(words)))
+                rem = [(idx, e) for idx, e in enumerate(words, 1) if (key, idx) not in snap["grouped_exits"]]
+                if rem:
+                    waiting.append("%s: %s" % (key, "; ".join("%d) %s" % (idx, e["when"]["words"]) for idx, e in rem)))
                 continue
             ids = [l["id"] for l in r["layers"]]
             out.append(("[%s]" % key, "(layer %s, %d of %d%s) %s%s" % (new["at"], ids.index(new["at"]) + 1, len(ids), ("; " + new["why"]) if new.get("why") else "", " || ".join(texts), (" | when one of these holds, send @RULE_GO %s <n> | <why>: %s" % (key, layer_words_list(words))) if words else "")))
-    if upd:
-        layer_positions(upd)
     if waiting:
-        out.insert(0, ("[L1-Layered]", "layered skills: when one of these holds, send @RULE_GO <rule> <n> | <why> and the harness moves that rule: " + " | ".join(waiting)))
+        out.insert(0, ("[L1-Layered]", "layered skills: when one of these holds, send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it: " + " | ".join(waiting)))
     return out
 
 
-def execute_rule_go(op):
-    """@RULE_GO <skill/rule> <n> | <why>: the chat reports that the situation of word exit n holds, and the harness moves that rule of an approved layered skill; only an exit the rule shows this session can be reported, so a chat never moves a standing rule, nor a rule it is not shown."""
+def execute_rule_go(op, snap=None):
+    """@RULE_GO <skill/rule or aspect> <n[, ...]> | <why>: report one or more word exits (resolved against the start-of-script snapshot so firing option 1 never shifts option 2), move the matching rule(s), and run any single-hop fan-out."""
     if not CURRENT_SESSION:
         print("  [RULE ERROR] @RULE_GO needs the script's @SESSION line: where a rule stands belongs to that chat's session. Nothing changed.")
         return
     want = op["id"].lower()
+    nums = op.get("nums") or [op["n"]]
+    snap = layer_waiting_snapshot() if snap is None else snap
+    if want in snap["aspect_groups"]:
+        items = snap["aspect_groups"][want]
+        for n in nums:
+            if not 1 <= n <= len(items):
+                print("  [RULE ERROR] aspect %s shows %s now. Nothing changed." % (want, "; ".join("%d) %s" % (i, e["when"]["words"]) for i, (_, _, _, _, e) in enumerate(items, 1))))
+                continue
+            key, sk, r, r_idx, _ = items[n - 1]
+            layer_rule_go(dict(op, n=r_idx), key, r, src_skill_id=sk["id"])
+        return
     nr = note_rule_find(want)
     if nr:
-        return layer_rule_go(op, "note/" + nr["id"], nr)
+        for n in nums:
+            layer_rule_go(dict(op, n=n), "note/" + nr["id"], nr)
+        return
     hits = [(sk, r) for sk in layer_skills_active() for r in sk["rules"] if want in (layer_rule_key(sk, r).lower(), r["id"].lower())]
     if not hits:
         if want in [c.lower() for c in rule_catalog()]:
@@ -20469,11 +20658,12 @@ def execute_rule_go(op):
         print("  [RULE ERROR] %s names several rules: %s; send it as <skill>/<rule>. Nothing changed." % (op["id"], ", ".join(layer_rule_key(s, r) for s, r in hits)))
         return
     sk, r = hits[0]
-    return layer_rule_go(op, layer_rule_key(sk, r), r)
+    for n in nums:
+        layer_rule_go(dict(op, n=n), layer_rule_key(sk, r), r, src_skill_id=sk["id"])
 
 
-def layer_rule_go(op, key, r):
-    """Move one layered rule (a layered skill's, or a note's) on the word exit the chat reported, store where it stands for this session, and say so; a note shows its new text at once, since the notes print waits for the next prompt."""
+def layer_rule_go(op, key, r, src_skill_id=""):
+    """Move one layered rule (a layered skill's, or a note's) on the word exit the chat reported, store where it stands for this session, run any single-hop fan-out, and say so; a note shows its new text at once, since the notes print waits for the next prompt."""
     pos = layer_pos_for(r, layer_positions().get(key))
     words = [] if pos.get("off") else layer_view(r, pos)[1]
     if not 1 <= op["n"] <= len(words):
@@ -20484,6 +20674,8 @@ def layer_rule_go(op, key, r):
     layer_positions({key: new})
     _LAYER_MOVED.add(key)
     print("  [RULE MOVED] %s: from layer %s to %s, on '%s' (%s)" % (key, pos["at"], "nothing: discarded for this session" if new.get("off") else "layer " + new["at"], fired["when"]["words"], op["why"]))
+    if fired and fired.get("also"):
+        layer_fan_out(fired, src_skill_id, op["why"])
     if r.get("kind") == "note" and not new.get("off") and layer_view(r, new)[0]:
         print("  === NOTE %s, now: %s ===" % (r["id"], " || ".join(layer_view(r, new)[0])))
 
@@ -21223,6 +21415,7 @@ def print_workspace_notes(query=None):
 
 def execute_note_ops(ops):
     """Apply note commands and print confirmation plus the resulting workspace notes."""
+    rule_snap = layer_waiting_snapshot() if any(op.get("action") == "rule_go" for op in ops) else None
     for op in ops:
         try:
             # Comment (decision): a G### id is a machine note, kept in the per-user machine_notes.md instead of this project's notes.md
@@ -21230,7 +21423,7 @@ def execute_note_ops(ops):
             notes, next_id = load_workspace_notes(npath)
             action = op["action"]
             if action.startswith("rule"):
-                execute_rule_op(op)
+                execute_rule_op(op, snap=rule_snap)
                 continue
 
             if action == "list":

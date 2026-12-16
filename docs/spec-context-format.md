@@ -14,7 +14,8 @@ There is one mechanism, the layered rule. A rule is a short stack of layers; the
 |---|---|
 | `id` | stable name, unique in its package, such as `L1-Debug` |
 | `kind` | what it came from: `rule`, `case`, `advisory`, `knowledge` or `skill` (shown by an editor; it changes nothing in how the rule moves) |
-| `for` | optional: the audiences or modes it applies to (`chat`, `agent`, `git`, `nogit`, `campaign`, `steward`); absent means everyone |
+| `for` | optional: the audiences, modes or roles it applies to (`chat`, `agent`, `git`, `nogit`, `campaign`, `steward`, `step`, `nostep`, `worker`, `advisor`, `leader`); absent means everyone |
+| `requires` | optional: list of signal names (or `!signal` negations) and/or role names (`worker`, `advisor`, `leader`) that must hold for the rule to activate or be opened by fan-out (prevents zombie open rules on clean repos or non-worker roles) |
 | `layers` | the layers, in order; the first is where the rule starts |
 | `exits` | optional: exits of the whole rule, open from every layer |
 | `why`, `who` | optional: why the rule exists and who wrote it, for people reading it (never needed by the AI) |
@@ -36,6 +37,8 @@ An exit:
 |---|---|
 | `when` | exactly one of `{"any": [signals]}` (one of them holds), `{"none": [signals]}` (none of them holds) or `{"words": "<a situation>"}` (the AI reports it) |
 | `go` | `next` (the following layer), `back` (the layer visited before this one), `first` (a full reset, retained layers included), `discard` (the rule is off for the rest of the session) or a layer's `id` |
+| `aspect` | optional (word exits only): one of the closed canonical aspects (`user-intent`, `ui-design`, `code-shape`, `failure-pattern`, `task-stage`); when `>= 2` waiting word exits share an aspect, `[L1-Layered]` groups them under `<aspect>: 1) ...; 2) ...` and `@RULE_GO <aspect> <n[, m, ...]> \| <why>` resolves all indices against the start-of-script snapshot before moving any cursor |
+| `also` | optional: list of single-hop fan-out targets (`<rule>#<layer>` same-skill, `<skill>/<rule>#<layer>` cross-skill, or `core/<case>#open`); `--context-import` hard-validates same-skill, core, and locally present external skills while warning (not failing) on not-yet-installed external skills; at runtime fan-out only opens core or approved active skills, skips targets whose `for`/`requires` preconditions fail, never resets a target already open past layer 0, and marks targets moved for the turn (no cascades) |
 
 The README's debugging rule, written in this format:
 
