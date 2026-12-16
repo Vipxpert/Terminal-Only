@@ -34,5 +34,10 @@ check("uninstall removes only the rule", json.load(open(cfg))["userSettings"]["g
 cli = os.path.join(tmp, "settings.json")
 agi.cli_allow(cli, rule)
 check("the CLI's settings.json still gets permissions.allow", json.load(open(cli))["permissions"]["allow"] == [rule])
+if os.name == "nt":
+    sys.path.insert(0, ROOT)
+    import harness as hh
+    names = [rel for _, rel in hh.install_shipped(ROOT)]
+    check("setup's change check covers the Antigravity and Codex installers", "install_antigravity_hooks.py" in names and "install_codex_hooks.py" in names, names[-12:])
 print("antigravity shared allow: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

@@ -22599,6 +22599,12 @@ def install_shipped(src):
     kinds = (".py", ".ps1", ".cmd") if os.name == "nt" else (".py",)
     if os.path.isdir(ad):
         out += [(os.path.join(ad, f), f) for f in sorted(os.listdir(ad)) if f.lower().endswith(kinds)]
+    # Comment (decision): owner 2026-12-16: a change to the Antigravity installer did not install, since setup said 'up to date' from this list, which run.cmd's copy of adapters\codex and adapters\antigravity (*.py) was missing from
+    if os.name == "nt":
+        for host in ("codex", "antigravity"):
+            hd = os.path.join(src, "adapters", host)
+            if os.path.isdir(hd):
+                out += [(os.path.join(hd, f), f) for f in sorted(os.listdir(hd)) if f.lower().endswith(".py")]
     return out
 
 

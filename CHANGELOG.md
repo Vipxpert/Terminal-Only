@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(install): a change to the Codex or Antigravity adapter now counts as something to install; setup said 'up to date' and skipped it
+
 - fix(antigravity): setup also puts the harness folder's sandbox Allow rule in the app's shared permissions (~/.gemini/config/config.json), so a new Antigravity app chat no longer fails its first harness call with Errno 13
 
 - fix(footer): the INSTALL STALE line named '.\run.cmd' in a plain string, so '\r' printed as a carriage return and chats copied '.un.cmd'; it now says 'run.cmd'
