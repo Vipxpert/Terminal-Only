@@ -2148,7 +2148,7 @@ def git_status_report():
     if len(rows) > 60:
         print("    ... +%d more" % (len(rows) - 60))
 
-MEMORY_FILES = {p: p for p in (WORKSPACE_NOTES_DIR + "/goal.md", WORKSPACE_NOTES_DIR + "/notes.md", WORKSPACE_NOTES_DIR + "/verdicts.json", WORKSPACE_NOTES_DIR + "/tree_hashes.json", ".gitignore")}
+MEMORY_FILES = {p: p for p in (WORKSPACE_NOTES_DIR + "/goal.md", WORKSPACE_NOTES_DIR + "/notes.md", WORKSPACE_NOTES_DIR + "/verdicts.json", WORKSPACE_NOTES_DIR + "/tree_hashes.json", WORKSPACE_NOTES_DIR + "/tokens.json", WORKSPACE_NOTES_DIR + "/git.json", WORKSPACE_NOTES_DIR + "/contracts.json", ".gitignore")}
 
 COMMIT_TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test")
 REPO_KINDS = ("branch", "worktree", "tag", "push", "pull", "merge", "account")
@@ -6382,6 +6382,10 @@ def touch_session(P):
         if claimed:
             rec["link_asked"] = False
             rec["claimed_at"] = time.time()
+            # Comment (decision): owner 2026-12-16: when a manual web chat claims a session previously run in an auto-shell host (e.g. Claude Code), clear the sticky host so @L1_REFRESH and footers use chat mode instead of auto-shell rules
+            if not agent_mode():
+                rec.pop("host", None)
+                rec.pop("host_session_id", None)
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
         # Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)
         if not rec.get("unclaimed"):
@@ -6427,11 +6431,14 @@ def valid_link(link):
     return bool(link) and re.match(r"^https?://\S+$", link.strip()) is not None
 
 def store_chat_link(name, address):
-    """Keep a chat's address in its session record."""
+    """Keep a chat's address in its session record; storing a web URL from a manual chat also clears any stale auto-shell host metadata."""
     with state_lock():
         reg = load_json(sessions_path(), {})
         if name in reg:
             reg[name]["link"], reg[name]["link_asked"] = address.strip(), True
+            if valid_link(address) and not agent_mode():
+                reg[name].pop("host", None)
+                reg[name].pop("host_session_id", None)
             save_json(sessions_path(), reg)
 
 def ask_chat_link(name):
@@ -16970,10 +16977,12 @@ def agent_mode():
 
 
 def agent_audience():
-    """True when the footer prints the auto-shell variant of the standing rules and its turn ceiling: the harness runs as a host's tool, or this session is one a host registered (record_host), so a script the user runs by hand in their own terminal prints what the AI will read."""
+    """True when the footer prints the auto-shell variant of the standing rules and its turn ceiling: the harness runs as a host's tool, or this session is one a host registered (record_host) with no manual web chat URL, so a script the user runs by hand in their own terminal prints what the AI will read."""
     if agent_mode():
         return True
     rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
+    if valid_link(rec.get("link")):
+        return False
     return bool(rec.get("host")) or bool(globals().get("ENDED_HOST"))
 
 def agent_allow_path():
@@ -19612,7 +19621,12 @@ signal_section("chat", "the host this chat runs in, the user's switches and how 
 
 @signal("claude-code", "this chat runs in Claude Code")
 def _sig_claude_code():
-    return "this chat runs in Claude Code" if CURRENT_SESSION and (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}).get("host") == "claude-code" else ""
+    if agent_mode():
+        return "this chat runs in Claude Code" if host_name() == "claude-code" else ""
+    rec = (load_json(sessions_path(), {}).get(CURRENT_SESSION) or {}) if CURRENT_SESSION else {}
+    if valid_link(rec.get("link")):
+        return ""
+    return "this chat runs in Claude Code" if rec.get("host") == "claude-code" else ""
 
 
 # Comment (decision): @ASK_USER was reachable only through the [L1-Commands] list, which showed it while the switch was on; that list is gone, so the switch expands the rule that names it
