@@ -8793,6 +8793,13 @@ def swarm_pace_line(w, now=None):
     marks = sorted(os.path.getmtime(os.path.join(rd, f)) for f in (os.listdir(rd) if os.path.isdir(rd) else []) if f.endswith(".json") and not f.startswith("side_"))
     status = swarm_watch_status(w, rd, infl)
     begun = w.get("resumed") or w.get("started") or (marks[0] if marks else now)
+    # Comment (decision): backlog 2026-12-13: a leader's @PING listed a worker whose loop process had exited as active and told the leader to keep waiting; when a real pid (>0) is dead and no script is inflight, mark it ended instead
+    pid = int(w.get("pid") or 0)
+    live_infl = any(pid_alive(int(v.get("pid") or 0)) for v in infl.values())
+    if pid > 0 and not live_infl and not pid_alive(pid) and w.get("state") == "running":
+        if not marks:
+            return "ended (loop process %d stopped); no script finished (%ds after start)" % (pid, now - begun)
+        return "ended (loop process %d stopped); %d script(s) finished, the last %ds ago (send @MESSAGE to wake or @SESSION_END to close)" % (pid, len(marks), now - marks[-1])
     if not marks:
         return "%s; no script finished yet, %ds after it started (a first script, the handshake, can take a minute or more)" % (status, now - begun)
     each = max(1.0, (marks[-1] - begun) / len(marks))

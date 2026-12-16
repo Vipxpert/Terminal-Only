@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(swarm): a leader's @PING now reports a worker whose loop process has exited as ended instead of telling the leader to keep waiting
 - fix(antigravity,tests): return pass/fail from the desk-tab sandbox proxy so trailing @GIT_COMMIT sees passed runs, and default attach_edit_normal_test / sandbox_worktree_git_test to the repo's harness.py in sandboxes without ~/.llm_harness
 - fix(rules): @RULES now reports harness-expanded advisory rules (such as R-output-limit in Claude Code) as "expanded by the harness" instead of "not expanded"
 - fix(desk): a waiting --trust review reloads automatically whenever new commits land on the checkpoint branch, and @DESK preserves Windows backslashes in command arguments

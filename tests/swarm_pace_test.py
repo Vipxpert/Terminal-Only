@@ -47,6 +47,14 @@ with redirect_stdout(buf):
     hh.print_ping({"ping": True, "session": "lead"})
 out = buf.getvalue()
 check("a leader's @PING lists its own running workers with their pace, not another leader's", "Your workers:" in out and "w1: " in out and "w2: " not in out and "60s each" in out, out)
+dead_w = dict(w, pid=999999)
+old_pa = hh.pid_alive
+hh.pid_alive = lambda p: False
+try:
+    dead_line = hh.swarm_pace_line(dead_w, now)
+finally:
+    hh.pid_alive = old_pa
+check("a worker whose loop pid has exited is reported as ended instead of telling the leader to wait", "ended (loop process 999999 stopped)" in dead_line and "wait at least" not in dead_line, dead_line)
 a = "Probed /README.md lines 1-20: title is \"Vipxpert Zero OS\" (lightweight headless audio OS). Task done, nothing left."
 b = "Probed /README.md lines 1-20; title is \"Vipxpert Zero OS\" (lightweight headless audio OS). Task complete, nothing left."
 other = tempfile.mkdtemp(prefix="swarm-pace-leader-")
