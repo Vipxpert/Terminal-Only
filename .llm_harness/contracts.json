@@ -1,12 +1,12 @@
 {
- "C001": {
+ "C002": {
   "by": "proj-advisor",
   "paths": [
    "harness.py"
   ],
-  "text": "Session tree (owner 2026-12-15): build the page to match docs/prototypes/session_tree_live.html exactly (read it whole in one probe first): white, live (no reload; keeps scroll, filters, open panel), top-down tree, goal never cut short, neutral nodes with status dot, role chips and live aim, a docked details panel that pushes the tree, a filter bar where each tool has an Exclude checkbox. A session holds a set of roles. @SESSIONS tree text: goal line, then one line per session (last-child connectors, status, [roles], age, file count, short current aim); @SESSIONS tree <name> prints one in full. The worker wires the data and adds what is missing (live status, current aim, brief, role sets).",
+  "text": "Web UI & modern CLI (owner 2026-12-15/16): HTML UI = modern CLI (terminal CLI = legacy fallback), responsive desktop+phone. Session tree: match docs/prototypes/session_tree_live.html (read whole first): white, live (keeps scroll/filters/panel), top-down, full goal, neutral nodes (dot, role-set chips, live aim), docked pushing panel, Exclude boxes; @SESSIONS tree text = goal + 1 line/session, tree <name> = full. Home: match docs/prototypes/web_home.html (read whole first): cards, plain status line, Waiting on you Approve/Deny/answers + black console hover preview, toggle chips, never-disabled Exclude. Link Home<->Tree. Ph1: projects.json + homeData .js. Ph2: localhost+token, opt-in LAN bind.",
   "kind": "standing",
-  "opener": "msg-visibility",
-  "at": 1797310355.7086203
+  "opener": "proj-advisor",
+  "at": 1797407565.1008692
  }
 }
