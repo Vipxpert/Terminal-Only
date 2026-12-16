@@ -3737,14 +3737,24 @@ def run_git_ops(ops):
                 foreign = [(p, s) for p, s in foreign if s]
                 if foreign:
                     return fail("these paths hold uncommitted changes from other active sessions, and committing them would take that work along: %s (they commit theirs, hand it over, or the user runs --release)" % "; ".join("%s: %s" % (p, ", ".join(n + chat_link(n) for n in s)) for p, s in foreign))
-            rc, _, err = run_git(["add", "-A", "--"] + paths)
-            if rc != 0:
-                return fail("git add: " + err)
-            rc, out, err = run_git(["commit", "-m", op["msg"], "--"] + paths)
-            if rc != 0:
-                return fail("git commit '%s': %s" % (op["msg"], ((err or out).strip().splitlines() or ["error"])[-1]))
+            if desk_proxy_ready(CURRENT_SESSION):
+                res = desk_proxy_call(CURRENT_SESSION, {"kind": "git_commit", "msg": op["msg"], "paths": paths, "add_all": True}, wait_secs=60)
+                if not res or not res.get("ok"):
+                    return fail("git commit proxy: %s" % ((res or {}).get("err") or "desk tab did not answer"))
+                rc, out, err = int(res.get("rc") or 0), res.get("out") or "", res.get("err") or ""
+                if rc != 0:
+                    return fail("git commit '%s': %s" % (op["msg"], ((err or out).strip().splitlines() or ["error"])[-1]))
+                sha = res.get("sha") or run_git(["rev-parse", "--short", "HEAD"])[1]
+            else:
+                rc, _, err = run_git(["add", "-A", "--"] + paths)
+                if rc != 0:
+                    return fail("git add: " + err)
+                rc, out, err = run_git(["commit", "-m", op["msg"], "--"] + paths)
+                if rc != 0:
+                    return fail("git commit '%s': %s" % (op["msg"], ((err or out).strip().splitlines() or ["error"])[-1]))
+                sha = run_git(["rev-parse", "--short", "HEAD"])[1]
             committed = True
-            print("  [COMMITTED] %s %s (%d path(s))" % (run_git(["rev-parse", "--short", "HEAD"])[1], op["msg"], len(paths)))
+            print("  [COMMITTED] %s %s (%d path(s))" % (sha, op["msg"], len(paths)))
             if TRUSTED and agent_mode():
                 desk_queue_review()
                 if globals().get("COMMIT_RECOMMEND"):
@@ -4300,6 +4310,25 @@ def run_command(cmd, timeout, shell, explicit=True):
     # Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
     sandbox = (globals().get("TRUSTED") or {}).get("sandbox") if agent_mode() else None
     online = False
+    if sandbox and desk_proxy_ready(CURRENT_SESSION):
+        # Comment (decision): inside Antigravity's Windows sandbox, docker cannot reach Docker Desktop (2026-12-16); proxy the sandbox_run strictly into the container via the live outside-sandbox desk tab
+        t0 = time.time()
+        res = desk_proxy_call(CURRENT_SESSION, {"kind": "sandbox_run", "cmd": cmd, "timeout": timeout}, wait_secs=timeout + 60)
+        if res is None:
+            print("  [REFUSED] trusted desk proxy timed out waiting for the live desk tab to run this sandbox command.")
+            return
+        if not res.get("ok"):
+            print("  [REFUSED] this trusted chat's @RUN runs only inside its sandbox, and %s, so nothing was run; it waits for the user (start Docker Desktop, or switch trust on again)." % (res.get("err") or "desk proxy refused"))
+            return
+        out = (res.get("out") or "").replace("\r\n", "\n")
+        for ln in out.splitlines():
+            print("  " + ln)
+        rc = int(res.get("rc") or 0)
+        print("  [exit %d | %.1fs]" % (rc, time.time() - t0))
+        if rc != 0:
+            print("  -> exited with code %d: judge it from the output above (some tools use non-zero codes for 'nothing found')." % rc)
+        record_run(cmd, rc)
+        return
     if sandbox:
         args, why = sandbox_args(sandbox, cmd, timeout)
         if args is None:
@@ -7772,12 +7801,19 @@ def auto_commit_memory(P):
         print("\n  [MEMORY] %s changed but was not committed: %s" % (", ".join("/" + c for c in changed), why))
         return
     msg = "chore(harness): update project memory (%s)" % ", ".join(os.path.basename(c) for c in changed)
-    run_git(["add", "--"] + changed)
-    rc, out, err = run_git(["commit", "-m", msg, "--"] + changed)
+    if desk_proxy_ready(CURRENT_SESSION):
+        res = desk_proxy_call(CURRENT_SESSION, {"kind": "git_commit", "msg": msg, "paths": changed, "add_all": False}, wait_secs=60)
+        rc = int((res or {}).get("rc") if (res and res.get("ok")) else 1)
+        out, err = (res or {}).get("out") or "", (res or {}).get("err") or "desk proxy unavailable"
+        sha = (res or {}).get("sha") or run_git(["rev-parse", "--short", "HEAD"])[1]
+    else:
+        run_git(["add", "--"] + changed)
+        rc, out, err = run_git(["commit", "-m", msg, "--"] + changed)
+        sha = run_git(["rev-parse", "--short", "HEAD"])[1]
     if rc:
         print("\n  [MEMORY] commit failed: %s. The files stay uncommitted." % (err or out))
     else:
-        print("\n  [MEMORY COMMITTED] %s %s" % (run_git(["rev-parse", "--short", "HEAD"])[1], msg))
+        print("\n  [MEMORY COMMITTED] %s %s" % (sha, msg))
 
 def spaced_entry_problem(entry):
     """True for a scope entry that holds a space, names nothing known, and reads as several paths run together (a.py b.py); a deleted or tracked file whose name has a space is fine."""
@@ -8956,6 +8992,139 @@ def desk_beat(session):
         while True:
             time.sleep(5)
             desk_beat_once(session)
+    __import__("threading").Thread(target=loop, daemon=True).start()
+
+
+def desk_proxy_ready(session):
+    """Whether this Antigravity sandboxed trusted chat has a live outside-sandbox desk tab that can execute Docker @RUN and checkpoint @GIT_COMMIT for it."""
+    if not (os.environ.get("LLM_HARNESS_AGENT") == "antigravity" and agent_mode() and globals().get("TRUSTED") and session and desk_available()):
+        return False
+    return desk_tab_alive(load_json(desk_tab_path(session), {}) or {})
+
+
+def desk_proxy_call(session, payload, wait_secs=180):
+    """Send one strictly-scoped trusted request (sandbox_run or git_commit) to the live outside-sandbox desk tab and wait for its result dict, or None on timeout."""
+    os.makedirs(desk_dir(), exist_ok=True)
+    rid = "%d-%s" % (int(time.time() * 1000), os.urandom(4).hex())
+    base = "_proxy_%s_%s" % (desk_name(session), rid)
+    req_p = os.path.join(desk_dir(), base + ".req.json")
+    res_p = os.path.join(desk_dir(), base + ".res.json")
+    body = dict(payload, session=session, host_session_id=host_session_id() or "", ws=os.getcwd())
+    save_json(req_p, body)
+    deadline = time.time() + max(10, float(wait_secs or 180))
+    try:
+        while time.time() < deadline:
+            if os.path.isfile(res_p):
+                res = load_json(res_p, None)
+                if isinstance(res, dict):
+                    try:
+                        os.remove(res_p)
+                    except OSError:
+                        pass
+                    return res
+            time.sleep(0.15)
+        return None
+    finally:
+        for p in (req_p, res_p):
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def desk_proxy_serve_once(session):
+    """Desk-tab side (outside Antigravity's sandbox): serve any pending trusted proxy requests for session. Verifies live trust on disk and restricts execution strictly to Docker sandbox_run or checkpoint-branch git_commit."""
+    ddir = desk_dir()
+    if not os.path.isdir(ddir):
+        return 0
+    prefix = "_proxy_%s_" % desk_name(session)
+    served = 0
+    for name in sorted(f for f in os.listdir(ddir) if f.startswith(prefix) and f.endswith(".req.json")):
+        req_p = os.path.join(ddir, name)
+        busy_p = req_p[:-len(".req.json")] + ".busy.json"
+        res_p = req_p[:-len(".req.json")] + ".res.json"
+        try:
+            os.replace(req_p, busy_p)
+        except OSError:
+            continue
+        served += 1
+        try:
+            req = load_json(busy_p, {}) or {}
+            try:
+                os.remove(busy_p)
+            except OSError:
+                pass
+            # Comment (invariant): trust is verified fresh from trust.json on disk by the outside-sandbox desk tab, never taken on faith from the request
+            tdata = load_json(trust_path(), {}) or {}
+            t = tdata.get(trust_key()) or {}
+            if not (t.get("session") == session and (t.get("until") is None or float(t["until"]) > time.time()) and t.get("host_session_id") == req.get("host_session_id")):
+                save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "session is not currently trusted for this host"})
+                continue
+            kind = req.get("kind")
+            if kind == "sandbox_run":
+                sb = t.get("sandbox")
+                if not sb:
+                    save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "no Docker sandbox is active for this trusted session"})
+                    continue
+                cmd = str(req.get("cmd") or "")
+                timeout = int(req.get("timeout") or 300)
+                args, why = sandbox_args(sb, cmd, timeout)
+                if args is None:
+                    save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": why or "sandbox unavailable"})
+                    continue
+                online = False
+                note = ""
+                if dependency_command(cmd):
+                    online, nwhy = sandbox_network(sb, True)
+                    note = "(dependency install: the sandbox has the network for this command only)\n" if online else ("(dependency install, but the sandbox could not join the network (%s), so it runs offline)\n" % (nwhy or "")[-200:])
+                try:
+                    p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + 30)
+                    out = note + (p.stdout or b"").decode("utf-8", "replace")
+                    save_json(res_p, {"ok": True, "rc": int(p.returncode), "out": out, "err": ""})
+                except subprocess.TimeoutExpired:
+                    save_json(res_p, {"ok": True, "rc": 124, "out": note, "err": "timed out after %ds" % timeout})
+                except OSError as e:
+                    save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": str(e)})
+                finally:
+                    if online:
+                        sandbox_network(sb, False)
+            elif kind == "git_commit":
+                cp = t.get("checkpoint") or {}
+                cur_br = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
+                if not cp.get("branch") or cur_br != cp.get("branch"):
+                    save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "refused: HEAD (%s) is not on checkpoint branch (%s)" % (cur_br, cp.get("branch") or "none")})
+                    continue
+                raw_paths = req.get("paths") or []
+                paths = [MEMORY_FILES.get(str(p).strip().replace("\\", "/").lstrip("/")) or safe_rel(str(p)) for p in raw_paths]
+                msg = str(req.get("msg") or "").strip()
+                if not msg or not paths or None in paths:
+                    save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "invalid commit message or paths"})
+                    continue
+                add_args = ["add", "-A", "--"] + paths if req.get("add_all") else ["add", "--"] + paths
+                rc, _, err = run_git(add_args)
+                if rc != 0:
+                    save_json(res_p, {"ok": True, "rc": rc, "out": "", "err": "git add: " + err})
+                    continue
+                rc, out, err = run_git(["commit", "-m", msg, "--"] + paths)
+                sha = run_git(["rev-parse", "--short", "HEAD"])[1] if rc == 0 else ""
+                save_json(res_p, {"ok": True, "rc": rc, "out": out, "err": err, "sha": sha})
+            else:
+                save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "unsupported proxy kind: %r" % (kind,)})
+        except Exception as e:
+            save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": str(e)})
+    return served
+
+
+def desk_proxy_worker(session):
+    """Run desk_proxy_serve_once in a daemon thread inside the desk tab so trusted Antigravity chats get Docker @RUN and checkpoint @GIT_COMMIT without blocking the TUI."""
+    def loop():
+        while True:
+            try:
+                desk_proxy_serve_once(session)
+            except Exception:
+                pass
+            time.sleep(0.25)
     __import__("threading").Thread(target=loop, daemon=True).start()
 
 
@@ -11797,6 +11966,7 @@ def desk_cli():
     rec.update({"pid": os.getpid(), "at": time.time(), "code": desk_code_stamp(), "beat": time.time()})
     save_json(desk_tab_path(session), rec)
     desk_beat(session)
+    desk_proxy_worker(session)
     desk_exit_log(session, "started%s" % ((" as the restart of process %s" % os.environ["LLM_HARNESS_DESK_PARENT"]) if os.environ.get("LLM_HARNESS_DESK_PARENT") else ""))
     desk_watch_close(session)
     if sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("LLM_HARNESS_DESK_PLAIN") != "1":
@@ -18140,10 +18310,10 @@ def trust_cli():
                 told = True
                 print("  [NO SANDBOX] this project is on a network drive (%s), which Docker Desktop cannot mount, so trust goes on without the %s sandbox and Docker is not started: its @RUN runs only what you allow with --agent-allow, on this machine" % (os.path.abspath("."), fit))
                 fit = None
-            # Comment (decision): Antigravity's Windows terminal sandbox blocks docker from reaching Docker Desktop and pops up launcher.lock Access Denied (2026-12-16); Antigravity already runs inside its own sandbox, so trust skips Docker by default
-            if fit and (rec.get("host") or "").lower() == "antigravity":
+            # Comment (decision): inside Antigravity's Windows sandbox, docker cannot reach Docker Desktop directly (2026-12-16); with a desk tab available, the live outside-sandbox desk tab proxies Docker @RUN safely, and only without a desk does Antigravity skip Docker
+            if fit and (rec.get("host") or "").lower() == "antigravity" and not desk_available():
                 told = True
-                print("  [NO SANDBOX] Antigravity runs inside its own terminal sandbox where Docker Desktop cannot be reached, so trust goes on without the %s sandbox: its @RUN runs only what you allow with --agent-allow, on this machine" % fit)
+                print("  [NO SANDBOX] Antigravity runs inside its own terminal sandbox and no desk tab is available to proxy Docker, so trust goes on without the %s sandbox: its @RUN runs only what you allow with --agent-allow, on this machine" % fit)
                 fit = None
             if fit:
                 # Comment (decision): a minimal install offers Docker Desktop here, where it is first needed (the owner, 2026-12-10)
