@@ -1305,7 +1305,7 @@ def parse_payload(txt):
             if not closed:
                 P["warnings"].append("@GIT_COMMIT at payload line %d had no @END_GIT_COMMIT; its path list was closed at the %s -> end every path list with @END_GIT_COMMIT" % (i + 1, "next directive" if j < n else "end of the script"))
             if paths:
-                P["git"].append({"kind": "commit", "msg": arg, "paths": paths, "after_run": bool(P["runs"])})
+                P["git"].append({"kind": "commit", "msg": arg, "paths": paths, "after_run": bool(P["runs"]), "after_edit": bool(P["ops"])})
             else:
                 P["warnings"].append("@GIT_COMMIT at payload line %d lists no paths; ignored" % (i + 1))
             i = j if closed else j - 1
@@ -8137,18 +8137,36 @@ def own_scope_covers(me, rel):
     sc = (load_json(sessions_path(), {}).get(me) or {}).get("scope") or {}
     return granted(me, rel) or any(scope_path_covers(rel, e) for e in sc.get("paths", []))
 
+def _is_doc_commit_path(p):
+    """True for pure documentation/changelog/tree paths that need no @RUN verification before a post-edit @GIT_COMMIT."""
+    p = str(p).strip().replace("\\", "/").lstrip("/")
+    return p.startswith("docs/") or p in ("CHANGELOG.md", "README.md") or p.endswith(".md")
+
+
 def commit_order_warning(P):
-    """Git operations run before file edits in one script, so an edit to a path the same script commits lands after the commit and stays uncommitted: say so. A warning only."""
+    """Dispatch @GIT_COMMIT by physical position: opening commits before edits keep their pre-script slot (never sweeping later unverified edits into Slice 1); post-edit commits with no @RUN run after edits only when every path is pure docs/trees/CHANGELOG, and refuse unverified post-edit code commits with a recovery hint."""
     norm = lambda p: str(p).strip().replace("\\", "/").lstrip("/") if p else ""
     edited = {norm(p) for op in P["ops"] for p in (op.get("file"), op.get("to")) if norm(p)}
     if not edited:
         return
-    # Comment (decision): a commit before the edits whose paths hold no change yet can only fail with "no changes" and take the script's edits down with it; the chat meant the edits, so it runs after them, under the same rule as a commit after @RUN (only when every edit applied and every run passed); a commit that has changes now keeps its place, since it may close the previous, verified slice
+    # Comment (decision): owner 2026-12-16: judge @GIT_COMMIT by physical line order in the script; never defer an opening @GIT_COMMIT (before @FILE/@HUNK) when paths already hold verified changes, or Slice 2's unverified edit would leak into Slice 1's commit
+    kept_git = []
     for op in P["git"]:
         ps = [norm(p) for p in (op.get("paths") or []) if norm(p)]
-        if op.get("kind") == "commit" and not op.get("after_run") and MODE == "git" and ps and any(p in edited for p in ps) and not run_git(["status", "--porcelain", "--"] + ps)[1].strip():
-            op["after_run"] = True
-            print("  [COMMIT MOVED] '%s' had nothing to commit before this script's edits, so it runs after them (only when every edit applies and every run passes)" % op.get("msg", "")[:80])
+        if op.get("kind") == "commit" and not op.get("after_run") and MODE == "git" and ps and any(p in edited for p in ps):
+            if op.get("after_edit"):
+                if all(_is_doc_commit_path(p) for p in ps):
+                    op["after_run"] = True
+                    print("  [COMMIT MOVED] '%s' is placed after pure doc/changelog edits, so it runs after them" % op.get("msg", "")[:80])
+                else:
+                    code_hits = [p for p in ps if p in edited and not _is_doc_commit_path(p)]
+                    print("  [COMMIT REFUSED] '%s' is placed after code edits (%s) with no @RUN check in between -> put a @RUN verification command between the edits and @GIT_COMMIT, or move @GIT_COMMIT before the edits if committing prior verified work." % (op.get("msg", "")[:80], ", ".join("/" + p for p in code_hits)))
+                    continue
+            elif not run_git(["status", "--porcelain", "--"] + ps)[1].strip():
+                op["after_run"] = True
+                print("  [COMMIT MOVED] '%s' had nothing to commit before this script's edits, so it runs after them (only when every edit applies and every run passes)" % op.get("msg", "")[:80])
+        kept_git.append(op)
+    P["git"] = kept_git
     hit = sorted({norm(p) for op in P["git"] if not op.get("after_run") for p in (op.get("paths") or []) if norm(p) in edited})
     if hit:
         print("  [COMMIT ORDER] this script commits and also edits: %s. A @GIT_COMMIT before the @RUN lines runs first, so those edits land after the commit and stay uncommitted; to commit them in this script, put the @GIT_COMMIT after the @RUN that checks them (it then runs last, only when every edit applied and every run passed)." % ", ".join("/" + h for h in hit))
@@ -9077,9 +9095,14 @@ def desk_proxy_call(session, payload, wait_secs=180):
 
 
 def desk_proxy_serve_once(session):
-    """Desk-tab side (outside Antigravity's sandbox): serve any pending trusted proxy requests for session. Verifies live trust on disk and restricts execution strictly to Docker sandbox_run or checkpoint-branch git_commit."""
+    """Desk-tab side (outside Antigravity's sandbox): serve any pending trusted proxy requests for session. Only the single registered live desk tab PID serves requests, and trust.json reads retry briefly on transient Windows file-replace races."""
     ddir = desk_dir()
     if not os.path.isdir(ddir):
+        return 0
+    # Comment (invariant): owner 2026-12-16: if a duplicate desk tab is open for the same session, only the registered live owner PID serves proxy requests so two tabs never race for _proxy_*.req.json
+    tab = load_json(desk_tab_path(session), {}) or {}
+    owner_pid = tab.get("pid")
+    if owner_pid and int(owner_pid) != os.getpid() and pid_alive(int(owner_pid)):
         return 0
     prefix = "_proxy_%s_" % desk_name(session)
     served = 0
@@ -9098,9 +9121,14 @@ def desk_proxy_serve_once(session):
                 os.remove(busy_p)
             except OSError:
                 pass
-            # Comment (invariant): trust is verified fresh from trust.json on disk by the outside-sandbox desk tab, never taken on faith from the request
-            tdata = load_json(trust_path(), {}) or {}
-            t = tdata.get(trust_key()) or {}
+            # Comment (invariant): trust is verified fresh from trust.json on disk by the outside-sandbox desk tab, never taken on faith from the request; retry briefly on transient Windows replace/lock read races
+            t = {}
+            for _attempt in range(3):
+                tdata = load_json(trust_path(), {}) or {}
+                t = tdata.get(trust_key()) or {}
+                if t.get("session") == session and (t.get("until") is None or float(t["until"]) > time.time()) and t.get("host_session_id") == req.get("host_session_id"):
+                    break
+                time.sleep(0.05)
             if not (t.get("session") == session and (t.get("until") is None or float(t["until"]) > time.time()) and t.get("host_session_id") == req.get("host_session_id")):
                 save_json(res_p, {"ok": False, "rc": 1, "out": "", "err": "session is not currently trusted for this host"})
                 continue
