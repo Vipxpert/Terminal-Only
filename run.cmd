@@ -35,16 +35,12 @@ if defined LLM_SETUP_PULLED goto :start
 if not exist "%~dp0.git" goto :start
 where git >nul 2>&1
 if errorlevel 1 goto :start
-:: Comment (decision): a branch with no upstream has nothing to pull, so it installs without a warning
-git -C "%~dp0." rev-parse --abbrev-ref --symbolic-full-name @{u} >nul 2>&1
-if errorlevel 1 goto :start
 if exist "%~dp0.git\MERGE_HEAD" (
     echo WARNING: a git merge is in progress in %~dp0. Skipping git pull; finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort.
     set "PULL_FAILED=1"
     goto :start
 )
-echo Pulling the latest harness from its repository...
-:: Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before git pull --ff-only and 3-way merge it back afterward
+:: Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before --update-guard and git pull --ff-only and 3-way merge it back afterward
 set "TOK_STATUS="
 for /f "delims=" %%S in ('git -C "%~dp0." status --porcelain -- .llm_harness/tokens.json 2^>nul') do set "TOK_STATUS=%%S"
 set "TOK_LOCAL=%TEMP%\llm_harness_tok_local_%RANDOM%_%RANDOM%.json"
@@ -58,18 +54,28 @@ if defined TOK_STATUS (
         git -C "%~dp0." checkout -- .llm_harness/tokens.json >nul 2>&1
     )
 )
-:: Comment (decision): in a user's copy of the harness, local commits and changes to its files are offered to be set aside on a backup branch before the pull (harness.py --update-guard: exit 3 skips the update), so a user's own edits neither block the update nor get thrown away
+:: Comment (decision): --update-guard runs before the upstream check so an empty leftover branch (with or without an upstream) is switched back to main first; in a user's clone it also offers to set aside local edits/commits (exit 3 skips the update)
 set "UPDATE_SKIPPED="
 where python >nul 2>&1
 if not errorlevel 1 (
     python "%~dp0harness.py" --update-guard "%~dp0."
     if errorlevel 3 set "UPDATE_SKIPPED=1"
 )
+set "NO_UPSTREAM="
+if not defined UPDATE_SKIPPED (
+    git -C "%~dp0." rev-parse --abbrev-ref --symbolic-full-name @{u} >nul 2>&1
+    if errorlevel 1 set "NO_UPSTREAM=1"
+)
+set "CUR_BRANCH="
+for /f "delims=" %%B in ('git -C "%~dp0." rev-parse --abbrev-ref HEAD 2^>nul') do set "CUR_BRANCH=%%B"
+if not defined UPDATE_SKIPPED if not defined NO_UPSTREAM (
+    echo Pulling the latest harness ^(%CUR_BRANCH%^) from its repository...
+)
 :: Comment (constraint): the pull may replace this very file, and cmd reads a batch file by byte offset as it runs, so everything from the pull to the restart is one parenthesized block that cmd reads whole before the pull; inside it only runtime tests work (if errorlevel, if defined), since %VAR% is expanded when the block is read
 (
     if defined UPDATE_SKIPPED (
         set "PULL_FAILED=1"
-    ) else (
+    ) else if not defined NO_UPSTREAM (
         git -C "%~dp0." pull --ff-only
         if errorlevel 1 (set "PULL_FAILED=1") else (set "LLM_SETUP_PULLED=1")
     )
@@ -81,6 +87,7 @@ if not errorlevel 1 (
         if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1
         del /q "%TOK_LOCAL%" "%TOK_BASE%" >nul 2>&1
     )
+    if defined NO_UPSTREAM goto :start
     if defined PULL_FAILED (
         echo WARNING: git pull did not complete. Installing the files that are already here.
         goto :start

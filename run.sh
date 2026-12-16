@@ -50,44 +50,60 @@ after_install() {
 
 SOURCE_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 # Comment (order): pull before anything is staged, then start this script again from the top, because the pull may have replaced this very file and a shell reads a script as it runs; LLM_SETUP_PULLED stops the second run from pulling again
-if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1 && git -C "$SOURCE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
-    echo "Pulling the latest harness from its repository..."
-    # Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before git pull --ff-only and 3-way merge it back afterward
-    TOK_STATUS=$(git -C "$SOURCE_DIR" status --porcelain -- .llm_harness/tokens.json 2>/dev/null || true)
-    TOK_LOCAL=""
-    TOK_BASE=""
-    if [ -n "$TOK_STATUS" ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ]; then
-        TOK_LOCAL=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_local.XXXXXX")
-        TOK_BASE=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_base.XXXXXX")
-        cp "$SOURCE_DIR/.llm_harness/tokens.json" "$TOK_LOCAL"
-        git -C "$SOURCE_DIR" show HEAD:.llm_harness/tokens.json > "$TOK_BASE" 2>/dev/null || : > "$TOK_BASE"
-        case "$TOK_STATUS" in
-            '??'*) rm -f "$SOURCE_DIR/.llm_harness/tokens.json" ;;
-            *) git -C "$SOURCE_DIR" checkout -- .llm_harness/tokens.json >/dev/null 2>&1 || true ;;
-        esac
-    fi
-    # Comment (decision): in a user's copy of the harness, local commits and changes to its files are offered to be set aside on a backup branch before the pull (harness.py --update-guard: exit 3 skips the update), so a user's own edits neither block the update nor get thrown away
-    UPDATE_SKIPPED=0
-    GUARD_PY=$(command -v python3 || command -v python || true)
-    if [ -n "$GUARD_PY" ]; then
-        "$GUARD_PY" "$SOURCE_DIR/harness.py" --update-guard "$SOURCE_DIR" || { [ $? -eq 3 ] && UPDATE_SKIPPED=1; }
-    fi
-    PULL_RC=0
-    if [ "$UPDATE_SKIPPED" = "1" ]; then PULL_RC=1; else git -C "$SOURCE_DIR" pull --ff-only || PULL_RC=$?; fi
-    if [ -n "$TOK_LOCAL" ]; then
-        if [ "$PULL_RC" -eq 0 ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ] && command -v python3 >/dev/null 2>&1; then
-            python3 -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "$SOURCE_DIR/harness.py" "$TOK_BASE" "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json" >/dev/null 2>&1 || cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
-        else
-            mkdir -p "$SOURCE_DIR/.llm_harness"
-            cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
+if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+    if [ -f "$SOURCE_DIR/.git/MERGE_HEAD" ]; then
+        echo "WARNING: a git merge is in progress in $SOURCE_DIR. Skipping git pull; finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort."
+        PULL_FAILED=1
+    else
+        # Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before --update-guard and git pull --ff-only and 3-way merge it back afterward
+        TOK_STATUS=$(git -C "$SOURCE_DIR" status --porcelain -- .llm_harness/tokens.json 2>/dev/null || true)
+        TOK_LOCAL=""
+        TOK_BASE=""
+        if [ -n "$TOK_STATUS" ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ]; then
+            TOK_LOCAL=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_local.XXXXXX")
+            TOK_BASE=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_base.XXXXXX")
+            cp "$SOURCE_DIR/.llm_harness/tokens.json" "$TOK_LOCAL"
+            git -C "$SOURCE_DIR" show HEAD:.llm_harness/tokens.json > "$TOK_BASE" 2>/dev/null || : > "$TOK_BASE"
+            case "$TOK_STATUS" in
+                '??'*) rm -f "$SOURCE_DIR/.llm_harness/tokens.json" ;;
+                *) git -C "$SOURCE_DIR" checkout -- .llm_harness/tokens.json >/dev/null 2>&1 || true ;;
+            esac
         fi
-        rm -f "$TOK_LOCAL" "$TOK_BASE"
+        # Comment (decision): --update-guard runs before the upstream check so an empty leftover branch (with or without an upstream) is switched back to main first; in a user's clone it also offers to set aside local edits/commits (exit 3 skips the update)
+        UPDATE_SKIPPED=0
+        GUARD_PY=$(command -v python3 || command -v python || true)
+        if [ -n "$GUARD_PY" ]; then
+            "$GUARD_PY" "$SOURCE_DIR/harness.py" --update-guard "$SOURCE_DIR" || { [ $? -eq 3 ] && UPDATE_SKIPPED=1; }
+        fi
+        NO_UPSTREAM=0
+        if [ "$UPDATE_SKIPPED" = "0" ] && ! git -C "$SOURCE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+            NO_UPSTREAM=1
+        fi
+        PULL_RC=0
+        if [ "$UPDATE_SKIPPED" = "1" ]; then
+            PULL_RC=1
+        elif [ "$NO_UPSTREAM" = "0" ]; then
+            CUR_BRANCH=$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+            echo "Pulling the latest harness (${CUR_BRANCH:-HEAD}) from its repository..."
+            git -C "$SOURCE_DIR" pull --ff-only || PULL_RC=$?
+        fi
+        if [ -n "$TOK_LOCAL" ]; then
+            if [ "$NO_UPSTREAM" = "0" ] && [ "$PULL_RC" -eq 0 ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ] && command -v python3 >/dev/null 2>&1; then
+                python3 -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "$SOURCE_DIR/harness.py" "$TOK_BASE" "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json" >/dev/null 2>&1 || cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
+            else
+                mkdir -p "$SOURCE_DIR/.llm_harness"
+                cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
+            fi
+            rm -f "$TOK_LOCAL" "$TOK_BASE"
+        fi
+        if [ "$NO_UPSTREAM" = "0" ]; then
+            if [ "$PULL_RC" -eq 0 ]; then
+                LLM_SETUP_PULLED=1 exec sh "$0" "$@"
+            fi
+            echo "WARNING: git pull did not complete. Installing the files that are already here."
+            PULL_FAILED=1
+        fi
     fi
-    if [ "$PULL_RC" -eq 0 ]; then
-        LLM_SETUP_PULLED=1 exec sh "$0" "$@"
-    fi
-    echo "WARNING: git pull did not complete. Installing the files that are already here."
-    PULL_FAILED=1
 fi
 # Comment (invariant): a marker at the start of a line means an unfinished merge left a file that cannot run; installing it would replace a working harness with a broken one, so nothing is installed
 for f in harness.py workflow_commands.txt harness_launcher.py; do

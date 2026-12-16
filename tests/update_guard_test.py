@@ -87,6 +87,27 @@ def main():
     code, out = guard(ws3, home)
     check("a clean clone pulls with no question", code == 0 and not out.strip(), out)
 
+    ws4 = clone(base, bare, "empty-old-branch")
+    subprocess.run([sys.executable, HARNESS, "--role", "contributor", ws4], env=env(home), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    git(ws4, "checkout", "-q", "-b", "trust/old-empty-session")
+    code, out = guard(ws4, home)
+    check("an empty leftover branch (even in a contributor clone) switches back to main before pulling", code == 0 and "[BRANCH]" in out and git(ws4, "rev-parse", "--abbrev-ref", "HEAD") == "main", out)
+
+    ws5 = clone(base, bare, "ahead-old-branch")
+    subprocess.run([sys.executable, HARNESS, "--role", "contributor", ws5], env=env(home), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    git(ws5, "checkout", "-q", "-b", "feat/other-work")
+    open(os.path.join(ws5, "README.md"), "a").write("other branch work\n")
+    git(ws5, "commit", "-qam", "other branch commit")
+    code, out = guard(ws5, home, "n")
+    check("a non-default branch with unmerged commits skips update on n instead of pulling the wrong branch", code == 3 and "[NOT UPDATED]" in out and git(ws5, "rev-parse", "--abbrev-ref", "HEAD") == "feat/other-work", out)
+    code, out = guard(ws5, home, "y")
+    check("a non-default branch with unmerged commits switches to main on y while keeping the old branch", code == 0 and "[BRANCH]" in out and git(ws5, "rev-parse", "--abbrev-ref", "HEAD") == "main" and bool(git(ws5, "rev-parse", "--verify", "feat/other-work")), out)
+
+    git(ws5, "checkout", "-q", "feat/other-work")
+    open(os.path.join(ws5, "README.md"), "a").write("dirty\n")
+    code, out = guard(ws5, home, "y")
+    check("a non-default branch with dirty changes refuses update instead of switching or pulling", code == 3 and "[NOT UPDATED]" in out and git(ws5, "rev-parse", "--abbrev-ref", "HEAD") == "feat/other-work", out)
+
     src = open(os.path.join(os.path.dirname(os.path.abspath(HARNESS)), "run.sh")).read() if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(HARNESS)), "run.sh")) else ""
     cmd = open(os.path.join(os.path.dirname(os.path.abspath(HARNESS)), "run.cmd")).read() if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(HARNESS)), "run.cmd")) else ""
     check("both launchers run the guard before the pull and no longer suggest reset --hard", (not src or ("--update-guard" in src and "reset --hard" not in src)) and (not cmd or ("--update-guard" in cmd and "reset --hard" not in cmd)))

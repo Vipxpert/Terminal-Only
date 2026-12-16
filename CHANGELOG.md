@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Launcher & update guard — guard against pulling non-default branches**: `update_guard_cli()` (run by `run.cmd` and `run.sh` before checking `@{u}` and pulling) now detects when the harness checkout was left on a non-default branch: an empty/merged leftover branch is automatically switched back to the default branch (`main`/`origin/HEAD`), a branch with unmerged commits asks before switching, and a branch with dirty changes skips the update instead of pulling the wrong branch; both launchers now print the active branch name before `git pull --ff-only`.
+
 - **Layered rules — built-in `case/*` rules replace `[L1-Cases]`**: migrated `workflow_commands.txt`'s `## Cases` (`advisor`, `knowledge`, `handover`, `coordination`, `plan`, `done` and their sub-cases) onto the built-in `case` layered skill (`layer_core_case_skill()`) inside `[L1-Layered]`, grouped under canonical aspects (`task-stage`, `ui-design`), so chats open, advance into sub-cases, receive named command syntax, and fold cases back with `@RULE_GO` instead of the legacy `[L1-Cases]` / `@HELP CASE` path (`@HELP CASE <name>` stays as a backwards-compatible alias).
 
 - **Trees — `@TREE fix` deterministic format repair**: added `@TREE fix /docs/trees/<tree>.txt` (`tree_fix_file()`) to deterministically repair consistent tree format errors (wrong root, tabs/guide-bars/connectors, `[Section]` wrappers, flattened leading-`/` file paths, and `&`-combined file nodes) while preserving every description and child symbol; refuses without guessing if any flattened/combined path is missing on disk.

@@ -21776,15 +21776,64 @@ def role_cli():
     return 0
 
 
+def _harness_default_branch():
+    """Return the local default branch name for this harness checkout (from origin/HEAD, else local main/master), or '' if unknown."""
+    code, out, _ = run_git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+    if code == 0 and out.strip():
+        cand = out.strip().split("/", 1)[-1]
+        if cand and run_git(["show-ref", "--verify", "--quiet", "refs/heads/" + cand])[0] == 0:
+            return cand
+    for cand in ("main", "master"):
+        if run_git(["show-ref", "--verify", "--quiet", "refs/heads/" + cand])[0] == 0:
+            return cand
+    return ""
+
+
 def update_guard_cli():
-    """--update-guard <harness folder>: run by run.cmd and run.sh right before an update's pull. In a user's clone of the harness (clone_role) with commits or changes to tracked files of its own, list them and ask whether to set them aside on a backup branch (knowledge files copied to the knowledge inbox first, so they stay searchable) and take the update. Exit 0 to pull, 3 to skip the update; a contributor's clone, a clean one and one without an upstream always pull."""
+    """--update-guard <harness folder>: run by run.cmd and run.sh right before an update's pull. First checks whether the checkout was left on a non-default branch (an empty/merged leftover branch is switched back to the default branch automatically; one with unmerged commits asks before switching and one with uncommitted changes skips the update instead of pulling the wrong branch). Then, in a user's clone of the harness (clone_role) with commits or changes to tracked files of its own, lists them and asks whether to set them aside on a backup branch (knowledge files copied to the knowledge inbox first, so they stay searchable) and take the update. Exit 0 to pull, 3 to skip the update."""
     args = [a for a in sys.argv[1:] if a != "--update-guard"]
     if len(args) != 1 or not os.path.isdir(args[0]):
         return 0
     os.chdir(args[0])
-    if not is_harness_clone() or clone_role() != "user":
+    if not is_harness_clone():
         return 0
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    # Comment (decision): an old session's empty leftover branch must not make menu u pull the wrong branch or silently skip pulling when it has no upstream
+    cur = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip()
+    default = _harness_default_branch()
+    if default and cur and cur != default:
+        dirty_br = [l[3:].strip().strip('"') for l in run_git(["status", "--porcelain", "-uno"])[1].splitlines() if l.strip() and not l.rstrip().endswith("tokens.json")]
+        c_cnt, out_cnt, _ = run_git(["rev-list", "--count", "%s..HEAD" % default])
+        ahead_default = int(out_cnt.strip()) if c_cnt == 0 and out_cnt.strip().isdigit() else 1
+        if not dirty_br and ahead_default == 0:
+            code, out, err = run_git(["switch", "--quiet", default])
+            if code != 0:
+                print("  [NOT UPDATED] on branch '%s', not '%s', and could not switch (%s)" % (cur, default, (err or out).strip()[-200:]))
+                return 3
+            print("  [BRANCH] switched from empty branch '%s' back to '%s' before pulling" % (cur, default))
+        elif dirty_br:
+            print("  [BRANCH] this harness copy is on branch '%s', not '%s', with uncommitted changes:" % (cur, default))
+            for f in dirty_br[:10]:
+                print("    changed %s" % f)
+            if len(dirty_br) > 10:
+                print("    and more")
+            print("  [NOT UPDATED] finish or commit your work on '%s' and switch to '%s' before updating" % (cur, default))
+            return 3
+        else:
+            print("  [BRANCH] this harness copy is on branch '%s', not '%s' (%d commit(s) not on '%s')" % (cur, default, ahead_default, default))
+            ans = os.environ.get("LLM_HARNESS_UPDATE_ANSWER")
+            if ans is None:
+                ans = (ask_line("  Switch to '%s' and pull it? (y/N) " % default) or "") if sys.stdin.isatty() else ""
+            if ans.strip().lower() not in ("y", "yes"):
+                print("  [NOT UPDATED] staying on '%s'; switch to '%s' to update from it" % (cur, default))
+                return 3
+            code, out, err = run_git(["switch", "--quiet", default])
+            if code != 0:
+                print("  [NOT UPDATED] could not switch to '%s' (%s)" % (default, (err or out).strip()[-200:]))
+                return 3
+            print("  [BRANCH] switched to '%s' (your branch '%s' is kept as is); taking the update" % (default, cur))
+    if clone_role() != "user":
+        return 0
     run_git(["fetch", "--quiet"])
     if run_git(["rev-parse", "--verify", "--quiet", "@{u}"])[0] != 0:
         return 0
