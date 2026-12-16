@@ -1380,17 +1380,149 @@ def tree_place_hint(rel, new):
     return ""
 
 
+def _tree_format_issues(lines):
+    """Return [(line_idx, label, why)] for canonical tree-format violations (wrong root, leading-/ file paths, '&'-combined files)."""
+    nodes = tree_nodes(lines)
+    proj = "/" + project_name()
+    issues, folders = [], []
+    for i, d, label in nodes:
+        while folders and folders[-1][0] >= d:
+            folders.pop()
+        key = tree_key(label)
+        if key.startswith("/"):
+            if d == 0 and key != proj:
+                issues.append((i, label, "root node should be %s (not a file or subpath)" % proj))
+            if " & " in key and any(tree_file_name(p.strip().split("/")[-1], "") for p in key.split(" & ")):
+                issues.append((i, label, "split '&'-combined files into separate bare-filename nodes under their /folder node"))
+                continue
+            path = key[len(proj):] if key == proj or key.startswith(proj + "/") else key
+            segs = [s for s in path.split("/") if s]
+            if d > 0 and segs and tree_file_name(segs[-1], "/".join(segs[:-1])) and not os.path.isdir("/".join(segs)):
+                issues.append((i, label, "file node should be a bare filename under its /folder node, not a leading-/ path"))
+                continue
+            base = "/".join(segs) if len(segs) != 1 or not folders else folders[-1][1] + "/" + segs[0]
+            folders.append((d, base.strip("/")))
+            continue
+        here = folders[-1][1] if folders else ""
+        if " & " in key and any(tree_file_name(p.strip().lstrip("/").split("/")[-1], here) for p in key.split(" & ")):
+            issues.append((i, label, "split '&'-combined files into separate nodes (or ' / ' pair)"))
+    return issues
+
+
+def _tree_can_touch(session):
+    """True when session's role limits allow editing docs/trees/tree_master.txt."""
+    if not session:
+        return True
+    reg = load_json(sessions_path(), {}) or {}
+    allowed = session_write_limit(reg.get(session) or {}, reg, session)
+    return allowed is None or not outside_paths([TREE_MASTER], allowed)
+
+
+def _prune_session_tree_pending(pending):
+    """Re-verify pending tree items against current on-disk docs/trees/*.txt and drop any already resolved."""
+    if not pending:
+        return {}
+    tree_files = sorted(glob.glob(os.path.join("docs", "trees", "*.txt")))
+    tree_text = "\n".join(read_text(t) for t in tree_files)
+    kept = {}
+    for rel, info in pending.items():
+        kind = (info or {}).get("kind")
+        if kind == "format":
+            if os.path.isfile(rel):
+                iss = _tree_format_issues(read_text(rel).split("\n"))
+                if iss:
+                    kept[rel] = {"kind": "format", "count": len(iss)}
+        elif kind == "added":
+            fname = os.path.basename(rel)
+            if os.path.isfile(rel) and not re.search(r"\b%s\b" % re.escape(fname), tree_text):
+                kept[rel] = info
+        elif kind == "removed":
+            fname = os.path.basename(rel)
+            if not os.path.isfile(rel) and re.search(r"\b%s\b" % re.escape(fname), tree_text):
+                kept[rel] = info
+        elif kind == "symbols":
+            if not os.path.isfile(rel):
+                continue
+            added = [s for s in (info.get("added") or []) if not re.search(r"\b%s\b" % re.escape(s.split(".")[-1].split("(")[0].strip()), tree_text)]
+            gone = [s for s in (info.get("gone") or []) if re.search(r"\b%s\b" % re.escape(s.split(".")[-1].split("(")[0].strip()), tree_text)]
+            if added or gone:
+                kept[rel] = {"kind": "symbols", "added": added, "gone": gone}
+    return kept
+
+
+def session_tree_pending_line(session):
+    """Auto-report any unsynced code/tree items belonging to this session so the AI does not need the user to ask."""
+    if not session or not os.path.isfile(TREE_MASTER) or not _tree_can_touch(session):
+        return ""
+    reg = load_json(sessions_path(), {}) or {}
+    rec = reg.get(session)
+    if not rec or not rec.get("tree_pending"):
+        return ""
+    orig = rec.get("tree_pending") or {}
+    kept = _prune_session_tree_pending(orig)
+    if kept != orig:
+        if kept:
+            rec["tree_pending"] = kept
+        else:
+            rec.pop("tree_pending", None)
+        save_json(sessions_path(), reg)
+    if not kept:
+        return ""
+    parts, sync_cmds = [], []
+    for rel, info in sorted(kept.items()):
+        kind = info.get("kind")
+        if kind == "format":
+            parts.append("/%s (%d format issue(s))" % (rel, info.get("count") or 1))
+        elif kind == "added":
+            parts.append("/%s (file added)" % rel)
+        elif kind == "removed":
+            parts.append("/%s (file removed)" % rel)
+        elif kind == "symbols":
+            syms = ["+" + x for x in (info.get("added") or [])[:4]] + ["-" + x for x in (info.get("gone") or [])[:4]]
+            parts.append("/%s (%s)" % (rel, ", ".join(syms)))
+            sync_cmds.append("@TREE sync /%s" % rel)
+    hint = ("run '%s'" % "; ".join(sync_cmds[:3])) if sync_cmds else "update /docs/trees/ or run '@TREE check /docs/trees/<tree>.txt'"
+    return "=== TREE SYNC PENDING (this session): %s -> %s before @SCOPE_END ===" % (" | ".join(parts[:6]), hint)
+
+
 def tree_sync_reminder(changed, pre):
-    """Say so when a script changed code structure (or added/removed files) without touching any tree file in the same script."""
+    """Auto-check edited tree files for format errors, and record/remind when code changes need tree sync."""
+    # Comment (decision): owner 2026-12-16: catch broken tree formats immediately on edit and auto-report session tree drift in the footer so the user never has to ask about trees
+    fmt_warns = []
+    for rel in changed:
+        if is_tree_file(rel) and os.path.isfile(rel):
+            iss = _tree_format_issues(read_text(rel).split("\n"))
+            if iss:
+                fmt_warns.append((rel, iss))
+    if fmt_warns:
+        print("\n=== TREE FORMAT WARNING ===")
+        for rel, iss in fmt_warns:
+            for idx, label, why in iss[:8]:
+                print("  /%s:L%d: %s\n      -> %s" % (rel, idx + 1, label[:100], why))
+        print("  -> fix the tree format (canonical /<project> -> /<folder> -> bare filename; or run '@TREE check /docs/trees/<tree>.txt').")
+    if CURRENT_SESSION and os.path.isfile(TREE_MASTER) and _tree_can_touch(CURRENT_SESSION):
+        reg = load_json(sessions_path(), {}) or {}
+        rec = reg.get(CURRENT_SESSION)
+        if rec is not None:
+            pend = dict(rec.get("tree_pending") or {})
+            for rel in changed:
+                if is_tree_file(rel):
+                    pend.pop(rel, None)
+            for rel, iss in fmt_warns:
+                pend[rel] = {"kind": "format", "count": len(iss)}
+            if any(is_tree_file(rel) for rel in changed):
+                pend = _prune_session_tree_pending(pend)
+            if pend:
+                rec["tree_pending"] = pend
+            else:
+                rec.pop("tree_pending", None)
+            save_json(sessions_path(), reg)
     if not os.path.isfile(TREE_MASTER) or any(is_tree_file(rel) for rel in changed):
         return
     # Comment (decision): owner 2026-12-16: lenses whose write scope excludes docs/trees/tree_master.txt (e.g. qa, ba) cannot claim it, so skip the reminder
-    if CURRENT_SESSION:
-        _reg = load_json(sessions_path(), {})
-        _allowed = session_write_limit(_reg.get(CURRENT_SESSION) or {}, _reg, CURRENT_SESSION)
-        if _allowed is not None and outside_paths([TREE_MASTER], _allowed):
-            return
-    notes = []
+    if not _tree_can_touch(CURRENT_SESSION):
+        return
+    notes, new_pend, sync_files = [], {}, []
     tree_text = "\n".join(read_text(t) for t in sorted(glob.glob(os.path.join("docs", "trees", "*.txt"))))
     def in_trees(anchor):
         name = re.sub(r"^\W*#?\s*(?:Stage|Step)\b\s*:?\s*", "", anchor, flags=re.I).split(" (")[0].strip()
@@ -1407,8 +1539,10 @@ def tree_sync_reminder(changed, pre):
         after = structure_sig(read_text(rel)) if os.path.isfile(rel) else None
         if before is None:
             notes.append("/%s: file added" % rel + tree_place_hint(rel, True))
+            new_pend[rel] = {"kind": "added"}
         elif after is None:
             notes.append("/%s: file removed" % rel + tree_place_hint(rel, False))
+            new_pend[rel] = {"kind": "removed"}
         elif before != after:
             tracked = any(in_trees(x) for x in before | after if ANCHOR_RE.match(x))
             keep = lambda x: tracked or not ANCHOR_RE.match(x)
@@ -1416,11 +1550,24 @@ def tree_sync_reminder(changed, pre):
             added, gone = [x for x in added if not documented(x)], [x for x in gone if documented(x)]
             if added or gone:
                 notes.append("/%s: %s" % (rel, ", ".join(["+" + x for x in added[:5]] + ["-" + x for x in gone[:5]])) + tree_place_hint(rel, False))
+                new_pend[rel] = {"kind": "symbols", "added": added[:8], "gone": gone[:8]}
+                sync_files.append(rel)
+    if new_pend and CURRENT_SESSION:
+        reg = load_json(sessions_path(), {}) or {}
+        rec = reg.get(CURRENT_SESSION)
+        if rec is not None:
+            pend = dict(rec.get("tree_pending") or {})
+            pend.update(new_pend)
+            rec["tree_pending"] = pend
+            save_json(sessions_path(), reg)
     if notes:
         print("\n=== TREE SYNC REMINDER ===")
         for n in notes:
             print("  " + n)
-        print("  -> no tree file under /docs/trees/ was updated in this script: send the matching tree hunk(s) in the next script, using the node path and line shown (OLD is that whole line, NEW is it plus the new node).")
+        if sync_files:
+            print("  -> sync symbol changes programmatically with: %s (add/remove file nodes with @HUNK using the node path shown)." % "; ".join("@TREE sync /%s" % r for r in sync_files[:3]))
+        else:
+            print("  -> no tree file under /docs/trees/ was updated in this script: send the matching tree hunk(s) in the next script, using the node path and line shown (OLD is that whole line, NEW is it plus the new node).")
 
 def suggest_line_edits(ops):
     """Tips, never refusals: a hunk that resent a long, mostly unchanged block could have used +++ [LINE EDITS] +++; line edits that rewrite most of their block read better as +++ [NEW CODE] +++."""
@@ -6752,6 +6899,9 @@ def unfinished_report(current=None):
 def print_unfinished_report():
     """The footer's last block: printed after the rules, so it is the last thing above the copy and PASTE IT INTO."""
     # Comment (decision): owner 2026-12-09: the report sat in the session lines above the whole rules print, about 30 KB above where the user looks, and a clean project printed nothing, so its absence looked like a missing feature; it now ends the footer and says none in one line
+    tp = session_tree_pending_line(CURRENT_SESSION)
+    if tp:
+        print(tp)
     r = unfinished_report(CURRENT_SESSION)
     if r:
         print(r)

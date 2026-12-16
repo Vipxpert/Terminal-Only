@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Trees — automatic session tree reporting & post-edit format check**: editing any `docs/trees/*.txt` file now immediately validates canonical tree format (`=== TREE FORMAT WARNING ===`); `TREE SYNC REMINDER` now points symbol changes directly to `@TREE sync /<file>` and records unsynced files/symbols in the session's `tree_pending` state, surfacing a compact `=== TREE SYNC PENDING (this session): ... ===` auto-report at the bottom of every footer until `@TREE sync` or a tree edit resolves it (silent for roles like `qa`/`ba`/`leader` that cannot edit `docs/trees/`).
+
 - **Trees — `@HELP TREE` & `check_tree()` format validation**: added `@TREE` (`/file`, `sync`, `check`, and tree view) to `print_card()` so `@HELP TREE` prints the programmatic tree-sync syntax instead of reporting `no directive named @TREE`, and taught `check_tree()` to flag non-canonical tree roots, leading-`/` file paths flattened outside folder nodes, and `&`-combined multi-file nodes.
 
 - **Desk proxy — `run_command()` return code**: the desk-tab proxy branch of `run_command()` now returns integer `rc` (and sets `RUN_FAILED` / `FAIL_KINDS` on non-zero exit) instead of `rc == 0` (`bool`), which had inverted `== 0` checks in `main()` (`True == 0` is `False`, holding passing post-`@RUN` `@GIT_COMMIT`s as `[COMMIT HELD]`, while `False == 0` is `True`).
