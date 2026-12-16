@@ -9523,19 +9523,22 @@ def desk_trust_elsewhere(P):
     return bool(hid and P.get("session") and tr.get("session") == P["session"] and tr.get("host_session_id") not in (None, hid))
 
 
-def desk_script(raw, ws):
-    """The text the desk shows and runs: the chat's script as it came, with '@WORKSPACE <project>' as its second line when it has none (as a pasted hand-over needed)."""
+def desk_script(raw, ws, session=""):
+    """The text the desk shows and runs: the chat's script as it came, with '@WORKSPACE <project>' (and '@SESSION <session>' when given and missing) near the top so the desk tab runs it under the right project and session."""
     lines = raw.replace("\r", "").split("\n")
     if not any(re.match(r"^\s*@WORKSPACE\b", l) for l in lines):
         # Comment (decision): a script that began with @GIT_COMMIT got the line inside its path list, which closed the list early, and the commit was dropped with only a warning (2026-12-15); it goes second only after a one-line header (@SCRIPT or @SESSION), else first
         lines.insert(1 if lines and re.match(r"^\s*@(SCRIPT|SESSION)\b", lines[0]) else 0, "@WORKSPACE " + ws)
+    if session and not any(re.match(r"^\s*@SESSION\b", l) for l in lines):
+        idx = next((i + 1 for i, l in enumerate(lines) if re.match(r"^\s*@WORKSPACE\b", l)), 1 if lines and re.match(r"^\s*@SCRIPT\b", lines[0]) else 0)
+        lines.insert(idx, "@SESSION " + session)
     return "\n".join(lines)
 
 
 def desk_queue(session, raw, ws):
     """Put a chat's script in its desk queue. -> the queued item."""
     os.makedirs(desk_dir(), exist_ok=True)
-    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "script": desk_script(raw, ws), "at": time.time()}
+    item = {"id": "%d-%s" % (int(time.time() * 1000), hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:6]), "session": session, "host": host_session_id() or "", "ws": ws, "script": desk_script(raw, ws, session), "at": time.time()}
     save_json(desk_item_path(item), item)
     return item
 
@@ -9937,7 +9940,7 @@ def desk_send(P, raw_txt):
     # Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
     name_session(P)
     ws = os.getcwd()
-    item = desk_queued_same(session, desk_script(raw_txt, ws))
+    item = desk_queued_same(session, desk_script(raw_txt, ws, session))
     fresh = item is None
     if fresh:
         item = desk_queue(session, raw_txt, ws)
@@ -25598,7 +25601,7 @@ def main():
         if "@SIDE" in _hit:
             print("  [REFUSED] @SIDE is not used in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send the same script without it (reads, searches and allowed @RUN run at once; changes go to the user's desk tab).")
             return
-        if _hit and desk_available() and P.get("session"):
+        if _hit and desk_available() and (P.get("session") or host_session_id()):
             P["desk_ops"] = sorted(_hit)
         elif _hit:
             print("  [REFUSED] session operation %s is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN)." % ", ".join(sorted(_hit)))
