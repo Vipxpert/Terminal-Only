@@ -34,8 +34,10 @@ def main():
     git(ws, "config", "user.name", "test")
     git(ws, "add", "-A")
     git(ws, "commit", "-q", "-m", "start")
-    out = run(ws, "@GIT_COMMIT fix(a): edit a", "/a.txt", "@END_GIT_COMMIT", "@TEXT_REPLACE /a.txt", "=== OLD ===", "one", "=== NEW ===", "two", "=== END ===")
+    run(ws, "@WORK_MODE solo")
+    out = run(ws, "@GIT_COMMIT fix(a): edit a", "/a.txt", "@END_GIT_COMMIT", "@TEXT_REPLACE /a.txt", "=== OLD ===", "one", "=== NEW ===", "two", "=== END ===", "@SCOPE_END")
     check("a commit with nothing to commit yet is moved after the edits", "[COMMIT MOVED]" in out and "[COMMITTED]" in out, out)
+    check("and @SCOPE_END in the same script releases after the moved commit", "[SCOPE] alpha scope released" in out and "[RELEASE REFUSED]" not in out, out)
     check("and the edit is in that commit", "two" in git(ws, "show", "HEAD:a.txt") and not git(ws, "status", "--porcelain", "--", "a.txt").strip(), git(ws, "log", "--oneline"))
     with open(os.path.join(ws, "a.txt"), "w", newline="\n") as f:
         f.write("three\n")

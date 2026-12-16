@@ -24777,9 +24777,6 @@ def main():
         FAIL_KINDS.add("git")
     if P.get("attached_ops") and git_ok and not P["undo"] and not agent_mode():
         run_attached_edits(P, raw_txt)
-    if P["scope_end"] or P["session_end"]:
-        _DIRTY.clear()
-        apply_scope_change(dict(P, scope=None))
     if P["notes"]:
         execute_note_ops(P["notes"])
     run_shell = state.get("shell") or shell
@@ -24811,6 +24808,10 @@ def main():
         if P.get("late_push"):
             print("\n  [PUSH HELD] the @GIT_PUSH waits for the @GIT_COMMIT before it, which did not commit, so nothing was pushed")
         print("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and %s, so nothing was committed -> fix it and send the commit again with the fix." % ("an earlier commit failed" if not git_ok else "a run failed or was skipped" if not runs_ok else "an edit did not apply"))
+    # Comment (order): @SCOPE_END and @SESSION_END check for uncommitted work, so they must run after deferred_git (commits moved after edits or placed after @RUN); running them earlier refused release even when the same script committed the file right afterward
+    if P["scope_end"] or P["session_end"]:
+        _DIRTY.clear()
+        apply_scope_change(dict(P, scope=None))
     if watched:
         report_scope_changes(watched)
     if P["git_status"]:
