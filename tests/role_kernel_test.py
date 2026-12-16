@@ -172,6 +172,12 @@ def main():
     finally:
         os.chdir(old_cwd)
 
+    # 8. @SCOPE_END + @ROLE in the same script runs @SCOPE_END first so releasing files and switching to a narrower/no-files role works in one step.
+    out_sr = run(ws3, "release-and-lead", "@SCOPE temp | src/ui/a.py")
+    out_sr2 = run(ws3, "release-and-lead", "@SCOPE_END", "@ROLE leader")
+    check("@SCOPE_END + @ROLE leader in one script releases scope first and succeeds",
+          "[SCOPE] release-and-lead scope released" in out_sr2 and "[ROLE] release-and-lead now holds [leader]" in out_sr2 and reg(ws3)["release-and-lead"].get("roles") == ["leader"], out_sr2[:2000])
+
     print("role kernel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

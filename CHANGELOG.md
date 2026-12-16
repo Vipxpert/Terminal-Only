@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Roles — `@SCOPE_END` before `@ROLE` in the same script**: when a script contains both `@SCOPE_END` and `@ROLE`, `harness.py` now runs `@SCOPE_END` first so releasing held files and switching to a narrower or zero-file role (such as `ba` or `leader`) succeeds in one script.
+
 - **Run output — collapsed `@RUN_BLOCK` header**: `run_command()` now formats its `=== RUN: ... ===` banner via `_run_banner()` — keeping short single-line `@RUN` commands intact while collapsing multi-line `@RUN_BLOCK` scripts to their first non-empty line (max 80 chars) plus `(+N lines)`, stopping multi-line scripts from echoing their own body back into clipboard/context tokens.
 
 - **Roles — manual-chat in-script `@ROLE` change (`N015`/`N031` parity)**: in manual chat (`not agent_mode()`), sending `@ROLE <new_role>` on a session that already picked a role now prompts interactively at the user's terminal (`ask_console`) and applies the change in-script on `y`/Enter instead of refusing with auto-shell-only `@DESK --session-role`.

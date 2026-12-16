@@ -25213,7 +25213,7 @@ def main():
         borrow_directive(P)
     if P.get("unclaim") is not None:
         unclaim_directive(P)
-    if P.get("role"):
+    if P.get("role") and not P.get("scope_end"):
         role_directive(P)
     if P.get("contracts"):
         contract_directive(P)
@@ -25318,6 +25318,9 @@ def main():
     if P["scope_end"] or P["session_end"]:
         _DIRTY.clear()
         apply_scope_change(dict(P, scope=None))
+    # Comment (order): owner 2026-12-16: when a script has both @SCOPE_END and @ROLE, run @ROLE after @SCOPE_END so releasing held files and switching roles works in one script
+    if P.get("role") and P.get("scope_end"):
+        role_directive(P)
     if watched:
         report_scope_changes(watched)
     if P["git_status"]:
