@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): --trust review keep and discard now auto-commit dirty .llm_harness/ project memory before switching back to the base branch, so notes edited by a sandboxed Antigravity chat do not block checkout
 - fix(antigravity,desk): trust a fresh (<20s) desk heartbeat inside Antigravity's sandbox where tasklist cannot see host PIDs, and default Antigravity --trust to --no-sandbox so Docker Desktop is not launched from inside the sandbox
 - fix(inbox): @WAIT_MSG inbox now wakes on user terminal runs (--trust, --trust review, user scripts) and user terminal messages, not only desk .done.json runs
 - fix(handoff): claiming an unclaimed session skips pre-claim desk runs already seen by the prior chat, SINCE THE HANDOFF prints commit subjects inline, and the turn-1 hook lists unclaimed sessions

@@ -17126,6 +17126,7 @@ def checkpoint_act(data, key, word, args):
                 run_git(["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"])
         if left:
             print("  (left in place, the user's own and not part of the discarded work: %s%s)" % (", ".join(left[:8]), " and %d more" % (len(left) - 8) if len(left) > 8 else ""))
+        auto_commit_memory({"notes": True, "goal": False, "verdicts": False, "campaigns": False})
         parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines() + [WORKSPACE_NOTES_DIR + "/tokens.json"])
         code, out, err = run_git(["switch", base])
         if code != 0:
@@ -17160,6 +17161,8 @@ def checkpoint_act(data, key, word, args):
     if not keep_check(br, base):
         return
     trust_off()
+    # Comment (decision): a sandboxed Antigravity chat cannot lock .git/index.lock, leaving .llm_harness/notes.md dirty on the trust branch so git switch back to base failed (2026-12-16); commit dirty project memory here at the user's terminal before switching branches
+    auto_commit_memory({"notes": True, "goal": False, "verdicts": False, "campaigns": False})
     # Comment (decision): the harness's memory commits change .llm_harness/tokens.json on the trust branch while this checkout's own copy keeps counting, so git refused the switch back ('local changes would be overwritten', 2026-12-06); the local counts are set aside for the switch and merged back by the tokens rule, as a pull does
     parked = park_tokens(run_git(["diff", "--name-only", br, base])[1].splitlines())
     code, out, err = run_git(["switch", base])
