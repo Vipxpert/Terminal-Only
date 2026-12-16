@@ -34,3 +34,5 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
    - `std::fs::rename` on Windows can fail if the target already exists or is briefly locked by AV/indexers (`tests/write_retry_test.py` tests retry logic in `harness.py`). M1b should add retry-with-backoff and replace-existing semantics on Windows.
 6. **Directives still delegated to `harness.py`:**
    - All stdin `@SCRIPT` execution (end-to-end runner, scope enforcement, undo journal, footer, layered rules, git gate, trust checkpoints, desk proxy, swarm, web UI) still delegates to `harness.py` via `delegate_to_python()`.
+7. **`@VERDICT` / `@CAMPAIGN` tracking not yet attached to `harness.py` symbols:**
+   - Ported/partial symbols (`merge_tokens_text`, `apply_line_edits`, `parse_payload`, etc.) were not marked with `@VERDICT` during M0/M1a; next chat should open a `@CAMPAIGN rust-port` and attach `@VERDICT`s on `harness.py#<symbol>` so edits to Python code flag `STALE` automatically.
