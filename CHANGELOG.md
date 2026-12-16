@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Inbox listener — eliminate false wakeups & idle token drip**: `record_user_run()` now tags manual terminal scripts with `CURRENT_SESSION`; `wait_inbox()` ignores other sessions' scripts, generic `session=None` scripts, and clean `k`/`c`/`p` `--trust review` keeps (still waking on `--trust <me>`, messages, and discards/failures); `_sig_not_listening()` (`LISTEN`) only fires when another sibling session is actively running or this session has open waits/delegations.
+
 - **Sessions & proxied memory — automatic manual-chat host switch and `MEMORY_FILES` completeness**: claiming an `UNCLAIMED` session from a manual chat or setting a web URL with `@CHAT_LINK` now clears stale auto-shell `host` / `host_session_id` metadata, and `agent_audience()` / `_sig_claude_code()` derive host mode from the current invocation and web-URL state so manual web chats never inherit auto-shell `[L1-Harness]` or Claude Code `[R-output-limit]`; added `.llm_harness/tokens.json`, `git.json`, and `contracts.json` to `MEMORY_FILES` so proxied memory commits succeed cleanly.
 
 - **Desk proxy & `@GIT_COMMIT` physical order**: guarded `desk_proxy_serve_once()` with registered live-PID ownership (so a duplicate desk tab never steals `_proxy_*.req.json`) and a brief 3-attempt retry on transient empty `trust.json` reads; updated `commit_order_warning()` to dispatch `@GIT_COMMIT` by physical line order (`after_edit`) — opening commits before edits never sweep later unverified hunks, post-edit pure doc/tree/CHANGELOG commits with no `@RUN` run cleanly after edits, and post-edit code commits without a preceding `@RUN` are refused with a recovery hint.

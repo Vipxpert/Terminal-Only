@@ -2570,9 +2570,10 @@ def record_user_run():
         data = load_json(user_runs_path(), {}) or {}
         # Comment (decision): a run the desk tab started belongs to one chat and is that chat's only view of its own script's result, so it keeps its whole text (the scorecard sits near the top) and names its session; other runs keep their last 40 lines and go to every chat
         desk = os.environ.get("LLM_HARNESS_DESK_SESSION")
+        owner_sess = desk or CURRENT_SESSION
         # Comment (decision): 8 runs shared across all sessions evicted an unread desk run on busy multi-session projects (2026-12-11); keep 24
         runs = [r for r in data.get(key, []) if isinstance(r, dict)][-24:]
-        runs.append(dict({"at": time.time(), "what": what, "lines": lines[-400:] if desk else lines[-40:], "seen": []}, **({"session": desk} if desk else {})))
+        runs.append(dict({"at": time.time(), "what": what, "lines": lines[-400:] if desk else lines[-40:], "seen": []}, **({"session": owner_sess} if owner_sess else {})))
         data[key] = runs
         save_json(user_runs_path(), data)
 
@@ -6856,7 +6857,11 @@ def wait_inbox(me, secs):
                         if f.startswith(pre) and f.endswith(".done.json") and os.path.getmtime(p) > started:
                             d = load_json(p, None)
                             if isinstance(d, dict) and d.get("state") == "ran" and float(d.get("at") or 0) > started:
-                                ran.append(f[len(pre):-len(".done.json")])
+                                out_lines = [str(x) for x in (d.get("output") or [])]
+                                # Comment (decision): owner 2026-12-16: a clean k/c/p keep in --trust review needs no LLM reaction; waking an idle chat just to say "merged" burns a full context turn
+                                is_clean_keep = any(l.startswith("KEPT:") for l in out_lines) and not any("[FAILED]" in l for l in out_lines)
+                                if not is_clean_keep:
+                                    ran.append(f[len(pre):-len(".done.json")])
                 except OSError:
                     pass
                 try:
@@ -6867,8 +6872,17 @@ def wait_inbox(me, secs):
                         keys.append(alt)
                     for k in keys:
                         for r in ur.get(k) or []:
-                            if isinstance(r, dict) and r.get("session") in (None, me) and float(r.get("at") or 0) > started and (not host or host not in (r.get("seen") or [])):
-                                user_ran.append(str(r.get("what") or "a terminal command"))
+                            if not (isinstance(r, dict) and float(r.get("at") or 0) > started and (not host or host not in (r.get("seen") or []))):
+                                continue
+                            rsess = r.get("session")
+                            what = str(r.get("what") or "a terminal command")
+                            # Comment (decision): owner 2026-12-16: never wake session <me> on another session's terminal script (session=None generic script) or on a clean k/c/p --trust review keep
+                            if rsess == me:
+                                if "--trust review" in what and any(ans in what for ans in ("answered with k", "answered with c", "answered with p")):
+                                    continue
+                                user_ran.append(what)
+                            elif rsess is None and any(tok in what for tok in ("--trust " + me, "--session-role " + me, "--grant", "--release", "--unbrake")):
+                                user_ran.append(what)
                     um = load_json(user_messages_path(), {}) or {}
                     for m in um.get(trust_key()) or []:
                         if isinstance(m, dict) and m.get("session") == me and float(m.get("at") or 0) > started and (not host or host not in (m.get("seen") or [])):
@@ -19430,13 +19444,18 @@ def _sig_waits_for_message():
     return "this session waits for a message" if foot_mine().get("waiting_msg") else ""
 
 
-@signal("not-listening", "an auto-shell chat in a project with other sessions runs no background @WAIT_MSG inbox, so no message can wake it once its turn ends")
+@signal("not-listening", "an auto-shell chat in a project with active sibling sessions or open waits runs no background @WAIT_MSG inbox, so no message can wake it once its turn ends")
 def _sig_not_listening():
     reg, cur = foot_reg(), foot_session()
     if not (agent_mode() and cur and cur in reg):
         return ""
-    others = [n for n, r in reg.items() if n != cur and isinstance(r, dict)]
-    return ("%d other session(s) in this project" % len(others)) if others and not inbox_listening(cur) else ""
+    mine = reg.get(cur) or {}
+    now = time.time()
+    active_others = [n for n, r in reg.items() if n != cur and isinstance(r, dict) and not r.get("unclaimed") and (now - float(r.get("last_active") or 0)) < ACTIVE_S]
+    has_waits = bool(mine.get("waiting_msg") or mine.get("waiting") or mine.get("delegated"))
+    if not (active_others or has_waits) or inbox_listening(cur):
+        return ""
+    return ("%d active sibling session(s)" % len(active_others)) if active_others else "open waits on this session"
 
 
 @footer_rule("LISTEN", "not-listening")
