@@ -14,15 +14,22 @@ use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
 };
 use harness_desk::queue::enqueue_item;
-use harness_desk::terminal::drain_console_input;
+use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy};
+use harness_fs::edit::{
+    restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
+};
 use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
+use harness_git::messages::MessageQueue;
 use harness_git::scope::SessionRegistry;
+use harness_rules::kb::search_kb;
 use harness_rules::notes::{add_note, remove_note};
 use harness_tree::check::check_tree;
 use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
 use harness_tree::symbols::sync_file_symbols;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn resolve_rel(ws: &Path, rel: &str) -> Result<PathBuf, String> {
     let trimmed = rel.trim().trim_start_matches('/');
@@ -69,8 +76,13 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     let mut current_file: Option<String> = None;
     let mut current_session = String::from("default");
     let mut scorecard: Vec<String> = Vec::new();
+    let mut undo_files: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut any_run_failed = false;
+    let mut wait_msg_ran = false;
     let trash_dir = ws.join(".git").join("llm_harness").join("trash");
+    let history_dir = ws.join(".git").join("llm_harness").join("history_rs");
     let sessions_file = ws.join(".git").join("llm_harness").join("sessions_rs.json");
+    let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
 
     for d in &script.directives {
         match d {
@@ -108,11 +120,46 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
             }
             Directive::GitCommit { message, paths } => {
-                let sha = git_commit_paths(&ws, message, paths)?;
-                out.push_str(&format!(
-                    "\n=== GIT ACTIONS ===\n  [COMMITTED] {sha} {message} ({} path(s))\n",
-                    paths.len()
-                ));
+                if any_run_failed {
+                    out.push_str("\n=== GIT ACTIONS ===\n  [COMMIT HELD] a prior @RUN failed; fix it before committing.\n");
+                } else {
+                    let sha = git_commit_paths(&ws, message, paths)?;
+                    out.push_str(&format!(
+                        "\n=== GIT ACTIONS ===\n  [COMMITTED] {sha} {message} ({} path(s))\n",
+                        paths.len()
+                    ));
+                }
+            }
+            Directive::Run(cmd) | Directive::RunAlways(cmd) | Directive::RunBlock(cmd) => {
+                let output = if cfg!(windows) {
+                    Command::new("powershell")
+                        .args(["-NoProfile", "-Command", cmd])
+                        .current_dir(&ws)
+                        .output()
+                } else {
+                    Command::new("sh").args(["-c", cmd]).current_dir(&ws).output()
+                }
+                .map_err(|e| format!("failed to run command '{cmd}': {e}"))?;
+                let code = output.status.code().unwrap_or(1);
+                if code != 0 {
+                    any_run_failed = true;
+                }
+                out.push_str(&format!("\n=== RUN: {cmd} ===\n"));
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if !stdout.is_empty() {
+                    out.push_str(&stdout);
+                    if !stdout.ends_with('\n') {
+                        out.push('\n');
+                    }
+                }
+                if !stderr.is_empty() {
+                    out.push_str(&stderr);
+                    if !stderr.ends_with('\n') {
+                        out.push('\n');
+                    }
+                }
+                out.push_str(&format!("  [exit {code}]\n"));
             }
             Directive::ListDir { path, all } => {
                 let items = list_dir(&ws, path, *all)?;
@@ -278,6 +325,9 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 let target = resolve_rel(&ws, rel)?;
                 let content = fs::read_to_string(&target)
                     .map_err(|e| format!("cannot read '{rel}': {e}"))?;
+                undo_files
+                    .entry(rel.to_string())
+                    .or_insert_with(|| Some(content.clone()));
                 let replacement = match body {
                     HunkBody::Replace(new_text) => new_text.clone(),
                     HunkBody::LineEdits(edits) => {
@@ -298,6 +348,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 if target.exists() {
                     return Err(format!("@NEW_FILE target already exists: {path}"));
                 }
+                undo_files.entry(path.clone()).or_insert(None);
                 let mut body = content.clone();
                 if !body.is_empty() && !body.ends_with('\n') {
                     body.push('\n');
@@ -353,10 +404,98 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     item.id, item.command
                 ));
             }
+            Directive::Other { name, rest } => match name.as_str() {
+                "@KB" => {
+                    let kb_dir = ws.join("knowledge");
+                    let hits = search_kb(&kb_dir, rest)?;
+                    out.push_str(&format!("\n=== KB: {rest} ({} match(es)) ===\n", hits.len()));
+                    for h in hits {
+                        out.push_str(&format!(
+                            "  {} ({}): {}\n",
+                            h.id,
+                            h.technology,
+                            h.fields.get("fix").map(|s| s.as_str()).unwrap_or("")
+                        ));
+                    }
+                }
+                "@MESSAGE" => {
+                    let (to, body) = rest
+                        .split_once('|')
+                        .ok_or_else(|| "@MESSAGE requires '<to> | <body>'".to_string())?;
+                    // Queued @MESSAGE is allowed even when target session is UNCLAIMED so handoffs land immediately.
+                    let mut q = MessageQueue::load(&messages_file);
+                    let msg = q.send(&current_session, to.trim(), body.trim());
+                    q.save(&messages_file)?;
+                    out.push_str(&format!(
+                        "  [MESSAGE SENT] {} -> {}: {}\n",
+                        msg.id, msg.to, msg.body
+                    ));
+                }
+                "@ACK" => {
+                    let mut q = MessageQueue::load(&messages_file);
+                    if q.ack(rest.trim()) {
+                        q.save(&messages_file)?;
+                        out.push_str(&format!("  [ACK] {}\n", rest.trim()));
+                    } else {
+                        out.push_str(&format!("  [ACK NOT FOUND] {}\n", rest.trim()));
+                    }
+                }
+                "@WAIT_MSG" => {
+                    wait_msg_ran = true;
+                    let q = MessageQueue::load(&messages_file);
+                    let unread = q.unread_for(&current_session);
+                    out.push_str(&format!(
+                        "\n=== WAIT_MSG ({} unread for {current_session}) ===\n",
+                        unread.len()
+                    ));
+                    for m in unread {
+                        out.push_str(&format!("  {} from {}: {}\n", m.id, m.from, m.body));
+                    }
+                }
+                "@UNDO" => {
+                    let num: u64 = rest
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("invalid @UNDO script number: {rest}"))?;
+                    let snap_path = history_dir.join(format!("{num}.json"));
+                    let raw = fs::read_to_string(&snap_path)
+                        .map_err(|e| format!("undo snapshot {num} not found: {e}"))?;
+                    let snap: UndoSnapshot = serde_json::from_str(&raw)
+                        .map_err(|e| format!("invalid undo snapshot {num}: {e}"))?;
+                    let n = restore_undo_snapshot(&ws, &snap)?;
+                    out.push_str(&format!("  [UNDO] restored {n} file(s) from snapshot {num}\n"));
+                }
+                _ => {
+                    return Err(format!("directive not yet ported to --native: {name} {rest}"));
+                }
+            },
             other => {
                 return Err(format!("directive not yet ported to --native: {other:?}"));
             }
         }
+    }
+
+    if !undo_files.is_empty() {
+        let next_num = fs::read_dir(&history_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                e.path()
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let snap = UndoSnapshot {
+            script_num: next_num,
+            files: undo_files,
+        };
+        let _ = save_undo_snapshot(&history_dir, &snap);
+        out.push_str(&format!("  [UNDO SNAPSHOT] {next_num}\n"));
     }
 
     if !scorecard.is_empty() {
@@ -365,6 +504,10 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             out.push_str(&line);
             out.push('\n');
         }
+    }
+    if wait_msg_ran {
+        let pol = decide_copy_policy(false, true, true, false, "", true);
+        debug_assert_eq!(pol, CopyPolicy::AskUser);
     }
     drain_console_input();
     Ok(out)

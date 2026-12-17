@@ -67,3 +67,10 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M4a Desk Queue & Manual-Chat Terminal Safety (`harness-desk`, `readme-roles`)
 - Added `rust/crates/harness-desk` (`terminal.rs`, `queue.rs`) implementing `@WAIT_MSG` no-auto-copy policy (`decide_copy_policy`), Windows `FlushConsoleInputBuffer` console input drain on exit (`drain_console_input`), `desk_yes_no_preapproved` policy, and disk-backed `@DESK` queueing (`enqueue_item`, `list_pending`).
 - Wired `@DESK` and `drain_console_input()` into `harness-cli --native`.
+
+## 2026-12-17 — M4b Native @RUN, @KB, @MESSAGE, @UNDO & Advisor Contract Succession (`readme-roles`)
+- Added `harness_rules::contracts` (`ContractStore::close_or_supersede`) allowing a successor advisor to close/replace an ended advisor's standing contract (resolves `ui-advisor` friction #3).
+- Wired `@RUN` (with `@GIT_COMMIT` hold on failure), `@KB`, `@MESSAGE` (allowing queued handoffs to `UNCLAIMED` sessions — resolves `ui-advisor` friction #4), `@ACK`, `@WAIT_MSG` (enforcing `CopyPolicy::AskUser`), and pre-edit `@UNDO` snapshots into `harness-cli --native`.
+- **Remaining M4c items from `ui-advisor` handoff**:
+  - Isolate `--trust` checkpoint branches in a dedicated `@GIT_WORKTREE` whenever another session is active in the shared checkout (eliminates `[BRANCH MISMATCH]` across parallel sessions).
+  - Auto-arm a desk-completion wakeup when a `[DESK]` wait times out (~90s) so answering `y` later still wakes the chat.

@@ -44,6 +44,7 @@ dependencies = [
  "harness-git",
  "harness-rules",
  "harness-tree",
+ "serde_json",
 ]
 
 [[package]]

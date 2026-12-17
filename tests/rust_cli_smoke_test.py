@@ -120,6 +120,21 @@ def main():
               p.returncode == 0 and "[DESK] queued" in p.stdout and "--trust review" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        m4b_script = (
+            "@SCRIPT [R: native run msg undo]\n"
+            "@SESSION s1 | m4b smoke\n"
+            "@WORKSPACE %s\n"
+            "@RUN echo rust_native_run_ok\n"
+            "@MESSAGE msg-visibility | handoff ready\n"
+            "@SESSION msg-visibility | claim\n"
+            "@WAIT_MSG inbox\n"
+            "@ACK M-001\n"
+        ) % ws
+        p = subprocess.run([bin_path, "--native"], input=m4b_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @RUN, @MESSAGE (to unclaimed), @WAIT_MSG, and @ACK natively in Rust",
+              p.returncode == 0 and "rust_native_run_ok" in p.stdout and "[MESSAGE SENT] M-001" in p.stdout and "[ACK] M-001" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])
