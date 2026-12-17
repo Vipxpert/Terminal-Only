@@ -1,12 +1,12 @@
 {
- "C002": {
+ "C003": {
   "by": "proj-advisor",
   "paths": [
    "harness.py"
   ],
-  "text": "Web UI & modern CLI (owner 2026-12-15/16): HTML UI = modern CLI (terminal CLI = legacy fallback), responsive desktop+phone. Session tree: match docs/prototypes/session_tree_live.html (read whole first): white, live (keeps scroll/filters/panel), top-down, full goal, neutral nodes (dot, role-set chips, live aim), docked pushing panel, Exclude boxes; @SESSIONS tree text = goal + 1 line/session, tree <name> = full. Home: match docs/prototypes/web_home.html (read whole first): cards, plain status line, Waiting on you Approve/Deny/answers + black console hover preview, toggle chips, never-disabled Exclude. Link Home<->Tree. Ph1: projects.json + homeData .js. Ph2: localhost+token, opt-in LAN bind.",
+  "text": "Web UI (owner 2026-12-15/17): HTML UI = modern CLI (terminal CLI = fallback), responsive desktop+phone. Single DRY SPA shell (no page reloads; shared topbar, Ctrl K blur palette, 244px collapsible rail, monochrome). Ref: docs/prototypes/app_preview.html (read whole; flows in docs/specs/). Home: cards, plain status, Waiting Approve/Deny + hover console, toggle chips, Exclude. Tree: live (keeps scroll/filters/panel/positions), draggable nodes+pan, Horizontal(default)/Vertical/Reset presets, full goal, neutral nodes (dot, 3 primitives+lens), pushing panel, Exclude; @SESSIONS tree text=goal+1 line/session. Ph1: projects.json+homeData .js. Ph2: localhost+token, opt-in LAN.",
   "kind": "standing",
   "opener": "proj-advisor",
-  "at": 1797407565.1008692
+  "at": 1797475380.543115
  }
 }
