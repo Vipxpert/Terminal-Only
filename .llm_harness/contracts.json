@@ -8,5 +8,16 @@
   "kind": "standing",
   "opener": "proj-advisor",
   "at": 1797475380.543115
+ },
+ "C004": {
+  "by": "ui-advisor",
+  "paths": [
+   "rust/crates/harness-desk/**",
+   "docs/specs/web-ui.md"
+  ],
+  "text": "Web UI (settled 2026-12-17): Implement modern-CLI SPA in rust/crates/harness-desk (harness.py frozen per N035). Refs: docs/specs/web-ui.md (flows & invariants), docs/prototypes/app_minimal.html (1-2 item grammar, N034), docs/prototypes/app_preview.html (crowded preview). Ph1: static projects.json+homeData; Ph2: 127.0.0.1+token, opt-in LAN.",
+  "kind": "standing",
+  "opener": "ui-advisor",
+  "at": 1797499244.3893573
  }
 }
