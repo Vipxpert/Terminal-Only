@@ -9,14 +9,10 @@ set "LLM_HARNESS_PAUSE="
 echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
 if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
 set "RUST_BIN="
-if exist "%USERPROFILE%\.llm_harness\bin\llm_harness.exe" set "RUST_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness.exe"
+if exist "%~dp0bin\llm_harness.exe" set "RUST_BIN=%~dp0bin\llm_harness.exe"
+if not defined RUST_BIN if exist "%USERPROFILE%\.llm_harness\bin\llm_harness.exe" set "RUST_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness.exe"
 if not defined RUST_BIN if exist "%~dp0rust\dist\windows-x86_64\llm_harness.exe" set "RUST_BIN=%~dp0rust\dist\windows-x86_64\llm_harness.exe"
 if defined RUST_BIN (
-    if "%~1"=="" (
-        "%RUST_BIN%" --ui
-        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
-        exit /b %errorlevel%
-    )
     if /i "%~1"=="--ui" (
         "%RUST_BIN%" %*
         if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
