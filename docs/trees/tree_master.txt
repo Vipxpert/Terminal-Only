@@ -75,7 +75,7 @@
                         └── lists_finds_greps_and_probes_temp_dir() (L248-L268)
         ├── /harness-cli
             ├── Cargo.toml (Manifest for harness-cli binary crate (llm_harness).)
-            └── /src
+            ├── /src
                 ├── main.rs (Native CLI entry point (--version, --help, --merge-tokens, --parse-check) with transparent Strangler Fig fallback to harness.py.)
                     ├── native() (L8-L8)
                     ├── locate_python_harness() (L17-L44)
@@ -87,6 +87,11 @@
                     ├── execute_native() (L42-L228)
                     └── tests() (L231-L275)
                         └── executes_read_and_edit_script_end_to_end() (L235-L274)
+            └── /tests
+                └── conformance.rs
+                    ├── bin() (L9-L11)
+                    ├── run_stdin() (L13-L34)
+                    └── full_zero_python_lifecycle_conformance() (L37-L122)
         ├── /harness-tree
             └── /src
                 ├── parser.rs

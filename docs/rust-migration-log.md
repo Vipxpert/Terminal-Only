@@ -83,3 +83,8 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M5b Native --new-turn, --sessions, --notes, @GOAL, @PING, @GIT_WORKTREE & Release Build (`readme-roles`)
 - Added native `--new-turn [<event>] [--last-only]`, `--sessions`, and `--notes` CLI flags in `harness-cli/src/main.rs`.
 - Added native `@PING`, `@GOAL`, `@SESSIONS`, `@GIT_WORKTREE`, and `@RULE_GO` handling in `harness-cli/src/native.rs`, and verified `cargo build --release`.
+
+## 2026-12-17 — M5c Default Auto-Native Cutover, Cross-Platform Build Scripts & Zero-Python Conformance Suite (`readme-roles`)
+- Flipped `llm_harness` stdin `@SCRIPT` dispatch to auto-native by default (set `LLM_HARNESS_NATIVE=off` only for legacy fallback).
+- Added `rust/build.cmd` (Windows) and `rust/build.sh` (Linux/macOS) to compile and install the standalone `llm_harness` binary into `~/.llm_harness/bin/`.
+- Added `rust/crates/harness-cli/tests/conformance.rs` exercising the full zero-Python lifecycle across all 7 workspace crates.

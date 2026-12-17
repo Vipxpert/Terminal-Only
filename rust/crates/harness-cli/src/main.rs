@@ -303,7 +303,8 @@ fn main() -> ExitCode {
         }
     }
 
-    if args.is_empty() && env::var("LLM_HARNESS_NATIVE").ok().as_deref() == Some("auto") {
+    let native_mode = env::var("LLM_HARNESS_NATIVE").unwrap_or_else(|_| "auto".to_string());
+    if args.is_empty() && !native_mode.eq_ignore_ascii_case("off") {
         let mut raw = Vec::new();
         if io::stdin().read_to_end(&mut raw).is_ok() {
             let text = String::from_utf8_lossy(&raw);

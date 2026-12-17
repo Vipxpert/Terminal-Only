@@ -141,9 +141,8 @@ def main():
               p.returncode == 0 and "[CONTRACT CLOSED] C001" in p.stdout and "[VERDICT] /hello.py = ported" in p.stdout and "=== L1 CONTRACT ===" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
-        auto_env = dict(env, LLM_HARNESS_NATIVE="auto")
-        p = subprocess.run([bin_path], input="@SCRIPT [P: auto]\n@SESSION s1 | auto native\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=auto_env, timeout=15)
-        check("LLM_HARNESS_NATIVE=auto runs supported stdin @SCRIPT natively in Rust without Python",
+        p = subprocess.run([bin_path], input="@SCRIPT [P: default auto]\n@SESSION s1 | default native\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=15)
+        check("default stdin @SCRIPT runs natively in Rust without Python",
               p.returncode == 0 and "llm_harness v3." in p.stdout and "(rust)" in p.stdout and "hello.py" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
@@ -165,8 +164,9 @@ def main():
               p.returncode == 0 and "[PONG]" in p.stdout and "[GOAL SET]" in p.stdout and "=== SESSIONS (" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
-        p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
-        check("unported stdin @SCRIPT delegates transparently to harness.py",
+        off_env = dict(env, LLM_HARNESS_NATIVE="off")
+        p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
+        check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])
 
     print("rust cli smoke: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
