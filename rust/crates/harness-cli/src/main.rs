@@ -104,7 +104,99 @@ fn main() -> ExitCode {
         println!("  --native                           Execute @SCRIPT payload natively in Rust");
         println!("  --kb <query>                       Search shared knowledge/*.txt natively in Rust");
         println!("  --check-tree [path]                Check docs/trees/tree_master.txt natively in Rust");
+        println!("  --new-turn [<event>] [--last-only] Advance host prompt turn natively in Rust");
+        println!("  --sessions                         List registered sessions natively in Rust");
+        println!("  --notes                            List workspace notes natively in Rust");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
+        return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--new-turn") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut event = String::new();
+        let mut last_only = false;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--last-only" {
+                last_only = true;
+                i += 1;
+            } else if args[i] == "--new-turn" {
+                if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    event = args[i + 1].clone();
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let hid = env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_else(|_| "local".to_string());
+        let turn_path = ws.join(".git").join("llm_harness").join("agent_turn_rs.json");
+        let mut data: serde_json::Value = fs::read_to_string(&turn_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+        let host = data["hosts"]
+            .as_object_mut()
+            .unwrap()
+            .entry(hid.clone())
+            .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+        let events: Vec<String> = host["events"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default();
+        let seen = if last_only {
+            events.last().map(|s| s == &event).unwrap_or(false)
+        } else {
+            events.iter().any(|s| s == &event)
+        };
+        if !event.is_empty() && seen {
+            let n = host["turn"].as_u64().unwrap_or(0);
+            println!("AGENT TURN {n} continues (event {event} was already counted)");
+            return ExitCode::SUCCESS;
+        }
+        let next_turn = host["turn"].as_u64().unwrap_or(0) + 1;
+        host["turn"] = serde_json::json!(next_turn);
+        if !event.is_empty() {
+            let mut ev = events;
+            ev.push(event);
+            if ev.len() > 50 {
+                let start = ev.len() - 50;
+                ev = ev[start..].to_vec();
+            }
+            host["events"] = serde_json::json!(ev);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&data) {
+            let _ = harness_core::hunk::write_atomic(&turn_path, text.as_bytes());
+        }
+        println!("AGENT TURN {next_turn} starts for host session {hid}");
+        return ExitCode::SUCCESS;
+    }
+
+    if args.len() == 1 && args[0] == "--sessions" {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let reg = harness_git::scope::SessionRegistry::load(
+            &cwd.join(".git").join("llm_harness").join("sessions_rs.json"),
+        );
+        println!("=== SESSIONS ({}) ===", reg.sessions.len());
+        for (name, rec) in &reg.sessions {
+            println!("  {name} [{}] | aim: {}", rec.roles.join("+"), rec.aim);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.len() == 1 && args[0] == "--notes" {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let raw = fs::read_to_string(cwd.join(".llm_harness").join("notes.md")).unwrap_or_default();
+        let notes = harness_rules::notes::parse_notes(&raw);
+        println!("=== NOTES ({}) ===", notes.len());
+        for n in notes {
+            println!("  [{}] ({}) {}", n.id, n.owner, n.body);
+        }
         return ExitCode::SUCCESS;
     }
 

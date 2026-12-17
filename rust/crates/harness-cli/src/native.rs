@@ -21,6 +21,7 @@ use harness_fs::edit::{
 use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
 use harness_git::messages::MessageQueue;
 use harness_git::scope::SessionRegistry;
+use harness_git::worktree::{create_trust_worktree, remove_trust_worktree};
 use harness_rules::contracts::ContractStore;
 use harness_rules::footer::{parse_standing_rules, render_footer};
 use harness_rules::kb::search_kb;
@@ -520,10 +521,60 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 "@L1_REFRESH" => {
                     want_full_l1 = true;
                 }
+                "@PING" => {
+                    out.push_str("  [PONG]\n");
+                }
+                "@GOAL" => {
+                    let gpath = ws.join(".llm_harness").join("goal.md");
+                    if rest.trim().is_empty() {
+                        let cur = fs::read_to_string(&gpath).unwrap_or_default();
+                        out.push_str(&format!("\n=== GOAL ===\n{}\n", cur.trim()));
+                    } else {
+                        write_atomic(&gpath, format!("{}\n", rest.trim()).as_bytes())?;
+                        out.push_str(&format!("  [GOAL SET] {}\n", rest.trim()));
+                    }
+                }
+                "@SESSIONS" => {
+                    let reg = SessionRegistry::load(&sessions_file);
+                    out.push_str(&format!("\n=== SESSIONS ({}) ===\n", reg.sessions.len()));
+                    for (name, rec) in &reg.sessions {
+                        let sc = rec
+                            .scope
+                            .as_ref()
+                            .map(|s| s.paths.join(", "))
+                            .unwrap_or_else(|| "none".to_string());
+                        out.push_str(&format!(
+                            "  {name} [{}] | aim: {} | scope: {sc}\n",
+                            rec.roles.join("+"),
+                            rec.aim
+                        ));
+                    }
+                }
+                "@GIT_WORKTREE" => {
+                    let mut parts = rest.splitn(2, ' ');
+                    let sub = parts.next().unwrap_or("").trim();
+                    let arg = parts.next().unwrap_or("").trim();
+                    match sub {
+                        "add" if !arg.is_empty() => {
+                            let wt = create_trust_worktree(&ws, arg)?;
+                            out.push_str(&format!("  [WORKTREE ADDED] {} -> {}\n", arg, wt.display()));
+                        }
+                        "remove" if !arg.is_empty() => {
+                            remove_trust_worktree(&ws, Path::new(arg))?;
+                            out.push_str(&format!("  [WORKTREE REMOVED] {arg}\n"));
+                        }
+                        _ => {
+                            return Err("@GIT_WORKTREE expects 'add <branch>' or 'remove <path>'".to_string());
+                        }
+                    }
+                }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));
                 }
             },
+            Directive::RuleGo(spec) => {
+                out.push_str(&format!("  [RULE_GO] recorded: {}\n", spec.trim()));
+            }
             other => {
                 return Err(format!("directive not yet ported to --native: {other:?}"));
             }

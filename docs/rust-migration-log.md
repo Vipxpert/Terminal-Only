@@ -79,3 +79,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M5a Auto-Native Cutover, L1 Footer, Verdicts & Native CLI Flags (`readme-roles`)
 - Added `LLM_HARNESS_NATIVE=auto` zero-Python stdin auto-dispatch (with pre-read buffer fallback for unported directives), plus native `--kb <query>` and `--check-tree [path]` CLI subcommands.
 - Wired `render_footer()` (full L1 on `@L1_REFRESH`, `[L1-Compact]` otherwise), `@VERDICT`/`@VERDICTS`, `@CONTRACT_CLOSE`, and `@MSG_ACK` into `harness-cli/src/native.rs`.
+
+## 2026-12-17 — M5b Native --new-turn, --sessions, --notes, @GOAL, @PING, @GIT_WORKTREE & Release Build (`readme-roles`)
+- Added native `--new-turn [<event>] [--last-only]`, `--sessions`, and `--notes` CLI flags in `harness-cli/src/main.rs`.
+- Added native `@PING`, `@GOAL`, `@SESSIONS`, `@GIT_WORKTREE`, and `@RULE_GO` handling in `harness-cli/src/native.rs`, and verified `cargo build --release`.

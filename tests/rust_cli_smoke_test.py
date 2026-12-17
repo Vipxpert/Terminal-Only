@@ -151,6 +151,20 @@ def main():
         check("--kb searches knowledge/*.txt natively in Rust",
               p.returncode == 0 and "ssh-windows-quoting-nonlogin-path" in p.stdout, p.stdout[:800] + p.stderr[:400])
 
+        nt_env = dict(env, LLM_HARNESS_HOST_SESSION="h1")
+        p1 = subprocess.run([bin_path, "--workspace", ws, "--new-turn", "ev1", "--last-only"], capture_output=True, text=True, env=nt_env, timeout=15)
+        p2 = subprocess.run([bin_path, "--workspace", ws, "--new-turn", "ev1", "--last-only"], capture_output=True, text=True, env=nt_env, timeout=15)
+        p3 = subprocess.run([bin_path, "--workspace", ws, "--new-turn", "ev2", "--last-only"], capture_output=True, text=True, env=nt_env, timeout=15)
+        check("--new-turn tracks turns and --last-only continues natively in Rust",
+              "AGENT TURN 1 starts" in p1.stdout and "AGENT TURN 1 continues" in p2.stdout and "AGENT TURN 2 starts" in p3.stdout,
+              p1.stdout + p2.stdout + p3.stdout)
+
+        m5b = "@SCRIPT [P: m5b]\n@SESSION s1 | m5b\n@WORKSPACE %s\n@PING\n@GOAL Ship standalone Rust harness\n@SESSIONS\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=m5b, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @PING, @GOAL, and @SESSIONS natively in Rust",
+              p.returncode == 0 and "[PONG]" in p.stdout and "[GOAL SET]" in p.stdout and "=== SESSIONS (" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])
