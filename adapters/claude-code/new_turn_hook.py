@@ -51,6 +51,20 @@ def main():
             return 0
         sys.stderr.write(why + "\n")
         return 2
+    first_line = out.splitlines()[0] if out else ""
+    if " continues" in first_line:
+        # Comment (decision): Antigravity PreInvocation runs before every model step in a prompt, not once per prompt; --new-turn already ran (keeping desk-tab launch alive), so skip re-injecting the system message on continuations (2026-12-17)
+        return 0
+    if AGENT == "antigravity":
+        fresh = ("AGENT TURN 1 " in first_line) or ("harness session: none yet" in out)
+        compacted = "HOST TRIM" in out
+        if not fresh and not compacted:
+            idx = out.find("=== THE USER RAN AT THEIR TERMINAL")
+            if idx < 0:
+                # Comment (decision): once a session is bound, normal Turn 2+ starts stay silent in Antigravity (the model already has the opening and rules; pretooluse_hook guards mistakes); only fresh sessions, compaction (HOST TRIM) or new desk-tab runs inject a system message (2026-12-17)
+                return 0
+            json.dump(prompt_context(AGENT, out[idx:].strip()), sys.stdout)
+            return 0
     context = "MODE: auto-shell (this folder is a Terminal-Only project: %s)\n" % root + out + "\nWork only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed: no other command and no $OutputEncoding prefix; keep one under about 30,000 characters, since Windows caps a command line, and send a longer change as several scripts, whose edits apply in order). Every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one: the harness script does that work, and @WORKSPACE may be left out, since the harness takes the project this chat runs in. Its first output in this prompt brings the standing rules this chat needs (unchanged ones stay as one compact line until a compaction); follow them, and answer the user in plain prose." % call_form(AGENT, sid, harness)
     if AGENT == "antigravity":
         # Comment (decision): a fresh Gemini chat on Antigravity deadlocked on turn 1: its sandbox refused harness.py (Errno 13) and the guard refused everything else, and it could not say why (2026-12-12); the briefing names the one fix and the two things allowed besides the harness call

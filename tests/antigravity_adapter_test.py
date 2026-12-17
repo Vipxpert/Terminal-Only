@@ -107,7 +107,7 @@ def main():
     check("the prompt hook starts a turn for the conversation and injects the briefing as a system message", "AGENT TURN 1 starts for host session ag1" in msg and "MODE: auto-shell" in msg, out)
     check("the briefing spells out the call with this conversation's opening", (opening % "ag1") in msg, msg[-600:])
     out, a2 = prompt("hello", 2)
-    check("a further model step on the same prompt starts no new turn", "AGENT TURN 2" not in out, out)
+    check("a further model step on the same prompt starts no new turn and injects no duplicate system message", "AGENT TURN 2" not in out and a2 == {}, (out, a2))
     out, a3 = prompt("next task", 3)
     check("a new prompt starts the next turn", "AGENT TURN 2" in out, out)
     out, a4 = prompt("hello", 4)
@@ -115,6 +115,8 @@ def main():
     text = "@SCRIPT [P: ag]\n@WORKSPACE %s\n@SESSION ag | antigravity adapter test\n@LIST_DIR /\n" % proj
     run = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=clean_env(LLM_HARNESS_AGENT="antigravity", LLM_HARNESS_HOST_SESSION="ag1"), timeout=120).stdout.decode("utf-8", "replace")
     check("a harness run with the opening's variables is that Antigravity session", "host: antigravity session ag1" in run, run)
+    out5, a5 = prompt("after binding", 5)
+    check("once a session is bound, a normal Turn 2+ prompt injects nothing", out5 == "" and a5 == {}, (out5, a5))
     sys.exit(0 if all(RESULTS) else 1)
 
 
