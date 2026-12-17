@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Knowledge — `knowledge/ssh.txt`**: added `ssh-windows-quoting-nonlogin-path` covering Windows PowerShell -> `ssh.exe` -> remote non-login `bash -c` quoting corruption and missing `$PATH`/CLI pitfalls (recommending base64 + `bash -l`, stdlib `python3 -c "import sqlite3; ..."`, and SSH key auth).
+
 - **Rules — migration `@CAMPAIGN` / `@VERDICT` trigger**: added an explicit trigger to `[L1-No-Guess]` (`workflow_commands.txt`) and Step 6 of `playbooks/plan-project.txt` directing incremental migrations, rewrites, and Strangler-Fig ports to open/use a `@CAMPAIGN` (`PORTED`, `PARTIAL`, `DEFERRED`) and `@VERDICT` ported/partial symbols in the old code (`/old#sym`) in the same script that ports them so edits to the old code auto-flag `STALE`.
 
 - **Rust migration (M1b — elided hunks, `@TEXT_REPLACE`, `@NEW_FILE from`, `@REDO` parser, `harness-fs::edit`)**: added elided-middle `=== ... ===` hunk matching, `apply_text_replace()`, and Windows retry-with-backoff `write_atomic()` in `harness-core::hunk`; added `@TEXT_REPLACE`, `@NEW_FILE /dst from /src | start | stop`, and `@REDO` parsing in `harness-core::script`; added `harness-fs::edit` (`@DELETE_FILE` recycle bin, `@RENAME`, `@NEW_FILE from`, `@UNDO` snapshots); configured `@CAMPAIGN rust-port` legend (`ported`/`partial`/`deferred`) and attached `@VERDICT`s to ported `harness.py` symbols.

@@ -1,0 +1,13 @@
+# /llm_harness/knowledge/ssh.txt
+# tech: ssh
+# detect: ssh, sshfs, scp, rsync
+# Pitfalls an AI keeps repeating. One entry per pitfall. Generic, no project names.
+
+## ssh-windows-quoting-nonlogin-path
+tags: ssh, powershell, windows, quoting, path, medium-confidence
+symptom: Remote commands run from Windows via `ssh -t user@host <cmd>` fail immediately after the user enters their password with `bash: line 1: <tool>: command not found` (e.g. `sqlite3`) or syntax errors from mangled quotes and backslash-escaped spaces (`SELECT\ key,value\ FROM...`), forcing repeated password prompts.
+trap: Three things compound on Windows SSH: (1) `ssh user@host <cmd>` runs a non-login remote `bash -c`, which skips `~/.profile` and exits `~/.bashrc` early on Debian/Ubuntu, so user-installed tools and minimal-image CLIs (like `sqlite3`) are absent from `$PATH`; (2) PowerShell parses and strips quotes before `ssh.exe` sees the arguments, and `ssh` joins all remaining args with spaces into remote `bash -c`, breaking nested quotes, SQL strings, `$vars`, and pipes; (3) without SSH key auth, every failed guess costs another manual password entry.
+fix: For any multi-word, quoted, or variable-bearing remote command from Windows, encode the remote script in base64 and execute it through a login shell (`ssh -t user@host "echo <b64> | base64 -d | bash -l"`), prefer stdlib runtimes already present (e.g. `python3 -c "import sqlite3; ..."`) instead of assuming optional CLI binaries exist, and recommend setting up SSH key authentication (`authorized_keys`) when a session runs repeated SSH commands.
+observed: Windows 11 PowerShell running `ssh -t` against a Debian/Ubuntu Linux host, 2026-12-17: 9/10 password-prompted SSH scripts failed on `bash: line 1: sqlite3: command not found` and backslash-mangled SQL arguments.
+variables: applies whenever a Windows PowerShell host invokes OpenSSH (`ssh.exe`) against a POSIX/Linux remote host without SSH key auth or `ControlMaster`.
+verified: observed live on Windows 11 -> Linux SSH (`exit 1` with `bash: line 1: sqlite3: command not found` and `SELECT\ key,value\ FROM\ ...`), 2026-12-17
