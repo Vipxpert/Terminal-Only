@@ -160,7 +160,7 @@
                         └── is_stale() (L57-L62)
                     └── tests() (L66-L76)
                         └── records_verdicts_and_detects_staleness() (L70-L75)
-        └── /harness-git
+        ├── /harness-git
             └── /src
                 ├── lib.rs
                     ├── git() (L4-L4)
@@ -200,6 +200,29 @@
                         └── ack() (L58-L68)
                     └── tests() (L72-L84)
                         └── sends_lists_unread_and_acks_messages() (L76-L83)
+        └── /harness-desk
+            └── /src
+                ├── lib.rs
+                    ├── queue() (L4-L4)
+                    └── terminal() (L5-L5)
+                ├── terminal.rs
+                    ├── CopyPolicy() (L9-L13)
+                    ├── decide_copy_policy() (L16-L43)
+                    ├── drain_console_input() (L47-L62)
+                        ├── GetStdHandle() (L52-L52)
+                        └── FlushConsoleInputBuffer() (L53-L53)
+                    ├── desk_yes_no_preapproved() (L66-L73)
+                    └── tests() (L76-L106)
+                        ├── wait_msg_never_auto_copies_even_when_terminal_focused() (L80-L97)
+                        └── desk_preapproval_only_for_non_agent_yes_no_without_tty() (L100-L105)
+                └── queue.rs
+                    ├── DeskItem() (L11-L17)
+                    ├── now_ms() (L19-L24)
+                    ├── queue_dir() (L26-L32)
+                    ├── enqueue_item() (L35-L57)
+                    ├── list_pending() (L60-L79)
+                    └── tests() (L82-L99)
+                        └── enqueues_and_lists_desk_items() (L86-L98)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     └── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

@@ -63,3 +63,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M3a Git Gate, Roles/Scopes & Session Messages (`harness-git`, `readme-roles`)
 - Added `rust/crates/harness-git` (`git.rs`, `scope.rs`, `messages.rs`) implementing `@GIT_STATUS`, path-scoped `@GIT_COMMIT`, 3-primitive role & exclusive write-scope ownership (with preemptive new-file ownership and `worker_limit` checks), and cross-session `@MESSAGE`/`@ACK` queue.
 - Wired `@SCOPE`, `@SCOPE_END`, `@GIT_STATUS`, and `@GIT_COMMIT` into `harness-cli --native`.
+
+## 2026-12-17 — M4a Desk Queue & Manual-Chat Terminal Safety (`harness-desk`, `readme-roles`)
+- Added `rust/crates/harness-desk` (`terminal.rs`, `queue.rs`) implementing `@WAIT_MSG` no-auto-copy policy (`decide_copy_policy`), Windows `FlushConsoleInputBuffer` console input drain on exit (`drain_console_input`), `desk_yes_no_preapproved` policy, and disk-backed `@DESK` queueing (`enqueue_item`, `list_pending`).
+- Wired `@DESK` and `drain_console_input()` into `harness-cli --native`.

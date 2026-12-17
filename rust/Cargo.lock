@@ -39,6 +39,7 @@ name = "harness-cli"
 version = "3.21.0"
 dependencies = [
  "harness-core",
+ "harness-desk",
  "harness-fs",
  "harness-git",
  "harness-rules",
@@ -50,6 +51,15 @@ name = "harness-core"
 version = "3.21.0"
 dependencies = [
  "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "harness-desk"
+version = "3.21.0"
+dependencies = [
+ "harness-core",
  "serde",
  "serde_json",
 ]

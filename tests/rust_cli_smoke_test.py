@@ -114,6 +114,12 @@ def main():
               p.returncode == 0 and "[COMMITTED]" in p.stdout and "scope released" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        desk_script = "@SCRIPT [P: native desk]\n@SESSION s1 | desk smoke\n@WORKSPACE %s\n@DESK --trust review\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=desk_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @DESK queueing natively in Rust",
+              p.returncode == 0 and "[DESK] queued" in p.stdout and "--trust review" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

@@ -7,6 +7,7 @@ members = [
     "crates/harness-tree",
     "crates/harness-rules",
     "crates/harness-git",
+    "crates/harness-desk",
     "crates/harness-cli",
 ]
 

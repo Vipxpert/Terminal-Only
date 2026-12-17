@@ -13,6 +13,8 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
 };
+use harness_desk::queue::enqueue_item;
+use harness_desk::terminal::drain_console_input;
 use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
 use harness_git::scope::SessionRegistry;
 use harness_rules::notes::{add_note, remove_note};
@@ -344,6 +346,13 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     out.push_str(&format!("  [NOTE NOT FOUND] {}\n", id.trim()));
                 }
             }
+            Directive::Desk(cmd) => {
+                let item = enqueue_item(&ws, &current_session, cmd, false)?;
+                out.push_str(&format!(
+                    "  [DESK] queued {} for session {current_session}: {}\n",
+                    item.id, item.command
+                ));
+            }
             other => {
                 return Err(format!("directive not yet ported to --native: {other:?}"));
             }
@@ -357,6 +366,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             out.push('\n');
         }
     }
+    drain_console_input();
     Ok(out)
 }
 

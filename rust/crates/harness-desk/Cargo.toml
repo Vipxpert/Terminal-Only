@@ -1,0 +1,10 @@
+# /llm_harness/rust/crates/harness-desk/Cargo.toml
+[package]
+name = "harness-desk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+harness-core = { path = "../harness-core" }
+serde.workspace = true
+serde_json.workspace = true
