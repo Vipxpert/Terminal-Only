@@ -51,3 +51,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M1c Native Read/Edit Runner (`readme-roles`)
 - Added `harness_fs::probe::list_recursive` and `harness_fs::probe::probe_scope` (Python indentation + Rust/Go/JS/TS brace-balanced symbol blocks).
 - Added `harness-cli/src/native.rs` (`llm_harness --native`) executing `@LIST_DIR`, `@LIST_RECURSIVE`, `@FIND`, `@GREP`, `@PROBE` (`Lines` + `Scope`), `@FILE`+`@HUNK` (`Replace` + `LineEdits`), `@NEW_FILE`, `@NEW_FILE from`, `@TEXT_REPLACE`, `@DELETE_FILE`, and `@RENAME` directly in Rust.
+
+## 2026-12-17 — M2a Architecture Tree Engine (`harness-tree`, `readme-roles`)
+- Added `rust/crates/harness-tree` (`parser.rs`, `check.rs`, `symbols.rs`) implementing `@TREE check`, `@TREE fix` (Unicode-to-ASCII connector normalization), `@TREE sync` (multi-language symbol extraction preserving existing `(description)` comments), and `@PROBE | Tree`.
+- Wired `@TREE` and `@PROBE | Tree` into `harness-cli --native`; verified with 19/19 `cargo test` and 7/7 `tests/rust_cli_smoke_test.py`.

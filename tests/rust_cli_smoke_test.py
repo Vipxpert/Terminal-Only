@@ -81,6 +81,14 @@ def main():
               p.returncode == 0 and "return 'hello'" in p.stdout and "/hello.py" in p.stdout and "=== EXECUTION SCORECARD ===" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        os.makedirs(os.path.join(ws, "docs", "trees"), exist_ok=True)
+        open(os.path.join(ws, "docs", "trees", "tree_master.txt"), "w").write("/ws\n\\-- hello.py (demo)\n")
+        tree_script = "@SCRIPT [PT: native tree]\n@WORKSPACE %s\n@TREE sync /hello.py\n@TREE check /docs/trees/tree_master.txt\n@PROBE /docs/trees/tree_master.txt | Tree | /ws | 2\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=tree_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @TREE sync, @TREE check, and @PROBE Tree natively in Rust",
+              p.returncode == 0 and "=== TREE CHECK:" in p.stdout and "greet()" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

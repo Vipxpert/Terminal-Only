@@ -73,7 +73,7 @@
                     ├── probe_scope() (L276-L360)
                     └── tests() (L244-L269)
                         └── lists_finds_greps_and_probes_temp_dir() (L248-L268)
-        └── /harness-cli
+        ├── /harness-cli
             ├── Cargo.toml (Manifest for harness-cli binary crate (llm_harness).)
             └── /src
                 ├── main.rs (Native CLI entry point (--version, --help, --merge-tokens, --parse-check) with transparent Strangler Fig fallback to harness.py.)
@@ -86,6 +86,32 @@
                     ├── execute_native() (L42-L228)
                     └── tests() (L231-L275)
                         └── executes_read_and_edit_script_end_to_end() (L235-L274)
+        └── /harness-tree
+            └── /src
+                ├── parser.rs
+                    ├── TreeLine() (L5-L13)
+                    ├── normalize_tree_glyphs() (L16-L36)
+                    ├── parse_tree() (L39-L87)
+                    ├── probe_tree() (L90-L149)
+                    └── tests() (L152-L167)
+                        └── normalizes_unicode_glyphs_and_queries_subtree() (L156-L166)
+                ├── check.rs
+                    ├── TreeCheckReport() (L11-L15)
+                    ├── is_skipped() (L17-L30)
+                    ├── documented_files() (L33-L66)
+                    ├── check_tree() (L69-L122)
+                    └── tests() (L125-L149)
+                        └── detects_missing_undocumented_and_unicode_glyphs() (L129-L148)
+                ├── symbols.rs
+                    ├── extract_symbols() (L11-L74)
+                    ├── SyncSummary() (L77-L80)
+                    ├── sync_file_symbols() (L83-L178)
+                    └── tests() (L181-L211)
+                        └── syncs_rust_symbols_preserving_existing_descriptions() (L185-L210)
+                └── lib.rs
+                    ├── check() (L5-L5)
+                    ├── parser() (L6-L6)
+                    └── symbols() (L7-L7)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     └── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

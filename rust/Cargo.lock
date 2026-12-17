@@ -40,6 +40,7 @@ version = "3.21.0"
 dependencies = [
  "harness-core",
  "harness-fs",
+ "harness-tree",
 ]
 
 [[package]]
@@ -60,6 +61,15 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "walkdir",
+]
+
+[[package]]
+name = "harness-tree"
+version = "3.21.0"
+dependencies = [
+ "harness-core",
+ "regex",
  "walkdir",
 ]
 

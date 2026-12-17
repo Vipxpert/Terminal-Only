@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "crates/harness-core",
     "crates/harness-fs",
+    "crates/harness-tree",
     "crates/harness-cli",
 ]
 

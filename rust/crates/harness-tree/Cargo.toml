@@ -1,0 +1,10 @@
+# /llm_harness/rust/crates/harness-tree/Cargo.toml
+[package]
+name = "harness-tree"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+harness-core = { path = "../harness-core" }
+regex.workspace = true
+walkdir.workspace = true

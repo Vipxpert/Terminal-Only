@@ -13,6 +13,9 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
 };
+use harness_tree::check::check_tree;
+use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
+use harness_tree::symbols::sync_file_symbols;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -112,6 +115,22 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             }
             Directive::Probe { path, mode, arg } => {
                 let m = mode.trim();
+                if m.eq_ignore_ascii_case("Tree") {
+                    let target = resolve_rel(&ws, path)?;
+                    let text = fs::read_to_string(&target)
+                        .map_err(|e| format!("cannot read tree '{path}': {e}"))?;
+                    let (node, depth) = match arg.split_once('|') {
+                        Some((n, d)) => (n.trim(), d.trim().parse::<usize>().ok()),
+                        None => (arg.trim(), None),
+                    };
+                    let lines = probe_tree(&text, node, depth)?;
+                    out.push_str(&format!("\n=== TREE: {path} ({node}) ===\n"));
+                    for l in lines {
+                        out.push_str(&l);
+                        out.push('\n');
+                    }
+                    continue;
+                }
                 let probe = if m.eq_ignore_ascii_case("Lines") {
                     probe_lines(&ws, path, arg)?
                 } else if m.eq_ignore_ascii_case("Scope") {
@@ -142,6 +161,60 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 for line in probe.lines {
                     out.push_str(&line);
                     out.push('\n');
+                }
+            }
+            Directive::Tree(rest) => {
+                let mut parts = rest.splitn(2, ' ');
+                let sub = parts.next().unwrap_or("").trim();
+                let arg = parts.next().unwrap_or("").trim();
+                match sub {
+                    "check" => {
+                        let tpath = if arg.is_empty() {
+                            "/docs/trees/tree_master.txt"
+                        } else {
+                            arg
+                        };
+                        let rep = check_tree(&ws, tpath)?;
+                        out.push_str(&format!(
+                            "\n=== TREE CHECK: {tpath} (missing: {}, undocumented: {}, non-canonical: {}) ===\n",
+                            rep.missing_on_disk.len(),
+                            rep.undocumented.len(),
+                            rep.non_canonical_lines
+                        ));
+                        for m in rep.missing_on_disk {
+                            out.push_str(&format!("  [MISSING] {m}\n"));
+                        }
+                        for u in rep.undocumented {
+                            out.push_str(&format!("  [UNDOCUMENTED] {u}\n"));
+                        }
+                    }
+                    "fix" => {
+                        let tpath = if arg.is_empty() {
+                            "/docs/trees/tree_master.txt"
+                        } else {
+                            arg
+                        };
+                        let full = resolve_rel(&ws, tpath)?;
+                        let text = fs::read_to_string(&full)
+                            .map_err(|e| format!("cannot read tree '{tpath}': {e}"))?;
+                        let (norm, n) = normalize_tree_glyphs(&text);
+                        if n > 0 {
+                            write_atomic(&full, norm.as_bytes())?;
+                        }
+                        scorecard.push(format!("  [OK] {tpath} | Normalized {n} non-canonical line(s)"));
+                    }
+                    "sync" => {
+                        let (file_arg, tpath) = match arg.split_once('|') {
+                            Some((f, t)) => (f.trim(), t.trim()),
+                            None => (arg, "/docs/trees/tree_master.txt"),
+                        };
+                        let sum = sync_file_symbols(&ws, file_arg, tpath)?;
+                        scorecard.push(format!(
+                            "  [OK (+{} added, {} preserved)] {tpath} | Synced {file_arg}",
+                            sum.added, sum.preserved
+                        ));
+                    }
+                    other => return Err(format!("unsupported @TREE subcommand: {other}")),
                 }
             }
             Directive::File(rel) => {
