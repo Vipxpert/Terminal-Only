@@ -1,0 +1,12 @@
+{
+ "verdicts": {},
+ "campaigns": {
+  "rust-port": {
+   "legend": {
+    "Port harness.py to Rust (docs/plan-rust.md)": ""
+   },
+   "started": 1797476047.3964305,
+   "by": "readme-roles"
+  }
+ }
+}
