@@ -10,3 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 harness-core = { path = "../harness-core" }
+harness-fs = { path = "../harness-fs" }

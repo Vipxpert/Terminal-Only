@@ -65,19 +65,27 @@
                     ├── clean_rel() (L25-L32)
                     ├── is_skipped_dir() (L34-L42)
                     ├── list_dir() (L45-L61)
+                    ├── list_recursive() (L64-L92)
                     ├── find_files() (L64-L102)
                     ├── build_globset() (L104-L121)
                     ├── grep_files() (L124-L186)
                     ├── probe_lines() (L189-L241)
+                    ├── probe_scope() (L276-L360)
                     └── tests() (L244-L269)
                         └── lists_finds_greps_and_probes_temp_dir() (L248-L268)
         └── /harness-cli
             ├── Cargo.toml (Manifest for harness-cli binary crate (llm_harness).)
             └── /src
-                └── main.rs (Native CLI entry point (--version, --help, --merge-tokens, --parse-check) with transparent Strangler Fig fallback to harness.py.)
+                ├── main.rs (Native CLI entry point (--version, --help, --merge-tokens, --parse-check) with transparent Strangler Fig fallback to harness.py.)
                     ├── locate_python_harness() (L17-L44)
                     ├── delegate_to_python() (L46-L80)
                     └── main() (L82-L142)
+                └── native.rs
+                    ├── resolve_rel() (L19-L25)
+                    ├── parse_grep_pattern() (L27-L39)
+                    ├── execute_native() (L42-L228)
+                    └── tests() (L231-L275)
+                        └── executes_read_and_edit_script_end_to_end() (L235-L274)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     └── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

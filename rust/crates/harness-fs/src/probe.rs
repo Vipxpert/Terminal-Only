@@ -60,6 +60,37 @@ pub fn list_dir(root: &Path, rel_dir: &str, include_all: bool) -> Result<Vec<Str
     Ok(out)
 }
 
+/// Recursive sorted listing of files under `rel_dir` (paths start with `/`).
+pub fn list_recursive(root: &Path, rel_dir: &str, include_all: bool) -> Result<Vec<String>, String> {
+    let target = clean_rel(root, rel_dir);
+    if !target.exists() {
+        return Err(format!("directory does not exist: '{}'", target.display()));
+    }
+    let mut out = Vec::new();
+    for entry in WalkDir::new(&target)
+        .into_iter()
+        .filter_entry(|e| {
+            e.depth() == 0
+                || !e.file_type().is_dir()
+                || !is_skipped_dir(&e.file_name().to_string_lossy(), include_all)
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        out.push(format!("/{rel}"));
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// Find files matching a glob pattern under `root` (optionally scoped to `sub_dir`).
 pub fn find_files(
     root: &Path,
@@ -240,6 +271,94 @@ pub fn probe_lines(root: &Path, rel_path: &str, spec: &str) -> Result<LineProbe,
     })
 }
 
+/// Locate a named symbol (`def`, `class`, `fn`, `struct`, `enum`, `trait`, `impl`, `func`, `function`)
+/// and return its enclosing block (indentation-based for `.py`, brace-balanced for C-like/Rust/Go/JS/TS).
+pub fn probe_scope(
+    root: &Path,
+    rel_path: &str,
+    symbol: &str,
+    radius: usize,
+) -> Result<LineProbe, String> {
+    let full = clean_rel(root, rel_path);
+    let text = fs::read_to_string(&full)
+        .map_err(|e| format!("cannot read '{}': {e}", full.display()))?;
+    let all_lines: Vec<String> = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    let total = all_lines.len();
+    let sym = symbol.trim();
+    if sym.eq_ignore_ascii_case("TOP") {
+        let end = total.min(200);
+        return Ok(LineProbe {
+            total_lines: total,
+            start_line: if total == 0 { 0 } else { 1 },
+            end_line: end,
+            lines: all_lines[..end].to_vec(),
+        });
+    }
+    let pat = format!(
+        r"^\s*(?:(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?(?:fn|struct|enum|trait|impl|mod|type)|(?:async\s+)?def|class|func(?:\s*\([^)]*\))?|export\s+(?:default\s+)?(?:async\s+)?function|(?:async\s+)?function)\s+{}\b",
+        regex::escape(sym)
+    );
+    let re = Regex::new(&pat).map_err(|e| format!("scope regex error: {e}"))?;
+    let start_idx = all_lines
+        .iter()
+        .position(|l| re.is_match(l))
+        .ok_or_else(|| format!("scope '{sym}' not found in {rel_path}"))?;
+
+    let is_py = rel_path.ends_with(".py");
+    let end_idx = if is_py {
+        let base_indent = all_lines[start_idx]
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        let mut last = start_idx;
+        for (idx, line) in all_lines.iter().enumerate().skip(start_idx + 1) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let indent = line
+                .bytes()
+                .take_while(|b| *b == b' ' || *b == b'\t')
+                .count();
+            if indent <= base_indent {
+                break;
+            }
+            last = idx;
+        }
+        last
+    } else {
+        let mut depth: i32 = 0;
+        let mut seen_open = false;
+        let mut last = start_idx;
+        for (idx, line) in all_lines.iter().enumerate().skip(start_idx) {
+            for ch in line.chars() {
+                if ch == '{' {
+                    depth += 1;
+                    seen_open = true;
+                } else if ch == '}' {
+                    depth -= 1;
+                }
+            }
+            last = idx;
+            if seen_open && depth <= 0 {
+                break;
+            }
+        }
+        last
+    };
+
+    let lo = start_idx.saturating_sub(radius);
+    let hi = (end_idx + radius).min(total.saturating_sub(1));
+    Ok(LineProbe {
+        total_lines: total,
+        start_line: lo + 1,
+        end_line: hi + 1,
+        lines: all_lines[lo..=hi].to_vec(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,10 +369,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
-        fs::write(dir.join("sub/b.rs"), "fn main() { println!(\"beta\"); }\n").unwrap();
+        fs::write(dir.join("sub/b.rs"), "pub fn helper() {\n    println!(\"beta\");\n}\n\nfn other() {}\n").unwrap();
+        fs::write(dir.join("sub/c.py"), "def greet():\n    return 'hi'\n\ndef bye():\n    return 'bye'\n").unwrap();
 
         let listed = list_dir(&dir, "/", false).unwrap();
         assert_eq!(listed, vec!["a.txt", "sub/"]);
+
+        let rec = list_recursive(&dir, "/", false).unwrap();
+        assert_eq!(rec, vec!["/a.txt", "/sub/b.rs", "/sub/c.py"]);
 
         let found = find_files(&dir, "*.rs", None).unwrap();
         assert_eq!(found, vec!["/sub/b.rs"]);
@@ -263,6 +386,14 @@ mod tests {
 
         let probed = probe_lines(&dir, "/a.txt", "2-3").unwrap();
         assert_eq!(probed.lines, vec!["beta", "gamma"]);
+
+        let rs_scope = probe_scope(&dir, "/sub/b.rs", "helper", 0).unwrap();
+        assert_eq!(rs_scope.start_line, 1);
+        assert_eq!(rs_scope.end_line, 3);
+
+        let py_scope = probe_scope(&dir, "/sub/c.py", "greet", 0).unwrap();
+        assert_eq!(py_scope.start_line, 1);
+        assert_eq!(py_scope.end_line, 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

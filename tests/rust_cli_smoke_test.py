@@ -58,6 +58,29 @@ def main():
         check("--parse-check parses @SCRIPT natively in Rust",
               p.returncode == 0 and "OK [C: test]" in p.stdout, p.stdout + p.stderr)
 
+        native_script = (
+            "@SCRIPT [CD: native smoke]\n"
+            "@WORKSPACE %s\n"
+            "@NEW_FILE /hello.py\n"
+            "def greet():\n"
+            "    return 'hi'\n"
+            "@END_NEW_FILE\n"
+            "@FILE /hello.py\n"
+            "@HUNK greet | change greeting\n"
+            "=== OLD ===\n"
+            "    return 'hi'\n"
+            "=== NEW ===\n"
+            "    return 'hello'\n"
+            "=== END ===\n"
+            "@PROBE /hello.py | Scope | greet\n"
+            "@GREP hello | in *.py\n"
+            "@LIST_RECURSIVE /\n"
+        ) % ws
+        p = subprocess.run([bin_path, "--native"], input=native_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @NEW_FILE/@HUNK/@PROBE Scope/@GREP/@LIST_RECURSIVE natively in Rust",
+              p.returncode == 0 and "return 'hello'" in p.stdout and "/hello.py" in p.stdout and "=== EXECUTION SCORECARD ===" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

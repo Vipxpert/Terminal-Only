@@ -1,0 +1,275 @@
+// /llm_harness/rust/crates/harness-cli/src/native.rs
+//! Native Rust `@SCRIPT` execution engine (M1c): executes read-only probes
+//! (`@LIST_DIR`, `@LIST_RECURSIVE`, `@FIND`, `@GREP`, `@PROBE`) and file edits
+//! (`@FILE`+`@HUNK`, `@NEW_FILE`, `@NEW_FILE from`, `@TEXT_REPLACE`, `@DELETE_FILE`,
+//! `@RENAME`) directly without Python.
+
+use harness_core::hunk::{
+    apply_line_edits, apply_text_replace, apply_whole_line_hunk, write_atomic,
+};
+use harness_core::script::{parse_script, Directive, HunkBody};
+use harness_core::VERSION;
+use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from};
+use harness_fs::probe::{
+    find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn resolve_rel(ws: &Path, rel: &str) -> Result<PathBuf, String> {
+    let trimmed = rel.trim().trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return Err(format!("unsafe relative path: {rel}"));
+    }
+    Ok(ws.join(trimmed))
+}
+
+fn parse_grep_pattern(raw: &str) -> (String, bool, bool) {
+    let s = raw.trim();
+    if s.starts_with('/') {
+        if let Some(end) = s.rfind('/') {
+            if end > 0 {
+                let pat = &s[1..end];
+                let flags = &s[end + 1..];
+                return (pat.to_string(), true, flags.contains('i'));
+            }
+        }
+    }
+    (s.to_string(), false, false)
+}
+
+/// Execute a parsed `@SCRIPT` payload natively in Rust, writing formatted output to `out`.
+pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String> {
+    let script = parse_script(payload)?;
+    let title = script
+        .header
+        .as_ref()
+        .map(|h| format!("[{}: {}]", h.action_letters, h.title))
+        .unwrap_or_else(|| "[NATIVE]".to_string());
+
+    let mut ws = default_ws.to_path_buf();
+    for d in &script.directives {
+        if let Directive::Workspace(p) = d {
+            ws = PathBuf::from(p);
+        }
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!("=== llm_harness v{VERSION} (rust) | EXECUTING {title} ===\n"));
+    out.push_str(&format!("  Workspace: {}\n", ws.display()));
+
+    let mut current_file: Option<String> = None;
+    let mut scorecard: Vec<String> = Vec::new();
+    let trash_dir = ws.join(".git").join("llm_harness").join("trash");
+
+    for d in &script.directives {
+        match d {
+            Directive::Workspace(_) | Directive::Session { .. } => {}
+            Directive::ListDir { path, all } => {
+                let items = list_dir(&ws, path, *all)?;
+                out.push_str(&format!("\n=== LIST_DIR: {path} ===\n"));
+                for item in items {
+                    out.push_str(&format!("  {item}\n"));
+                }
+            }
+            Directive::ListRecursive { path, all } => {
+                let items = list_recursive(&ws, path, *all)?;
+                out.push_str(&format!("\n=== LIST_RECURSIVE: {path} ===\n"));
+                for item in items {
+                    out.push_str(&format!("  {item}\n"));
+                }
+            }
+            Directive::Find { pattern, filter } => {
+                let sub = filter
+                    .as_deref()
+                    .map(|f| f.trim().strip_prefix("in ").unwrap_or(f.trim()));
+                let hits = find_files(&ws, pattern, sub)?;
+                out.push_str(&format!("\n=== FIND: {pattern} ===\n"));
+                for h in hits {
+                    out.push_str(&format!("  {h}\n"));
+                }
+            }
+            Directive::Grep { pattern, filter } => {
+                let (pat, is_re, ci) = parse_grep_pattern(pattern);
+                let glob_vec: Vec<&str> = filter
+                    .as_deref()
+                    .map(|f| {
+                        f.trim()
+                            .strip_prefix("in ")
+                            .unwrap_or(f.trim())
+                            .split(',')
+                            .map(|g| g.trim())
+                            .filter(|g| !g.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let hits = grep_files(&ws, &pat, is_re, ci, &glob_vec)?;
+                out.push_str(&format!("\n=== GREP: {pattern} ===\n"));
+                for h in &hits {
+                    out.push_str(&format!("  {}:{}: {}\n", h.rel_path, h.line_no, h.line));
+                }
+                out.push_str(&format!("  ({} match(es))\n", hits.len()));
+            }
+            Directive::Probe { path, mode, arg } => {
+                let m = mode.trim();
+                let probe = if m.eq_ignore_ascii_case("Lines") {
+                    probe_lines(&ws, path, arg)?
+                } else if m.eq_ignore_ascii_case("Scope") {
+                    let (sym, rad) = match arg.split_once('|') {
+                        Some((s, r)) => (
+                            s.trim(),
+                            r.trim().trim_start_matches('+').parse::<usize>().unwrap_or(0),
+                        ),
+                        None => (arg.trim(), 0),
+                    };
+                    probe_scope(&ws, path, sym, rad)?
+                } else if m.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                    || m.eq_ignore_ascii_case("all")
+                {
+                    let spec = if arg.is_empty() {
+                        m.to_string()
+                    } else {
+                        format!("{m} | {arg}")
+                    };
+                    probe_lines(&ws, path, &spec)?
+                } else {
+                    return Err(format!("unsupported native @PROBE mode '{m}' for {path}"));
+                };
+                out.push_str(&format!(
+                    "\n=== FILE: {path} (Total: {}L | Lines {}-{}) ===\n",
+                    probe.total_lines, probe.start_line, probe.end_line
+                ));
+                for line in probe.lines {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            Directive::File(rel) => {
+                current_file = Some(rel.clone());
+            }
+            Directive::Hunk {
+                scope,
+                label,
+                old,
+                body,
+            } => {
+                let rel = current_file
+                    .as_deref()
+                    .ok_or_else(|| "@HUNK without preceding @FILE".to_string())?;
+                let target = resolve_rel(&ws, rel)?;
+                let content = fs::read_to_string(&target)
+                    .map_err(|e| format!("cannot read '{rel}': {e}"))?;
+                let replacement = match body {
+                    HunkBody::Replace(new_text) => new_text.clone(),
+                    HunkBody::LineEdits(edits) => {
+                        let old_lines: Vec<String> = old
+                            .replace("\r\n", "\n")
+                            .lines()
+                            .map(|l| l.to_string())
+                            .collect();
+                        apply_line_edits(&old_lines, edits)?.join("\n")
+                    }
+                };
+                let updated = apply_whole_line_hunk(&content, old, &replacement)?;
+                write_atomic(&target, updated.as_bytes())?;
+                scorecard.push(format!("  [OK] {rel} | Scope: {scope} | {label}"));
+            }
+            Directive::NewFile { path, content } => {
+                let target = resolve_rel(&ws, path)?;
+                if target.exists() {
+                    return Err(format!("@NEW_FILE target already exists: {path}"));
+                }
+                let mut body = content.clone();
+                if !body.is_empty() && !body.ends_with('\n') {
+                    body.push('\n');
+                }
+                write_atomic(&target, body.as_bytes())?;
+                scorecard.push(format!("  [OK] {path} | Create file"));
+            }
+            Directive::NewFileFrom {
+                path,
+                src,
+                start,
+                stop,
+            } => {
+                let n = apply_new_file_from(&ws, path, src, start, stop)?;
+                scorecard.push(format!("  [OK] {path} | Copied {n} line(s) from {src}"));
+            }
+            Directive::TextReplace { path, old, new } => {
+                let target = resolve_rel(&ws, path)?;
+                let content = fs::read_to_string(&target)
+                    .map_err(|e| format!("cannot read '{path}': {e}"))?;
+                let updated = apply_text_replace(&content, old, new)?;
+                write_atomic(&target, updated.as_bytes())?;
+                scorecard.push(format!("  [OK] {path} | Text replace"));
+            }
+            Directive::DeleteFile(path) => {
+                apply_file_delete(&ws, path, &trash_dir)?;
+                scorecard.push(format!("  [OK] {path} | Moved to recycle bin"));
+            }
+            Directive::Rename { from, to } => {
+                apply_file_rename(&ws, from, to)?;
+                scorecard.push(format!("  [OK] {from} -> {to} | Renamed"));
+            }
+            other => {
+                return Err(format!("directive not yet ported to --native: {other:?}"));
+            }
+        }
+    }
+
+    if !scorecard.is_empty() {
+        out.push_str("\n=== EXECUTION SCORECARD ===\n");
+        for line in scorecard {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executes_read_and_edit_script_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("harness-native-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let script = concat!(
+            "@SCRIPT [CD: native e2e]\n",
+            "@NEW_FILE /demo.py\n",
+            "def add(a, b):\n",
+            "    return a + b\n",
+            "@END_NEW_FILE\n",
+            "@FILE /demo.py\n",
+            "@HUNK add | multiply instead\n",
+            "=== OLD ===\n",
+            "    return a + b\n",
+            "=== NEW ===\n",
+            "    return a * b\n",
+            "=== END ===\n",
+            "@TEXT_REPLACE /demo.py\n",
+            "=== OLD ===\n",
+            "def add\n",
+            "=== NEW ===\n",
+            "def mul\n",
+            "=== END ===\n",
+            "@LIST_DIR /\n",
+            "@PROBE /demo.py | Scope | mul\n",
+            "@GREP return | in *.py\n",
+            "@RENAME /demo.py -> /math_ops.py\n",
+            "@DELETE_FILE /math_ops.py\n",
+        );
+
+        let out = execute_native(script, &dir).unwrap();
+        assert!(out.contains("=== EXECUTION SCORECARD ==="));
+        assert!(out.contains("def mul(a, b):"));
+        assert!(out.contains("return a * b"));
+        assert!(!dir.join("math_ops.py").exists());
+        assert!(dir.join(".git/llm_harness/trash/math_ops.py").is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

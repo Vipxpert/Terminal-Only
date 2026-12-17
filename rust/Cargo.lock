@@ -39,6 +39,7 @@ name = "harness-cli"
 version = "3.21.0"
 dependencies = [
  "harness-core",
+ "harness-fs",
 ]
 
 [[package]]
@@ -55,7 +56,10 @@ name = "harness-fs"
 version = "3.21.0"
 dependencies = [
  "globset",
+ "harness-core",
  "regex",
+ "serde",
+ "serde_json",
  "walkdir",
 ]
 

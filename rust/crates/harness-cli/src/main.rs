@@ -5,6 +5,8 @@
 //! `--parse-check`) and transparently delegates unported flags and stdin scripts
 //! to `harness.py` while M1-M4 modules are migrated incrementally.
 
+mod native;
+
 use harness_core::script::parse_script;
 use harness_core::state::merge_tokens_text;
 use harness_core::VERSION;
@@ -93,8 +95,28 @@ fn main() -> ExitCode {
         println!("  --version                          Print harness version");
         println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
         println!("  --parse-check                      Parse a @SCRIPT payload on stdin and report summary");
+        println!("  --native                           Execute read/edit @SCRIPT payload natively in Rust");
         println!("All other flags and stdin @SCRIPT runs delegate transparently to harness.py.");
         return ExitCode::SUCCESS;
+    }
+
+    if args.len() == 1 && args[0] == "--native" {
+        let mut buf = String::new();
+        if let Err(e) = io::stdin().read_to_string(&mut buf) {
+            eprintln!("llm_harness: stdin read error: {e}");
+            return ExitCode::from(1);
+        }
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match native::execute_native(&buf, &cwd) {
+            Ok(out) => {
+                print!("{out}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("NATIVE ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.first().map(|s| s.as_str()) == Some("--merge-tokens") {
