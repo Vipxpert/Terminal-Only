@@ -8,6 +8,21 @@ echo Starting llm_harness...
 set "LLM_HARNESS_PAUSE="
 echo %cmdcmdline% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && set "LLM_HARNESS_PAUSE=1"
 if /i "%~1"=="--install-only" set "LLM_INSTALL_ONLY=1"
+set "RUST_BIN="
+if exist "%USERPROFILE%\.llm_harness\bin\llm_harness.exe" set "RUST_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness.exe"
+if not defined RUST_BIN if exist "%~dp0rust\dist\windows-x86_64\llm_harness.exe" set "RUST_BIN=%~dp0rust\dist\windows-x86_64\llm_harness.exe"
+if defined RUST_BIN (
+    if "%~1"=="" (
+        "%RUST_BIN%" --ui
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
+    if /i "%~1"=="--ui" (
+        "%RUST_BIN%" %*
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
+)
 :: Comment (constraint): every step below runs python, and a double-clicked window closes the moment cmd exits, so a missing python, or the Store stub that answers to the name while no real Python is installed, must stop here with a message and a pause; without it the window vanished at once (seen 2026-12-05 on a PC part-way through moving to a machine-wide Python)
 python -c "import sys" >nul 2>&1
 if errorlevel 1 (
