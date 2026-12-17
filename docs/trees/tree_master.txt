@@ -235,7 +235,8 @@
             └── /src
                 ├── lib.rs
                     ├── queue() (L4-L4)
-                    └── terminal() (L5-L5)
+                    ├── terminal() (L5-L5)
+                    └── web() (L6-L6)
                 ├── terminal.rs
                     ├── CopyPolicy() (L9-L13)
                     ├── decide_copy_policy() (L16-L43)
@@ -246,7 +247,7 @@
                     └── tests() (L76-L106)
                         ├── wait_msg_never_auto_copies_even_when_terminal_focused() (L80-L97)
                         └── desk_preapproval_only_for_non_agent_yes_no_without_tty() (L100-L105)
-                └── queue.rs
+                ├── queue.rs
                     ├── DeskItem() (L11-L17)
                     ├── now_ms() (L19-L24)
                     ├── queue_dir() (L26-L32)
@@ -256,6 +257,20 @@
                     ├── check_wait_outcome() (L90-L97)
                     └── tests() (L82-L99)
                         └── enqueues_and_lists_desk_items() (L86-L98)
+                └── web.rs
+                    ├── UiSession() (L21-L27)
+                    ├── UiState() (L30-L41)
+                    ├── build_ui_state() (L44-L103)
+                    ├── export_static_bundle() (L106-L116)
+                    ├── generate_token() (L119-L127)
+                    ├── load_spa_html() (L129-L147)
+                    ├── send_http() (L149-L157)
+                    ├── handle_connection() (L160-L235)
+                        └── match() (L197-L234)
+                    ├── open_browser() (L237-L250)
+                    ├── serve_ui() (L253-L275)
+                    └── tests() (L278-L327)
+                        └── exports_static_bundle_and_serves_tokenized_api() (L284-L326)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     ├── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

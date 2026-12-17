@@ -107,8 +107,55 @@ fn main() -> ExitCode {
         println!("  --new-turn [<event>] [--last-only] Advance host prompt turn natively in Rust");
         println!("  --sessions                         List registered sessions natively in Rust");
         println!("  --notes                            List workspace notes natively in Rust");
+        println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
+        println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
         return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--ui") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut port: u16 = 0;
+        let mut lan = false;
+        let mut auto_open = true;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--port" && i + 1 < args.len() {
+                port = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            } else if args[i] == "--lan" {
+                lan = true;
+                i += 1;
+            } else if args[i] == "--no-open" {
+                auto_open = false;
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        if let Err(e) = harness_desk::web::serve_ui(&ws, port, lan, auto_open) {
+            eprintln!("UI SERVER ERROR: {e}");
+            return ExitCode::from(1);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--export-ui") {
+        let out_dir = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ui_dist"));
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match harness_desk::web::export_static_bundle(&cwd, &out_dir) {
+            Ok(()) => {
+                println!("Exported static UI data bundle to {}", out_dir.display());
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("EXPORT UI ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.iter().any(|a| a == "--new-turn") {

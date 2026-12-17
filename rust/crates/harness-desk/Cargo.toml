@@ -6,5 +6,7 @@ edition.workspace = true
 
 [dependencies]
 harness-core = { path = "../harness-core" }
+harness-git = { path = "../harness-git" }
+harness-rules = { path = "../harness-rules" }
 serde.workspace = true
 serde_json.workspace = true

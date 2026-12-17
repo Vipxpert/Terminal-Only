@@ -88,3 +88,6 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Flipped `llm_harness` stdin `@SCRIPT` dispatch to auto-native by default (set `LLM_HARNESS_NATIVE=off` only for legacy fallback).
 - Added `rust/build.cmd` (Windows) and `rust/build.sh` (Linux/macOS) to compile and install the standalone `llm_harness` binary into `~/.llm_harness/bin/`.
 - Added `rust/crates/harness-cli/tests/conformance.rs` exercising the full zero-Python lifecycle across all 7 workspace crates.
+
+## 2026-12-17 — M5d Native Rust Web UI Server & Phase 1 Exporter (`harness-desk::web`, `readme-roles`)
+- Implemented `rust/crates/harness-desk/src/web.rs` per `C004` / `docs/specs/web-ui.md`: Phase 1 `--export-ui <dir>` (`projects.json` + `homeData.js`) and Phase 2 `--ui [--port N] [--lan] [--no-open]` pure-stdlib `127.0.0.1` + bearer-token HTTP+JSON server serving `docs/prototypes/app_preview.html` with `/api/state` and `/api/desk/deny` plus auto browser open.

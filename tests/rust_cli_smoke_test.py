@@ -164,6 +164,12 @@ def main():
               p.returncode == 0 and "[PONG]" in p.stdout and "[GOAL SET]" in p.stdout and "=== SESSIONS (" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        exp_dir = os.path.join(ws, "ui_out")
+        p = subprocess.run([bin_path, "--export-ui", exp_dir], cwd=ws, capture_output=True, text=True, env=env, timeout=15)
+        check("--export-ui writes Phase 1 projects.json and homeData.js natively in Rust",
+              p.returncode == 0 and os.path.isfile(os.path.join(exp_dir, "projects.json")) and os.path.isfile(os.path.join(exp_dir, "homeData.js")),
+              p.stdout + p.stderr)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",
