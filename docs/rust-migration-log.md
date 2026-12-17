@@ -24,14 +24,14 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ### Skipped Conversions & Behavioral Nuances (to resolve in M1b — M4)
 1. **`merge_tokens_text()` JSON indentation & ASCII escaping:**
    - Python uses `json.dumps(..., ensure_ascii=True, indent=1, sort_keys=True)`. Rust's `serde_json::to_string_pretty()` uses 2-space indent and UTF-8 output (keys are sorted via `BTreeMap`). If byte-for-byte diff parity with Python's 1-space indent matters, switch to a custom `serde_json::ser::PrettyFormatter::with_indent(b" ")`.
-2. **`@HUNK` elided middle (`=== ... ===`), `@TEXT_REPLACE`, and `@NEW_FILE ... from /old`:**
-   - `harness-core::script` parses standard `@HUNK` (`=== OLD ===` / `=== NEW ===` / `=== LINE EDITS ===` / `=== END ===`) and plain `@NEW_FILE`, but does **not** yet parse elided-middle `=== ... ===` hunks, `@TEXT_REPLACE` blocks, `@NEW_FILE /new from /old | start | stop`, or `@REDO`. Currently these fall through to `harness.py`.
+2. **`@HUNK` elided middle (`=== ... ===`), `@TEXT_REPLACE`, and `@NEW_FILE ... from /old` (DONE in M1b):**
+   - Ported to `harness-core::hunk` (`apply_whole_line_hunk` elided-middle + `apply_text_replace`), `harness-core::script` (`@TEXT_REPLACE`, `@NEW_FILE from`, `@REDO`), and `harness-fs::edit` (`apply_new_file_from`, `apply_file_delete`, `apply_file_rename`, `UndoSnapshot`).
 3. **`@PROBE | Scope` and `@PROBE | Refs` and `@PROBE | Tree`:**
    - Only `@PROBE | Lines` is implemented in `harness-fs::probe`. Language-aware symbol/scope extraction (`Scope`, `Refs`) and `Tree` probes remain in `harness.py` until M1b/M2.
 4. **`.gitignore` filtering in `harness-fs::probe`:**
    - `list_dir`, `find_files`, and `grep_files` skip hardcoded noise dirs (`.git`, `node_modules`, `target`, `__pycache__`, `.venv`, `venv`) rather than full `.gitignore` rule evaluation (can add the `ignore` crate in M1b for full `.gitignore` parity).
-5. **Windows `write_atomic()` rename semantics:**
-   - `std::fs::rename` on Windows can fail if the target already exists or is briefly locked by AV/indexers (`tests/write_retry_test.py` tests retry logic in `harness.py`). M1b should add retry-with-backoff and replace-existing semantics on Windows.
+5. **Windows `write_atomic()` rename semantics (DONE in M1b):**
+   - Added 5-attempt retry-with-backoff + `#[cfg(windows)]` replace-existing fallback in `harness-core::hunk::write_atomic()`.
 6. **Directives still delegated to `harness.py`:**
    - All stdin `@SCRIPT` execution (end-to-end runner, scope enforcement, undo journal, footer, layered rules, git gate, trust checkpoints, desk proxy, swarm, web UI) still delegates to `harness.py` via `delegate_to_python()`.
 7. **`@VERDICT` / `@CAMPAIGN` tracking not yet attached to `harness.py` symbols:**

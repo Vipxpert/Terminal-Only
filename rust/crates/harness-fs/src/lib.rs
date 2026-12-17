@@ -2,4 +2,5 @@
 //! Filesystem inspection primitives (`@LIST_DIR`, `@FIND`, `@GREP`, `@PROBE | Lines`)
 //! for `llm_harness`.
 
+pub mod edit;
 pub mod probe;

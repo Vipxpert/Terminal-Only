@@ -102,6 +102,55 @@ pub fn apply_whole_line_hunk(
         return Err("OLD block is empty".to_string());
     }
 
+    // Support elided-middle hunks (`=== ... ===` separating head and tail anchors).
+    if let Some(elide_pos) = old_lines.iter().position(|l| l.trim() == "=== ... ===") {
+        let head = &old_lines[..elide_pos];
+        let tail = &old_lines[elide_pos + 1..];
+        if head.is_empty() || tail.is_empty() {
+            return Err("elided hunk requires non-empty anchor lines before and after '=== ... ==='".to_string());
+        }
+        let mut head_hits = Vec::new();
+        if src_lines.len() >= head.len() {
+            for s in 0..=(src_lines.len() - head.len()) {
+                if src_lines[s..s + head.len()] == *head {
+                    head_hits.push(s);
+                }
+            }
+        }
+        if head_hits.is_empty() {
+            return Err("MISMATCH: elided hunk head anchor not found".to_string());
+        }
+        if head_hits.len() > 1 {
+            return Err(format!("AMBIGUOUS: elided hunk head matched {} times", head_hits.len()));
+        }
+        let start = head_hits[0];
+        let search_from = start + head.len();
+        let mut tail_hits = Vec::new();
+        if src_lines.len() >= search_from + tail.len() {
+            for s in search_from..=(src_lines.len() - tail.len()) {
+                if src_lines[s..s + tail.len()] == *tail {
+                    tail_hits.push(s);
+                }
+            }
+        }
+        if tail_hits.is_empty() {
+            return Err("MISMATCH: elided hunk tail anchor not found after head".to_string());
+        }
+        if tail_hits.len() > 1 {
+            return Err(format!("AMBIGUOUS: elided hunk tail matched {} times after head", tail_hits.len()));
+        }
+        let end = tail_hits[0] + tail.len();
+        let mut out: Vec<&str> = Vec::with_capacity(src_lines.len() + new_lines.len());
+        out.extend_from_slice(&src_lines[..start]);
+        out.extend_from_slice(&new_lines);
+        out.extend_from_slice(&src_lines[end..]);
+        let mut joined = out.join(eol);
+        if trailing_nl && !joined.is_empty() {
+            joined.push_str(eol);
+        }
+        return Ok(joined);
+    }
+
     let mut matches = Vec::new();
     if src_lines.len() >= old_lines.len() {
         for start in 0..=(src_lines.len() - old_lines.len()) {
@@ -131,7 +180,23 @@ pub fn apply_whole_line_hunk(
     }
 }
 
-/// Write `data` atomically via a sibling temporary file + rename.
+/// Apply `@TEXT_REPLACE`: exact unique substring replacement (refuses 0 or >1 matches).
+pub fn apply_text_replace(content: &str, old_text: &str, new_text: &str) -> Result<String, String> {
+    if old_text.is_empty() {
+        return Err("TEXT_REPLACE OLD text is empty".to_string());
+    }
+    let count = content.matches(old_text).count();
+    match count {
+        0 => Err("MISMATCH: @TEXT_REPLACE target not found".to_string()),
+        1 => Ok(content.replacen(old_text, new_text, 1)),
+        k => Err(format!(
+            "AMBIGUOUS: @TEXT_REPLACE target matched {k} times; include more surrounding text"
+        )),
+    }
+}
+
+/// Write `data` atomically via a sibling temporary file + rename (with retry-with-backoff
+/// and Windows replace-existing fallback for AV/indexer file locks).
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -144,10 +209,27 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         std::process::id()
     ));
     fs::write(&tmp, data).map_err(|e| format!("write temp failed: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("rename failed: {e}")
-    })
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                #[cfg(windows)]
+                if path.exists() {
+                    let _ = fs::remove_file(path);
+                    if fs::rename(&tmp, path).is_ok() {
+                        return Ok(());
+                    }
+                }
+                last_err = Some(e);
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(15 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(format!("rename failed: {}", last_err.unwrap()))
 }
 
 #[cfg(test)]
@@ -180,5 +262,27 @@ mod tests {
     fn refuses_ambiguous_hunk() {
         let src = "x\ny\nx\n";
         assert!(apply_whole_line_hunk(src, "x", "z").unwrap_err().contains("AMBIGUOUS"));
+    }
+
+    #[test]
+    fn applies_elided_middle_hunk() {
+        let src = "a\nstart\nmid1\nmid2\nend\nb\n";
+        let old = "start\n=== ... ===\nend";
+        let out = apply_whole_line_hunk(src, old, "REPLACED").unwrap();
+        assert_eq!(out, "a\nREPLACED\nb\n");
+    }
+
+    #[test]
+    fn refuses_ambiguous_or_missing_elided_hunk() {
+        let src = "start\nmid\nstart\nend\n";
+        assert!(apply_whole_line_hunk(src, "start\n=== ... ===\nend", "X").unwrap_err().contains("AMBIGUOUS"));
+        assert!(apply_whole_line_hunk(src, "nope\n=== ... ===\nend", "X").unwrap_err().contains("MISMATCH"));
+    }
+
+    #[test]
+    fn applies_and_guards_text_replace() {
+        assert_eq!(apply_text_replace("alpha beta gamma", "beta", "BETA").unwrap(), "alpha BETA gamma");
+        assert!(apply_text_replace("a b a", "a", "x").unwrap_err().contains("AMBIGUOUS"));
+        assert!(apply_text_replace("a b", "z", "x").unwrap_err().contains("MISMATCH"));
     }
 }

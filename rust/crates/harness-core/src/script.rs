@@ -30,6 +30,21 @@ pub enum Directive {
         body: HunkBody,
     },
     NewFile { path: String, content: String },
+    NewFileFrom {
+        path: String,
+        src: String,
+        start: String,
+        stop: String,
+    },
+    TextReplace {
+        path: String,
+        old: String,
+        new: String,
+    },
+    Redo {
+        num: u64,
+        corrections: Vec<(String, String)>,
+    },
     DeleteFile(String),
     Rename { from: String, to: String },
     Run(String),
@@ -180,26 +195,109 @@ pub fn parse_script(input: &str) -> Result<Script, String> {
                 body,
             });
         } else if let Some(rest) = trimmed.strip_prefix("@NEW_FILE ") {
+            let rest_t = rest.trim();
+            if let Some((dst, tail)) = rest_t.split_once(" from ") {
+                let parts: Vec<&str> = tail.split('|').map(|s| s.trim()).collect();
+                let src = parts.first().copied().unwrap_or("").to_string();
+                let start = parts.get(1).copied().unwrap_or("").to_string();
+                let stop = parts.get(2).copied().unwrap_or("").to_string();
+                directives.push(Directive::NewFileFrom {
+                    path: dst.trim().to_string(),
+                    src,
+                    start,
+                    stop,
+                });
+                i += 1;
+            } else {
+                let path = rest_t.to_string();
+                i += 1;
+                let mut buf = Vec::new();
+                let mut closed = false;
+                while i < lines.len() {
+                    if lines[i].trim() == "@END_NEW_FILE" {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    buf.push(unescape_unicode_tokens(lines[i]));
+                    i += 1;
+                }
+                if !closed {
+                    return Err(format!("unclosed @NEW_FILE '{path}'"));
+                }
+                directives.push(Directive::NewFile {
+                    path,
+                    content: buf.join("\n") + "\n",
+                });
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("@TEXT_REPLACE ") {
             let path = rest.trim().to_string();
             i += 1;
-            let mut buf = Vec::new();
+            let mut old_lines = Vec::new();
+            let mut new_lines = Vec::new();
+            let mut mode = 0u8;
             let mut closed = false;
             while i < lines.len() {
-                if lines[i].trim() == "@END_NEW_FILE" {
+                let l = lines[i];
+                let t = l.trim();
+                if t == "=== OLD ===" || t == "---" {
+                    mode = 1;
+                } else if t == "=== NEW ===" || t == "+++" {
+                    mode = 2;
+                } else if t == "=== END ===" || (t == "===" && mode == 2) {
                     closed = true;
                     i += 1;
                     break;
+                } else if mode == 1 {
+                    old_lines.push(unescape_unicode_tokens(l));
+                } else if mode == 2 {
+                    new_lines.push(unescape_unicode_tokens(l));
                 }
-                buf.push(unescape_unicode_tokens(lines[i]));
                 i += 1;
             }
             if !closed {
-                return Err(format!("unclosed @NEW_FILE '{path}'"));
+                return Err(format!("unclosed @TEXT_REPLACE '{path}'"));
             }
-            directives.push(Directive::NewFile {
+            directives.push(Directive::TextReplace {
                 path,
-                content: buf.join("\n") + "\n",
+                old: old_lines.join("\n"),
+                new: new_lines.join("\n"),
             });
+        } else if let Some(rest) = trimmed.strip_prefix("@REDO ") {
+            let num: u64 = rest
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid @REDO script number: {rest}"))?;
+            i += 1;
+            let mut corrections = Vec::new();
+            while i < lines.len() && lines[i].trim() == "--- [OLD TEXT] ---" {
+                i += 1;
+                let mut old_l = Vec::new();
+                let mut new_l = Vec::new();
+                let mut in_new = false;
+                let mut closed = false;
+                while i < lines.len() {
+                    let l = lines[i];
+                    let t = l.trim();
+                    if t == "+++ [NEW TEXT] +++" {
+                        in_new = true;
+                    } else if t == "=== [END TEXT] ===" {
+                        closed = true;
+                        i += 1;
+                        break;
+                    } else if in_new {
+                        new_l.push(l);
+                    } else {
+                        old_l.push(l);
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return Err(format!("unclosed @REDO {num} correction block"));
+                }
+                corrections.push((old_l.join("\n"), new_l.join("\n")));
+            }
+            directives.push(Directive::Redo { num, corrections });
         } else if trimmed == "@RUN_BLOCK" {
             i += 1;
             let mut buf = Vec::new();
@@ -353,5 +451,21 @@ world
         let parsed = parse_script(src).unwrap();
         assert_eq!(parsed.header.as_ref().unwrap().action_letters, "CG");
         assert_eq!(parsed.directives.len(), 4);
+    }
+
+    #[test]
+    fn parses_text_replace_new_file_from_and_redo() {
+        let src = concat!(
+            "@TEXT_REPLACE /README.md\n",
+            "=== OLD ===\nfoo\n=== NEW ===\nbar\n=== END ===\n",
+            "@NEW_FILE /copy.py from /orig.py | 1 | 10\n",
+            "@REDO 42\n",
+            "--- [OLD TEXT] ---\nbad\n+++ [NEW TEXT] +++\ngood\n=== [END TEXT] ===\n"
+        );
+        let parsed = parse_script(src).unwrap();
+        assert_eq!(parsed.directives.len(), 3);
+        assert!(matches!(&parsed.directives[0], Directive::TextReplace { path, old, new } if path == "/README.md" && old == "foo" && new == "bar"));
+        assert!(matches!(&parsed.directives[1], Directive::NewFileFrom { path, src, start, stop } if path == "/copy.py" && src == "/orig.py" && start == "1" && stop == "10"));
+        assert!(matches!(&parsed.directives[2], Directive::Redo { num: 42, corrections } if corrections == &[("bad".to_string(), "good".to_string())]));
     }
 }
