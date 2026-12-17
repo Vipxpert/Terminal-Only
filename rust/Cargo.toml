@@ -10,7 +10,6 @@ members = [
 [workspace.package]
 version = "3.21.0"
 edition = "2021"
-license = "MIT"
 
 [workspace.dependencies]
 globset = "0.4"

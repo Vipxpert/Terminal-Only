@@ -1,0 +1,70 @@
+# /llm_harness/tests/rust_cli_smoke_test.py
+"""M0 smoke test for the Rust Strangler-Fig CLI (llm_harness): verifies native --version, --help, --merge-tokens, --parse-check, and transparent fallback delegation to harness.py."""
+import json, os, subprocess, sys, tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print("%s %s" % ("PASS" if ok else "FAIL", name))
+    if not ok and detail:
+        print("    " + str(detail)[:800])
+
+
+def find_bin():
+    for cand in (
+        os.environ.get("LLM_HARNESS_BIN"),
+        "/tmp/cargo-target/debug/llm_harness",
+        os.path.join(REPO, "rust", "target", "debug", "llm_harness"),
+        os.path.join(REPO, "rust", "target", "debug", "llm_harness.exe"),
+    ):
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def main():
+    bin_path = find_bin()
+    if not bin_path:
+        print("SKIP rust binary not built (set LLM_HARNESS_BIN or run cargo build)")
+        return 0
+    env = dict(os.environ, LLM_HARNESS_PY=os.path.join(REPO, "harness.py"), LLM_HARNESS_FETCH="off")
+    for k in list(env):
+        if k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE")):
+            env.pop(k, None)
+
+    p = subprocess.run([bin_path, "--version"], capture_output=True, text=True, env=env, timeout=15)
+    check("--version runs natively in Rust", p.returncode == 0 and "llm_harness v3." in p.stdout, p.stdout + p.stderr)
+
+    p = subprocess.run([bin_path, "--help"], capture_output=True, text=True, env=env, timeout=15)
+    check("--help runs natively in Rust", p.returncode == 0 and "Rust Strangler Fig CLI" in p.stdout, p.stdout + p.stderr)
+
+    with tempfile.TemporaryDirectory() as ws:
+        b = os.path.join(ws, "b.json")
+        o = os.path.join(ws, "o.json")
+        t = os.path.join(ws, "t.json")
+        open(b, "w").write(json.dumps({"buckets": {"a": {"tokens": 10, "pastes": 1, "chars": 40}}}))
+        open(o, "w").write(json.dumps({"buckets": {"a": {"tokens": 15, "pastes": 2, "chars": 60}}}))
+        open(t, "w").write(json.dumps({"buckets": {"a": {"tokens": 12, "pastes": 1, "chars": 48}, "b": {"tokens": 5, "pastes": 1, "chars": 20}}}))
+        p = subprocess.run([bin_path, "--merge-tokens", b, o, t], capture_output=True, text=True, env=env, timeout=15)
+        merged = (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else {}).get("buckets") or {}
+        check("--merge-tokens merges 3-way token counts natively in Rust",
+              p.returncode == 0 and merged.get("a", {}).get("tokens") == 17 and merged.get("b", {}).get("tokens") == 5, p.stdout + p.stderr)
+
+        sample = "@SCRIPT [C: test]\n@SESSION s1 | aim\n@LIST_DIR /\n"
+        p = subprocess.run([bin_path, "--parse-check"], input=sample, capture_output=True, text=True, env=env, timeout=15)
+        check("--parse-check parses @SCRIPT natively in Rust",
+              p.returncode == 0 and "OK [C: test]" in p.stdout, p.stdout + p.stderr)
+
+        p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
+        check("unported stdin @SCRIPT delegates transparently to harness.py",
+              p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])
+
+    print("rust cli smoke: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+    return 0 if all(RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

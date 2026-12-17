@@ -3,6 +3,7 @@
 
 pub mod hunk;
 pub mod script;
+pub mod session;
 pub mod state;
 
 pub const VERSION: &str = "3.21";

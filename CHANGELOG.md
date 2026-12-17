@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M0 complete + `harness-core::session`)**: verified the Cargo workspace (`llm-harness-rust-dev` Docker image: `rust:1-bookworm` + `python3` + `git`), added M0 black-box CLI smoke suite (`tests/rust_cli_smoke_test.py`), cleaned Cargo manifest warnings, and implemented `harness-core::session` (user-owned portable session manifests with two-level `portable_sessions` `on`/`redact`/`off` privacy config and portable `work_mode` `solo`/`collab` default + per-machine override).
+
 - **Sessions — user-owned portable session manifests**: separated portable user-owned session identity (`.llm_harness/sessions/<name>.json`, git-tracked and keyed by user via `@GIT_ACCOUNT` / `git user.email` / `LLM_HARNESS_USER`) from machine-local runtime state (`.git/llm_harness/sessions.json` scope locks, host IDs, `layer_pos`, trust branches); `@UNCLAIM` and `@SPLIT` publish portable unclaimed manifests (recording last machine and dirty file count), `--handshake` / `--new-turn` / footers auto-offer only the current user's unclaimed sessions across machines, claiming from another machine prints `MOVED MACHINE` (plus uncommitted-file warning and handoff commits), and `@SESSION_END` deletes the portable manifest.
 
 - **Auto-shell session ops — desk routing without explicit `@SESSION`**: session operations such as `@UNCLAIM` sent from an auto-shell chat that omits `@SESSION` (relying on `host_session_id()`) now route to the desk tab instead of refusing outright, and `desk_script()` injects `@SESSION <session>` when missing so the desk runs them under the right session.
