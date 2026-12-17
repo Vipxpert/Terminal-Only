@@ -89,6 +89,12 @@ def main():
               p.returncode == 0 and "=== TREE CHECK:" in p.stdout and "greet()" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        note_script = "@SCRIPT [N: native notes]\n@WORKSPACE %s\n@NOTE_ADD own | Todo: finish M2b\n@NOTE_REMOVE N001\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=note_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @NOTE_ADD and @NOTE_REMOVE natively in Rust",
+              p.returncode == 0 and "[NOTE ADDED] N001" in p.stdout and "[NOTE REMOVED] N001" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

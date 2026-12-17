@@ -1,0 +1,11 @@
+# /llm_harness/rust/crates/harness-rules/Cargo.toml
+[package]
+name = "harness-rules"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+harness-core = { path = "../harness-core" }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true

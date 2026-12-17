@@ -13,6 +13,7 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
 };
+use harness_rules::notes::{add_note, remove_note};
 use harness_tree::check::check_tree;
 use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
 use harness_tree::symbols::sync_file_symbols;
@@ -283,6 +284,22 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             Directive::Rename { from, to } => {
                 apply_file_rename(&ws, from, to)?;
                 scorecard.push(format!("  [OK] {from} -> {to} | Renamed"));
+            }
+            Directive::NoteAdd(rest) => {
+                let (owner, body) = match rest.split_once('|') {
+                    Some((o, b)) => (o.trim(), b.trim()),
+                    None => ("user", rest.trim()),
+                };
+                let note = add_note(&ws, owner, body)?;
+                out.push_str(&format!("  [NOTE ADDED] {}\n", note.id));
+            }
+            Directive::NoteRemove(id) => {
+                let removed = remove_note(&ws, id)?;
+                if removed {
+                    out.push_str(&format!("  [NOTE REMOVED] {}\n", id.trim()));
+                } else {
+                    out.push_str(&format!("  [NOTE NOT FOUND] {}\n", id.trim()));
+                }
             }
             other => {
                 return Err(format!("directive not yet ported to --native: {other:?}"));

@@ -55,3 +55,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M2a Architecture Tree Engine (`harness-tree`, `readme-roles`)
 - Added `rust/crates/harness-tree` (`parser.rs`, `check.rs`, `symbols.rs`) implementing `@TREE check`, `@TREE fix` (Unicode-to-ASCII connector normalization), `@TREE sync` (multi-language symbol extraction preserving existing `(description)` comments), and `@PROBE | Tree`.
 - Wired `@TREE` and `@PROBE | Tree` into `harness-cli --native`; verified with 19/19 `cargo test` and 7/7 `tests/rust_cli_smoke_test.py`.
+
+## 2026-12-17 — M2b Rules, Notes, KB, Layered Rules & Verdicts (`harness-rules`, `readme-roles`)
+- Added `rust/crates/harness-rules` (`notes.rs`, `kb.rs`, `layered.rs`, `verdicts.rs`) implementing `.llm_harness/notes.md` parsing/mutation (`@NOTE_ADD`, `@NOTE_REMOVE`), `knowledge/*.txt` strict validation & search (`@KB`), snapshot-resolved grouped-aspect layered rules with non-clobbering cross-skill fan-out (`@RULE_GO`), and fingerprinted campaign `@VERDICT` staleness tracking.
+- Wired `@NOTE_ADD` and `@NOTE_REMOVE` into `harness-cli --native`.

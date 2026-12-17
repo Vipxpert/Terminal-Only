@@ -86,7 +86,7 @@
                     ├── execute_native() (L42-L228)
                     └── tests() (L231-L275)
                         └── executes_read_and_edit_script_end_to_end() (L235-L274)
-        └── /harness-tree
+        ├── /harness-tree
             └── /src
                 ├── parser.rs
                     ├── TreeLine() (L5-L13)
@@ -112,6 +112,54 @@
                     ├── check() (L5-L5)
                     ├── parser() (L6-L6)
                     └── symbols() (L7-L7)
+        └── /harness-rules
+            └── /src
+                ├── lib.rs
+                    ├── kb() (L4-L4)
+                    ├── layered() (L5-L5)
+                    ├── notes() (L6-L6)
+                    └── verdicts() (L7-L7)
+                ├── notes.rs
+                    ├── Note() (L10-L14)
+                    ├── parse_notes() (L17-L31)
+                    ├── format_notes() (L33-L43)
+                    ├── next_note_id() (L45-L52)
+                    ├── add_note() (L54-L66)
+                    ├── remove_note() (L68-L79)
+                    └── tests() (L82-L109)
+                        └── adds_parses_and_removes_workspace_notes() (L86-L108)
+                ├── kb.rs
+                    ├── KbEntry() (L9-L14)
+                    ├── parse_kb_file() (L29-L85)
+                    ├── validate_kb_entry() (L88-L114)
+                    ├── search_kb() (L117-L159)
+                    └── tests() (L162-L185)
+                        └── parses_validates_and_searches_kb_entries() (L166-L184)
+                ├── layered.rs
+                    ├── ExitTarget() (L9-L17)
+                    ├── RuleExit() (L20-L24)
+                    ├── RuleLayer() (L27-L31)
+                    ├── LayeredRule() (L34-L37)
+                    ├── LayeredState() (L40-L44)
+                    ├── AspectOption() (L48-L52)
+                    ├── LayeredState() (L54-L169)
+                        ├── cursor() (L55-L57)
+                        ├── snapshot_aspect() (L60-L81)
+                        ├── apply_aspect_choices() (L85-L102)
+                        └── apply_target() (L106-L168)
+                    └── tests() (L172-L243)
+                        └── resolves_multi_match_aspect_snapshot_and_preserves_deeper_fanout() (L176-L242)
+                └── verdicts.rs
+                    ├── Verdict() (L11-L15)
+                    ├── VerdictStore() (L18-L20)
+                    ├── fingerprint_text() (L23-L30)
+                    ├── VerdictStore() (L32-L63)
+                        ├── load() (L33-L38)
+                        ├── save() (L40-L44)
+                        ├── set() (L46-L55)
+                        └── is_stale() (L57-L62)
+                    └── tests() (L66-L76)
+                        └── records_verdicts_and_detects_staleness() (L70-L75)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     └── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)
