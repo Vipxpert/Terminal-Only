@@ -2021,9 +2021,14 @@ def drain_console(fi):
     except Exception:
         pass
 
-def ask_console(prompt):
+def ask_console(prompt, yes_no=True):
     """Ask the person at the terminal while the script itself arrives on stdin; None when no one is there (output captured, no console, or prompts turned off)."""
-    if os.environ.get("LLM_HARNESS_NO_PROMPT") or agent_mode() or not os.isatty(1):
+    if os.environ.get("LLM_HARNESS_NO_PROMPT") or agent_mode():
+        return None
+    if not os.isatty(1):
+        # Comment (decision): desk_act runs user-approved ('y') scripts with stdout=PIPE so output streams inside the desk tab; pressing 'y' in the desk tab IS the user's terminal confirmation for yes/no directives (@TAKEOVER, @ROLE, @ATTACH, @PEER, @STEWARD, etc.), whereas free-text prompts (URL, R/U/E) still need a real tty (2026-12-17)
+        if yes_no and os.environ.get("LLM_HARNESS_DESK_APPROVED") == "1":
+            return "y"
         return None
     was_tracking = bool(TTY_FOCUS.get("active"))
     if was_tracking:
@@ -2053,7 +2058,7 @@ def journal_entries(start, session):
 
 def repaste_choice(rid, session):
     """R(eplay), U(ndo) or E(xecute again) for a pasted script that already ran, asked at the terminal; R when no one can answer."""
-    ans = ask_console("\nThis script already ran: [%s]%s.\n  [R] replay its saved output   (Enter = R)\n  [U] undo it, and everything this chat did after it\n  [E] execute it again\n> " % (rid, " (chat %s)" % session if session else ""))
+    ans = ask_console("\nThis script already ran: [%s]%s.\n  [R] replay its saved output   (Enter = R)\n  [U] undo it, and everything this chat did after it\n  [E] execute it again\n> " % (rid, " (chat %s)" % session if session else ""), yes_no=False)
     ans = (ans or "R")[:1].upper()
     return ans if ans in ("R", "U", "E") else "R"
 
@@ -4712,7 +4717,7 @@ def run_command(cmd, timeout, shell, explicit=True):
 
 
 # Comment (decision): these describe one harness run (the desk's colour, the chat it ran for, its label, a review's key), not the user's setup; a test suite started by a @RUN from the desk inherited them, printed in colour and took itself for a desk run, so five checks failed that pass at a plain terminal (2026-12-15)
-RUN_OWN_ENV = ("LLM_HARNESS_COLOR", "LLM_HARNESS_DESK_SESSION", "LLM_HARNESS_RUN_LABEL", "LLM_HARNESS_CONSOLE_RUN", "LLM_HARNESS_DESK_HOST", "LLM_HARNESS_REVIEW_CHOICE", "LLM_HARNESS_NO_COPY", "LLM_HARNESS_DESK_PARENT", "LLM_HARNESS_NO_RECORD")
+RUN_OWN_ENV = ("LLM_HARNESS_COLOR", "LLM_HARNESS_DESK_SESSION", "LLM_HARNESS_RUN_LABEL", "LLM_HARNESS_CONSOLE_RUN", "LLM_HARNESS_DESK_HOST", "LLM_HARNESS_REVIEW_CHOICE", "LLM_HARNESS_NO_COPY", "LLM_HARNESS_DESK_PARENT", "LLM_HARNESS_NO_RECORD", "LLM_HARNESS_DESK_APPROVED")
 
 
 def run_env():
@@ -7106,10 +7111,10 @@ def ask_chat_link(name):
     # Comment (decision): a chat a host app runs (Claude Code, OpenCode) has no web page to paste, and its host session id already names it in listings, so the user running that chat's script at the terminal is not asked
     if valid_link(rec.get("link")) or rec.get("link_skipped") or rec.get("host_session_id"):
         return
-    ans = ask_console("\nThis chat (session %s) needs its URL.\n  What this is: the URL is just a piece of text, the web page link of this chat. The harness only stores it on this machine so other chats can point you back to this page if you lose it. Nothing is opened or sent anywhere.\nPaste the URL from the browser's address bar, or type n to skip (you can add it later with @CHAT_LINK <URL>): " % name)
+    ans = ask_console("\nThis chat (session %s) needs its URL.\n  What this is: the URL is just a piece of text, the web page link of this chat. The harness only stores it on this machine so other chats can point you back to this page if you lose it. Nothing is opened or sent anywhere.\nPaste the URL from the browser's address bar, or type n to skip (you can add it later with @CHAT_LINK <URL>): " % name, yes_no=False)
     tries = 1
     while ans is not None and not _link_cancelled(ans) and not valid_link(ans) and tries < 5:
-        ans = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to skip: ")
+        ans = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to skip: ", yes_no=False)
         tries += 1
     if ans is None:
         return
@@ -7133,7 +7138,7 @@ def set_chat_link(name, address):
     print("\n=== CHAT LINK ===")
     if not address:
         print("  current: %s" % (old or "none"))
-        address = ask_console("\nPaste the new URL%s, or type n to cancel. (The URL is just a piece of text: the web page link of this chat, kept on this machine so you can find the page again.): " % (" (Enter keeps the current one)" if old else ""))
+        address = ask_console("\nPaste the new URL%s, or type n to cancel. (The URL is just a piece of text: the web page link of this chat, kept on this machine so you can find the page again.): " % (" (Enter keeps the current one)" if old else ""), yes_no=False)
         if _link_cancelled(address):
             print("  [CANCELLED] nothing changed")
             return
@@ -7145,7 +7150,7 @@ def set_chat_link(name, address):
             return
         tries = 1
         while address is not None and not valid_link(address) and tries < 5:
-            address = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to cancel: ")
+            address = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to cancel: ", yes_no=False)
             if _link_cancelled(address):
                 print("  [CANCELLED] nothing changed")
                 return
@@ -11212,8 +11217,11 @@ def desk_act(item, key, stdout=None, choice=None, progress=None):
         if item.get("console"):
             env["LLM_HARNESS_CONSOLE_RUN"] = "1"
         env.pop("LLM_HARNESS_DESK_HOST", None)
+        env.pop("LLM_HARNESS_DESK_APPROVED", None)
         if item.get("argv") and item.get("host"):
             env["LLM_HARNESS_DESK_HOST"] = item["host"]
+        elif not item.get("argv"):
+            env["LLM_HARNESS_DESK_APPROVED"] = "1"
         if choice:
             # Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.update({"LLM_HARNESS_REVIEW_CHOICE": choice, "LLM_HARNESS_RUN_LABEL": "the chat's script %s (%s), answered with %s in its desk tab" % (item.get("id"), " ".join(item.get("argv") or []), choice)})

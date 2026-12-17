@@ -129,6 +129,36 @@ def run():
         print("PASS SINCE THE HANDOFF prints oneline commit subjects inline")
         checks += 1
 
+        # 6. Desk-approved yes/no confirmation works when stdout is piped (not a tty), while free-text and agent_mode still refuse
+        old_isatty = os.isatty
+        try:
+            os.isatty = lambda fd: False
+            os.environ.pop("LLM_HARNESS_AGENT", None)
+            os.environ.pop("LLM_HARNESS_NO_PROMPT", None)
+            os.environ["LLM_HARNESS_DESK_APPROVED"] = "1"
+            assert hh.ask_console("Proceed? ") == "y", "desk-approved yes/no ask_console should return 'y'"
+            assert hh.ask_console("Paste URL: ", yes_no=False) is None, "desk-approved free-text ask_console must stay None"
+            assert "LLM_HARNESS_DESK_APPROVED" not in hh.run_env(), "run_env must strip LLM_HARNESS_DESK_APPROVED"
+            os.environ["LLM_HARNESS_AGENT"] = "antigravity"
+            assert hh.ask_console("Proceed? ") is None, "agent_mode must never pass ask_console even with DESK_APPROVED"
+            os.environ.pop("LLM_HARNESS_AGENT", None)
+            hh.save_json(hh.sessions_path(), {
+                "old-s": {"aim": "old", "last_active": time.time() - 120},
+                "new-s": {"aim": "new", "last_active": time.time()},
+            })
+            P_to = hh.parse_payload("@SESSION new-s | new\n@TAKEOVER old-s")
+            P_to["id"], P_to["num"] = "S-2", 2
+            buf_to = io.StringIO()
+            with redirect_stdout(buf_to):
+                hh.takeover_directive(P_to)
+            out_to = buf_to.getvalue()
+            assert "[TAKEOVER] session new-s now holds what old-s held" in out_to, "desk-approved @TAKEOVER failed: %r" % (out_to,)
+            print("PASS desk-approved yes/no ask_console completes @TAKEOVER without tty while blocking free-text and agent_mode")
+            checks += 1
+        finally:
+            os.isatty = old_isatty
+            os.environ.pop("LLM_HARNESS_DESK_APPROVED", None)
+
         print("antigravity trust and handoff: %d/%d checks passed" % (checks, checks))
     finally:
         hh.pid_alive = old_pid_alive
