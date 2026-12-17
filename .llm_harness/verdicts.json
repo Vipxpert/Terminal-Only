@@ -109,9 +109,11 @@
  "campaigns": {
   "rust-port": {
    "legend": {
-    "Port harness.py to Rust (docs/plan-rust.md)": ""
+    "Port harness.py to Rust (docs/plan-rust.md) | ported": "fully ported & unit-tested",
+    "partial": "core ported with logged gaps",
+    "deferred": "planned for later milestone"
    },
-   "started": 1797476047.3964305,
+   "started": 1797478150.1860569,
    "by": "readme-roles"
   }
  }
