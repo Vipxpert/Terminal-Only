@@ -6858,6 +6858,7 @@ def session_owner_id():
 
 def session_machine_id():
     """Current machine label for cross-machine handoff notices (never replaces user ownership)."""
+    import socket
     return (os.environ.get("LLM_HARNESS_MACHINE") or socket.gethostname() or "local").strip()
 
 

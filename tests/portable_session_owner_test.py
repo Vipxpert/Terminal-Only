@@ -123,6 +123,13 @@ def main():
         check("owned session matches same user case-insensitively and rejects others",
               hh.session_owned_by_me({"owner": "Vipxpert"}, me_owner="vipxpert") is True
               and hh.session_owned_by_me({"owner": "Vipxpert"}, me_owner="bob") is False)
+        old_m = os.environ.pop("LLM_HARNESS_MACHINE", None)
+        try:
+            got_m = hh.session_machine_id()
+            check("session_machine_id() works without LLM_HARNESS_MACHINE env var (imports socket)", bool(got_m), got_m)
+        finally:
+            if old_m is not None:
+                os.environ["LLM_HARNESS_MACHINE"] = old_m
 
     print("portable session owner: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1

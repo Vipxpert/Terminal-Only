@@ -36,3 +36,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
    - All stdin `@SCRIPT` execution (end-to-end runner, scope enforcement, undo journal, footer, layered rules, git gate, trust checkpoints, desk proxy, swarm, web UI) still delegates to `harness.py` via `delegate_to_python()`.
 7. **`@VERDICT` / `@CAMPAIGN` tracking not yet attached to `harness.py` symbols:**
    - Ported/partial symbols (`merge_tokens_text`, `apply_line_edits`, `parse_payload`, etc.) were not marked with `@VERDICT` during M0/M1a; next chat should open a `@CAMPAIGN rust-port` and attach `@VERDICT`s on `harness.py#<symbol>` so edits to Python code flag `STALE` automatically.
+8. **User-owned portable sessions (`29ac7a5`) + privacy config (build directly in Rust):**
+   - Port `.llm_harness/sessions/<name>.json` (user-owned by `@GIT_ACCOUNT` / `git user.email` / `LLM_HARNESS_USER`, `MOVED MACHINE` + dirty-file warning on cross-machine claim, owner-filtered `UNCLAIMED` listing) to Rust, **plus** add two-level `portable_sessions` config: default `on`, with project default in `.llm_harness/git.json` and per-machine override (`on` | `redact` | `off`) in `.git/llm_harness/`.
+9. **Portable `work-mode` (`solo` | `collab`) default (build directly in Rust):**
+   - Currently `--work-mode` (`solo_on`/`solo_cli`) is machine-local only, so it does not transfer across machines; in Rust, store the project default in `.llm_harness/git.json` with optional per-machine override.
