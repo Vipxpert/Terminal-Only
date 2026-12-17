@@ -75,3 +75,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Added `harness_git::worktree` (`should_isolate_trust_worktree`, `create_trust_worktree`, `remove_trust_worktree`) so `--trust` isolates its checkpoint branch in a dedicated worktree whenever a sibling session holds files (eliminates `[BRANCH MISMATCH]`).
 - Added `harness_rules::footer` (`parse_standing_rules`, `render_footer`) for `workflow_commands.txt` `[L1-*]` full vs. `[L1-Compact]` rendering.
 - Added `harness_desk::queue::DeskWaitOutcome::TimedOutArmWakeup` (`check_wait_outcome`) and wired `@CONTRACT` / `@CONTRACT_END` (with advisor succession) into `harness-cli --native`.
+
+## 2026-12-17 — M5a Auto-Native Cutover, L1 Footer, Verdicts & Native CLI Flags (`readme-roles`)
+- Added `LLM_HARNESS_NATIVE=auto` zero-Python stdin auto-dispatch (with pre-read buffer fallback for unported directives), plus native `--kb <query>` and `--check-tree [path]` CLI subcommands.
+- Wired `render_footer()` (full L1 on `@L1_REFRESH`, `[L1-Compact]` otherwise), `@VERDICT`/`@VERDICTS`, `@CONTRACT_CLOSE`, and `@MSG_ACK` into `harness-cli/src/native.rs`.

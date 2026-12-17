@@ -45,15 +45,21 @@ fn locate_python_harness() -> Option<PathBuf> {
     None
 }
 
-fn delegate_to_python(args: &[String]) -> ExitCode {
+fn delegate_to_python(args: &[String], pre_stdin: Option<Vec<u8>>) -> ExitCode {
     let Some(harness_py) = locate_python_harness() else {
         eprintln!(
             "llm_harness: unported command requires harness.py fallback, but harness.py was not found (set LLM_HARNESS_PY)"
         );
         return ExitCode::from(2);
     };
-    let mut stdin_buf = Vec::new();
-    let _ = io::stdin().read_to_end(&mut stdin_buf);
+    let stdin_buf = match pre_stdin {
+        Some(b) => b,
+        None => {
+            let mut b = Vec::new();
+            let _ = io::stdin().read_to_end(&mut b);
+            b
+        }
+    };
 
     let py_bins: &[&str] = if cfg!(windows) {
         &["python", "python3"]
@@ -95,9 +101,54 @@ fn main() -> ExitCode {
         println!("  --version                          Print harness version");
         println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
         println!("  --parse-check                      Parse a @SCRIPT payload on stdin and report summary");
-        println!("  --native                           Execute read/edit @SCRIPT payload natively in Rust");
-        println!("All other flags and stdin @SCRIPT runs delegate transparently to harness.py.");
+        println!("  --native                           Execute @SCRIPT payload natively in Rust");
+        println!("  --kb <query>                       Search shared knowledge/*.txt natively in Rust");
+        println!("  --check-tree [path]                Check docs/trees/tree_master.txt natively in Rust");
+        println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
         return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--kb") {
+        let query = args[1..].join(" ");
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match harness_rules::kb::search_kb(&cwd.join("knowledge"), &query) {
+            Ok(hits) => {
+                println!("=== KB: {query} ({} match(es)) ===", hits.len());
+                for h in hits {
+                    println!(
+                        "  {} ({}): {}",
+                        h.id,
+                        h.technology,
+                        h.fields.get("fix").map(|s| s.as_str()).unwrap_or("")
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("KB ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--check-tree") {
+        let tpath = args.get(1).map(|s| s.as_str()).unwrap_or("/docs/trees/tree_master.txt");
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match harness_tree::check::check_tree(&cwd, tpath) {
+            Ok(rep) => {
+                println!(
+                    "=== TREE CHECK: {tpath} (missing: {}, undocumented: {}, non-canonical: {}) ===",
+                    rep.missing_on_disk.len(),
+                    rep.undocumented.len(),
+                    rep.non_canonical_lines
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("TREE CHECK ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.len() == 1 && args[0] == "--native" {
@@ -160,5 +211,18 @@ fn main() -> ExitCode {
         }
     }
 
-    delegate_to_python(&args)
+    if args.is_empty() && env::var("LLM_HARNESS_NATIVE").ok().as_deref() == Some("auto") {
+        let mut raw = Vec::new();
+        if io::stdin().read_to_end(&mut raw).is_ok() {
+            let text = String::from_utf8_lossy(&raw);
+            let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            if let Ok(out) = native::execute_native(&text, &cwd) {
+                print!("{out}");
+                return ExitCode::SUCCESS;
+            }
+            return delegate_to_python(&args, Some(raw));
+        }
+    }
+
+    delegate_to_python(&args, None)
 }

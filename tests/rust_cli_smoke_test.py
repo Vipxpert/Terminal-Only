@@ -135,11 +135,21 @@ def main():
               p.returncode == 0 and "rust_native_run_ok" in p.stdout and "[MESSAGE SENT] M-001" in p.stdout and "[ACK] M-001" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
-        c_script = "@SCRIPT [N: native contracts]\n@SESSION adv1 | contract smoke\n@WORKSPACE %s\n@CONTRACT rust/crates/harness-desk/** | follow web-ui.md\n@CONTRACT_END C001\n" % ws
+        c_script = "@SCRIPT [N: native contracts]\n@SESSION adv1 | contract smoke\n@WORKSPACE %s\n@CONTRACT rust/crates/harness-desk/** | follow web-ui.md\n@CONTRACT_CLOSE C001\n@VERDICT /hello.py | ported | smoke\n@VERDICTS\n" % ws
         p = subprocess.run([bin_path, "--native"], input=c_script, capture_output=True, text=True, env=env, timeout=15)
-        check("--native executes @CONTRACT and @CONTRACT_END natively in Rust",
-              p.returncode == 0 and "[CONTRACT ADDED] C001" in p.stdout and "[CONTRACT CLOSED] C001" in p.stdout,
+        check("--native executes @CONTRACT/@CONTRACT_CLOSE/@VERDICT/@VERDICTS and renders L1 footer natively in Rust",
+              p.returncode == 0 and "[CONTRACT CLOSED] C001" in p.stdout and "[VERDICT] /hello.py = ported" in p.stdout and "=== L1 CONTRACT ===" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
+
+        auto_env = dict(env, LLM_HARNESS_NATIVE="auto")
+        p = subprocess.run([bin_path], input="@SCRIPT [P: auto]\n@SESSION s1 | auto native\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=auto_env, timeout=15)
+        check("LLM_HARNESS_NATIVE=auto runs supported stdin @SCRIPT natively in Rust without Python",
+              p.returncode == 0 and "llm_harness v3." in p.stdout and "(rust)" in p.stdout and "hello.py" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
+        p = subprocess.run([bin_path, "--kb", "ssh"], cwd=REPO, capture_output=True, text=True, env=env, timeout=15)
+        check("--kb searches knowledge/*.txt natively in Rust",
+              p.returncode == 0 and "ssh-windows-quoting-nonlogin-path" in p.stdout, p.stdout[:800] + p.stderr[:400])
 
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",

@@ -22,8 +22,10 @@ use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelai
 use harness_git::messages::MessageQueue;
 use harness_git::scope::SessionRegistry;
 use harness_rules::contracts::ContractStore;
+use harness_rules::footer::{parse_standing_rules, render_footer};
 use harness_rules::kb::search_kb;
-use harness_rules::notes::{add_note, remove_note};
+use harness_rules::notes::{add_note, parse_notes, remove_note};
+use harness_rules::verdicts::VerdictStore;
 use harness_tree::check::check_tree;
 use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
 use harness_tree::symbols::sync_file_symbols;
@@ -76,22 +78,28 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
 
     let mut current_file: Option<String> = None;
     let mut current_session = String::from("default");
+    let mut current_aim = String::new();
     let mut scorecard: Vec<String> = Vec::new();
     let mut undo_files: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut any_run_failed = false;
     let mut wait_msg_ran = false;
+    let mut want_full_l1 = false;
     let trash_dir = ws.join(".git").join("llm_harness").join("trash");
     let history_dir = ws.join(".git").join("llm_harness").join("history_rs");
     let sessions_file = ws.join(".git").join("llm_harness").join("sessions_rs.json");
     let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
     let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
+    let verdicts_file = ws.join(".llm_harness").join("verdicts_rs.json");
 
     for d in &script.directives {
         match d {
             Directive::Workspace(_) => {}
-            Directive::Session { name, .. } => {
+            Directive::Session { name, aim } => {
                 if !name.is_empty() {
                     current_session = name.clone();
+                }
+                if !aim.is_empty() {
+                    current_aim = aim.clone();
                 }
             }
             Directive::Scope { aim, paths } => {
@@ -433,7 +441,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         msg.id, msg.to, msg.body
                     ));
                 }
-                "@ACK" => {
+                "@ACK" | "@MSG_ACK" => {
                     let mut q = MessageQueue::load(&messages_file);
                     if q.ack(rest.trim()) {
                         q.save(&messages_file)?;
@@ -476,7 +484,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     store.save(&contracts_file)?;
                     out.push_str(&format!("  [CONTRACT ADDED] {} for {}\n", c.id, c.target_glob));
                 }
-                "@CONTRACT_END" => {
+                "@CONTRACT_END" | "@CONTRACT_CLOSE" => {
                     let mut store = ContractStore::load(&contracts_file);
                     let reg = SessionRegistry::load(&sessions_file);
                     let live: std::collections::BTreeSet<String> =
@@ -484,6 +492,33 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     store.close_or_supersede(rest.trim(), &current_session, true, &live)?;
                     store.save(&contracts_file)?;
                     out.push_str(&format!("  [CONTRACT CLOSED] {}\n", rest.trim()));
+                }
+                "@VERDICT" => {
+                    let parts: Vec<&str> = rest.splitn(3, '|').map(|s| s.trim()).collect();
+                    if parts.len() < 2 {
+                        return Err("@VERDICT requires '<target> | <word> [| <reason>]'".to_string());
+                    }
+                    let target = parts[0];
+                    let word = parts[1];
+                    let reason = parts.get(2).copied().unwrap_or("");
+                    let content = resolve_rel(&ws, target.split('#').next().unwrap_or(target))
+                        .ok()
+                        .and_then(|p| fs::read_to_string(p).ok())
+                        .unwrap_or_default();
+                    let mut store = VerdictStore::load(&verdicts_file);
+                    store.set(target, word, reason, &content);
+                    store.save(&verdicts_file)?;
+                    out.push_str(&format!("  [VERDICT] {target} = {word}\n"));
+                }
+                "@VERDICTS" => {
+                    let store = VerdictStore::load(&verdicts_file);
+                    out.push_str(&format!("\n=== VERDICTS ({}) ===\n", store.verdicts.len()));
+                    for (t, v) in &store.verdicts {
+                        out.push_str(&format!("  {t} | {} | {}\n", v.word, v.reason));
+                    }
+                }
+                "@L1_REFRESH" => {
+                    want_full_l1 = true;
                 }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));
@@ -525,6 +560,22 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             out.push('\n');
         }
     }
+
+    let rules_text = fs::read_to_string(ws.join("workflow_commands.txt")).unwrap_or_default();
+    let rules = parse_standing_rules(&rules_text);
+    let notes_text = fs::read_to_string(ws.join(".llm_harness").join("notes.md")).unwrap_or_default();
+    let notes = parse_notes(&notes_text);
+    let contracts = ContractStore::load(&contracts_file).contracts;
+    out.push('\n');
+    out.push_str(&render_footer(
+        &current_session,
+        &current_aim,
+        want_full_l1,
+        &rules,
+        &notes,
+        &contracts,
+    ));
+
     if wait_msg_ran {
         let pol = decide_copy_policy(false, true, true, false, "", true);
         debug_assert_eq!(pol, CopyPolicy::AskUser);

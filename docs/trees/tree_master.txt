@@ -77,6 +77,7 @@
             ├── Cargo.toml (Manifest for harness-cli binary crate (llm_harness).)
             └── /src
                 ├── main.rs (Native CLI entry point (--version, --help, --merge-tokens, --parse-check) with transparent Strangler Fig fallback to harness.py.)
+                    ├── native() (L8-L8)
                     ├── locate_python_harness() (L17-L44)
                     ├── delegate_to_python() (L46-L80)
                     └── main() (L82-L142)
