@@ -1,5 +1,111 @@
 {
- "verdicts": {},
+ "verdicts": {
+  "harness.py#merge_tokens_text\treadme-roles": {
+   "path": "harness.py#merge_tokens_text",
+   "verdict": "ported",
+   "note": "ported to rust/crates/harness-core/src/state.rs (unit tested)",
+   "session": "readme-roles",
+   "script": "CDRTG-4917",
+   "time": 1797476418.8755844,
+   "inventory": {
+    "harness.py#merge_tokens_text": "756b0b26549eb7f50132ca0dbdb5c9e5200a1d1a"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml --target-dir /tmp/cargo-target && python3 tests/rust_cli_smoke_test.py",
+    "exit": 1,
+    "at": "CDRTG-4917",
+    "num": 4917,
+    "fp": null
+   },
+   "aim": "compile, test, and progress Rust migration (docs/plan-rust.md)"
+  },
+  "harness.py#apply_line_edits\treadme-roles": {
+   "path": "harness.py#apply_line_edits",
+   "verdict": "ported",
+   "note": "ported to rust/crates/harness-core/src/hunk.rs (unit tested)",
+   "session": "readme-roles",
+   "script": "CDRTG-4917",
+   "time": 1797476418.9280193,
+   "inventory": {
+    "harness.py#apply_line_edits": "4e002a1d0422b9aca4460855966954d5d90f71ca"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml --target-dir /tmp/cargo-target && python3 tests/rust_cli_smoke_test.py",
+    "exit": 1,
+    "at": "CDRTG-4917",
+    "num": 4917,
+    "fp": null
+   },
+   "aim": "compile, test, and progress Rust migration (docs/plan-rust.md)"
+  },
+  "harness.py#parse_payload\treadme-roles": {
+   "path": "harness.py#parse_payload",
+   "verdict": "partial",
+   "note": "core @HUNK/@NEW_FILE/@GIT_COMMIT in harness-core/src/script.rs; elided hunks/@TEXT_REPLACE/@REDO pending M1b",
+   "session": "readme-roles",
+   "script": "CDRTG-4917",
+   "time": 1797476418.9808338,
+   "inventory": {
+    "harness.py#parse_payload": "58c0e72093b2c4cf62fd58f99b8b797d1095be3e"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml --target-dir /tmp/cargo-target && python3 tests/rust_cli_smoke_test.py",
+    "exit": 1,
+    "at": "CDRTG-4917",
+    "num": 4917,
+    "fp": null
+   },
+   "aim": "compile, test, and progress Rust migration (docs/plan-rust.md)"
+  },
+  "harness.py#write_portable_session\treadme-roles": {
+   "path": "harness.py#write_portable_session",
+   "verdict": "ported",
+   "note": "ported to rust/crates/harness-core/src/session.rs with on/redact/off privacy config (unit tested)",
+   "session": "readme-roles",
+   "script": "CDRTG-4917",
+   "time": 1797476419.0381079,
+   "inventory": {
+    "harness.py#write_portable_session": "77f536ed6cd84dfdf67c47a5e7bce321fdee6606"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml --target-dir /tmp/cargo-target && python3 tests/rust_cli_smoke_test.py",
+    "exit": 1,
+    "at": "CDRTG-4917",
+    "num": 4917,
+    "fp": null
+   },
+   "aim": "compile, test, and progress Rust migration (docs/plan-rust.md)"
+  },
+  "harness.py#session_owned_by_me\treadme-roles": {
+   "path": "harness.py#session_owned_by_me",
+   "verdict": "ported",
+   "note": "ported to rust/crates/harness-core/src/session.rs (unit tested)",
+   "session": "readme-roles",
+   "script": "CDRTG-4917",
+   "time": 1797476419.0961506,
+   "inventory": {
+    "harness.py#session_owned_by_me": "1092911d61d3bfa3ac3b75ebae6fda6f09d755cb"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml --target-dir /tmp/cargo-target && python3 tests/rust_cli_smoke_test.py",
+    "exit": 1,
+    "at": "CDRTG-4917",
+    "num": 4917,
+    "fp": null
+   },
+   "aim": "compile, test, and progress Rust migration (docs/plan-rust.md)"
+  }
+ },
  "campaigns": {
   "rust-port": {
    "legend": {
