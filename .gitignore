@@ -11,3 +11,5 @@
 !.llm_harness/sessions/*.json
 __pycache__/
 tmp/
+rust/target/
+rust/dist/
