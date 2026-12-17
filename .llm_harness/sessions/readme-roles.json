@@ -1,0 +1,17 @@
+{
+ "name": "readme-roles",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "wrap up Rust migration session",
+ "brief": "Decisions: Python archived/reference-only (N035); all 7 Rust crates + native --ui server + Docker mingw-w64 Windows cross-compile shipped; bare run.cmd keeps CLI menu while run.cmd --ui launches Rust Web UI. Left: msg-visibility owns docs/prototypes + docs/specs under C004; remaining Rust parity logged in docs/rust-migration-log.md.",
+ "created_by": "readme-roles",
+ "role": "",
+ "roles": [],
+ "lens": "",
+ "link": "",
+ "head": "d1093343adfb2362eed81c5c7cb5fa0a5fe9dae5",
+ "branch": "main",
+ "dirty_files": 0,
+ "updated_at": 1797506746.8043559
+}
