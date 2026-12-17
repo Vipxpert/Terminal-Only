@@ -1,8 +1,3 @@
-<p align="center">
-  <!-- Logo slot: put the image at docs/assets/logo.png (a square PNG of 256 px or more looks right at this width) -->
-  <img src="docs/assets/logo.png" alt="Terminal Only logo" width="160">
-</p>
-
 # Terminal Only (Chat Interface LLM Harness)
 
 <p>
@@ -16,11 +11,25 @@ Where there is a terminal and an AI, you can maintain a whole mega code project.
   <img src="docs/assets/banner.png" alt="Terminal Only banner" width="100%">
 </p>
 
-## What is this? A friendly TLDR By Me (not AI)
+## A TLDR by me (not AI)
 
-The briefest way to explain it: a Python CLI that coordinates several AI chat sessions, on any device, at any time, with extreme efficiency and safety measures.
+Terminal Only answers these questions that seem big but are very simple:
 
-## What makes Terminal Only special?
+If any big-corp AI disappears from this world, or even if a machine dies, or if an OS is unreliable, can you still code with the same quality and how fast would you set everything back up?
+
+After all that, can your AI still grow with your project and become your partner full of experience like an old friend?
+
+The solution is here.
+
+Introducing just
+
+**Terminal ONLY**
+
+A multi-platform CLI that pipelines AI's inputs and outputs, figures out the exact state of the AI's context, and injects rules only when needed.
+
+Underneath is a mega infrastructure of roles and scopes orchestration between multiple AIs, no matter what platforms.
+
+## A (TSNEMP) Too Short Not Enough More Please by me, not AI
 
 ### Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
 
@@ -112,7 +121,7 @@ It was made by Gemini using this prompt:
 
 ---
 
-_Below is the professionally structured jargon made by the AI that explains further details._
+_Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me anymore :((_
 
 ## Why a chat-interface harness
 
