@@ -61,6 +61,8 @@ name = "harness-desk"
 version = "3.21.0"
 dependencies = [
  "harness-core",
+ "harness-git",
+ "harness-rules",
  "serde",
  "serde_json",
 ]
