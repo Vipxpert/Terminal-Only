@@ -21,6 +21,7 @@ use harness_fs::edit::{
 use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
 use harness_git::messages::MessageQueue;
 use harness_git::scope::SessionRegistry;
+use harness_rules::contracts::ContractStore;
 use harness_rules::kb::search_kb;
 use harness_rules::notes::{add_note, remove_note};
 use harness_tree::check::check_tree;
@@ -83,6 +84,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     let history_dir = ws.join(".git").join("llm_harness").join("history_rs");
     let sessions_file = ws.join(".git").join("llm_harness").join("sessions_rs.json");
     let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
+    let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
 
     for d in &script.directives {
         match d {
@@ -464,6 +466,24 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         .map_err(|e| format!("invalid undo snapshot {num}: {e}"))?;
                     let n = restore_undo_snapshot(&ws, &snap)?;
                     out.push_str(&format!("  [UNDO] restored {n} file(s) from snapshot {num}\n"));
+                }
+                "@CONTRACT" => {
+                    let (target, body) = rest
+                        .split_once('|')
+                        .ok_or_else(|| "@CONTRACT requires '<target_glob> | <body>'".to_string())?;
+                    let mut store = ContractStore::load(&contracts_file);
+                    let c = store.add(&current_session, target, body);
+                    store.save(&contracts_file)?;
+                    out.push_str(&format!("  [CONTRACT ADDED] {} for {}\n", c.id, c.target_glob));
+                }
+                "@CONTRACT_END" => {
+                    let mut store = ContractStore::load(&contracts_file);
+                    let reg = SessionRegistry::load(&sessions_file);
+                    let live: std::collections::BTreeSet<String> =
+                        reg.sessions.keys().cloned().collect();
+                    store.close_or_supersede(rest.trim(), &current_session, true, &live)?;
+                    store.save(&contracts_file)?;
+                    out.push_str(&format!("  [CONTRACT CLOSED] {}\n", rest.trim()));
                 }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));

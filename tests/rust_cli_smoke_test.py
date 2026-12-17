@@ -135,6 +135,12 @@ def main():
               p.returncode == 0 and "rust_native_run_ok" in p.stdout and "[MESSAGE SENT] M-001" in p.stdout and "[ACK] M-001" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        c_script = "@SCRIPT [N: native contracts]\n@SESSION adv1 | contract smoke\n@WORKSPACE %s\n@CONTRACT rust/crates/harness-desk/** | follow web-ui.md\n@CONTRACT_END C001\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=c_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @CONTRACT and @CONTRACT_END natively in Rust",
+              p.returncode == 0 and "[CONTRACT ADDED] C001" in p.stdout and "[CONTRACT CLOSED] C001" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

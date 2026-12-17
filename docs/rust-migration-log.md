@@ -71,6 +71,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M4b Native @RUN, @KB, @MESSAGE, @UNDO & Advisor Contract Succession (`readme-roles`)
 - Added `harness_rules::contracts` (`ContractStore::close_or_supersede`) allowing a successor advisor to close/replace an ended advisor's standing contract (resolves `ui-advisor` friction #3).
 - Wired `@RUN` (with `@GIT_COMMIT` hold on failure), `@KB`, `@MESSAGE` (allowing queued handoffs to `UNCLAIMED` sessions — resolves `ui-advisor` friction #4), `@ACK`, `@WAIT_MSG` (enforcing `CopyPolicy::AskUser`), and pre-edit `@UNDO` snapshots into `harness-cli --native`.
-- **Remaining M4c items from `ui-advisor` handoff**:
-  - Isolate `--trust` checkpoint branches in a dedicated `@GIT_WORKTREE` whenever another session is active in the shared checkout (eliminates `[BRANCH MISMATCH]` across parallel sessions).
-  - Auto-arm a desk-completion wakeup when a `[DESK]` wait times out (~90s) so answering `y` later still wakes the chat.
+## 2026-12-17 — M4c Worktree Trust Isolation, L1 Footer Engine & Desk Wakeup (`readme-roles`)
+- Added `harness_git::worktree` (`should_isolate_trust_worktree`, `create_trust_worktree`, `remove_trust_worktree`) so `--trust` isolates its checkpoint branch in a dedicated worktree whenever a sibling session holds files (eliminates `[BRANCH MISMATCH]`).
+- Added `harness_rules::footer` (`parse_standing_rules`, `render_footer`) for `workflow_commands.txt` `[L1-*]` full vs. `[L1-Compact]` rendering.
+- Added `harness_desk::queue::DeskWaitOutcome::TimedOutArmWakeup` (`check_wait_outcome`) and wired `@CONTRACT` / `@CONTRACT_END` (with advisor succession) into `harness-cli --native`.

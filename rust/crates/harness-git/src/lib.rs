@@ -4,3 +4,4 @@
 pub mod git;
 pub mod messages;
 pub mod scope;
+pub mod worktree;

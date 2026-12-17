@@ -78,6 +78,24 @@ pub fn list_pending(workspace: &Path) -> Vec<DeskItem> {
     items
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeskWaitOutcome {
+    Completed,
+    /// Timed out waiting inline; caller should auto-arm a background `@WAIT_MSG inbox` wakeup.
+    TimedOutArmWakeup,
+}
+
+/// Check whether `item_id` has been consumed by the desk tab; if still pending after timeout,
+/// returns `TimedOutArmWakeup` so the chat automatically arms a background completion listener.
+pub fn check_wait_outcome(workspace: &Path, item_id: &str) -> DeskWaitOutcome {
+    let pending = list_pending(workspace);
+    if pending.iter().any(|i| i.id == item_id) {
+        DeskWaitOutcome::TimedOutArmWakeup
+    } else {
+        DeskWaitOutcome::Completed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

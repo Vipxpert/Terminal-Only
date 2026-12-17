@@ -116,6 +116,7 @@
             └── /src
                 ├── lib.rs
                     ├── contracts() (L4-L4)
+                    ├── footer() (L5-L5)
                     ├── kb() (L4-L4)
                     ├── layered() (L5-L5)
                     ├── notes() (L6-L6)
@@ -161,7 +162,7 @@
                         └── is_stale() (L57-L62)
                     └── tests() (L66-L76)
                         └── records_verdicts_and_detects_staleness() (L70-L75)
-                └── contracts.rs
+                ├── contracts.rs
                     ├── Contract() (L12-L18)
                     ├── ContractStore() (L21-L24)
                     ├── ContractStore() (L26-L80)
@@ -171,12 +172,19 @@
                         └── close_or_supersede() (L55-L79)
                     └── tests() (L83-L106)
                         └── allows_successor_advisor_to_close_ended_advisor_contract() (L87-L105)
+                └── footer.rs
+                    ├── StandingRule() (L8-L11)
+                    ├── parse_standing_rules() (L14-L52)
+                    ├── render_footer() (L55-L86)
+                    └── tests() (L89-L104)
+                        └── parses_l1_rules_and_renders_full_vs_compact_footer() (L93-L103)
         ├── /harness-git
             └── /src
                 ├── lib.rs
                     ├── git() (L4-L4)
                     ├── messages() (L5-L5)
-                    └── scope() (L6-L6)
+                    ├── scope() (L6-L6)
+                    └── worktree() (L7-L7)
                 ├── git.rs
                     ├── run_git() (L7-L20)
                     ├── git_current_branch() (L22-L24)
@@ -200,7 +208,7 @@
                         └── owns_path() (L128-L135)
                     └── tests() (L139-L172)
                         └── enforces_exclusive_scope_and_role_limits() (L143-L171)
-                └── messages.rs
+                ├── messages.rs
                     ├── Message() (L10-L16)
                     ├── MessageQueue() (L19-L22)
                     ├── MessageQueue() (L24-L69)
@@ -211,6 +219,12 @@
                         └── ack() (L58-L68)
                     └── tests() (L72-L84)
                         └── sends_lists_unread_and_acks_messages() (L76-L83)
+                └── worktree.rs
+                    ├── should_isolate_trust_worktree() (L11-L15)
+                    ├── create_trust_worktree() (L18-L45)
+                    ├── remove_trust_worktree() (L48-L62)
+                    └── tests() (L65-L98)
+                        └── isolates_trust_worktree_when_sibling_holds_scope() (L70-L97)
         └── /harness-desk
             └── /src
                 ├── lib.rs
@@ -232,6 +246,8 @@
                     ├── queue_dir() (L26-L32)
                     ├── enqueue_item() (L35-L57)
                     ├── list_pending() (L60-L79)
+                    ├── DeskWaitOutcome() (L82-L86)
+                    ├── check_wait_outcome() (L90-L97)
                     └── tests() (L82-L99)
                         └── enqueues_and_lists_desk_items() (L86-L98)
 └── /docs
