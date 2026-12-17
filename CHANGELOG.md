@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Sessions — user-owned portable session manifests**: separated portable user-owned session identity (`.llm_harness/sessions/<name>.json`, git-tracked and keyed by user via `@GIT_ACCOUNT` / `git user.email` / `LLM_HARNESS_USER`) from machine-local runtime state (`.git/llm_harness/sessions.json` scope locks, host IDs, `layer_pos`, trust branches); `@UNCLAIM` and `@SPLIT` publish portable unclaimed manifests (recording last machine and dirty file count), `--handshake` / `--new-turn` / footers auto-offer only the current user's unclaimed sessions across machines, claiming from another machine prints `MOVED MACHINE` (plus uncommitted-file warning and handoff commits), and `@SESSION_END` deletes the portable manifest.
+
 - **Auto-shell session ops — desk routing without explicit `@SESSION`**: session operations such as `@UNCLAIM` sent from an auto-shell chat that omits `@SESSION` (relying on `host_session_id()`) now route to the desk tab instead of refusing outright, and `desk_script()` injects `@SESSION <session>` when missing so the desk runs them under the right session.
 
 - **Rust migration (M0/M1a scaffold & log)**: added `docs/plan-rust.md`, `docs/rust-migration-log.md`, `rust/Dockerfile.dev`, and the initial `rust/` Cargo workspace (`harness-core`, `harness-fs`, `harness-cli` with native `--version`, `--help`, `--merge-tokens`, `--parse-check`, and transparent fallback to `harness.py`); updated `[L1-Steward]` to require logging every skipped conversion/nuance during unattended runs.

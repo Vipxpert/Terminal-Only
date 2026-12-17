@@ -2238,6 +2238,8 @@ GITIGNORE_DEFAULT = """# Machine-local harness state (numbering, undo journal, s
 !.llm_harness/tree_hashes.json
 !.llm_harness/git.json
 !.llm_harness/contracts.json
+!.llm_harness/sessions/
+!.llm_harness/sessions/*.json
 __pycache__/
 """
 
@@ -6835,10 +6837,169 @@ def find_run_by_key(key):
 def sessions_path():
     return os.path.join(HARNESS_DIR, "sessions.json")
 
+
+def session_owner_id():
+    """Current user identity for portable session ownership: LLM_HARNESS_USER override, else pinned @GIT_ACCOUNT, else git user.email / user.name."""
+    env_u = (os.environ.get("LLM_HARNESS_USER") or "").strip()
+    if env_u:
+        return env_u
+    if MODE == "git":
+        acc = (git_policy().get("account") or "").strip()
+        if acc:
+            return acc
+        em = run_git(["config", "user.email"])[1].strip()
+        if em:
+            return em
+        nm = run_git(["config", "user.name"])[1].strip()
+        if nm:
+            return nm
+    return ""
+
+
+def session_machine_id():
+    """Current machine label for cross-machine handoff notices (never replaces user ownership)."""
+    return (os.environ.get("LLM_HARNESS_MACHINE") or socket.gethostname() or "local").strip()
+
+
+def session_owned_by_me(rec, me_owner=None):
+    """True when a session belongs to the current user (or has no owner recorded yet, for legacy compatibility)."""
+    if not isinstance(rec, dict):
+        return True
+    owner = str(rec.get("owner") or "").strip()
+    me = (session_owner_id() if me_owner is None else me_owner).strip()
+    return (not owner) or (not me) or (owner.lower() == me.lower())
+
+
+def portable_sessions_dir():
+    return os.path.join(WORKSPACE_NOTES_DIR, "sessions")
+
+
+def portable_session_path(name):
+    safe = re.sub(r"[^\w.-]+", "_", str(name or "").strip())
+    return os.path.join(portable_sessions_dir(), safe + ".json")
+
+
+def _session_dirty_count(paths):
+    if MODE != "git" or not paths:
+        return 0
+    _, out, _ = run_git(["status", "--porcelain", "--"] + [p.lstrip("/") for p in paths])
+    return sum(1 for ln in out.splitlines() if ln.strip())
+
+
+def write_portable_session(name, rec, status="active", dirty_files=0):
+    """Write a git-tracked portable session manifest (.llm_harness/sessions/<name>.json) carrying user-owned identity/brief/roles without machine-local locks, host IDs, or trust state."""
+    if not name or INSPECT_DIR or CLONE_ROLE == "user":
+        return
+    pdir = portable_sessions_dir()
+    os.makedirs(pdir, exist_ok=True)
+    head = run_git(["rev-parse", "HEAD"])[1].strip() if MODE == "git" else ""
+    branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1].strip() if MODE == "git" else ""
+    data = {
+        "name": name,
+        "owner": (rec.get("owner") or session_owner_id() or "").strip(),
+        "machine": session_machine_id(),
+        "status": status,
+        "aim": rec.get("aim") or "",
+        "brief": rec.get("brief") or "",
+        "created_by": rec.get("created_by") or name,
+        "role": rec.get("role") or "",
+        "roles": list(rec.get("roles") or []),
+        "lens": rec.get("lens") or "",
+        "link": rec["link"] if valid_link(rec.get("link")) else "",
+        "head": head,
+        "branch": branch,
+        "dirty_files": int(dirty_files or 0),
+        "updated_at": time.time(),
+    }
+    save_json(portable_session_path(name), data)
+
+
+def remove_portable_session(name):
+    """Delete a session's portable manifest when @SESSION_END closes it."""
+    if not name or INSPECT_DIR or CLONE_ROLE == "user":
+        return
+    p = portable_session_path(name)
+    try:
+        if os.path.isfile(p):
+            os.remove(p)
+    except OSError:
+        pass
+
+
+def sync_portable_sessions(reg):
+    """Overlay git-tracked portable session manifests (.llm_harness/sessions/*.json) into a session registry dict without importing machine-local scope locks or host IDs. Returns True if reg changed."""
+    pdir = portable_sessions_dir()
+    if not os.path.isdir(pdir):
+        return False
+    changed = False
+    me_machine = session_machine_id()
+    try:
+        entries = sorted(os.scandir(pdir), key=lambda e: e.name)
+    except OSError:
+        return False
+    for ent in entries:
+        if not ent.is_file() or not ent.name.endswith(".json"):
+            continue
+        m = load_json(ent.path, None)
+        if not isinstance(m, dict) or not m.get("name"):
+            continue
+        name = str(m["name"])
+        m_ts = float(m.get("updated_at") or 0)
+        m_machine = str(m.get("machine") or "")
+        local = reg.get(name)
+        if not isinstance(local, dict):
+            rec = {
+                "owner": m.get("owner") or "",
+                "last_machine": m_machine,
+                "aim": m.get("aim") or "",
+                "brief": m.get("brief") or "",
+                "created_by": m.get("created_by") or name,
+                "last_active": m_ts,
+                "unclaimed": m.get("status") == "unclaimed",
+                "portable": True,
+                "portable_synced_at": m_ts,
+                "dirty_on_last_machine": int(m.get("dirty_files") or 0),
+                "remote_head": m.get("head") or "",
+                "remote_branch": m.get("branch") or "",
+            }
+            if m.get("role"):
+                rec["role"] = m["role"]
+            if m.get("roles"):
+                rec["roles"] = list(m["roles"])
+            if m.get("lens"):
+                rec["lens"] = m["lens"]
+            if valid_link(m.get("link")):
+                rec["link"] = m["link"]
+            reg[name] = rec
+            changed = True
+        elif m_machine and m_machine != me_machine and m_ts > float(local.get("portable_synced_at") or 0) and m_ts > float(local.get("last_active") or 0):
+            local["owner"] = m.get("owner") or local.get("owner") or ""
+            local["last_machine"] = m_machine
+            if m.get("aim"):
+                local["aim"] = m["aim"]
+            if m.get("brief"):
+                local["brief"] = m["brief"]
+            local["unclaimed"] = m.get("status") == "unclaimed"
+            local["portable_synced_at"] = m_ts
+            local["dirty_on_last_machine"] = int(m.get("dirty_files") or 0)
+            local["remote_head"] = m.get("head") or ""
+            local["remote_branch"] = m.get("branch") or ""
+            changed = True
+    return changed
+
+
+def load_sessions_synced():
+    """Load local sessions.json overlaid with git-tracked portable session manifests."""
+    reg = load_json(sessions_path(), {}) or {}
+    sync_portable_sessions(reg)
+    return reg
+
+
 def touch_session(P):
     """Record a session's latest script and activity time in the project's session registry; the first script that names an UNCLAIMED session (set up by @SPLIT or @UNCLAIM) claims it, and its brief prints once."""
     with state_lock():
         reg = load_json(sessions_path(), {})
+        sync_portable_sessions(reg)
         if P["session"] not in reg:
             for owner, orec in reg.items():
                 if P["session"] in orec.get("merged_from", []):
@@ -6848,6 +7009,15 @@ def touch_session(P):
         # Comment (decision): kept so a machine note pinned to 'machine current' can tell chats that existed at the pin from later ones
         if P["session"] not in reg:
             rec["created"] = time.time()
+        me_owner = session_owner_id()
+        me_machine = session_machine_id()
+        prev_machine = rec.get("last_machine") or ""
+        was_portable = bool(rec.pop("portable", False))
+        dirty_remote = int(rec.pop("dirty_on_last_machine", 0) or 0)
+        remote_head = rec.pop("remote_head", "") or ""
+        remote_branch = rec.pop("remote_branch", "") or ""
+        if me_owner and not rec.get("owner"):
+            rec["owner"] = me_owner
         claimed = False if P.get("unclaimed_now") else rec.pop("unclaimed", False)
         if claimed:
             rec["link_asked"] = False
@@ -6857,6 +7027,22 @@ def touch_session(P):
                 rec.pop("host", None)
                 rec.pop("host_session_id", None)
             print("=== CLAIMED: this chat now holds session %s, set up by %s for: %s | brief: %s ===" % (P["session"], rec.get("created_by", "?"), rec.get("aim", ""), rec.get("brief", "")))
+            if prev_machine and prev_machine != me_machine:
+                warn = (" -- WARNING: it had %d uncommitted file(s) on %s; park or commit them there if missing here" % (dirty_remote, prev_machine)) if dirty_remote else ""
+                print("=== MOVED MACHINE: session %s last ran on %s (owner: %s)%s ===" % (P["session"], prev_machine, rec.get("owner") or "unset", warn))
+                if remote_head and MODE == "git":
+                    now = run_git(["rev-parse", "HEAD"])
+                    br = run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1]
+                    if now[0] == 0 and now[1] != remote_head:
+                        lrc, lout, _ = run_git(["log", "--oneline", "-n", "10", "%s..HEAD" % remote_head])
+                        if lrc == 0 and lout:
+                            print("=== SINCE THE HANDOFF (%s -> %s): ===" % (remote_branch or remote_head[:7], br))
+                            for ln in lout.splitlines():
+                                print("  " + ln)
+            if was_portable or os.path.isfile(portable_session_path(P["session"])):
+                write_portable_session(P["session"], rec, status="active", dirty_files=0)
+                P["portable_session_changed"] = True
+        rec["last_machine"] = me_machine
         # Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)
         if not rec.get("unclaimed"):
             h = rec.pop("handoff", None)
@@ -7221,7 +7407,7 @@ def foot_session():
 
 
 def foot_reg():
-    return _FOOT_CTX["reg"] if "reg" in _FOOT_CTX else load_json(sessions_path(), {})
+    return _FOOT_CTX["reg"] if "reg" in _FOOT_CTX else load_sessions_synced()
 
 
 def foot_mine():
@@ -7588,8 +7774,11 @@ def session_describe(rec, own=False, reg=None, name=None):
     rs = session_roles(rec, reg, name)
     rtxt = " | roles: %s" % ", ".join(rs) if rs else ""
     brake = " | BRAKED by %s" % rec["brake"]["from"] if rec.get("brake") else ""
+    me_owner, me_machine = session_owner_id(), session_machine_id()
+    own_txt = (" | owner: %s" % rec["owner"]) if rec.get("owner") and (not me_owner or rec["owner"].lower() != me_owner.lower()) else ""
+    mach_txt = (" | on %s" % rec["last_machine"]) if rec.get("last_machine") and rec["last_machine"] != me_machine else ""
     link = " | chat: %s" % rec["link"] if valid_link(rec.get("link")) else (" | host: %s session %s" % (rec.get("host") or "agent", rec["host_session_id"]) if rec.get("host_session_id") else "")
-    return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s%s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", rtxt, scope, rec.get("last_script", "?"), when, brake, link)
+    return ("UNCLAIMED, set up by %s, brief: %s | " % (rec.get("created_by", "?"), (rec.get("brief") or "")[:200]) if rec.get("unclaimed") else "") + "aim: %s%s%s%s | write scope: %s | last %s, %s%s%s" % (rec.get("aim") or "not set", rtxt, own_txt, mach_txt, scope, rec.get("last_script", "?"), when, brake, link)
 
 
 @footer_rule("THIS SESSION", "has-session")
@@ -7691,7 +7880,8 @@ def _foot_others(why):
     active = sum(1 for _, r in others if now - r.get("last_active", 0) < ACTIVE_S)
     names = ", ".join(n for n, _ in others[:8]) + (", ..." if len(others) > 8 else "")
     ctx("session", "%d other(s)" % len(others), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses")
-    return "OTHER SESSIONS: %d (%d active): %s%s%s" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(n for n, r in others if r.get("unclaimed"))) if any(r.get("unclaimed") for _, r in others) else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else "")
+    my_unclaimed = [n for n, r in others if r.get("unclaimed") and session_owned_by_me(r)]
+    return "OTHER SESSIONS: %d (%d active): %s%s%s" % (len(others), active, names, ("; UNCLAIMED, waiting for a new chat: " + ", ".join(my_unclaimed)) if my_unclaimed else "", (" | " + GLOSSARY["OTHER SESSIONS"]) if gloss_due("OTHER SESSIONS") else "")
 
 
 def session_tree(reg):
@@ -8308,11 +8498,14 @@ def auto_commit_memory(P):
     if MODE != "git":
         return
     present = [n for n in (os.path.join(WORKSPACE_NOTES_DIR, f).replace("\\", "/") for f in ("goal.md", "notes.md", "verdicts.json", "tokens.json", "git.json", "tree_hashes.json", "contracts.json")) if os.path.isfile(n)]
+    sdir = portable_sessions_dir().replace("\\", "/")
+    if os.path.isdir(sdir) or run_git(["ls-files", "--", sdir])[1].strip():
+        present.append(sdir)
     if not present:
         return
     _, out, _ = run_git(["status", "--porcelain", "--"] + present)
     changed = [l[3:].strip().strip('"') for l in out.splitlines() if l.strip()]
-    touched = bool(P["notes"] or P["goal"] or P["verdicts"] or P["campaigns"] or P.get("contracts"))
+    touched = bool(P["notes"] or P["goal"] or P["verdicts"] or P["campaigns"] or P.get("contracts") or P.get("unclaimed_now") or P.get("session_end") or P.get("portable_session_changed") or P.get("splits"))
     # Comment (decision): the token counts change on every paste, so they are committed only along with other memory changes or when a session ends; a commit after every script buried the history in chore commits
     if changed and all(os.path.basename(c) == "tokens.json" for c in changed) and not P.get("session_end"):
         return
@@ -8513,6 +8706,7 @@ def apply_scope_change(P):
                     save_json(messages_path(), store)
                     print("  -> this session ended with %d message(s) it had not seen yet: tell the user what they ask, since nobody answers them as this session any more" % len(unread))
                 reg.pop(me, None)
+                remove_portable_session(me)
         else:
             aim, _, raw = P["scope"].partition("|")
             paths = [x.strip().replace("\\", "/").lstrip("/") for x in raw.split(",") if x.strip()]
@@ -13760,9 +13954,12 @@ def create_session(reg, me, kind, arg):
             mine["waiting"] = [w for w in mine["waiting"] if w not in moving]
             reg[name]["waiting"] = moving
     reg[name]["handoff"] = handoff_facts(reg[name], me, paths)
+    reg[name]["owner"] = session_owner_id()
+    reg[name]["last_machine"] = session_machine_id()
     if wt:
         swarm_launch(reg, me, name, aim, brief, run_host, wt)
         return
+    write_portable_session(name, reg[name], status="unclaimed", dirty_files=_session_dirty_count(paths))
     # Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat; it speaks to each of the two chats it is pasted into by role, since a bare 'this chat' read in the new chat named the wrong one (user, 2026-12-08)
     NEW_UNCLAIMED.append(name)
     print("  [SESSION CREATED] %s (UNCLAIMED): %s%s. The user pastes this output into two chats, and each does only its own part:" % (name, aim, (" with " + ", ".join("/" + p for p in paths)) if paths else ""))
@@ -16070,10 +16267,14 @@ def unclaim_directive(P):
             print("  [UNCLAIM REFUSED] this session's work is lent to %s; take it back with @RECLAIM first. Nothing changed." % rec["lent"].get("to"))
             return
         # Comment (decision): the address is cleared but marked as asked, so the chat that unclaims is not asked again in this run; the claim step clears the mark, so the next chat records its own address
+        held = (rec.get("scope") or {}).get("paths", [])
         rec["unclaimed"], rec["brief"], rec["created_by"] = True, brief, me
+        rec["owner"] = session_owner_id() or rec.get("owner") or ""
+        rec["last_machine"] = session_machine_id()
         rec["link"], rec["link_asked"] = None, True
-        rec["handoff"] = handoff_facts(rec, me, (rec.get("scope") or {}).get("paths", []))
+        rec["handoff"] = handoff_facts(rec, me, held)
         save_json(sessions_path(), reg)
+        write_portable_session(me, rec, status="unclaimed", dirty_files=_session_dirty_count(held))
     P["unclaimed_now"] = True
     print("  [UNCLAIMED] session %s waits for the next chat, with its files, uncommitted work, notes and messages; this chat must send nothing more under that name. A new chat takes it by starting with @SESSION %s | <aim>, and gets the brief once." % (me, me))
 
@@ -19769,7 +19970,7 @@ def new_turn_cli():
     sess_label = t.get("session")
     if not sess_label:
         # Comment (decision): listing unclaimed sessions right in turn 1 avoids a blind @SESSIONS round-trip on a fresh chat (2026-12-16)
-        uncl = [(n, (r.get("aim") or "")[:60]) for n, r in sorted((load_json(sessions_path(), {}) or {}).items()) if isinstance(r, dict) and r.get("unclaimed")]
+        uncl = [(n, (r.get("aim") or "")[:60]) for n, r in sorted(load_sessions_synced().items()) if isinstance(r, dict) and r.get("unclaimed") and session_owned_by_me(r)]
         if uncl:
             uncl_s = "; ".join(("%s (%s)" % (n, a)) if a else n for n, a in uncl[:5])
             sess_label = "none yet: name one with @SESSION <name> | <aim> | UNCLAIMED: %s (@SESSIONS lists all)" % uncl_s
@@ -24904,7 +25105,7 @@ def handshake(workspace, shell):
         print("WARNING: workflow_commands.txt is not next to harness.py (%s); standing rules cannot be printed after runs." % SELF_DIR)
     print_workspace_notes()
     # Comment (decision): a new chat reads only the handshake before its first script, so the sessions set up for it (@SPLIT, @UNCLAIM) are listed here, where its @SESSION line is chosen
-    unclaimed = [(n, r) for n, r in sorted(load_json(sessions_path(), {}).items()) if r.get("unclaimed")]
+    unclaimed = [(n, r) for n, r in sorted(load_sessions_synced().items()) if r.get("unclaimed") and session_owned_by_me(r)]
     if unclaimed:
         print("=== UNCLAIMED SESSIONS (set up for a new chat: if the task matches one, name it in the first @SESSION line; when several or none fit, ask the user): %s ===" % "; ".join("%s: %s (set up by %s; brief: %s)" % (n, r.get("aim") or "no aim", r.get("created_by", "?"), (r.get("brief") or "")[:300]) for n, r in unclaimed))
     print("MODE: chat (human-pasted scripts; full standing rules arrive in every footer)")

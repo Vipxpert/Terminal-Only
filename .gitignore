@@ -7,5 +7,7 @@
 !.llm_harness/tokens.json
 !.llm_harness/tree_hashes.json
 !.llm_harness/contracts.json
+!.llm_harness/sessions/
+!.llm_harness/sessions/*.json
 __pycache__/
 tmp/
