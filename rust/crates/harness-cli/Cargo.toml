@@ -13,3 +13,4 @@ harness-core = { path = "../harness-core" }
 harness-fs = { path = "../harness-fs" }
 harness-tree = { path = "../harness-tree" }
 harness-rules = { path = "../harness-rules" }
+harness-git = { path = "../harness-git" }

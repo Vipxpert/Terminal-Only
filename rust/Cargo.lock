@@ -40,6 +40,7 @@ version = "3.21.0"
 dependencies = [
  "harness-core",
  "harness-fs",
+ "harness-git",
  "harness-rules",
  "harness-tree",
 ]
@@ -63,6 +64,15 @@ dependencies = [
  "serde",
  "serde_json",
  "walkdir",
+]
+
+[[package]]
+name = "harness-git"
+version = "3.21.0"
+dependencies = [
+ "harness-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

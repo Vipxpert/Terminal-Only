@@ -59,3 +59,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-17 — M2b Rules, Notes, KB, Layered Rules & Verdicts (`harness-rules`, `readme-roles`)
 - Added `rust/crates/harness-rules` (`notes.rs`, `kb.rs`, `layered.rs`, `verdicts.rs`) implementing `.llm_harness/notes.md` parsing/mutation (`@NOTE_ADD`, `@NOTE_REMOVE`), `knowledge/*.txt` strict validation & search (`@KB`), snapshot-resolved grouped-aspect layered rules with non-clobbering cross-skill fan-out (`@RULE_GO`), and fingerprinted campaign `@VERDICT` staleness tracking.
 - Wired `@NOTE_ADD` and `@NOTE_REMOVE` into `harness-cli --native`.
+
+## 2026-12-17 — M3a Git Gate, Roles/Scopes & Session Messages (`harness-git`, `readme-roles`)
+- Added `rust/crates/harness-git` (`git.rs`, `scope.rs`, `messages.rs`) implementing `@GIT_STATUS`, path-scoped `@GIT_COMMIT`, 3-primitive role & exclusive write-scope ownership (with preemptive new-file ownership and `worker_limit` checks), and cross-session `@MESSAGE`/`@ACK` queue.
+- Wired `@SCOPE`, `@SCOPE_END`, `@GIT_STATUS`, and `@GIT_COMMIT` into `harness-cli --native`.

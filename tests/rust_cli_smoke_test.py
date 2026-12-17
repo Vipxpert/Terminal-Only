@@ -95,6 +95,25 @@ def main():
               p.returncode == 0 and "[NOTE ADDED] N001" in p.stdout and "[NOTE REMOVED] N001" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        subprocess.run(["git", "init"], cwd=ws, capture_output=True, check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=ws, capture_output=True, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=ws, capture_output=True, check=True)
+        git_script = (
+            "@SCRIPT [G: native git]\n"
+            "@SESSION s1 | git smoke\n"
+            "@WORKSPACE %s\n"
+            "@SCOPE commit hello | /hello.py\n"
+            "@GIT_STATUS\n"
+            "@GIT_COMMIT feat: add hello\n"
+            "/hello.py\n"
+            "@END_GIT_COMMIT\n"
+            "@SCOPE_END\n"
+        ) % ws
+        p = subprocess.run([bin_path, "--native"], input=git_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @SCOPE, @GIT_STATUS, @GIT_COMMIT, and @SCOPE_END natively in Rust",
+              p.returncode == 0 and "[COMMITTED]" in p.stdout and "scope released" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=env, timeout=30)
         check("unported stdin @SCRIPT delegates transparently to harness.py",
               p.returncode == 0 and "[ASSIGNED]" in p.stdout and "b.json" in p.stdout, p.stdout[:1200] + p.stderr[:400])

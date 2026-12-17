@@ -112,7 +112,7 @@
                     ├── check() (L5-L5)
                     ├── parser() (L6-L6)
                     └── symbols() (L7-L7)
-        └── /harness-rules
+        ├── /harness-rules
             └── /src
                 ├── lib.rs
                     ├── kb() (L4-L4)
@@ -160,6 +160,46 @@
                         └── is_stale() (L57-L62)
                     └── tests() (L66-L76)
                         └── records_verdicts_and_detects_staleness() (L70-L75)
+        └── /harness-git
+            └── /src
+                ├── lib.rs
+                    ├── git() (L4-L4)
+                    ├── messages() (L5-L5)
+                    └── scope() (L6-L6)
+                ├── git.rs
+                    ├── run_git() (L7-L20)
+                    ├── git_current_branch() (L22-L24)
+                    ├── git_head_sha() (L26-L28)
+                    ├── StatusEntry() (L31-L34)
+                    ├── git_status_porcelain() (L36-L48)
+                    ├── git_commit_paths() (L51-L72)
+                    └── tests() (L75-L100)
+                        └── status_and_commit_paths_in_temp_repo() (L80-L99)
+                ├── scope.rs
+                    ├── ScopeClaim() (L12-L15)
+                    ├── SessionRecord() (L18-L28)
+                    ├── default_roles() (L30-L32)
+                    ├── SessionRegistry() (L35-L37)
+                    ├── norm_path() (L39-L41)
+                    ├── SessionRegistry() (L43-L136)
+                        ├── load() (L44-L49)
+                        ├── save() (L51-L55)
+                        ├── claim_scope() (L59-L119)
+                        ├── release_scope() (L121-L125)
+                        └── owns_path() (L128-L135)
+                    └── tests() (L139-L172)
+                        └── enforces_exclusive_scope_and_role_limits() (L143-L171)
+                └── messages.rs
+                    ├── Message() (L10-L16)
+                    ├── MessageQueue() (L19-L22)
+                    ├── MessageQueue() (L24-L69)
+                        ├── load() (L25-L30)
+                        ├── save() (L32-L36)
+                        ├── send() (L38-L49)
+                        ├── unread_for() (L51-L56)
+                        └── ack() (L58-L68)
+                    └── tests() (L72-L84)
+                        └── sends_lists_unread_and_acks_messages() (L76-L83)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     └── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

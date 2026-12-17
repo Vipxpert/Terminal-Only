@@ -13,6 +13,8 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
 };
+use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
+use harness_git::scope::SessionRegistry;
 use harness_rules::notes::{add_note, remove_note};
 use harness_tree::check::check_tree;
 use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
@@ -63,12 +65,53 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     out.push_str(&format!("  Workspace: {}\n", ws.display()));
 
     let mut current_file: Option<String> = None;
+    let mut current_session = String::from("default");
     let mut scorecard: Vec<String> = Vec::new();
     let trash_dir = ws.join(".git").join("llm_harness").join("trash");
+    let sessions_file = ws.join(".git").join("llm_harness").join("sessions_rs.json");
 
     for d in &script.directives {
         match d {
-            Directive::Workspace(_) | Directive::Session { .. } => {}
+            Directive::Workspace(_) => {}
+            Directive::Session { name, .. } => {
+                if !name.is_empty() {
+                    current_session = name.clone();
+                }
+            }
+            Directive::Scope { aim, paths } => {
+                let mut reg = SessionRegistry::load(&sessions_file);
+                let claimed = reg.claim_scope(&current_session, aim, paths)?;
+                reg.save(&sessions_file)?;
+                out.push_str(&format!(
+                    "  [SCOPE] {current_session} scope set: {aim} | {}\n",
+                    claimed.join(", ")
+                ));
+            }
+            Directive::ScopeEnd(_) => {
+                let mut reg = SessionRegistry::load(&sessions_file);
+                reg.release_scope(&current_session);
+                reg.save(&sessions_file)?;
+                out.push_str(&format!("  [SCOPE] {current_session} scope released\n"));
+            }
+            Directive::GitStatus => {
+                let branch = git_current_branch(&ws).unwrap_or_else(|_| "(no branch)".to_string());
+                let entries = git_status_porcelain(&ws)?;
+                out.push_str(&format!("\n=== GIT STATUS ({branch}) ===\n"));
+                if entries.is_empty() {
+                    out.push_str("  clean\n");
+                } else {
+                    for e in entries {
+                        out.push_str(&format!("  {} {}\n", e.xy, e.path));
+                    }
+                }
+            }
+            Directive::GitCommit { message, paths } => {
+                let sha = git_commit_paths(&ws, message, paths)?;
+                out.push_str(&format!(
+                    "\n=== GIT ACTIONS ===\n  [COMMITTED] {sha} {message} ({} path(s))\n",
+                    paths.len()
+                ));
+            }
             Directive::ListDir { path, all } => {
                 let items = list_dir(&ws, path, *all)?;
                 out.push_str(&format!("\n=== LIST_DIR: {path} ===\n"));

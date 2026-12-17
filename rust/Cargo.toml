@@ -6,6 +6,7 @@ members = [
     "crates/harness-fs",
     "crates/harness-tree",
     "crates/harness-rules",
+    "crates/harness-git",
     "crates/harness-cli",
 ]
 
