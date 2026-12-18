@@ -194,6 +194,39 @@ pub fn handle_connection(mut stream: TcpStream, workspace: &Path, token: &str) {
         .unwrap_or("");
     let authed = header_token == token || query_token == token;
 
+    if method == "GET" && path.starts_with("/assets/") {
+        let name = path.trim_start_matches("/assets/");
+        if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') {
+            send_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"invalid asset");
+            return;
+        }
+        let ctype = if name.ends_with(".png") {
+            "image/png"
+        } else if name.ends_with(".svg") {
+            "image/svg+xml"
+        } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
+            "image/jpeg"
+        } else if name.ends_with(".webp") {
+            "image/webp"
+        } else if name.ends_with(".ico") {
+            "image/x-icon"
+        } else {
+            "application/octet-stream"
+        };
+        let disk_path = workspace.join("docs").join("assets").join(name);
+        if let Ok(bytes) = fs::read(&disk_path) {
+            send_http(&mut stream, "200 OK", ctype, &bytes);
+            return;
+        }
+        if name == "logo.png" {
+            const EMBEDDED_LOGO: &[u8] = include_bytes!("../../../../docs/assets/logo.png");
+            send_http(&mut stream, "200 OK", "image/png", EMBEDDED_LOGO);
+            return;
+        }
+        send_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"asset not found");
+        return;
+    }
+
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => {
             if !authed {

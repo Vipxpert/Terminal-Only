@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (Web UI `/assets/*` & embedded `logo.png`)**: added `GET /assets/<name>` static asset serving in `harness-desk::web` (reading `docs/assets/` with an embedded `logo.png` fallback so the header logo renders in any project workspace).
+
 - **Rust migration (fix interactive TTY hang in `delegate_to_python`)**: inherited `Stdio::inherit()` instead of blocking on `stdin().read_to_end()` when delegating interactive `--menu`/`--launch` commands to `harness.py`.
 
 - **Rust migration (native `--menu` interactive CLI + `run.cmd`/`run.sh` Web UI option)**: added `harness-cli::menu` (`--menu`/`--launch`) with a direct `w) Launch Web UI` option alongside native sessions/notes/tree/KB/role/script/update actions and `l)` legacy menu fallback, and wired bare `run.cmd` / `run.sh` (keeping `--install-only` guarded) to open it.
