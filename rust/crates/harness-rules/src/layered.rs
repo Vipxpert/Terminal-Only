@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExitTarget {
@@ -52,6 +54,57 @@ pub struct AspectOption {
 }
 
 impl LayeredState {
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create layered state dir: {e}"))?;
+        }
+        let body = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("cannot serialize layered state: {e}"))?;
+        fs::write(path, body).map_err(|e| format!("cannot write layered state: {e}"))
+    }
+
+    /// Record a `@RULE_GO <target> <idx[, idx...]> [| <why>]` transition in persistent cursor state.
+    pub fn record_rule_go(&mut self, spec: &str) -> String {
+        let head = spec.split('|').next().unwrap_or(spec).trim();
+        let mut parts = head.splitn(2, char::is_whitespace);
+        let target = parts.next().unwrap_or("").trim();
+        let rest = parts.next().unwrap_or("").trim();
+        let indices: Vec<usize> = rest
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter_map(|t| t.trim().parse::<usize>().ok())
+            .collect();
+        if target.is_empty() {
+            return "empty @RULE_GO".to_string();
+        }
+        if indices.is_empty() {
+            let next = self.cursor(target) + 1;
+            self.cursors.insert(target.to_string(), next);
+            return format!("{target} -> layer {next}");
+        }
+        let mut moved = Vec::new();
+        for idx in indices {
+            let key = if moved.is_empty() {
+                target.to_string()
+            } else {
+                format!("{target}#{idx}")
+            };
+            let prev = self.cursor(&key);
+            // Never clobber an already deeper open cursor.
+            let next = prev.max(idx);
+            self.cursors.insert(key.clone(), next);
+            moved.push(format!("{key}={next}"));
+        }
+        moved.join(", ")
+    }
+
     pub fn cursor(&self, rule_id: &str) -> usize {
         self.cursors.get(rule_id).copied().unwrap_or(0)
     }

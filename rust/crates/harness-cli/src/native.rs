@@ -14,6 +14,7 @@ use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
 use harness_desk::queue::enqueue_item;
+use harness_desk::runner::{run_shell_capture_with_timeout, RunOutcome};
 use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy};
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
@@ -27,6 +28,7 @@ use harness_git::worktree::{create_trust_worktree, remove_trust_worktree};
 use harness_rules::contracts::ContractStore;
 use harness_rules::footer::{parse_standing_rules, render_footer};
 use harness_rules::kb::search_kb;
+use harness_rules::layered::LayeredState;
 use harness_rules::notes::{add_note, parse_notes, remove_note};
 use harness_rules::verdicts::VerdictStore;
 use harness_tree::check::check_tree;
@@ -35,7 +37,7 @@ use harness_tree::symbols::sync_file_symbols;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 fn resolve_rel(ws: &Path, rel: &str) -> Result<PathBuf, String> {
     let trimmed = rel.trim().trim_start_matches('/');
@@ -93,6 +95,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
     let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
     let verdicts_file = ws.join(".llm_harness").join("verdicts_rs.json");
+    let layered_file = ws.join(".git").join("llm_harness").join("layered_rs.json");
 
     for d in &script.directives {
         match d {
@@ -150,24 +153,17 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
             }
             Directive::Run(cmd) | Directive::RunAlways(cmd) | Directive::RunBlock(cmd) => {
-                let output = if cfg!(windows) {
-                    Command::new("powershell")
-                        .args(["-NoProfile", "-Command", cmd])
-                        .current_dir(&ws)
-                        .output()
-                } else {
-                    Command::new("sh").args(["-c", cmd]).current_dir(&ws).output()
-                }
-                .map_err(|e| format!("failed to run command '{cmd}': {e}"))?;
-                let code = output.status.code().unwrap_or(1);
-                if code != 0 {
-                    any_run_failed = true;
-                }
+                let timeout_secs: u64 = std::env::var("LLM_HARNESS_RUN_TIMEOUT")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(120);
+                let cap = run_shell_capture_with_timeout(
+                    cmd,
+                    &ws,
+                    Duration::from_secs(timeout_secs),
+                )?;
                 out.push_str(&format!("\n=== RUN: {cmd} ===\n"));
-                let mut combined = String::new();
-                combined.push_str(&String::from_utf8_lossy(&output.stdout));
-                combined.push_str(&String::from_utf8_lossy(&output.stderr));
-                let lines: Vec<&str> = combined.lines().collect();
+                let lines: Vec<&str> = cap.output.lines().collect();
                 if lines.len() > 160 {
                     for l in &lines[..40] {
                         out.push_str(l);
@@ -187,7 +183,20 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         out.push('\n');
                     }
                 }
-                out.push_str(&format!("  [exit {code}]\n"));
+                match cap.outcome {
+                    RunOutcome::Exited(code) => {
+                        if code != 0 {
+                            any_run_failed = true;
+                        }
+                        out.push_str(&format!("  [exit {code}]\n"));
+                    }
+                    RunOutcome::TimedOutKilled => {
+                        any_run_failed = true;
+                        out.push_str(&format!(
+                            "  [TIMED OUT after {timeout_secs}s; process tree killed]\n"
+                        ));
+                    }
+                }
             }
             Directive::ListDir { path, all } => {
                 let items = list_dir(&ws, path, *all)?;
@@ -663,10 +672,10 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 out.push_str(&format!("\n=== REDO {num} ===\n{replayed}"));
             }
             Directive::RuleGo(spec) => {
-                out.push_str(&format!("  [RULE_GO] recorded: {}\n", spec.trim()));
-            }
-            other => {
-                return Err(format!("directive not yet ported to --native: {other:?}"));
+                let mut ls = LayeredState::load(&layered_file);
+                let summary = ls.record_rule_go(spec);
+                ls.save(&layered_file)?;
+                out.push_str(&format!("  [RULE_GO] {summary}\n"));
             }
         }
     }

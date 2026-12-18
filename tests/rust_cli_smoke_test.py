@@ -192,6 +192,35 @@ def main():
               p.returncode == 0 and "[SPLIT] created unclaimed session child1" in p.stdout and "[SESSION ENDED] s1" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        # M6c: @RULE_GO persistence + --update offline file:// + --hook-turn auto-turn
+        m6c = "@SCRIPT [P: m6c]\n@SESSION s1 | m6c\n@WORKSPACE %s\n@RULE_GO note/N010 1 | smoke\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=m6c, capture_output=True, text=True, env=env, timeout=15)
+        layered_file = os.path.join(ws, ".git", "llm_harness", "layered_rs.json")
+        check("--native persists @RULE_GO cursor state in layered_rs.json",
+              p.returncode == 0 and "[RULE_GO] note/N010=1" in p.stdout and os.path.isfile(layered_file),
+              p.stdout[:1200] + p.stderr[:400])
+
+        asset_p = subprocess.run([bin_path, "--release-asset"], capture_output=True, text=True, env=env, timeout=15)
+        asset_name = asset_p.stdout.strip()
+        fake_src = os.path.join(ws, "fake_release_bin")
+        fake_dst = os.path.join(ws, "installed_release_bin")
+        rel_json = os.path.join(ws, "release.json")
+        with open(fake_src, "wb") as fh:
+            fh.write(b"FAKE_RUST_BINARY")
+        with open(rel_json, "w", encoding="utf-8") as fh:
+            json.dump({"tag_name": "v3.22.0", "assets": [{"name": asset_name, "browser_download_url": "file://" + fake_src.replace("\\", "/")}]}, fh)
+        p = subprocess.run([bin_path, "--update", "--release-json", rel_json, "--dest", fake_dst], capture_output=True, text=True, env=env, timeout=15)
+        check("--update installs platform binary atomically from release JSON",
+              p.returncode == 0 and "v3.22.0" in p.stdout and os.path.isfile(fake_dst),
+              p.stdout + p.stderr)
+
+        ht_auto = json.dumps({"conversationId": "auto-c1", "lastUserInput": "hello"})
+        p1 = subprocess.run([bin_path, "--hook-turn", "antigravity"], cwd=ws, input=ht_auto, capture_output=True, text=True, env=env, timeout=15)
+        p2 = subprocess.run([bin_path, "--hook-turn", "antigravity"], cwd=ws, input=ht_auto, capture_output=True, text=True, env=env, timeout=15)
+        check("--hook-turn advances turn state automatically and stays silent on continuation",
+              p1.returncode == 0 and "MODE: auto-shell" in p1.stdout and p2.returncode == 0 and p2.stdout.strip() == "",
+              p1.stdout + " || " + p2.stdout)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

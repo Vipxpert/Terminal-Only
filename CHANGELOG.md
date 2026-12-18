@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M6a–M6c — native hooks, timeout-guarded `@RUN`, `@RULE_GO` persistence, and `--update` self-updater)**: wired `run_shell_capture_with_timeout` (with direct POSIX `kill(-pid)` process-tree termination) into native `@RUN`, persisted `@RULE_GO` cursors in `layered_rs.json`, added `--update` GitHub Release binary self-updater, and completed zero-Python `--hook-pretool` / `--hook-turn` host hooks alongside `@XREF`, `@PLAYBOOK`, `@HELP`, `@REDO`, `@SPLIT`, `@UNCLAIM`, `@SESSION_END`, `@GIT_BRANCH`, and `@GIT_PULL`.
+
 - **Knowledge — `knowledge/ssh.txt`**: added `ssh-windows-quoting-nonlogin-path` covering Windows PowerShell -> `ssh.exe` -> remote non-login `bash -c` quoting corruption and missing `$PATH`/CLI pitfalls (recommending base64 + `bash -l`, stdlib `python3 -c "import sqlite3; ..."`, and SSH key auth).
 
 - **Rules — migration `@CAMPAIGN` / `@VERDICT` trigger**: added an explicit trigger to `[L1-No-Guess]` (`workflow_commands.txt`) and Step 6 of `playbooks/plan-project.txt` directing incremental migrations, rewrites, and Strangler-Fig ports to open/use a `@CAMPAIGN` (`PORTED`, `PARTIAL`, `DEFERRED`) and `@VERDICT` ported/partial symbols in the old code (`/old#sym`) in the same script that ports them so edits to the old code auto-flag `STALE`.

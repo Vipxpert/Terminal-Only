@@ -110,10 +110,66 @@ fn main() -> ExitCode {
         println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
+        println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Update installed binary from GitHub Releases");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
         println!("  --hook-turn <agent>                Native silent-by-default PreInvocation/UserPromptSubmit hook");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
         return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--update") {
+        let mut repo = "Vipxpert/Terminal-Only".to_string();
+        let mut dest: Option<PathBuf> = None;
+        let mut dry_run = false;
+        let mut release_json_path: Option<PathBuf> = None;
+        let mut i = 1;
+        while i < args.len() {
+            if args[i] == "--repo" && i + 1 < args.len() {
+                repo = args[i + 1].clone();
+                i += 2;
+            } else if args[i] == "--dest" && i + 1 < args.len() {
+                dest = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            } else if args[i] == "--release-json" && i + 1 < args.len() {
+                release_json_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            } else if args[i] == "--dry-run" {
+                dry_run = true;
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        let dest_path = match dest {
+            Some(p) => p,
+            None => match harness_desk::updater::default_install_bin_path() {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("UPDATE ERROR: {e}");
+                    return ExitCode::from(1);
+                }
+            },
+        };
+        let override_json = match release_json_path {
+            Some(p) => match fs::read_to_string(&p) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("UPDATE ERROR: cannot read {}: {e}", p.display());
+                    return ExitCode::from(1);
+                }
+            },
+            None => None,
+        };
+        match harness_desk::updater::run_self_update(&repo, &dest_path, override_json.as_deref(), dry_run) {
+            Ok(msg) => {
+                println!("{msg}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("UPDATE ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.first().map(|s| s.as_str()) == Some("--hook-turn") {
@@ -124,11 +180,52 @@ fn main() -> ExitCode {
         let sid = v["conversationId"]
             .as_str()
             .or_else(|| v["session_id"].as_str())
-            .unwrap_or("");
-        let turn_out = v["turnOutput"].as_str().unwrap_or("");
-        let cwd = env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| ".".to_string());
+            .unwrap_or("local");
+        let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd = cwd_path.display().to_string();
+        let computed_turn: String;
+        let turn_out = match v["turnOutput"].as_str() {
+            Some(s) if !s.is_empty() => s,
+            _ => {
+                let ev = v["lastUserInput"]
+                    .as_str()
+                    .or_else(|| v["prompt"].as_str())
+                    .unwrap_or("");
+                let turn_path = cwd_path.join(".git").join("llm_harness").join("agent_turn_rs.json");
+                let mut data: serde_json::Value = fs::read_to_string(&turn_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+                let host = data["hosts"]
+                    .as_object_mut()
+                    .unwrap()
+                    .entry(sid.to_string())
+                    .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+                let last_ev = host["events"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                if !ev.is_empty() && last_ev == ev {
+                    let n = host["turn"].as_u64().unwrap_or(1);
+                    computed_turn = format!("AGENT TURN {n} continues ({ev})");
+                } else {
+                    let n = host["turn"].as_u64().unwrap_or(0) + 1;
+                    host["turn"] = serde_json::json!(n);
+                    if !ev.is_empty() {
+                        if let Some(arr) = host["events"].as_array_mut() {
+                            arr.push(serde_json::json!(ev));
+                        }
+                    }
+                    if let Some(parent) = turn_path.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let _ = fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default());
+                    computed_turn = format!("AGENT TURN {n} starts | harness session: none yet");
+                }
+                &computed_turn
+            }
+        };
         if let Some(resp) = harness_desk::hooks::evaluate_new_turn_hook(agent, &cwd, sid, turn_out) {
             println!("{resp}");
         }

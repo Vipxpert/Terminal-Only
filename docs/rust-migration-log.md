@@ -103,3 +103,9 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 
 ## 2026-12-18 — M6b Native --hook-turn, Git Branch/Pull & Session Lifecycle (`rust-infra`)
 - Added `harness_desk::hooks::evaluate_new_turn_hook` (`--hook-turn <agent>`, silent-by-default on `continues` and bound Turn 2+), `harness_git::git::{git_log_oneline, git_create_branch, git_pull_ff}`, and native `@SPLIT`, `@UNCLAIM`, `@SESSION_END`, `@GIT_BRANCH`, and `@GIT_PULL` in `harness-cli`.
+
+## 2026-12-18 — M6c Timeout-Guarded @RUN, Layered Rule Persistence, --update Self-Updater & Auto-Turn --hook-turn (`rust-infra`)
+- Added `harness_desk::runner::run_shell_capture_with_timeout` (wired into native `@RUN` with `LLM_HARNESS_RUN_TIMEOUT` and direct POSIX `kill(-pid)` syscall so grandchild pipes are reaped cleanly with 0 compiler warnings).
+- Added `LayeredState::{load, save, record_rule_go}` persistence (`.git/llm_harness/layered_rs.json`) wired into native `@RULE_GO`.
+- Added `harness_desk::updater::{default_install_bin_path, fetch_url_bytes, run_self_update}` and CLI `--update [--repo O/R] [--dest P] [--dry-run] [--release-json F]`.
+- Upgraded `--hook-turn <agent>` to automatically advance `.git/llm_harness/agent_turn_rs.json` from `conversationId` + `lastUserInput` when `turnOutput` is omitted.

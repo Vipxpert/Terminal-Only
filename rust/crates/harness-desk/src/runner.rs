@@ -4,6 +4,7 @@
 //! subprocesses (`taskkill /T /F` on Windows, process-group kill on Unix) with
 //! zero orphaned processes.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -13,6 +14,94 @@ use std::time::{Duration, Instant};
 pub enum RunOutcome {
     Exited(i32),
     TimedOutKilled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCaptured {
+    pub outcome: RunOutcome,
+    pub output: String,
+}
+
+/// Run a shell command with a hard timeout while capturing combined stdout+stderr;
+/// on timeout, terminates the entire child process tree cleanly.
+pub fn run_shell_capture_with_timeout(
+    cmd_str: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<RunCaptured, String> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-Command", cmd_str]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", cmd_str]);
+        c
+    };
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc_setpgid_fallback();
+                Ok(())
+            });
+        }
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to spawn command: {e}"))?;
+    let pid = child.id();
+    let stdout_handle = child.stdout.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    let deadline = Instant::now() + timeout;
+    let outcome = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break RunOutcome::Exited(status.code().unwrap_or(1)),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = kill_process_tree(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break RunOutcome::TimedOutKilled;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(format!("wait failed: {e}")),
+        }
+    };
+
+    let mut output = String::new();
+    if let Some(h) = stdout_handle {
+        if let Ok(s) = h.join() {
+            output.push_str(&s);
+        }
+    }
+    if let Some(h) = stderr_handle {
+        if let Ok(s) = h.join() {
+            output.push_str(&s);
+        }
+    }
+    Ok(RunCaptured { outcome, output })
 }
 
 /// Terminate `pid` and its entire child process tree cleanly on Windows or Unix.
@@ -30,12 +119,21 @@ pub fn kill_process_tree(pid: u32) -> Result<(), String> {
     }
     #[cfg(unix)]
     {
-        // Kill process group first (if leader), then direct PID as fallback.
-        let pg = format!("-{pid}");
-        let _ = Command::new("kill").args(["-TERM", &pg]).status();
+        // Comment (constraint): invoke POSIX kill(2) directly instead of shelling out to `/bin/kill -KILL -<pid>`,
+        // because util-linux /bin/kill rejects `-<pid>` as an unknown option without `--`, leaving grandchild pipes open.
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let pgid = -(pid as i32);
+        let direct = pid as i32;
+        unsafe {
+            let _ = kill(pgid, 15); // SIGTERM process group
+        }
         thread::sleep(Duration::from_millis(50));
-        let _ = Command::new("kill").args(["-KILL", &pg]).status();
-        let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        unsafe {
+            let _ = kill(pgid, 9); // SIGKILL process group
+            let _ = kill(direct, 9); // SIGKILL direct fallback
+        }
         Ok(())
     }
 }
@@ -126,6 +224,28 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(3),
             "process-tree kill took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn captures_output_and_kills_timed_out_child_tree() {
+        let cwd = std::env::temp_dir();
+        let cap = run_shell_capture_with_timeout("echo captured_ok", &cwd, Duration::from_secs(3)).unwrap();
+        assert_eq!(cap.outcome, RunOutcome::Exited(0));
+        assert!(cap.output.contains("captured_ok"));
+
+        let blocking = if cfg!(windows) {
+            "Start-Sleep -Seconds 30"
+        } else {
+            "sleep 30 & wait"
+        };
+        let started = Instant::now();
+        let killed = run_shell_capture_with_timeout(blocking, &cwd, Duration::from_millis(200)).unwrap();
+        assert_eq!(killed.outcome, RunOutcome::TimedOutKilled);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "captured process-tree kill waited on orphaned grandchild pipe: {:?}",
             started.elapsed()
         );
     }
