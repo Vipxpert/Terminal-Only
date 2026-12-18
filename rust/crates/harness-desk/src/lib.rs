@@ -5,5 +5,6 @@ pub mod hooks;
 pub mod queue;
 pub mod runner;
 pub mod terminal;
+pub mod trust;
 pub mod updater;
 pub mod web;

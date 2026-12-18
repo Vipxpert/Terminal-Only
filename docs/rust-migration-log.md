@@ -115,6 +115,10 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Wired `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` to `harness_core::session` project/local policy persistence (`.llm_harness/git.json` + `.git/llm_harness/state.json`).
 - Added `harness_git::git::git_diff_stat` and wired `@GIT_LOG` / `@GIT_DIFF` natively in `harness-cli`.
 
+## 2026-12-18 — M7a Native --trust / --trust review Checkpoint Engine & --install-hooks Installer (`rust-infra`)
+- Added `harness_desk::trust` (`start_trust`, `stop_trust`, `list_checkpoint_commits`, `apply_review_action`, `run_trust_review_with_io`) supporting `k` (keep), `c` (keep + continue), `d` (discard preserving backup branch), and `r <n>` (rollback with backup branch) wired to `--trust <session|review|status|off>`.
+- Added `harness_desk::hooks::install_host_hooks` wired to `--install-hooks <antigravity|claude-code> [--bin <path>]` for zero-Python host hook installation (safely merging with existing JSON settings).
+
 ## 2026-12-18 — M6e Conflict Auto-Notify, Auto-Unblock, Pre-Edit Dirty-File Guard & Stale-Lock Auto-Clear (`rust-infra`)
 - Added `dirty_files` attribution and deduplicated `ConflictNotice` tracking to `harness_git::scope::SessionRegistry` (`mark_dirty`, `prune_stale_dirty`, `conflict_holder`, `register_conflict`, `clear_dirty_and_unblock`, `resolve_conflicts_for`).
 - Wired pre-edit/pre-commit dirty-file guards in `harness-cli::native`: `@SCOPE` and `@GIT_COMMIT` block interleaved edits on files with another session's live uncommitted changes (auto-clearing only stale attribution when `git status` shows the file is clean), auto-queue deduplicated `[CONFLICT NOTICE]` to the holder, and auto-emit `[UNBLOCKED]` to waiting requesters on `@GIT_COMMIT`, `@SCOPE_END [handover]`, `@SESSION_END [handover]`, or stale-lock clear.

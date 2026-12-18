@@ -291,6 +291,22 @@ def main():
               p_blk.returncode != 0 and "[SCOPE REFUSED]" in p_blk.stderr and "[CONFLICT NOTICE]" in p_hold.stdout and "[UNBLOCKED] /shared.txt" in p_unblk.stdout,
               p_blk.stderr + " || " + p_hold.stdout + " || " + p_unblk.stdout)
 
+        # M7a: --install-hooks + --trust / --trust review lifecycle
+        p_hk = subprocess.run([bin_path, "--workspace", ws, "--install-hooks", "antigravity", "--bin", bin_path], capture_output=True, text=True, env=env, timeout=15)
+        check("--install-hooks writes native zero-Python Antigravity hooks.json",
+              p_hk.returncode == 0 and "[HOOKS INSTALLED]" in p_hk.stdout and os.path.isfile(os.path.join(ws, ".agent", "hooks.json")),
+              p_hk.stdout + p_hk.stderr)
+
+        p_tr = subprocess.run([bin_path, "--workspace", ws, "--trust", "tr1"], capture_output=True, text=True, env=env, timeout=15)
+        with open(os.path.join(ws, "trusted_item.txt"), "w", encoding="utf-8") as fh:
+            fh.write("ok\n")
+        subprocess.run(["git", "add", "trusted_item.txt"], cwd=ws, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "feat: trusted item"], cwd=ws, capture_output=True, check=True)
+        p_rev = subprocess.run([bin_path, "--workspace", ws, "--trust", "review"], input="k\n", capture_output=True, text=True, env=env, timeout=15)
+        check("--trust and --trust review (keep) merge checkpoint branch natively in Rust",
+              p_tr.returncode == 0 and "TRUST ON:" in p_tr.stdout and p_rev.returncode == 0 and "KEPT:" in p_rev.stdout,
+              p_tr.stdout + p_tr.stderr + " || " + p_rev.stdout + p_rev.stderr)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

@@ -128,6 +128,8 @@ fn main() -> ExitCode {
         println!("  --session-role <session> <role>    Set a session's 3-primitive role set or lens (ba|architect|qa|pm)");
         println!("  --work-mode [solo|collab] [--local]        Show or set portable work-mode policy");
         println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions privacy policy");
+        println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trusted checkpoint branch natively in Rust");
+        println!("  --install-hooks <agent> [--bin P]  Install zero-Python native Rust hooks (antigravity|claude-code)");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
         println!("  --hook-turn <agent>                Native silent-by-default PreInvocation/UserPromptSubmit hook");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
@@ -241,6 +243,112 @@ fn main() -> ExitCode {
             println!("portable-sessions: {:?} (project={:?}, local={:?})", eff, proj.portable_sessions, loc.portable_sessions);
         }
         return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--install-hooks") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut agent = String::from("antigravity");
+        let mut bin_path = env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "llm_harness".to_string());
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--bin" && i + 1 < args.len() {
+                bin_path = args[i + 1].clone();
+                i += 2;
+            } else if args[i] == "--install-hooks" && i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                agent = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match harness_desk::hooks::install_host_hooks(&ws, &agent, &bin_path) {
+            Ok(p) => {
+                println!("[HOOKS INSTALLED] {} ({agent} -> {bin_path})", p.display());
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("HOOK INSTALL ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--trust") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut sub = String::new();
+        let mut sandbox: Option<String> = None;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--sandbox" && i + 1 < args.len() {
+                sandbox = Some(args[i + 1].clone());
+                i += 2;
+            } else if args[i] == "--trust" && i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                sub = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match sub.to_ascii_lowercase().as_str() {
+            "" | "status" => {
+                let st = harness_desk::trust::TrustStore::load(&ws);
+                match st.active {
+                    Some(r) => println!(
+                        "TRUST ON: session={} branch={} base={}@{} sandbox={}",
+                        r.session,
+                        r.branch,
+                        r.base_branch,
+                        r.base_sha,
+                        r.sandbox.as_deref().unwrap_or("none")
+                    ),
+                    None => println!("TRUST OFF"),
+                }
+                return ExitCode::SUCCESS;
+            }
+            "off" => match harness_desk::trust::stop_trust(&ws) {
+                Ok(m) => {
+                    println!("{m}");
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("TRUST ERROR: {e}");
+                    return ExitCode::from(1);
+                }
+            },
+            "review" => {
+                let stdin = io::stdin();
+                let mut reader = stdin.lock();
+                let mut stdout = io::stdout();
+                match harness_desk::trust::run_trust_review_with_io(&ws, &mut reader, &mut stdout) {
+                    Ok(_) => return ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("TRUST REVIEW ERROR: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            _ => match harness_desk::trust::start_trust(&ws, &sub, sandbox) {
+                Ok(r) => {
+                    println!(
+                        "TRUST ON: session={} branch={} (base {} @ {})",
+                        r.session, r.branch, r.base_branch, r.base_sha
+                    );
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("TRUST ERROR: {e}");
+                    return ExitCode::from(1);
+                }
+            },
+        }
     }
 
     if args.first().map(|s| s.as_str()) == Some("--update") {

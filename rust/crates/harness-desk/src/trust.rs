@@ -1,0 +1,288 @@
+// /llm_harness/rust/crates/harness-desk/src/trust.rs
+//! Native Rust `--trust` checkpoint lifecycle and `--trust review` engine (M7a):
+//! creates isolated `trust/<session>-<ts>` checkpoint branches, lists checkpoint commits,
+//! and applies `k` (keep/merge), `c` (keep + continue), `d` (discard preserving backup branch),
+//! and `r <n>` (rollback to commit n with backup branch).
+
+use harness_core::hunk::write_atomic;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustRecord {
+    pub session: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub base_sha: String,
+    #[serde(default)]
+    pub sandbox: Option<String>,
+    pub started_at: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustStore {
+    pub active: Option<TrustRecord>,
+}
+
+pub fn trust_store_path(ws: &Path) -> PathBuf {
+    ws.join(".git").join("llm_harness").join("trust_rs.json")
+}
+
+impl TrustStore {
+    pub fn load(ws: &Path) -> Self {
+        fs::read_to_string(trust_store_path(ws))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, ws: &Path) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("serialize trust store failed: {e}"))?;
+        write_atomic(&trust_store_path(ws), json.as_bytes())
+    }
+}
+
+fn run_git(ws: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(ws)
+        .output()
+        .map_err(|e| format!("failed to run git {}: {e}", args.join(" ")))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Start trusted checkpoint mode for `session` on a fresh `trust/<session>-<ts>` branch.
+pub fn start_trust(
+    ws: &Path,
+    session: &str,
+    sandbox: Option<String>,
+) -> Result<TrustRecord, String> {
+    let sess = session.trim();
+    if sess.is_empty() {
+        return Err("trust requires a session name".to_string());
+    }
+    let base_branch = run_git(ws, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let base_sha = run_git(ws, &["rev-parse", "--short", "HEAD"])?;
+    let ts = now_secs();
+    let branch = format!("trust/{sess}-{ts}");
+    run_git(ws, &["checkout", "-b", &branch])?;
+    let rec = TrustRecord {
+        session: sess.to_string(),
+        branch,
+        base_branch,
+        base_sha,
+        sandbox,
+        started_at: ts,
+    };
+    let mut store = TrustStore::load(ws);
+    store.active = Some(rec.clone());
+    store.save(ws)?;
+    Ok(rec)
+}
+
+/// Stop trusted mode without discarding commits on the current branch.
+pub fn stop_trust(ws: &Path) -> Result<String, String> {
+    let mut store = TrustStore::load(ws);
+    let prev = store.active.take();
+    store.save(ws)?;
+    match prev {
+        Some(r) => Ok(format!("trust off for '{}' (branch {})", r.session, r.branch)),
+        None => Ok("trust was already off".to_string()),
+    }
+}
+
+/// List commits created on the checkpoint branch since `base_sha` (oldest-first 1-based).
+pub fn list_checkpoint_commits(ws: &Path, base_sha: &str) -> Result<Vec<(String, String)>, String> {
+    let range = format!("{base_sha}..HEAD");
+    let raw = run_git(ws, &["log", "--reverse", "--oneline", &range])?;
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(2, ' ');
+        let sha = parts.next().unwrap_or("").to_string();
+        let msg = parts.next().unwrap_or("").to_string();
+        out.push((sha, msg));
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewAction {
+    Keep,
+    Continue,
+    Discard,
+    Rollback(usize),
+    Quit,
+}
+
+/// Apply a `--trust review` action (`k`, `c`, `d`, `r <n>`, `q`) to the active checkpoint.
+pub fn apply_review_action(ws: &Path, action: ReviewAction) -> Result<String, String> {
+    let mut store = TrustStore::load(ws);
+    let Some(rec) = store.active.clone() else {
+        return Err("no active trust checkpoint to review".to_string());
+    };
+    match action {
+        ReviewAction::Quit => Ok("review cancelled; checkpoint unchanged".to_string()),
+        ReviewAction::Keep => {
+            run_git(ws, &["checkout", &rec.base_branch])?;
+            run_git(ws, &["merge", "--no-edit", &rec.branch])?;
+            let _ = run_git(ws, &["branch", "-d", &rec.branch]);
+            store.active = None;
+            store.save(ws)?;
+            Ok(format!("KEPT: {} merged into {} and branch deleted", rec.branch, rec.base_branch))
+        }
+        ReviewAction::Continue => {
+            run_git(ws, &["checkout", &rec.base_branch])?;
+            run_git(ws, &["merge", "--no-edit", &rec.branch])?;
+            let _ = run_git(ws, &["branch", "-d", &rec.branch]);
+            let next = start_trust(ws, &rec.session, rec.sandbox.clone())?;
+            Ok(format!(
+                "KEPT & CONTINUING: {} merged into {}; new checkpoint {}",
+                rec.branch, rec.base_branch, next.branch
+            ))
+        }
+        ReviewAction::Discard => {
+            run_git(ws, &["checkout", &rec.base_branch])?;
+            store.active = None;
+            store.save(ws)?;
+            Ok(format!(
+                "DISCARDED: back on {} (checkpoint kept on backup branch {})",
+                rec.base_branch, rec.branch
+            ))
+        }
+        ReviewAction::Rollback(n) => {
+            let commits = list_checkpoint_commits(ws, &rec.base_sha)?;
+            let target_sha = if n == 0 {
+                rec.base_sha.clone()
+            } else {
+                commits
+                    .get(n - 1)
+                    .map(|(sha, _)| sha.clone())
+                    .ok_or_else(|| format!("commit #{n} out of range (0..={})", commits.len()))?
+            };
+            let backup = format!("trust/backup-{}-{}", rec.session, now_secs());
+            run_git(ws, &["branch", &backup])?;
+            run_git(ws, &["reset", "--hard", &target_sha])?;
+            Ok(format!(
+                "ROLLED BACK {} to {} (later commits preserved on {})",
+                rec.branch, target_sha, backup
+            ))
+        }
+    }
+}
+
+/// Interactive `--trust review` loop over arbitrary I/O streams (unit-testable without a TTY).
+pub fn run_trust_review_with_io<R: BufRead, W: Write>(
+    ws: &Path,
+    input: &mut R,
+    out: &mut W,
+) -> Result<String, String> {
+    let store = TrustStore::load(ws);
+    let Some(rec) = store.active else {
+        writeln!(out, "No active trust checkpoint.").map_err(|e| e.to_string())?;
+        return Ok("no active trust checkpoint".to_string());
+    };
+    let commits = list_checkpoint_commits(ws, &rec.base_sha)?;
+    writeln!(
+        out,
+        "CHECKPOINT {} (base: {} @ {}):",
+        rec.branch, rec.base_branch, rec.base_sha
+    )
+    .map_err(|e| e.to_string())?;
+    for (idx, (sha, msg)) in commits.iter().enumerate() {
+        writeln!(out, "  {}) {} {}", idx + 1, sha, msg).map_err(|e| e.to_string())?;
+    }
+    writeln!(out, "  0) start ({})", rec.base_sha).map_err(|e| e.to_string())?;
+    writeln!(out, "choose: k (keep) | c (keep+continue) | d (discard) | r <n> (rollback) | q (quit)")
+        .map_err(|e| e.to_string())?;
+    write!(out, "choose: ").map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
+
+    let mut line = String::new();
+    let _ = input.read_line(&mut line).map_err(|e| e.to_string())?;
+    let trimmed = line.trim();
+    let action = if trimmed.eq_ignore_ascii_case("k") {
+        ReviewAction::Keep
+    } else if trimmed.eq_ignore_ascii_case("c") {
+        ReviewAction::Continue
+    } else if trimmed.eq_ignore_ascii_case("d") {
+        ReviewAction::Discard
+    } else if trimmed.eq_ignore_ascii_case("q") || trimmed.is_empty() {
+        ReviewAction::Quit
+    } else if let Some(num) = trimmed.strip_prefix('r').or_else(|| trimmed.strip_prefix('R')) {
+        let n: usize = num
+            .trim()
+            .parse()
+            .map_err(|_| format!("invalid rollback index '{trimmed}'"))?;
+        ReviewAction::Rollback(n)
+    } else {
+        return Err(format!("unknown review choice '{trimmed}'"));
+    };
+    let msg = apply_review_action(ws, action)?;
+    writeln!(out, "{msg}").map_err(|e| e.to_string())?;
+    Ok(msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn trust_checkpoint_keep_and_discard_lifecycle() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_trust_test_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        run_git(&dir, &["init"]).unwrap();
+        run_git(&dir, &["config", "user.email", "t@example.com"]).unwrap();
+        run_git(&dir, &["config", "user.name", "Test"]).unwrap();
+        fs::write(dir.join("a.txt"), "base\n").unwrap();
+        run_git(&dir, &["add", "a.txt"]).unwrap();
+        run_git(&dir, &["commit", "-m", "init"]).unwrap();
+
+        let rec = start_trust(&dir, "s1", Some("rust:1".into())).unwrap();
+        assert!(rec.branch.starts_with("trust/s1-"));
+        fs::write(dir.join("b.txt"), "feat\n").unwrap();
+        run_git(&dir, &["add", "b.txt"]).unwrap();
+        run_git(&dir, &["commit", "-m", "feat: add b"]).unwrap();
+
+        let mut input = Cursor::new(b"k\n".to_vec());
+        let mut out = Vec::new();
+        let msg = run_trust_review_with_io(&dir, &mut input, &mut out).unwrap();
+        assert!(msg.starts_with("KEPT:"));
+        assert!(dir.join("b.txt").is_file());
+        assert!(TrustStore::load(&dir).active.is_none());
+
+        // Start a second checkpoint and discard it; base branch stays clean and backup branch remains.
+        let rec2 = start_trust(&dir, "s2", None).unwrap();
+        fs::write(dir.join("c.txt"), "discarded\n").unwrap();
+        run_git(&dir, &["add", "c.txt"]).unwrap();
+        run_git(&dir, &["commit", "-m", "wip: c"]).unwrap();
+        let dmsg = apply_review_action(&dir, ReviewAction::Discard).unwrap();
+        assert!(dmsg.starts_with("DISCARDED:") && dmsg.contains(&rec2.branch));
+        assert!(!dir.join("c.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

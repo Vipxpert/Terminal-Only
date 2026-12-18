@@ -2,7 +2,10 @@
 //! Native Rust host-hook guard (`--hook-pretool <agent>`): zero-Python replacement
 //! for `adapters/claude-code/pretooluse_hook.py` across Antigravity, Claude Code, and Codex.
 
+use harness_core::hunk::write_atomic;
 use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookDecision {
@@ -285,6 +288,61 @@ pub fn evaluate_new_turn_hook(
     }
 }
 
+/// Write zero-Python native Rust hook configuration (`--hook-pretool` + `--hook-turn`)
+/// for `antigravity` (`.agent/hooks.json`) or `claude-code` (`.claude/settings.local.json`),
+/// safely merging with any existing JSON settings.
+pub fn install_host_hooks(
+    ws: &Path,
+    agent: &str,
+    bin_path: &str,
+) -> Result<PathBuf, String> {
+    let bin = bin_path.trim();
+    if bin.is_empty() {
+        return Err("hook installer requires a non-empty llm_harness binary path".to_string());
+    }
+    let pretool_cmd = format!("\"{bin}\" --hook-pretool {agent}");
+    let turn_cmd = format!("\"{bin}\" --hook-turn {agent}");
+    let (target, patch) = match agent.trim().to_ascii_lowercase().as_str() {
+        "antigravity" => (
+            ws.join(".agent").join("hooks.json"),
+            json!({
+                "hooks": {
+                    "PreToolUse": [{"command": pretool_cmd}],
+                    "PreInvocation": [{"command": turn_cmd}]
+                }
+            }),
+        ),
+        "claude-code" | "claude" => (
+            ws.join(".claude").join("settings.local.json"),
+            json!({
+                "hooks": {
+                    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}],
+                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": turn_cmd}]}]
+                }
+            }),
+        ),
+        other => {
+            return Err(format!(
+                "unsupported hook agent '{other}' (expected antigravity or claude-code)"
+            ))
+        }
+    };
+
+    let mut existing: Value = fs::read_to_string(&target)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
+        for (k, v) in src_obj {
+            dst_obj.insert(k.clone(), v.clone());
+        }
+    }
+    let body = serde_json::to_string_pretty(&existing)
+        .map_err(|e| format!("serialize hooks JSON failed: {e}"))?;
+    write_atomic(&target, body.as_bytes())?;
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +408,31 @@ mod tests {
                 "smuggling case #{idx} was NOT denied: {bad:?} -> {dec:?}"
             );
         }
+    }
+
+    #[test]
+    fn installs_native_hooks_and_preserves_existing_settings() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_hooks_inst_{nanos}"));
+        fs::create_dir_all(dir.join(".claude")).unwrap();
+        fs::write(
+            dir.join(".claude").join("settings.local.json"),
+            r#"{"permissions":{"allow":["Read"]}}"#,
+        )
+        .unwrap();
+        let p = install_host_hooks(&dir, "claude-code", "/usr/local/bin/llm_harness").unwrap();
+        let raw = fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("--hook-pretool claude-code"));
+        assert!(raw.contains("--hook-turn claude-code"));
+        assert!(raw.contains("permissions"));
+
+        let ag = install_host_hooks(&dir, "antigravity", "C:/bin/llm_harness.exe").unwrap();
+        let ag_raw = fs::read_to_string(&ag).unwrap();
+        assert!(ag_raw.contains("PreInvocation") && ag_raw.contains("--hook-pretool antigravity"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
