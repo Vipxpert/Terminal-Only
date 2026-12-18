@@ -91,3 +91,8 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 
 ## 2026-12-17 — M5d Native Rust Web UI Server & Phase 1 Exporter (`harness-desk::web`, `readme-roles`)
 - Implemented `rust/crates/harness-desk/src/web.rs` per `C004` / `docs/specs/web-ui.md`: Phase 1 `--export-ui <dir>` (`projects.json` + `homeData.js`) and Phase 2 `--ui [--port N] [--lan] [--no-open]` pure-stdlib `127.0.0.1` + bearer-token HTTP+JSON server serving `docs/prototypes/app_preview.html` with `/api/state` and `/api/desk/deny` plus auto browser open.
+
+## 2026-12-18 — Batches 1-3: Cached Dev Loop, GitHub Actions CI/Release & Desk Process-Tree Kill (`rust-infra`)
+- **Batch 1 (Dev loop):** Added `rust/dev.cmd` and `rust/dev.sh` (using persistent named Docker volumes `llm-harness-cargo-registry` + `llm-harness-cargo-target`), and added automatic Docker `x86_64-pc-windows-gnu` fallback to `rust/build.cmd` when `cargo` is absent on Windows PATH.
+- **Batch 2 (Distribution):** Added `.github/workflows/rust-release.yml` (Windows + Linux `cargo test` on push/PR; tagged `v*` release builds with `permissions: contents: write`) and `harness-desk::updater` (`release_asset_name`, `select_asset_url`, `install_binary_atomic`).
+- **Batch 3 (Desk reliability):** Added `harness-desk::runner` (`kill_process_tree`, `run_shell_with_timeout`) with `taskkill /T /F` (Windows) and process-group `SIGTERM`/`SIGKILL` (Unix) + nested-child kill test, and guarded `run.cmd` so `--install-only` can never launch `--ui`.

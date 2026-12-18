@@ -2,5 +2,7 @@
 //! Desk queue, user-approved script env policy, and manual-chat terminal safety (M4a).
 
 pub mod queue;
+pub mod runner;
 pub mod terminal;
+pub mod updater;
 pub mod web;

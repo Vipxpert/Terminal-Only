@@ -235,7 +235,9 @@
             └── /src
                 ├── lib.rs
                     ├── queue() (L4-L4)
+                    ├── runner() (L5-L5)
                     ├── terminal() (L5-L5)
+                    ├── updater() (L7-L7)
                     └── web() (L6-L6)
                 ├── terminal.rs
                     ├── CopyPolicy() (L9-L13)
@@ -257,7 +259,7 @@
                     ├── check_wait_outcome() (L90-L97)
                     └── tests() (L82-L99)
                         └── enqueues_and_lists_desk_items() (L86-L98)
-                └── web.rs
+                ├── web.rs
                     ├── UiSession() (L21-L27)
                     ├── UiState() (L30-L41)
                     ├── build_ui_state() (L44-L103)
@@ -271,6 +273,23 @@
                     ├── serve_ui() (L253-L275)
                     └── tests() (L278-L327)
                         └── exports_static_bundle_and_serves_tokenized_api() (L284-L326)
+                ├── updater.rs
+                    ├── release_asset_name() (L10-L18)
+                        └── match() (L11-L17)
+                    ├── -> ReleaseAsset (L21-L24)
+                    ├── -> ReleasePayload (L27-L31)
+                    ├── select_asset_url() (L34-L46)
+                    ├── install_binary_atomic() (L49-L62)
+                    └── tests() (L65-L89)
+                        └── resolves_platform_asset_and_parses_release_json() (L69-L88)
+                └── runner.rs
+                    ├── RunOutcome() (L13-L16)
+                    ├── kill_process_tree() (L19-L41)
+                    ├── run_shell_with_timeout() (L44-L98)
+                    ├── libc_setpgid_fallback() (L101-L106)
+                        └── setpgid() (L103-L103)
+                    └── tests() (L109-L132)
+                        └── normal_exit_and_timeout_process_tree_kill() (L113-L131)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     ├── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)
