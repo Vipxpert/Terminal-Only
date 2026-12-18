@@ -267,6 +267,11 @@ def main():
         check("--native @REDO replays failed @HUNK scripts and defaults @TREE sync '/' target to tree_master.txt",
               p.returncode == 0 and "Synced /hello.py" in p.stdout, p.stdout[:1200] + p.stderr[:400])
 
+        p = subprocess.run([bin_path, "--menu", "--workspace", ws], input="1\nq\n", capture_output=True, text=True, env=env, timeout=15)
+        check("--menu shows Web UI launch option and runs native CLI menu actions",
+              p.returncode == 0 and "w) Launch Web UI" in p.stdout and "=== SESSIONS (" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

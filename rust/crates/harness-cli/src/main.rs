@@ -5,6 +5,7 @@
 //! `--parse-check`) and transparently delegates unported flags and stdin scripts
 //! to `harness.py` while M1-M4 modules are migrated incrementally.
 
+mod menu;
 mod native;
 
 use harness_core::script::parse_script;
@@ -107,6 +108,7 @@ fn main() -> ExitCode {
         println!("  --new-turn [<event>] [--last-only] Advance host prompt turn natively in Rust");
         println!("  --sessions                         List registered sessions natively in Rust");
         println!("  --notes                            List workspace notes natively in Rust");
+        println!("  --menu                             Open interactive Terminal CLI menu (with Web UI launcher)");
         println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
@@ -380,6 +382,41 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    }
+
+    if args.iter().any(|a| a == "--menu" || a == "--launch") && !args.iter().any(|a| a == "--install-only") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let stdin = io::stdin();
+        let mut reader = stdin.lock();
+        let mut stdout = io::stdout();
+        let res = menu::run_menu_with_io(
+            &ws,
+            &mut reader,
+            &mut stdout,
+            |w| harness_desk::web::serve_ui(w, 0, false, true),
+            |_| {
+                let code = delegate_to_python(&["--launch".to_string()], Some(Vec::new()));
+                if code == ExitCode::SUCCESS {
+                    Ok(())
+                } else {
+                    Err("legacy harness.py --launch exited non-zero".to_string())
+                }
+            },
+        );
+        if let Err(e) = res {
+            eprintln!("MENU ERROR: {e}");
+            return ExitCode::from(1);
+        }
+        return ExitCode::SUCCESS;
     }
 
     if args.iter().any(|a| a == "--ui") {

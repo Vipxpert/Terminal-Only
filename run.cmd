@@ -13,7 +13,22 @@ if exist "%~dp0bin\llm_harness.exe" set "RUST_BIN=%~dp0bin\llm_harness.exe"
 if not defined RUST_BIN if exist "%USERPROFILE%\.llm_harness\bin\llm_harness.exe" set "RUST_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness.exe"
 if not defined RUST_BIN if exist "%~dp0rust\dist\windows-x86_64\llm_harness.exe" set "RUST_BIN=%~dp0rust\dist\windows-x86_64\llm_harness.exe"
 if defined RUST_BIN if not defined LLM_INSTALL_ONLY (
+    if "%~1"=="" (
+        "%RUST_BIN%" --menu
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
     if /i "%~1"=="--ui" (
+        "%RUST_BIN%" %*
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
+    if /i "%~1"=="--menu" (
+        "%RUST_BIN%" %*
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
+    if /i "%~1"=="--launch" (
         "%RUST_BIN%" %*
         if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
         exit /b %errorlevel%

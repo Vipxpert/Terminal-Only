@@ -7,6 +7,20 @@ SELF_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 INSTALLED_DIR=$(CDPATH= cd "$HOME/.llm_harness" 2>/dev/null && pwd || true)
 case "${1:-}" in --install-only) LLM_INSTALL_ONLY=1; export LLM_INSTALL_ONLY; shift ;; esac
 if [ "${LLM_INSTALL_ONLY:-0}" = "1" ]; then set -- --install-only "$@"; fi
+RUST_BIN=""
+if [ -x "$SELF_DIR/bin/llm_harness" ]; then
+    RUST_BIN="$SELF_DIR/bin/llm_harness"
+elif [ -x "$HOME/.llm_harness/bin/llm_harness" ]; then
+    RUST_BIN="$HOME/.llm_harness/bin/llm_harness"
+elif [ -x "$SELF_DIR/rust/dist/linux-x86_64/llm_harness" ]; then
+    RUST_BIN="$SELF_DIR/rust/dist/linux-x86_64/llm_harness"
+fi
+if [ -n "$RUST_BIN" ] && [ "${LLM_INSTALL_ONLY:-0}" != "1" ]; then
+    case "${1:-}" in
+        "") exec "$RUST_BIN" --menu ;;
+        --ui|--menu|--launch) exec "$RUST_BIN" "$@" ;;
+    esac
+fi
 if [ -n "$INSTALLED_DIR" ] && [ "$SELF_DIR" = "$INSTALLED_DIR" ]; then
     exec "$PY" "$SELF_DIR/harness.py" --launch "$@"
 fi

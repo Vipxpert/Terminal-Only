@@ -82,6 +82,11 @@
                     ├── locate_python_harness() (L17-L44)
                     ├── delegate_to_python() (L46-L80)
                     └── main() (L82-L142)
+                ├── menu.rs (Native interactive Terminal CLI menu (--menu/--launch) with Web UI launcher and legacy fallback.)
+                    ├── prompt_line() (L17-L26)
+                    ├── run_menu_with_io() (L29-L35)
+                    └── tests() (L177-L214)
+                        └── menu_dispatches_web_ui_native_sessions_and_legacy_fallback() (L182-L213)
                 └── native.rs
                     ├── resolve_rel() (L19-L25)
                     ├── resolve_tree_target() (L52-L59)
