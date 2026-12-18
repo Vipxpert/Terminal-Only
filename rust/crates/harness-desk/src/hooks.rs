@@ -96,9 +96,68 @@ pub fn format_hook_json(agent: &str, decision: &HookDecision) -> Value {
     }
 }
 
+/// Evaluate `--hook-turn <agent>`: implements the silent-by-default Antigravity PreInvocation
+/// policy (silent on `continues` and bound Turn 2+ unless fresh, `HOST TRIM`, or desk run occurred).
+pub fn evaluate_new_turn_hook(
+    agent: &str,
+    workspace: &str,
+    sid: &str,
+    turn_out: &str,
+) -> Option<Value> {
+    let first_line = turn_out.lines().next().unwrap_or("");
+    if first_line.contains(" continues") {
+        return None;
+    }
+    if agent == "antigravity" {
+        let fresh = first_line.contains("AGENT TURN 1 ") || turn_out.contains("harness session: none yet");
+        let compacted = turn_out.contains("HOST TRIM");
+        if !fresh && !compacted {
+            if let Some(idx) = turn_out.find("=== THE USER RAN AT THEIR TERMINAL") {
+                let news = turn_out[idx..].trim();
+                return Some(json!({
+                    "injectSteps": [{"systemMessage": {"systemMessage": news, "metadata": {"source": "llm-harness"}}}]
+                }));
+            }
+            return None;
+        }
+    }
+    let ctx = format!(
+        "MODE: auto-shell (this folder is a Terminal-Only project: {workspace})\n{turn_out}\nWork only through the harness (host session: {sid})."
+    );
+    if agent == "antigravity" {
+        Some(json!({
+            "injectSteps": [{"systemMessage": {"systemMessage": ctx, "metadata": {"source": "llm-harness"}}}]
+        }))
+    } else {
+        Some(json!({
+            "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ctx}
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_turn_hook_stays_silent_on_continues_and_bound_turn_2() {
+        assert!(evaluate_new_turn_hook("antigravity", "/ws", "c1", "AGENT TURN 2 continues (ev)").is_none());
+        assert!(evaluate_new_turn_hook("antigravity", "/ws", "c1", "AGENT TURN 2 starts | harness session: s1").is_none());
+        let turn1 = evaluate_new_turn_hook("antigravity", "/ws", "c1", "AGENT TURN 1 starts | harness session: none yet");
+        assert!(turn1.is_some());
+        let desk = evaluate_new_turn_hook(
+            "antigravity",
+            "/ws",
+            "c1",
+            "AGENT TURN 5 starts | harness session: s1\n=== THE USER RAN AT THEIR TERMINAL ===\n  | OK",
+        )
+        .unwrap();
+        let msg = desk["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(msg.starts_with("=== THE USER RAN AT THEIR TERMINAL"));
+        assert!(!msg.contains("MODE: auto-shell"));
+    }
 
     #[test]
     fn guards_antigravity_tools_and_approves_matching_harness_call() {

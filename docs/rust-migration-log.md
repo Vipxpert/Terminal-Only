@@ -100,3 +100,6 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 
 ## 2026-12-18 — M6a @XREF, @PLAYBOOK, @HELP, @REDO, @RUN Clipping & Native Host Hook (`rust-infra`)
 - Added `harness_fs::probe::xref_symbol` (`@XREF`), `harness_desk::hooks` (`--hook-pretool <agent>` zero-Python host tool guard), `@PLAYBOOK`, `@HELP`, `@REDO` script replay (saving `<num>.script` snapshots), and `@RUN` head-40/tail-120 output clipping in `harness-cli`.
+
+## 2026-12-18 — M6b Native --hook-turn, Git Branch/Pull & Session Lifecycle (`rust-infra`)
+- Added `harness_desk::hooks::evaluate_new_turn_hook` (`--hook-turn <agent>`, silent-by-default on `continues` and bound Turn 2+), `harness_git::git::{git_log_oneline, git_create_branch, git_pull_ff}`, and native `@SPLIT`, `@UNCLAIM`, `@SESSION_END`, `@GIT_BRANCH`, and `@GIT_PULL` in `harness-cli`.

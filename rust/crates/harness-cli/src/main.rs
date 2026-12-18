@@ -111,7 +111,27 @@ fn main() -> ExitCode {
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
+        println!("  --hook-turn <agent>                Native silent-by-default PreInvocation/UserPromptSubmit hook");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
+        return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--hook-turn") {
+        let agent = args.get(1).map(|s| s.as_str()).unwrap_or("antigravity");
+        let mut raw = String::new();
+        let _ = io::stdin().read_to_string(&mut raw);
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        let sid = v["conversationId"]
+            .as_str()
+            .or_else(|| v["session_id"].as_str())
+            .unwrap_or("");
+        let turn_out = v["turnOutput"].as_str().unwrap_or("");
+        let cwd = env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| ".".to_string());
+        if let Some(resp) = harness_desk::hooks::evaluate_new_turn_hook(agent, &cwd, sid, turn_out) {
+            println!("{resp}");
+        }
         return ExitCode::SUCCESS;
     }
 

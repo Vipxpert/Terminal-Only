@@ -199,6 +199,9 @@
                     ├── StatusEntry() (L31-L34)
                     ├── git_status_porcelain() (L36-L48)
                     ├── git_commit_paths() (L51-L72)
+                    ├── git_log_oneline() (L74-L78)
+                    ├── git_create_branch() (L80-L83)
+                    ├── git_pull_ff() (L85-L87)
                     └── tests() (L75-L100)
                         └── status_and_commit_paths_in_temp_repo() (L80-L99)
                 ├── scope.rs
@@ -298,7 +301,9 @@
                     ├── HookDecision() (L8-L13)
                     ├── evaluate_pretool() (L16-L69)
                     ├── format_hook_json() (L72-L97)
+                    ├── evaluate_new_turn_hook() (L101-L136)
                     └── tests() (L100-L133)
+                        ├── new_turn_hook_stays_silent_on_continues_and_bound_turn_2() (L143-L160)
                         └── guards_antigravity_tools_and_approves_matching_harness_call() (L104-L132)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)

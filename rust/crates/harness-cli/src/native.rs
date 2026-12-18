@@ -18,9 +18,11 @@ use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
 };
-use harness_git::git::{git_commit_paths, git_current_branch, git_status_porcelain};
+use harness_git::git::{
+    git_commit_paths, git_create_branch, git_current_branch, git_pull_ff, git_status_porcelain,
+};
 use harness_git::messages::MessageQueue;
-use harness_git::scope::SessionRegistry;
+use harness_git::scope::{SessionRecord, SessionRegistry};
 use harness_git::worktree::{create_trust_worktree, remove_trust_worktree};
 use harness_rules::contracts::ContractStore;
 use harness_rules::footer::{parse_standing_rules, render_footer};
@@ -117,6 +119,12 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 reg.release_scope(&current_session);
                 reg.save(&sessions_file)?;
                 out.push_str(&format!("  [SCOPE] {current_session} scope released\n"));
+            }
+            Directive::SessionEnd(_) => {
+                let mut reg = SessionRegistry::load(&sessions_file);
+                reg.sessions.remove(&current_session);
+                reg.save(&sessions_file)?;
+                out.push_str(&format!("  [SESSION ENDED] {current_session}\n"));
             }
             Directive::GitStatus => {
                 let branch = git_current_branch(&ws).unwrap_or_else(|_| "(no branch)".to_string());
@@ -591,6 +599,47 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     let body = fs::read_to_string(&p)
                         .map_err(|e| format!("playbook '{name}' not found: {e}"))?;
                     out.push_str(&format!("\n=== PLAYBOOK: {name} ===\n{body}\n"));
+                }
+                "@SPLIT" => {
+                    let parts: Vec<&str> = rest.splitn(4, '|').map(|s| s.trim()).collect();
+                    let child = parts.first().copied().unwrap_or("");
+                    if child.is_empty() {
+                        return Err("@SPLIT requires '<name> | <aim>'".to_string());
+                    }
+                    let aim = parts.get(1).copied().unwrap_or("");
+                    let mut reg = SessionRegistry::load(&sessions_file);
+                    reg.sessions.insert(
+                        child.to_string(),
+                        SessionRecord {
+                            aim: aim.to_string(),
+                            roles: vec!["worker".to_string(), "advisor".to_string()],
+                            lens: None,
+                            worker_limit: None,
+                            scope: None,
+                        },
+                    );
+                    reg.save(&sessions_file)?;
+                    out.push_str(&format!("  [SPLIT] created unclaimed session {child} | {aim}\n"));
+                }
+                "@UNCLAIM" => {
+                    let mut reg = SessionRegistry::load(&sessions_file);
+                    reg.release_scope(&current_session);
+                    reg.save(&sessions_file)?;
+                    out.push_str(&format!("  [UNCLAIMED] {current_session} | {}\n", rest.trim()));
+                }
+                "@GIT_BRANCH" => {
+                    let name = rest.trim();
+                    if name.is_empty() {
+                        let br = git_current_branch(&ws)?;
+                        out.push_str(&format!("  [BRANCH] {br}\n"));
+                    } else {
+                        git_create_branch(&ws, name)?;
+                        out.push_str(&format!("  [BRANCH CREATED] {name}\n"));
+                    }
+                }
+                "@GIT_PULL" => {
+                    let res = git_pull_ff(&ws)?;
+                    out.push_str(&format!("  [GIT PULL] {}\n", res.trim()));
                 }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));

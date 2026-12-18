@@ -181,6 +181,17 @@ def main():
         check("--hook-pretool evaluates Antigravity tool guard natively in Rust",
               p.returncode == 0 and '"decision":"deny"' in p.stdout.replace(" ", ""), p.stdout + p.stderr)
 
+        ht_in = json.dumps({"conversationId": "c9", "turnOutput": "AGENT TURN 2 continues (ev)"})
+        p = subprocess.run([bin_path, "--hook-turn", "antigravity"], input=ht_in, capture_output=True, text=True, env=env, timeout=15)
+        check("--hook-turn stays silent on Antigravity continuations natively in Rust",
+              p.returncode == 0 and p.stdout.strip() == "", p.stdout + p.stderr)
+
+        m6b = "@SCRIPT [P: m6b]\n@SESSION s1 | m6b\n@WORKSPACE %s\n@SPLIT child1 | sub task\n@UNCLAIM done for now\n@SESSION_END\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=m6b, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @SPLIT, @UNCLAIM, and @SESSION_END natively in Rust",
+              p.returncode == 0 and "[SPLIT] created unclaimed session child1" in p.stdout and "[SESSION ENDED] s1" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

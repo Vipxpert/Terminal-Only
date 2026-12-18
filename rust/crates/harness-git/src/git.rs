@@ -71,6 +71,21 @@ pub fn git_commit_paths(ws: &Path, message: &str, paths: &[String]) -> Result<St
     git_head_sha(ws)
 }
 
+pub fn git_log_oneline(ws: &Path, count: usize) -> Result<Vec<String>, String> {
+    let n = format!("-n{}", count.max(1));
+    let raw = run_git(ws, &["log", &n, "--oneline"])?;
+    Ok(raw.lines().map(|l| l.to_string()).collect())
+}
+
+pub fn git_create_branch(ws: &Path, name: &str) -> Result<(), String> {
+    run_git(ws, &["checkout", "-b", name.trim()])?;
+    Ok(())
+}
+
+pub fn git_pull_ff(ws: &Path) -> Result<String, String> {
+    run_git(ws, &["pull", "--ff-only"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
