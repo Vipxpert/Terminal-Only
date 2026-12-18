@@ -13,7 +13,7 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
-use harness_desk::queue::enqueue_item;
+use harness_desk::queue::{enqueue_item, wait_for_inbox};
 use harness_desk::runner::{run_shell_capture_with_timeout, RunOutcome};
 use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy};
 use harness_fs::edit::{
@@ -661,6 +661,31 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     ));
                     for m in unread {
                         out.push_str(&format!("  {} from {}: {}\n", m.id, m.from, m.body));
+                    }
+                    let trimmed = rest.trim();
+                    if trimmed.starts_with("inbox") && q.unread_for(&current_session).is_empty() {
+                        let timeout_secs: u64 = trimmed
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .windows(2)
+                            .find_map(|w| if w[0] == "--timeout" { w[1].parse().ok() } else { None })
+                            .or_else(|| {
+                                std::env::var("LLM_HARNESS_WAIT_TIMEOUT")
+                                    .ok()
+                                    .and_then(|s| s.parse().ok())
+                            })
+                            .unwrap_or(0);
+                        if timeout_secs > 0 {
+                            if let Some(woke) = wait_for_inbox(
+                                &ws,
+                                &current_session,
+                                Duration::from_secs(timeout_secs),
+                            ) {
+                                out.push_str(&format!("  [INBOX WOKE] {woke}\n"));
+                            } else {
+                                out.push_str(&format!("  [INBOX TIMEOUT] no matching events in {timeout_secs}s\n"));
+                            }
+                        }
                     }
                 }
                 "@UNDO" => {

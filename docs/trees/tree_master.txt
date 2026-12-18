@@ -304,9 +304,11 @@
                     ├── DeskWaitOutcome() (L82-L86)
                     ├── check_wait_outcome() (L90-L97)
                     ├── inbox_should_wake() (L101-L115)
+                    ├── wait_for_inbox() (L119-L156)
                     └── tests() (L82-L99)
                         ├── enqueues_and_lists_desk_items() (L86-L98)
-                        └── inbox_wakes_on_trust_review_and_session_runs() (L137-L142)
+                        ├── inbox_wakes_on_trust_review_and_session_runs() (L137-L142)
+                        └── wait_for_inbox_wakes_immediately_on_trust_review_completion() (L186-L207)
                 ├── web.rs
                     ├── UiSession() (L21-L27)
                     ├── UiState() (L30-L41)

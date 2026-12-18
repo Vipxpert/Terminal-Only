@@ -114,6 +114,47 @@ pub fn inbox_should_wake(me: &str, run_session: Option<&str>, run_label: &str) -
         || run_label.contains("--unbrake")
 }
 
+/// Poll `.git/llm_harness/desk_done.jsonl` for up to `timeout` waiting for a new completed
+/// desk/user run that satisfies `inbox_should_wake(session, ...)` (such as `--trust review`).
+pub fn wait_for_inbox(
+    workspace: &Path,
+    session: &str,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let done_path = workspace.join(".git").join("llm_harness").join("desk_done.jsonl");
+    let baseline = fs::read_to_string(&done_path)
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Ok(raw) = fs::read_to_string(&done_path) {
+            for line in raw.lines().skip(baseline) {
+                let t = line.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
+                    let r_sess = v.get("session").and_then(|x| x.as_str());
+                    let label = v
+                        .get("label")
+                        .or_else(|| v.get("command"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(t);
+                    if inbox_should_wake(session, r_sess, label) {
+                        return Some(label.to_string());
+                    }
+                } else if inbox_should_wake(session, None, t) {
+                    return Some(t.to_string());
+                }
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +180,29 @@ mod tests {
         assert!(inbox_should_wake("rust-infra", None, "--trust rust-infra --sandbox rust:1"));
         assert!(inbox_should_wake("rust-infra", Some("rust-infra"), "manual script"));
         assert!(!inbox_should_wake("rust-infra", Some("other"), "manual script"));
+    }
+
+    #[test]
+    fn wait_for_inbox_wakes_immediately_on_trust_review_completion() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_inbox_wake_{nanos}"));
+        let done_dir = dir.join(".git").join("llm_harness");
+        fs::create_dir_all(&done_dir).unwrap();
+        let done_file = done_dir.join("desk_done.jsonl");
+        fs::write(&done_file, "").unwrap();
+
+        let writer_path = done_file.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let line = "{\"session\":null,\"label\":\"--trust review answered with p\"}\n";
+            let _ = fs::write(&writer_path, line);
+        });
+
+        let started = std::time::Instant::now();
+        let woke = wait_for_inbox(&dir, "rust-infra", std::time::Duration::from_secs(3));
+        handle.join().unwrap();
+        assert_eq!(woke.as_deref(), Some("--trust review answered with p"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

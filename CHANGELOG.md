@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M7b — live `@WAIT_MSG inbox` polling)**: added `harness_desk::queue::wait_for_inbox` wired into native `@WAIT_MSG inbox [--timeout N]` so Rust listeners wake immediately on `--trust review` and session desk completions via `inbox_should_wake()`.
+
 - **Rust migration (M7a — native `--trust` / `--trust review` checkpoint engine & `--install-hooks`)**: implemented `harness_desk::trust` (`k`/`c`/`d`/`r <n>` checkpoint review lifecycle) and `harness_desk::hooks::install_host_hooks` (`--install-hooks antigravity|claude-code` zero-Python hook installer) wired into `harness-cli`.
 
 - **Security — Rust `--hook-pretool` strict grammar validation**: replaced the substring `cmd.contains("llm_harness")` check in `harness_desk::hooks::evaluate_pretool` with a fail-closed structural validator (`validate_harness_shell_command`) that only approves complete single-quoted PowerShell `@'...'@ | <harness>` or POSIX `<harness> <<'DELIM'...DELIM` invocations with zero trailing shell operators, pipes, redirections, comments, or unsafe expansions, backed by adversarial smuggling tests.
