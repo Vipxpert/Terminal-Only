@@ -36,36 +36,186 @@ pub fn evaluate_pretool(
             }
         }
     }
-    // Approve shell calls only when piping a harness script with the matching host session opening.
+    // Comment (constraint): fail-closed grammar check; NEVER use substring matching like
+    // `cmd.contains("llm_harness")` because comments or chained commands (`rm foo; # llm_harness`)
+    // would smuggle arbitrary shell operations past auto-approval.
     let is_shell = matches!(t, "run_command" | "Bash" | "bash" | "shell");
     if is_shell {
         let cmd = command_line.unwrap_or("");
-        if agent == "antigravity" {
-            if conversation_id.is_empty() {
-                return HookDecision::Deny("Missing Antigravity conversationId.".to_string());
-            }
-            let expected = format!(
-                "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='{conversation_id}';"
-            );
-            let invokes_harness = cmd.contains("harness.py") || cmd.contains("llm_harness");
-            if cmd.trim_start().starts_with(&expected) && invokes_harness {
-                return HookDecision::AutoApprove;
-            }
-            return HookDecision::Deny(format!(
-                "Only harness script calls starting with `{expected}` are allowed in this Terminal-Only project."
-            ));
+        if agent == "antigravity" && conversation_id.is_empty() {
+            return HookDecision::Deny("Missing Antigravity conversationId.".to_string());
         }
-        if cmd.contains("harness.py") || cmd.contains("llm_harness") {
-            return HookDecision::AutoApprove;
+        match validate_harness_shell_command(agent, conversation_id, cmd) {
+            Ok(()) => return HookDecision::AutoApprove,
+            Err(reason) => return HookDecision::Deny(reason),
         }
-        return HookDecision::Deny(
-            "Only harness script calls are allowed in this Terminal-Only project.".to_string(),
-        );
     }
 
     HookDecision::Deny(format!(
         "Tool '{t}' is disabled in a Terminal-Only project; use a harness script (or view_file on .system_generated/steps/<N>/output.txt)."
     ))
+}
+
+fn is_safe_path_token(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() {
+        return false;
+    }
+    let unquoted = if (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+        || (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+    {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    };
+    if unquoted.is_empty() {
+        return false;
+    }
+    // Reject all shell metacharacters, command separators, redirections, subshells, and comments.
+    !unquoted.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '&' | '|' | '>' | '<' | '`' | '$' | '(' | ')' | '#' | '\r' | '\n' | '\0'
+        )
+    })
+}
+
+/// Validate that `runner` is strictly a single harness executable invocation with no trailing
+/// shell operators, pipes, redirections, comments, or extra commands.
+fn is_strict_harness_runner(runner: &str) -> bool {
+    let r = runner.trim();
+    if r.is_empty() || r.contains('\n') || r.contains('\r') {
+        return false;
+    }
+    // Reject any shell separator, pipe, redirection, subshell, comment, or backtick anywhere in the runner.
+    if r.chars().any(|c| {
+        matches!(c, ';' | '&' | '|' | '>' | '<' | '`' | '$' | '(' | ')' | '#')
+    }) {
+        return false;
+    }
+    // Tokenize respecting single/double quotes (no escapes needed for valid paths).
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in r.chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        } else if ch.is_ascii_whitespace() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if quote.is_some() {
+        return false; // unclosed quote
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    if tokens.is_empty() {
+        return false;
+    }
+    let norm = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
+    let first = norm(&tokens[0]);
+    // Case 1: `python` / `python3` <path/to/harness.py> [--native]
+    if first == "python" || first == "python3" || first.ends_with("/python.exe") || first.ends_with("/python3") {
+        if tokens.len() != 2 && !(tokens.len() == 3 && tokens[2] == "--native") {
+            return false;
+        }
+        let script = norm(&tokens[1]);
+        return is_safe_path_token(&tokens[1]) && (script == "harness.py" || script.ends_with("/harness.py"));
+    }
+    // Case 2: direct native binary `<path/to/llm_harness[.exe]> [--native]`
+    if tokens.len() != 1 && !(tokens.len() == 2 && tokens[1] == "--native") {
+        return false;
+    }
+    is_safe_path_token(&tokens[0])
+        && (first == "llm_harness"
+            || first == "llm_harness.exe"
+            || first.ends_with("/llm_harness")
+            || first.ends_with("/llm_harness.exe"))
+}
+
+/// Strictly validate that the ENTIRE shell command is a single legitimate harness script
+/// invocation (PowerShell single-quoted `@'...'@ | <runner>` or POSIX single-quoted
+/// `<runner> <<'DELIM'...DELIM`), rejecting chained commands, comments, and unsafe expansions.
+pub fn validate_harness_shell_command(
+    agent: &str,
+    conversation_id: &str,
+    cmd: &str,
+) -> Result<(), String> {
+    let mut rest = cmd.trim();
+    if agent == "antigravity" {
+        let expected = format!(
+            "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='{conversation_id}';"
+        );
+        let Some(after) = rest.strip_prefix(&expected) else {
+            return Err(format!(
+                "Only harness script calls starting with `{expected}` are allowed in this Terminal-Only project."
+            ));
+        };
+        rest = after.trim_start();
+    }
+
+    // Shape A: PowerShell single-quoted here-string: `@'\n...\n'@ | <strict_harness_runner>`
+    if let Some(after_open) = rest.strip_prefix("@'\r\n").or_else(|| rest.strip_prefix("@'\n")) {
+        // Split on the FIRST closing `'@` at column 0 so an attacker cannot close the here-string
+        // early, smuggle commands, and re-open another here-string.
+        let close_pos = after_open
+            .find("\r\n'@")
+            .map(|p| (p, 4))
+            .or_else(|| after_open.find("\n'@").map(|p| (p, 3)))
+            .or_else(|| if after_open.starts_with("'@") { Some((0, 2)) } else { None });
+        let Some((pos, len)) = close_pos else {
+            return Err("Malformed PowerShell here-string: missing closing `'@`.".to_string());
+        };
+        let tail = after_open[pos + len..].trim_start();
+        let Some(runner) = tail.strip_prefix('|') else {
+            return Err("Chained or trailing shell syntax after `'@` is forbidden; only `| <harness>` is allowed.".to_string());
+        };
+        if is_strict_harness_runner(runner) {
+            return Ok(());
+        }
+        return Err("Only a single harness binary/script invocation is allowed after `|` (no chaining, redirection, or comments).".to_string());
+    }
+
+    // Shape B: POSIX single-quoted heredoc: `<strict_harness_runner> <<'DELIM'\n...\nDELIM`
+    if let Some(first_nl) = rest.find('\n') {
+        let first_line = rest[..first_nl].trim_end_matches('\r').trim();
+        let body_and_end = &rest[first_nl + 1..];
+        if let Some((runner_part, delim_part)) = first_line.split_once("<<'") {
+            if let Some(delim) = delim_part.strip_suffix('\'') {
+                if !delim.is_empty()
+                    && delim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && is_strict_harness_runner(runner_part)
+                {
+                    // Find the FIRST line matching `delim` and ensure NOTHING trails after it.
+                    let mut lines = body_and_end.lines();
+                    let mut found_delim = false;
+                    for line in lines.by_ref() {
+                        if line.trim_end_matches('\r') == delim {
+                            found_delim = true;
+                            break;
+                        }
+                    }
+                    if found_delim && lines.all(|l| l.trim().is_empty()) {
+                        return Ok(());
+                    }
+                    return Err("Trailing commands after heredoc delimiter are forbidden.".to_string());
+                }
+            }
+        }
+    }
+
+    Err("Only a single-quoted harness script (`@'...'@ | <harness>` or `<harness> <<'EOF'...EOF`) is allowed; chained commands, comments, and arbitrary shell calls are denied.".to_string())
 }
 
 /// Format a `HookDecision` into the host-specific JSON response.
@@ -157,6 +307,49 @@ mod tests {
             .unwrap();
         assert!(msg.starts_with("=== THE USER RAN AT THEIR TERMINAL"));
         assert!(!msg.contains("MODE: auto-shell"));
+    }
+
+    #[test]
+    fn blocks_command_smuggling_chaining_and_unsafe_heredocs() {
+        let pfx = "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='c1';";
+        // Legitimate Antigravity PowerShell invocations pass.
+        let ok_py = format!("{pfx} @'\n@PING\n'@ | python 'C:\\Users\\Admin\\.llm_harness\\harness.py'");
+        assert_eq!(
+            evaluate_pretool("antigravity", "c1", "run_command", Some(&ok_py), None),
+            HookDecision::AutoApprove
+        );
+        let ok_rs = format!("{pfx} @'\n@PING\n'@ | 'C:\\Users\\Admin\\.llm_harness\\bin\\llm_harness.exe'");
+        assert_eq!(
+            evaluate_pretool("antigravity", "c1", "run_command", Some(&ok_rs), None),
+            HookDecision::AutoApprove
+        );
+        // Legitimate POSIX single-quoted heredoc passes for non-Antigravity hosts.
+        assert_eq!(
+            evaluate_pretool("claude-code", "c1", "Bash", Some("llm_harness <<'EOF'\n@PING\nEOF"), None),
+            HookDecision::AutoApprove
+        );
+
+        // Adversarial smuggling payloads MUST ALL BE DENIED.
+        let bad_cases = [
+            "Remove-Item important-file; # llm_harness".to_string(),
+            format!("{pfx} Remove-Item important-file; # llm_harness"),
+            format!("{pfx} @'\n@PING\n'@ | python 'C:\\Users\\Admin\\.llm_harness\\harness.py'; whoami"),
+            format!("{pfx} @'\n@PING\n'@ | llm_harness.exe && calc.exe"),
+            format!("{pfx} @'\n@PING\n'@ | llm_harness.exe | cat"),
+            format!("{pfx} @'\n@PING\n'@; evil; @'\n'@ | llm_harness.exe"),
+            format!("{pfx} @\"\n$(evil)\n\"@ | llm_harness.exe"),
+            "llm_harness <<EOF\n$(evil)\nEOF".to_string(),
+            "llm_harness <<'EOF'\n@PING\nEOF\nrm -rf /".to_string(),
+        ];
+        for (idx, bad) in bad_cases.iter().enumerate() {
+            let agent = if bad.starts_with("$env:") { "antigravity" } else { "claude-code" };
+            let tool = if agent == "antigravity" { "run_command" } else { "Bash" };
+            let dec = evaluate_pretool(agent, "c1", tool, Some(bad), None);
+            assert!(
+                matches!(dec, HookDecision::Deny(_)),
+                "smuggling case #{idx} was NOT denied: {bad:?} -> {dec:?}"
+            );
+        }
     }
 
     #[test]

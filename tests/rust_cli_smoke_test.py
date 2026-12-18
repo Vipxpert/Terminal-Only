@@ -181,6 +181,11 @@ def main():
         check("--hook-pretool evaluates Antigravity tool guard natively in Rust",
               p.returncode == 0 and '"decision":"deny"' in p.stdout.replace(" ", ""), p.stdout + p.stderr)
 
+        smuggle_in = json.dumps({"conversationId": "c9", "toolCall": {"name": "run_command", "args": {"CommandLine": "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='c9'; Remove-Item important; # llm_harness"}}})
+        p = subprocess.run([bin_path, "--hook-pretool", "antigravity"], input=smuggle_in, capture_output=True, text=True, env=env, timeout=15)
+        check("--hook-pretool denies command-smuggling payloads containing llm_harness substring",
+              p.returncode == 0 and '"decision":"deny"' in p.stdout.replace(" ", ""), p.stdout + p.stderr)
+
         ht_in = json.dumps({"conversationId": "c9", "turnOutput": "AGENT TURN 2 continues (ev)"})
         p = subprocess.run([bin_path, "--hook-turn", "antigravity"], input=ht_in, capture_output=True, text=True, env=env, timeout=15)
         check("--hook-turn stays silent on Antigravity continuations natively in Rust",
