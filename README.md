@@ -123,6 +123,24 @@ It was made by Gemini using this prompt:
 
 _Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me anymore :((_
 
+## Native Rust CLI, Web UI & Recent Architecture (v3.21)
+
+Terminal Only now ships a standalone, zero-Python **Rust workspace** under `rust/` (7 pure-Rust crates: `harness-core`, `harness-fs`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) compiled into a single `llm_harness` / `llm_harness.exe` binary. Legacy `harness.py` is frozen as an archived reference (`LLM_HARNESS_NATIVE=off` fallback only).
+
+- **Interactive launcher & browser Web UI (`run.cmd` / `run.sh`)**:
+  - Running `run.cmd` (Windows) or `run.sh` (Linux/macOS) opens the native Rust interactive Terminal CLI menu (`llm_harness --menu`) with **`w) Launch Web UI`**, native sessions/notes/tree/KB/role/script/update actions, and **`l)`** legacy menu fallback (`--install-only` is guarded so updates never launch a menu or server).
+  - `llm_harness --ui [--port N] [--lan] [--no-open]` starts the local `127.0.0.1` + bearer-token Web UI server (serving `/assets/*` with an embedded `logo.png` fallback so the header logo renders in any workspace) and opens the browser; `--export-ui <dir>` exports the Phase 1 static `projects.json` + `homeData.js` bundle.
+- **3-primitive role/lens kernel & multi-session conflict safety**:
+  - Roles are composed from 3 atomic primitives (`worker`, `advisor`, `leader`) plus 4 lenses (`ba`, `architect`, `qa`, `pm`), enforced via `--session-role` and `@ROLE` with held-scope guards.
+  - **Pre-edit & pre-commit dirty-file guards**: per-session `dirty_files` attribution blocks sibling edits even after the holder moves its active `@SCOPE`, safely auto-clears stale attribution when `git status` is clean (never touching live uncommitted code), auto-queues deduplicated `[CONFLICT NOTICE]` alerts in the holder's next output, and auto-emits `[UNBLOCKED]` notices to waiting sessions on commit, release, or handover.
+  - **Portable project & machine policy**: `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` keep project defaults in `.llm_harness/git.json` with optional per-machine overrides.
+- **Zero-Python host hooks, timeout-guarded `@RUN`, `@REDO` & self-updater**:
+  - Native `--hook-pretool <agent>` and silent-by-default `--hook-turn <agent>` (with automatic `agent_turn_rs.json` turn advancement) replace Python host hook scripts.
+  - `@RUN` runs with `LLM_HARNESS_RUN_TIMEOUT` process-tree termination (`taskkill /T /F` on Windows, direct POSIX `kill(-pid)` syscall on Unix) and head-40/tail-120 output clipping; scripts are saved pre-execution so failed `@HUNK` runs can always be replayed via `@REDO` (with `@TREE sync` defaulting empty/`/`/`prune` targets to `/docs/trees/tree_master.txt`), and `@RULE_GO` persists cursors in `layered_rs.json`.
+  - `--update [--repo O/R] [--dest P] [--dry-run]` downloads and atomically installs the platform binary from GitHub Releases (`--release-asset` prints the current OS/arch asset name).
+- **Cached local dev loop & CI releases**:
+  - `rust/dev.cmd` / `rust/dev.sh` run fast incremental builds via persistent named Docker volumes (`llm-harness-cargo-registry` + `llm-harness-cargo-target`), `rust/build.cmd` automatically falls back to Docker `x86_64-pc-windows-gnu` cross-compilation when `cargo` is not on Windows `PATH`, and `.github/workflows/rust-release.yml` runs Windows + Linux `cargo test` and publishes tagged `v*` binaries.
+
 ## Why a chat-interface harness
 
 Agent apps run commands on your machine by themselves. In a chat window the AI cannot touch your machine at all: it writes, you paste. This harness turns that loop into a dependable protocol:
