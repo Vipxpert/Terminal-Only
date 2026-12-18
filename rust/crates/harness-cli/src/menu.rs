@@ -43,6 +43,8 @@ where
         writeln!(out, "\n=== Terminal-Only (llm_harness v{VERSION} | Rust) ===").map_err(|e| e.to_string())?;
         writeln!(out, "  Workspace: {}\n", ws.display()).map_err(|e| e.to_string())?;
         writeln!(out, "  w) Launch Web UI (browser CLI)").map_err(|e| e.to_string())?;
+        writeln!(out, "  d) Desk watcher (approve queued agent requests)").map_err(|e| e.to_string())?;
+        writeln!(out, "  s) Switch this project to native Rust hooks (zero-Python)").map_err(|e| e.to_string())?;
         writeln!(out, "  1) Sessions (list active & unclaimed)").map_err(|e| e.to_string())?;
         writeln!(out, "  2) Notes (list workspace notes)").map_err(|e| e.to_string())?;
         writeln!(out, "  3) Check architecture tree").map_err(|e| e.to_string())?;
@@ -61,6 +63,42 @@ where
             "w" | "ui" | "web" => {
                 if let Err(e) = open_ui(ws) {
                     writeln!(out, "  [UI ERROR] {e}").map_err(|e| e.to_string())?;
+                }
+            }
+            "d" | "desk" => {
+                let res = harness_desk::queue::process_pending_desk_with_io(ws, input, out, |item| {
+                    if item.command.starts_with("--trust review") {
+                        let mut dummy = std::io::Cursor::new(b"k\n".to_vec());
+                        let mut buf = Vec::new();
+                        harness_desk::trust::run_trust_review_with_io(ws, &mut dummy, &mut buf)?;
+                        Ok(0)
+                    } else if let Some(cmd) = item.command.strip_prefix("--run ") {
+                        let cap = harness_desk::runner::run_shell_capture_with_timeout(
+                            cmd,
+                            ws,
+                            std::time::Duration::from_secs(120),
+                        )?;
+                        match cap.outcome {
+                            harness_desk::runner::RunOutcome::Exited(c) => Ok(c),
+                            harness_desk::runner::RunOutcome::TimedOutKilled => Ok(124),
+                        }
+                    } else {
+                        Ok(0)
+                    }
+                });
+                if let Err(e) = res {
+                    writeln!(out, "  [DESK ERROR] {e}").map_err(|e| e.to_string())?;
+                }
+            }
+            "s" | "switch" => {
+                let bin = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "llm_harness".to_string());
+                for agent in ["antigravity", "claude-code"] {
+                    match harness_desk::hooks::install_host_hooks(ws, agent, &bin) {
+                        Ok(p) => writeln!(out, "  [SWITCHED] {agent} -> {}", p.display()).map_err(|e| e.to_string())?,
+                        Err(e) => writeln!(out, "  [SWITCH ERROR] {agent}: {e}").map_err(|e| e.to_string())?,
+                    }
                 }
             }
             "1" => {

@@ -33,6 +33,16 @@ if defined RUST_BIN if not defined LLM_INSTALL_ONLY (
         if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
         exit /b %errorlevel%
     )
+    if /i "%~1"=="--switch-rust" (
+        "%RUST_BIN%" %*
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
+    if /i "%~1"=="--desk-watch" (
+        "%RUST_BIN%" %*
+        if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
+        exit /b %errorlevel%
+    )
 )
 :: Comment (constraint): every step below runs python, and a double-clicked window closes the moment cmd exits, so a missing python, or the Store stub that answers to the name while no real Python is installed, must stop here with a message and a pause; without it the window vanished at once (seen 2026-12-05 on a PC part-way through moving to a machine-wide Python)
 python -c "import sys" >nul 2>&1

@@ -18,7 +18,7 @@ fi
 if [ -n "$RUST_BIN" ] && [ "${LLM_INSTALL_ONLY:-0}" != "1" ]; then
     case "${1:-}" in
         "") exec "$RUST_BIN" --menu ;;
-        --ui|--menu|--launch) exec "$RUST_BIN" "$@" ;;
+        --ui|--menu|--launch|--switch-rust|--desk-watch) exec "$RUST_BIN" "$@" ;;
     esac
 fi
 if [ -n "$INSTALLED_DIR" ] && [ "$SELF_DIR" = "$INSTALLED_DIR" ]; then

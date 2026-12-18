@@ -115,6 +115,10 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Wired `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` to `harness_core::session` project/local policy persistence (`.llm_harness/git.json` + `.git/llm_harness/state.json`).
 - Added `harness_git::git::git_diff_stat` and wired `@GIT_LOG` / `@GIT_DIFF` natively in `harness-cli`.
 
+## 2026-12-18 — M7c Native --desk-watch Watcher & One-Click --switch-rust Automation (`rust-infra`)
+- Added `harness_desk::queue::{append_desk_done, process_pending_desk_with_io}` wired to `--desk-watch` and `--menu` option **`d)`** so desk approvals/denials write `.git/llm_harness/desk_done.jsonl` and wake `@WAIT_MSG inbox` listeners immediately.
+- Added `--switch-rust` (and `--menu` option **`s)`**, routed in `run.cmd` and `run.sh`) to switch a project's Antigravity and Claude Code hooks to the native Rust binary in one step with zero manual CLI typing.
+
 ## 2026-12-18 — M7a Native --trust / --trust review Checkpoint Engine & --install-hooks Installer (`rust-infra`)
 - Added `harness_desk::trust` (`start_trust`, `stop_trust`, `list_checkpoint_commits`, `apply_review_action`, `run_trust_review_with_io`) supporting `k` (keep), `c` (keep + continue), `d` (discard preserving backup branch), and `r <n>` (rollback with backup branch) wired to `--trust <session|review|status|off>`.
 - Added `harness_desk::hooks::install_host_hooks` wired to `--install-hooks <antigravity|claude-code> [--bin <path>]` for zero-Python host hook installation (safely merging with existing JSON settings).

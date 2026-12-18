@@ -155,6 +155,113 @@ pub fn wait_for_inbox(
     }
 }
 
+/// Append a completed desk/user action to `.git/llm_harness/desk_done.jsonl` so any
+/// `@WAIT_MSG inbox` listener wakes up immediately via `inbox_should_wake()`.
+pub fn append_desk_done(
+    workspace: &Path,
+    session: Option<&str>,
+    item_id: &str,
+    label: &str,
+    approved: bool,
+    exit_code: i32,
+) -> Result<(), String> {
+    use std::io::Write;
+    let dir = workspace.join(".git").join("llm_harness");
+    fs::create_dir_all(&dir).map_err(|e| format!("create desk_done dir failed: {e}"))?;
+    let path = dir.join("desk_done.jsonl");
+    let rec = serde_json::json!({
+        "session": session,
+        "id": item_id,
+        "label": label,
+        "approved": approved,
+        "exit": exit_code,
+        "at": SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    });
+    let mut fh = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("open desk_done.jsonl failed: {e}"))?;
+    writeln!(fh, "{rec}").map_err(|e| format!("write desk_done.jsonl failed: {e}"))
+}
+
+/// Process all currently pending desk queue items interactively (`y` approve / `n` deny / `q` quit),
+/// removing handled items and recording completions to `desk_done.jsonl` to wake inbox listeners.
+pub fn process_pending_desk_with_io<R, W, F>(
+    workspace: &Path,
+    input: &mut R,
+    out: &mut W,
+    mut on_approve: F,
+) -> Result<usize, String>
+where
+    R: std::io::BufRead,
+    W: std::io::Write,
+    F: FnMut(&DeskItem) -> Result<i32, String>,
+{
+    let items = list_pending(workspace);
+    if items.is_empty() {
+        writeln!(out, "  nothing waits for your answer").map_err(|e| e.to_string())?;
+        return Ok(0);
+    }
+    let mut handled = 0usize;
+    let qdir = queue_dir(workspace);
+    for item in items {
+        writeln!(
+            out,
+            "\n=== DESK WAITS FOR YOU ({}) [session: {}] ===\n  {}",
+            item.id, item.session, item.command
+        )
+        .map_err(|e| e.to_string())?;
+        write!(out, "approve? (y/n/q): ").map_err(|e| e.to_string())?;
+        out.flush().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        let n = input.read_line(&mut line).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let ans = line.trim().to_ascii_lowercase();
+        if ans == "q" || ans == "quit" {
+            break;
+        }
+        if ans == "y" || ans == "yes" {
+            let code = match on_approve(&item) {
+                Ok(c) => c,
+                Err(e) => {
+                    writeln!(out, "  [DESK RUN ERROR] {e}").map_err(|e| e.to_string())?;
+                    1
+                }
+            };
+            let _ = fs::remove_file(qdir.join(format!("{}.json", item.id)));
+            append_desk_done(
+                workspace,
+                Some(&item.session),
+                &item.id,
+                &item.command,
+                true,
+                code,
+            )?;
+            writeln!(out, "  [DESK DONE] {} (exit {code})", item.id).map_err(|e| e.to_string())?;
+            handled += 1;
+        } else if ans == "n" || ans == "no" {
+            let _ = fs::remove_file(qdir.join(format!("{}.json", item.id)));
+            append_desk_done(
+                workspace,
+                Some(&item.session),
+                &item.id,
+                &item.command,
+                false,
+                1,
+            )?;
+            writeln!(out, "  [DESK DENIED] {}", item.id).map_err(|e| e.to_string())?;
+            handled += 1;
+        }
+    }
+    Ok(handled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +310,30 @@ mod tests {
         handle.join().unwrap();
         assert_eq!(woke.as_deref(), Some("--trust review answered with p"));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desk_watcher_approves_item_clears_queue_and_records_done() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_desk_watch_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        enqueue_item(&dir, "rust-infra", "--trust review", false).unwrap();
+        assert_eq!(list_pending(&dir).len(), 1);
+
+        let mut input = std::io::Cursor::new(b"y\n".to_vec());
+        let mut out = Vec::new();
+        let mut ran_cmd = String::new();
+        let count = process_pending_desk_with_io(&dir, &mut input, &mut out, |item| {
+            ran_cmd = item.command.clone();
+            Ok(0)
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(ran_cmd, "--trust review");
+        assert!(list_pending(&dir).is_empty());
+        let done = fs::read_to_string(dir.join(".git").join("llm_harness").join("desk_done.jsonl")).unwrap();
+        assert!(done.contains("--trust review") && done.contains("\"approved\":true"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

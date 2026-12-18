@@ -128,6 +128,8 @@ fn main() -> ExitCode {
         println!("  --session-role <session> <role>    Set a session's 3-primitive role set or lens (ba|architect|qa|pm)");
         println!("  --work-mode [solo|collab] [--local]        Show or set portable work-mode policy");
         println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions privacy policy");
+        println!("  --desk-watch                       Approve/deny queued desk items and record desk_done.jsonl");
+        println!("  --switch-rust                      One-click switch project hooks to native Rust binary");
         println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trusted checkpoint branch natively in Rust");
         println!("  --install-hooks <agent> [--bin P]  Install zero-Python native Rust hooks (antigravity|claude-code)");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
@@ -243,6 +245,73 @@ fn main() -> ExitCode {
             println!("portable-sessions: {:?} (project={:?}, local={:?})", eff, proj.portable_sessions, loc.portable_sessions);
         }
         return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--switch-rust") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut bin_path = env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "llm_harness".to_string());
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--bin" && i + 1 < args.len() {
+                bin_path = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        for agent in ["antigravity", "claude-code"] {
+            match harness_desk::hooks::install_host_hooks(&ws, agent, &bin_path) {
+                Ok(p) => println!("[SWITCHED TO RUST] {agent} -> {}", p.display()),
+                Err(e) => {
+                    eprintln!("SWITCH ERROR ({agent}): {e}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--desk-watch") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let stdin = io::stdin();
+        let mut reader = stdin.lock();
+        let mut stdout = io::stdout();
+        let res = harness_desk::queue::process_pending_desk_with_io(&ws, &mut reader, &mut stdout, |item| {
+            if let Some(cmd) = item.command.strip_prefix("--run ") {
+                let cap = harness_desk::runner::run_shell_capture_with_timeout(
+                    cmd,
+                    &ws,
+                    std::time::Duration::from_secs(120),
+                )?;
+                match cap.outcome {
+                    harness_desk::runner::RunOutcome::Exited(c) => Ok(c),
+                    harness_desk::runner::RunOutcome::TimedOutKilled => Ok(124),
+                }
+            } else {
+                Ok(0)
+            }
+        });
+        match res {
+            Ok(_) => return ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("DESK WATCH ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.iter().any(|a| a == "--install-hooks") {

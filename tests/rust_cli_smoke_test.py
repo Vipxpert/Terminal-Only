@@ -307,6 +307,17 @@ def main():
               p_tr.returncode == 0 and "TRUST ON:" in p_tr.stdout and p_rev.returncode == 0 and "KEPT:" in p_rev.stdout,
               p_tr.stdout + p_tr.stderr + " || " + p_rev.stdout + p_rev.stderr)
 
+        # M7c: --switch-rust one-click switch + --desk-watch approval & desk_done.jsonl
+        p_sw = subprocess.run([bin_path, "--workspace", ws, "--switch-rust", "--bin", bin_path], capture_output=True, text=True, env=env, timeout=15)
+        check("--switch-rust configures Antigravity and Claude Code hooks in one command",
+              p_sw.returncode == 0 and "[SWITCHED TO RUST] antigravity" in p_sw.stdout and "[SWITCHED TO RUST] claude-code" in p_sw.stdout,
+              p_sw.stdout + p_sw.stderr)
+
+        p_dw = subprocess.run([bin_path, "--workspace", ws, "--desk-watch"], input="y\n", capture_output=True, text=True, env=env, timeout=15)
+        check("--desk-watch approves queued desk items and writes desk_done.jsonl",
+              p_dw.returncode == 0 and "[DESK DONE]" in p_dw.stdout and os.path.isfile(os.path.join(ws, ".git", "llm_harness", "desk_done.jsonl")),
+              p_dw.stdout + p_dw.stderr)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",
