@@ -97,3 +97,6 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - **Batch 2 (Distribution):** Added `.github/workflows/rust-release.yml` (Windows + Linux `cargo test` on push/PR; tagged `v*` release builds with `permissions: contents: write`) and `harness-desk::updater` (`release_asset_name`, `select_asset_url`, `install_binary_atomic`).
 - **Batch 3 (Desk reliability):** Added `harness-desk::runner` (`kill_process_tree`, `run_shell_with_timeout`) with `taskkill /T /F` (Windows) and process-group `SIGTERM`/`SIGKILL` (Unix) + nested-child kill test, and guarded `run.cmd` so `--install-only` can never launch `--ui`.
 - **Inbox wakeup fix (Rust `harness-desk::queue::inbox_should_wake`):** Legacy Python `@WAIT_MSG inbox` only matched `"--trust " + me` and missed `"--trust review"` when `session` was `None`, so pressing `p` on `--trust review` never woke the listener; fixed in Rust with unit tests + `--release-asset` CLI helper.
+
+## 2026-12-18 — M6a @XREF, @PLAYBOOK, @HELP, @REDO, @RUN Clipping & Native Host Hook (`rust-infra`)
+- Added `harness_fs::probe::xref_symbol` (`@XREF`), `harness_desk::hooks` (`--hook-pretool <agent>` zero-Python host tool guard), `@PLAYBOOK`, `@HELP`, `@REDO` script replay (saving `<num>.script` snapshots), and `@RUN` head-40/tail-120 output clipping in `harness-cli`.

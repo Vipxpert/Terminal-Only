@@ -110,7 +110,33 @@ fn main() -> ExitCode {
         println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
+        println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
+        return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--hook-pretool") {
+        let agent = args.get(1).map(|s| s.as_str()).unwrap_or("antigravity");
+        let mut raw = String::new();
+        let _ = io::stdin().read_to_string(&mut raw);
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        let sid = v["conversationId"]
+            .as_str()
+            .or_else(|| v["session_id"].as_str())
+            .unwrap_or("");
+        let tool_name = v["toolCall"]["name"]
+            .as_str()
+            .or_else(|| v["tool_name"].as_str())
+            .unwrap_or("");
+        let cmd = v["toolCall"]["args"]["CommandLine"]
+            .as_str()
+            .or_else(|| v["tool_input"]["command"].as_str());
+        let fpath = v["toolCall"]["args"]["AbsolutePath"]
+            .as_str()
+            .or_else(|| v["toolCall"]["args"]["Path"].as_str())
+            .or_else(|| v["tool_input"]["file_path"].as_str());
+        let dec = harness_desk::hooks::evaluate_pretool(agent, sid, tool_name, cmd, fpath);
+        println!("{}", harness_desk::hooks::format_hook_json(agent, &dec));
         return ExitCode::SUCCESS;
     }
 

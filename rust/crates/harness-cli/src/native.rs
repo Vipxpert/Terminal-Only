@@ -11,7 +11,7 @@ use harness_core::script::{parse_script, Directive, HunkBody};
 use harness_core::VERSION;
 use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from};
 use harness_fs::probe::{
-    find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope,
+    find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
 use harness_desk::queue::enqueue_item;
 use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy};
@@ -156,17 +156,26 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     any_run_failed = true;
                 }
                 out.push_str(&format!("\n=== RUN: {cmd} ===\n"));
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if !stdout.is_empty() {
-                    out.push_str(&stdout);
-                    if !stdout.ends_with('\n') {
+                let mut combined = String::new();
+                combined.push_str(&String::from_utf8_lossy(&output.stdout));
+                combined.push_str(&String::from_utf8_lossy(&output.stderr));
+                let lines: Vec<&str> = combined.lines().collect();
+                if lines.len() > 160 {
+                    for l in &lines[..40] {
+                        out.push_str(l);
                         out.push('\n');
                     }
-                }
-                if !stderr.is_empty() {
-                    out.push_str(&stderr);
-                    if !stderr.ends_with('\n') {
+                    out.push_str(&format!(
+                        "  ... ({} line(s) clipped) ...\n",
+                        lines.len() - 160
+                    ));
+                    for l in &lines[lines.len() - 120..] {
+                        out.push_str(l);
+                        out.push('\n');
+                    }
+                } else {
+                    for l in &lines {
+                        out.push_str(l);
                         out.push('\n');
                     }
                 }
@@ -568,10 +577,42 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         }
                     }
                 }
+                "@XREF" => {
+                    let sym = rest.split('|').next().unwrap_or(rest).trim();
+                    let hits = xref_symbol(&ws, sym, 80)?;
+                    out.push_str(&format!("\n=== XREF: {sym} ({} match(es)) ===\n", hits.len()));
+                    for h in hits {
+                        out.push_str(&format!("  {}:{}: {}\n", h.rel_path, h.line_no, h.line));
+                    }
+                }
+                "@PLAYBOOK" => {
+                    let name = rest.trim().trim_end_matches(".txt");
+                    let p = ws.join("playbooks").join(format!("{name}.txt"));
+                    let body = fs::read_to_string(&p)
+                        .map_err(|e| format!("playbook '{name}' not found: {e}"))?;
+                    out.push_str(&format!("\n=== PLAYBOOK: {name} ===\n{body}\n"));
+                }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));
                 }
             },
+            Directive::Help(topic) => {
+                out.push_str(&format!("\n=== HELP: {} ===\n", topic.trim()));
+                out.push_str("  Native Rust directives: @LIST_DIR @LIST_RECURSIVE @FIND @GREP @XREF @PROBE @FILE @HUNK @NEW_FILE @TEXT_REPLACE @DELETE_FILE @RENAME @UNDO @REDO @TREE @RUN @KB @NOTE_ADD @NOTE_REMOVE @CONTRACT @CONTRACT_CLOSE @VERDICT @VERDICTS @SCOPE @SCOPE_END @GIT_STATUS @GIT_COMMIT @GIT_WORKTREE @MESSAGE @MSG_ACK @WAIT_MSG @DESK @SESSIONS @GOAL @PING @PLAYBOOK @RULE_GO @L1_REFRESH @HELP\n");
+            }
+            Directive::Redo { num, corrections } => {
+                let script_path = history_dir.join(format!("{num}.script"));
+                let mut prev = fs::read_to_string(&script_path)
+                    .map_err(|e| format!("@REDO script {num} not found: {e}"))?;
+                for (old, new) in corrections {
+                    if !prev.contains(old.as_str()) {
+                        return Err(format!("@REDO {num}: OLD text not found in saved script"));
+                    }
+                    prev = prev.replacen(old.as_str(), new.as_str(), 1);
+                }
+                let replayed = execute_native(&prev, &ws)?;
+                out.push_str(&format!("\n=== REDO {num} ===\n{replayed}"));
+            }
             Directive::RuleGo(spec) => {
                 out.push_str(&format!("  [RULE_GO] recorded: {}\n", spec.trim()));
             }
@@ -601,6 +642,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             files: undo_files,
         };
         let _ = save_undo_snapshot(&history_dir, &snap);
+        let _ = write_atomic(&history_dir.join(format!("{next_num}.script")), payload.as_bytes());
         out.push_str(&format!("  [UNDO SNAPSHOT] {next_num}\n"));
     }
 

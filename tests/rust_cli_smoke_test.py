@@ -170,6 +170,17 @@ def main():
               p.returncode == 0 and os.path.isfile(os.path.join(exp_dir, "projects.json")) and os.path.isfile(os.path.join(exp_dir, "homeData.js")),
               p.stdout + p.stderr)
 
+        m6 = "@SCRIPT [P: m6a]\n@SESSION s1 | m6a\n@WORKSPACE %s\n@XREF greet\n@HELP COMMANDS\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=m6, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @XREF and @HELP natively in Rust",
+              p.returncode == 0 and "=== XREF: greet" in p.stdout and "=== HELP: COMMANDS ===" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
+        hook_in = json.dumps({"conversationId": "c9", "toolCall": {"name": "update_steps", "args": {}}})
+        p = subprocess.run([bin_path, "--hook-pretool", "antigravity"], input=hook_in, capture_output=True, text=True, env=env, timeout=15)
+        check("--hook-pretool evaluates Antigravity tool guard natively in Rust",
+              p.returncode == 0 and '"decision":"deny"' in p.stdout.replace(" ", ""), p.stdout + p.stderr)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

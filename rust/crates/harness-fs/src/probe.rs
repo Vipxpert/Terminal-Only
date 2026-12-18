@@ -359,6 +359,20 @@ pub fn probe_scope(
     })
 }
 
+/// Cross-reference search (`@XREF <symbol>`): whole-word matches across non-skipped workspace files.
+pub fn xref_symbol(root: &Path, symbol: &str, cap: usize) -> Result<Vec<GrepMatch>, String> {
+    let sym = symbol.trim();
+    if sym.is_empty() {
+        return Err("@XREF requires a symbol name".to_string());
+    }
+    let pat = format!(r"\b{}\b", regex::escape(sym));
+    let mut hits = grep_files(root, &pat, true, false, &[])?;
+    if cap > 0 && hits.len() > cap {
+        hits.truncate(cap);
+    }
+    Ok(hits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
