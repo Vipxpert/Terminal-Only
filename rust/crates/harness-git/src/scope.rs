@@ -133,11 +133,127 @@ impl SessionRegistry {
             .map(|sc| sc.paths.iter().any(|p| p == &target))
             .unwrap_or(false)
     }
+
+    /// Set a session's role primitives or lens preset, refusing if held write scope violates the new limit.
+    pub fn set_role(&mut self, session: &str, spec: &str) -> Result<String, String> {
+        let (roles, lens, worker_limit) = resolve_role_or_lens(spec)?;
+        if let Some(rec) = self.sessions.get(session) {
+            if let Some(ref sc) = rec.scope {
+                if !sc.paths.is_empty() {
+                    if !roles.iter().any(|r| r == "worker") {
+                        return Err(format!(
+                            "session '{session}' holds {} file(s); release scope before switching to non-worker role '{spec}'",
+                            sc.paths.len()
+                        ));
+                    }
+                    if let Some(ref limits) = worker_limit {
+                        let outside: Vec<&String> = sc
+                            .paths
+                            .iter()
+                            .filter(|p| !limits.iter().any(|pref| p.starts_with(pref)))
+                            .collect();
+                        if !outside.is_empty() {
+                            return Err(format!(
+                                "session '{session}' holds files outside {} ({}); release scope first",
+                                limits.join(", "),
+                                outside.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let entry = self
+            .sessions
+            .entry(session.to_string())
+            .or_insert_with(|| SessionRecord {
+                aim: String::new(),
+                roles: default_roles(),
+                lens: None,
+                worker_limit: None,
+                scope: None,
+            });
+        entry.roles = roles.clone();
+        entry.lens = lens.clone();
+        entry.worker_limit = worker_limit.clone();
+        let label = lens
+            .map(|l| format!("{l} [{}]", roles.join("+")))
+            .unwrap_or_else(|| roles.join("+"));
+        Ok(format!("{session} -> {label}"))
+    }
+}
+
+/// Resolve a 3-primitive role spec (`worker`, `advisor`, `leader`, or `+`-combinations)
+/// or an L1 lens preset (`ba`, `architect`, `qa`, `pm`) into `(roles, lens, worker_limit)`.
+pub fn resolve_role_or_lens(
+    spec: &str,
+) -> Result<(Vec<String>, Option<String>, Option<Vec<String>>), String> {
+    let raw = spec.trim().to_ascii_lowercase();
+    match raw.as_str() {
+        "ba" => Ok((
+            vec!["advisor".into(), "worker".into()],
+            Some("ba".into()),
+            Some(vec!["docs/prototypes/".into(), "docs/specs/".into()]),
+        )),
+        "architect" => Ok((
+            vec!["advisor".into(), "worker".into()],
+            Some("architect".into()),
+            Some(vec!["docs/trees/".into(), "docs/plan.md".into()]),
+        )),
+        "qa" => Ok((
+            vec!["advisor".into(), "worker".into()],
+            Some("qa".into()),
+            Some(vec!["tests/".into(), "docs/debug/".into()]),
+        )),
+        "pm" => Ok((
+            vec!["leader".into(), "advisor".into()],
+            Some("pm".into()),
+            Some(Vec::new()),
+        )),
+        _ => {
+            let mut roles = Vec::new();
+            for part in raw.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+                if !matches!(part, "worker" | "advisor" | "leader") {
+                    return Err(format!(
+                        "unknown role or lens '{part}' (primitives: worker, advisor, leader; lenses: ba, architect, qa, pm)"
+                    ));
+                }
+                if !roles.iter().any(|r| r == part) {
+                    roles.push(part.to_string());
+                }
+            }
+            if roles.is_empty() {
+                return Err("empty role specification".to_string());
+            }
+            let wlim = if roles.iter().any(|r| r == "worker") {
+                None
+            } else {
+                Some(Vec::new())
+            };
+            Ok((roles, None, wlim))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_primitives_and_lenses_and_guards_held_scope() {
+        let (roles, lens, wlim) = resolve_role_or_lens("qa").unwrap();
+        assert_eq!(roles, vec!["advisor", "worker"]);
+        assert_eq!(lens.as_deref(), Some("qa"));
+        assert_eq!(wlim, Some(vec!["tests/".into(), "docs/debug/".into()]));
+
+        let mut reg = SessionRegistry::default();
+        reg.claim_scope("s1", "docs", &["/docs/backlog.md".into()]).unwrap();
+        assert!(reg.set_role("s1", "ba").is_err());
+        reg.release_scope("s1");
+        assert!(reg.set_role("s1", "ba").unwrap().contains("ba [advisor+worker]"));
+        assert!(reg.claim_scope("s1", "proto", &["/docs/prototypes/a.html".into()]).is_ok());
+        assert!(reg.claim_scope("s1", "code", &["/src/main.rs".into()]).is_err());
+    }
 
     #[test]
     fn enforces_exclusive_scope_and_role_limits() {

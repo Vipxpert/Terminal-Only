@@ -221,6 +221,23 @@ def main():
               p1.returncode == 0 and "MODE: auto-shell" in p1.stdout and p2.returncode == 0 and p2.stdout.strip() == "",
               p1.stdout + " || " + p2.stdout)
 
+        # M6d: --session-role, @ROLE, --work-mode, --portable-sessions, @GIT_LOG/@GIT_DIFF
+        p = subprocess.run([bin_path, "--workspace", ws, "--session-role", "qa1", "qa"], capture_output=True, text=True, env=env, timeout=15)
+        check("--session-role sets 3-primitive lens preset natively in Rust",
+              p.returncode == 0 and "[ROLE SET] qa1 -> qa [advisor+worker]" in p.stdout, p.stdout + p.stderr)
+
+        p1 = subprocess.run([bin_path, "--workspace", ws, "--work-mode", "solo"], capture_output=True, text=True, env=env, timeout=15)
+        p2 = subprocess.run([bin_path, "--workspace", ws, "--portable-sessions", "redact", "--local"], capture_output=True, text=True, env=env, timeout=15)
+        check("--work-mode and --portable-sessions persist project and local policy natively in Rust",
+              p1.returncode == 0 and "Solo" in p1.stdout and p2.returncode == 0 and "Redact" in p2.stdout,
+              p1.stdout + " || " + p2.stdout)
+
+        m6d = "@SCRIPT [P: m6d]\n@SESSION s1 | m6d\n@WORKSPACE %s\n@ROLE list\n@GIT_LOG 3\n@GIT_DIFF\n" % ws
+        p = subprocess.run([bin_path, "--native"], input=m6d, capture_output=True, text=True, env=env, timeout=15)
+        check("--native executes @ROLE list, @GIT_LOG, and @GIT_DIFF natively in Rust",
+              p.returncode == 0 and "=== ROLES & LENSES ===" in p.stdout and "=== GIT LOG" in p.stdout and "=== GIT DIFF ===" in p.stdout,
+              p.stdout[:1200] + p.stderr[:400])
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

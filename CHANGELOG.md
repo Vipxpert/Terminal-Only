@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M6d — 3-primitive role/lens kernel, portable policy CLI, and `@GIT_LOG`/`@GIT_DIFF`)**: added `resolve_role_or_lens` and `SessionRegistry::set_role` (enforcing `worker`/`advisor`/`leader` primitives and `ba`/`architect`/`qa`/`pm` lenses with held-scope guards) wired to `--session-role` and `@ROLE`, exposed `--work-mode` and `--portable-sessions` CLI commands, and added native `@GIT_LOG` / `@GIT_DIFF`.
+
 - **Rust migration (M6a–M6c — native hooks, timeout-guarded `@RUN`, `@RULE_GO` persistence, and `--update` self-updater)**: wired `run_shell_capture_with_timeout` (with direct POSIX `kill(-pid)` process-tree termination) into native `@RUN`, persisted `@RULE_GO` cursors in `layered_rs.json`, added `--update` GitHub Release binary self-updater, and completed zero-Python `--hook-pretool` / `--hook-turn` host hooks alongside `@XREF`, `@PLAYBOOK`, `@HELP`, `@REDO`, `@SPLIT`, `@UNCLAIM`, `@SESSION_END`, `@GIT_BRANCH`, and `@GIT_PULL`.
 
 - **Knowledge — `knowledge/ssh.txt`**: added `ssh-windows-quoting-nonlogin-path` covering Windows PowerShell -> `ssh.exe` -> remote non-login `bash -c` quoting corruption and missing `$PATH`/CLI pitfalls (recommending base64 + `bash -l`, stdlib `python3 -c "import sqlite3; ..."`, and SSH key auth).

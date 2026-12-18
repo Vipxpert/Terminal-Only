@@ -111,9 +111,121 @@ fn main() -> ExitCode {
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
         println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Update installed binary from GitHub Releases");
+        println!("  --session-role <session> <role>    Set a session's 3-primitive role set or lens (ba|architect|qa|pm)");
+        println!("  --work-mode [solo|collab] [--local]        Show or set portable work-mode policy");
+        println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions privacy policy");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
         println!("  --hook-turn <agent>                Native silent-by-default PreInvocation/UserPromptSubmit hook");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
+        return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|a| a == "--session-role") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut sess = String::new();
+        let mut role = String::new();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--session-role" && i + 2 < args.len() {
+                sess = args[i + 1].clone();
+                role = args[i + 2].clone();
+                i += 3;
+            } else {
+                i += 1;
+            }
+        }
+        let sfile = ws.join(".git").join("llm_harness").join("sessions_rs.json");
+        let mut reg = harness_git::scope::SessionRegistry::load(&sfile);
+        match reg.set_role(&sess, &role).and_then(|m| reg.save(&sfile).map(|_| m)) {
+            Ok(msg) => {
+                println!("[ROLE SET] {msg}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("[ROLE REFUSED] {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--work-mode" || a == "--portable-sessions") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut local_only = false;
+        let mut flag = "";
+        let mut val: Option<String> = None;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--local" {
+                local_only = true;
+                i += 1;
+            } else if args[i] == "--work-mode" || args[i] == "--portable-sessions" {
+                flag = if args[i] == "--work-mode" { "work-mode" } else { "portable-sessions" };
+                if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    val = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let proj_path = ws.join(".llm_harness").join("git.json");
+        let loc_path = ws.join(".git").join("llm_harness").join("state.json");
+        let mut proj: harness_core::session::ProjectPolicy = fs::read_to_string(&proj_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let mut loc: harness_core::session::LocalOverrides = fs::read_to_string(&loc_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if let Some(ref v) = val {
+            if flag == "work-mode" {
+                let wm = match v.to_ascii_lowercase().as_str() {
+                    "solo" => harness_core::session::WorkMode::Solo,
+                    "collab" => harness_core::session::WorkMode::Collab,
+                    _ => {
+                        eprintln!("invalid --work-mode '{v}' (expected solo|collab)");
+                        return ExitCode::from(1);
+                    }
+                };
+                if local_only { loc.work_mode = Some(wm); } else { proj.work_mode = Some(wm); }
+            } else {
+                let pm = match v.to_ascii_lowercase().as_str() {
+                    "on" => harness_core::session::PortableSessionMode::On,
+                    "redact" => harness_core::session::PortableSessionMode::Redact,
+                    "off" => harness_core::session::PortableSessionMode::Off,
+                    _ => {
+                        eprintln!("invalid --portable-sessions '{v}' (expected on|redact|off)");
+                        return ExitCode::from(1);
+                    }
+                };
+                if local_only { loc.portable_sessions = Some(pm); } else { proj.portable_sessions = Some(pm); }
+            }
+            let (target, json) = if local_only {
+                (&loc_path, serde_json::to_string_pretty(&loc).unwrap_or_default())
+            } else {
+                (&proj_path, serde_json::to_string_pretty(&proj).unwrap_or_default())
+            };
+            if let Err(e) = harness_core::hunk::write_atomic(target, json.as_bytes()) {
+                eprintln!("POLICY SAVE ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+        if flag == "work-mode" {
+            let eff = harness_core::session::resolve_work_mode(&proj, &loc);
+            println!("work-mode: {:?} (project={:?}, local={:?})", eff, proj.work_mode, loc.work_mode);
+        } else {
+            let eff = harness_core::session::resolve_portable_mode(&proj, &loc);
+            println!("portable-sessions: {:?} (project={:?}, local={:?})", eff, proj.portable_sessions, loc.portable_sessions);
+        }
         return ExitCode::SUCCESS;
     }
 

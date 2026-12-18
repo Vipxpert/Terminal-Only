@@ -109,3 +109,8 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Added `LayeredState::{load, save, record_rule_go}` persistence (`.git/llm_harness/layered_rs.json`) wired into native `@RULE_GO`.
 - Added `harness_desk::updater::{default_install_bin_path, fetch_url_bytes, run_self_update}` and CLI `--update [--repo O/R] [--dest P] [--dry-run] [--release-json F]`.
 - Upgraded `--hook-turn <agent>` to automatically advance `.git/llm_harness/agent_turn_rs.json` from `conversationId` + `lastUserInput` when `turnOutput` is omitted.
+
+## 2026-12-18 — M6d 3-Primitive Role/Lens Kernel, Portable Policy CLI & Native @GIT_LOG/@GIT_DIFF (`rust-infra`)
+- Added `harness_git::scope::{resolve_role_or_lens, SessionRegistry::set_role}` (enforcing the 3 atomic primitives `worker`/`advisor`/`leader` + 4 lenses `ba`/`architect`/`qa`/`pm` with held-scope guards) wired to `--session-role` and `@ROLE`.
+- Wired `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` to `harness_core::session` project/local policy persistence (`.llm_harness/git.json` + `.git/llm_harness/state.json`).
+- Added `harness_git::git::git_diff_stat` and wired `@GIT_LOG` / `@GIT_DIFF` natively in `harness-cli`.

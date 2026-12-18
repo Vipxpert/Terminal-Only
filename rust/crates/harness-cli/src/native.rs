@@ -20,7 +20,8 @@ use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
 };
 use harness_git::git::{
-    git_commit_paths, git_create_branch, git_current_branch, git_pull_ff, git_status_porcelain,
+    git_commit_paths, git_create_branch, git_current_branch, git_diff_stat, git_log_oneline,
+    git_pull_ff, git_status_porcelain,
 };
 use harness_git::messages::MessageQueue;
 use harness_git::scope::{SessionRecord, SessionRegistry};
@@ -649,6 +650,29 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 "@GIT_PULL" => {
                     let res = git_pull_ff(&ws)?;
                     out.push_str(&format!("  [GIT PULL] {}\n", res.trim()));
+                }
+                "@GIT_LOG" => {
+                    let n: usize = rest.trim().parse().unwrap_or(10);
+                    let log = git_log_oneline(&ws, n)?.join("\n");
+                    out.push_str(&format!("\n=== GIT LOG (last {n}) ===\n{log}\n"));
+                }
+                "@GIT_DIFF" => {
+                    let arg = rest.trim();
+                    let diff = git_diff_stat(&ws, if arg.is_empty() { None } else { Some(arg) })?;
+                    out.push_str(&format!("\n=== GIT DIFF ===\n{}\n", if diff.trim().is_empty() { "(clean)" } else { diff.trim() }));
+                }
+                "@ROLE" => {
+                    let spec = rest.trim();
+                    if spec.is_empty() || spec.eq_ignore_ascii_case("list") {
+                        out.push_str("\n=== ROLES & LENSES ===\n");
+                        out.push_str("  Primitives: worker | advisor | leader (combine with '+')\n");
+                        out.push_str("  Lenses: ba (advisor+worker: docs/prototypes/, docs/specs/) | architect (advisor+worker: docs/trees/, docs/plan.md) | qa (advisor+worker: tests/, docs/debug/) | pm (leader+advisor: watch-only)\n");
+                    } else {
+                        let mut reg = SessionRegistry::load(&sessions_file);
+                        let msg = reg.set_role(&current_session, spec)?;
+                        reg.save(&sessions_file)?;
+                        out.push_str(&format!("  [ROLE SET] {msg}\n"));
+                    }
                 }
                 _ => {
                     return Err(format!("directive not yet ported to --native: {name} {rest}"));

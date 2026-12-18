@@ -71,6 +71,16 @@ pub fn git_commit_paths(ws: &Path, message: &str, paths: &[String]) -> Result<St
     git_head_sha(ws)
 }
 
+/// Return `git diff --stat` (optionally scoped to `path`).
+pub fn git_diff_stat(ws: &Path, path: Option<&str>) -> Result<String, String> {
+    let mut args = vec!["diff", "--stat"];
+    if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
+        args.push("--");
+        args.push(p.trim().trim_start_matches('/'));
+    }
+    run_git(ws, &args)
+}
+
 pub fn git_log_oneline(ws: &Path, count: usize) -> Result<Vec<String>, String> {
     let n = format!("-n{}", count.max(1));
     let raw = run_git(ws, &["log", &n, "--oneline"])?;
