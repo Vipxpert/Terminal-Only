@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (fix interactive TTY hang in `delegate_to_python`)**: inherited `Stdio::inherit()` instead of blocking on `stdin().read_to_end()` when delegating interactive `--menu`/`--launch` commands to `harness.py`.
+
 - **Rust migration (native `--menu` interactive CLI + `run.cmd`/`run.sh` Web UI option)**: added `harness-cli::menu` (`--menu`/`--launch`) with a direct `w) Launch Web UI` option alongside native sessions/notes/tree/KB/role/script/update actions and `l)` legacy menu fallback, and wired bare `run.cmd` / `run.sh` (keeping `--install-only` guarded) to open it.
 
 - **Rust migration (`@REDO` + `@TREE sync` target fix)**: persisted `<num>.script` before directive execution in `harness-cli::native` so scripts that fail on a `@HUNK` mismatch can always be replayed with `@REDO`, and normalized empty/`/`/`prune` targets in `@TREE sync`/`check`/`fix` to `/docs/trees/tree_master.txt`.

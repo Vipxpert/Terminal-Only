@@ -13,7 +13,7 @@ use harness_core::state::merge_tokens_text;
 use harness_core::VERSION;
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -53,12 +53,21 @@ fn delegate_to_python(args: &[String], pre_stdin: Option<Vec<u8>>) -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    let stdin_buf = match pre_stdin {
-        Some(b) => b,
-        None => {
-            let mut b = Vec::new();
-            let _ = io::stdin().read_to_end(&mut b);
-            b
+    // Comment (constraint): never call read_to_end() on an interactive TTY (e.g. --menu / --launch),
+    // because stdin never sends EOF and blocks forever before python even spawns.
+    let inherit_tty = pre_stdin.is_none()
+        && (io::stdin().is_terminal()
+            || args.iter().any(|a| a == "--menu" || a == "--launch"));
+    let stdin_buf = if inherit_tty {
+        None
+    } else {
+        match pre_stdin {
+            Some(b) => Some(b),
+            None => {
+                let mut b = Vec::new();
+                let _ = io::stdin().read_to_end(&mut b);
+                Some(b)
+            }
         }
     };
 
@@ -68,16 +77,19 @@ fn delegate_to_python(args: &[String], pre_stdin: Option<Vec<u8>>) -> ExitCode {
         &["python3", "python"]
     };
     for py in py_bins {
-        let child = Command::new(py)
-            .arg(&harness_py)
+        let mut cmd = Command::new(py);
+        cmd.arg(&harness_py)
             .args(args)
-            .stdin(Stdio::piped())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn();
-        if let Ok(mut child) = child {
-            if let Some(mut sin) = child.stdin.take() {
-                let _ = sin.write_all(&stdin_buf);
+            .stderr(Stdio::inherit());
+        if stdin_buf.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::inherit());
+        }
+        if let Ok(mut child) = cmd.spawn() {
+            if let (Some(buf), Some(mut sin)) = (&stdin_buf, child.stdin.take()) {
+                let _ = sin.write_all(buf);
             }
             if let Ok(status) = child.wait() {
                 return ExitCode::from(status.code().unwrap_or(1) as u8);
@@ -404,7 +416,7 @@ fn main() -> ExitCode {
             &mut stdout,
             |w| harness_desk::web::serve_ui(w, 0, false, true),
             |_| {
-                let code = delegate_to_python(&["--launch".to_string()], Some(Vec::new()));
+                let code = delegate_to_python(&["--launch".to_string()], None);
                 if code == ExitCode::SUCCESS {
                     Ok(())
                 } else {
