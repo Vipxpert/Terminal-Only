@@ -109,8 +109,22 @@ fn main() -> ExitCode {
         println!("  --notes                            List workspace notes natively in Rust");
         println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
+        println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
         println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
         return ExitCode::SUCCESS;
+    }
+
+    if args.len() == 1 && args[0] == "--release-asset" {
+        match harness_desk::updater::release_asset_name(std::env::consts::OS, std::env::consts::ARCH) {
+            Ok(name) => {
+                println!("{name}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("RELEASE ASSET ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
 
     if args.iter().any(|a| a == "--ui") {

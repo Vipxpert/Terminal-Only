@@ -96,6 +96,24 @@ pub fn check_wait_outcome(workspace: &Path, item_id: &str) -> DeskWaitOutcome {
     }
 }
 
+/// Decide whether a recorded user terminal/desk run should wake `session`'s `@WAIT_MSG inbox`.
+/// Fixes the legacy Python bug where `--trust review` (recorded without `--trust <me>`) never woke the listener.
+pub fn inbox_should_wake(me: &str, run_session: Option<&str>, run_label: &str) -> bool {
+    if let Some(s) = run_session {
+        if s == me {
+            return true;
+        }
+    }
+    let trust_me = format!("--trust {me}");
+    let role_me = format!("--session-role {me}");
+    run_label.contains(&trust_me)
+        || run_label.contains("--trust review")
+        || run_label.contains(&role_me)
+        || run_label.contains("--grant")
+        || run_label.contains("--release")
+        || run_label.contains("--unbrake")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +131,13 @@ mod tests {
         assert_eq!(pending[0].command, "--trust review");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inbox_wakes_on_trust_review_and_session_runs() {
+        assert!(inbox_should_wake("rust-infra", None, "the chat's script (--trust review), answered with p"));
+        assert!(inbox_should_wake("rust-infra", None, "--trust rust-infra --sandbox rust:1"));
+        assert!(inbox_should_wake("rust-infra", Some("rust-infra"), "manual script"));
+        assert!(!inbox_should_wake("rust-infra", Some("other"), "manual script"));
     }
 }

@@ -257,8 +257,10 @@
                     ├── list_pending() (L60-L79)
                     ├── DeskWaitOutcome() (L82-L86)
                     ├── check_wait_outcome() (L90-L97)
+                    ├── inbox_should_wake() (L101-L115)
                     └── tests() (L82-L99)
-                        └── enqueues_and_lists_desk_items() (L86-L98)
+                        ├── enqueues_and_lists_desk_items() (L86-L98)
+                        └── inbox_wakes_on_trust_review_and_session_runs() (L137-L142)
                 ├── web.rs
                     ├── UiSession() (L21-L27)
                     ├── UiState() (L30-L41)
