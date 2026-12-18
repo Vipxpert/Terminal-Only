@@ -48,6 +48,33 @@ fn resolve_rel(ws: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(ws.join(trimmed))
 }
 
+/// Resolve a `@TREE` target path, defaulting empty, `/`, or `prune` tokens to `/docs/trees/tree_master.txt`.
+fn resolve_tree_target(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.is_empty() || t == "/" || t.eq_ignore_ascii_case("prune") {
+        "/docs/trees/tree_master.txt"
+    } else {
+        t
+    }
+}
+
+fn next_history_num(history_dir: &Path) -> u64 {
+    fs::read_dir(history_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            e.path()
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
 fn parse_grep_pattern(raw: &str) -> (String, bool, bool) {
     let s = raw.trim();
     if s.starts_with('/') {
@@ -97,6 +124,17 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
     let verdicts_file = ws.join(".llm_harness").join("verdicts_rs.json");
     let layered_file = ws.join(".git").join("llm_harness").join("layered_rs.json");
+
+    // Comment (order): persist `<num>.script` before running directives so a mid-script
+    // `@HUNK` mismatch or refusal can still be replayed via `@REDO <num>`.
+    let is_redo_only = script
+        .directives
+        .iter()
+        .any(|d| matches!(d, Directive::Redo { .. }));
+    let script_num = next_history_num(&history_dir);
+    if !is_redo_only {
+        let _ = write_atomic(&history_dir.join(format!("{script_num}.script")), payload.as_bytes());
+    }
 
     for d in &script.directives {
         match d {
@@ -300,11 +338,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 let arg = parts.next().unwrap_or("").trim();
                 match sub {
                     "check" => {
-                        let tpath = if arg.is_empty() {
-                            "/docs/trees/tree_master.txt"
-                        } else {
-                            arg
-                        };
+                        let tpath = resolve_tree_target(arg);
                         let rep = check_tree(&ws, tpath)?;
                         out.push_str(&format!(
                             "\n=== TREE CHECK: {tpath} (missing: {}, undocumented: {}, non-canonical: {}) ===\n",
@@ -320,11 +354,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         }
                     }
                     "fix" => {
-                        let tpath = if arg.is_empty() {
-                            "/docs/trees/tree_master.txt"
-                        } else {
-                            arg
-                        };
+                        let tpath = resolve_tree_target(arg);
                         let full = resolve_rel(&ws, tpath)?;
                         let text = fs::read_to_string(&full)
                             .map_err(|e| format!("cannot read tree '{tpath}': {e}"))?;
@@ -335,10 +365,12 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         scorecard.push(format!("  [OK] {tpath} | Normalized {n} non-canonical line(s)"));
                     }
                     "sync" => {
-                        let (file_arg, tpath) = match arg.split_once('|') {
-                            Some((f, t)) => (f.trim(), t.trim()),
-                            None => (arg, "/docs/trees/tree_master.txt"),
-                        };
+                        let mut segs = arg.split('|').map(str::trim);
+                        let file_arg = segs.next().unwrap_or("");
+                        let raw_tree = segs
+                            .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("prune"))
+                            .unwrap_or("");
+                        let tpath = resolve_tree_target(raw_tree);
                         let sum = sync_file_symbols(&ws, file_arg, tpath)?;
                         scorecard.push(format!(
                             "  [OK (+{} added, {} preserved)] {tpath} | Synced {file_arg}",
@@ -705,27 +737,12 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     }
 
     if !undo_files.is_empty() {
-        let next_num = fs::read_dir(&history_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                e.path()
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .and_then(|s| s.parse::<u64>().ok())
-            })
-            .max()
-            .unwrap_or(0)
-            + 1;
         let snap = UndoSnapshot {
-            script_num: next_num,
+            script_num,
             files: undo_files,
         };
         let _ = save_undo_snapshot(&history_dir, &snap);
-        let _ = write_atomic(&history_dir.join(format!("{next_num}.script")), payload.as_bytes());
-        out.push_str(&format!("  [UNDO SNAPSHOT] {next_num}\n"));
+        out.push_str(&format!("  [UNDO SNAPSHOT] {script_num}\n"));
     }
 
     if !scorecard.is_empty() {
@@ -762,6 +779,52 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redo_replays_failed_hunk_and_resolves_tree_sync_default_target() {
+        assert_eq!(resolve_tree_target(""), "/docs/trees/tree_master.txt");
+        assert_eq!(resolve_tree_target("/"), "/docs/trees/tree_master.txt");
+        assert_eq!(resolve_tree_target("prune"), "/docs/trees/tree_master.txt");
+        assert_eq!(resolve_tree_target("/docs/trees/tree_sub.txt"), "/docs/trees/tree_sub.txt");
+
+        let dir = std::env::temp_dir().join(format!("harness-redo-tree-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("docs").join("trees")).unwrap();
+        fs::write(dir.join("demo.py"), "def old_fn():\n    return 1\n").unwrap();
+        fs::write(
+            dir.join("docs").join("trees").join("tree_master.txt"),
+            "/repo\n|-- demo.py (Demo)\n",
+        )
+        .unwrap();
+
+        let bad = concat!(
+            "@SCRIPT [CD: bad hunk + tree sync]\n",
+            "@FILE /demo.py\n",
+            "@HUNK old_fn | rename\n",
+            "=== OLD ===\n",
+            "def nonexistent():\n",
+            "=== NEW ===\n",
+            "def new_fn():\n",
+            "=== END ===\n",
+            "@TREE sync /demo.py | prune\n",
+        );
+        assert!(execute_native(bad, &dir).is_err());
+
+        let redo = concat!(
+            "@SCRIPT [CD: redo 1]\n",
+            "@REDO 1\n",
+            "--- [OLD TEXT] ---\n",
+            "def nonexistent():\n",
+            "+++ [NEW TEXT] +++\n",
+            "def old_fn():\n",
+            "=== [END TEXT] ===\n",
+        );
+        let out = execute_native(redo, &dir).unwrap();
+        assert!(out.contains("Synced /demo.py"), "unexpected redo output:\n{out}");
+        let tree = fs::read_to_string(dir.join("docs").join("trees").join("tree_master.txt")).unwrap();
+        assert!(tree.contains("new_fn()"), "tree not synced on redo:\n{tree}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn executes_read_and_edit_script_end_to_end() {

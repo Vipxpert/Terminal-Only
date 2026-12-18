@@ -238,6 +238,35 @@ def main():
               p.returncode == 0 and "=== ROLES & LENSES ===" in p.stdout and "=== GIT LOG" in p.stdout and "=== GIT DIFF ===" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        bad_redo = (
+            "@SCRIPT [CD: bad hunk]\n"
+            "@WORKSPACE %s\n"
+            "@FILE /hello.py\n"
+            "@HUNK greet | bad\n"
+            "=== OLD ===\n"
+            "def missing_fn():\n"
+            "=== NEW ===\n"
+            "def greet_v2():\n"
+            "=== END ===\n"
+            "@TREE sync /hello.py | /\n"
+        ) % ws
+        subprocess.run([bin_path, "--native"], input=bad_redo, capture_output=True, text=True, env=env, timeout=15)
+        hist_dir = os.path.join(ws, ".git", "llm_harness", "history_rs")
+        saved_nums = sorted(int(f.split(".")[0]) for f in os.listdir(hist_dir) if f.endswith(".script"))
+        redo_script = (
+            "@SCRIPT [CD: redo bad hunk]\n"
+            "@WORKSPACE %s\n"
+            "@REDO %d\n"
+            "--- [OLD TEXT] ---\n"
+            "def missing_fn():\n"
+            "+++ [NEW TEXT] +++\n"
+            "def greet():\n"
+            "=== [END TEXT] ===\n"
+        ) % (ws, saved_nums[-1])
+        p = subprocess.run([bin_path, "--native"], input=redo_script, capture_output=True, text=True, env=env, timeout=15)
+        check("--native @REDO replays failed @HUNK scripts and defaults @TREE sync '/' target to tree_master.txt",
+              p.returncode == 0 and "Synced /hello.py" in p.stdout, p.stdout[:1200] + p.stderr[:400])
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",
