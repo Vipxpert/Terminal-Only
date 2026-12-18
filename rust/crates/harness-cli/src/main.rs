@@ -248,14 +248,17 @@ fn main() -> ExitCode {
     }
 
     if args.iter().any(|a| a == "--switch-rust") {
-        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut target_root = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         let mut bin_path = env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "llm_harness".to_string());
         let mut i = 0;
         while i < args.len() {
             if args[i] == "--workspace" && i + 1 < args.len() {
-                ws = PathBuf::from(&args[i + 1]);
+                target_root = PathBuf::from(&args[i + 1]);
                 i += 2;
             } else if args[i] == "--bin" && i + 1 < args.len() {
                 bin_path = args[i + 1].clone();
@@ -265,7 +268,7 @@ fn main() -> ExitCode {
             }
         }
         for agent in ["antigravity", "claude-code"] {
-            match harness_desk::hooks::install_host_hooks(&ws, agent, &bin_path) {
+            match harness_desk::hooks::install_host_hooks(&target_root, agent, &bin_path) {
                 Ok(p) => println!("[SWITCHED TO RUST] {agent} -> {}", p.display()),
                 Err(e) => {
                     eprintln!("SWITCH ERROR ({agent}): {e}");
@@ -540,6 +543,11 @@ fn main() -> ExitCode {
         let mut raw = String::new();
         let _ = io::stdin().read_to_string(&mut raw);
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+            println!("{{}}");
+            return ExitCode::SUCCESS;
+        }
         let sid = v["conversationId"]
             .as_str()
             .or_else(|| v["session_id"].as_str())

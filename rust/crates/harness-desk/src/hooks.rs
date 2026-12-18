@@ -288,11 +288,22 @@ pub fn evaluate_new_turn_hook(
     }
 }
 
+/// True when `dir` (or any ancestor) is a Terminal-Only project (contains `.llm_harness/`).
+/// Non-Terminal-Only projects must always pass through untouched when user-level hooks are installed.
+pub fn is_terminal_only_project(dir: &Path) -> bool {
+    for anc in dir.ancestors() {
+        if anc.join(".llm_harness").is_dir() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Write zero-Python native Rust hook configuration (`--hook-pretool` + `--hook-turn`)
-/// for `antigravity` (`.agent/hooks.json`) or `claude-code` (`.claude/settings.local.json`),
-/// safely merging with any existing JSON settings.
+/// matching Antigravity's real `~/.gemini/config/hooks.json` (`llm-harness` named entry)
+/// and Claude Code's `~/.claude/settings.json` schema, backing up any existing file first.
 pub fn install_host_hooks(
-    ws: &Path,
+    home_or_root: &Path,
     agent: &str,
     bin_path: &str,
 ) -> Result<PathBuf, String> {
@@ -304,16 +315,16 @@ pub fn install_host_hooks(
     let turn_cmd = format!("\"{bin}\" --hook-turn {agent}");
     let (target, patch) = match agent.trim().to_ascii_lowercase().as_str() {
         "antigravity" => (
-            ws.join(".agent").join("hooks.json"),
+            home_or_root.join(".gemini").join("config").join("hooks.json"),
             json!({
-                "hooks": {
-                    "PreToolUse": [{"command": pretool_cmd}],
-                    "PreInvocation": [{"command": turn_cmd}]
+                "llm-harness": {
+                    "PreInvocation": [{"type": "command", "command": turn_cmd}],
+                    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}]
                 }
             }),
         ),
         "claude-code" | "claude" => (
-            ws.join(".claude").join("settings.local.json"),
+            home_or_root.join(".claude").join("settings.json"),
             json!({
                 "hooks": {
                     "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}],
@@ -328,10 +339,16 @@ pub fn install_host_hooks(
         }
     };
 
-    let mut existing: Value = fs::read_to_string(&target)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
+    let mut existing: Value = if target.is_file() {
+        let bak = target.with_extension("json.llm_harness-backup");
+        let _ = fs::copy(&target, &bak);
+        fs::read_to_string(&target)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
     if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
         for (k, v) in src_obj {
             dst_obj.insert(k.clone(), v.clone());
@@ -419,7 +436,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lh_hooks_inst_{nanos}"));
         fs::create_dir_all(dir.join(".claude")).unwrap();
         fs::write(
-            dir.join(".claude").join("settings.local.json"),
+            dir.join(".claude").join("settings.json"),
             r#"{"permissions":{"allow":["Read"]}}"#,
         )
         .unwrap();
@@ -428,10 +445,16 @@ mod tests {
         assert!(raw.contains("--hook-pretool claude-code"));
         assert!(raw.contains("--hook-turn claude-code"));
         assert!(raw.contains("permissions"));
+        assert!(dir.join(".claude").join("settings.json.llm_harness-backup").is_file());
 
         let ag = install_host_hooks(&dir, "antigravity", "C:/bin/llm_harness.exe").unwrap();
+        assert!(ag.ends_with(Path::new(".gemini").join("config").join("hooks.json")));
         let ag_raw = fs::read_to_string(&ag).unwrap();
-        assert!(ag_raw.contains("PreInvocation") && ag_raw.contains("--hook-pretool antigravity"));
+        assert!(ag_raw.contains("\"llm-harness\"") && ag_raw.contains("PreInvocation") && ag_raw.contains("--hook-pretool antigravity"));
+
+        assert!(!is_terminal_only_project(&dir));
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        assert!(is_terminal_only_project(&dir));
         let _ = fs::remove_dir_all(&dir);
     }
 

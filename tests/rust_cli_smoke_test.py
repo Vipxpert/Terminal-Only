@@ -294,7 +294,7 @@ def main():
         # M7a: --install-hooks + --trust / --trust review lifecycle
         p_hk = subprocess.run([bin_path, "--workspace", ws, "--install-hooks", "antigravity", "--bin", bin_path], capture_output=True, text=True, env=env, timeout=15)
         check("--install-hooks writes native zero-Python Antigravity hooks.json",
-              p_hk.returncode == 0 and "[HOOKS INSTALLED]" in p_hk.stdout and os.path.isfile(os.path.join(ws, ".agent", "hooks.json")),
+              p_hk.returncode == 0 and "[HOOKS INSTALLED]" in p_hk.stdout and os.path.isfile(os.path.join(ws, ".gemini", "config", "hooks.json")),
               p_hk.stdout + p_hk.stderr)
 
         p_tr = subprocess.run([bin_path, "--workspace", ws, "--trust", "tr1"], capture_output=True, text=True, env=env, timeout=15)

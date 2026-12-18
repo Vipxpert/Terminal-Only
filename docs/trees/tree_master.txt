@@ -359,6 +359,7 @@
                     ├── validate_harness_shell_command() (L150-L219)
                     ├── format_hook_json() (L72-L97)
                     ├── evaluate_new_turn_hook() (L101-L136)
+                    ├── is_terminal_only_project() (L293-L300)
                     ├── install_host_hooks() (L294-L344)
                     └── tests() (L100-L133)
                         ├── new_turn_hook_stays_silent_on_continues_and_bound_turn_2() (L143-L160)
