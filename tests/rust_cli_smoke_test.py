@@ -272,6 +272,20 @@ def main():
               p.returncode == 0 and "w) Launch Web UI" in p.stdout and "=== SESSIONS (" in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
+        s_edit = "@SCRIPT [C: edit shared]\n@SESSION holder1 | edit\n@WORKSPACE %s\n@SCOPE edit shared | /shared.txt\n@NEW_FILE /shared.txt\nv1\n@END_NEW_FILE\n@SCOPE move elsewhere | /other.txt\n" % ws
+        subprocess.run([bin_path, "--native"], input=s_edit, capture_output=True, text=True, env=env, timeout=15)
+        s_block = "@SCRIPT [C: blocked]\n@SESSION req1 | need shared\n@WORKSPACE %s\n@SCOPE claim shared | /shared.txt\n" % ws
+        p_blk = subprocess.run([bin_path, "--native"], input=s_block, capture_output=True, text=True, env=env, timeout=15)
+        s_holder_ping = "@SCRIPT [P: holder sees notice]\n@SESSION holder1 | check\n@WORKSPACE %s\n@PING\n" % ws
+        p_hold = subprocess.run([bin_path, "--native"], input=s_holder_ping, capture_output=True, text=True, env=env, timeout=15)
+        s_commit = "@SCRIPT [G: holder commits]\n@SESSION holder1 | commit shared\n@WORKSPACE %s\n@GIT_COMMIT feat: commit shared\n/shared.txt\n@END_GIT_COMMIT\n" % ws
+        subprocess.run([bin_path, "--native"], input=s_commit, capture_output=True, text=True, env=env, timeout=15)
+        s_req_ping = "@SCRIPT [P: req sees unblocked]\n@SESSION req1 | check\n@WORKSPACE %s\n@PING\n" % ws
+        p_unblk = subprocess.run([bin_path, "--native"], input=s_req_ping, capture_output=True, text=True, env=env, timeout=15)
+        check("--native enforces pre-edit dirty-file guard, auto-notifies holder, and auto-emits [UNBLOCKED] on commit",
+              p_blk.returncode != 0 and "[SCOPE REFUSED]" in p_blk.stderr and "[CONFLICT NOTICE]" in p_hold.stdout and "[UNBLOCKED] /shared.txt" in p_unblk.stdout,
+              p_blk.stderr + " || " + p_hold.stdout + " || " + p_unblk.stdout)
+
         off_env = dict(env, LLM_HARNESS_NATIVE="off")
         p = subprocess.run([bin_path], input="@SESSION s1 | aim\n@WORKSPACE %s\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=off_env, timeout=30)
         check("LLM_HARNESS_NATIVE=off delegates cleanly to legacy fallback",

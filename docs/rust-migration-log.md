@@ -114,3 +114,7 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 - Added `harness_git::scope::{resolve_role_or_lens, SessionRegistry::set_role}` (enforcing the 3 atomic primitives `worker`/`advisor`/`leader` + 4 lenses `ba`/`architect`/`qa`/`pm` with held-scope guards) wired to `--session-role` and `@ROLE`.
 - Wired `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` to `harness_core::session` project/local policy persistence (`.llm_harness/git.json` + `.git/llm_harness/state.json`).
 - Added `harness_git::git::git_diff_stat` and wired `@GIT_LOG` / `@GIT_DIFF` natively in `harness-cli`.
+
+## 2026-12-18 — M6e Conflict Auto-Notify, Auto-Unblock, Pre-Edit Dirty-File Guard & Stale-Lock Auto-Clear (`rust-infra`)
+- Added `dirty_files` attribution and deduplicated `ConflictNotice` tracking to `harness_git::scope::SessionRegistry` (`mark_dirty`, `prune_stale_dirty`, `conflict_holder`, `register_conflict`, `clear_dirty_and_unblock`, `resolve_conflicts_for`).
+- Wired pre-edit/pre-commit dirty-file guards in `harness-cli::native`: `@SCOPE` and `@GIT_COMMIT` block interleaved edits on files with another session's live uncommitted changes (auto-clearing only stale attribution when `git status` shows the file is clean), auto-queue deduplicated `[CONFLICT NOTICE]` to the holder, and auto-emit `[UNBLOCKED]` to waiting requesters on `@GIT_COMMIT`, `@SCOPE_END [handover]`, `@SESSION_END [handover]`, or stale-lock clear.

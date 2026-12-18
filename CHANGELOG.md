@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (M6e — conflict auto-notify, auto-unblock, pre-edit dirty-file guard & stale-lock auto-clear)**: tracked per-session `dirty_files` attribution and deduplicated `ConflictNotice` waits in `harness-git::scope` + `harness-cli::native`; `@SCOPE` and `@GIT_COMMIT` now block sibling edits on live uncommitted files, safely auto-clear stale attribution when `git status` is clean, auto-queue `[CONFLICT NOTICE]` in the holder's next output, and auto-emit `[UNBLOCKED]` to waiting sessions on commit, release, or handover.
+
 - **Rust migration (Web UI `/assets/*` & embedded `logo.png`)**: added `GET /assets/<name>` static asset serving in `harness-desk::web` (reading `docs/assets/` with an embedded `logo.png` fallback so the header logo renders in any project workspace).
 
 - **Rust migration (fix interactive TTY hang in `delegate_to_python`)**: inherited `Stdio::inherit()` instead of blocking on `stdin().read_to_end()` when delegating interactive `--menu`/`--launch` commands to `harness.py`.

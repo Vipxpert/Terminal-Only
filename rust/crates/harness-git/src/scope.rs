@@ -25,6 +25,18 @@ pub struct SessionRecord {
     pub worker_limit: Option<Vec<String>>,
     #[serde(default)]
     pub scope: Option<ScopeClaim>,
+    /// Uncommitted files modified by this session (persists even if active @SCOPE moves).
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+}
+
+/// Deduplicated wait record created automatically whenever a session hits a scope/dirty conflict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictNotice {
+    pub requester: String,
+    pub holder: String,
+    pub path: String,
+    pub reason: String,
 }
 
 fn default_roles() -> Vec<String> {
@@ -34,6 +46,8 @@ fn default_roles() -> Vec<String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionRegistry {
     pub sessions: BTreeMap<String, SessionRecord>,
+    #[serde(default)]
+    pub conflicts: Vec<ConflictNotice>,
 }
 
 fn norm_path(p: &str) -> String {
@@ -99,6 +113,13 @@ impl SessionRegistry {
                     }
                 }
             }
+            for p in &norm {
+                if rec.dirty_files.iter().any(|d| d == p) {
+                    return Err(format!(
+                        "path '/{p}' has uncommitted edits by session '{other}'"
+                    ));
+                }
+            }
         }
 
         let entry = self
@@ -110,6 +131,7 @@ impl SessionRegistry {
                 lens: None,
                 worker_limit: None,
                 scope: None,
+                dirty_files: Vec::new(),
             });
         entry.scope = Some(ScopeClaim {
             aim: aim.to_string(),
@@ -172,6 +194,7 @@ impl SessionRegistry {
                 lens: None,
                 worker_limit: None,
                 scope: None,
+                dirty_files: Vec::new(),
             });
         entry.roles = roles.clone();
         entry.lens = lens.clone();
@@ -180,6 +203,127 @@ impl SessionRegistry {
             .map(|l| format!("{l} [{}]", roles.join("+")))
             .unwrap_or_else(|| roles.join("+"));
         Ok(format!("{session} -> {label}"))
+    }
+
+    /// Record that `session` has live uncommitted edits on `rel_path`.
+    pub fn mark_dirty(&mut self, session: &str, rel_path: &str) {
+        let p = norm_path(rel_path);
+        if p.is_empty() {
+            return;
+        }
+        let entry = self
+            .sessions
+            .entry(session.to_string())
+            .or_insert_with(|| SessionRecord {
+                aim: String::new(),
+                roles: default_roles(),
+                lens: None,
+                worker_limit: None,
+                scope: None,
+                dirty_files: Vec::new(),
+            });
+        if !entry.dirty_files.iter().any(|d| d == &p) {
+            entry.dirty_files.push(p);
+        }
+    }
+
+    /// Safely auto-clear stale `dirty_files` attribution when `live_dirty_paths` (from `git status`)
+    /// shows the file is already clean on disk; returns `(requester, path, holder)` unblocks triggered.
+    pub fn prune_stale_dirty(&mut self, live_dirty_paths: &[String]) -> Vec<(String, String, String)> {
+        let live: Vec<String> = live_dirty_paths.iter().map(|p| norm_path(p)).collect();
+        let mut cleared: Vec<(String, String)> = Vec::new();
+        for (sess, rec) in &mut self.sessions {
+            let before = rec.dirty_files.clone();
+            rec.dirty_files.retain(|p| live.iter().any(|lp| lp == p));
+            for p in before {
+                if !rec.dirty_files.iter().any(|kept| kept == &p) {
+                    cleared.push((sess.clone(), p));
+                }
+            }
+        }
+        let mut unblocks = Vec::new();
+        for (holder, path) in cleared {
+            unblocks.extend(self.resolve_conflicts_for(&holder, &[path]));
+        }
+        unblocks
+    }
+
+    /// Find any sibling session holding `rel_path` in either active `scope` or `dirty_files`.
+    pub fn conflict_holder(&self, requester: &str, rel_path: &str) -> Option<(String, &'static str)> {
+        let p = norm_path(rel_path);
+        for (other, rec) in &self.sessions {
+            if other == requester {
+                continue;
+            }
+            if let Some(ref sc) = rec.scope {
+                if sc.paths.iter().any(|held| held == &p) {
+                    return Some((other.clone(), "active write scope"));
+                }
+            }
+            if rec.dirty_files.iter().any(|d| d == &p) {
+                return Some((other.clone(), "uncommitted edits"));
+            }
+        }
+        None
+    }
+
+    /// Deduplicated conflict registration: returns `true` only when a new `(requester, holder, path)` notice was added.
+    pub fn register_conflict(
+        &mut self,
+        requester: &str,
+        holder: &str,
+        rel_path: &str,
+        reason: &str,
+    ) -> bool {
+        let p = norm_path(rel_path);
+        if self
+            .conflicts
+            .iter()
+            .any(|c| c.requester == requester && c.holder == holder && c.path == p)
+        {
+            return false;
+        }
+        self.conflicts.push(ConflictNotice {
+            requester: requester.to_string(),
+            holder: holder.to_string(),
+            path: p,
+            reason: reason.to_string(),
+        });
+        true
+    }
+
+    /// Clear `dirty_files` for `holder` on `paths` and return `(requester, path, holder)` tuples newly unblocked.
+    pub fn clear_dirty_and_unblock(
+        &mut self,
+        holder: &str,
+        paths: &[String],
+    ) -> Vec<(String, String, String)> {
+        let norm: Vec<String> = paths.iter().map(|p| norm_path(p)).collect();
+        if let Some(rec) = self.sessions.get_mut(holder) {
+            rec.dirty_files.retain(|d| !norm.iter().any(|p| p == d));
+        }
+        self.resolve_conflicts_for(holder, &norm)
+    }
+
+    /// Resolve all pending conflicts held by `holder` on `paths` (or all paths held by `holder` if `paths` is empty).
+    pub fn resolve_conflicts_for(
+        &mut self,
+        holder: &str,
+        paths: &[String],
+    ) -> Vec<(String, String, String)> {
+        let norm: Vec<String> = paths.iter().map(|p| norm_path(p)).collect();
+        let mut unblocked = Vec::new();
+        let mut remaining = Vec::new();
+        for c in self.conflicts.drain(..) {
+            let matches_path = norm.is_empty() || norm.iter().any(|p| p == &c.path);
+            if c.holder == holder && matches_path {
+                unblocked.push((c.requester, c.path, c.holder));
+            } else {
+                remaining.push(c);
+            }
+        }
+        self.conflicts = remaining;
+        unblocked
     }
 }
 
@@ -256,6 +400,31 @@ mod tests {
     }
 
     #[test]
+    fn dirty_file_guard_auto_notify_stale_clear_and_auto_unblock() {
+        let mut reg = SessionRegistry::default();
+        reg.claim_scope("sidebar-tooltips", "edit run.cmd", &["/run.cmd".into()]).unwrap();
+        reg.mark_dirty("sidebar-tooltips", "/run.cmd");
+        reg.claim_scope("sidebar-tooltips", "move on", &["/other.vue".into()]).unwrap();
+
+        let err = reg.claim_scope("mcp-gateway", "edit run.cmd", &["/run.cmd".into()]).unwrap_err();
+        assert!(err.contains("uncommitted edits") && err.contains("sidebar-tooltips"));
+        assert_eq!(
+            reg.conflict_holder("mcp-gateway", "/run.cmd"),
+            Some(("sidebar-tooltips".into(), "uncommitted edits"))
+        );
+
+        assert!(reg.register_conflict("mcp-gateway", "sidebar-tooltips", "/run.cmd", "uncommitted edits"));
+        assert!(!reg.register_conflict("mcp-gateway", "sidebar-tooltips", "/run.cmd", "uncommitted edits"));
+
+        let unblocked = reg.prune_stale_dirty(&[]);
+        assert_eq!(
+            unblocked,
+            vec![("mcp-gateway".into(), "run.cmd".into(), "sidebar-tooltips".into())]
+        );
+        assert!(reg.claim_scope("mcp-gateway", "edit run.cmd", &["/run.cmd".into()]).is_ok());
+    }
+
+    #[test]
     fn enforces_exclusive_scope_and_role_limits() {
         let mut reg = SessionRegistry::default();
         reg.claim_scope("w1", "edit a", &["/src/new_file.rs".into()])
@@ -276,6 +445,7 @@ mod tests {
                 lens: None,
                 worker_limit: None,
                 scope: None,
+                dirty_files: Vec::new(),
             },
         );
         assert!(reg

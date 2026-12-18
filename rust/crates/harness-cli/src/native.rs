@@ -149,23 +149,108 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             }
             Directive::Scope { aim, paths } => {
                 let mut reg = SessionRegistry::load(&sessions_file);
-                let claimed = reg.claim_scope(&current_session, aim, paths)?;
-                reg.save(&sessions_file)?;
-                out.push_str(&format!(
-                    "  [SCOPE] {current_session} scope set: {aim} | {}\n",
-                    claimed.join(", ")
-                ));
+                let live_dirty: Vec<String> = git_status_porcelain(&ws)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|e| e.path)
+                    .collect();
+                let stale_unblocks = reg.prune_stale_dirty(&live_dirty);
+                if !stale_unblocks.is_empty() {
+                    let mut mq = MessageQueue::load(&messages_file);
+                    for (req, p, holder) in stale_unblocks {
+                        mq.send(
+                            "harness",
+                            &req,
+                            &format!("[UNBLOCKED] /{p} is now clear (stale attribution cleared from {holder})"),
+                        );
+                    }
+                    let _ = mq.save(&messages_file);
+                }
+                match reg.claim_scope(&current_session, aim, paths) {
+                    Ok(claimed) => {
+                        reg.save(&sessions_file)?;
+                        out.push_str(&format!(
+                            "  [SCOPE] {current_session} scope set: {aim} | {}\n",
+                            claimed.join(", ")
+                        ));
+                    }
+                    Err(e) => {
+                        let mut mq = MessageQueue::load(&messages_file);
+                        let mut notified = Vec::new();
+                        for p in paths {
+                            if let Some((holder, reason)) = reg.conflict_holder(&current_session, p) {
+                                if reg.register_conflict(&current_session, &holder, p, reason) {
+                                    mq.send(
+                                        "harness",
+                                        &holder,
+                                        &format!(
+                                            "[CONFLICT NOTICE] {current_session} is blocked on /{} (your {reason}). Commit it, revert it, or hand it over.",
+                                            p.trim().trim_start_matches('/')
+                                        ),
+                                    );
+                                    notified.push(holder);
+                                }
+                            }
+                        }
+                        let _ = reg.save(&sessions_file);
+                        if !notified.is_empty() {
+                            let _ = mq.save(&messages_file);
+                        }
+                        return Err(format!("[SCOPE REFUSED] {e} (holder auto-notified)"));
+                    }
+                }
             }
-            Directive::ScopeEnd(_) => {
+            Directive::ScopeEnd(rest) => {
                 let mut reg = SessionRegistry::load(&sessions_file);
+                let is_handover = rest.as_deref().unwrap_or("").to_ascii_lowercase().contains("handover");
+                let held_paths: Vec<String> = reg
+                    .sessions
+                    .get(&current_session)
+                    .and_then(|r| r.scope.as_ref())
+                    .map(|s| s.paths.clone())
+                    .unwrap_or_default();
                 reg.release_scope(&current_session);
+                let unblocked = if is_handover {
+                    if let Some(rec) = reg.sessions.get_mut(&current_session) {
+                        rec.dirty_files.clear();
+                    }
+                    reg.resolve_conflicts_for(&current_session, &[])
+                } else {
+                    reg.resolve_conflicts_for(&current_session, &held_paths)
+                };
                 reg.save(&sessions_file)?;
+                if !unblocked.is_empty() {
+                    let mut mq = MessageQueue::load(&messages_file);
+                    let verb = if is_handover { "handed over" } else { "scope released" };
+                    for (req, p, holder) in unblocked {
+                        mq.send(
+                            "harness",
+                            &req,
+                            &format!("[UNBLOCKED] /{p} is now clear ({verb} by {holder})"),
+                        );
+                    }
+                    let _ = mq.save(&messages_file);
+                }
                 out.push_str(&format!("  [SCOPE] {current_session} scope released\n"));
             }
-            Directive::SessionEnd(_) => {
+            Directive::SessionEnd(rest) => {
                 let mut reg = SessionRegistry::load(&sessions_file);
+                let is_handover = rest.as_deref().unwrap_or("").to_ascii_lowercase().contains("handover");
+                let unblocked = reg.resolve_conflicts_for(&current_session, &[]);
                 reg.sessions.remove(&current_session);
                 reg.save(&sessions_file)?;
+                if !unblocked.is_empty() {
+                    let mut mq = MessageQueue::load(&messages_file);
+                    let verb = if is_handover { "handed over" } else { "session ended" };
+                    for (req, p, holder) in unblocked {
+                        mq.send(
+                            "harness",
+                            &req,
+                            &format!("[UNBLOCKED] /{p} is now clear ({verb} by {holder})"),
+                        );
+                    }
+                    let _ = mq.save(&messages_file);
+                }
                 out.push_str(&format!("  [SESSION ENDED] {current_session}\n"));
             }
             Directive::GitStatus => {
@@ -184,11 +269,57 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 if any_run_failed {
                     out.push_str("\n=== GIT ACTIONS ===\n  [COMMIT HELD] a prior @RUN failed; fix it before committing.\n");
                 } else {
-                    let sha = git_commit_paths(&ws, message, paths)?;
-                    out.push_str(&format!(
-                        "\n=== GIT ACTIONS ===\n  [COMMITTED] {sha} {message} ({} path(s))\n",
-                        paths.len()
-                    ));
+                    let mut reg = SessionRegistry::load(&sessions_file);
+                    let live_dirty: Vec<String> = git_status_porcelain(&ws)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|e| e.path)
+                        .collect();
+                    let _ = reg.prune_stale_dirty(&live_dirty);
+                    let mut blocked: Option<(String, String, &'static str)> = None;
+                    for p in paths {
+                        if let Some((holder, reason)) = reg.conflict_holder(&current_session, p) {
+                            if reg.register_conflict(&current_session, &holder, p, reason) {
+                                let mut mq = MessageQueue::load(&messages_file);
+                                mq.send(
+                                    "harness",
+                                    &holder,
+                                    &format!(
+                                        "[CONFLICT NOTICE] {current_session} is blocked on /{} (your {reason}). Commit it, revert it, or hand it over.",
+                                        p.trim().trim_start_matches('/')
+                                    ),
+                                );
+                                let _ = mq.save(&messages_file);
+                            }
+                            blocked = Some((p.clone(), holder, reason));
+                            break;
+                        }
+                    }
+                    if let Some((p, holder, reason)) = blocked {
+                        let _ = reg.save(&sessions_file);
+                        out.push_str(&format!(
+                            "\n=== GIT ACTIONS ===\n  [COMMIT REFUSED] {p} has {reason} by {holder} (holder auto-notified).\n"
+                        ));
+                    } else {
+                        let sha = git_commit_paths(&ws, message, paths)?;
+                        let unblocked = reg.clear_dirty_and_unblock(&current_session, paths);
+                        let _ = reg.save(&sessions_file);
+                        if !unblocked.is_empty() {
+                            let mut mq = MessageQueue::load(&messages_file);
+                            for (req, p, holder) in unblocked {
+                                mq.send(
+                                    "harness",
+                                    &req,
+                                    &format!("[UNBLOCKED] /{p} is now clear (committed by {holder})"),
+                                );
+                            }
+                            let _ = mq.save(&messages_file);
+                        }
+                        out.push_str(&format!(
+                            "\n=== GIT ACTIONS ===\n  [COMMITTED] {sha} {message} ({} path(s))\n",
+                            paths.len()
+                        ));
+                    }
                 }
             }
             Directive::Run(cmd) | Directive::RunAlways(cmd) | Directive::RunBlock(cmd) => {
@@ -411,6 +542,11 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 };
                 let updated = apply_whole_line_hunk(&content, old, &replacement)?;
                 write_atomic(&target, updated.as_bytes())?;
+                if current_session != "default" {
+                    let mut reg = SessionRegistry::load(&sessions_file);
+                    reg.mark_dirty(&current_session, rel);
+                    let _ = reg.save(&sessions_file);
+                }
                 scorecard.push(format!("  [OK] {rel} | Scope: {scope} | {label}"));
             }
             Directive::NewFile { path, content } => {
@@ -424,6 +560,11 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     body.push('\n');
                 }
                 write_atomic(&target, body.as_bytes())?;
+                if current_session != "default" {
+                    let mut reg = SessionRegistry::load(&sessions_file);
+                    reg.mark_dirty(&current_session, path);
+                    let _ = reg.save(&sessions_file);
+                }
                 scorecard.push(format!("  [OK] {path} | Create file"));
             }
             Directive::NewFileFrom {
@@ -658,6 +799,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                             lens: None,
                             worker_limit: None,
                             scope: None,
+                            dirty_files: Vec::new(),
                         },
                     );
                     reg.save(&sessions_file)?;
@@ -750,6 +892,19 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
         for line in scorecard {
             out.push_str(&line);
             out.push('\n');
+        }
+    }
+
+    let mq = MessageQueue::load(&messages_file);
+    let auto_notices: Vec<_> = mq
+        .unread_for(&current_session)
+        .into_iter()
+        .filter(|m| m.from == "harness")
+        .collect();
+    if !auto_notices.is_empty() {
+        out.push_str("\n=== HARNESS NOTICES ===\n");
+        for m in auto_notices {
+            out.push_str(&format!("  {} {}\n", m.id, m.body));
         }
     }
 
