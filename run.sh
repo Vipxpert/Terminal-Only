@@ -323,6 +323,13 @@ chmod 644 "$TARGET_DIR/harness.py" "$TARGET_DIR/workflow_commands.txt"
 [ ! -f "$TARGET_DIR/harness_core.py" ] || chmod 644 "$TARGET_DIR/harness_core.py"
 cp "$SOURCE_DIR/run.sh" "$TARGET_DIR/run.sh" && chmod 755 "$TARGET_DIR/run.sh"
 printf '%s\n' "$SOURCE_DIR" > "$TARGET_DIR/source_dir.txt"
+# Comment (decision): keep the installed native Rust binary in sync automatically on p / --install-only whenever rust/ sources are newer than bin/llm_harness
+if [ -f "$SOURCE_DIR/rust/build.sh" ]; then
+    if "$PY" -c "import os,sys; s,b=sys.argv[1],sys.argv[2]; bm=os.path.getmtime(b) if os.path.isfile(b) else 0; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml'))]+[os.path.getmtime(os.path.join(s,'rust','Cargo.toml'))],default=0); sys.exit(0 if latest>bm else 1)" "$SOURCE_DIR" "$TARGET_DIR/bin/llm_harness" 2>/dev/null; then
+        echo "Updating native Rust binary (rust/ sources changed)..."
+        sh "$SOURCE_DIR/rust/build.sh" || echo "WARNING: native Rust binary rebuild failed (run rust/build.sh by hand to retry)."
+    fi
+fi
 rm -f "$TARGET_DIR/llm-harness.sh"
 echo "Start the menu with: $TARGET_DIR/run.sh (it keeps the harness up to date with $SOURCE_DIR)"
 # Comment (decision): keep the five newest backups, since every update after an edit makes one

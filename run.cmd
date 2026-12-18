@@ -296,6 +296,15 @@ for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul'
 :: Comment (decision): a temporary folder stays behind when CBM outlives its four-minute wait or setup failed; keep the two newest (this run's, and one a CBM check may still be writing to) and remove the rest
 for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>nul') do rd /s /q "%TARGET_DIR%\%%B"
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
+:: Comment (decision): keep the installed native Rust binary in sync automatically on p / --install-only whenever rust/ sources are newer than bin\llm_harness.exe (skips in ~50ms when unchanged)
+if exist "%SOURCE_DIR%rust\build.cmd" (
+    python -c "import os,sys; s,b=sys.argv[1],sys.argv[2]; bm=os.path.getmtime(b) if os.path.isfile(b) else 0; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml'))]+[os.path.getmtime(os.path.join(s,'rust','Cargo.toml'))],default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%" "%TARGET_DIR%\bin\llm_harness.exe"
+    if not errorlevel 1 (
+        echo Updating native Rust binary ^(rust/ sources changed^)...
+        taskkill /F /IM llm_harness.exe >nul 2>&1
+        call "%SOURCE_DIR%rust\build.cmd" --no-pause || echo WARNING: native Rust binary rebuild failed ^(run rust\build.cmd by hand to retry^).
+    )
+)
 
 echo.
 if defined PULL_FAILED (

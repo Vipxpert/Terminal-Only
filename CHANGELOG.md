@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- **Rust migration (automatic Rust binary install in `run.cmd` / `run.sh`)**: `run.cmd --install-only` and `run.sh --install-only` (including `--trust review` `p`) now automatically detect when `rust/` sources are newer than `~/.llm_harness/bin/llm_harness[.exe]` and run the cached `rust/build.cmd --no-pause` / `rust/build.sh` rebuild (skipping in ~50ms when unchanged).
+
 - **Rust migration (M7c — native `--desk-watch` & one-click `--switch-rust` in `run.cmd`/`run.sh`/`--menu`)**: added `process_pending_desk_with_io` + `append_desk_done` (waking `@WAIT_MSG inbox` via `desk_done.jsonl`) and one-click `--switch-rust` / `--menu` **`d)`** & **`s)`** options routed directly in `run.cmd` and `run.sh`.
 
 - **Rust migration (M7b — live `@WAIT_MSG inbox` polling)**: added `harness_desk::queue::wait_for_inbox` wired into native `@WAIT_MSG inbox [--timeout N]` so Rust listeners wake immediately on `--trust review` and session desk completions via `inbox_should_wake()`.
