@@ -1365,9 +1365,9 @@ def parse_payload(txt):
 NEXT_STEPS = {
     "MISMATCH": "rebuild ONLY that hunk from the on-disk excerpt printed below (never from memory) and resend it under the next script number; when OLD is one long line (a tree node description, a rule line), send @TEXT_REPLACE /<path> with a short unique piece of it instead.",
     "AMBIGUOUS": "resend ONLY that hunk with 2-3 more distinguishing context lines or a narrower scope.",
-    "MALFORMED": "a marker line is missing (if the fence was cut short, write " + SENT_BT3 + " for three backticks); resend that hunk and every hunk after it, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ corrections for the broken markers instead of resending it whole.",
+    "MALFORMED": "a marker line is missing (if the fence was cut short, write " + SENT_BT3 + " for three backticks); resend that hunk and every hunk after it, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections for the broken markers instead of resending it whole.",
     "ROLLED BACK": "the file was restored to its pre-script state; resend every hunk for that file, corrected.",
-    "REFUSED": "each refusal above names its reason (a path not written from the workspace root, a missing @SCOPE claim, another chat's scope, a wrong count, a brake): fix that and resend only those operations, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ corrections instead of resending it whole.",
+    "REFUSED": "each refusal above names its reason (a path not written from the workspace root, a missing @SCOPE claim, another chat's scope, a wrong count, a brake): fix that and resend only those operations, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections instead of resending it whole.",
 }
 
 def structure_sig(text):
@@ -17687,12 +17687,16 @@ def expand_redo(raw):
         return raw, "@REDO %d: no saved text for script %d (only scripts run by a harness that keeps script text, and only the newest %d runs)" % (num, num, RUNS_KEEP)
     text = "\n".join(l for l in run["payload"].split("\n") if not re.match(r"^@(SCRIPT|SESSION|WORKSPACE)\b", l.strip()))
     j = i + 1
-    while j < len(lines) and lines[j].strip() == "--- [OLD TEXT] ---":
+    # Comment (decision): two chats guessed the closing marker (=== [END REDO] ===, === END ===) because the refusals that offer @REDO named only its first two markers (2026-12-19); any '=== [END <word>] ===' but the hunk's own closes a correction now, and the refusal shows the whole shape
+    # Comment (constraint): the bare === OLD === / === NEW === / === END === are a hunk's own markers and appear inside the text a correction quotes, so only the bracketed forms mark a correction
+    opener, middle = TXT_OLD_MS - {TXT_OLD}, TXT_NEW_MS - {TXT_NEW}
+    closer = lambda s: re.match(r"^=== \[END [A-Z ]+\] ===$", s) and s not in END_MS
+    while j < len(lines) and lines[j].strip() in opener:
         try:
-            k = next(x for x in range(j + 1, len(lines)) if lines[x].strip() == "+++ [NEW TEXT] +++")
-            e = next(x for x in range(k + 1, len(lines)) if lines[x].strip() == "=== [END TEXT] ===")
+            k = next(x for x in range(j + 1, len(lines)) if lines[x].strip() in middle)
+            e = next(x for x in range(k + 1, len(lines)) if closer(lines[x].strip()))
         except StopIteration:
-            return raw, "@REDO %d: a correction needs --- [OLD TEXT] ---, +++ [NEW TEXT] +++ and === [END TEXT] ===" % num
+            return raw, "@REDO %d: a correction is three marker lines, each alone on its line: --- [OLD TEXT] ---, then the old text, +++ [NEW TEXT] +++, then the new text, === [END TEXT] ===" % num
         old, new = "\n".join(lines[j + 1:k]), "\n".join(lines[k + 1:e])
         if text.count(old) != 1:
             return raw, "@REDO %d: a correction's old text is found %d times in script %d, not once: '%s'" % (num, text.count(old), num, old[:80])

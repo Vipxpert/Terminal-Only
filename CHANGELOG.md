@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(script): the refusals that offer `@REDO`, and the [L1-Script] rule, name all three correction markers including `=== [END TEXT] ===`; a guessed bracketed closer such as `=== [END REDO] ===` is taken, while a hunk's own bare markers inside the quoted text stay text.
+
 - fix(rules): conditions the harness decides itself are no longer handed to the AI as words to report: the coordination cases stop naming footer states their signals already open them on (a brake now opens coordination through a new `braked` signal), a case opened only by signals is listed nowhere, and the paste-mode and Docker-restart advice moved from expandable rules into the paste screen and the sandbox failure message.
 
 - fix(rules): the campaign and verdict rule and the plan playbook name an in-place sweep across many files (localization, theming, an auth migration, a type or lint sweep) beside ports, so such work is tracked with verdicts too.
