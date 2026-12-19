@@ -355,14 +355,14 @@ pub fn desk_recommend(_p: &Value, _args: &str) {
     unimplemented!("PORT-STUB r2 desk_recommend")
 }
 
-// Comment: harness.py L4367, later in r1 itself; -> (the argument without its depth, the depth or 0)
-pub fn split_depth(_arg: &str) -> (String, usize) {
-    unimplemented!("PORT-STUB r1 split_depth")
+// Comment: harness.py L8585 (r2); the fixed folder or file part of a scope pattern, before any wildcard
+pub fn literal_base(_pattern: &str) -> String {
+    unimplemented!("PORT-STUB r2 literal_base")
 }
 
-// Comment: harness.py L4464, later in r1 itself
-pub fn within_depth(_rel: &str, _base: &str, _depth: usize) -> bool {
-    unimplemented!("PORT-STUB r1 within_depth")
+// Comment: harness.py L6097, later in r1 itself; (new, changed, deleted) files under a verdict since it was recorded
+pub fn verdict_changes(_v: &Value, _target: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    unimplemented!("PORT-STUB r1 verdict_changes")
 }
 
 // Comment: harness.py print_call_sites, later in r1 itself

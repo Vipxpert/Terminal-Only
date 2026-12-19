@@ -7,7 +7,8 @@ use super::graph::{graph_mode, graph_xref};
 use super::io::{norm_nl, read_bytes, safe_rel};
 use super::pyos::{os_path_isfile, os_path_join, os_path_relpath, os_path_splitext, py_splitlines};
 use super::scope::def_info;
-use super::stubs::{print, split_depth, within_depth};
+use super::search::{depth_label, split_depth, within_depth};
+use super::stubs::print;
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -82,7 +83,7 @@ pub fn run_list(arg: &str, recursive: bool) {
         return;
     };
     let shown_dp = if dp == "." { "" } else { dp.as_str() };
-    print(&format!("\n=== DIR LISTING ({}): /{}{} ===", label, shown_dp, if depth != 0 { format!(" | depth {}", depth) } else { String::new() }));
+    print(&format!("\n=== DIR LISTING ({}): /{}{} ===", label, shown_dp, depth_label(depth)));
     let mut rows: Vec<String> = if recursive {
         repo_files(&dp).into_iter().filter(|r| within_depth(r, shown_dp, depth)).collect()
     } else {
