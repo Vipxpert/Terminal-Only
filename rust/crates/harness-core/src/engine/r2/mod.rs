@@ -18,8 +18,9 @@ pub struct FootCtx {
     pub session: Option<Option<String>>,
     pub reg: Option<serde_json::Value>,
     pub state: Option<serde_json::Value>,
+    pub full: bool,
 }
-pub static _FOOT_CTX: Mutex<FootCtx> = Mutex::new(FootCtx { session: None, reg: None, state: None });
+pub static _FOOT_CTX: Mutex<FootCtx> = Mutex::new(FootCtx { session: None, reg: None, state: None, full: false });
 
 pub mod pyutil;
 pub mod stubs;
@@ -36,3 +37,7 @@ pub mod unfinished;
 pub use unfinished::*;
 pub mod advisors;
 pub use advisors::*;
+pub mod contracts;
+pub use contracts::*;
+pub mod footlines;
+pub use footlines::*;

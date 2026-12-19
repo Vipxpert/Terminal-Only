@@ -25,7 +25,15 @@ pub fn footer_lean() -> bool { unimplemented!("PORT-STUB r1 footer_lean") }
 pub fn user_runs_path() -> String { unimplemented!("PORT-STUB r1 user_runs_path") }
 pub fn user_messages_path() -> String { unimplemented!("PORT-STUB r1 user_messages_path") }
 
+pub fn footer_rule(rid: &str, signals: &[&str], render: fn(&str) -> serde_json::Value) { unimplemented!("PORT-STUB r1 footer_rule") }
+pub fn ctx(kind: &str, item: &str, status: &str, reason: &str) { unimplemented!("PORT-STUB r1 ctx") }
+
 // r3
+pub fn _format_wait_requirements(w: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 _format_wait_requirements") }
+pub fn gloss_due(key: &str) -> bool { unimplemented!("PORT-STUB r3 gloss_due") }
+pub fn session_is_watch_advisor(rec: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 session_is_watch_advisor") }
+pub fn session_roles(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Vec<String> { unimplemented!("PORT-STUB r3 session_roles") }
+pub fn session_has_advisor(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_has_advisor") }
 pub fn _wait_status(w: &serde_json::Value, me: &str) -> (bool, String) { unimplemented!("PORT-STUB r3 _wait_status") }
 pub fn session_owns_advisor_scope(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_owns_advisor_scope") }
 pub fn messages_path() -> String { unimplemented!("PORT-STUB r3 messages_path") }

@@ -6,7 +6,9 @@ Done:
 - 6991-7290 session registry, portable manifests, touch_session, chat links (sessions.rs)
 - 7290-7380 project check commands, --check, --link (checks.rs); run_check_command returns CheckRc (Code / Timeout / NoStart for Python's int / "timeout" / None)
 - 7380-7559 reply waits, deadlocks, unfinished-work report, _FOOT_CTX and foot_* (unfinished.rs); unfinished_report has no try/except equivalent
-- 7560-7759 advisor territory, tree_link, wait_inbox, advisor_for, contract files, held_paths (advisors.rs); next: contract_pin_outside at 7761
+- 7560-7759 advisor territory, tree_link, wait_inbox, advisor_for, contract files, held_paths (advisors.rs)
+- 7792-7905 contract pins/ops/directive/--contract-close, foot_contracts/advisor, recent_milestones, session_describe (contracts.rs)
+- 7906-7990 footer session-group rules (footlines.rs): Python's @footer_rule decorators are register_footer_rules_r2(), which main must call once at startup; renderers return Value (String, or Array for a list)
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
