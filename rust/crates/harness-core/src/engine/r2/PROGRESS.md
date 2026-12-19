@@ -24,6 +24,8 @@ Done:
 - 9906-10164 desk_wait, desk_tab_alive, desk_beat, desk_proxy_ready/call/serve_once/worker, desk_beat_once, desk_claim_live, desk_show_window (bool), wt_hidden_pids, desk_cmd_item (deskproxy.rs)
 - 10167-10385 desk_queue_review, desk_crash_*, desk_open (Option<Value>: pid, "test", "wt", "explorer"), desk_send, desk_widens, desk_cmd_rows, desk_live_path, desk_stop_run, desk_record_halt, desk_spawn_run (setsid on unix), desk_run_cli, DESK_NOT_APPLIED_RE, desk_runs_in_view (deskopen.rs)
 - 10388-10727 desk_not_applied, desk_gray, desk_color_output, desk_feed_rows, desk_ask_body, desk_item_summary, recommendation, desk_is_review, DESK_REC, desk_review_choices (lookahead by hand), git_head_stamp, desk_review_rows, desk_send_cmd (shlex_split in pyutil), desk_script_console (deskreview.rs); next: desk_watch_close at 10730
+- 10730-10985 desk_watch_close (SetConsoleCtrlHandler FFI), DESK_ARM_S, DESK_BURST_S, desk_mark_answer, desk_answer_label, desk_key_too_soon, desk_too_soon_reason, desk_in_front / desk_answer_context (user32 FFI), desk_front_is_mine, DESK_RETRY_RE, desk_retry_fits, ps_quote_problem, desk_needs_console, desk_put, desk_take_back, desk_run_cmd, desk_send_run, desk_note_cancel; DESK_RAW (harness.py 12414) is the DeskRaw struct there (deskguard.rs); next: desk_hunk_view at 10998
+  - LEADER: the cfg(windows) FFI in desk.rs, deskguard.rs and swarm.rs is not compiled by the Linux sandbox's tests; build once for Windows at merge
 - PM-030: r2/mod.rs defines println!/print! macros that shadow std's in every r2 module and call stubs::print / write_out (working stand-ins with push_capture / pop_capture); at merge point them at engine::common
 
 Uncertain / notes for the leader:

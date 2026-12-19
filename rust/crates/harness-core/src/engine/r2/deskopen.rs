@@ -2,6 +2,7 @@
 // harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
 
 use super::desk::*;
+use super::deskguard::*;
 use super::deskproxy::*;
 use super::deskreview::*;
 use super::pyutil::*;

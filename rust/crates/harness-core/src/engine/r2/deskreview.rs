@@ -2,6 +2,7 @@
 // harness.py 10388-10727: a script's not-applied state and gray rows, colouring harness output for the desk, a queued item's summary, the review recommendation, the --trust review listing with its one-key choices, and @DESK <harness options>.
 
 use super::desk::*;
+use super::deskguard::*;
 use super::deskopen::*;
 use super::deskproxy::*;
 use super::pyutil::*;
