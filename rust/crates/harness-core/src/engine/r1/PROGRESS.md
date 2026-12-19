@@ -29,6 +29,7 @@ Done:
 - L4883-5060, L5410-5497 style_flags, toc_scope_name, print_toc, scope_around, tree_node_paths, tree_verdict_mark, active_campaigns, apply_campaigns, _foot_campaign (registered in FOOTER_RULES), legend_words, campaign_about, _tree_norm_key, _code_struct_tree (CodeNode), tree_find_file, tree_branch_skeleton, probe_tree, tree_file_name -> tree.rs (stubs.rs re-exports the four that were stubs)
 - L5071-5408 tree_fix_file, _tree_insert_new_file, tree_sync_branch -> tree_sync.rs, with difflib.get_close_matches (get_close_matches over r1's get_matching_blocks)
 - L5498-5786 TREE_HASHES_PATH (tree_hashes_path), stage_hash, load_tree_hashes, tree_hash_report, check_tree, UNUSED_* regexes, graph_definitions (+ parse_search_graph), text_definitions, check_unused (+ word_hits) -> tree_check.rs
+- L5787-6057 IDENT_RE, CONST_RE (const_name), NOT_CALLS, repo_code_lines, definition_index, enclosing_definition, call_sites (call_hit), print_call_sites, refs_in_scope (call_prefix), CURRENT_SCRIPT/RUN/PART, inspections_path, read_units, FRAGMENT_LINES, WHOLE_CAP, note_fragments, note_inspection, warn_stale_reads, ctx, CONTEXT_LEDGER, print_context_ledger -> refs.rs (stubs.rs re-exports ctx, warn_stale_reads, print_call_sites, CURRENT_SCRIPT)
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -44,7 +45,7 @@ stdout_text for sys.stdout.text (r1 OutputTee L6525, until ported); RUN_WORKSPAC
 kill_tree (r1 L4594, until ported); solo_foreign_commits, solo_state, solo_path (solo mode); foot_session, scope_path_covers (r2); has_merge_rules (r4);
 session_branch_mismatch (r2); trusted_pull (r3); merge_check; desk_send_cmd, project_checks, run_check_command (r2);
 TRUSTED as trusted(), COMMIT_RECOMMEND (globals set at run time); commit_check_problem, checkpoint_commit_refusal (r3); foreign_uncommitted, desk_proxy_ready, desk_proxy_call, desk_queue_review, desk_recommend (r2);
-print_call_sites, verdict_changes (r1, later in this range, until ported); literal_base (r2);
+verdict_changes, show_verdicts_for (r1, later in this range, until ported); literal_base (r2);
 INSPECT_DIR (a Mutex<String> global set at run time, r4); TRUSTED["sandbox"] as trusted_sandbox(); ps_quote_problem, desk_send_run, run_console_output, run_console_input (r2); docker_run (return type guessed), dependency_command, sandbox_network, sandbox_args, unwrap_powershell, agent_run_args (r3); harness_call (r4).
 
 Gaps (need the leader): github_get has no HTTP client among the allowed crates (unimplemented!); ci_wait cannot catch Ctrl+C (no signal crate); start_hang_watch cannot name the main thread's place.
@@ -77,6 +78,7 @@ Uncertain:
 - verdict_governor: verdicts come in serde_json's sorted key order before the stable sort, so equal-time ties may pick another record than Python.
 - tree_node_paths returns [(line, path)] in line order (Python: a dict); campaigns' legends print in serde_json key order until preserve_order is on.
 - tree_sync_branch: collect_strays tells nodes apart by identity (Python's 'not in' compares dicts by value, so two identical unmatched nodes count as one there).
+- refs: CURRENT_PART is typed Option<String> (r4 sets it); warn_stale_reads takes text as &str (Python returns early on None); call_sites drops the unused limit argument; the inspection log's trim sorts ties in serde_json key order until preserve_order is on.
 - GIT_WRITE_RE and run_source_writes: Python's lookarounds are checked by hand after each match (git_write_follow, find_paths); a match Python would reach only by backtracking into another way through '-c <value>' is not found.
 - run_command: stdout and stderr share a temporary file (Python: one pipe); on timeout the output written so far is shown (Python: what a 5 s communicate gets); a spawn error's text is Rust's; console-run streams are waited for at most 2 s each, as Python's join(2); env keys keep their case on Windows (Python upper-cases them).
 - run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.

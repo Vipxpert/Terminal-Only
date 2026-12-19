@@ -67,7 +67,7 @@ fn decode_surrogateescape(raw: &[u8]) -> String {
     }
 }
 
-fn encode_surrogateescape(s: &str) -> Vec<u8> {
+pub fn encode_surrogateescape(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut buf = [0u8; 4];
     for c in s.chars() {

@@ -55,10 +55,7 @@ pub fn outside_paths(_paths: &[String], _allowed: &[String]) -> Vec<String> {
     unimplemented!("PORT-STUB r3 outside_paths")
 }
 
-// Comment: harness.py L5996, later in r1 itself
-pub fn warn_stale_reads(_rel: &str, _text: &str, _raw: &[u8], _edited: &[String]) {
-    unimplemented!("PORT-STUB r1 warn_stale_reads")
-}
+pub use super::refs::warn_stale_reads;
 
 // Comment: harness.py L5071, later in r1 itself; -> (fixed lines, summary, error)
 pub use super::tree_sync::tree_fix_file;
@@ -97,10 +94,7 @@ pub fn has_merge_rules() -> bool {
     unimplemented!("PORT-STUB r4 has_merge_rules")
 }
 
-// Comment: harness.py L6033, later in r1 itself
-pub fn ctx(_kind: &str, _item: &str, _status: &str, _reason: &str) {
-    unimplemented!("PORT-STUB r1 ctx")
-}
+pub use super::refs::ctx;
 
 // Comment: harness.py L16178 (r3), a plain constant copied so r1 compiles
 pub const SOLO_FETCH_EVERY: i64 = 1800;
@@ -190,8 +184,7 @@ pub fn kb_touch(_rels: &[String]) {
     unimplemented!("PORT-STUB r4 kb_touch")
 }
 
-// Comment: module global CURRENT_SCRIPT, set while a script runs (not assigned at module level in harness.py)
-pub static CURRENT_SCRIPT: Mutex<Option<String>> = Mutex::new(None);
+pub use super::refs::CURRENT_SCRIPT;
 
 // Comment: harness.py L6827 (r2); the cross-process lock is held while the returned guard lives
 pub fn state_lock() -> Box<dyn std::any::Any> {
@@ -349,9 +342,11 @@ pub fn verdict_changes(_v: &Value, _target: &str) -> (Vec<String>, Vec<String>, 
     unimplemented!("PORT-STUB r1 verdict_changes")
 }
 
-// Comment: harness.py print_call_sites, later in r1 itself
-pub fn print_call_sites(_leaf: &str) {
-    unimplemented!("PORT-STUB r1 print_call_sites")
+pub use super::refs::print_call_sites;
+
+// Comment: harness.py L6158, later in r1 itself; -> how many verdicts cover the code read
+pub fn show_verdicts_for(_rel: &str, _scoped: &[String]) -> usize {
+    unimplemented!("PORT-STUB r1 show_verdicts_for")
 }
 
 // Comment: TRUSTED.get("sandbox"): the Docker sandbox a trusted chat's @RUN goes into (TRUSTED is a dict set at run time)
