@@ -1688,6 +1688,258 @@
     "none": "no @RUN since its last edit (S-2185)"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree\tport-r2": {
+   "path": "harness.py#session_tree",
+   "verdict": "ported",
+   "note": "engine/r2/sessiontree.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701452.9710753,
+   "inventory": {
+    "harness.py#session_tree": "5ccc7f8ce3ffccf77c9d0105b5bec72379e560a5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_age\tport-r2": {
+   "path": "harness.py#session_tree_age",
+   "verdict": "ported",
+   "note": "engine/r2/sessiontree.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701452.9976492,
+   "inventory": {
+    "harness.py#session_tree_age": "5f2f8be0cbfd7806ba70cd228dd00413a6aeb767"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_facts\tport-r2": {
+   "path": "harness.py#session_tree_facts",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested (session_role stub)",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.0257833,
+   "inventory": {
+    "harness.py#session_tree_facts": "0c128e6019c4555c3663eb34515a1b0f6057e91d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_status\tport-r2": {
+   "path": "harness.py#session_tree_status",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.0512848,
+   "inventory": {
+    "harness.py#session_tree_status": "0c759aadb19e6f4f5c0ddef842ce7112dfdbb63c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_data\tport-r2": {
+   "path": "harness.py#session_tree_data",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs (engine port); untested, no try/except around contracts/goal/desk",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.0846593,
+   "inventory": {
+    "harness.py#session_tree_data": "cfe6c90b7480b331f7ab647852249d50ca2ad637"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_data_js\tport-r2": {
+   "path": "harness.py#session_tree_data_js",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.1198137,
+   "inventory": {
+    "harness.py#session_tree_data_js": "0ec0a5036558742ecf5f9c3492cec02e99ddbc60"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_lines\tport-r2": {
+   "path": "harness.py#session_tree_lines",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.147062,
+   "inventory": {
+    "harness.py#session_tree_lines": "87f019e0ababc3de41e0d341fcedd10766d59ceb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#session_tree_one\tport-r2": {
+   "path": "harness.py#session_tree_one",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.1762145,
+   "inventory": {
+    "harness.py#session_tree_one": "ea05bfcdbca1c10c031849f4a35a168b71a8d9ea"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_foot_lent\tport-r2": {
+   "path": "harness.py#_foot_lent",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.2194238,
+   "inventory": {
+    "harness.py#_foot_lent": "1180bb2a00a32f5581702a83932af6473abd26c3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_foot_borrowing\tport-r2": {
+   "path": "harness.py#_foot_borrowing",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.2549531,
+   "inventory": {
+    "harness.py#_foot_borrowing": "d898a177935458a3ffe9e15f50b50cc99d2f95d5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_foot_milestones\tport-r2": {
+   "path": "harness.py#_foot_milestones",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.2826433,
+   "inventory": {
+    "harness.py#_foot_milestones": "03a1bb196480ffa60cebb65cd0ebf7d2c8d3ed34"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_foot_others\tport-r2": {
+   "path": "harness.py#_foot_others",
+   "verdict": "partial",
+   "note": "engine/r2/sessiontree.rs; untested",
+   "session": "port-r2",
+   "script": "S-2192",
+   "time": 1797701453.309736,
+   "inventory": {
+    "harness.py#_foot_others": "3b03b09591ccf61bfa8f48bb185df62ba39a4397"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n '\"\"\"' harness.py | awk -F: '$1>=8179 && $1<=8545'",
+    "exit": 0,
+    "at": "S-2192",
+    "num": 2192,
+    "fp": "25172f497e0d077c4853dcbe371ba196187283dd"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
