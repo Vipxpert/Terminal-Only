@@ -296,7 +296,8 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     let mut want_full_l1 = false;
     let trash_dir = ws.join(".git").join("llm_harness").join("trash");
     let history_dir = ws.join(".git").join("llm_harness").join("history_rs");
-    let sessions_file = ws.join(".git").join("llm_harness").join("sessions_rs.json");
+    // Comment (decision): owner 2026-12-19: one session state for both harnesses, so Rust works on the live sessions.json (SessionRegistry::save merges under Python's state.lock); sessions_rs.json is no longer read
+    let sessions_file = ws.join(".git").join("llm_harness").join("sessions.json");
     let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
     let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
     let verdicts_file = ws.join(".llm_harness").join("verdicts_rs.json");
