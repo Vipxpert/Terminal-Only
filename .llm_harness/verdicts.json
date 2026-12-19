@@ -1556,6 +1556,27 @@
     "none": "no @RUN since its last edit (GCP-2234)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#execute_ops\tport-r1": {
+   "path": "harness.py#execute_ops",
+   "verdict": "partial",
+   "note": "engine r1/execute.rs; builds, untested: calls r1 stubs (warn_stale_reads, tree_fix_file, tree_sync_branch, run_git) and r3/r4 report stubs",
+   "session": "port-r1",
+   "script": "GCRP-2245",
+   "time": 1797702620.5246184,
+   "inventory": {
+    "harness.py#execute_ops": "df02e3bf4fca367956d05c5f9113c8d5c76a418b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1",
+    "exit": 0,
+    "at": "GCRP-2245",
+    "num": 2245,
+    "fp": "dea97dd267b45ef0c9cb69285b1f99cd919138ef"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
