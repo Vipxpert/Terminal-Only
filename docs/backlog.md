@@ -10,11 +10,11 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 - 2026-12-19: gap (from a chat's i18n sweep in halagames-tools): one verdict per chat per path, so a campaign verdict overwrites the chat's own earlier finding on that file; verdicts keyed by (chat, campaign, path) would let them coexist. Also asked for: a VERDICT REMINDER when a commit touches files whose campaign verdict it made STALE, and campaign coverage against a file set in the footer (done 19/32, partial 2). Not built.
 
-- 2026-12-19: gap: in the rust:1 sandbox run_env, run_timeout, run_block, run_cutoff, run_alert, run_block_banner and attach_edit_normal fail on the old and the new harness alike (likely no 'python' command there, only python3); not looked into.
+- 2026-12-19: gap: tests tree_hashes_memory ('the harness's own memory commit lists tree_hashes.json') and attach_edit_normal ('an unclaimed file and a path that leaves the folder are refused') fail on the old and the new harness alike in the rust:1 sandbox; not looked into. (The run suites that failed there for want of a 'python' command now get one from tests/run_all.py.)
 - 2026-12-19: idea (from a Gemini chat in halagames-tools): '@SPLIT <name> | <aim> | <paths> | <brief> | workspace <path>' so a split that works in another folder starts there, initialized and linked as a @PEER; today the chat opens the folder as its own @WORKSPACE or the user attaches it as normal.
 - 2026-12-19: friction: a long @RUN_BLOCK on Windows is passed whole on PowerShell's command line and can hit WinError 206; running the block from a temp script file would lift the limit.
 - 2026-12-19: idea: @DOC_BUILD <src.md> | <out.docx> (Pandoc with a reference template) for styled Google Docs exports; asked for once, no tool on that machine.
-- 2026-12-19: friction: @TREE sync /harness.py keeps 40-60 'unmatched kept' duplicates of same-named nested functions (emit, walk, load ...) at old line numbers, growing each sync; the tree node needs a prune pass.
+- 2026-12-19: the harness.py branch of docs/trees/tree_master.txt still holds about 107 stale duplicate nodes from before the tree sync fix (it no longer grows); '@TREE sync /harness.py | prune' removes them once the user confirms at the terminal.
 
 - 2026-12-19: unverified on Windows: run_capped (git network calls stopped with their child processes) and the 60-second STILL RUNNING note are tested only in the Linux sandbox; the stuck replay in halagames-tools was not reproduced, so the hang note is what tells the next one apart. Also: tests/verdict_provenance_test.py failed once inside run_all (a verdict after a passing check names the check) and passed alone twice, on the old and the new harness: flaky.
 

@@ -20,7 +20,16 @@ HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID
 SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and not k.startswith("LLM_HARNESS_")}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
 
 
-import json, tempfile
+import json, tempfile, shutil
+
+# Comment (workaround): suites write '@RUN python ...' as a Windows user would; a Linux box or sandbox with only python3 failed seven run suites with exit 127 (2026-12-19), so a 'python' link to this interpreter is put first on their PATH there
+if not shutil.which("python"):
+    _shim = tempfile.mkdtemp(prefix="harness-suite-python-")
+    try:
+        os.symlink(sys.executable, os.path.join(_shim, "python"))
+        SUITE_ENV["PATH"] = _shim + os.pathsep + SUITE_ENV.get("PATH", "")
+    except OSError:
+        pass
 
 # Comment (decision): the slowest suites decide the wall time, so they start first; their last durations are kept in the temp folder, outside the repository, and a suite never timed counts as slow so a new one is not left for last
 TIMES_PATH = os.path.join(tempfile.gettempdir(), "llm_harness_suite_times.json")

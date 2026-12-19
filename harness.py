@@ -5020,6 +5020,7 @@ def campaign_about(cv):
 def _tree_norm_key(head):
     h = (head or "").strip()
     if h.startswith("#"):
+        h = re.sub(r"\s*\(L\d+-L\d+\)\s*$", "", h)
         return "#" + norm_ws(h.lstrip("#").lstrip("*-= ").strip()).lower()
     h = re.sub(r"^(?:->|\(\))\s*", "", h)
     return h.split("(")[0].strip()
@@ -5326,13 +5327,15 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
         else:
             head, desc = label, ""
         key = _tree_norm_key(head)
-        en = {"label": label, "head": head.strip(), "desc": desc, "key": key, "ind": ind, "children": [], "matched": False}
+        # Comment (constraint): a '# Stage: X (detail)' comment node has parentheses in its own name, so splitting the line at ' (' cut its key short and it never matched again; the whole line's key is tried too
+        en = {"label": label, "head": head.strip(), "desc": desc, "key": key, "keys": {key, _tree_norm_key(label)} - {""}, "ind": ind, "children": [], "matched": False}
         while len(ex_stack) > 1 and ind <= ex_stack[-1]["ind"]:
             ex_stack.pop()
         ex_stack[-1]["children"].append(en)
         ex_stack.append(en)
-        if key and key not in ex_by_key:
-            ex_by_key[key] = en
+        # Comment (decision): nested helpers share names (emit, walk, load ...); one node per name left every other same-named node unmatched, so each sync re-added them and kept the old ones, and harness.py's branch grew by about 20 'unmatched kept' nodes a sync (2026-12-19)
+        for k in en["keys"]:
+            ex_by_key.setdefault(k, []).append(en)
 
     code_root, err = _code_struct_tree(target, code_lines_list)
     if err:
@@ -5348,9 +5351,9 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
     def merge_children(code_children, ex_parent_children):
         out_nodes = []
         for cn in code_children:
-            ex = ex_by_key.get(cn["key"])
+            ex = next((e for e in ex_parent_children if cn["key"] in e["keys"] and not e["matched"]), None) or next((e for e in ex_by_key.get(cn["key"], []) if not e["matched"]), None)
             nd = descs.get(cn["key"])
-            if ex is not None and not ex["matched"]:
+            if ex is not None:
                 ex["matched"] = True
                 preserved[0] += 1
                 head = ex["head"] or cn["label"]
@@ -8990,11 +8993,12 @@ def commit_order_warning(P):
         ps = [norm(p) for p in (op.get("paths") or []) if norm(p)]
         if op.get("kind") == "commit" and not op.get("after_run") and MODE == "git" and ps and any(p in edited for p in ps):
             if op.get("after_edit"):
-                if all(_is_doc_commit_path(p) for p in ps):
+                code_hits = [p for p in ps if p in edited and not _is_doc_commit_path(p)]
+                # Comment (decision): a commit of code verified in earlier scripts plus this script's CHANGELOG line was refused as 'placed after code edits ()', naming no file (2026-12-19); only code edited in this script needs a check before the commit
+                if not code_hits:
                     op["after_run"] = True
-                    print("  [COMMIT MOVED] '%s' is placed after pure doc/changelog edits, so it runs after them" % op.get("msg", "")[:80])
+                    print("  [COMMIT MOVED] '%s' is placed after doc/changelog edits only (its code was not edited in this script), so it runs after them" % op.get("msg", "")[:80])
                 else:
-                    code_hits = [p for p in ps if p in edited and not _is_doc_commit_path(p)]
                     print("  [COMMIT REFUSED] '%s' is placed after code edits (%s) with no @RUN check in between -> put a @RUN verification command between the edits and @GIT_COMMIT, or move @GIT_COMMIT before the edits if committing prior verified work." % (op.get("msg", "")[:80], ", ".join("/" + p for p in code_hits)))
                     continue
             elif not run_git(["status", "--porcelain", "--"] + ps)[1].strip():
