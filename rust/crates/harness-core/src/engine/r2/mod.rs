@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 pub static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub static SESSIONS_SHOWN: AtomicBool = AtomicBool::new(false);
+pub static CURRENT_PART: Mutex<Option<String>> = Mutex::new(None);
 pub static LOCK_DEPTH: AtomicI64 = AtomicI64::new(0);
 pub static TREE_PENDING: AtomicBool = AtomicBool::new(false);
 /// harness.py 9272: git status answers cached per run (a list of sets of paths).
@@ -46,3 +47,5 @@ pub mod sessiontree;
 pub use sessiontree::*;
 pub mod treepage;
 pub use treepage::*;
+pub mod scopes;
+pub use scopes::*;

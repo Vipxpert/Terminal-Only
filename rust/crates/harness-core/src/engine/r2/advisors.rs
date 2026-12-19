@@ -2,6 +2,7 @@
 // harness.py 7560-7759: advisor territories and session-tree links, the @WAIT_MSG inbox listener, and the contract files.
 
 use super::pyutil::*;
+use super::scopes::*;
 use super::sessions::*;
 use super::state::*;
 use super::stubs::*;
@@ -236,7 +237,7 @@ pub fn advisor_for(reg: &Value, me: &str) -> Option<String> {
     let held = held_paths(vget(reg, me));
     let mut best: Option<(&String, usize)> = None;
     for (n, t) in &advs {
-        if !t.is_empty() && !held.is_empty() && scope_overlap(&held, t) {
+        if !t.is_empty() && !held.is_empty() && !scope_overlap(&held, t).is_empty() {
             let k = t.iter().map(|x| clen(&scope_item(x).0)).max().unwrap_or(0);
             if best.map(|(_, bk)| k > bk).unwrap_or(true) {
                 best = Some((n, k));

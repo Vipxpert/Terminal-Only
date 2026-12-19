@@ -2,6 +2,7 @@
 // harness.py 7380-7560: reply waits and deadlocks, the unfinished-work report, and the footer's session context.
 
 use super::pyutil::*;
+use super::scopes::*;
 use super::sessions::*;
 use super::stubs::*;
 use super::{CURRENT_SESSION, _DIRTY, _FOOT_CTX};
@@ -73,7 +74,7 @@ pub fn find_deadlocks(reg: &Value) -> Vec<Deadlock> {
                 let owner = vtext(vget(&w, "owner"));
                 let held: Vec<String> = vget(vget(vget(reg, &owner), "scope"), "paths").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
                 let path = vstr(vget(&w, "path"));
-                if !owner.is_empty() && owner != *me && has(reg, &owner) && !held.is_empty() && scope_overlap(&[path.clone()], &held) {
+                if !owner.is_empty() && owner != *me && has(reg, &owner) && !held.is_empty() && !scope_overlap(&[path.clone()], &held).is_empty() {
                     edges.entry(me.clone()).or_default().entry(owner).or_default().push(path);
                 }
             }

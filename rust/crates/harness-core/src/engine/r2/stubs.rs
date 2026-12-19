@@ -78,9 +78,29 @@ pub const DESK_TURN_QUIET_S: f64 = 180.0;
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
-pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> bool { unimplemented!("PORT-STUB r2 scope_overlap") }
 pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
-pub fn literal_base(pattern: &str) -> String { unimplemented!("PORT-STUB r2 literal_base") }
-pub fn scope_item(item: &str) -> (String, String, Option<i64>) { unimplemented!("PORT-STUB r2 scope_item") }
+pub fn check_waiting(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 check_waiting") }
+pub fn announce_scope_changes(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 announce_scope_changes") }
+pub fn own_uncommitted(me: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 own_uncommitted") }
+pub fn desk_proxy_ready(session: Option<&str>) -> bool { unimplemented!("PORT-STUB r2 desk_proxy_ready") }
+pub fn desk_proxy_call(session: Option<&str>, payload: &serde_json::Value, wait_secs: f64) -> Option<serde_json::Value> { unimplemented!("PORT-STUB r2 desk_proxy_call") }
+
+// r1 (scope helpers)
+pub fn decode_bytes(raw: &[u8]) -> (String, serde_json::Value) { unimplemented!("PORT-STUB r1 decode_bytes") }
+pub fn read_bytes(rel: &str) -> Vec<u8> { unimplemented!("PORT-STUB r1 read_bytes") }
+pub fn resolve_scope(rel: &str, lines: &[String], scope: &str) -> (usize, usize, Option<String>) { unimplemented!("PORT-STUB r1 resolve_scope") }
+pub fn git_blockers() -> Vec<String> { unimplemented!("PORT-STUB r1 git_blockers") }
+pub fn repo_files(base: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 repo_files") }
+pub fn within_depth(rel: &str, base: &str, depth: Option<i64>) -> bool { unimplemented!("PORT-STUB r1 within_depth") }
+pub fn print_context_ledger() { unimplemented!("PORT-STUB r1 print_context_ledger") }
+pub static _FOOTER_GIT: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 _FOOTER_GIT"));
+
+// r3 / r4 (footer)
+pub fn print_wait_tail() { unimplemented!("PORT-STUB r3 print_wait_tail") }
+pub fn print_auto_line(state: &serde_json::Value) { unimplemented!("PORT-STUB r3 print_auto_line") }
+pub fn glossary_commit() { unimplemented!("PORT-STUB r3 glossary_commit") }
+pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
+pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }
+pub fn ago_text(ts: f64) -> String { unimplemented!("PORT-STUB r4 ago_text") }
 pub fn desk_dir() -> String { unimplemented!("PORT-STUB r2 desk_dir") }
 pub fn desk_name(session: &str) -> String { unimplemented!("PORT-STUB r2 desk_name") }

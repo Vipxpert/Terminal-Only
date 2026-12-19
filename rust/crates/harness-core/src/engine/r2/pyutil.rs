@@ -251,6 +251,50 @@ pub fn fmt_g(v: f64) -> String {
     }
 }
 
+fn has_magic(s: &str) -> bool {
+    s.contains(['*', '?', '['])
+}
+
+/// glob.glob(pattern) (not recursive: '**' acts as '*'); hidden names match only a pattern part that starts with '.'.
+pub fn py_glob(pattern: &str) -> Vec<String> {
+    if !has_magic(pattern) {
+        return if std::fs::symlink_metadata(pattern).is_ok() { vec![pattern.to_string()] } else { vec![] };
+    }
+    let norm = if cfg!(windows) { pattern.replace('\\', "/") } else { pattern.to_string() };
+    let abs = norm.starts_with('/');
+    let parts: Vec<&str> = norm.split('/').filter(|p| !p.is_empty()).collect();
+    let mut cur: Vec<String> = vec![if abs { "/".to_string() } else { String::new() }];
+    for (i, part) in parts.iter().enumerate() {
+        let last = i == parts.len() - 1;
+        let mut next = vec![];
+        for base in &cur {
+            let dir = if base.is_empty() { ".".to_string() } else { base.clone() };
+            if has_magic(part) {
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                for ent in rd.flatten() {
+                    let name = ent.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') && !part.starts_with('.') {
+                        continue;
+                    }
+                    if crate::engine::common::fnmatch(&name, part) {
+                        let p = if base.is_empty() { name } else if base.ends_with('/') { format!("{base}{name}") } else { format!("{base}/{name}") };
+                        if last || isdir(&p) {
+                            next.push(p);
+                        }
+                    }
+                }
+            } else {
+                let p = if base.is_empty() { part.to_string() } else if base.ends_with('/') { format!("{base}{part}") } else { format!("{base}/{part}") };
+                if (last && std::fs::symlink_metadata(&p).is_ok()) || isdir(&p) {
+                    next.push(p);
+                }
+            }
+        }
+        cur = next;
+    }
+    cur
+}
+
 /// The text of a Python float with %.Nf.
 pub fn fmt_f(v: f64, n: usize) -> String {
     format!("{:.*}", n, v)

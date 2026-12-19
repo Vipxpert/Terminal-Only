@@ -3,6 +3,7 @@
 
 use super::advisors::*;
 use super::pyutil::*;
+use super::scopes::*;
 use super::sessions::*;
 use super::state::*;
 use super::stubs::*;
