@@ -1076,6 +1076,261 @@
     "none": "no @RUN since its last edit (S-2164)"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#advisor_territory\tport-r2": {
+   "path": "harness.py#advisor_territory",
+   "verdict": "ported",
+   "note": "engine/r2/advisors.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.292469,
+   "inventory": {
+    "harness.py#advisor_territory": "531c0be6909abcd4a011b0c36bbcb5294e8287fb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#held_paths\tport-r2": {
+   "path": "harness.py#held_paths",
+   "verdict": "ported",
+   "note": "engine/r2/advisors.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.3218544,
+   "inventory": {
+    "harness.py#held_paths": "4d99c067ecefb518dfb94a7d86180d84cdc146bb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#contracts_open\tport-r2": {
+   "path": "harness.py#contracts_open",
+   "verdict": "ported",
+   "note": "engine/r2/advisors.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.3531325,
+   "inventory": {
+    "harness.py#contracts_open": "2a6dbd706ef6ca8a97f869c968656b0952f67186"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#territory_overlap\tport-r2": {
+   "path": "harness.py#territory_overlap",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.3873687,
+   "inventory": {
+    "harness.py#territory_overlap": "7f729326957cf12572c0ac0bc917cd61991dae90"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#tree_link\tport-r2": {
+   "path": "harness.py#tree_link",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.420549,
+   "inventory": {
+    "harness.py#tree_link": "7891c80a522a024e5f658ba0602c4b15f512ebc2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#inbox_listener_path\tport-r2": {
+   "path": "harness.py#inbox_listener_path",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.4509914,
+   "inventory": {
+    "harness.py#inbox_listener_path": "3ad3f23f8bcf8344f20ddfb7fa2eb3573e57e862"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#inbox_listening\tport-r2": {
+   "path": "harness.py#inbox_listening",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.4752362,
+   "inventory": {
+    "harness.py#inbox_listening": "681d66c5988de3ffcd1514e83c10a100bc777186"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#wait_inbox\tport-r2": {
+   "path": "harness.py#wait_inbox",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested (r1/r3 stubs)",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.5048227,
+   "inventory": {
+    "harness.py#wait_inbox": "cd9b25353bfb4b9f2866ab046a4ddfb87edc5310"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#inbox_woke_path\tport-r2": {
+   "path": "harness.py#inbox_woke_path",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.5391278,
+   "inventory": {
+    "harness.py#inbox_woke_path": "dfaf30ab085e4d9c15aea16a0febf476451c53eb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#inbox_woke_take\tport-r2": {
+   "path": "harness.py#inbox_woke_take",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.5632865,
+   "inventory": {
+    "harness.py#inbox_woke_take": "88f3b5aab548dc72029d9f3d6661f83d91ad27e9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#advisor_for\tport-r2": {
+   "path": "harness.py#advisor_for",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.5998945,
+   "inventory": {
+    "harness.py#advisor_for": "d5424bcfce7f568e8206b6b858708985b3bdd490"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#contract_files\tport-r2": {
+   "path": "harness.py#contract_files",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.6343231,
+   "inventory": {
+    "harness.py#contract_files": "0a542c0cab3453aabe5a0cbd692a2c96e94bb987"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#load_contracts\tport-r2": {
+   "path": "harness.py#load_contracts",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.6673937,
+   "inventory": {
+    "harness.py#load_contracts": "8b25fdec246fb583e9e3f2c71e7ff6677484db55"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#save_contracts\tport-r2": {
+   "path": "harness.py#save_contracts",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.7011337,
+   "inventory": {
+    "harness.py#save_contracts": "e898be86ac41fb8d444b4dbd74309958cc9893fa"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#next_contract_id\tport-r2": {
+   "path": "harness.py#next_contract_id",
+   "verdict": "partial",
+   "note": "engine/r2/advisors.rs; untested",
+   "session": "port-r2",
+   "script": "S-2174",
+   "time": 1797701144.7383943,
+   "inventory": {
+    "harness.py#next_contract_id": "3229b79ac6d0b9f429c4fd7f5523e0e6b2e1ed02"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2174)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
