@@ -12,7 +12,8 @@ use super::git_accounts::{add_account, announce_account, gh_after_pin, known_acc
 use super::io::{load_json, read_text};
 use super::payload::truthy;
 use super::pyos::{os_path_abspath, os_path_basename, os_path_join, py_splitlines};
-use super::stubs::{ask_key, git_policy, merge_check, print, scope_path_covers, session_branch_mismatch, sessions_path, state_lock, trust_key, trust_path, trusted_pull, CURRENT_SESSION};
+use super::git_ops::git_policy;
+use super::stubs::{ask_key, merge_check, print, scope_path_covers, session_branch_mismatch, sessions_path, state_lock, trust_key, trust_path, trusted_pull, CURRENT_SESSION};
 use crate::engine::common::{localtime, normcase, now, strftime};
 use regex::Regex;
 use serde_json::{json, Value};

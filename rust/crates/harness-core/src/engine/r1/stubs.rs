@@ -282,9 +282,19 @@ pub fn desk_name(_session: &str) -> String {
     unimplemented!("PORT-STUB r2 desk_name")
 }
 
-// Comment: harness.py L3921, later in r1 itself; the project's git.json policy
-pub fn git_policy() -> Value {
-    unimplemented!("PORT-STUB r1 git_policy")
+// Comment: harness.py L10672 (r2); sends a harness command to the chat's desk tab -> whether it ran
+pub fn desk_send_cmd(_p: &Value, _args: &str) -> bool {
+    unimplemented!("PORT-STUB r2 desk_send_cmd")
+}
+
+// Comment: harness.py L7307 (r2); {".ext": "check command"}
+pub fn project_checks() -> Value {
+    unimplemented!("PORT-STUB r2 project_checks")
+}
+
+// Comment: harness.py L7315 (r2); -> (exit code, or "timeout", or None when nothing ran; its output)
+pub fn run_check_command(_cmd: &str) -> (Value, String) {
+    unimplemented!("PORT-STUB r2 run_check_command")
 }
 
 // Comment: harness.py L9256 (r2); '' when the branch fits this session's claim

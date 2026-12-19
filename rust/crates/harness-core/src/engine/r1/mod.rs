@@ -47,3 +47,7 @@ pub mod ci;
 pub use ci::*;
 pub mod repo_ops;
 pub use repo_ops::*;
+pub mod pick;
+pub use pick::*;
+pub mod git_ops;
+pub use git_ops::*;
