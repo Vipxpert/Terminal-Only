@@ -104,6 +104,48 @@
     "fp": null
    },
    "aim": "M1b Rust port: elided hunks, @TEXT_REPLACE, @NEW_FILE from, file ops, and rust-port verdicts"
+  },
+  "harness.py#sync_portable_sessions\treadme-intro": {
+   "path": "harness.py#sync_portable_sessions",
+   "verdict": "partial",
+   "note": "native.rs claim_portable_session takes over an unclaimed manifest on @SESSION and @SESSIONS lists manifests from other machines; it does not merge newer manifests into sessions already known locally",
+   "session": "readme-intro",
+   "script": "S-1855",
+   "time": 1797658924.1671658,
+   "inventory": {
+    "harness.py#sync_portable_sessions": "5b99cb42903c5ebee57ad6a01110332dba5c9db2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cd rust && cargo test --offline --target-dir /tmp/cargo-target -p harness-cli 2>&1 | grep -E \"^warning|test result|FAILE",
+    "exit": 0,
+    "at": "S-1855",
+    "num": 1855,
+    "fp": "bc878651e32daa9c572f76b0363100c0d7a7ca96"
+   },
+   "aim": "Rust native @SESSION, @UNCLAIM, @SPLIT and @SESSIONS write and read portable session files"
+  },
+  "harness.py#remove_portable_session\treadme-intro": {
+   "path": "harness.py#remove_portable_session",
+   "verdict": "ported",
+   "note": "native.rs @SESSION_END removes the manifest (unit tested)",
+   "session": "readme-intro",
+   "script": "S-1855",
+   "time": 1797658924.2645853,
+   "inventory": {
+    "harness.py#remove_portable_session": "04e59cfa23e289fbc372c5c3b59c4326524c163f"
+   },
+   "campaign": null,
+   "by": "ai",
+   "evidence": {
+    "cmd": "cd rust && cargo test --offline --target-dir /tmp/cargo-target -p harness-cli 2>&1 | grep -E \"^warning|test result|FAILE",
+    "exit": 0,
+    "at": "S-1855",
+    "num": 1855,
+    "fp": "bc878651e32daa9c572f76b0363100c0d7a7ca96"
+   },
+   "aim": "Rust native @SESSION, @UNCLAIM, @SPLIT and @SESSIONS write and read portable session files"
   }
  },
  "campaigns": {
