@@ -138,14 +138,8 @@ pub fn pop_capture() -> String {
 }
 pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<String> { unimplemented!("PORT-STUB r4 ask_key") }
 pub fn desk_script_rows(script: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 desk_script_rows") }
-pub fn desk_run_output(item: &serde_json::Value) -> Vec<String> { unimplemented!("PORT-STUB r2 desk_run_output") }
 pub fn desk_find_window(session: &str) -> (i64, bool) { unimplemented!("PORT-STUB r2 desk_find_window") }
 pub fn desk_title_names(title: &str, session: &str) -> bool { unimplemented!("PORT-STUB r2 desk_title_names") }
-pub fn desk_exit_log(session: &str, why: &str) { unimplemented!("PORT-STUB r2 desk_exit_log") }
-pub fn desk_act(item: &serde_json::Value, key: &str, stdout_piped: bool, choice: Option<&str>, progress: Option<&mut dyn FnMut(&str)>) -> String { unimplemented!("PORT-STUB r2 desk_act") }
-pub fn desk_ensure_user_run(item: &serde_json::Value, ws: &str, captured: &[String], label: &str) { unimplemented!("PORT-STUB r2 desk_ensure_user_run") }
-pub fn desk_code_stamp() -> serde_json::Value { unimplemented!("PORT-STUB r2 desk_code_stamp") }
-pub fn desk_run_recorded(item: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r2 desk_run_recorded") }
 pub fn desk_window_group(ws: &str) -> String { unimplemented!("PORT-STUB r2 desk_window_group") }
 pub fn desk_join_mode() -> String { unimplemented!("PORT-STUB r2 desk_join_mode") }
 pub fn desk_other_tab_alive(session: &str) -> bool { unimplemented!("PORT-STUB r2 desk_other_tab_alive") }

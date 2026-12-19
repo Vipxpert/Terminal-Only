@@ -2,6 +2,7 @@
 // harness.py 10998-11256: the desk's view of a script: each hunk placed against the file as it is now with a line diff, code colouring, diff rows, the whole preview, paging, and showing one queued script for the user's key.
 
 use super::desk::*;
+use super::deskact::*;
 use super::deskopen::*;
 use super::pyutil::*;
 use super::stubs::*;

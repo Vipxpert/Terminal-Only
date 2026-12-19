@@ -2,6 +2,7 @@
 // harness.py 10730-10985: the desk tab's close log, the answer-key guards (arm delay, key bursts, window in front) and the answer record, the console retry, PowerShell quoting refusals, console programs, queueing, take-back, @DESK --run and an off-list @RUN sent alone, and a cancel told to the chat.
 
 use super::desk::*;
+use super::deskact::*;
 use super::deskopen::*;
 use super::deskproxy::*;
 use super::deskreview::*;

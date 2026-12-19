@@ -2,6 +2,7 @@
 // harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
 
 use super::desk::*;
+use super::deskact::*;
 use super::deskguard::*;
 use super::deskproxy::*;
 use super::deskreview::*;
@@ -258,7 +259,7 @@ pub fn desk_record_halt(item: &Value, word: &str, head: &str) {
     let ws = vget(item, "ws");
     let ws = if truthy(ws) { py_str(ws) } else { cwd() };
     let label = format!("{}{}", desk_answer_label(item), if word == "stopped" { ", then stopped by the user" } else { ", then cut off before it ended" });
-    desk_ensure_user_run(item, &ws, &got, &label);
+    let _ = desk_ensure_user_run(item, &ws, &got, &label);
     let out: Vec<String> = got.iter().map(|l| cprefix(l, 300).to_string()).collect();
     let out = out[out.len().saturating_sub(400)..].to_vec();
     let _ = save_json(Path::new(&desk_result_path(item)), &json!({"state": "ran", "exit": word, "at": now(), "output": out}));
