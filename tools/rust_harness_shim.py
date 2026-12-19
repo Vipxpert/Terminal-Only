@@ -1,0 +1,29 @@
+# /llm_harness/tools/rust_harness_shim.py
+"""Runs the test suites against the Rust harness: 'python tests/run_all.py tools/rust_harness_shim.py [names]' makes every suite call the Rust binary (LLM_RUST_BIN, else rust/target/debug/llm_harness) instead of harness.py.
+
+The binary falls back to harness.py for whatever it has not ported; here that fallback lands back in this file, which logs the script's directives (LLM_RUST_UNPORTED_LOG, else rust/target/unported.log) and exits 97, so a suite passes only on what Rust really does.
+"""
+import os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+if os.environ.get("LLM_RUST_SHIM_FALLBACK") == "1":
+    data = b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+    names = sorted(set(re.findall(r"(?m)^\s*(@[A-Z_]+)", data.decode("utf-8", "replace"))))
+    log = os.environ.get("LLM_RUST_UNPORTED_LOG") or os.path.join(ROOT, "rust", "target", "unported.log")
+    try:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\n" % (" ".join(sys.argv[1:]) or "-", " ".join(names) or "-"))
+    except OSError:
+        pass
+    sys.stderr.write("[RUST UNPORTED] the Rust harness fell back to harness.py for: %s %s\n" % (" ".join(sys.argv[1:]), " ".join(names)))
+    sys.exit(97)
+
+binary = os.environ.get("LLM_RUST_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness" + (".exe" if os.name == "nt" else ""))
+# Comment (decision): LLM_HARNESS_PY must name an existing file, or the binary looks for harness.py beside itself and in the home folder and silently runs Python; this file is that target, so a fallback is counted instead of passing
+env = dict(os.environ, LLM_HARNESS_PY=os.path.abspath(__file__), LLM_RUST_SHIM_FALLBACK="1")
+if os.name == "nt":
+    import subprocess
+    sys.exit(subprocess.call([binary] + sys.argv[1:], env=env))
+os.execve(binary, [binary] + sys.argv[1:], env)
