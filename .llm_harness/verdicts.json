@@ -1944,6 +1944,227 @@
     "none": "no @RUN since its last edit (GCP-2258)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#repo_guard\tport-r1": {
+   "path": "harness.py#repo_guard",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; r2 sessions_path stub, untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.3579433,
+   "inventory": {
+    "harness.py#repo_guard": "62ae37fdffcf5b2cd2486f249ad4d5f5876fbe6c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#remember_base\tport-r1": {
+   "path": "harness.py#remember_base",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.3880587,
+   "inventory": {
+    "harness.py#remember_base": "309d6887736e0b0a497829f92cf89e808aa32e6c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#new_branch_problem\tport-r1": {
+   "path": "harness.py#new_branch_problem",
+   "verdict": "ported",
+   "note": "engine r1/git_accounts.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.419438,
+   "inventory": {
+    "harness.py#new_branch_problem": "37fc1fde65a3a80e73d637a8cb6c271a9682304e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#parse_cmdkey_accounts\tport-r1": {
+   "path": "harness.py#parse_cmdkey_accounts",
+   "verdict": "ported",
+   "note": "engine r1/git_accounts.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.4510987,
+   "inventory": {
+    "harness.py#parse_cmdkey_accounts": "6dacbec4409db610fc3957ec1b2fb8c8d74850d0"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#remote_login_info\tport-r1": {
+   "path": "harness.py#remote_login_info",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.482621,
+   "inventory": {
+    "harness.py#remote_login_info": "08e493ccd90fe4570171b34662dc2cec0a9ae52c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#parse_gh_accounts\tport-r1": {
+   "path": "harness.py#parse_gh_accounts",
+   "verdict": "ported",
+   "note": "engine r1/git_accounts.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.51349,
+   "inventory": {
+    "harness.py#parse_gh_accounts": "50e26458ce04b2f6af6d234b20389d1eb8569171"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_gh\tport-r1": {
+   "path": "harness.py#run_gh",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.544658,
+   "inventory": {
+    "harness.py#run_gh": "29b416f7ad3249c574877f13423e5f26f2a405a6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#gh_after_pin\tport-r1": {
+   "path": "harness.py#gh_after_pin",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.5781038,
+   "inventory": {
+    "harness.py#gh_after_pin": "2ac8c10a224c3d34e721023c99916dc0bc235f76"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#known_accounts\tport-r1": {
+   "path": "harness.py#known_accounts",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.609176,
+   "inventory": {
+    "harness.py#known_accounts": "d272144f52c7340daf687f8fb614794885149717"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#offer_account_pin\tport-r1": {
+   "path": "harness.py#offer_account_pin",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; r3 ask_key stub, untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.6407154,
+   "inventory": {
+    "harness.py#offer_account_pin": "1dc1a5e1fda34fbe9ff26378399279c80be296c3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#add_account\tport-r1": {
+   "path": "harness.py#add_account",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.6723769,
+   "inventory": {
+    "harness.py#add_account": "7bef53e5592f99777bf0c269b532faa9f2cc70c8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#announce_account\tport-r1": {
+   "path": "harness.py#announce_account",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.7038481,
+   "inventory": {
+    "harness.py#announce_account": "5f5aaef8bee69ffadfb25036f7521a22ba170e70"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#account_problem\tport-r1": {
+   "path": "harness.py#account_problem",
+   "verdict": "partial",
+   "note": "engine r1/git_accounts.rs; enum for the tuples, untested",
+   "session": "port-r1",
+   "script": "GCP-2266",
+   "time": 1797703276.7354429,
+   "inventory": {
+    "harness.py#account_problem": "ccca567409217c4f7afc272eecba72cbb5bc01a2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2266)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
