@@ -2544,6 +2544,176 @@
     "none": "no @RUN since its last edit (GCP-2308)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#footer_lean\tport-r1": {
+   "path": "harness.py#footer_lean",
+   "verdict": "ported",
+   "note": "engine r1/footer_more.rs",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.3491554,
+   "inventory": {
+    "harness.py#footer_lean": "3f35a53b730fb84ef0c7071bd7034ad46df0e0f8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#parked_rows\tport-r1": {
+   "path": "harness.py#parked_rows",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; untested",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.3804815,
+   "inventory": {
+    "harness.py#parked_rows": "f1b4ad341b69d7d37f1cf804d0a210db8bf8e6cd"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_foot_parked\tport-r1": {
+   "path": "harness.py#_foot_parked",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; untested",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.412045,
+   "inventory": {
+    "harness.py#_foot_parked": "78b2c2df9999db1cf19b05a5e039cb176facbedb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_foot_solo_others\tport-r1": {
+   "path": "harness.py#_foot_solo_others",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; solo_* stubs, untested",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.44348,
+   "inventory": {
+    "harness.py#_foot_solo_others": "0e3acc2ec9865855aee116256ba39b1e6c5f84e4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_foot_work_mode_unset\tport-r1": {
+   "path": "harness.py#_foot_work_mode_unset",
+   "verdict": "ported",
+   "note": "engine r1/footer_more.rs",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.4735365,
+   "inventory": {
+    "harness.py#_foot_work_mode_unset": "b4336a247226dae54986d7481efa73df6a91eb3b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_foot_upstream\tport-r1": {
+   "path": "harness.py#_foot_upstream",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; r2 foot_session/scope_path_covers and r4 has_merge_rules stubs, untested",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.503664,
+   "inventory": {
+    "harness.py#_foot_upstream": "aaf64a68f6845fefd3c10b10188ac26001ba77a6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_git_network\tport-r1": {
+   "path": "harness.py#run_git_network",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; untested past run_capped",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.533782,
+   "inventory": {
+    "harness.py#run_git_network": "3816a399a640fd2b9ae25b285db6b78f5bc5d0b6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_capped\tport-r1": {
+   "path": "harness.py#run_capped",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; tested without the time limit (kill_tree is still a stub); process_group(0) for start_new_session",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.5641017,
+   "inventory": {
+    "harness.py#run_capped": "399c82576d141efe8b0180b6ef33aa6c0d1f0388"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#start_hang_watch\tport-r1": {
+   "path": "harness.py#start_hang_watch",
+   "verdict": "partial",
+   "note": "engine r1/footer_more.rs; the note cannot name where the main thread waits (Rust reads no other thread's stack), so it says 'an unknown place'",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.5962682,
+   "inventory": {
+    "harness.py#start_hang_watch": "53fb26b3cfce21b3fa8be64a121dde473f6c63f9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_iso_time\tport-r1": {
+   "path": "harness.py#_iso_time",
+   "verdict": "ported",
+   "note": "engine r1/footer_more.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GC-2323",
+   "time": 1797713218.626998,
+   "inventory": {
+    "harness.py#_iso_time": "a25627c7a88d3383c2468a8213c68a241c7f622f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2323)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
