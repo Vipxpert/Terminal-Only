@@ -4,4 +4,5 @@
 pub mod git;
 pub mod messages;
 pub mod scope;
+pub mod shared_state;
 pub mod worktree;

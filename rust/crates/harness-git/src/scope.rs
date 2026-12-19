@@ -2,6 +2,7 @@
 //! 3-primitive role kernel (`worker`, `advisor`, `leader`) and mutually exclusive
 //! per-session write-scope ownership (`.git/llm_harness/sessions.json`).
 
+use crate::shared_state;
 use harness_core::hunk::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ pub struct ConflictNotice {
     pub reason: String,
 }
 
-fn default_roles() -> Vec<String> {
+pub(crate) fn default_roles() -> Vec<String> {
     vec!["worker".to_string(), "advisor".to_string()]
 }
 
@@ -48,6 +49,9 @@ pub struct SessionRegistry {
     pub sessions: BTreeMap<String, SessionRecord>,
     #[serde(default)]
     pub conflicts: Vec<ConflictNotice>,
+    /// The sessions as read from the Python harness's `sessions.json`, so `save` writes back only what changed since.
+    #[serde(skip)]
+    pub loaded: Option<BTreeMap<String, SessionRecord>>,
 }
 
 fn norm_path(p: &str) -> String {
@@ -55,7 +59,11 @@ fn norm_path(p: &str) -> String {
 }
 
 impl SessionRegistry {
+    /// Load a registry: the Python harness's `sessions.json` (shared with it), or the old Rust-only `sessions_rs.json`.
     pub fn load(path: &Path) -> Self {
+        if shared_state::is_python_sessions(path) {
+            return shared_state::load_registry(path);
+        }
         fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -63,6 +71,9 @@ impl SessionRegistry {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        if shared_state::is_python_sessions(path) {
+            return shared_state::save_registry(self, path);
+        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("serialize sessions failed: {e}"))?;
         write_atomic(path, json.as_bytes())
