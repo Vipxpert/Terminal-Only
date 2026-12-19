@@ -4157,6 +4157,405 @@
     "fp": "f60b9a3968b0a57547499d1a601b33c03b489a7a"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_not_applied\tport-r2": {
+   "path": "harness.py#desk_not_applied",
+   "verdict": "ported",
+   "note": "engine/r2/deskreview.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.4736152,
+   "inventory": {
+    "harness.py#desk_not_applied": "b05eb768c5283af36e0a076835fa74f8aa44bc1c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_gray\tport-r2": {
+   "path": "harness.py#desk_gray",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.5101995,
+   "inventory": {
+    "harness.py#desk_gray": "063875be3130e68c479c0090927936da5bd0597e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_color_output\tport-r2": {
+   "path": "harness.py#desk_color_output",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; code_lines is a stub, plain path tested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.548707,
+   "inventory": {
+    "harness.py#desk_color_output": "ac1e76f69633317a2828e4ecf9c5e017ba3b24ec"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_feed_rows\tport-r2": {
+   "path": "harness.py#desk_feed_rows",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; desk_script_rows stub",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.5841305,
+   "inventory": {
+    "harness.py#desk_feed_rows": "8944b62c3bfd6cd113171c3e07ffcf983fb2e49d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_ask_body\tport-r2": {
+   "path": "harness.py#desk_ask_body",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; gray key is key+NUL gray",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.616804,
+   "inventory": {
+    "harness.py#desk_ask_body": "f62baec092baccfe25c9494202c0d92fbd6c2c7a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_item_summary\tport-r2": {
+   "path": "harness.py#desk_item_summary",
+   "verdict": "ported",
+   "note": "engine/r2/deskreview.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.6485848,
+   "inventory": {
+    "harness.py#desk_item_summary": "dc13e3c271fd63ee8d369a6ff2589792959b7bb2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#parse_recommend\tport-r2": {
+   "path": "harness.py#parse_recommend",
+   "verdict": "ported",
+   "note": "engine/r2/deskreview.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.6805675,
+   "inventory": {
+    "harness.py#parse_recommend": "918be79be1c6be2a92bebda5ca8bafc7ef99a8d1"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#recommend_path\tport-r2": {
+   "path": "harness.py#recommend_path",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.7122521,
+   "inventory": {
+    "harness.py#recommend_path": "ae98a8afc4328891fc796453ede593c3d4b8ae38"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#branch_head\tport-r2": {
+   "path": "harness.py#branch_head",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.744231,
+   "inventory": {
+    "harness.py#branch_head": "9b6f4c5a09333ace2d2157880b16e1a953c1811d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#save_recommendation\tport-r2": {
+   "path": "harness.py#save_recommendation",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.7763703,
+   "inventory": {
+    "harness.py#save_recommendation": "6e6a3c87a8453ebc702165a33853c56b5daaff51"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#review_recommendation\tport-r2": {
+   "path": "harness.py#review_recommendation",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.8080668,
+   "inventory": {
+    "harness.py#review_recommendation": "e791adf90a79ddfdd5e40ef6253be5b0a652a3fb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_recommend\tport-r2": {
+   "path": "harness.py#desk_recommend",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.840068,
+   "inventory": {
+    "harness.py#desk_recommend": "f2613a667875afa0b18c06812c1be6efd36ff483"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_is_review\tport-r2": {
+   "path": "harness.py#desk_is_review",
+   "verdict": "ported",
+   "note": "engine/r2/deskreview.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.874722,
+   "inventory": {
+    "harness.py#desk_is_review": "d6095dbe8c7c4b0eefe62eda763cab81109c1a8c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_review_hint\tport-r2": {
+   "path": "harness.py#desk_review_hint",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.9108038,
+   "inventory": {
+    "harness.py#desk_review_hint": "e1b8aaa0c3199b71e91b8cc18f26639eec2e0b47"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_review_choices\tport-r2": {
+   "path": "harness.py#desk_review_choices",
+   "verdict": "ported",
+   "note": "engine/r2/deskreview.rs, unit tested (manual lookahead)",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.9466586,
+   "inventory": {
+    "harness.py#desk_review_choices": "9d8ef57b39f1380f3935ac5aa8e30d8c2960d0a8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#git_head_stamp\tport-r2": {
+   "path": "harness.py#git_head_stamp",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested, no normpath",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712715.981552,
+   "inventory": {
+    "harness.py#git_head_stamp": "a9c7e8a98463e13eaec0de9474ad462bc8f5386d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_review_rows\tport-r2": {
+   "path": "harness.py#desk_review_rows",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested, runs current_exe, OSError text differs",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712716.0153942,
+   "inventory": {
+    "harness.py#desk_review_rows": "bfe4ac65c66909de6804dddc815511c9b7ea9187"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_send_cmd\tport-r2": {
+   "path": "harness.py#desk_send_cmd",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; untested (shlex_split unit tested)",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712716.0475955,
+   "inventory": {
+    "harness.py#desk_send_cmd": "455b20486e53458908c2b46f0a041d6088e1255c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_script_console\tport-r2": {
+   "path": "harness.py#desk_script_console",
+   "verdict": "partial",
+   "note": "engine/r2/deskreview.rs; desk_needs_console stub",
+   "session": "port-r2",
+   "script": "S-2303",
+   "time": 1797712716.0800014,
+   "inventory": {
+    "harness.py#desk_script_console": "2cac4d1947925552b129865fba1fce88c84dd8bf"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n \"pub mod pyutil\" -B2 rust/crates/harness-core/src/engine/r2/mod.rs",
+    "exit": 0,
+    "at": "S-2303",
+    "num": 2303,
+    "fp": "898b24628734dd9559df2167df450c5593709f65"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
