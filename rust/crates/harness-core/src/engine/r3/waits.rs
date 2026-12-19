@@ -157,8 +157,8 @@ pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Opti
         .collect()
 }
 
-/// Queues a message's automatic wait as [mid, rule, secs] in P["auto_waits"]; wait_rule is (rule, secs) or None.
-pub fn _queue_auto_wait(p: &mut Value, mid: &str, text: &str, wait_rule: Option<(&str, Option<f64>)>) {
+/// Queues a message's automatic wait as [mid, rule, secs] in P["auto_waits"]; wait_rule is (rule, secs as the text '| wait <rule> <secs>' gave) or None.
+pub fn _queue_auto_wait(p: &mut Value, mid: &str, text: &str, wait_rule: Option<(&str, Option<&str>)>) {
     // Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
     static RE_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*re[:\s]+M-\d+").unwrap());
     if RE_REPLY.is_match(text) {
@@ -280,8 +280,8 @@ mod tests {
         _queue_auto_wait(&mut p, "M-3", "re M-2 yes", None);
         _queue_auto_wait(&mut p, "M-4", "fyi", Some(("none", None)));
         _queue_auto_wait(&mut p, "M-5", "question?", None);
-        _queue_auto_wait(&mut p, "M-6", "note", Some(("ack", Some(30.0))));
-        assert_eq!(p["auto_waits"], json!([["M-5", "reply", null], ["M-6", "ack", 30.0]]));
+        _queue_auto_wait(&mut p, "M-6", "note", Some(("ack", Some("30"))));
+        assert_eq!(p["auto_waits"], json!([["M-5", "reply", null], ["M-6", "ack", "30"]]));
         assert_eq!(wait_plain(&json!({"mids": ["PM-9"], "peer": true, "to_alias": "lead", "rule": "both"})), "for lead to acknowledge and reply to PM-9");
     }
 }
