@@ -24,9 +24,7 @@ pub fn print(text: &str) {
 }
 
 // Comment: harness.py L4914, later in r1 itself; replaced when that section is ported
-pub fn scope_around(_rel: &str, _lines: &[String], _a: usize, _b: usize, _lo: usize, _hi: usize) -> Option<(String, usize, usize)> {
-    unimplemented!("PORT-STUB r1 scope_around")
-}
+pub use super::tree::scope_around;
 
 // Comment: harness.py L7329 (r2)
 pub fn run_project_checks(_changed: &[String], _status: &mut super::odict::ODict<String>, _rolled: &mut std::collections::HashSet<String>) {
@@ -34,9 +32,7 @@ pub fn run_project_checks(_changed: &[String], _status: &mut super::odict::ODict
 }
 
 // Comment: harness.py L5020, later in r1 itself
-pub fn _tree_norm_key(_head: &str) -> String {
-    unimplemented!("PORT-STUB r1 _tree_norm_key")
-}
+pub use super::tree::_tree_norm_key;
 
 // Comment: harness.py L17903 (r3)
 pub fn agent_mode() -> bool {
@@ -44,14 +40,10 @@ pub fn agent_mode() -> bool {
 }
 
 // Comment: harness.py L4927, later in r1 itself; Python returns a dict {line index: path}, kept here in its order
-pub fn tree_node_paths(_lines: &[String]) -> Vec<(usize, String)> {
-    unimplemented!("PORT-STUB r1 tree_node_paths")
-}
+pub use super::tree::tree_node_paths;
 
 // Comment: harness.py L5495, later in r1 itself; only its truthiness is used so far
-pub fn tree_file_name(_p: &str, _here: &str) -> bool {
-    unimplemented!("PORT-STUB r1 tree_file_name")
-}
+pub use super::tree::tree_file_name;
 
 // Comment: harness.py L16534 (r3); None = no limit
 pub fn session_write_limit(_rec: &Value, _reg: &Value, _name: &str) -> Option<Vec<String>> {

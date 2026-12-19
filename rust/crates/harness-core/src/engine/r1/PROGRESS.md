@@ -26,6 +26,7 @@ Done:
 - L4172-4364 GRAPH_MODES (graph_mode), CBM_NOISE, find_cbm, run_cbm, cbm_clean, cbm_json, workspace_stamp, GAP_SECTIONS, index_gaps, print_coverage_note, ensure_graph_index, norm_key, graph_xref -> graph.rs; CODE_EXTS (L5787) lives there too
 - L4367-4547 split_depth, split_verdict_filter, split_search_modifiers, vf_label, verdict_governor (Governor), verdict_passes, apply_verdict_filter, print_verdict_hidden, within_depth, glob_files, path_filter, run_find, grep_window, run_grep -> search.rs; verdict_items (L4956) and verdicts_path (L6058) live there too
 - L4549-4882 GIT_WRITE_RE (git_write_search), kill_tree, _run_banner, RUN_WRITE_EXT, run_source_writes, run_command (RunCode), RUN_OWN_ENV, run_env, wsl_launcher, bash_keep_win_paths, bash_run_args, run_bash -> run.rs; RUN_PATH_PREFIX (L7313) copied there
+- L4883-5060, L5410-5497 style_flags, toc_scope_name, print_toc, scope_around, tree_node_paths, tree_verdict_mark, active_campaigns, apply_campaigns, _foot_campaign (registered in FOOTER_RULES), legend_words, campaign_about, _tree_norm_key, _code_struct_tree (CodeNode), tree_find_file, tree_branch_skeleton, probe_tree, tree_file_name -> tree.rs (stubs.rs re-exports the four that were stubs)
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -72,6 +73,7 @@ Uncertain:
 - print_coverage_note: gaps are taken in sorted key order (Python: insertion order).
 - run_grep / path_filter: a /regex/ or 're:' pattern runs in the regex crate (no lookaround or backreferences: such a pattern prints the crate's error after "invalid regex"); '$' matches only at the very end (Python: also before a last newline).
 - verdict_governor: verdicts come in serde_json's sorted key order before the stable sort, so equal-time ties may pick another record than Python.
+- tree_node_paths returns [(line, path)] in line order (Python: a dict); campaigns' legends print in serde_json key order until preserve_order is on.
 - GIT_WRITE_RE and run_source_writes: Python's lookarounds are checked by hand after each match (git_write_follow, find_paths); a match Python would reach only by backtracking into another way through '-c <value>' is not found.
 - run_command: stdout and stderr share a temporary file (Python: one pipe); on timeout the output written so far is shown (Python: what a 5 s communicate gets); a spawn error's text is Rust's; console-run streams are waited for at most 2 s each, as Python's join(2); env keys keep their case on Windows (Python upper-cases them).
 - run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.
