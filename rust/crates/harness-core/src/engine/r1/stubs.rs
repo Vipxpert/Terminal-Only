@@ -282,6 +282,26 @@ pub fn desk_name(_session: &str) -> String {
     unimplemented!("PORT-STUB r2 desk_name")
 }
 
+// Comment: harness.py L3921, later in r1 itself; the project's git.json policy
+pub fn git_policy() -> Value {
+    unimplemented!("PORT-STUB r1 git_policy")
+}
+
+// Comment: harness.py L9256 (r2); '' when the branch fits this session's claim
+pub fn session_branch_mismatch(_branch: &str) -> String {
+    unimplemented!("PORT-STUB r2 session_branch_mismatch")
+}
+
+// Comment: harness.py L18021 (r3); True when it pulled
+pub fn trusted_pull(_t: &Value, _mode: &str) -> bool {
+    unimplemented!("PORT-STUB r3 trusted_pull")
+}
+
+// Comment: harness.py merge_check(ref, as_is=False); True when the merged result passes the project's check
+pub fn merge_check(_reference: &str, _as_is: bool) -> bool {
+    unimplemented!("PORT-STUB merge_check")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

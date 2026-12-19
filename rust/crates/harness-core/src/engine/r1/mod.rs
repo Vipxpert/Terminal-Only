@@ -45,3 +45,5 @@ pub mod footer_more;
 pub use footer_more::*;
 pub mod ci;
 pub use ci::*;
+pub mod repo_ops;
+pub use repo_ops::*;
