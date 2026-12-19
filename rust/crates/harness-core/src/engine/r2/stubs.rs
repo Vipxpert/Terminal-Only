@@ -108,7 +108,17 @@ pub fn swarm_close(reg: &mut serde_json::Value, me: &str, name: &str, discard: b
 pub fn release_unfinished(reg: &mut serde_json::Value, me: &str) { unimplemented!("PORT-STUB r3 release_unfinished") }
 pub fn session_write_limit(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Option<Vec<String>> { unimplemented!("PORT-STUB r3 session_write_limit") }
 pub fn outside_paths(paths: &[String], allowed: Option<&[String]>) -> Vec<String> { unimplemented!("PORT-STUB r3 outside_paths") }
-pub fn desk_open(session: &str, ws: &str) -> serde_json::Value { unimplemented!("PORT-STUB r2 desk_open") }
+pub fn desk_is_review(item: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r2 desk_is_review") }
+pub fn desk_script_console(p: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r2 desk_script_console") }
+pub fn desk_answer_label(item: &serde_json::Value) -> String { unimplemented!("PORT-STUB r2 desk_answer_label") }
+pub fn desk_exit_log(session: &str, why: &str) { unimplemented!("PORT-STUB r2 desk_exit_log") }
+pub fn desk_act(item: &serde_json::Value, key: &str, stdout_piped: bool, choice: Option<&str>, progress: Option<&mut dyn FnMut(&str)>) -> String { unimplemented!("PORT-STUB r2 desk_act") }
+pub fn desk_ensure_user_run(item: &serde_json::Value, ws: &str, captured: &[String], label: &str) { unimplemented!("PORT-STUB r2 desk_ensure_user_run") }
+pub fn desk_code_stamp() -> serde_json::Value { unimplemented!("PORT-STUB r2 desk_code_stamp") }
+pub fn desk_run_recorded(item: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r2 desk_run_recorded") }
+pub fn desk_window_group(ws: &str) -> String { unimplemented!("PORT-STUB r2 desk_window_group") }
+pub fn desk_join_mode() -> String { unimplemented!("PORT-STUB r2 desk_join_mode") }
+pub fn desk_other_tab_alive(session: &str) -> bool { unimplemented!("PORT-STUB r2 desk_other_tab_alive") }
 
 // r1 / r4 (desk proxy)
 pub static TRUSTED: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TRUSTED (set through globals())"));

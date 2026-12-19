@@ -67,3 +67,5 @@ pub mod desk;
 pub use desk::*;
 pub mod deskproxy;
 pub use deskproxy::*;
+pub mod deskopen;
+pub use deskopen::*;

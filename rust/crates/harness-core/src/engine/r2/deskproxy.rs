@@ -2,6 +2,7 @@
 // harness.py 9906-10164: waiting on the desk, tab liveness and its beat, the Antigravity proxy (requests a sandboxed trusted chat sends to its desk tab), claims, hidden Windows Terminal processes, and a queued command item.
 
 use super::desk::*;
+use super::deskopen::desk_open;
 use super::pyutil::*;
 use super::state::*;
 use super::stubs::*;

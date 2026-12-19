@@ -20,7 +20,9 @@ Done:
 - 9330-9437 hand_over_work, take_back_work, NEW_UNCLAIMED, machine_shell, first_script, SWARM_CAP, SWARM_PROMPT (a str.format template; fill by replacement) (delegate.rs)
 - 9439-9706 swarm_path, pid_alive (the later 9444 definition replaced the 6914 one in state.rs), pid_stop, swarm_gate, swarm_worktree (Err = Python's returned reason), swarm_worktree_remove, SWARM_LEAN, swarm_lean, desktop_shell_launch, _watch_pid_path, win_launch_tab (Launch enum; desk_show_window's STARTUPINFO not settable from std), SWARM_WATCH_GRACE_S, swarm_watch_waits, _watch_spawn (runs current_exe, not python harness.py), swarm_watch_open, _watch_pad, swarm_run_text (swarm.rs)
 - 9698-9769 swarm_history_text, swarm_watch_status, swarm_pace_line, swarm_watch_all_open (swarmwatch.rs)
-- 9772-9903 DESK_AGENT_ENV, paint, paint_line, NETWORK_FS, path_on_network, desk_dir, desk_name, desk_*_path, desk_available, desk_wanted, desk_trust_elsewhere, desk_script, desk_queue, desk_queued_same, desk_same_note, desk_pending (desk.rs); next: desk_wait at 9906
+- 9772-9903 DESK_AGENT_ENV, paint, paint_line, NETWORK_FS, path_on_network, desk_dir, desk_name, desk_*_path, desk_available, desk_wanted, desk_trust_elsewhere, desk_script, desk_queue, desk_queued_same, desk_same_note, desk_pending (desk.rs)
+- 9906-10164 desk_wait, desk_tab_alive, desk_beat, desk_proxy_ready/call/serve_once/worker, desk_beat_once, desk_claim_live, desk_show_window (bool), wt_hidden_pids, desk_cmd_item (deskproxy.rs)
+- 10167-10385 desk_queue_review, desk_crash_*, desk_open (Option<Value>: pid, "test", "wt", "explorer"), desk_send, desk_widens, desk_cmd_rows, desk_live_path, desk_stop_run, desk_record_halt, desk_spawn_run (setsid on unix), desk_run_cli, DESK_NOT_APPLIED_RE, desk_runs_in_view (deskopen.rs); next: desk_not_applied at 10388
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).

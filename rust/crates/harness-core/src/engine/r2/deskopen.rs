@@ -1,0 +1,338 @@
+// /port-r2/rust/crates/harness-core/src/engine/r2/deskopen.rs
+// harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
+
+use super::desk::*;
+use super::deskproxy::*;
+use super::pyutil::*;
+use super::scopes::*;
+use super::state::*;
+use super::stubs::*;
+use super::swarm::*;
+use super::CURRENT_SESSION;
+use crate::engine::common::*;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::LazyLock;
+
+#[cfg(unix)]
+extern "C" {
+    fn setsid() -> i32;
+}
+
+fn obj(v: Value) -> Value {
+    if truthy(&v) { v } else { json!({}) }
+}
+
+fn cwd() -> String {
+    std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn env_is(k: &str, v: &str) -> bool {
+    std::env::var(k).map(|x| x == v).unwrap_or(false)
+}
+
+fn self_exe() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// After a trusted chat's commit: '--trust review' waits in its desk tab, queued once, with no wait.
+pub fn desk_queue_review() -> Option<Value> {
+    // Comment (decision): trusted chats asked the owner before each commit, as the git rule says for every chat, and the owner wanted them to commit and leave a review for later (2026-12-11); the harness queues it, so no chat has to remember
+    let session = CURRENT_SESSION.lock().unwrap().clone().filter(|s| !s.is_empty())?;
+    if !desk_available() {
+        return None;
+    }
+    let ws = cwd();
+    let item = match desk_queued_same(&session, "@DESK --trust review") {
+        Some(i) => i,
+        None => {
+            let i = desk_cmd_item(&session, &ws, &json!(["--trust", "review"]), "--trust review");
+            println!("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat {session}'; it shows every commit made until the user answers it, so never send one yourself; the '@DESK --recommend' of this script shows under its keys");
+            i
+        }
+    };
+    desk_open(&session, &ws);
+    Some(item)
+}
+
+pub fn desk_crash_path(session: &str) -> String {
+    join(&[&desk_dir(), &format!("_crash_{}.txt", desk_name(session))])
+}
+
+/// A desk tab that fails: its error goes to a file the chat's next run reports, and stays on screen until the user presses Enter.
+pub fn desk_crash_show(session: &str, text: &str, wait: bool) {
+    // Comment (decision): another project's tab ended with '[process exited with code 1]' and no error to read (2026-12-10): a restarted tab's error was drawn on the full-screen view, which the exit wiped
+    makedirs(&desk_dir());
+    let _ = std::fs::write(desk_crash_path(session), text);
+    print!("\x1b[?25h\x1b[?1049l");
+    let lines = splitlines(text.trim_end());
+    println!("{}", lines[lines.len().saturating_sub(25)..].join("\n"));
+    println!("this error is saved for the chat in {}", desk_crash_path(session));
+    if wait {
+        print!("press Enter to close this tab ");
+        let _ = std::io::stdout().flush();
+        let mut s = String::new();
+        let _ = std::io::stdin().read_line(&mut s);
+    }
+}
+
+pub fn desk_crash_since(session: &str, t: f64) -> bool {
+    std::fs::metadata(desk_crash_path(session)).and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() >= t).unwrap_or(false)
+}
+
+/// The error of this chat's desk tab that failed, told once to the chat's next run. -> the line to print, or None.
+pub fn desk_crash_note(session: &str) -> Option<String> {
+    let p = desk_crash_path(session);
+    let text = std::fs::read_to_string(&p).ok()?;
+    let told = format!("{p}.told");
+    std::fs::rename(&p, &told).ok()?;
+    let last: Vec<String> = splitlines(&text).iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    Some(format!("  [DESK] the desk tab of chat {} failed: {} (the whole error: {}); the tab opens again now", session, last.last().map(|s| s.as_str()).unwrap_or("no message"), told))
+}
+
+fn launch_value(l: Launch) -> Value {
+    match l {
+        Launch::Wt => json!("wt"),
+        Launch::Explorer => json!("explorer"),
+        Launch::Pid(p) => json!(p),
+    }
+}
+
+/// Open the chat's desk tab, or find it open. -> a true value when one runs or started, else None.
+pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
+    if let Some(note) = desk_crash_note(session) {
+        println!("{note}");
+    }
+    let tab = desk_tab_path(session);
+    let rec = obj(load_json(Path::new(&tab), json!({})));
+    if desk_tab_alive(&rec) {
+        if vget(&rec, "code") == &desk_code_stamp() || env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
+            return Some(rec["pid"].clone());
+        }
+        // Comment (decision): a tab opened before the user's keep installed new code ran the old desk, which took a '@DESK --trust' it did not know as an empty script and reported it run (seen 2026-12-10); an idle tab now restarts itself when the harness changes, and a tab that does not (older, or busy with a run) is never handed a script
+        let wait = std::env::var("LLM_HARNESS_DESK_RESTART_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(10.0);
+        let end = now() + wait;
+        while now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let rec = obj(load_json(Path::new(&tab), json!({})));
+            if truthy(vget(&rec, "pid")) && pid_alive(py_int(vget(&rec, "pid"))) && vget(&rec, "code") == &desk_code_stamp() {
+                return Some(rec["pid"].clone());
+            }
+        }
+        println!("  [DESK] the desk tab of chat {session} runs an older harness and did not restart by itself (a tab from before restarts, or one busy with a run): ask the user to close it; the next script opens a new one");
+        return None;
+    }
+    if env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
+        return Some(json!("test"));
+    }
+    // Comment (decision): a test run on the owner's Windows machine (sent from the desk) opened real tabs again and again (2026-12-10); the suite runner sets LLM_HARNESS_NO_REAL_TABS, and no tab or window opens under it
+    if no_real_tabs() {
+        return None;
+    }
+    // Comment (decision): inside Antigravity's Windows sandbox, Explorer COM and wt fail and CREATE_BREAKAWAY_FROM_JOB is denied, so spawning a console here flashes and dies when harness.py exits (2026-12-16); the outside-sandbox PreInvocation hook (--new-turn) opens the desk tab instead
+    if env_is("LLM_HARNESS_AGENT", "antigravity") && !std::env::args().skip(1).any(|a| a == "--new-turn") {
+        return None;
+    }
+    // Comment (workaround): Python runs [sys.executable, harness.py, ...]; the Rust harness is its own executable
+    let cmd = vec![self_exe(), "--workspace".to_string(), ws.to_string(), "--desk".to_string(), session.to_string()];
+    let env: HashMap<String, String> = std::env::vars().filter(|(k, _)| !DESK_AGENT_ENV.contains(&k.as_str())).collect();
+    let wait_tab = |timeout: f64, proc: Option<&mut Child>| -> Option<u32> {
+        // Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
+        let end = now() + timeout;
+        let mut proc = proc;
+        while now() < end {
+            let rec = obj(load_json(Path::new(&tab), json!({})));
+            if truthy(vget(&rec, "pid")) && pid_alive(py_int(vget(&rec, "pid"))) {
+                return Some(py_int(vget(&rec, "pid")) as u32);
+            }
+            if let Some(p) = proc.as_mut() {
+                if let Ok(Some(st)) = p.try_wait() {
+                    if !st.success() {
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        None
+    };
+    let split = desk_join_mode() == "split" && desk_other_tab_alive(session);
+    let log = |msg: &str| desk_exit_log(session, msg);
+    win_launch_tab(&desk_window_group(ws), session, &cmd, ws, Some(env), !env_is("LLM_HARNESS_DESK_WT", "0"), Some(&wait_tab), Some(&log), split).map(launch_value)
+}
+
+/// Untrusted auto-shell on Windows: a script that changes files or git goes to the chat's desk tab; the run waits a while for their answer. -> True when it went there.
+pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
+    let session = vtext(vget(p, "session"));
+    if session.is_empty() || !desk_available() {
+        return false;
+    }
+    // Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
+    name_session(p);
+    let ws = cwd();
+    let existing = desk_queued_same(&session, &desk_script(raw_txt, &ws, &session));
+    let fresh = existing.is_none();
+    let item = match existing {
+        Some(i) => {
+            println!("{}", desk_same_note(&i));
+            i
+        }
+        None => {
+            let mut i = desk_queue(&session, raw_txt, &ws);
+            // Comment (decision): another project's chat sent a script whose @RUN was ssh (2026-12-11); only @DESK --run checked for a console program, so it ran in the background with no keyboard, ssh read empty passwords and quit with 255
+            if desk_script_console(p) {
+                i["console"] = json!(true);
+                let _ = save_json(Path::new(&desk_item_path(&i)), &i);
+            }
+            i
+        }
+    };
+    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+        if fresh {
+            let _ = std::fs::remove_file(desk_item_path(&item));
+        }
+        return false;
+    }
+    println!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session);
+    // Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
+    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(90.0);
+    match desk_wait(&item, wait, Some(&ws)) {
+        None => println!("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste."),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" }),
+        Some(_) => println!("  [DESK] the user cancelled it with n: nothing from this script ran. Ask them what to change."),
+    }
+    true
+}
+
+/// True for a harness command that lets the chat do more on its own (trust, a grant, the allowlist, a skill approval), which the desk marks in red.
+pub fn desk_widens(argv: &[String]) -> bool {
+    !argv.is_empty() && ((argv[0] == "--trust" && argv.len() > 1 && argv[1] != "review" && argv[1] != "off") || argv[0] == "--grant" || argv[0] == "--agent-allow" || (argv.len() >= 2 && argv[0] == "--skills" && argv[1] == "approve"))
+}
+
+/// The desk's view of a harness command: the whole command line, and a red warning when it widens what the chat may do.
+pub fn desk_cmd_rows(item: &Value) -> Vec<String> {
+    let argv = strs(vget(item, "argv"));
+    let mut rows = vec![
+        paint("  RUNS THE HARNESS AS YOU, at this console (its own questions are yours to answer):", "1;33"),
+        paint(&format!("  python harness.py --workspace '{}' {}", py_str(vget(item, "ws")), argv.join(" ")), "1;35"),
+    ];
+    if desk_widens(&argv) {
+        rows.push(paint("  this widens what the chat may do on its own", "1;31"));
+    }
+    rows
+}
+
+/// The file a run started from the desk tab writes its output to as it comes, which the tab follows.
+pub fn desk_live_path(item: &Value) -> String {
+    format!("{}.live", desk_result_path(item))
+}
+
+/// Stop a run the user started with y (the e key in its tab). -> a line for the tab.
+pub fn desk_stop_run(item: &Value) -> String {
+    // Comment (decision): owner 2026-12-15: a desk run could not be stopped from the tab (y and n waited until it ended); a stopped run is recorded as run with exit "stopped", so the chat hears of it and the script is never offered again for a second y
+    let id = py_str(vget(item, "id"));
+    let claim = format!("{}.claim", desk_result_path(item));
+    if truthy(vget(&obj(load_json(Path::new(&desk_result_path(item)), json!({}))), "state")) {
+        return format!("{id} already ended; nothing to stop");
+    }
+    let pid = std::fs::read_to_string(&claim).map(|s| s.trim().to_string()).unwrap_or_default();
+    // Comment (order): a run still starting has no claim yet; writing a result then would let the runner start anyway and overwrite it, so nothing is stopped until the claim names a live process
+    let n: i64 = if !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()) { pid.parse().unwrap_or(0) } else { -1 };
+    if !(n >= 0 && n != std::process::id() as i64 && pid_alive(n)) {
+        return format!("{id} is still starting (or ran in this tab's own console); press e again in a moment");
+    }
+    pid_stop(n);
+    desk_record_halt(item, "stopped", "[STOPPED] the user stopped this run with e in the desk tab; below is what it printed before, and a change it was making may be half done");
+    format!("stopped {id}; the chat is told at its next harness run")
+}
+
+/// Record a run that ended before its runner could as run with exit <word>, its output so far under head, and drop its claim.
+pub fn desk_record_halt(item: &Value, word: &str, head: &str) {
+    let mut got: Vec<String> = std::fs::read(desk_live_path(item)).map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n").split('\n').filter(|l| !l.trim().is_empty()).map(|l| l.trim_end_matches(['\r', '\n']).to_string()).collect()).unwrap_or_default();
+    got.insert(0, head.to_string());
+    let ws = vget(item, "ws");
+    let ws = if truthy(ws) { py_str(ws) } else { cwd() };
+    let label = format!("{}{}", desk_answer_label(item), if word == "stopped" { ", then stopped by the user" } else { ", then cut off before it ended" });
+    desk_ensure_user_run(item, &ws, &got, &label);
+    let out: Vec<String> = got.iter().map(|l| cprefix(l, 300).to_string()).collect();
+    let out = out[out.len().saturating_sub(400)..].to_vec();
+    let _ = save_json(Path::new(&desk_result_path(item)), &json!({"state": "ran", "exit": word, "at": now(), "output": out}));
+    let _ = std::fs::remove_file(format!("{}.claim", desk_result_path(item)));
+}
+
+/// Start a queued item's run as a process of its own (--desk-run), detached from the tab. -> True when it started.
+pub fn desk_spawn_run(item: &Value, choice: Option<&str>) -> bool {
+    // Comment (decision): the owner wanted a run's output appended under its script while the tab stays usable, and a run that a closed tab does not cut off (2026-12-10); the tab only follows the live file
+    // Comment (decision): a fully detached runner (DETACHED_PROCESS) has no console, so every console program it started (the harness, git, docker) opened an empty black window of its own (seen 2026-12-10); CREATE_NO_WINDOW gives it a hidden console of its own, which its programs share and which a closed tab does not end
+    let mut cmd = vec![self_exe(), "--desk-run".to_string(), abspath(&desk_item_path(item))];
+    cmd.extend(choice.filter(|c| !c.is_empty()).map(String::from));
+    let ws = vget(item, "ws");
+    let mut c = Command::new(&cmd[0]);
+    c.args(&cmd[1..]).env("LLM_HARNESS_NO_RECORD", "1").env("LLM_HARNESS_NO_COPY", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).current_dir(if truthy(ws) { py_str(ws) } else { cwd() });
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000 | 0x00000200);
+    }
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        c.pre_exec(|| {
+            setsid();
+            Ok(())
+        });
+    }
+    c.spawn().is_ok()
+}
+
+/// --desk-run <item file> [choice]: run one queued item as the user, its output written line by line to its live file, its result recorded for the chat (desk_act).
+pub fn desk_run_cli(path: &str, choice: Option<&str>) {
+    let item = load_json(Path::new(path), Value::Null);
+    if !item.is_object() || !truthy(vget(&item, "id")) {
+        return;
+    }
+    // Comment (constraint): the desk's folder is found from the project, so the runner enters the item's project before it writes anything
+    let ws = vget(&item, "ws");
+    if !enter_workspace(Some(if truthy(ws) { py_str(ws) } else { cwd() })).is_empty() {
+        return;
+    }
+    let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(desk_live_path(&item)) else { return };
+    let mut progress = |line: &str| {
+        let _ = writeln!(fh, "{line}");
+        let _ = fh.flush();
+    };
+    desk_act(&item, "y", true, choice.filter(|c| !c.is_empty()), Some(&mut progress));
+}
+
+// Comment (decision): a refused trust command's '[REFUSED] the sandbox did not start' grayed it as if its hunks had not applied (seen 2026-12-10); only a scorecard line, which names its file's scope, counts
+pub static DESK_NOT_APPLIED_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s*\[(REFUSED|MISMATCH|MALFORMED)\b.*\| Scope: ").unwrap());
+
+/// Whether y runs an item as a process of its own whose output is appended under it in the view; only a whole review opened with y takes the console.
+pub fn desk_runs_in_view(item: &Value) -> bool {
+    // Comment (decision): --trust from the desk left the full screen and asked for Enter afterwards while a review ran live under its entry (2026-12-10); every script and harness command runs the same way, and a review's choices are its one keys
+    !(truthy(vget(item, "console")) || (truthy(vget(item, "argv")) && desk_is_review(item)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_and_flags() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(desk_widens(&s(&["--trust", "me"])));
+        assert!(!desk_widens(&s(&["--trust", "review"])));
+        assert!(desk_widens(&s(&["--skills", "approve", "x"])));
+        assert!(!desk_widens(&[]));
+        let rows = desk_cmd_rows(&json!({"ws": "/p", "argv": ["--grant", "x"]}));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1], "\x1b[1;35m  python harness.py --workspace '/p' --grant x\x1b[0m");
+        assert!(DESK_NOT_APPLIED_RE.is_match("  [MISMATCH] /a.rs | Scope: TOP | x"));
+        assert!(!DESK_NOT_APPLIED_RE.is_match("  [REFUSED] the sandbox did not start"));
+        assert!(!desk_runs_in_view(&json!({"console": true})));
+        assert!(desk_runs_in_view(&json!({})));
+    }
+}
