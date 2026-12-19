@@ -1,2 +1,18 @@
-// /llm_harness/rust/crates/harness-core/src/engine/r1/mod.rs
+// /port-r1/rust/crates/harness-core/src/engine/r1/mod.rs
 //! harness.py lines 1-6633 (constants, IO helpers, payload parsing, edits, probes, ... up to hold_max_s), ported by worker port-r1.
+//!
+//! Module globals harness.py reassigns at run time (rule 4), first assigned in this range: MODE, HARNESS_DIR, SHARED_DIR,
+//! GIT_DIR, HISTORY_DIR, STATE_PATH, CONFIG_PATH, GRAPH_PATH, WORKSPACE_NOTES_DIR, WORKSPACE_NOTES_PATH, GOAL_PATH (consts.rs,
+//! read with gv, set with gset); RUN_MARKS (consts.rs); PAYLOAD_WARNINGS (io.rs); _PROJECT (header.rs).
+//! Stand-ins for other ranges live in stubs.rs, which is private so its names never clash with the real ones on merge.
+
+mod stubs;
+pub mod pyos;
+pub mod consts;
+pub use consts::*;
+pub mod edits;
+pub use edits::*;
+pub mod io;
+pub use io::*;
+pub mod header;
+pub use header::*;

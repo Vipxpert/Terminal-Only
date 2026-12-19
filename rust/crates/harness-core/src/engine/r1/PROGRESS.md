@@ -1,0 +1,19 @@
+# r1 progress (harness.py lines 1-6633)
+
+Done:
+- L1-50 constants and globals -> consts.rs
+- L52-77 apply_line_edits -> edits.rs
+- L79-205 Stage: IO helpers -> io.rs
+- L206-300 Stage: Line-1 header (project_name, ensure_line1_header, is_tree_file) -> header.rs
+- os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
+
+Stubs (stubs.rs, private): sessions_path, session_tree_after_save (r2), CURRENT_SESSION (r2 global).
+
+Skipped: none
+
+Uncertain:
+- SELF_PATH / CODE_PATH: the program's own path (or LLM_HARNESS_SELF); RULES_PATH follows it.
+- decode_bytes / encode_text: surrogateescape bytes kept as U+10FF80-U+10FFFF private-use chars.
+- save_json panics where Python raises OSError; unpack returns None on corrupt data where Python raises.
+- recent_harness_writes keys: a non-string path or sha becomes "None".
+- os.path.join on Windows: a rooted part without drive restarts the path (ntpath keeps the drive).
