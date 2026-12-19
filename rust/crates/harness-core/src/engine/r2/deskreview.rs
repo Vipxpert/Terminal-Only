@@ -5,6 +5,7 @@ use super::desk::*;
 use super::deskguard::*;
 use super::deskopen::*;
 use super::deskproxy::*;
+use super::deskview::code_lines;
 use super::pyutil::*;
 use super::scopes::*;
 use super::stubs::*;

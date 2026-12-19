@@ -26,6 +26,7 @@ Done:
 - 10388-10727 desk_not_applied, desk_gray, desk_color_output, desk_feed_rows, desk_ask_body, desk_item_summary, recommendation, desk_is_review, DESK_REC, desk_review_choices (lookahead by hand), git_head_stamp, desk_review_rows, desk_send_cmd (shlex_split in pyutil), desk_script_console (deskreview.rs); next: desk_watch_close at 10730
 - 10730-10985 desk_watch_close (SetConsoleCtrlHandler FFI), DESK_ARM_S, DESK_BURST_S, desk_mark_answer, desk_answer_label, desk_key_too_soon, desk_too_soon_reason, desk_in_front / desk_answer_context (user32 FFI), desk_front_is_mine, DESK_RETRY_RE, desk_retry_fits, ps_quote_problem, desk_needs_console, desk_put, desk_take_back, desk_run_cmd, desk_send_run, desk_note_cancel; DESK_RAW (harness.py 12414) is the DeskRaw struct there (deskguard.rs); next: desk_hunk_view at 10998
   - LEADER: the cfg(windows) FFI in desk.rs, deskguard.rs and swarm.rs is not compiled by the Linux sandbox's tests; build once for Windows at merge
+- 10998-11256 desk_hunk_view (difflib opcodes = pyutil::sequence_opcodes), code_lines (always Python's no-Pygments path; pyg_color and _PYG_LEXERS deferred), CODE_LANGS / CODE_C_EXTS / CODE_KEYWORDS / CODE_COLORS, code_lang, code_paint, diff_row, desk_preview, desk_page (LINES or 40 rows), desk_handle (deskview.rs); next: DESK_RUN_FAILED_RE at 11259
 - PM-030: r2/mod.rs defines println!/print! macros that shadow std's in every r2 module and call stubs::print / write_out (working stand-ins with push_capture / pop_capture); at merge point them at engine::common
 
 Uncertain / notes for the leader:

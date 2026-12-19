@@ -4,6 +4,93 @@
 
 use serde_json::Value;
 
+/// difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes(): (tag, i1, i2, j1, j2) with tag replace / delete / insert / equal.
+pub fn sequence_opcodes<T: Eq + std::hash::Hash>(a: &[T], b: &[T]) -> Vec<(&'static str, usize, usize, usize, usize)> {
+    let mut b2j: std::collections::HashMap<&T, Vec<usize>> = std::collections::HashMap::new();
+    for (j, x) in b.iter().enumerate() {
+        b2j.entry(x).or_default().push(j);
+    }
+    let longest = |alo: usize, ahi: usize, blo: usize, bhi: usize| -> (usize, usize, usize) {
+        let (mut bi, mut bj, mut bs) = (alo, blo, 0usize);
+        let mut j2len: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        for i in alo..ahi {
+            let mut new: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+            if let Some(js) = b2j.get(&a[i]) {
+                for &j in js {
+                    if j < blo {
+                        continue;
+                    }
+                    if j >= bhi {
+                        break;
+                    }
+                    let k = j.checked_sub(1).and_then(|p| j2len.get(&p)).copied().unwrap_or(0) + 1;
+                    new.insert(j, k);
+                    if k > bs {
+                        bi = i + 1 - k;
+                        bj = j + 1 - k;
+                        bs = k;
+                    }
+                }
+            }
+            j2len = new;
+        }
+        while bi > alo && bj > blo && a[bi - 1] == b[bj - 1] {
+            bi -= 1;
+            bj -= 1;
+            bs += 1;
+        }
+        while bi + bs < ahi && bj + bs < bhi && a[bi + bs] == b[bj + bs] {
+            bs += 1;
+        }
+        (bi, bj, bs)
+    };
+    let mut queue = vec![(0, a.len(), 0, b.len())];
+    let mut blocks = vec![];
+    while let Some((alo, ahi, blo, bhi)) = queue.pop() {
+        let (i, j, k) = longest(alo, ahi, blo, bhi);
+        if k > 0 {
+            blocks.push((i, j, k));
+            if alo < i && blo < j {
+                queue.push((alo, i, blo, j));
+            }
+            if i + k < ahi && j + k < bhi {
+                queue.push((i + k, ahi, j + k, bhi));
+            }
+        }
+    }
+    blocks.sort();
+    let (mut i1, mut j1, mut k1) = (0, 0, 0);
+    let mut merged = vec![];
+    for (i2, j2, k2) in blocks {
+        if i1 + k1 == i2 && j1 + k1 == j2 {
+            k1 += k2;
+        } else {
+            if k1 > 0 {
+                merged.push((i1, j1, k1));
+            }
+            (i1, j1, k1) = (i2, j2, k2);
+        }
+    }
+    if k1 > 0 {
+        merged.push((i1, j1, k1));
+    }
+    merged.push((a.len(), b.len(), 0));
+    let (mut i, mut j) = (0, 0);
+    let mut out = vec![];
+    for (ai, bj, size) in merged {
+        let tag = if i < ai && j < bj { "replace" } else if i < ai { "delete" } else if j < bj { "insert" } else { "" };
+        if !tag.is_empty() {
+            out.push((tag, i, ai, j, bj));
+        }
+        i = ai + size;
+        j = bj + size;
+        if size > 0 {
+            out.push(("equal", ai, i, bj, j));
+        }
+    }
+    out
+}
+
 /// Python's shlex.split(s, posix=posix) (comments off, whitespace_split on); Err carries the ValueError text.
 pub fn shlex_split(s: &str, posix: bool) -> Result<Vec<String>, String> {
     let chars: Vec<char> = s.chars().collect();

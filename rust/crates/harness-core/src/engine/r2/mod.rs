@@ -87,3 +87,5 @@ pub mod deskreview;
 pub use deskreview::*;
 pub mod deskguard;
 pub use deskguard::*;
+pub mod deskview;
+pub use deskview::*;

@@ -136,7 +136,7 @@ pub fn push_capture() {
 pub fn pop_capture() -> String {
     CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default())
 }
-pub fn code_lines(lines: &[String], path: Option<&str>) -> Vec<String> { unimplemented!("PORT-STUB r2 code_lines") }
+pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<String> { unimplemented!("PORT-STUB r4 ask_key") }
 pub fn desk_script_rows(script: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 desk_script_rows") }
 pub fn desk_run_output(item: &serde_json::Value) -> Vec<String> { unimplemented!("PORT-STUB r2 desk_run_output") }
 pub fn desk_find_window(session: &str) -> (i64, bool) { unimplemented!("PORT-STUB r2 desk_find_window") }
