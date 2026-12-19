@@ -2918,6 +2918,27 @@
     "none": "no @RUN since its last edit (GCP-2326)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_repo_ops\tport-r1": {
+   "path": "harness.py#run_repo_ops",
+   "verdict": "partial",
+   "note": "engine r1/repo_ops.rs, one function per action kind; patterns tested, git paths untested; git_policy, session_branch_mismatch, trusted_pull, merge_check, ask_key, state_lock stubs",
+   "session": "port-r1",
+   "script": "CRG-2337",
+   "time": 1797713604.9164755,
+   "inventory": {
+    "harness.py#run_repo_ops": "161ac5afca3649975c5871cb45dc46c887f4acb6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1",
+    "exit": 0,
+    "at": "CRG-2337",
+    "num": 2337,
+    "fp": "50919a1ec7e23bc6d474bc3b9534d1fa0a9fd779"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
