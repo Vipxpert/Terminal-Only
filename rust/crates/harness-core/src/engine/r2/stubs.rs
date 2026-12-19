@@ -59,6 +59,22 @@ pub fn arg_value(name: &str) -> Option<String> { unimplemented!("PORT-STUB r4 ar
 pub fn session_unfinished(n: &str, r: &serde_json::Value, t: &serde_json::Value, changes: bool) -> (Vec<String>, Vec<String>) { unimplemented!("PORT-STUB r4 session_unfinished") }
 pub fn continue_in(r: &serde_json::Value) -> String { unimplemented!("PORT-STUB r4 continue_in") }
 
+// r1 (more)
+pub const ACTIVE_S: f64 = 15.0 * 60.0;
+pub fn read_text(path: &str) -> std::io::Result<String> { unimplemented!("PORT-STUB r1 read_text") }
+pub static GOAL_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GOAL_PATH"));
+
+// r3 (more)
+pub fn evidence_text(e: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 evidence_text") }
+pub static GLOSSARY: LazyLock<serde_json::Value> = LazyLock::new(|| unimplemented!("PORT-STUB r3 GLOSSARY"));
+pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 session_role") }
+
+// r2 pending (desk, harness.py 9841-12263)
+pub fn desk_chat_state(name: &str) -> Option<(String, f64)> { unimplemented!("PORT-STUB r2 desk_chat_state") }
+pub fn desk_pending(name: &str) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r2 desk_pending") }
+pub fn desk_available() -> bool { unimplemented!("PORT-STUB r2 desk_available") }
+pub const DESK_TURN_QUIET_S: f64 = 180.0;
+
 // r2 pending
 pub fn flush_session_tree() { unimplemented!("PORT-STUB r2 flush_session_tree") }
 pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> bool { unimplemented!("PORT-STUB r2 scope_overlap") }

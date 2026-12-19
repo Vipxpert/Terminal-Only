@@ -9,6 +9,7 @@ Done:
 - 7560-7759 advisor territory, tree_link, wait_inbox, advisor_for, contract files, held_paths (advisors.rs)
 - 7792-7905 contract pins/ops/directive/--contract-close, foot_contracts/advisor, recent_milestones, session_describe (contracts.rs)
 - 7906-7990 footer session-group rules (footlines.rs): Python's @footer_rule decorators are register_footer_rules_r2(), which main must call once at startup; renderers return Value (String, or Array for a list)
+- 7992-8178 LENT/BORROWING/MILESTONES/OTHER SESSIONS rules (register_footer_rules_r2b, call after r2) and session_tree* (sessiontree.rs); next: SESSION_TREE_PAGE_HEAD at 8179
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
