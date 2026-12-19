@@ -78,9 +78,39 @@ pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[Strin
     unimplemented!("PORT-STUB r1 tree_sync_branch")
 }
 
-// Comment: harness.py L3011, later in r1 itself; -> (exit code, stdout, stderr)
-pub fn run_git_network(_args: &[&str], _timeout: u64, _quiet: bool) -> (i32, String, String) {
-    unimplemented!("PORT-STUB r1 run_git_network")
+// Comment: harness.py L4594, later in r1 itself; stops a process and every child it started
+pub fn kill_tree(_proc: &mut std::process::Child) {
+    unimplemented!("PORT-STUB r1 kill_tree")
+}
+
+// Comment: harness.py solo_foreign_commits (solo mode, near solo_on L16199); -> [{"sha", "who", ...}]
+pub fn solo_foreign_commits() -> Vec<Value> {
+    unimplemented!("PORT-STUB solo_foreign_commits")
+}
+
+// Comment: harness.py solo_state (solo mode, near solo_on L16199)
+pub fn solo_state() -> Value {
+    unimplemented!("PORT-STUB solo_state")
+}
+
+// Comment: harness.py solo_path (solo mode, near solo_on L16199)
+pub fn solo_path() -> String {
+    unimplemented!("PORT-STUB solo_path")
+}
+
+// Comment: harness.py L7544 (r2); None when this run has no session
+pub fn foot_session() -> Option<String> {
+    unimplemented!("PORT-STUB r2 foot_session")
+}
+
+// Comment: harness.py L8602 (r2)
+pub fn scope_path_covers(_path: &str, _item: &str) -> bool {
+    unimplemented!("PORT-STUB r2 scope_path_covers")
+}
+
+// Comment: harness.py L25615 (r4)
+pub fn has_merge_rules() -> bool {
+    unimplemented!("PORT-STUB r4 has_merge_rules")
 }
 
 // Comment: harness.py L6033, later in r1 itself

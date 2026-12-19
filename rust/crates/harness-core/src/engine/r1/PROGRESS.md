@@ -16,6 +16,7 @@ Done:
 - L2211-2405 Stage: Git, first part (GIT_READS, run_git, git_blockers, .gitignore/.gitattributes defaults, carry_state, git_init, upstream_ref, git_status_report, MEMORY_FILES, COMMIT_TYPES, REPO_KINDS, ACTIVE_S, park_tokens, unpark_tokens) -> git.rs; RUN_MARKS is now a JSON map, as Python's dict
 - L2416-2600 Stage: Git, guards and accounts (repo_guard .. account_problem) -> git_accounts.rs; account_problem returns an enum for Python's tuples; parsers and new_branch_problem compared with harness.py
 - L2602-2780 count_pair, upstream_status, checkpoint_upstream, the footer rule registry (FOOTER_RULES filled at first use with r1's rules, footer_rule for other ranges; FootText for Python's str-or-list), INSTALL STALE / GIT ACCOUNT / UNPUSHED rules, unpushed_age, user_runs_path, user_messages_path, tell_chat, tell_cli -> footer_git.rs
+- L2783-2990 record_user_run, user_runs_line, desk_deliver_done_runs, show_user_runs, USER_RUNS_ROOM, user_runs_fit -> user_runs.rs; user_runs_fit compared with harness.py
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -26,7 +27,8 @@ session_write_limit, outside_paths (r3); warn_stale_reads, tree_fix_file, tree_s
 prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time);
 state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active, ask_key (r3);
 run_git_network, ctx (r1, until ported); home_lock (r2); SOLO_FETCH_EVERY (copied value), solo_on, trust_path, trust_key, GLOSSARY as glossary(key), gloss_due (r3);
-layer_brief_reason, install_blocked, home_dir, enter_workspace, arg_value (r4).
+layer_brief_reason, install_blocked, home_dir, enter_workspace, arg_value (r4);
+stdout_text for sys.stdout.text (r1 OutputTee L6525, until ported); RUN_WORKSPACE (global set at run time); host_session_id (L19835); desk_dir, desk_name (r2).
 Note from the leader (PM-027): serde_json preserve_order is switched on at integration, so JSON maps will keep insertion order there.
 
 Skipped: none
@@ -45,5 +47,6 @@ Uncertain:
 - _FOOTER_GIT: the cache key is "git" plus the NUL-joined args (Python: a tuple), "up" for the upstream lookup.
 - park_tokens: a tokens.json that is not valid UTF-8 is treated like an unreadable one (None); Python would raise.
 - new_branch_problem: the policy pattern runs in the regex crate as ^(?:pattern); one it cannot compile counts as not matching.
+- user_runs: float(x) of an unreadable "at" is 0 (Python raises ValueError); str() of a non-string JSON value is serde_json's text.
 - run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.
 - ask_console: the prompt is written to CONOUT$ as UTF-8 bytes (Python's text mode uses the locale encoding); drain_console declares _kbhit/_getwch (Windows) and tcflush (unix) from the C runtime, as no allowed crate offers them.

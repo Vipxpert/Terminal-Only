@@ -41,3 +41,5 @@ pub mod footer_git;
 pub use footer_git::*;
 pub mod user_runs;
 pub use user_runs::*;
+pub mod footer_more;
+pub use footer_more::*;

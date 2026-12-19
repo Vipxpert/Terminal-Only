@@ -9,7 +9,8 @@ use super::git_accounts::{account_problem, AccountProblem};
 use super::io::{load_json, save_json};
 use super::payload::truthy;
 use super::pyos::{os_path_join, py_splitlines};
-use super::stubs::{arg_value, ctx, enter_workspace, gloss_due, glossary, home_dir, home_lock, install_blocked, layer_brief_reason, print, run_git_network, sessions_path, solo_on, trust_key, trust_path, SOLO_FETCH_EVERY};
+use super::footer_more::{run_git_network, _foot_parked, _foot_solo_others, _foot_upstream, _foot_work_mode_unset};
+use super::stubs::{arg_value, ctx, enter_workspace, gloss_due, glossary, home_dir, home_lock, install_blocked, layer_brief_reason, print, sessions_path, solo_on, trust_key, trust_path, SOLO_FETCH_EVERY};
 use crate::engine::common::now;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -106,6 +107,10 @@ pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, Foot
     m.insert("INSTALL STALE".into(), (vec!["install-stale"], _foot_install_stale as FooterRender));
     m.insert("GIT ACCOUNT".into(), (vec!["git-account"], _foot_git_account as FooterRender));
     m.insert("UNPUSHED".into(), (vec!["unpushed-old"], _foot_unpushed as FooterRender));
+    m.insert("PARKED".into(), (vec!["parked-work"], _foot_parked as FooterRender));
+    m.insert("SHARED PROJECT?".into(), (vec!["solo-others"], _foot_solo_others as FooterRender));
+    m.insert("WORK MODE NOT SET".into(), (vec!["work-mode-unset"], _foot_work_mode_unset as FooterRender));
+    m.insert("UPSTREAM".into(), (vec!["upstream-ahead"], _foot_upstream as FooterRender));
     Mutex::new(m)
 });
 static _FOOT_MEMO: LazyLock<Mutex<HashMap<String, Box<dyn Any + Send>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
