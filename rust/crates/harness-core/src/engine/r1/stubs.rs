@@ -17,3 +17,18 @@ pub fn session_tree_after_save(_path: &str, _obj: &Value) {
 
 // Comment: module global of r2 (harness.py L8543 CURRENT_SESSION = None), a stand-in until the ranges merge
 pub static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
+
+// Comment: stand-in for the redirectable stdout asked of engine::common (PM-026); Python print(text)
+pub fn print(text: &str) {
+    println!("{}", text);
+}
+
+// Comment: harness.py L4914, later in r1 itself; replaced when that section is ported
+pub fn scope_around(_rel: &str, _lines: &[String], _a: usize, _b: usize, _lo: usize, _hi: usize) -> Option<(String, usize, usize)> {
+    unimplemented!("PORT-STUB r1 scope_around")
+}
+
+// Comment: harness.py L7329 (r2)
+pub fn run_project_checks(_changed: &[String], _status: &mut super::odict::ODict<String>, _rolled: &mut std::collections::HashSet<String>) {
+    unimplemented!("PORT-STUB r2 run_project_checks")
+}

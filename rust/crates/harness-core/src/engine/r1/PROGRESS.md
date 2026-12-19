@@ -7,9 +7,13 @@ Done:
 - L206-300 Stage: Line-1 header (project_name, ensure_line1_header, is_tree_file) -> header.rs
 - L302-309 sanitize_tree -> header.rs
 - L311-602 Stage: Scope resolution -> scope.rs (JS_METHOD and BRACE_METHOD lookarounds by hand; def_info and block_bounds checked line by line against harness.py by a differential test)
+- L603-813 Stage: Matching -> matching.rs
+- L815-901 Stage: Syntax checks and rollback -> checks.rs (pre-images as PreImage)
+- ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
-Stubs (stubs.rs, private): sessions_path, session_tree_after_save (r2), CURRENT_SESSION (r2 global).
+Stubs (stubs.rs, private): sessions_path, session_tree_after_save, run_project_checks (r2), CURRENT_SESSION (r2 global);
+print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around (r1 L4914, until ported).
 
 Skipped: none
 
@@ -19,3 +23,4 @@ Uncertain:
 - save_json panics where Python raises OSError; unpack returns None on corrupt data where Python raises.
 - recent_harness_writes keys: a non-string path or sha becomes "None".
 - os.path.join on Windows: a rooted part without drive restarts the path (ntpath keeps the drive).
+- check_files: .py syntax checked by the python on PATH (UNCHECKED when none); a .json error text is serde_json's, not json.loads'.
