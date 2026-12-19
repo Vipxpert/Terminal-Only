@@ -201,6 +201,35 @@ pub fn g(m: &std::sync::Mutex<String>) -> String {
     m.lock().unwrap().clone()
 }
 
+/// os.path.splitext(p)[1]: the extension of the last component, leading dots not counted.
+pub fn splitext_ext(p: &str) -> String {
+    let base = basename(p);
+    let stripped = base.trim_start_matches('.');
+    match stripped.rfind('.') {
+        Some(i) => stripped[i..].to_string(),
+        None => String::new(),
+    }
+}
+
+/// subprocess text=True: bytes decoded (errors=replace) with universal newlines.
+pub fn text_out(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// str(OSError) as Python prints it for a failed process start.
+pub fn py_oserror(e: &std::io::Error, prog: &str) -> String {
+    let msg = e.to_string();
+    let msg = match msg.find(" (os error") {
+        Some(i) => msg[..i].to_string(),
+        None => msg,
+    };
+    match e.raw_os_error() {
+        Some(n) if cfg!(windows) => format!("[WinError {n}] {msg}"),
+        Some(n) => format!("[Errno {n}] {msg}: {}", py_repr(prog)),
+        None => msg,
+    }
+}
+
 /// The text of a Python float with %.Nf.
 pub fn fmt_f(v: f64, n: usize) -> String {
     format!("{:.*}", n, v)

@@ -19,7 +19,15 @@ pub fn ask_console(prompt: &str, yes_no: bool) -> Option<String> { unimplemented
 pub fn run_git(args: &[&str]) -> (i32, String, String) { unimplemented!("PORT-STUB r1 run_git") }
 pub fn git_policy() -> serde_json::Value { unimplemented!("PORT-STUB r1 git_policy") }
 
+pub fn session_tree_pending_line(session: Option<&str>) -> String { unimplemented!("PORT-STUB r1 session_tree_pending_line") }
+pub fn footer_lean() -> bool { unimplemented!("PORT-STUB r1 footer_lean") }
+
 // r3
+pub fn messages_path() -> String { unimplemented!("PORT-STUB r3 messages_path") }
+pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Option<&str>) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r3 _new_replies_since") }
+pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
+pub fn trust_path() -> String { unimplemented!("PORT-STUB r3 trust_path") }
+pub fn trust_key() -> String { unimplemented!("PORT-STUB r3 trust_key") }
 pub fn idle_script(p: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 idle_script") }
 pub fn agent_mode() -> bool { unimplemented!("PORT-STUB r3 agent_mode") }
 
@@ -33,5 +41,12 @@ pub static TAG_LINES: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| unimplemen
 pub fn tags_text(tags: &serde_json::Value) -> String { unimplemented!("PORT-STUB r4 tags_text") }
 pub fn session_tags_set(rec: &mut serde_json::Value, words: &serde_json::Value) -> Vec<String> { unimplemented!("PORT-STUB r4 session_tags_set") }
 
+pub fn enter_workspace(path: Option<String>) -> String { unimplemented!("PORT-STUB r4 enter_workspace") }
+pub fn arg_value(name: &str) -> Option<String> { unimplemented!("PORT-STUB r4 arg_value") }
+pub fn session_unfinished(n: &str, r: &serde_json::Value, t: &serde_json::Value, changes: bool) -> (Vec<String>, Vec<String>) { unimplemented!("PORT-STUB r4 session_unfinished") }
+pub fn continue_in(r: &serde_json::Value) -> String { unimplemented!("PORT-STUB r4 continue_in") }
+
 // r2 pending
 pub fn flush_session_tree() { unimplemented!("PORT-STUB r2 flush_session_tree") }
+pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> bool { unimplemented!("PORT-STUB r2 scope_overlap") }
+pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }

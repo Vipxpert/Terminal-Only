@@ -10,6 +10,16 @@ use std::sync::Mutex;
 pub static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub static LOCK_DEPTH: AtomicI64 = AtomicI64::new(0);
 pub static TREE_PENDING: AtomicBool = AtomicBool::new(false);
+/// harness.py 9272: git status answers cached per run (a list of sets of paths).
+pub static _DIRTY: Mutex<Vec<std::collections::BTreeSet<String>>> = Mutex::new(Vec::new());
+
+/// harness.py _FOOT_CTX: which session, registry and state the footer's session lines read (None = not set).
+pub struct FootCtx {
+    pub session: Option<Option<String>>,
+    pub reg: Option<serde_json::Value>,
+    pub state: Option<serde_json::Value>,
+}
+pub static _FOOT_CTX: Mutex<FootCtx> = Mutex::new(FootCtx { session: None, reg: None, state: None });
 
 pub mod pyutil;
 pub mod stubs;
@@ -20,3 +30,7 @@ pub mod state;
 pub use state::*;
 pub mod sessions;
 pub use sessions::*;
+pub mod checks;
+pub use checks::*;
+pub mod unfinished;
+pub use unfinished::*;
