@@ -33,3 +33,5 @@ pub mod execute;
 pub use execute::*;
 pub mod journal;
 pub use journal::*;
+pub mod git;
+pub use git::*;

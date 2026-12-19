@@ -78,9 +78,19 @@ pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[Strin
     unimplemented!("PORT-STUB r1 tree_sync_branch")
 }
 
-// Comment: harness.py L2216, later in r1 itself; -> (exit code, stdout, stderr)
-pub fn run_git(_args: &[&str]) -> (i32, String, String) {
-    unimplemented!("PORT-STUB r1 run_git")
+// Comment: harness.py L2642, later in r1 itself; -> (checkpoint record or None, its upstream or None)
+pub fn checkpoint_upstream() -> (Option<Value>, Option<String>) {
+    unimplemented!("PORT-STUB r1 checkpoint_upstream")
+}
+
+// Comment: harness.py L22055 (r4)
+pub fn set_mode(_mode: &str) {
+    unimplemented!("PORT-STUB r4 set_mode")
+}
+
+// Comment: harness.py L25535 (r4); Err stands for the OSError/ValueError/KeyError/TypeError its caller catches
+pub fn merge_tokens_text(_base: &str, _ours: &str, _theirs: &str) -> Result<String, String> {
+    unimplemented!("PORT-STUB r4 merge_tokens_text")
 }
 
 // Comment: harness.py L17546 (r3)

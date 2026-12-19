@@ -17,7 +17,7 @@ pub fn gset(g: &Global, v: &str) {
 
 // when this run's phases began, for run_timing_log
 // Comment (decision): a Vec keeps the insertion order the Python dict has, which run_timing_log prints in
-pub static RUN_MARKS: LazyLock<Mutex<Vec<(String, f64)>>> = LazyLock::new(|| Mutex::new(vec![("import".to_string(), super::super::common::now())]));
+pub static RUN_MARKS: LazyLock<Mutex<serde_json::Map<String, serde_json::Value>>> = LazyLock::new(|| Mutex::new(serde_json::Map::from_iter([("import".to_string(), serde_json::json!(super::super::common::now()))])));
 
 pub const VERSION: &str = "3.21";
 pub static WORKSPACE_NOTES_DIR: Global = LazyLock::new(|| RwLock::new(".llm_harness".into()));
