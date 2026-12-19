@@ -298,7 +298,8 @@ for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
 :: Comment (decision): keep the installed native Rust binary in sync automatically on p / --install-only whenever rust/ sources are newer than bin\llm_harness.exe (skips in ~50ms when unchanged)
 if exist "%SOURCE_DIR%rust\build.cmd" (
-    python -c "import os,sys; s,b=sys.argv[1],sys.argv[2]; bm=os.path.getmtime(b) if os.path.isfile(b) else 0; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml'))]+[os.path.getmtime(os.path.join(s,'rust','Cargo.toml'))],default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%" "%TARGET_DIR%\bin\llm_harness.exe"
+    :: Comment (workaround): SOURCE_DIR ends in a backslash, and "...\" makes Windows read \" as a quote inside the argument, so the binary's path merged into it and the check died with IndexError on every install (2026-12-19); the trailing . keeps the quote closing
+    python -c "import os,sys; s,b=sys.argv[1],sys.argv[2]; bm=os.path.getmtime(b) if os.path.isfile(b) else 0; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml'))]+[os.path.getmtime(os.path.join(s,'rust','Cargo.toml'))],default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%." "%TARGET_DIR%\bin\llm_harness.exe"
     if not errorlevel 1 (
         echo Updating native Rust binary ^(rust/ sources changed^)...
         taskkill /F /IM llm_harness.exe >nul 2>&1

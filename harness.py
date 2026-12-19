@@ -2320,11 +2320,18 @@ def git_status_report():
     if run_git(["rev-parse", "-q", "--verify", "HEAD"])[0] != 0:
         branch = (run_git(["symbolic-ref", "--short", "HEAD"])[1] or "main") + " (no commits yet)"
     rc, up, _ = upstream_ref()
-    line = "  Branch: %s | Upstream: %s" % (branch or "(no commits yet)", up if rc == 0 else "none")
+    cp, ref = None, "@{u}"
+    if rc != 0:
+        cp, cup = checkpoint_upstream()
+        if cup:
+            rc, up, ref = 0, cup, cup
+    line = "  Branch: %s | Upstream: %s" % (branch or "(no commits yet)", ("%s (the upstream of %s, which this trust checkpoint started from)" % (up, cp["base_branch"]) if cp else up) if rc == 0 else "none")
     if rc == 0:
-        rc2, cnt, _ = run_git(["rev-list", "--left-right", "--count", "@{u}...HEAD"])
+        rc2, cnt, _ = run_git(["rev-list", "--left-right", "--count", "%s...HEAD" % ref])
         if rc2 == 0 and len(cnt.split()) == 2:
             line += " | ahead %s, behind %s" % (cnt.split()[1], cnt.split()[0])
+            if cp and cnt.split()[0] != "0":
+                line += " (@GIT_PULL brings this checkout and %s up to date while the checkpoint has no commits of its own)" % cp["base_branch"]
     print(line)
     if rc == 0:
         fh = run_git(["rev-parse", "--git-path", "FETCH_HEAD"])[1]
@@ -2594,8 +2601,11 @@ def upstream_status():
     if MODE != "git":
         return None
     rc_up, up, _ = upstream_ref()
+    cp = None
     if rc_up != 0:
-        return None
+        cp, up = checkpoint_upstream()
+        if not up:
+            return None
     setting = os.environ.get("LLM_HARNESS_FETCH", "60").strip().lower()
     if setting != "off":
         every = int(setting) if setting.isdigit() else 60
@@ -2610,10 +2620,21 @@ def upstream_status():
             seen["_signin"] = bool(rc_f and re.search(r"terminal prompts disabled|could not read username|authentication failed|invalid username or password", out_f + " " + err_f, re.I))
             seen[up] = time.time()
             save_json(stamp, seen)
-    ahead, behind = count_pair("HEAD...@{u}")
+    ref = up if cp else "@{u}"
+    ahead, behind = count_pair("HEAD...%s" % ref)
     if not behind:
         return None
-    return {"up": up, "ahead": ahead, "behind": behind, "files": run_git(["diff", "--name-only", "HEAD...@{u}"])[1].splitlines()}
+    return {"up": up, "ahead": ahead, "behind": behind, "files": run_git(["diff", "--name-only", "HEAD...%s" % ref])[1].splitlines(), "checkpoint": cp}
+
+
+def checkpoint_upstream():
+    """On the project's trust checkpoint branch, which never has an upstream of its own: (the checkpoint, its base branch's upstream such as origin/main); (None, None) elsewhere or when the base has no upstream."""
+    # Comment (workaround): the owner came back to a machine whose folder sat on another chat's empty checkpoint 62 commits behind origin/main (2026-12-19); with no upstream on the checkpoint, neither the footer nor @GIT_STATUS said so, and the chat spent five desk prompts on raw git to find out
+    cp = (((load_json(trust_path(), {}) or {}).get(trust_key()) or {}).get("checkpoint")) or {}
+    if not cp.get("branch") or not cp.get("base_branch") or run_git(["rev-parse", "--abbrev-ref", "HEAD"])[1] != cp["branch"]:
+        return None, None
+    rc, up, _ = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", cp["base_branch"] + "@{u}"])
+    return (cp, up) if rc == 0 and up else (None, None)
 
 # Comment (decision): owner 2026-12-12: a footer line that shows on a condition is a rule like any other, not an if -> print: the signal table decides when (the same signals rules and notes use), the layered engine steps it from waiting to shown, and its function only words it; tests/stray_prints_ratchet_test.py keeps new hand-written conditional footer prints from coming back
 FOOTER_RULES = {}
@@ -2968,6 +2989,11 @@ def _foot_upstream(why):
     parts = (["INSIDE YOUR SCOPE: " + few(inside)] if inside else []) + (["project memory: " + few(memory)] if memory else []) + (["other files: " + few(other)] if other else [])
     if memory and not has_merge_rules():
         parts.append("the harness's merge rules for notes and verdicts are not in .gitattributes yet (README: Several chats), so merging that memory may leave conflict markers")
+    cp = st.get("checkpoint")
+    if cp:
+        own = len(run_git(["log", "--format=%h", "%s..HEAD" % cp.get("base_sha", "HEAD")])[1].split()) if cp.get("base_sha") else 0
+        todo = ("@GIT_PULL fast-forwards this empty checkpoint and %s together (in a chat that is not trusted it goes to the user's desk tab for one y); never switch branches or run raw git for it" % cp["base_branch"]) if not own else ("it holds %d commit(s) of its own, so the user keeps it in --trust review first (p keeps and pushes), then @GIT_PULL" % own)
+        return "UPSTREAM: %s has %d commit(s) this checkout lacks; this folder is on the trust checkpoint %s, started from %s | incoming changes: %s | nothing was pulled; %s" % (st["up"], st["behind"], cp["branch"], cp["base_branch"], "; ".join(parts) or "none in files", todo)
     return "UPSTREAM: %s has %d commit(s) this checkout lacks%s | incoming changes: %s | nothing was pulled; %s" % (st["up"], st["behind"], " and this checkout has %d the upstream lacks (diverged)" % st["ahead"] if st["ahead"] else "", "; ".join(parts) or "none in files", "if INSIDE YOUR SCOPE is listed stop changing those files and tell the user, otherwise bring them in with @GIT_PULL once your work is committed (fast-forward only)" if not st["ahead"] else "a fast-forward is impossible: tell the user, and @GIT_PULL will name any conflict")
 
 def run_git_network(args, timeout=120, quiet=False):

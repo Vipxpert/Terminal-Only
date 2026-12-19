@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: unverified live: on a trust checkpoint the footer's UPSTREAM line and @GIT_STATUS now compare with the base branch's upstream and name @GIT_PULL (tests/checkpoint_upstream_test.py, Linux sandbox only), and run.cmd's Rust-binary freshness check no longer dies on the trailing backslash of its source path (Windows only, untested); the Rust port (N035) has no such checkpoint comparison yet. Still open from the same machine switch: read-only git (log, rev-list, fetch) in an untrusted chat goes to the desk one command at a time, and a git diff in @RUN prints a CRLF warning per file (300+ lines) before its result.
+
 - 2026-12-18: unverified live: dual-mode Rust Web UI SPA (`rust/crates/harness-desk/src/ui.html`, `web.rs`, commit `9fdffca`) has fresh Windows binary (`BIN_FRESH=YES`), yet live browser interaction across `/api/*` routes and Phase 1 static export were not re-run in the handoff chat; verify end-to-end in a browser (and confirm `cargo test --workspace` passes on push).
 
 - 2026-12-13: gap: a --trust review queued at this checkpoint's first commit (9ecb313) listed only that commit when the user answered it, yet merged and pushed three (ec80e69, a288a9c, 9ecb313); the list the user decides on should be built when they answer, not when the review is queued.
