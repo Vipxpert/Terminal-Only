@@ -3,6 +3,7 @@
 
 use super::pyutil::*;
 use super::stubs::*;
+use super::treepage::flush_session_tree;
 use super::{LOCK_DEPTH, TREE_PENDING};
 use crate::engine::common::*;
 use serde_json::{json, Value};

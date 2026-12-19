@@ -76,7 +76,8 @@ pub fn desk_available() -> bool { unimplemented!("PORT-STUB r2 desk_available") 
 pub const DESK_TURN_QUIET_S: f64 = 180.0;
 
 // r2 pending
-pub fn flush_session_tree() { unimplemented!("PORT-STUB r2 flush_session_tree") }
+pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
+pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
 pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> bool { unimplemented!("PORT-STUB r2 scope_overlap") }
 pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
 pub fn literal_base(pattern: &str) -> String { unimplemented!("PORT-STUB r2 literal_base") }

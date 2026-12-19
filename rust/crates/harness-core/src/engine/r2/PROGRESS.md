@@ -9,7 +9,10 @@ Done:
 - 7560-7759 advisor territory, tree_link, wait_inbox, advisor_for, contract files, held_paths (advisors.rs)
 - 7792-7905 contract pins/ops/directive/--contract-close, foot_contracts/advisor, recent_milestones, session_describe (contracts.rs)
 - 7906-7990 footer session-group rules (footlines.rs): Python's @footer_rule decorators are register_footer_rules_r2(), which main must call once at startup; renderers return Value (String, or Array for a list)
-- 7992-8178 LENT/BORROWING/MILESTONES/OTHER SESSIONS rules (register_footer_rules_r2b, call after r2) and session_tree* (sessiontree.rs); next: SESSION_TREE_PAGE_HEAD at 8179
+- 7992-8178 LENT/BORROWING/MILESTONES/OTHER SESSIONS rules (register_footer_rules_r2b, call after r2) and session_tree* (sessiontree.rs)
+- 8179-8545 tree page template (session_tree_head.txt / session_tree_js.txt copied verbatim, include_str!), write_session_tree, logo, session_tree_after_save, request/flush_session_tree, purge_closed_contracts, sessions_tree_listing, print_sessions, SESSIONS_SHOWN (treepage.rs)
+  - LEADER: Python's save_json calls session_tree_after_save(path, obj) after every save; common::save_json has no such hook, so it must be wired where save_json is reached
+  - webbrowser.open is cmd start / open / xdg-open
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
