@@ -130,6 +130,9 @@ mod tests {
         let w = json!({"state": "paused"});
         assert_eq!(swarm_watch_status(&w, "/no/dir", &json!({})), "paused by its leader");
         let w = json!({"state": "running", "started": 100.0, "git_dir": "/no/dir"});
-        assert_eq!(swarm_pace_line(&w, Some(160.0)), "idle: its run ended; waits for a leader message (60s)".to_string() + "; no script finished yet, 60s after it started (a first script, the handshake, can take a minute or more)");
+        // Comment: swarm_watch_status reads the real clock (as Python's does), so only the pace part depends on now_t
+        let line = swarm_pace_line(&w, Some(160.0));
+        assert!(line.starts_with("idle: its run ended; waits for a leader message ("));
+        assert!(line.ends_with("; no script finished yet, 60s after it started (a first script, the handshake, can take a minute or more)"));
     }
 }
