@@ -3,6 +3,7 @@
 
 use super::desk::*;
 use super::deskact::*;
+use super::deskfeed::*;
 use super::deskguard::*;
 use super::deskopen::*;
 use super::deskproxy::*;

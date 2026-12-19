@@ -91,3 +91,5 @@ pub mod deskview;
 pub use deskview::*;
 pub mod deskact;
 pub use deskact::*;
+pub mod deskfeed;
+pub use deskfeed::*;
