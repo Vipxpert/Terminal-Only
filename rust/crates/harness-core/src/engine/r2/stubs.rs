@@ -70,13 +70,10 @@ pub static GLOSSARY: LazyLock<serde_json::Value> = LazyLock::new(|| unimplemente
 pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 session_role") }
 
 // r2 pending (desk, harness.py 9841-12263)
-pub fn desk_chat_state(name: &str) -> Option<(String, f64)> { unimplemented!("PORT-STUB r2 desk_chat_state") }
-pub const DESK_TURN_QUIET_S: f64 = 180.0;
 
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
-pub fn no_real_tabs() -> bool { unimplemented!("PORT-STUB r2 no_real_tabs") }
 
 // r4 (swarm)
 pub fn trust_for(session: &str) -> serde_json::Value { unimplemented!("PORT-STUB r4 trust_for") }

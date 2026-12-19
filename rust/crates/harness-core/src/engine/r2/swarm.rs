@@ -1,6 +1,7 @@
 // /port-r2/rust/crates/harness-core/src/engine/r2/swarm.rs
 // harness.py 9439-9706: the swarm roster path, stopping a worker, the gate and worktree for a new worker, lean host flags, and opening tabs and watchers on Windows.
 
+use super::deskalert::no_real_tabs;
 use super::deskproxy::wt_hidden_pids;
 use super::pyutil::*;
 use super::state::*;

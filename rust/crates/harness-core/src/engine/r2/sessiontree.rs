@@ -4,6 +4,7 @@
 use super::advisors::*;
 use super::contracts::*;
 use super::desk::*;
+use super::deskalert::{desk_chat_state, DESK_TURN_QUIET_S};
 use super::pyutil::*;
 use super::sessions::*;
 use super::stubs::*;

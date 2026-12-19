@@ -187,6 +187,8 @@ pub struct DeskCache {
     pub runs: HashMap<String, (Vec<String>, Vec<String>)>,
     pub prefs_mt: Option<Option<f64>>,
     pub prefs_guide: bool,
+    pub focus_mt: Option<Option<f64>>,
+    pub focus_on: bool,
 }
 
 fn mtime(p: &str) -> Option<f64> {
