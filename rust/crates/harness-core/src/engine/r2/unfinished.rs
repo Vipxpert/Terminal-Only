@@ -3,6 +3,7 @@
 
 use super::pyutil::*;
 use super::scopes::*;
+use super::swarm::swarm_path;
 use super::sessions::*;
 use super::stubs::*;
 use super::{CURRENT_SESSION, _DIRTY, _FOOT_CTX};

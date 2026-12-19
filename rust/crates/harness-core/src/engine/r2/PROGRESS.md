@@ -17,7 +17,8 @@ Done:
 - 8759-8955 wake_waiters, session_end_other_refusal, apply_scope_change (takes &mut P, returns Result for state_lock), note_waiting, ENDED_HOST (scopechange.rs)
 - 8956-9169 check_waiting (Result), own_scope_covers, _is_doc_commit_path, commit_order_warning, incoming_files, stray_file, guard_ops (Result), CLASH_RELAYS, unsettled_clashes, UNSETTLED CLASH rule (register_footer_rules_r2c, call after r2b), watch_other_scopes (ScopeWatch struct), report_scope_changes (guard.rs); show_state_if_missing / print_footer now return Result
 - 9170-9329 announce_scope_changes (Result), session_branch_mismatch, uncommitted_sessions, foreign_uncommitted, own_uncommitted, log_event (events.rs)
-- 9330-9437 hand_over_work, take_back_work, NEW_UNCLAIMED, machine_shell, first_script, SWARM_CAP, SWARM_PROMPT (a str.format template; fill by replacement) (delegate.rs); next: swarm_path at 9439
+- 9330-9437 hand_over_work, take_back_work, NEW_UNCLAIMED, machine_shell, first_script, SWARM_CAP, SWARM_PROMPT (a str.format template; fill by replacement) (delegate.rs)
+- 9439-9706 swarm_path, pid_alive (the later 9444 definition replaced the 6914 one in state.rs), pid_stop, swarm_gate, swarm_worktree (Err = Python's returned reason), swarm_worktree_remove, SWARM_LEAN, swarm_lean, desktop_shell_launch, _watch_pid_path, win_launch_tab (Launch enum; desk_show_window's STARTUPINFO not settable from std), SWARM_WATCH_GRACE_S, swarm_watch_waits, _watch_spawn (runs current_exe, not python harness.py), swarm_watch_open, _watch_pad, swarm_run_text (swarm.rs); next: swarm_history_text at 9707
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).

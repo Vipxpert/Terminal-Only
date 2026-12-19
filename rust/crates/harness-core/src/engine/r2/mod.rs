@@ -59,3 +59,5 @@ pub mod events;
 pub use events::*;
 pub mod delegate;
 pub use delegate::*;
+pub mod swarm;
+pub use swarm::*;

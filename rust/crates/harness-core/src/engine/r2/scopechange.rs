@@ -3,6 +3,7 @@
 
 use super::pyutil::*;
 use super::events::*;
+use super::swarm::swarm_path;
 use super::scopes::*;
 use super::sessions::*;
 use super::state::*;

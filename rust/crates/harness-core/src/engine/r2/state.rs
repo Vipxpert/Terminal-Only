@@ -246,32 +246,33 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
-/// True while a process with this id is running, checked without signalling it (on Windows os.kill would terminate it).
+/// Whether a process id still runs (a zombie, which a container's first process may never reap, counts as ended).
+// Comment: harness.py defines pid_alive twice (6914 and 9444); Python binds the later one at import, so this is the 9444 definition
 pub fn pid_alive(pid: i64) -> bool {
-    if pid <= 0 {
+    if pid == 0 {
         return false;
     }
-    #[cfg(windows)]
-    {
-        unsafe {
-            let h = win::OpenProcess(0x1000, 0, pid as u32);
-            if h.is_null() {
-                return false;
-            }
-            let mut code: u32 = 0;
-            let ok = win::GetExitCodeProcess(h, &mut code);
-            win::CloseHandle(h);
-            return ok != 0 && code == 259;
-        }
+    if cfg!(windows) {
+        let mut c = std::process::Command::new("tasklist");
+        c.args(["/FI", &format!("PID eq {pid}"), "/NH"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        let Some((_, out)) = run_timeout(&mut c, 30.0) else { return false };
+        let out = String::from_utf8_lossy(&out);
+        return regex::Regex::new(&format!(r"\b{pid}\b")).map(|r| r.is_match(&out)).unwrap_or(false);
     }
     #[cfg(unix)]
     {
         let r = unsafe { kill(pid as i32, 0) };
-        if r == 0 {
-            return true;
+        if r != 0 {
+            // ESRCH (3): ProcessLookupError; EPERM: PermissionError, it runs
+            return std::io::Error::last_os_error().raw_os_error() != Some(3);
         }
-        // ESRCH (3): no such process; EPERM and the rest: it exists
-        return std::io::Error::last_os_error().raw_os_error() != Some(3);
+        return match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(s) => match s.rsplit_once(')').map(|(_, t)| t).unwrap_or(&s).split_whitespace().next() {
+                Some(st) => st != "Z",
+                None => true,
+            },
+            Err(_) => true,
+        };
     }
     #[allow(unreachable_code)]
     true

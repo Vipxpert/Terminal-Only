@@ -310,6 +310,70 @@ pub fn py_str(v: &Value) -> String {
     }
 }
 
+/// subprocess.list2cmdline: one Windows command line from an argument list, quoted the way the MS C runtime reads it.
+pub fn list2cmdline(args: &[String]) -> String {
+    let mut out = String::new();
+    for arg in args {
+        let mut bs = String::new();
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let needquote = arg.contains(' ') || arg.contains('\t') || arg.is_empty();
+        if needquote {
+            out.push('"');
+        }
+        for c in arg.chars() {
+            match c {
+                '\\' => bs.push(c),
+                '"' => {
+                    out.push_str(&"\\".repeat(bs.len() * 2));
+                    bs.clear();
+                    out.push_str("\\\"");
+                }
+                _ => {
+                    out.push_str(&bs);
+                    bs.clear();
+                    out.push(c);
+                }
+            }
+        }
+        out.push_str(&bs);
+        if needquote {
+            out.push_str(&bs);
+            out.push('"');
+        }
+    }
+    out
+}
+
+/// subprocess.run(..., stdout=PIPE, timeout=secs): (status, stdout), or None when it could not start or ran past the timeout (then it is killed). The caller sets stdin and stderr.
+pub fn run_timeout(cmd: &mut std::process::Command, secs: f64) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+    use std::io::Read;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    let mut out = child.stdout.take();
+    let h = std::thread::spawn(move || {
+        let mut b = vec![];
+        if let Some(o) = out.as_mut() {
+            let _ = o.read_to_end(&mut b);
+        }
+        b
+    });
+    let t0 = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return Some((st, h.join().unwrap_or_default())),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if t0.elapsed().as_secs_f64() > secs {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A JSON list of strings as a Vec (empty for anything else).
 pub fn strs(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default()

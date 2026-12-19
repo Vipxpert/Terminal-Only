@@ -78,7 +78,15 @@ pub const DESK_TURN_QUIET_S: f64 = 180.0;
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
-pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
+pub fn desk_show_window() -> bool { unimplemented!("PORT-STUB r2 desk_show_window") }
+pub fn wt_hidden_pids(text: Option<&str>) -> Vec<i64> { unimplemented!("PORT-STUB r2 wt_hidden_pids") }
+pub fn no_real_tabs() -> bool { unimplemented!("PORT-STUB r2 no_real_tabs") }
+
+// r4 (swarm)
+pub fn trust_for(session: &str) -> serde_json::Value { unimplemented!("PORT-STUB r4 trust_for") }
+pub static CONFORMANCE_HOSTS: LazyLock<std::collections::BTreeMap<String, Vec<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CONFORMANCE_HOSTS"));
+pub static CODEX_LEAN: LazyLock<Vec<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CODEX_LEAN"));
+pub fn codex_mcp_ids() -> Vec<String> { unimplemented!("PORT-STUB r4 codex_mcp_ids") }
 
 // r1 / r4 (guard)
 pub static GIT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GIT_DIR"));
