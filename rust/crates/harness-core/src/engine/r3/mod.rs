@@ -35,3 +35,5 @@ pub mod peermsg;
 pub use peermsg::*;
 pub mod messages;
 pub use messages::*;
+pub mod waits;
+pub use waits::*;

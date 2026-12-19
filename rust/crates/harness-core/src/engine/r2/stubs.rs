@@ -29,15 +29,15 @@ pub fn footer_rule(rid: &str, signals: &[&str], render: fn(&str) -> serde_json::
 pub fn ctx(kind: &str, item: &str, status: &str, reason: &str) { unimplemented!("PORT-STUB r1 ctx") }
 
 // r3
-pub fn _format_wait_requirements(w: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 _format_wait_requirements") }
+pub use crate::engine::r3::_format_wait_requirements;
 pub fn gloss_due(key: &str) -> bool { unimplemented!("PORT-STUB r3 gloss_due") }
 pub fn session_is_watch_advisor(rec: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 session_is_watch_advisor") }
 pub fn session_roles(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Vec<String> { unimplemented!("PORT-STUB r3 session_roles") }
 pub fn session_has_advisor(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_has_advisor") }
-pub fn _wait_status(w: &serde_json::Value, me: &str) -> (bool, String) { unimplemented!("PORT-STUB r3 _wait_status") }
+pub use crate::engine::r3::_wait_status;
 pub fn session_owns_advisor_scope(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_owns_advisor_scope") }
 pub use crate::engine::r3::messages_path;
-pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Option<&str>) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r3 _new_replies_since") }
+pub use crate::engine::r3::_new_replies_since;
 pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
 pub fn trust_path() -> String { unimplemented!("PORT-STUB r3 trust_path") }
 pub fn trust_key() -> String { unimplemented!("PORT-STUB r3 trust_key") }
@@ -160,7 +160,7 @@ pub fn print_context_ledger() { unimplemented!("PORT-STUB r1 print_context_ledge
 pub static _FOOTER_GIT: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 _FOOTER_GIT"));
 
 // r3 / r4 (footer)
-pub fn print_wait_tail() { unimplemented!("PORT-STUB r3 print_wait_tail") }
+pub use crate::engine::r3::print_wait_tail;
 pub fn print_auto_line(state: &serde_json::Value) { unimplemented!("PORT-STUB r3 print_auto_line") }
 pub fn glossary_commit() { unimplemented!("PORT-STUB r3 glossary_commit") }
 pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }

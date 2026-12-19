@@ -14,6 +14,7 @@ pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 save_trust") }
 pub fn check_evidence(session: &str) -> Value { unimplemented!("PORT-STUB r3 check_evidence") }
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
+pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
 pub fn brief_gaps(brief: &str) -> Vec<String> { unimplemented!("PORT-STUB r3 brief_gaps") }
 /// (name, limit, blurb) per role.
 pub fn l1_roles(rules_text: Option<&str>) -> Vec<(String, Value, String)> { unimplemented!("PORT-STUB r3 l1_roles") }
