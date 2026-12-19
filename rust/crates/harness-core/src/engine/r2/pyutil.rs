@@ -1,0 +1,204 @@
+// /port-r2/rust/crates/harness-core/src/engine/r2/pyutil.rs
+// Python-semantics helpers for range r2: str lengths and slices in characters, truthiness of JSON values, os.path pieces.
+#![allow(dead_code)]
+
+use serde_json::Value;
+
+pub fn clen(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// s[:n] in Python (n counts characters).
+pub fn cprefix(s: &str, n: usize) -> &str {
+    match s.char_indices().nth(n) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
+/// bool(v) in Python.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+pub static NULL: Value = Value::Null;
+
+/// d.get(k) for a JSON value (Null when absent or not a dict).
+pub fn vget<'a>(v: &'a Value, k: &str) -> &'a Value {
+    v.get(k).unwrap_or(&NULL)
+}
+
+/// int(v) in Python, 0 where Python would raise.
+pub fn py_int(v: &Value) -> i64 {
+    match v {
+        Value::Bool(b) => *b as i64,
+        Value::Number(n) => n.as_i64().unwrap_or_else(|| n.as_f64().unwrap_or(0.0).trunc() as i64),
+        Value::String(s) => s.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// float(v) in Python, 0.0 where Python would raise.
+pub fn py_float(v: &Value) -> f64 {
+    match v {
+        Value::Bool(b) => *b as i64 as f64,
+        Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        Value::String(s) => s.trim().parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// str(v) in Python for a JSON value.
+pub fn vstr(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(b) => if *b { "True".into() } else { "False".into() },
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `str(v or "")`: the text of a value, or "" when it is falsy.
+pub fn vtext(v: &Value) -> String {
+    if truthy(v) { vstr(v) } else { String::new() }
+}
+
+pub const SEP: char = std::path::MAIN_SEPARATOR;
+
+fn is_sep(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
+fn is_abs(p: &str) -> bool {
+    if cfg!(windows) {
+        p.starts_with('/') || p.starts_with('\\') || (p.len() >= 2 && p.as_bytes()[1] == b':')
+    } else {
+        p.starts_with('/')
+    }
+}
+
+/// os.path.join.
+pub fn join(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i == 0 || is_abs(p) {
+            out = p.to_string();
+        } else if out.is_empty() || out.ends_with(is_sep) {
+            out.push_str(p);
+        } else {
+            out.push(SEP);
+            out.push_str(p);
+        }
+    }
+    out
+}
+
+/// os.path.basename.
+pub fn basename(p: &str) -> &str {
+    match p.rfind(is_sep) {
+        Some(i) => &p[i + 1..],
+        None => p,
+    }
+}
+
+/// os.path.dirname.
+pub fn dirname(p: &str) -> String {
+    match p.rfind(is_sep) {
+        Some(i) => {
+            let head = &p[..i + 1];
+            let t = head.trim_end_matches(is_sep);
+            if t.is_empty() { head.to_string() } else { t.to_string() }
+        }
+        None => String::new(),
+    }
+}
+
+/// os.path.abspath.
+pub fn abspath(p: &str) -> String {
+    std::path::absolute(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string())
+}
+
+pub fn isfile(p: &str) -> bool {
+    std::path::Path::new(p).is_file()
+}
+
+pub fn isdir(p: &str) -> bool {
+    std::path::Path::new(p).is_dir()
+}
+
+/// os.makedirs(p, exist_ok=True), errors ignored.
+pub fn makedirs(p: &str) {
+    let _ = std::fs::create_dir_all(p);
+}
+
+/// os.environ.get(name).
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// `os.environ.get(name) or ""`.
+pub fn env_or(name: &str) -> String {
+    env(name).unwrap_or_default()
+}
+
+/// str.splitlines(keepends) with Python's line boundaries.
+pub fn splitlines_keep(s: &str, keepends: bool) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let brk = matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        if brk {
+            let mut end = i + c.len_utf8();
+            if c == '\r' {
+                if let Some(&(j, '\n')) = it.peek() {
+                    end = j + 1;
+                    it.next();
+                }
+            }
+            out.push(if keepends { &s[start..end] } else { &s[start..i] });
+            start = end;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+pub fn splitlines(s: &str) -> Vec<&str> {
+    splitlines_keep(s, false)
+}
+
+/// The text of a Python float with %.Nf.
+pub fn fmt_f(v: f64, n: usize) -> String {
+    format!("{:.*}", n, v)
+}
+
+/// repr() of a Python str (the quoting Python picks, backslashes doubled).
+pub fn py_repr(s: &str) -> String {
+    let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let mut out = String::new();
+    out.push(q);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == q => { out.push('\\'); out.push(c); }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push(q);
+    out
+}

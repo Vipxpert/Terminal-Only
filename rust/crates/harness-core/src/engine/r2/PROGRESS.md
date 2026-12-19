@@ -1,0 +1,13 @@
+# Range r2 progress (harness.py 6634-13263)
+
+Done:
+- 6634-6771 output paging (output.rs)
+- 6772-6990 runs, locks, numbers, state, pid, inflight (state.rs)
+
+Uncertain / notes for the leader:
+- atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
+- state_lock / home_lock / file_lock take `by` (Python read the caller's name from sys._getframe(2)).
+- Python exceptions (RuntimeError from file_lock) are Err(String).
+- pyutil.rs holds small Python-semantics helpers (char lengths, truthiness, os.path); not re-exported.
+
+Stubs (other ranges) are in stubs.rs; lines marked "r2 pending" are this range's own functions not ported yet.
