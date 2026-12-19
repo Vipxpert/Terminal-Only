@@ -355,6 +355,21 @@ pub fn desk_recommend(_p: &Value, _args: &str) {
     unimplemented!("PORT-STUB r2 desk_recommend")
 }
 
+// Comment: harness.py L4367, later in r1 itself; -> (the argument without its depth, the depth or 0)
+pub fn split_depth(_arg: &str) -> (String, usize) {
+    unimplemented!("PORT-STUB r1 split_depth")
+}
+
+// Comment: harness.py L4464, later in r1 itself
+pub fn within_depth(_rel: &str, _base: &str, _depth: usize) -> bool {
+    unimplemented!("PORT-STUB r1 within_depth")
+}
+
+// Comment: harness.py print_call_sites, later in r1 itself
+pub fn print_call_sites(_leaf: &str) {
+    unimplemented!("PORT-STUB r1 print_call_sites")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")
