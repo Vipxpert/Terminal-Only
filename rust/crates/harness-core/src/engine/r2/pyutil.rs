@@ -4,6 +4,93 @@
 
 use serde_json::Value;
 
+/// Python's shlex.split(s, posix=posix) (comments off, whitespace_split on); Err carries the ValueError text.
+pub fn shlex_split(s: &str, posix: bool) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = s.chars().collect();
+    let ws = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let mut i = 0;
+    let mut out = vec![];
+    loop {
+        let mut token = String::new();
+        let mut quoted = false;
+        let mut state = ' ';
+        let mut esc_state = 'a';
+        loop {
+            let c = chars.get(i).copied();
+            if c.is_some() {
+                i += 1;
+            }
+            match state {
+                ' ' => match c {
+                    None => break,
+                    Some(ch) if ws(ch) => {
+                        if !token.is_empty() || (posix && quoted) {
+                            break;
+                        }
+                    }
+                    Some('\\') if posix => {
+                        esc_state = 'a';
+                        state = '\\';
+                    }
+                    Some(q @ ('\'' | '"')) => {
+                        if !posix {
+                            token.push(q);
+                        }
+                        state = q;
+                    }
+                    Some(ch) => {
+                        token.push(ch);
+                        state = 'a';
+                    }
+                },
+                'a' => match c {
+                    None => break,
+                    Some(ch) if ws(ch) => {
+                        state = ' ';
+                        if !token.is_empty() || (posix && quoted) {
+                            break;
+                        }
+                    }
+                    Some(q @ ('\'' | '"')) if posix => state = q,
+                    Some('\\') if posix => {
+                        esc_state = 'a';
+                        state = '\\';
+                    }
+                    Some(ch) => token.push(ch),
+                },
+                '\\' => {
+                    let Some(ch) = c else { return Err("No escaped character".into()) };
+                    if (esc_state == '\'' || esc_state == '"') && ch != '\\' && ch != esc_state {
+                        token.push('\\');
+                    }
+                    token.push(ch);
+                    state = esc_state;
+                }
+                q => {
+                    quoted = true;
+                    let Some(ch) = c else { return Err("No closing quotation".into()) };
+                    if ch == q {
+                        if !posix {
+                            token.push(ch);
+                            break;
+                        }
+                        state = 'a';
+                    } else if posix && ch == '\\' && q == '"' {
+                        esc_state = q;
+                        state = '\\';
+                    } else {
+                        token.push(ch);
+                    }
+                }
+            }
+        }
+        if token.is_empty() && !(posix && quoted) {
+            return Ok(out);
+        }
+        out.push(token);
+    }
+}
+
 pub fn clen(s: &str) -> usize {
     s.chars().count()
 }

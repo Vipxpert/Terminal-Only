@@ -128,7 +128,20 @@ pub fn desk_proxy_call(session: Option<&str>, payload: &Value, wait_secs: f64) -
 /// subprocess.run(args, stdout=PIPE, stderr=STDOUT, timeout=secs): Ok(Some((rc, output))), Ok(None) on timeout.
 // Comment (workaround): std cannot point stderr at the stdout pipe, so stderr is read apart and appended after stdout
 fn run_merged_timeout(args: &[String], secs: f64) -> std::io::Result<Option<(i64, Vec<u8>)>> {
-    let mut child = Command::new(&args[0]).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    run_merged_in(args, secs, None, None)
+}
+
+/// run_merged_timeout with a whole environment (env) and a working folder (cwd).
+pub(crate) fn run_merged_in(args: &[String], secs: f64, env: Option<&HashMap<String, String>>, cwd: Option<&str>) -> std::io::Result<Option<(i64, Vec<u8>)>> {
+    let mut c = Command::new(&args[0]);
+    c.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(e) = env {
+        c.env_clear().envs(e);
+    }
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
+    let mut child = c.spawn()?;
     let reader = |r: Option<Box<dyn Read + Send>>| std::thread::spawn(move || { let mut b = vec![]; if let Some(mut r) = r { let _ = r.read_to_end(&mut b); } b });
     let ho = reader(child.stdout.take().map(|x| Box::new(x) as Box<dyn Read + Send>));
     let he = reader(child.stderr.take().map(|x| Box::new(x) as Box<dyn Read + Send>));

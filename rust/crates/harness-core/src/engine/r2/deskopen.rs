@@ -3,6 +3,7 @@
 
 use super::desk::*;
 use super::deskproxy::*;
+use super::deskreview::*;
 use super::pyutil::*;
 use super::scopes::*;
 use super::state::*;
