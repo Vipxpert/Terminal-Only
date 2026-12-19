@@ -2714,6 +2714,210 @@
     "none": "no @RUN since its last edit (GC-2323)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#github_api_base\tport-r1": {
+   "path": "harness.py#github_api_base",
+   "verdict": "ported",
+   "note": "engine r1/ci.rs",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713316.9179173,
+   "inventory": {
+    "harness.py#github_api_base": "78958f8c11242778fd541c59a2517449caa65081"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#github_token\tport-r1": {
+   "path": "harness.py#github_token",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713316.9694948,
+   "inventory": {
+    "harness.py#github_token": "4bc3bd10138623abe1380cd54eec0caaccb5f68a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#github_get\tport-r1": {
+   "path": "harness.py#github_get",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; headers and the token guard ported, the HTTPS request is unimplemented (no HTTP client among the allowed crates)",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.0159621,
+   "inventory": {
+    "harness.py#github_get": "56517f2ebd31acf36b9dd1e91df9645be1eba1d7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_gh_ask\tport-r1": {
+   "path": "harness.py#ci_gh_ask",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.0610862,
+   "inventory": {
+    "harness.py#ci_gh_ask": "e6b82614846abdbac98aba9345c2fa936454f109"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_rest_asker\tport-r1": {
+   "path": "harness.py#ci_rest_asker",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; trait object RestAsker, waits on github_get",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.107477,
+   "inventory": {
+    "harness.py#ci_rest_asker": "ac4be09ed2b69668e6869cad6a897f28af763f5a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_checks\tport-r1": {
+   "path": "harness.py#ci_checks",
+   "verdict": "ported",
+   "note": "engine r1/ci.rs; compared with harness.py on a fake answer",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.1527412,
+   "inventory": {
+    "harness.py#ci_checks": "5851956a15617baa81de17cfb890bc2fdb533652"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_push_workflows\tport-r1": {
+   "path": "harness.py#ci_push_workflows",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.197678,
+   "inventory": {
+    "harness.py#ci_push_workflows": "858b5b7e6853e1f29d5ae2bcb441e58b846632ba"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_live_workflows\tport-r1": {
+   "path": "harness.py#ci_live_workflows",
+   "verdict": "ported",
+   "note": "engine r1/ci.rs; compared with harness.py (return value)",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.2410216,
+   "inventory": {
+    "harness.py#ci_live_workflows": "e6b9220ac9d46ccf484ceb5c38fa02b30a6e3a11"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_none_text\tport-r1": {
+   "path": "harness.py#ci_none_text",
+   "verdict": "ported",
+   "note": "engine r1/ci.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.2796135,
+   "inventory": {
+    "harness.py#ci_none_text": "938c57bb370f033cb349b9bf1f8f645d8dd2cdce"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_first_ask\tport-r1": {
+   "path": "harness.py#ci_first_ask",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.3188772,
+   "inventory": {
+    "harness.py#ci_first_ask": "baff02ed645a9b9aa9fee4ff451e84699689389d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_ci_key_wait\tport-r1": {
+   "path": "harness.py#_ci_key_wait",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; /dev/tty read non-blocking instead of select, untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.354704,
+   "inventory": {
+    "harness.py#_ci_key_wait": "502d8d7a7b6467940ac6ccaa25f144a8171bc956"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#ci_wait\tport-r1": {
+   "path": "harness.py#ci_wait",
+   "verdict": "partial",
+   "note": "engine r1/ci.rs; Ctrl+C ends the run instead of the wait (no signal crate), untested",
+   "session": "port-r1",
+   "script": "GCP-2326",
+   "time": 1797713317.3976717,
+   "inventory": {
+    "harness.py#ci_wait": "2ab2cdd2dd8bd0efaec4114779719d0f2d6e535f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2326)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
