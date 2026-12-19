@@ -3065,6 +3065,27 @@
     "fp": "f4f3e7679cb4f35390c8c57c1b69817339badb7c"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_git_ops\tport-r1": {
+   "path": "harness.py#run_git_ops",
+   "verdict": "partial",
+   "note": "engine r1/git_ops.rs; refusal paths tested; r2/r3 session and desk stubs, commit path untested",
+   "session": "port-r1",
+   "script": "GCP-2349",
+   "time": 1797713894.0595136,
+   "inventory": {
+    "harness.py#run_git_ops": "75ed8b4cc6e1791a527db3f3faedbfe50ea5eb8f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::git_ops",
+    "exit": 0,
+    "at": "GCP-2349",
+    "num": 2349,
+    "fp": "62e61d5c6d1167c3fa9b61df11ed57b45a7481c9"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
