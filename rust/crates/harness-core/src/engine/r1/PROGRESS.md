@@ -9,11 +9,13 @@ Done:
 - L311-602 Stage: Scope resolution -> scope.rs (JS_METHOD and BRACE_METHOD lookarounds by hand; def_info and block_bounds checked line by line against harness.py by a differential test)
 - L603-813 Stage: Matching -> matching.rs
 - L815-901 Stage: Syntax checks and rollback -> checks.rs (pre-images as PreImage)
+- L903-1336 Stage: Payload parser (DIRECTIVES, DEBUG_SKELETON, parse_payload) -> payload.rs; P is a JSON object (tuples as arrays, the 'seen' set as an array); a differential test compares it with harness.py's P key by key
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
 Stubs (stubs.rs, private): sessions_path, session_tree_after_save, run_project_checks (r2), CURRENT_SESSION (r2 global);
-print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around (r1 L4914, until ported).
+print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around, _tree_norm_key (r1 L4914, L5020, until ported);
+agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)).
 
 Skipped: none
 

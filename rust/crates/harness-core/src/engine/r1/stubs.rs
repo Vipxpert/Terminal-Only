@@ -32,3 +32,18 @@ pub fn scope_around(_rel: &str, _lines: &[String], _a: usize, _b: usize, _lo: us
 pub fn run_project_checks(_changed: &[String], _status: &mut super::odict::ODict<String>, _rolled: &mut std::collections::HashSet<String>) {
     unimplemented!("PORT-STUB r2 run_project_checks")
 }
+
+// Comment: harness.py L5020, later in r1 itself
+pub fn _tree_norm_key(_head: &str) -> String {
+    unimplemented!("PORT-STUB r1 _tree_norm_key")
+}
+
+// Comment: harness.py L17903 (r3)
+pub fn agent_mode() -> bool {
+    unimplemented!("PORT-STUB r3 agent_mode")
+}
+
+// Comment: harness.py L22278 (r4); -> (who, text, own)
+pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
+    unimplemented!("PORT-STUB r4 note_audience")
+}
