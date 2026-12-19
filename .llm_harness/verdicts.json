@@ -4556,6 +4556,342 @@
     "fp": "898b24628734dd9559df2167df450c5593709f65"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_watch_close\tport-r2": {
+   "path": "harness.py#desk_watch_close",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; Windows FFI not compiled in tests",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712917.9810789,
+   "inventory": {
+    "harness.py#desk_watch_close": "dec4a65bb50e08539da52e92f23bc09a33928da5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_mark_answer\tport-r2": {
+   "path": "harness.py#desk_mark_answer",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.0160584,
+   "inventory": {
+    "harness.py#desk_mark_answer": "e08fec89faf165a3b23ac0406c76555003a02e1f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_answer_label\tport-r2": {
+   "path": "harness.py#desk_answer_label",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.05147,
+   "inventory": {
+    "harness.py#desk_answer_label": "7e6f93951aa7d702affe0f8979c4f2f3faeb9a9f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_key_too_soon\tport-r2": {
+   "path": "harness.py#desk_key_too_soon",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.0864573,
+   "inventory": {
+    "harness.py#desk_key_too_soon": "bca25ac8772e1d7210701cb6bd29aba8f9d3c94d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_too_soon_reason\tport-r2": {
+   "path": "harness.py#desk_too_soon_reason",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.1216376,
+   "inventory": {
+    "harness.py#desk_too_soon_reason": "bd8764af5725af87d49f56029ac29faccea7fed0"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_in_front\tport-r2": {
+   "path": "harness.py#desk_in_front",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; Windows FFI not compiled in tests",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.154211,
+   "inventory": {
+    "harness.py#desk_in_front": "7d64d15bb07c1b3cede72187d35d705502ea69b6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_front_is_mine\tport-r2": {
+   "path": "harness.py#desk_front_is_mine",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; desk_title_names stub",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.1871855,
+   "inventory": {
+    "harness.py#desk_front_is_mine": "d34fc75b3eccc69e36a5abd987a26cb1b82f0913"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_answer_context\tport-r2": {
+   "path": "harness.py#desk_answer_context",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; Windows titles untested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.2199132,
+   "inventory": {
+    "harness.py#desk_answer_context": "9de3bdacd68cf3a1190956fc708ea4b9506f8195"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_retry_fits\tport-r2": {
+   "path": "harness.py#desk_retry_fits",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.2533207,
+   "inventory": {
+    "harness.py#desk_retry_fits": "e07e4f791bf7adfed9bb8af751003803b6435c9a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#ps_quote_problem\tport-r2": {
+   "path": "harness.py#ps_quote_problem",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.288407,
+   "inventory": {
+    "harness.py#ps_quote_problem": "289a99a0a4e5339d339c92a387fda8c5d95324a1"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_needs_console\tport-r2": {
+   "path": "harness.py#desk_needs_console",
+   "verdict": "ported",
+   "note": "engine/r2/deskguard.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.3266382,
+   "inventory": {
+    "harness.py#desk_needs_console": "a1add3e8d3ec310194501482b1dea171837e9a70"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_put\tport-r2": {
+   "path": "harness.py#desk_put",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.3626206,
+   "inventory": {
+    "harness.py#desk_put": "1ef6c16199da8ae69acb5a5e2e41bd1094f78d14"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_take_back\tport-r2": {
+   "path": "harness.py#desk_take_back",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested, io error text differs",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.4018385,
+   "inventory": {
+    "harness.py#desk_take_back": "74cae0bffe9a4ea3f79f22db919da62ece762773"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_run_cmd\tport-r2": {
+   "path": "harness.py#desk_run_cmd",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.4377718,
+   "inventory": {
+    "harness.py#desk_run_cmd": "1bac6b63bb9d419fef0e2659f45b606c36b98486"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_send_run\tport-r2": {
+   "path": "harness.py#desk_send_run",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.4728315,
+   "inventory": {
+    "harness.py#desk_send_run": "a75fce845716365472ed5aac3782b22c2c34a560"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_note_cancel\tport-r2": {
+   "path": "harness.py#desk_note_cancel",
+   "verdict": "partial",
+   "note": "engine/r2/deskguard.rs; untested, returns Result for home_lock",
+   "session": "port-r2",
+   "script": "S-2312",
+   "time": 1797712918.5068917,
+   "inventory": {
+    "harness.py#desk_note_cancel": "e31a1cc7d365a657db04c2626c33a179da712507"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 > /tmp/r2t.log 2>&1; rc=$?; grep -E",
+    "exit": 0,
+    "at": "S-2311",
+    "num": 2311,
+    "fp": "bd28144da286cbb113b7b7313e35f17309e28f41"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
