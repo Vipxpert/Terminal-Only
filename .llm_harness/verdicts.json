@@ -3716,6 +3716,69 @@
     "fp": "2f61c128de10a6fb1f3f965fb980018f9c835ee9"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_source_writes\tport-r1": {
+   "path": "harness.py#run_source_writes",
+   "verdict": "ported",
+   "note": "engine r1/run.rs; compared with harness.py (lookarounds emulated)",
+   "session": "port-r1",
+   "script": "GP-2383",
+   "time": 1797714498.909482,
+   "inventory": {
+    "harness.py#run_source_writes": "8bbdbce1d7ce5f870f3228bc9ed7e026dee98be4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1",
+    "exit": 0,
+    "at": "CRP-2382",
+    "num": 2382,
+    "fp": "5868602c4d882d7d7d30be7683c55389435a7f45"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_run_banner\tport-r1": {
+   "path": "harness.py#_run_banner",
+   "verdict": "ported",
+   "note": "engine r1/run.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GP-2383",
+   "time": 1797714498.9410546,
+   "inventory": {
+    "harness.py#_run_banner": "c99c6181b6d114c96b8955d5c6bb1a0b938dc094"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1",
+    "exit": 0,
+    "at": "CRP-2382",
+    "num": 2382,
+    "fp": "5868602c4d882d7d7d30be7683c55389435a7f45"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#kill_tree\tport-r1": {
+   "path": "harness.py#kill_tree",
+   "verdict": "partial",
+   "note": "engine r1/run.rs; killpg via the C runtime; untested",
+   "session": "port-r1",
+   "script": "GP-2383",
+   "time": 1797714498.9709463,
+   "inventory": {
+    "harness.py#kill_tree": "82cadcbd4f1dc3d2f4ca422bbafad69971a8cde2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1",
+    "exit": 0,
+    "at": "CRP-2382",
+    "num": 2382,
+    "fp": "5868602c4d882d7d7d30be7683c55389435a7f45"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
