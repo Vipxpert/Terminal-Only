@@ -43,3 +43,5 @@ pub mod user_runs;
 pub use user_runs::*;
 pub mod footer_more;
 pub use footer_more::*;
+pub mod ci;
+pub use ci::*;
