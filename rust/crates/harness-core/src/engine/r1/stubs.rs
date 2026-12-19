@@ -106,6 +106,51 @@ pub fn kb_touch(_rels: &[String]) {
 // Comment: module global CURRENT_SCRIPT, set while a script runs (not assigned at module level in harness.py)
 pub static CURRENT_SCRIPT: Mutex<Option<String>> = Mutex::new(None);
 
+// Comment: harness.py L6827 (r2); the cross-process lock is held while the returned guard lives
+pub fn state_lock() -> Box<dyn std::any::Any> {
+    unimplemented!("PORT-STUB r2 state_lock")
+}
+
+// Comment: harness.py L7217 (r2)
+pub fn chat_link(_name: &str) -> String {
+    unimplemented!("PORT-STUB r2 chat_link")
+}
+
+// Comment: harness.py L8574 (r2)
+pub fn path_in(_path: &str, _pattern: &str) -> bool {
+    unimplemented!("PORT-STUB r2 path_in")
+}
+
+// Comment: harness.py L8746 (r2); -> (holder, the rest of Python's tuple)
+pub fn scope_owner(_path: &str, _me: &str, _op: Option<&str>) -> (Option<String>, Value) {
+    unimplemented!("PORT-STUB r2 scope_owner")
+}
+
+// Comment: harness.py L15657 (r3)
+pub fn content_fingerprint() -> Value {
+    unimplemented!("PORT-STUB r3 content_fingerprint")
+}
+
+// Comment: harness.py L17213 (r3)
+pub fn start_tty_focus(_resume: bool) {
+    unimplemented!("PORT-STUB r3 start_tty_focus")
+}
+
+// Comment: harness.py L17235 (r3)
+pub fn poll_tty_focus() {
+    unimplemented!("PORT-STUB r3 poll_tty_focus")
+}
+
+// Comment: harness.py L17255 (r3)
+pub fn stop_tty_focus(_keep_state: bool) {
+    unimplemented!("PORT-STUB r3 stop_tty_focus")
+}
+
+// Comment: r3 global TTY_FOCUS (harness.py L17201); r1 reads only TTY_FOCUS["active"]
+pub fn tty_focus_active() -> bool {
+    unimplemented!("PORT-STUB r3 TTY_FOCUS")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

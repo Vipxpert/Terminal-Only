@@ -12,6 +12,7 @@ Done:
 - L903-1336 Stage: Payload parser (DIRECTIVES, DEBUG_SKELETON, parse_payload) -> payload.rs; P is a JSON object (tuples as arrays, the 'seen' set as an array); a differential test compares it with harness.py's P key by key
 - L1338-1711 Stage: Executing file operations, first part (NEXT_STEPS, tree reminders, line-edit tips, removed definition/comment reports, resent_hint) -> fileops.rs; difflib.SequenceMatcher(autojunk=False).get_opcodes -> difflib.rs; the printed reports are built by *_lines / line_edit_tips functions and compared with harness.py's stdout
 - L1713-1956 execute_ops -> execute.rs (with the RUN_FAILED / FAIL_KINDS globals of L5895-5897); builds, untested until warn_stale_reads, tree_fix_file, tree_sync_branch, run_git (r1) and the r3/r4 report stubs are real
+- L1958-2213 Stage: Journal and undo -> journal.rs; its round-trip test (save_history, history_path, journal_entries, run_undo) is #[ignore] until r2's session_tree_after_save is real, since save_json calls it
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -19,7 +20,8 @@ Stubs (stubs.rs, private): sessions_path, session_tree_after_save, run_project_c
 print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around, _tree_norm_key (r1 L4914, L5020, until ported);
 agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)); tree_node_paths, tree_file_name (r1 L4927, L5495, until ported);
 session_write_limit, outside_paths (r3); warn_stale_reads, tree_fix_file, tree_sync_branch, run_git (r1, until ported);
-prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time).
+prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time);
+state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active (r3).
 
 Skipped: none
 
@@ -33,3 +35,5 @@ Uncertain:
 - sessions.json written by the tree reminders: serde_json sorts keys, Python keeps insertion order (same data, other byte order).
 - tree_txt_files: glob's '*.txt' matched with common::fnmatch; directories named *.txt are skipped (glob would list them and read_text fail).
 - execute_ops: Python's OSError on read/write/remove is a panic; st_mode on Windows rebuilt as CPython does (0o444/0o666 plus exec bits for .exe/.bat/.cmd/.com).
+- journal: a history entry's "files" are walked in serde_json's sorted key order, not the order they were written, so @UNDO prints files alphabetically.
+- ask_console: the prompt is written to CONOUT$ as UTF-8 bytes (Python's text mode uses the locale encoding); drain_console declares _kbhit/_getwch (Windows) and tcflush (unix) from the C runtime, as no allowed crate offers them.
