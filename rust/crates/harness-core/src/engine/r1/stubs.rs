@@ -78,10 +78,6 @@ pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[Strin
     unimplemented!("PORT-STUB r1 tree_sync_branch")
 }
 
-// Comment: harness.py L4594, later in r1 itself; stops a process and every child it started
-pub fn kill_tree(_proc: &mut std::process::Child) {
-    unimplemented!("PORT-STUB r1 kill_tree")
-}
 
 // Comment: harness.py solo_foreign_commits (solo mode, near solo_on L16199); -> [{"sha", "who", ...}]
 pub fn solo_foreign_commits() -> Vec<Value> {
@@ -368,6 +364,62 @@ pub fn verdict_changes(_v: &Value, _target: &str) -> (Vec<String>, Vec<String>, 
 // Comment: harness.py print_call_sites, later in r1 itself
 pub fn print_call_sites(_leaf: &str) {
     unimplemented!("PORT-STUB r1 print_call_sites")
+}
+
+// Comment: TRUSTED.get("sandbox"): the Docker sandbox a trusted chat's @RUN goes into (TRUSTED is a dict set at run time)
+pub fn trusted_sandbox() -> Option<Value> {
+    unimplemented!("PORT-STUB TRUSTED sandbox")
+}
+
+// Comment: harness.py L10872 (r2); why PowerShell would mangle this command, None when it would not
+pub fn ps_quote_problem(_cmd: &str) -> Option<String> {
+    unimplemented!("PORT-STUB r2 ps_quote_problem")
+}
+
+// Comment: harness.py L10974 (r2); True when the command went to the user's desk tab
+pub fn desk_send_run(_cmd: &str) -> bool {
+    unimplemented!("PORT-STUB r2 desk_send_run")
+}
+
+// Comment: harness.py L11285 / L11293 (r2); the console's CONOUT$ / CONIN$, None when there is none
+pub fn run_console_output() -> Option<std::fs::File> {
+    unimplemented!("PORT-STUB r2 run_console_output")
+}
+
+pub fn run_console_input() -> Option<std::fs::File> {
+    unimplemented!("PORT-STUB r2 run_console_input")
+}
+
+// Comment: harness.py L18625 (r3); return type guessed, run_command ignores it
+pub fn docker_run(_args: &[&str], _timeout: u64) -> (Option<i32>, String, String) {
+    unimplemented!("PORT-STUB r3 docker_run")
+}
+
+// Comment: harness.py L18763 / L18768 / L18774 (r3)
+pub fn dependency_command(_cmd: &str) -> bool {
+    unimplemented!("PORT-STUB r3 dependency_command")
+}
+
+pub fn sandbox_network(_sb: &Value, _on: bool) -> (bool, String) {
+    unimplemented!("PORT-STUB r3 sandbox_network")
+}
+
+pub fn sandbox_args(_sb: &Value, _cmd: &str, _timeout: Option<u64>) -> (Option<Vec<String>>, String) {
+    unimplemented!("PORT-STUB r3 sandbox_args")
+}
+
+// Comment: harness.py L19732 / L19740 (r3)
+pub fn unwrap_powershell(_cmd: &str) -> Option<String> {
+    unimplemented!("PORT-STUB r3 unwrap_powershell")
+}
+
+pub fn agent_run_args(_cmd: &str) -> (Option<Vec<String>>, String) {
+    unimplemented!("PORT-STUB r3 agent_run_args")
+}
+
+// Comment: harness.py L22624 (r4)
+pub fn harness_call(_shell: &str) -> String {
+    unimplemented!("PORT-STUB r4 harness_call")
 }
 
 // Comment: harness.py L22278 (r4); -> (who, text, own)
