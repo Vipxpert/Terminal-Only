@@ -146,6 +146,27 @@
     "fp": "bc878651e32daa9c572f76b0363100c0d7a7ca96"
    },
    "aim": "Rust native @SESSION, @UNCLAIM, @SPLIT and @SESSIONS write and read portable session files"
+  },
+  "harness.py#session_tree_data\tproj-advisor": {
+   "path": "harness.py#session_tree_data",
+   "verdict": "ported",
+   "note": "Ported to harness_desk::web::build_ui_state with merged Python/Rust stores, globset + advisor contract matching, and 4-column wrapped DAG positions",
+   "session": "proj-advisor",
+   "script": "CRNG-1969",
+   "time": 1797662109.4107869,
+   "inventory": {
+    "harness.py#session_tree_data": "cfe6c90b7480b331f7ab647852249d50ca2ad637"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "$ErrorActionPreference = 'Stop'",
+    "exit": 0,
+    "at": "CRNG-1969",
+    "num": 1969,
+    "fp": "88e0085df39e3e45645af370605ad46e8b3ce72a"
+   },
+   "aim": "Work directly on the modern-CLI web UI and CLI integration"
   }
  },
  "campaigns": {
