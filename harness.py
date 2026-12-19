@@ -15828,7 +15828,7 @@ GLOSSARY = {
     "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message, without asking the user first (each commit queues a --trust review in their desk tab by itself, and that review is their confirmation): each commit is a point they can return to",
     "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits; a command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to them as '@DESK --run <command>', never handed to them to type",
     "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
-    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only)",
+    "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only), or sends '@DESK --run' with that command when it is trusted or in auto-shell, since its @RUN then runs in the sandbox, where cmd.exe is not",
     "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line and pass on the --trust offer as the line names it (through @DESK when there is a desk), never move it yourself",
     "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
     "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",
@@ -24603,9 +24603,18 @@ def install_after_keep():
     # Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
     print("  installing the kept harness (this folder is where the installed harness comes from)...")
     rc = install_run(src)
-    if rc == 0:
+    # Comment (decision): 2026-12-19: five keeps in a row printed INSTALLED while the installed harness stayed older than the kept code (one run.cmd --install-only at the user's console then installed it), and run.cmd's own output never reaches the keep's, so success is judged by the installed files themselves
+    left = install_changes(src, os.path.dirname(SELF_PATH)) if rc == 0 else []
+    if rc == 0 and not left:
         _JUST_INSTALLED[:] = [os.path.dirname(SELF_PATH)]
-    print("INSTALLED: the next harness command runs the kept code%s" % (", starting with this keep's push" if rc == 0 and PUSH_PENDING else "") if rc == 0 else "  [NOT INSTALLED] the install exited %d; run run.cmd here (run.sh on Linux and macOS) to retry" % rc)
+        print("INSTALLED: the next harness command runs the kept code%s" % (", starting with this keep's push" if PUSH_PENDING else ""))
+    elif rc == 0:
+        print("  [NOT INSTALLED] the install exited 0, but %d installed file(s) still differ from this folder (%s%s), so the old harness keeps running: install at the console with %s here (a chat sends it as '@DESK --run %s')" % (len(left), ", ".join(left[:3]), ", ..." if len(left) > 3 else "", INSTALL_CMD, INSTALL_CMD))
+    else:
+        print("  [NOT INSTALLED] the install exited %d; run run.cmd here (run.sh on Linux and macOS) to retry" % rc)
+
+
+INSTALL_CMD = "cmd.exe /c .\\run.cmd --install-only" if os.name == "nt" else "sh run.sh --install-only"
 
 
 _JUST_INSTALLED = []
