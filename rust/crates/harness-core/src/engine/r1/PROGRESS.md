@@ -5,6 +5,8 @@ Done:
 - L52-77 apply_line_edits -> edits.rs
 - L79-205 Stage: IO helpers -> io.rs
 - L206-300 Stage: Line-1 header (project_name, ensure_line1_header, is_tree_file) -> header.rs
+- L302-309 sanitize_tree -> header.rs
+- L311-602 Stage: Scope resolution -> scope.rs (JS_METHOD and BRACE_METHOD lookarounds by hand; def_info and block_bounds checked line by line against harness.py by a differential test)
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
 Stubs (stubs.rs, private): sessions_path, session_tree_after_save (r2), CURRENT_SESSION (r2 global).

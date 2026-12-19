@@ -16,3 +16,5 @@ pub mod io;
 pub use io::*;
 pub mod header;
 pub use header::*;
+pub mod scope;
+pub use scope::*;

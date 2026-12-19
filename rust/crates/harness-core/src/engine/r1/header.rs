@@ -86,6 +86,19 @@ pub fn is_tree_file(rel: &str) -> bool {
     rel.starts_with("docs/trees/") && rel.ends_with(".txt")
 }
 
+static TREE_MID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^( *)\|-- +").unwrap());
+static TREE_END_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^( *)[\\`]-- +").unwrap());
+
+/// Tree files only: ASCII connectors -> box glyphs, vertical guide bars -> spaces.
+pub fn sanitize_tree(rel: &str, text: &str) -> String {
+    if !is_tree_file(rel) {
+        return text.to_string();
+    }
+    let t = TREE_MID_RE.replace_all(text, |c: &regex::Captures| format!("{}{}", &c[1], T_MID));
+    let t = TREE_END_RE.replace_all(&t, |c: &regex::Captures| format!("{}{}", &c[1], T_END));
+    t.replace(&format!("{}   ", T_BAR), "    ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +115,7 @@ mod tests {
         assert_eq!(ensure_line1_header("x.php", "plain"), ("plain".into(), "N/A"));
         assert_eq!(ensure_line1_header("x.md", "t"), ("t".into(), "N/A"));
         assert!(is_tree_file("docs/trees/tree_master.txt") && !is_tree_file("docs/tree.txt"));
+        let t = sanitize_tree("docs/trees/t.txt", "/p\n    |-- a.py\n    \\-- b.py\n\u{2502}   x");
+        assert_eq!(t, format!("/p\n    {}a.py\n    {}b.py\n    x", T_MID, T_END));
     }
 }
