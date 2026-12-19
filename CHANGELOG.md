@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): `@UNSEND` of a message its reader already read ends the sender's own wait on it at once, so the chat is no longer held until BREAK; in a manual chat the terminal asks the user right there whether to take the message back too, instead of printing a command to type.
+
 - fix(tree): when a name has several nodes in the tree, `@TREE sync` matches the one with a written description, so `| prune` removes the bare line-range copies instead of the description, also for a `# Stage` line whose name holds parentheses.
 
 - fix(tree): `@TREE sync` no longer grows a branch on every run: same-named nested helpers (emit, walk, load) each match their own existing node, preferring the one under the same parent, and a `# Stage` comment node with parentheses in its name matches again.

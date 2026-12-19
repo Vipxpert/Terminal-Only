@@ -1445,6 +1445,7 @@
     ├── mark_messages_delivered() (L14207-L14221)
     ├── unsend_core() (L14223-L14315)
         └── pick() (L14571-L14582)
+    ├── end_own_wait() (Ends a session's own wait on messages it took back, read or not)
     ├── unsend_messages() (L14318-L14336)
     ├── unsend_cli() (L14339-L14348)
     ├── record_message() (L14351-L14376)

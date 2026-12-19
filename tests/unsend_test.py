@@ -48,8 +48,12 @@ check("the reader's next run shows no message", "first question" not in out, out
 run("@SESSION a\n@MESSAGE b | wait-less second question")
 mid2 = json.load(open(msg_path))["msgs"][-1]["id"]
 out = run("@SESSION b\n@LIST_DIR /")
+reg = json.load(open(reg_path))
+reg["a"]["waiting_msg"] = {"mids": [mid2], "targets": ["b"], "rule": "reply", "target_state": "reply", "started_at": 0, "session": "a"}
+json.dump(reg, open(reg_path, "w"))
 out = run("@SESSION a\n@UNSEND %s" % mid2)
 check("a message already read stays, and taking it back is left to the user", "[NOT UNSENT] [%s] was already read" % mid2 in out and "--unsend a %s" % mid2 in out and any(m["id"] == mid2 for m in json.load(open(msg_path))["msgs"]), out)
+check("but the sender's own wait on it ends at once, so its scripts are not held", "the wait on %s ended: you took it back" % mid2 in out and "waiting_msg" not in json.load(open(reg_path))["a"] and "WAITING NOW" not in out, out)
 p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--unsend", "a", mid2], env=env, capture_output=True, text=True, timeout=120)
 check("the user's --unsend takes back a read message", "[UNSENT] [%s] to b, already read" % mid2 in p.stdout and all(m["id"] != mid2 for m in json.load(open(msg_path))["msgs"]), p.stdout + p.stderr)
 out = run("@SESSION b\n@LIST_DIR /")

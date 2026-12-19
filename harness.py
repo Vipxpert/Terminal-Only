@@ -14647,20 +14647,26 @@ def unsend_core(me, args, force=False):
     if not taken and not kept and any(w.lower() in ("all", "last") for w in words):
         print("  [NOT UNSENT] you have no %smessage to take back" % ("" if force else "unread "))
     if gone:
-        with state_lock():
-            reg = load_json(sessions_path(), {})
-            cur = (reg.get(me) or {}).get("waiting_msg")
-            if cur and cur.get("mids"):
-                rest = [x for x in cur["mids"] if x.upper() not in gone]
-                if rest:
-                    cur["mids"] = rest
-                    reg[me]["waiting_msg"] = cur
-                    print("  [WAIT_MSG] still waiting on %s" % ", ".join(rest))
-                else:
-                    reg[me].pop("waiting_msg", None)
-                    print("  [WAIT_MSG] the wait on %s ended: its message was taken back" % ", ".join(cur["mids"]))
-                save_json(sessions_path(), reg)
+        end_own_wait(me, gone, "its message was taken back")
     return kept
+
+
+def end_own_wait(me, ids, why):
+    """End session me's own wait on the messages ids (upper-case ids), saying why; a wait on other messages stays."""
+    with state_lock():
+        reg = load_json(sessions_path(), {})
+        cur = (reg.get(me) or {}).get("waiting_msg")
+        if not (cur and cur.get("mids")) or not any(x.upper() in ids for x in cur["mids"]):
+            return
+        rest = [x for x in cur["mids"] if x.upper() not in ids]
+        if rest:
+            cur["mids"] = rest
+            reg[me]["waiting_msg"] = cur
+            print("  [WAIT_MSG] still waiting on %s" % ", ".join(rest))
+        else:
+            reg[me].pop("waiting_msg", None)
+            print("  [WAIT_MSG] the wait on %s ended: %s" % (", ".join(cur["mids"]), why))
+        save_json(sessions_path(), reg)
 
 
 def unsend_messages(P):
@@ -14678,8 +14684,17 @@ def unsend_messages(P):
     if not kept:
         return
     ids = ",".join(k[0] for k in kept)
+    # Comment (decision): 2026-12-19, proj-advisor: a chat that takes back a message its reader already read no longer wants the reply, so its own wait ends at once instead of holding every next script until BREAK; only taking the message from its reader waits for the user
+    end_own_wait(me, {k[0].upper() for k in kept}, "you took it back; its reader already read it, so the message itself stays with them unless the user agrees to take it back")
     if agent_mode() and desk_available():
         desk_send_cmd(P, "--unsend %s %s" % (me, ids))
+        return
+    # Comment (decision): N015/N031: in a manual chat the user is at this terminal, so the harness asks here instead of handing them a command to type
+    ans = ask_console("\nSession %s asks to take back %s, already read (%s).\n  What this is: the message is removed and its reader is told to disregard it.\nPress Enter or y to agree, or type n to leave it with its reader: " % (me, ids, "; ".join(k[1] for k in kept)))
+    if ans is not None and ans.strip().lower() in ("", "y", "yes"):
+        unsend_core(me, [ids], force=True)
+    elif ans is not None:
+        print("  [NOT UNSENT] the user left %s with its reader" % ids)
     else:
         print("  -> the user can take it back anyway, which tells its reader to disregard it: %s --workspace '%s' --unsend %s %s" % (harness_call("powershell" if os.name == "nt" else "sh"), os.getcwd(), me, ids))
 
