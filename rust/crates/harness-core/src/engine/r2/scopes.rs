@@ -4,6 +4,7 @@
 use super::pyutil::*;
 use super::sessions::*;
 use super::stubs::*;
+use super::guard::*;
 use super::treepage::*;
 use super::unfinished::*;
 use super::{CURRENT_PART, CURRENT_SESSION, SESSIONS_SHOWN};
@@ -13,15 +14,16 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 /// A run that ends early still shows its chat what a normal run ends with.
-pub fn show_state_if_missing() {
+pub fn show_state_if_missing() -> Result<(), String> {
     let cur = CURRENT_SESSION.lock().unwrap().clone();
-    let Some(cur) = cur.filter(|c| !c.is_empty()) else { return };
+    let Some(cur) = cur.filter(|c| !c.is_empty()) else { return Ok(()) };
     if SESSIONS_SHOWN.load(Ordering::SeqCst) {
-        return;
+        return Ok(());
     }
-    check_waiting(&cur, false);
-    announce_scope_changes(&cur, false);
+    check_waiting(&cur, false)?;
+    announce_scope_changes(&cur, false)?;
     print_sessions(Some(&cur), false);
+    Ok(())
 }
 
 /// Name the script's session (and part) for the footer before anything can end the run.
@@ -30,9 +32,9 @@ pub fn name_session(p: &Value) {
     *CURRENT_PART.lock().unwrap() = vget(p, "part").as_str().map(String::from);
 }
 
-pub fn print_footer(state: &Value) -> Value {
+pub fn print_footer(state: &Value) -> Result<Value, String> {
     // Comment (decision): every early exit ends with print_footer, while a normal run prints the session state before it; the flag set by print_sessions keeps a normal run from printing it twice
-    show_state_if_missing();
+    show_state_if_missing()?;
     *_FOOTER_GIT.lock().unwrap() = Some(json!({}));
     let result = print_footer_body(state);
     cases_auto_open(state);
@@ -42,7 +44,7 @@ pub fn print_footer(state: &Value) -> Value {
     print_context_ledger();
     glossary_commit();
     *_FOOTER_GIT.lock().unwrap() = None;
-    result
+    Ok(result)
 }
 
 pub fn events_path() -> String {

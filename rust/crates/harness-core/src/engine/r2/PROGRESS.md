@@ -14,7 +14,8 @@ Done:
   - LEADER: Python's save_json calls session_tree_after_save(path, obj) after every save; common::save_json has no such hook, so it must be wired where save_json is reached
   - webbrowser.open is cmd start / open / xdg-open
 - 8546-8759 show_state_if_missing, name_session (CURRENT_PART), print_footer, path_in, literal_base, scope_item, touches_symbol, sym_range, auto_commit_memory, spaced_entry_problem (py_glob in pyutil), scope_overlap (returns the pairs, as Python), granted, scope_lapsed, scope_owner (scopes.rs)
-- 8759-8955 wake_waiters, session_end_other_refusal, apply_scope_change (takes &mut P, returns Result for state_lock), note_waiting, ENDED_HOST (scopechange.rs); next: check_waiting at 8956
+- 8759-8955 wake_waiters, session_end_other_refusal, apply_scope_change (takes &mut P, returns Result for state_lock), note_waiting, ENDED_HOST (scopechange.rs)
+- 8956-9169 check_waiting (Result), own_scope_covers, _is_doc_commit_path, commit_order_warning, incoming_files, stray_file, guard_ops (Result), CLASH_RELAYS, unsettled_clashes, UNSETTLED CLASH rule (register_footer_rules_r2c, call after r2b), watch_other_scopes (ScopeWatch struct), report_scope_changes (guard.rs); show_state_if_missing / print_footer now return Result; next: announce_scope_changes at 9170
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).

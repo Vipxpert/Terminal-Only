@@ -13,15 +13,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-/// Python's str(x) for JSON values: a string as it is, None / True / False and numbers as Python spells them (lists and dicts approximate, as JSON).
-fn py_str(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".to_string(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
-        _ => v.to_string(),
-    }
-}
 
 /// Python's `a or b`.
 fn por<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
@@ -36,9 +27,6 @@ fn partition<'a>(s: &'a str, sep: &str) -> (&'a str, &'a str) {
     }
 }
 
-fn strs(v: &Value) -> Vec<String> {
-    v.as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default()
-}
 
 fn push_event(log: &mut Value, mut e: Value) {
     let seq = py_int(vget(log, "seq")) + 1;

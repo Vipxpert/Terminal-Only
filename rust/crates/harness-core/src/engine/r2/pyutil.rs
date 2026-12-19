@@ -300,6 +300,21 @@ pub fn fmt_f(v: f64, n: usize) -> String {
     format!("{:.*}", n, v)
 }
 
+/// Python's str(x) for JSON values: a string as it is, None / True / False and numbers as Python spells them (lists and dicts approximate, as JSON).
+pub fn py_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".to_string(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+        _ => v.to_string(),
+    }
+}
+
+/// A JSON list of strings as a Vec (empty for anything else).
+pub fn strs(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default()
+}
+
 /// repr() of a Python str (the quoting Python picks, backslashes doubled).
 pub fn py_repr(s: &str) -> String {
     let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };

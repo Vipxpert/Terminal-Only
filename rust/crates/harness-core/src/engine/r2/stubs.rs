@@ -79,8 +79,16 @@ pub const DESK_TURN_QUIET_S: f64 = 180.0;
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
 pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
-pub fn check_waiting(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 check_waiting") }
-pub fn announce_scope_changes(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 announce_scope_changes") }
+pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> { unimplemented!("PORT-STUB r2 announce_scope_changes") }
+pub fn foreign_uncommitted(rel: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 foreign_uncommitted") }
+
+// r1 / r4 (guard)
+pub static GIT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GIT_DIR"));
+pub fn upstream_status() -> Option<serde_json::Value> { unimplemented!("PORT-STUB r1 upstream_status") }
+pub fn foot_memo(key: &str, f: fn() -> serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r1 foot_memo") }
+pub fn recent_harness_writes(since: f64) -> std::collections::HashMap<String, std::collections::HashSet<String>> { unimplemented!("PORT-STUB r1 recent_harness_writes") }
+pub fn sha_of(rel: &str) -> Option<String> { unimplemented!("PORT-STUB r1 sha_of") }
+pub fn trust_guarded(path: &str) -> bool { unimplemented!("PORT-STUB r4 trust_guarded") }
 pub fn own_uncommitted(me: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 own_uncommitted") }
 pub fn log_event(event: serde_json::Value) { unimplemented!("PORT-STUB r2 log_event") }
 
