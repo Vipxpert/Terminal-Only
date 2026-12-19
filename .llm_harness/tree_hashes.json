@@ -26,9 +26,9 @@
    "desc": "87623f804295cd15d35d1cedfe4b3a3aa8287b8d"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Scope resolution": {
-   "hash": "045ce649e679bb3d7aa2e92adc1bde254182a9fa",
-   "time": 1796099776.412411,
-   "desc": "51edfea64a273132e3163a7aa561d13637e624ca"
+   "hash": "a8269b85428c0996acd30b111ae781b702a00d23",
+   "time": 1797696661.3139403,
+   "desc": "c40b079dd48ea6a2bf9b584493d989a88db8b975"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Matching": {
    "hash": "4afc66d6e0a7908f6a27eb93773350ae08252e8b",
@@ -56,9 +56,9 @@
    "desc": "a1575f669b5295c46c2dd2408601be3595bac993"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Git": {
-   "hash": "0a0962f02a48acac7f6087af01a2b6c9649b50e4",
-   "time": 1796099776.412411,
-   "desc": "205cd04977472ac77d1dc1c43be2e728853bbfcc"
+   "hash": "687491e0e48c59df506e20f23539b8f111fdeb00",
+   "time": 1797696661.3139403,
+   "desc": "51efcf2d1da4f2481f9612f17a57dea86a3873de"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Read-only directives": {
    "hash": "ee4284ee3217d9bd8912741fa9f22b455b066c0f",
@@ -71,19 +71,19 @@
    "desc": "f530db30a485155d9889c1de0ec1b18e5fa16972"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: File and text search": {
-   "hash": "807edb2ffe9bdd9324158b02786236ea54c829c2",
-   "time": 1796099776.412411,
-   "desc": "887167e00aec6988994450bd39b53391c79d915d"
+   "hash": "26d996b77b35ff47ba08af31b903d756943c0206",
+   "time": 1797696661.3139403,
+   "desc": "da41215e36d4616592c77d4284ff37ed736ac6e8"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Running commands": {
-   "hash": "0228c015159c7c876bb29ff6eaa1c5509edc55fe",
-   "time": 1796099776.412411,
-   "desc": "d6e425adc94d53201b2bc212dacfdcaf6d94cd4e"
+   "hash": "7a20e948adcb41935a474b9a11e8adf044a8bb10",
+   "time": 1797696661.3139403,
+   "desc": "892984014d859eb268d602c226770bff739ee268"
   },
   "docs/trees/tree_master.txt | harness.py # Stage: Entry point": {
-   "hash": "0031eaae21a60bb4ddb573094be1cb121358e079",
-   "time": 1796099776.412411,
-   "desc": "a59245792f8bb712b817add45dbfc1b14ffacaef"
+   "hash": "5d13848e6b1811a38b136ae72dbca26c0773f172",
+   "time": 1797696661.3139403,
+   "desc": "61117de2c3af53d2ed48c9979923a89d5d4e4d80"
   },
   "docs/trees/tree_master.txt | knowledge/python-asyncio.txt": {
    "hash": "29298d672922dd2eb148f1fab0c43b7c45c4cd1d",
@@ -186,9 +186,9 @@
    "desc": "5efc9ce59b6a55f8857ef589a176ff1d9ba90d8e"
   },
   "docs/trees/tree_master.txt | playbooks/review.txt": {
-   "hash": "2b3daeb3bc8876ad472c9d61eccb75e60e234401",
-   "time": 1796099776.412411,
-   "desc": "dd4bbaef4159d8e63206ac32ccc518607c106a8a"
+   "hash": "82406212399121005f1844ce8efda6e532bd9d54",
+   "time": 1797696661.3139403,
+   "desc": "9b84f5ba0614da1146a953061e084bc0307b1942"
   },
   "docs/trees/tree_master.txt | playbooks/host-boundaries.txt": {
    "hash": "6ebf10069c824823fa63827cac68b7b7d6b4da2d",
@@ -241,14 +241,14 @@
    "desc": "cae6f6031ddc053a07be8cb33c6496dbfb631c22"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/harness_project.py": {
-   "hash": "2560805c17310f071361425609790b62c5c22752",
-   "time": 1796099776.412411,
-   "desc": "80f959d0cc28241d03a70b3bff3f9468d2bd8760"
+   "hash": "40f8e22d53ca8798ea49b668f7f8c2c8fba8dea4",
+   "time": 1797696661.3139403,
+   "desc": "c7feedd181d99c0ac67899f1746c364a4f016ecb"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/install_hooks.py": {
-   "hash": "c5ea0cd14af965490573962053da798b06324f09",
-   "time": 1796099776.412411,
-   "desc": "6a55f6e515ff41847f9383ed8ecaf523dc4e9e11"
+   "hash": "62464cbe96c24e388da38d98dd84a5f7aac0a006",
+   "time": 1797696661.3139403,
+   "desc": "c8e51cf1781fecb80fd26800f70eb7bb1059b06d"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/new_turn_hook.py": {
    "hash": "06883e42cf45e020f261de720f862ab27d434ad8",
@@ -256,14 +256,14 @@
    "desc": "136c091431a1d96c70af0700f52ffe35305a8ba5"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/pretooluse_hook.py": {
-   "hash": "0c131b50fdb7b952b75e67f1a5d86adfe8879ad7",
-   "time": 1796099776.412411,
-   "desc": "20289e5a952abb4559f86e32148e4e0867569d27"
+   "hash": "179479fdcd13b7084ba010505ba17b900601e7d8",
+   "time": 1797696661.3139403,
+   "desc": "ad0918ee277ebc32ac86bba97f71f1ec4a44a19f"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/unblock_auto_shell.cmd": {
    "hash": "bcf5c417d82fec468d531eac161363804e33eb95",
-   "time": 1796099776.412411,
-   "desc": "4f046e19777ff1da3c5742e2663aab49f6b7f352"
+   "time": 1797696661.3139403,
+   "desc": "dd1abdd5fc6b2b9910d132c27b3bd7e70d211821"
   },
   "docs/trees/tree_master.txt | adapters/claude-code/unblock_auto_shell.ps1": {
    "hash": "c4e5170da7025ad0d5eb11a9f5b0c70ec4296eda",
@@ -286,9 +286,9 @@
    "desc": "640752ad2ee013b3705cd775764fb32cb5088ffd"
   },
   "docs/trees/tree_master.txt | tests/chat_link_test.py": {
-   "hash": "dbfb01e3aadc834ffe79e2aa31d9b6eefa12f246",
-   "time": 1796099776.412411,
-   "desc": "378851243fb17107a8d100e9ed6abe18da26e244"
+   "hash": "e8c6fd5ca6166ae4b1d31e2c2e1b38ba4d1b1714",
+   "time": 1797696661.3139403,
+   "desc": "0cbd6bb647c32ee3d740c0064bd33afe62c06fee"
   },
   "docs/trees/tree_master.txt | tests/claim_test.py": {
    "hash": "bac0d98e69ccc6390eeed6a172ea9ef15a86096d",
@@ -296,9 +296,9 @@
    "desc": "ce64af815329c60675c25caa02b9e09223409b51"
   },
   "docs/trees/tree_master.txt | tests/commands_test.py": {
-   "hash": "eb7684910e11120c273f2ecb07e76a2e9c75e179",
-   "time": 1796099776.412411,
-   "desc": "48bbfef67ae6b57779ebfc46149833329bb22ddd"
+   "hash": "c4a4023d38c85d044c8f8efd9eefccbb1830fffc",
+   "time": 1797696661.3139403,
+   "desc": "395afbd72d814cf1184b90bfb5b490ebe23d4910"
   },
   "docs/trees/tree_master.txt | tests/comments_test.py": {
    "hash": "9aeb578be0f8d61fd260d05873f87d143d3e156f",
@@ -371,9 +371,9 @@
    "desc": "7c19b90ad0b03eb99c27ff1e081b2232afe44c40"
   },
   "docs/trees/tree_master.txt | tests/knowledge_test.py": {
-   "hash": "1063fb4da876530a58a636c9c1cec656ed220fde",
-   "time": 1796099776.412411,
-   "desc": "d5a70a7edd8507224181c0dcf48c616263739672"
+   "hash": "44620a4cb8774231a174bbd6f5982082c3d02ddf",
+   "time": 1797696661.3139403,
+   "desc": "a71e7c38bda9a82e2fdd9795a4a613f86b4daa8b"
   },
   "docs/trees/tree_master.txt | tests/untracked_tokens_test.py": {
    "hash": "dd251c6fc0cf41466dd21f881e305b396f8c6756",
@@ -536,9 +536,9 @@
    "desc": "65ec195548b048e85b7ea815e5552474cad6c073"
   },
   "docs/trees/tree_master.txt | tests/session_split_test.py": {
-   "hash": "b86ba50dc32d7937fb91ba2388e9976420ad1825",
-   "time": 1796099776.412411,
-   "desc": "99fcbeb0156915c20bee0f5211c6a7e9306fcbd6"
+   "hash": "2eddfeaba966dc5716bd9fa8e57eba03471bb2e4",
+   "time": 1797696661.3139403,
+   "desc": "85a6a475afca536a29f697e658a4231b15f27c02"
   },
   "docs/trees/tree_master.txt | tests/unclaim_test.py": {
    "hash": "d8daf72036615ed16353326e02753a55e4b05a52",
@@ -556,9 +556,9 @@
    "desc": "e33a32957c5939d6c1983958ed2eafafcfcabeec"
   },
   "docs/trees/tree_master.txt | tests/milestone_test.py": {
-   "hash": "dfb515211a47bc0fbde94cd6a05a7bb9bc64e2ca",
-   "time": 1796099776.412411,
-   "desc": "f798253bd7cf619acb193ce924799f570c015a9d"
+   "hash": "fd858ec7c99ea1aee3b3099cb06094346a03cd80",
+   "time": 1797696661.3139403,
+   "desc": "abc7ee15818beca43e487268c661c93e4076fdff"
   },
   "docs/trees/tree_master.txt | tests/agent_turn_test.py": {
    "hash": "066b7e54a1f0c20765a68cee47a42b571b67f989",
@@ -566,9 +566,9 @@
    "desc": "d3d0c1ea1e00835562b1f8cc21dc3510566920f9"
   },
   "docs/trees/tree_master.txt | tests/agent_restrict_test.py": {
-   "hash": "b20973d91b626f0a1b3f16b95c356480f0254b74",
-   "time": 1796099776.412411,
-   "desc": "b735e4ded59d287f53693ae44a8aafa6e4cabb3f"
+   "hash": "c25435deb42a25cb94ba1711fac37812a178f30d",
+   "time": 1797696661.3139403,
+   "desc": "2387c1bfb273268c6178944be5a2d9310c660e0b"
   },
   "docs/trees/tree_master.txt | tests/rule_tag_test.py": {
    "hash": "3498b280f0fbbdb0819db282a713f06c27e20ac6",
@@ -581,14 +581,14 @@
    "desc": "ccdbde4f82b6ee932f9b97b2de1f3192026c9138"
   },
   "docs/trees/tree_master.txt | tests/pretool_hook_test.py": {
-   "hash": "ac305f69ee4c56302343a83ac2db9cd8202d9e20",
-   "time": 1796099776.412411,
-   "desc": "0f09ec7ce0a0dfbda7716f44e1a0ec594c287d4e"
+   "hash": "187d948dedb894800ead017aa5602fedaf890aeb",
+   "time": 1797696661.3139403,
+   "desc": "c245a1371ef996f73725f0a69a2493c0960004aa"
   },
   "docs/trees/tree_master.txt | tests/install_hooks_test.py": {
-   "hash": "6c68431001461cfeee4bf9baf6c06d52c3643c09",
-   "time": 1796099776.412411,
-   "desc": "5369080e72f76b670850cdb20043de75ec793713"
+   "hash": "bd7dde2fd32a128a91e18ddae07ffb9649b0646d",
+   "time": 1797696661.3139403,
+   "desc": "048e7af96455fc243d252657642a985e5cb6babe"
   },
   "docs/trees/tree_master.txt | tests/launcher_test.py": {
    "hash": "d8923187cadccb5911e95fd6d6f1889a5abd002c",
@@ -671,9 +671,9 @@
    "desc": "e2b3cef007293583525ce783572c9dff88ba5997"
   },
   "docs/trees/tree_master.txt | tests/advisor_test.py": {
-   "hash": "7811733ec2cdee9c613af6d6f87300de3f68262b",
-   "time": 1796099776.412411,
-   "desc": "56900148aca240c124792a20f79148d81f9cdaba"
+   "hash": "78bdbec997265c604b584b19c3b822331beabd7d",
+   "time": 1797696661.3139403,
+   "desc": "792978b5d296c386fdb7e9b001c74963a03e3568"
   },
   "docs/trees/tree_master.txt | tests/help_cards_test.py": {
    "hash": "ac0eb977b2e184090b842a10f308da4c9bbbfa6b",
@@ -711,9 +711,9 @@
    "desc": "439abc8e67a276f97ce5b2b8cb74ea86776a88c4"
   },
   "docs/trees/tree_master.txt | tests/agent_advisor_test.py": {
-   "hash": "b99f76f4bd9f19288b3a0259d23441a011647670",
-   "time": 1796099776.412411,
-   "desc": "1922e6aeac80f2a6eaeef20789840d8071827d34"
+   "hash": "0c7c069c2f2356383aa293a2fd31d871b3c7fae3",
+   "time": 1797696661.3139403,
+   "desc": "3be308bb4c25b29104d238b396d25b7681daa9aa"
   },
   "docs/trees/tree_master.txt | tests/wait_default_test.py": {
    "hash": "6f49d9810dc619504198f7e945b0f90833ab5c46",
@@ -871,9 +871,9 @@
    "desc": "b62943e879381336e6c8d575622ecf4314824cee"
   },
   "docs/trees/tree_master.txt | tests/run_all.py": {
-   "hash": "0da3e5c5ae27d5f9de7ad81e374e82d9f4557d06",
-   "time": 1796099776.412411,
-   "desc": "4697e1be1fc2203e40a47a228b7ad37c6c0f3de9"
+   "hash": "6493c4be057db890456f1c8e021689fe470fb4f1",
+   "time": 1797696661.3139403,
+   "desc": "10f97bbd3618d41965abcf5f73ba85941ea87006"
   },
   "docs/trees/tree_master.txt | tests/scope_glob_test.py": {
    "hash": "fa11b197360b3c0d004366364ba7d37381556078",
@@ -946,9 +946,9 @@
    "desc": "306e4ab6e87e468210cc47c5ec830a86069b7397"
   },
   "docs/trees/tree_master.txt | tests/upstream_test.py": {
-   "hash": "84a9f3d8de9922b10f67c819b50bf1613ef1f58a",
-   "time": 1796099776.412411,
-   "desc": "f16a95217285fbb7a61c63b1f795c59232f3ae9c"
+   "hash": "4ec8ce5e93c229a474d8f80c305bde20177b1b4b",
+   "time": 1797696661.3139403,
+   "desc": "575636159d9a446461ee2683434195e1717577dc"
   },
   "docs/trees/tree_master.txt | tests/memory_merge_test.py": {
    "hash": "adb9a54172bb0c91482ef30bf83583c1dcedadca",
