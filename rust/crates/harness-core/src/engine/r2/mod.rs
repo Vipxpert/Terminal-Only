@@ -61,3 +61,7 @@ pub mod delegate;
 pub use delegate::*;
 pub mod swarm;
 pub use swarm::*;
+pub mod swarmwatch;
+pub use swarmwatch::*;
+pub mod desk;
+pub use desk::*;

@@ -1,6 +1,7 @@
 // /port-r2/rust/crates/harness-core/src/engine/r2/advisors.rs
 // harness.py 7560-7759: advisor territories and session-tree links, the @WAIT_MSG inbox listener, and the contract files.
 
+use super::desk::*;
 use super::pyutil::*;
 use super::scopes::*;
 use super::sessions::*;

@@ -71,8 +71,6 @@ pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-ST
 
 // r2 pending (desk, harness.py 9841-12263)
 pub fn desk_chat_state(name: &str) -> Option<(String, f64)> { unimplemented!("PORT-STUB r2 desk_chat_state") }
-pub fn desk_pending(name: &str) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r2 desk_pending") }
-pub fn desk_available() -> bool { unimplemented!("PORT-STUB r2 desk_available") }
 pub const DESK_TURN_QUIET_S: f64 = 180.0;
 
 // r2 pending
@@ -132,5 +130,3 @@ pub fn glossary_commit() { unimplemented!("PORT-STUB r3 glossary_commit") }
 pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
 pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }
 pub fn ago_text(ts: f64) -> String { unimplemented!("PORT-STUB r4 ago_text") }
-pub fn desk_dir() -> String { unimplemented!("PORT-STUB r2 desk_dir") }
-pub fn desk_name(session: &str) -> String { unimplemented!("PORT-STUB r2 desk_name") }

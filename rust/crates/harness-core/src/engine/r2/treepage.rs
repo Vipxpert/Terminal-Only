@@ -3,6 +3,7 @@
 
 use super::advisors::*;
 use super::contracts::*;
+use super::desk::*;
 use super::pyutil::*;
 use super::sessions::*;
 use super::sessiontree::*;
