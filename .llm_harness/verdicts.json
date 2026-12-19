@@ -3638,6 +3638,210 @@
     "fp": "031f6d06d8e775115ee2c32381ce64ee8ad13a49"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_wait\tport-r2": {
+   "path": "harness.py#desk_wait",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.309622,
+   "inventory": {
+    "harness.py#desk_wait": "8bdb4b544160009a85327ce6740cc2af6b51f62a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_tab_alive\tport-r2": {
+   "path": "harness.py#desk_tab_alive",
+   "verdict": "ported",
+   "note": "engine/r2/deskproxy.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.3395858,
+   "inventory": {
+    "harness.py#desk_tab_alive": "2e3007d6af7b78a2d627e04ae9907c483cb64bcc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_beat\tport-r2": {
+   "path": "harness.py#desk_beat",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.3690984,
+   "inventory": {
+    "harness.py#desk_beat": "d553d770e9807a9951f21200cb7f1b6d5447ce91"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_proxy_ready\tport-r2": {
+   "path": "harness.py#desk_proxy_ready",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested (TRUSTED stub)",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.402294,
+   "inventory": {
+    "harness.py#desk_proxy_ready": "71bb6ebe15a10529cbb96f11bd6df27ed5156249"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_proxy_call\tport-r2": {
+   "path": "harness.py#desk_proxy_call",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.4366703,
+   "inventory": {
+    "harness.py#desk_proxy_call": "38d24284c05a626dba455c4f43c82ed4ed3cfaef"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_proxy_serve_once\tport-r2": {
+   "path": "harness.py#desk_proxy_serve_once",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested, stderr appended after stdout",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.4679303,
+   "inventory": {
+    "harness.py#desk_proxy_serve_once": "56f887d515a799eabf37d9fd3a9610e5a5a896c3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_proxy_worker\tport-r2": {
+   "path": "harness.py#desk_proxy_worker",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.5088804,
+   "inventory": {
+    "harness.py#desk_proxy_worker": "080bb8f8a596c0688c9bb10b158c7e31c787bc8f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_beat_once\tport-r2": {
+   "path": "harness.py#desk_beat_once",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.542278,
+   "inventory": {
+    "harness.py#desk_beat_once": "8b01b616207d303f8af0c57aa520b8b7fad9d9cb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_claim_live\tport-r2": {
+   "path": "harness.py#desk_claim_live",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.5712292,
+   "inventory": {
+    "harness.py#desk_claim_live": "709646b41f33e7758183b0f1e11410a445f74a63"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_show_window\tport-r2": {
+   "path": "harness.py#desk_show_window",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; returns bool, std has no STARTUPINFO",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.6001093,
+   "inventory": {
+    "harness.py#desk_show_window": "9d80dbd85edb6ae2a8ee98f2eb84607c04c8dbbe"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#wt_hidden_pids\tport-r2": {
+   "path": "harness.py#wt_hidden_pids",
+   "verdict": "ported",
+   "note": "engine/r2/deskproxy.rs, unit tested (text form)",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.6288636,
+   "inventory": {
+    "harness.py#wt_hidden_pids": "c6420555bc216a348b3827695505573f5c9d0dc9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desk_cmd_item\tport-r2": {
+   "path": "harness.py#desk_cmd_item",
+   "verdict": "partial",
+   "note": "engine/r2/deskproxy.rs; untested",
+   "session": "port-r2",
+   "script": "S-2259",
+   "time": 1797703091.6582737,
+   "inventory": {
+    "harness.py#desk_cmd_item": "f4f615ad3e7b6a4f921ac678cdcd2569cd44cc37"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2259)"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
