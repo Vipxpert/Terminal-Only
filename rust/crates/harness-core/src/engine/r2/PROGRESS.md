@@ -13,7 +13,8 @@ Done:
 - 8179-8545 tree page template (session_tree_head.txt / session_tree_js.txt copied verbatim, include_str!), write_session_tree, logo, session_tree_after_save, request/flush_session_tree, purge_closed_contracts, sessions_tree_listing, print_sessions, SESSIONS_SHOWN (treepage.rs)
   - LEADER: Python's save_json calls session_tree_after_save(path, obj) after every save; common::save_json has no such hook, so it must be wired where save_json is reached
   - webbrowser.open is cmd start / open / xdg-open
-- 8546-8759 show_state_if_missing, name_session (CURRENT_PART), print_footer, path_in, literal_base, scope_item, touches_symbol, sym_range, auto_commit_memory, spaced_entry_problem (py_glob in pyutil), scope_overlap (returns the pairs, as Python), granted, scope_lapsed, scope_owner (scopes.rs); next: wake_waiters at 8760
+- 8546-8759 show_state_if_missing, name_session (CURRENT_PART), print_footer, path_in, literal_base, scope_item, touches_symbol, sym_range, auto_commit_memory, spaced_entry_problem (py_glob in pyutil), scope_overlap (returns the pairs, as Python), granted, scope_lapsed, scope_owner (scopes.rs)
+- 8759-8955 wake_waiters, session_end_other_refusal, apply_scope_change (takes &mut P, returns Result for state_lock), note_waiting, ENDED_HOST (scopechange.rs); next: check_waiting at 8956
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).

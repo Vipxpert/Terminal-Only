@@ -82,6 +82,15 @@ pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
 pub fn check_waiting(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 check_waiting") }
 pub fn announce_scope_changes(me: &str, ack: bool) { unimplemented!("PORT-STUB r2 announce_scope_changes") }
 pub fn own_uncommitted(me: &str) -> Vec<String> { unimplemented!("PORT-STUB r2 own_uncommitted") }
+pub fn log_event(event: serde_json::Value) { unimplemented!("PORT-STUB r2 log_event") }
+
+// r1 / r3 (scope change)
+pub static CURRENT_SCRIPT: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 CURRENT_SCRIPT"));
+pub static FAIL_KINDS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 FAIL_KINDS"));
+pub fn swarm_close(reg: &mut serde_json::Value, me: &str, name: &str, discard: bool) { unimplemented!("PORT-STUB r3 swarm_close") }
+pub fn release_unfinished(reg: &mut serde_json::Value, me: &str) { unimplemented!("PORT-STUB r3 release_unfinished") }
+pub fn session_write_limit(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Option<Vec<String>> { unimplemented!("PORT-STUB r3 session_write_limit") }
+pub fn outside_paths(paths: &[String], allowed: Option<&[String]>) -> Vec<String> { unimplemented!("PORT-STUB r3 outside_paths") }
 pub fn desk_proxy_ready(session: Option<&str>) -> bool { unimplemented!("PORT-STUB r2 desk_proxy_ready") }
 pub fn desk_proxy_call(session: Option<&str>, payload: &serde_json::Value, wait_secs: f64) -> Option<serde_json::Value> { unimplemented!("PORT-STUB r2 desk_proxy_call") }
 
