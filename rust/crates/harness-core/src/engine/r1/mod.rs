@@ -29,3 +29,5 @@ pub use payload::*;
 pub mod difflib;
 pub mod fileops;
 pub use fileops::*;
+pub mod execute;
+pub use execute::*;

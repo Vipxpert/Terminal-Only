@@ -11,13 +11,15 @@ Done:
 - L815-901 Stage: Syntax checks and rollback -> checks.rs (pre-images as PreImage)
 - L903-1336 Stage: Payload parser (DIRECTIVES, DEBUG_SKELETON, parse_payload) -> payload.rs; P is a JSON object (tuples as arrays, the 'seen' set as an array); a differential test compares it with harness.py's P key by key
 - L1338-1711 Stage: Executing file operations, first part (NEXT_STEPS, tree reminders, line-edit tips, removed definition/comment reports, resent_hint) -> fileops.rs; difflib.SequenceMatcher(autojunk=False).get_opcodes -> difflib.rs; the printed reports are built by *_lines / line_edit_tips functions and compared with harness.py's stdout
+- L1713-1956 execute_ops -> execute.rs (with the RUN_FAILED / FAIL_KINDS globals of L5895-5897); builds, untested until warn_stale_reads, tree_fix_file, tree_sync_branch, run_git (r1) and the r3/r4 report stubs are real
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
 Stubs (stubs.rs, private): sessions_path, session_tree_after_save, run_project_checks (r2), CURRENT_SESSION (r2 global);
 print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around, _tree_norm_key (r1 L4914, L5020, until ported);
 agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)); tree_node_paths, tree_file_name (r1 L4927, L5495, until ported);
-session_write_limit, outside_paths (r3).
+session_write_limit, outside_paths (r3); warn_stale_reads, tree_fix_file, tree_sync_branch, run_git (r1, until ported);
+prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time).
 
 Skipped: none
 
@@ -30,3 +32,4 @@ Uncertain:
 - check_files: .py syntax checked by the python on PATH (UNCHECKED when none); a .json error text is serde_json's, not json.loads'.
 - sessions.json written by the tree reminders: serde_json sorts keys, Python keeps insertion order (same data, other byte order).
 - tree_txt_files: glob's '*.txt' matched with common::fnmatch; directories named *.txt are skipped (glob would list them and read_text fail).
+- execute_ops: Python's OSError on read/write/remove is a panic; st_mode on Windows rebuilt as CPython does (0o444/0o666 plus exec bits for .exe/.bat/.cmd/.com).

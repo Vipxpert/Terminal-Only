@@ -63,6 +63,49 @@ pub fn outside_paths(_paths: &[String], _allowed: &[String]) -> Vec<String> {
     unimplemented!("PORT-STUB r3 outside_paths")
 }
 
+// Comment: harness.py L5996, later in r1 itself
+pub fn warn_stale_reads(_rel: &str, _text: &str, _raw: &[u8], _edited: &[String]) {
+    unimplemented!("PORT-STUB r1 warn_stale_reads")
+}
+
+// Comment: harness.py L5071, later in r1 itself; -> (fixed lines, summary, error)
+pub fn tree_fix_file(_lines: &[String]) -> (Vec<String>, String, Option<String>) {
+    unimplemented!("PORT-STUB r1 tree_fix_file")
+}
+
+// Comment: harness.py L5277, later in r1 itself; -> (merged, added, preserved count, unmatched, error)
+pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[String], _prune: bool, _descs: Option<&Value>) -> (Vec<String>, Vec<String>, usize, Vec<String>, Option<String>) {
+    unimplemented!("PORT-STUB r1 tree_sync_branch")
+}
+
+// Comment: harness.py L2216, later in r1 itself; -> (exit code, stdout, stderr)
+pub fn run_git(_args: &[&str]) -> (i32, String, String) {
+    unimplemented!("PORT-STUB r1 run_git")
+}
+
+// Comment: harness.py L17546 (r3)
+pub fn prune_emptied_parents(_paths: &[String]) -> Value {
+    unimplemented!("PORT-STUB r3 prune_emptied_parents")
+}
+
+// Comment: harness.py L17569 (r3)
+pub fn report_pruned(_result: &Value) {
+    unimplemented!("PORT-STUB r3 report_pruned")
+}
+
+// Comment: harness.py L22833 (r4)
+pub fn report_kb_format(_changed: &[String], _pre: &std::collections::HashMap<String, super::checks::PreImage>, _rolled: &std::collections::HashSet<String>) {
+    unimplemented!("PORT-STUB r4 report_kb_format")
+}
+
+// Comment: harness.py L23005 (r4)
+pub fn kb_touch(_rels: &[String]) {
+    unimplemented!("PORT-STUB r4 kb_touch")
+}
+
+// Comment: module global CURRENT_SCRIPT, set while a script runs (not assigned at module level in harness.py)
+pub static CURRENT_SCRIPT: Mutex<Option<String>> = Mutex::new(None);
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")
