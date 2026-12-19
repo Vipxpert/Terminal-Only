@@ -61,14 +61,10 @@ pub fn warn_stale_reads(_rel: &str, _text: &str, _raw: &[u8], _edited: &[String]
 }
 
 // Comment: harness.py L5071, later in r1 itself; -> (fixed lines, summary, error)
-pub fn tree_fix_file(_lines: &[String]) -> (Vec<String>, String, Option<String>) {
-    unimplemented!("PORT-STUB r1 tree_fix_file")
-}
+pub use super::tree_sync::tree_fix_file;
 
 // Comment: harness.py L5277, later in r1 itself; -> (merged, added, preserved count, unmatched, error)
-pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[String], _prune: bool, _descs: Option<&Value>) -> (Vec<String>, Vec<String>, usize, Vec<String>, Option<String>) {
-    unimplemented!("PORT-STUB r1 tree_sync_branch")
-}
+pub use super::tree_sync::tree_sync_branch;
 
 
 // Comment: harness.py solo_foreign_commits (solo mode, near solo_on L16199); -> [{"sha", "who", ...}]
