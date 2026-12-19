@@ -14,7 +14,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - 2026-12-19: idea (from a Gemini chat in halagames-tools): '@SPLIT <name> | <aim> | <paths> | <brief> | workspace <path>' so a split that works in another folder starts there, initialized and linked as a @PEER; today the chat opens the folder as its own @WORKSPACE or the user attaches it as normal.
 - 2026-12-19: friction: a long @RUN_BLOCK on Windows is passed whole on PowerShell's command line and can hit WinError 206; running the block from a temp script file would lift the limit.
 - 2026-12-19: idea: @DOC_BUILD <src.md> | <out.docx> (Pandoc with a reference template) for styled Google Docs exports; asked for once, no tool on that machine.
-- 2026-12-19: the harness.py branch of docs/trees/tree_master.txt still holds about 107 stale duplicate nodes from before the tree sync fix (it no longer grows); '@TREE sync /harness.py | prune' removes them once the user confirms at the terminal.
 
 - 2026-12-19: unverified on Windows: run_capped (git network calls stopped with their child processes) and the 60-second STILL RUNNING note are tested only in the Linux sandbox; the stuck replay in halagames-tools was not reproduced, so the hang note is what tells the next one apart. Also: tests/verdict_provenance_test.py failed once inside run_all (a verdict after a passing check names the check) and passed alone twice, on the old and the new harness: flaky.
 
