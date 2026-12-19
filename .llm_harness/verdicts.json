@@ -7704,6 +7704,227 @@
     "none": "no @RUN since its last edit (S-2460)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_format_wait_requirements\tport-r2": {
+   "path": "harness.py#_format_wait_requirements",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; core unit tested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.72577,
+   "inventory": {
+    "harness.py#_format_wait_requirements": "3fd45b5f16ff2223fda266d02467a44be89b97fa"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_format_wait_core\tport-r2": {
+   "path": "harness.py#_format_wait_core",
+   "verdict": "ported",
+   "note": "engine/r3/waits.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.7590413,
+   "inventory": {
+    "harness.py#_format_wait_core": "43ef4823f338faf1d6945e80fa964232e519218e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#wait_plain\tport-r2": {
+   "path": "harness.py#wait_plain",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; peer form unit tested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.7896075,
+   "inventory": {
+    "harness.py#wait_plain": "817e1894cc07deb2f810bc2defe7cfddfec4a064"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#wait_banner\tport-r2": {
+   "path": "harness.py#wait_banner",
+   "verdict": "ported",
+   "note": "engine/r3/waits.rs",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.819743,
+   "inventory": {
+    "harness.py#wait_banner": "d9120e80bed9b1a8f1eb2e053278723385b1880a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#wait_done\tport-r2": {
+   "path": "harness.py#wait_done",
+   "verdict": "ported",
+   "note": "engine/r3/waits.rs",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.8492095,
+   "inventory": {
+    "harness.py#wait_done": "377738c71b60e749633d737d6234a6235d531fa9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#print_wait_tail\tport-r2": {
+   "path": "harness.py#print_wait_tail",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; footer_rules_print r1 stub",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.879676,
+   "inventory": {
+    "harness.py#print_wait_tail": "bbae425da02d37f3f16e638d1a7dddcf5af7b948"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_still_waiting\tport-r2": {
+   "path": "harness.py#_foot_still_waiting",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; registered by register_footer_rules_r3a",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.9123087,
+   "inventory": {
+    "harness.py#_foot_still_waiting": "98a36a16ec8f9965fa397d18c25ef28c94cf2860"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_prompt_break_wait\tport-r2": {
+   "path": "harness.py#_prompt_break_wait",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.9448304,
+   "inventory": {
+    "harness.py#_prompt_break_wait": "3581e6c6abb639b15c645cefb97dcb14a09e10cc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_new_replies_since\tport-r2": {
+   "path": "harness.py#_new_replies_since",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; untested (HARNESS_DIR stub)",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716201.9773536,
+   "inventory": {
+    "harness.py#_new_replies_since": "a663e99c7e5a9ea9596f1910016b63f6f8890d30"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_queue_auto_wait\tport-r2": {
+   "path": "harness.py#_queue_auto_wait",
+   "verdict": "ported",
+   "note": "engine/r3/waits.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716202.01005,
+   "inventory": {
+    "harness.py#_queue_auto_wait": "d7928ae45defe6e28707671b29dc216621219084"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_wait_status\tport-r2": {
+   "path": "harness.py#_wait_status",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716202.0427213,
+   "inventory": {
+    "harness.py#_wait_status": "dd89d12e0004c73eef9e61f0e72b42c494f46ca7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#default_wait_secs\tport-r2": {
+   "path": "harness.py#default_wait_secs",
+   "verdict": "ported",
+   "note": "engine/r3/waits.rs",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716202.073793,
+   "inventory": {
+    "harness.py#default_wait_secs": "7796f51cf721574f096cb433b589360ec9c63caf"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#expect_replies\tport-r2": {
+   "path": "harness.py#expect_replies",
+   "verdict": "partial",
+   "note": "engine/r3/waits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2465",
+   "time": 1797716202.1037116,
+   "inventory": {
+    "harness.py#expect_replies": "31bb764ceebfefcaca34f467f72c9200ce5379b1"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2465)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
