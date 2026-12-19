@@ -2459,6 +2459,91 @@
     "fp": "02a9dd8ec89644f5431e10d8158b4f119c8607ba"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#record_user_run\tport-r1": {
+   "path": "harness.py#record_user_run",
+   "verdict": "partial",
+   "note": "engine r1/user_runs.rs; OutputTee.text, agent_mode, home_lock stubs, untested",
+   "session": "port-r1",
+   "script": "GCP-2308",
+   "time": 1797712788.9922247,
+   "inventory": {
+    "harness.py#record_user_run": "258bc3725eead4bf4b5b340b98255e0b8d22aa95"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2308)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#user_runs_line\tport-r1": {
+   "path": "harness.py#user_runs_line",
+   "verdict": "partial",
+   "note": "engine r1/user_runs.rs; host_session_id, trust_key, home_lock stubs, untested",
+   "session": "port-r1",
+   "script": "GCP-2308",
+   "time": 1797712789.0241096,
+   "inventory": {
+    "harness.py#user_runs_line": "f8b5f8b04f17df9d49ff3a920cf74b4b17c4db6b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2308)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#desk_deliver_done_runs\tport-r1": {
+   "path": "harness.py#desk_deliver_done_runs",
+   "verdict": "partial",
+   "note": "engine r1/user_runs.rs; r2 desk_dir/desk_name stubs, untested",
+   "session": "port-r1",
+   "script": "GCP-2308",
+   "time": 1797712789.0551593,
+   "inventory": {
+    "harness.py#desk_deliver_done_runs": "ea06a8da23407cab8715869dc505bb73f3ea9148"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2308)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#show_user_runs\tport-r1": {
+   "path": "harness.py#show_user_runs",
+   "verdict": "partial",
+   "note": "engine r1/user_runs.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2308",
+   "time": 1797712789.0857093,
+   "inventory": {
+    "harness.py#show_user_runs": "4817dea26f3279d8c9cc016b23da3fd4f655b1b6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2308)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#user_runs_fit\tport-r1": {
+   "path": "harness.py#user_runs_fit",
+   "verdict": "ported",
+   "note": "engine r1/user_runs.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2308",
+   "time": 1797712789.114238,
+   "inventory": {
+    "harness.py#user_runs_fit": "db7afb8a6f071f7a2d5e43a1e355b9e3570541cb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2308)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
