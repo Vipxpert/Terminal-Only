@@ -8,6 +8,11 @@ use harness_core::hunk::{
     apply_line_edits, apply_text_replace, apply_whole_line_hunk, write_atomic,
 };
 use harness_core::script::{parse_script, Directive, HunkBody};
+use harness_core::session::{
+    load_portable_sessions, remove_portable_session, resolve_portable_mode, session_owned_by_me,
+    write_portable_session, LocalOverrides, PortableSessionManifest, PortableSessionMode,
+    ProjectPolicy,
+};
 use harness_core::VERSION;
 use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from};
 use harness_fs::probe::{
@@ -56,6 +61,178 @@ fn resolve_tree_target(raw: &str) -> &str {
     } else {
         t
     }
+}
+
+fn git_out(ws: &Path, args: &[&str]) -> String {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(ws)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Effective `portable_sessions` mode: machine-local state.json over the project's git.json, default on.
+fn portable_mode(ws: &Path) -> PortableSessionMode {
+    let proj: ProjectPolicy = fs::read_to_string(ws.join(".llm_harness").join("git.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let loc: LocalOverrides = fs::read_to_string(ws.join(".git").join("llm_harness").join("state.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    resolve_portable_mode(&proj, &loc)
+}
+
+/// Who owns a session, as harness.py's session_owner_id: LLM_HARNESS_USER, the pinned account, then git user.email / user.name.
+fn portable_owner(ws: &Path) -> String {
+    if let Ok(u) = std::env::var("LLM_HARNESS_USER") {
+        if !u.trim().is_empty() {
+            return u.trim().to_string();
+        }
+    }
+    let proj: ProjectPolicy = fs::read_to_string(ws.join(".llm_harness").join("git.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if let Some(a) = proj.account.filter(|a| !a.trim().is_empty()) {
+        return a.trim().to_string();
+    }
+    for key in ["user.email", "user.name"] {
+        let v = git_out(ws, &["config", key]);
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    String::new()
+}
+
+/// This machine's label for hand-off notices, as harness.py's session_machine_id.
+// Comment (constraint): Python takes socket.gethostname() and Windows' COMPUTERNAME may differ from it in case, so machine labels are compared case-insensitively
+fn machine_id() -> String {
+    for k in ["LLM_HARNESS_MACHINE", "COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(v) = std::env::var(k) {
+            if !v.trim().is_empty() {
+                return v.trim().to_string();
+            }
+        }
+    }
+    fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "local".to_string())
+}
+
+/// Write `.llm_harness/sessions/<name>.json` for a session, keeping the owner, brief, creator and link an earlier manifest recorded; Ok(false) when portable sessions are off.
+fn export_portable_session(
+    ws: &Path,
+    name: &str,
+    rec: &SessionRecord,
+    status: &str,
+    brief: Option<&str>,
+    created_by: Option<&str>,
+) -> Result<bool, String> {
+    let prev = load_portable_sessions(ws).ok().and_then(|all| all.get(name).cloned());
+    let prev_owner = prev.as_ref().map(|p| p.owner.clone()).unwrap_or_default();
+    let created = created_by
+        .map(str::to_string)
+        .filter(|c| !c.is_empty())
+        .or_else(|| prev.as_ref().map(|p| p.created_by.clone()).filter(|c| !c.is_empty()))
+        .unwrap_or_else(|| name.to_string());
+    let m = PortableSessionManifest {
+        name: name.to_string(),
+        owner: if prev_owner.trim().is_empty() { portable_owner(ws) } else { prev_owner },
+        machine: machine_id(),
+        status: status.to_string(),
+        aim: rec.aim.clone(),
+        brief: brief
+            .map(str::to_string)
+            .unwrap_or_else(|| prev.as_ref().map(|p| p.brief.clone()).unwrap_or_default()),
+        created_by: created,
+        role: rec.roles.first().cloned().unwrap_or_default(),
+        roles: rec.roles.clone(),
+        lens: rec.lens.clone().unwrap_or_default(),
+        link: prev.as_ref().map(|p| p.link.clone()).unwrap_or_default(),
+        head: git_out(ws, &["rev-parse", "HEAD"]),
+        branch: git_current_branch(ws).unwrap_or_default(),
+        dirty_files: rec.dirty_files.len(),
+        updated_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0),
+    };
+    write_portable_session(ws, &m, portable_mode(ws)).map_err(|e| format!("portable session write failed: {e}"))
+}
+
+/// The first script naming a session another chat or machine left UNCLAIMED takes it over: it joins the local registry, the manifest turns active, and a move between machines is reported with the hand-off's uncommitted files and the commits since.
+// Comment (decision): the owner asked whether sessions follow them across machines (2026-12-19); harness.py did, the native runner wrote and read nothing, so a session handed off under Rust was lost on the other machine
+fn claim_portable_session(ws: &Path, sessions_file: &Path, name: &str) -> Result<String, String> {
+    let Some(m) = load_portable_sessions(ws).ok().and_then(|all| all.get(name).cloned()) else {
+        return Ok(String::new());
+    };
+    if m.status != "unclaimed" || !session_owned_by_me(&m.owner, &portable_owner(ws)) {
+        return Ok(String::new());
+    }
+    let mut reg = SessionRegistry::load(sessions_file);
+    let rec = reg
+        .sessions
+        .entry(name.to_string())
+        .or_insert_with(|| SessionRecord {
+            aim: m.aim.clone(),
+            roles: if m.roles.is_empty() {
+                vec!["worker".to_string(), "advisor".to_string()]
+            } else {
+                m.roles.clone()
+            },
+            lens: if m.lens.is_empty() { None } else { Some(m.lens.clone()) },
+            worker_limit: None,
+            scope: None,
+            dirty_files: Vec::new(),
+        })
+        .clone();
+    reg.save(sessions_file)?;
+    let mut text = format!(
+        "=== CLAIMED: this chat now holds session {name}, set up by {} for: {} | brief: {} ===\n",
+        if m.created_by.is_empty() { "?" } else { m.created_by.as_str() },
+        m.aim,
+        m.brief
+    );
+    if !m.machine.is_empty() && !m.machine.eq_ignore_ascii_case(&machine_id()) {
+        let warn = if m.dirty_files > 0 {
+            format!(
+                " -- WARNING: it had {} uncommitted file(s) on {}; park or commit them there if missing here",
+                m.dirty_files, m.machine
+            )
+        } else {
+            String::new()
+        };
+        text.push_str(&format!(
+            "=== MOVED MACHINE: session {name} last ran on {} (owner: {}){warn} ===\n",
+            m.machine,
+            if m.owner.is_empty() { "unset" } else { m.owner.as_str() }
+        ));
+        let head = git_out(ws, &["rev-parse", "HEAD"]);
+        if !m.head.is_empty() && !head.is_empty() && head != m.head {
+            let log = git_out(ws, &["log", "--oneline", "-n", "10", &format!("{}..HEAD", m.head)]);
+            if !log.is_empty() {
+                let from = if m.branch.is_empty() { &m.head[..7.min(m.head.len())] } else { m.branch.as_str() };
+                text.push_str(&format!(
+                    "=== SINCE THE HANDOFF ({from} -> {}): ===\n",
+                    git_current_branch(ws).unwrap_or_default()
+                ));
+                for ln in log.lines() {
+                    text.push_str(&format!("  {ln}\n"));
+                }
+            }
+        }
+    }
+    export_portable_session(ws, name, &rec, "active", Some(&m.brief), Some(&m.created_by))?;
+    Ok(text)
 }
 
 fn next_history_num(history_dir: &Path) -> u64 {
@@ -142,6 +319,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
             Directive::Session { name, aim } => {
                 if !name.is_empty() {
                     current_session = name.clone();
+                    out.push_str(&claim_portable_session(&ws, &sessions_file, &current_session)?);
                 }
                 if !aim.is_empty() {
                     current_aim = aim.clone();
@@ -239,6 +417,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 let unblocked = reg.resolve_conflicts_for(&current_session, &[]);
                 reg.sessions.remove(&current_session);
                 reg.save(&sessions_file)?;
+                let _ = remove_portable_session(&ws, &current_session);
                 if !unblocked.is_empty() {
                     let mut mq = MessageQueue::load(&messages_file);
                     let verb = if is_handover { "handed over" } else { "session ended" };
@@ -761,17 +940,32 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
                 "@SESSIONS" => {
                     let reg = SessionRegistry::load(&sessions_file);
-                    out.push_str(&format!("\n=== SESSIONS ({}) ===\n", reg.sessions.len()));
+                    let portable = load_portable_sessions(&ws).unwrap_or_default();
+                    let elsewhere: Vec<_> = portable.iter().filter(|(n, _)| !reg.sessions.contains_key(*n)).collect();
+                    out.push_str(&format!("\n=== SESSIONS ({}) ===\n", reg.sessions.len() + elsewhere.len()));
                     for (name, rec) in &reg.sessions {
                         let sc = rec
                             .scope
                             .as_ref()
                             .map(|s| s.paths.join(", "))
                             .unwrap_or_else(|| "none".to_string());
+                        let handoff = match portable.get(name) {
+                            Some(m) if m.status == "unclaimed" => " | UNCLAIMED: waiting for a chat to name it",
+                            _ => "",
+                        };
                         out.push_str(&format!(
-                            "  {name} [{}] | aim: {} | scope: {sc}\n",
+                            "  {name} [{}] | aim: {} | scope: {sc}{handoff}\n",
                             rec.roles.join("+"),
                             rec.aim
+                        ));
+                    }
+                    for (name, m) in elsewhere {
+                        out.push_str(&format!(
+                            "  {name} [portable: {} on {}] | aim: {} | owner: {} | a chat here takes it over by naming it in @SESSION\n",
+                            m.status,
+                            if m.machine.is_empty() { "?" } else { m.machine.as_str() },
+                            m.aim,
+                            if m.owner.is_empty() { "unset" } else { m.owner.as_str() }
                         ));
                     }
                 }
@@ -815,26 +1009,49 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         return Err("@SPLIT requires '<name> | <aim>'".to_string());
                     }
                     let aim = parts.get(1).copied().unwrap_or("");
+                    let brief = parts.get(3).copied().unwrap_or("");
                     let mut reg = SessionRegistry::load(&sessions_file);
-                    reg.sessions.insert(
-                        child.to_string(),
-                        SessionRecord {
-                            aim: aim.to_string(),
-                            roles: vec!["worker".to_string(), "advisor".to_string()],
-                            lens: None,
-                            worker_limit: None,
-                            scope: None,
-                            dirty_files: Vec::new(),
-                        },
-                    );
+                    let rec = SessionRecord {
+                        aim: aim.to_string(),
+                        roles: vec!["worker".to_string(), "advisor".to_string()],
+                        lens: None,
+                        worker_limit: None,
+                        scope: None,
+                        dirty_files: Vec::new(),
+                    };
+                    reg.sessions.insert(child.to_string(), rec.clone());
                     reg.save(&sessions_file)?;
-                    out.push_str(&format!("  [SPLIT] created unclaimed session {child} | {aim}\n"));
+                    let shared = export_portable_session(&ws, child, &rec, "unclaimed", Some(brief), Some(&current_session))?;
+                    out.push_str(&format!(
+                        "  [SPLIT] created unclaimed session {child} | {aim}{}\n",
+                        if shared { " | its manifest in .llm_harness/sessions lets a chat on another machine take it over once committed and pushed" } else { "" }
+                    ));
                 }
                 "@UNCLAIM" => {
                     let mut reg = SessionRegistry::load(&sessions_file);
+                    let rec = reg.sessions.get(&current_session).cloned().unwrap_or_else(|| SessionRecord {
+                        aim: current_aim.clone(),
+                        roles: vec!["worker".to_string(), "advisor".to_string()],
+                        lens: None,
+                        worker_limit: None,
+                        scope: None,
+                        dirty_files: Vec::new(),
+                    });
                     reg.release_scope(&current_session);
                     reg.save(&sessions_file)?;
-                    out.push_str(&format!("  [UNCLAIMED] {current_session} | {}\n", rest.trim()));
+                    let note = rest.trim();
+                    let shared = export_portable_session(
+                        &ws,
+                        &current_session,
+                        &rec,
+                        "unclaimed",
+                        if note.is_empty() { None } else { Some(note) },
+                        None,
+                    )?;
+                    out.push_str(&format!(
+                        "  [UNCLAIMED] {current_session} | {note}{}\n",
+                        if shared { " | its manifest in .llm_harness/sessions lets a chat on another machine take it over once committed and pushed" } else { "" }
+                    ));
                 }
                 "@GIT_BRANCH" => {
                     let name = rest.trim();
@@ -1004,6 +1221,47 @@ mod tests {
         let tree = fs::read_to_string(dir.join("docs").join("trees").join("tree_master.txt")).unwrap();
         assert!(tree.contains("new_fn()"), "tree not synced on redo:\n{tree}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sessions_hand_off_between_machines_through_portable_manifests() {
+        let dir = std::env::temp_dir().join(format!("harness-portable-test-{}", std::process::id()));
+        let other = std::env::temp_dir().join(format!("harness-portable-other-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(&dir).unwrap();
+        let mpath = dir.join(".llm_harness").join("sessions").join("beta.json");
+
+        let split = "@SCRIPT [P: split]\n@SESSION alpha | build x\n@SPLIT beta | do y | | brief text\n";
+        execute_native(split, &dir).unwrap();
+        let m: PortableSessionManifest = serde_json::from_str(&fs::read_to_string(&mpath).unwrap()).unwrap();
+        assert_eq!((m.status.as_str(), m.created_by.as_str(), m.brief.as_str(), m.aim.as_str()), ("unclaimed", "alpha", "brief text", "do y"));
+
+        // the hand-off was made on another machine, with two files left uncommitted there
+        let moved = PortableSessionManifest { machine: "other-pc-zz".to_string(), dirty_files: 2, ..m };
+        fs::write(&mpath, serde_json::to_string(&moved).unwrap()).unwrap();
+        let out = execute_native("@SCRIPT [P: claim]\n@SESSION beta | do y\n", &dir).unwrap();
+        assert!(out.contains("=== CLAIMED: this chat now holds session beta, set up by alpha"), "{out}");
+        assert!(out.contains("MOVED MACHINE: session beta last ran on other-pc-zz") && out.contains("2 uncommitted file(s)"), "{out}");
+        let m: PortableSessionManifest = serde_json::from_str(&fs::read_to_string(&mpath).unwrap()).unwrap();
+        assert_eq!(m.status, "active");
+        let again = execute_native("@SCRIPT [P: again]\n@SESSION beta | do y\n", &dir).unwrap();
+        assert!(!again.contains("CLAIMED"), "an active session is claimed only once:\n{again}");
+
+        execute_native("@SCRIPT [P: unclaim]\n@SESSION beta | do y\n@UNCLAIM going home\n", &dir).unwrap();
+        let m: PortableSessionManifest = serde_json::from_str(&fs::read_to_string(&mpath).unwrap()).unwrap();
+        assert_eq!((m.status.as_str(), m.brief.as_str()), ("unclaimed", "going home"));
+
+        // a checkout that has only the pulled manifest lists the session
+        fs::create_dir_all(other.join(".llm_harness").join("sessions")).unwrap();
+        fs::copy(&mpath, other.join(".llm_harness").join("sessions").join("beta.json")).unwrap();
+        let listed = execute_native("@SCRIPT [P: list]\n@SESSIONS\n", &other).unwrap();
+        assert!(listed.contains("beta [portable: unclaimed on"), "{listed}");
+
+        execute_native("@SCRIPT [P: end]\n@SESSION beta | do y\n@SESSION_END\n", &dir).unwrap();
+        assert!(!mpath.exists(), "@SESSION_END removes the manifest");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
     }
 
     #[test]

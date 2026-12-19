@@ -90,11 +90,18 @@
                 └── native.rs
                     ├── resolve_rel() (L19-L25)
                     ├── resolve_tree_target() (L52-L59)
+                    ├── git_out() (L66-L76)
+                    ├── portable_mode() (L79-L89)
+                    ├── portable_owner() (L92-L112)
+                    ├── machine_id() (L116-L129)
+                    ├── export_portable_session() (L132-L170)
+                    ├── claim_portable_session() (L174-L236)
                     ├── next_history_num() (L61-L76)
                     ├── parse_grep_pattern() (L27-L39)
                     ├── execute_native() (L42-L228)
                     └── tests() (L231-L275)
                         ├── redo_replays_failed_hunk_and_resolves_tree_sync_default_target() (L784-L827)
+                        ├── sessions_hand_off_between_machines_through_portable_manifests() (L1227-L1265)
                         └── executes_read_and_edit_script_end_to_end() (L235-L274)
             └── /tests
                 └── conformance.rs

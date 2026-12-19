@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: gap: the Rust runner now writes and reads portable session files (native.rs, unit-tested in the Linux sandbox only), but unlike harness.py it does not commit them as project memory, so after @UNCLAIM under Rust the file waits uncommitted until the next commit; and in both runners a session left running (never @UNCLAIM'd) writes no file, so the other machine does not see it.
+
 - 2026-12-19: unverified live: on a trust checkpoint the footer's UPSTREAM line and @GIT_STATUS now compare with the base branch's upstream and name @GIT_PULL (tests/checkpoint_upstream_test.py, Linux sandbox only), and run.cmd's Rust-binary freshness check no longer dies on the trailing backslash of its source path (Windows only, untested); the Rust port (N035) has no such checkpoint comparison yet. Still open from the same machine switch: read-only git (log, rev-list, fetch) in an untrusted chat goes to the desk one command at a time, and a git diff in @RUN prints a CRLF warning per file (300+ lines) before its result.
 
 - 2026-12-18: unverified live: dual-mode Rust Web UI SPA (`rust/crates/harness-desk/src/ui.html`, `web.rs`, commit `9fdffca`) has fresh Windows binary (`BIN_FRESH=YES`), yet live browser interaction across `/api/*` routes and Phase 1 static export were not re-run in the handoff chat; verify end-to-end in a browser (and confirm `cargo test --workspace` passes on push).
