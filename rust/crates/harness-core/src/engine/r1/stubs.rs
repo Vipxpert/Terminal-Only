@@ -229,6 +229,29 @@ pub fn ask_key(_prompt: &str, _keys: &str) -> Option<String> {
     unimplemented!("PORT-STUB r3 ask_key")
 }
 
+// Comment: harness.py L6525 OutputTee.text (r1, until ported); None when stdout is not the tee
+pub fn stdout_text() -> Option<String> {
+    unimplemented!("PORT-STUB r1 OutputTee.text")
+}
+
+// Comment: the RUN_WORKSPACE global, set at run time (Python reads it with globals().get)
+pub static RUN_WORKSPACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+// Comment: harness.py L19835; '' when the host gave no session id
+pub fn host_session_id() -> String {
+    unimplemented!("PORT-STUB host_session_id")
+}
+
+// Comment: harness.py L9816 (r2)
+pub fn desk_dir() -> String {
+    unimplemented!("PORT-STUB r2 desk_dir")
+}
+
+// Comment: harness.py L9825 (r2)
+pub fn desk_name(_session: &str) -> String {
+    unimplemented!("PORT-STUB r2 desk_name")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")
