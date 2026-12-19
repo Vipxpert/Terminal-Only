@@ -312,6 +312,49 @@ pub fn merge_check(_reference: &str, _as_is: bool) -> bool {
     unimplemented!("PORT-STUB merge_check")
 }
 
+// Comment: the TRUSTED global, set at run time when the user trusts this chat
+pub fn trusted() -> bool {
+    unimplemented!("PORT-STUB TRUSTED")
+}
+
+// Comment: the COMMIT_RECOMMEND global, set by @DESK --recommend (harness.py L26075, r4): (P, its arguments)
+pub static COMMIT_RECOMMEND: std::sync::Mutex<Option<(Value, String)>> = std::sync::Mutex::new(None);
+
+// Comment: harness.py L15681 (r3); '' when the required check passes
+pub fn commit_check_problem(_need: &Value, _paths: &[String], _policy: &Value) -> String {
+    unimplemented!("PORT-STUB r3 commit_check_problem")
+}
+
+// Comment: harness.py L9298 (r2); the other active sessions with uncommitted changes in rel
+pub fn foreign_uncommitted(_rel: &str) -> Vec<String> {
+    unimplemented!("PORT-STUB r2 foreign_uncommitted")
+}
+
+// Comment: harness.py L17953 (r3); why a commit is refused on the trust checkpoint, None when it is not
+pub fn checkpoint_commit_refusal(_session: Option<&str>) -> Option<String> {
+    unimplemented!("PORT-STUB r3 checkpoint_commit_refusal")
+}
+
+// Comment: harness.py L9949 (r2)
+pub fn desk_proxy_ready(_session: Option<&str>) -> bool {
+    unimplemented!("PORT-STUB r2 desk_proxy_ready")
+}
+
+// Comment: harness.py L9956 (r2); the desk tab's answer, None when it did not answer
+pub fn desk_proxy_call(_session: Option<&str>, _payload: Value, _wait_secs: u64) -> Option<Value> {
+    unimplemented!("PORT-STUB r2 desk_proxy_call")
+}
+
+// Comment: harness.py L10167 (r2)
+pub fn desk_queue_review() {
+    unimplemented!("PORT-STUB r2 desk_queue_review")
+}
+
+// Comment: harness.py L10559 (r2)
+pub fn desk_recommend(_p: &Value, _args: &str) {
+    unimplemented!("PORT-STUB r2 desk_recommend")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

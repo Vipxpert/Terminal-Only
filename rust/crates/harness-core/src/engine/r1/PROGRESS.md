@@ -20,6 +20,8 @@ Done:
 - L2795-3060 footer_lean, parked_rows and the PARKED / SHARED PROJECT? / WORK MODE NOT SET / UPSTREAM rules, run_git_network, run_capped, start_hang_watch, _iso_time, CI_PENDING/CI_BAD -> footer_more.rs; _iso_time compared with harness.py
 - L3060-3345 the CI wait (github_*, ci_*, _ci_key_wait, ci_wait) -> ci.rs; the asks are a CiAsk trait (GhAsk, RestAsker); ci_checks, ci_live_workflows, ci_none_text compared with harness.py
 - L3345-3786 run_repo_ops -> repo_ops.rs, one function per action kind (repo_op_branch/worktree/tag/push/pull/merge/remote/account) and a dispatcher that stops where Python returns False; patterns tested, the git paths untested
+- L3787-3920 pick_protected, git_pick_directive, pick_cli, pick_onto -> pick.rs (Python's try/finally as pick_in plus the cleanup after it)
+- L3921-4088 git_policy, commit_message_problem, run_git_ops -> git_ops.rs; commit_message_problem compared with harness.py; run_git_ops tested on its refusals that need no stub
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -33,7 +35,8 @@ run_git_network, ctx (r1, until ported); home_lock (r2); SOLO_FETCH_EVERY (copie
 layer_brief_reason, install_blocked, home_dir, enter_workspace, arg_value (r4);
 stdout_text for sys.stdout.text (r1 OutputTee L6525, until ported); RUN_WORKSPACE (global set at run time); host_session_id (L19835); desk_dir, desk_name (r2);
 kill_tree (r1 L4594, until ported); solo_foreign_commits, solo_state, solo_path (solo mode); foot_session, scope_path_covers (r2); has_merge_rules (r4);
-git_policy (r1 L3921, until ported); session_branch_mismatch (r2); trusted_pull (r3); merge_check.
+session_branch_mismatch (r2); trusted_pull (r3); merge_check; desk_send_cmd, project_checks, run_check_command (r2);
+TRUSTED as trusted(), COMMIT_RECOMMEND (globals set at run time); commit_check_problem, checkpoint_commit_refusal (r3); foreign_uncommitted, desk_proxy_ready, desk_proxy_call, desk_queue_review, desk_recommend (r2).
 
 Gaps (need the leader): github_get has no HTTP client among the allowed crates (unimplemented!); ci_wait cannot catch Ctrl+C (no signal crate); start_hang_watch cannot name the main thread's place.
 Note from the leader (PM-027): serde_json preserve_order is switched on at integration, so JSON maps will keep insertion order there.
@@ -57,5 +60,7 @@ Uncertain:
 - user_runs: float(x) of an unreadable "at" is 0 (Python raises ValueError); str() of a non-string JSON value is serde_json's text.
 - run_capped: env is the variables set on top of this process's own (every caller passes dict(os.environ, ...)); start_new_session is process_group(0) (a new process group, not a new session); output decoded with from_utf8_lossy.
 - ci_checks: a started_at that is not text counts as missing (Python would raise TypeError).
+- MEMORY_FILES: Python's dict maps each path to itself, so the list plus a membership test (commit_rel) gives the same lookup.
+- run_git_ops: @GIT_FOLD's busy sessions are listed in sessions.json's sorted key order (Python: insertion order).
 - run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.
 - ask_console: the prompt is written to CONOUT$ as UTF-8 bytes (Python's text mode uses the locale encoding); drain_console declares _kbhit/_getwch (Windows) and tcflush (unix) from the C runtime, as no allowed crate offers them.
