@@ -74,6 +74,12 @@ pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-ST
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
+pub fn tell_chat(session: &str, text: &str) { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
+pub fn copy_to_clipboard(text: &str) -> (bool, String) { unimplemented!("PORT-STUB copy_to_clipboard (harness.py 17118)") }
+pub fn pygments_ready() -> bool { unimplemented!("PORT-STUB pygments_ready (harness.py 19226)") }
+/// The error text, or "" when the install worked (Python returned a falsy value).
+pub fn pygments_install() -> String { unimplemented!("PORT-STUB pygments_install (harness.py 19235)") }
+pub fn ask_line(prompt: &str) -> Option<String> { unimplemented!("PORT-STUB ask_line (harness.py 24750)") }
 
 // r4 (swarm)
 pub fn trust_for(session: &str) -> serde_json::Value { unimplemented!("PORT-STUB r4 trust_for") }

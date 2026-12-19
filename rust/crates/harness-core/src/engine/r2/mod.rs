@@ -99,3 +99,5 @@ pub mod deskalert;
 pub use deskalert::*;
 pub mod deskscreen;
 pub use deskscreen::*;
+pub mod desktui;
+pub use desktui::*;
