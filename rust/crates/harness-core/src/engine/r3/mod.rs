@@ -33,3 +33,5 @@ pub mod directives;
 pub use directives::*;
 pub mod peermsg;
 pub use peermsg::*;
+pub mod messages;
+pub use messages::*;

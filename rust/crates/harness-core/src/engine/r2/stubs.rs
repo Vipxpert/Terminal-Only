@@ -95,7 +95,7 @@ pub fn recent_harness_writes(since: f64) -> std::collections::HashMap<String, st
 pub fn sha_of(rel: &str) -> Option<String> { unimplemented!("PORT-STUB r1 sha_of") }
 pub fn trust_guarded(path: &str) -> bool { unimplemented!("PORT-STUB r4 trust_guarded") }
 pub static HISTORY_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 HISTORY_DIR"));
-pub fn mark_messages_delivered(me: &str, ids: &[String]) { unimplemented!("PORT-STUB r3 mark_messages_delivered") }
+pub use crate::engine::r3::mark_messages_delivered;
 pub fn return_loan(reg: &mut serde_json::Value, holder: &str, owner: &str, result: &str, force: bool) { unimplemented!("PORT-STUB r3 return_loan") }
 pub fn harness_call(shell: &str) -> String { unimplemented!("PORT-STUB r4 harness_call") }
 pub use crate::engine::r3::peer_messages_path;
