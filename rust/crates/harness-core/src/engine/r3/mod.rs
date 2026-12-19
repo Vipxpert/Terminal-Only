@@ -1,2 +1,25 @@
-// /llm_harness/rust/crates/harness-core/src/engine/r3/mod.rs
-//! harness.py lines 13264-19907 (swarm_launch ... up to claude_plugin_ids), ported by worker port-r3.
+// /port-r2/rust/crates/harness-core/src/engine/r3/mod.rs
+//! harness.py lines 13264-19907 (swarm_launch ... up to claude_plugin_ids), ported by worker port-r2 (readme-intro PM-035).
+//!
+//! Module globals Python reassigns at run time, first assigned in this range: (none yet).
+
+// Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time, so no ported code may write to the real stdout; these macros shadow std's println!/print! in every r3 module (macro_rules scope is textual, so they must stay above the mod lines) and route them to the print / write_out stand-ins
+macro_rules! println {
+    () => {
+        $crate::engine::r2::stubs::print("")
+    };
+    ($($t:tt)*) => {
+        $crate::engine::r2::stubs::print(&format!($($t)*))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! print {
+    ($($t:tt)*) => {
+        $crate::engine::r2::stubs::write_out(&format!($($t)*))
+    };
+}
+pub mod stubs;
+pub mod util;
+
+pub mod swarmlife;
+pub use swarmlife::*;
