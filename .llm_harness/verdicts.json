@@ -1318,6 +1318,23 @@
     "fp": "73bd6f19461f375941603cc99c4464930c5195dd"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#parse_payload\tport-r1": {
+   "path": "harness.py#parse_payload",
+   "verdict": "ported",
+   "note": "engine r1/payload.rs; differential test against harness.py's P (NOTE_EDIT text via the r4 note_audience stub untested)",
+   "session": "port-r1",
+   "script": "GC-2214",
+   "time": 1797701826.7364016,
+   "inventory": {
+    "harness.py#parse_payload": "58c0e72093b2c4cf62fd58f99b8b797d1095be3e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GC-2214)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
