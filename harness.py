@@ -2999,12 +2999,60 @@ def _foot_upstream(why):
 def run_git_network(args, timeout=120, quiet=False):
     """git commands that reach the network: no terminal prompt (a missing credential fails at once instead of hanging the run), a time limit, and never a forced update. quiet=True is for work nobody asked for (the automatic fetch): it also asks Git Credential Manager not to open its sign-in or account window (GCM_INTERACTIVE=never), so a background fetch is skipped instead of interrupting the user. -> (returncode, stdout, stderr)"""
     try:
-        r = subprocess.run(["git"] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", **({"GCM_INTERACTIVE": "never"} if quiet else {})))
-        return r.returncode, r.stdout.strip("\n"), r.stderr.strip()
-    except subprocess.TimeoutExpired:
-        return 124, "", "timed out after %d s (a credential prompt, or a slow connection)" % timeout
+        rc, out, err = run_capped(["git"] + list(args), timeout, dict(os.environ, GIT_TERMINAL_PROMPT="0", **({"GCM_INTERACTIVE": "never"} if quiet else {})))
     except OSError:
         return 127, "", "git not found"
+    if rc is None:
+        return 124, "", "timed out after %d s (a credential prompt, or a slow connection)" % timeout
+    return rc, out.strip("\n"), err.strip()
+
+
+def run_capped(args, timeout, env=None):
+    """(returncode, stdout, stderr) of a command whose time limit holds even when it starts children; returncode None when it was stopped at the limit."""
+    # Comment (workaround): subprocess.run(capture_output, timeout) on Windows kills only the command at the limit and then waits for its pipes, which a child it started (git's https helper, Git Credential Manager) keeps open, so the run never ends; a terminal run in another project stood still for good after its footer's CAMPAIGN line (2026-12-18, a likely cause, not reproduced): output goes to files, and the whole tree is stopped
+    import tempfile
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, env=env, start_new_session=(os.name != "nt"))
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            rc = None
+        fo.seek(0)
+        fe.seek(0)
+        return rc, fo.read().decode("utf-8", "replace"), fe.read().decode("utf-8", "replace")
+
+
+def start_hang_watch(after=None):
+    """At a terminal, a run still going after LLM_HARNESS_HANG_NOTE seconds (default 60, 0 off) says once on the console where it is waiting, so a stuck run can be told from a slow one and reported; None elsewhere."""
+    # Comment (decision): the owner asked whether a run that stood still after its footer was a harness bug (2026-12-19); nothing on screen said where it waited, so neither the user nor the chat could tell
+    if os.environ.get("LLM_HARNESS_NO_PROMPT") or not os.isatty(1):
+        return None
+    setting = os.environ.get("LLM_HARNESS_HANG_NOTE", "60").strip()
+    secs = after if after is not None else (int(setting) if setting.isdigit() else 60)
+    if secs <= 0:
+        return None
+    import threading
+    import traceback
+    main_id = threading.main_thread().ident
+
+    def note():
+        frame = sys._current_frames().get(main_id)
+        stack = traceback.extract_stack(frame) if frame is not None else []
+        where = " <- ".join("%s:%d" % (f.name, f.lineno) for f in reversed(stack[-6:])) or "an unknown place"
+        try:
+            sys.__stderr__.write("\n[STILL RUNNING after %ds] the harness is waiting in %s; if it never ends, press Ctrl+C and give the chat this line, which names where the run stopped\n" % (secs, where))
+            sys.__stderr__.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+    t = threading.Timer(secs, note)
+    t.daemon = True
+    t.start()
+    return t
 
 def _iso_time(s):
     """Seconds since the epoch for GitHub's '2026-12-09T10:00:00Z', 0 when missing or unreadable."""
@@ -4739,6 +4787,9 @@ def run_command(cmd, timeout, shell, explicit=True):
             print("  -> the command hit auto-shell's default %ds limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last." % timeout)
     elif code != 0:
         print("  -> exited with code %s: judge it from the output above (some tools use non-zero codes for 'nothing found')." % code)
+    # Comment (decision): a chat's 'cargo test --offline' in a fresh rust sandbox failed on 'no matching package named regex' and it had to work out that a separate cargo fetch was the one networked command allowed (2026-12-19); checked on the output, since a command piped through grep exits 0
+    if sandbox and re.search(r"no matching package named|attempting to make an HTTP request, but --offline was specified|failed to download .* offline", out):
+        print("  -> the sandbox's Cargo cache lacks this project's crates and has no network: send '@RUN cargo fetch --manifest-path <its Cargo.toml>' alone (a dependency install gets the network for that one command), then this command again")
     return code
 
 
@@ -4886,6 +4937,8 @@ def apply_campaigns(P):
         camps = data.setdefault("campaigns", {})
         for kind, arg in P["campaigns"]:
             name, _, legend = arg.partition("|")
+            # Comment (workaround): '@CAMPAIGN rust-port | Port harness.py to Rust | ported = ...' saved 'Port harness.py to Rust | ported' as the first word, so every 'ported' verdict was refused as outside the legend (2026-12-19); the text before the last | is the campaign's description
+            about, _, legend = legend.rpartition("|")
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip()).strip("-")
             if not name:
                 print("  [CAMPAIGN REFUSED] a campaign needs a name: %s" % arg)
@@ -4908,7 +4961,7 @@ def apply_campaigns(P):
             if not words:
                 print("  [CAMPAIGN REFUSED] expected '@CAMPAIGN <name> | <word> = <meaning>; <word> = <meaning>'")
                 continue
-            camps[name] = {"legend": words, "started": time.time(), "by": CURRENT_SESSION}
+            camps[name] = {"legend": words, "about": about.strip(), "started": time.time(), "by": CURRENT_SESSION}
             print("  [CAMPAIGN] %s: %s" % (name, "; ".join("%s = %s" % kv for kv in words.items())))
         os.makedirs(WORKSPACE_NOTES_DIR, exist_ok=True)
         save_json(verdicts_path(), data)
@@ -4917,7 +4970,17 @@ def apply_campaigns(P):
 def _foot_campaign(why):
     """While a campaign runs, every footer names it with its legend and how many areas carry its verdicts."""
     verdicts = load_json(verdicts_path(), {"verdicts": {}}).get("verdicts", {})
-    return ["CAMPAIGN %s (%d area(s) with a verdict): %s" % (name, sum(1 for v in verdicts.values() if v.get("campaign") == name), "; ".join("%s = %s" % kv for kv in cv.get("legend", {}).items())) for name, cv in sorted(active_campaigns().items())]
+    return ["CAMPAIGN %s (%d area(s) with a verdict): %s%s" % (name, sum(1 for v in verdicts.values() if v.get("campaign") == name), (campaign_about(cv) + " | ") if campaign_about(cv) else "", "; ".join("%s = %s" % kv for kv in legend_words(cv).items())) for name, cv in sorted(active_campaigns().items())]
+
+
+def legend_words(cv):
+    """A campaign's verdict words and their meanings; a legend saved before descriptions were split off holds 'description | word' as its first word, read here as the word alone."""
+    return {k.rpartition("|")[2].strip(): v for k, v in (cv.get("legend") or {}).items()}
+
+
+def campaign_about(cv):
+    """A campaign's description: its own field, or the part an older legend kept in front of its first word."""
+    return cv.get("about") or next((k.rpartition("|")[0].strip() for k in (cv.get("legend") or {}) if "|" in k), "")
 
 def _tree_norm_key(head):
     h = (head or "").strip()
@@ -6033,9 +6096,9 @@ def record_verdicts(P):
             if inv is None:
                 print("  [VERDICT REFUSED] /%s is not an existing folder, file or resolvable file#Class.method" % target)
                 continue
-            camps = [c for c, cv in data.get("campaigns", {}).items() if word in cv.get("legend", {})]
+            camps = [c for c, cv in data.get("campaigns", {}).items() if word in legend_words(cv)]
             if data.get("campaigns") and not camps:
-                print("  -> '%s' is not a word of any active campaign's legend (%s); recorded as an ordinary verdict" % (word, "; ".join("%s: %s" % (c, ", ".join(cv.get("legend", {}))) for c, cv in data["campaigns"].items())))
+                print("  -> '%s' is not a word of any active campaign's legend (%s); recorded as an ordinary verdict" % (word, "; ".join("%s: %s" % (c, ", ".join(legend_words(cv))) for c, cv in data["campaigns"].items())))
             # Comment (decision): a verdict is the AI's own reading; the session's latest check is kept beside it, so a later chat can tell a claim from a checked conclusion
             ev = check_evidence(CURRENT_SESSION) if CURRENT_SESSION else None
             # Comment (decision): the owner wanted a feature's verdicts removable together once it is wrapped up (2026-12-14); the session's aim is kept as the label, so the AI never has to set one, and '@VERDICTS clear <words>' matches it
@@ -26345,6 +26408,7 @@ def run_timing_log(marks=None, now=None):
     return line
 
 if __name__ == "__main__":
+    HANG_WATCH = start_hang_watch()
     try:
         main()
         try:

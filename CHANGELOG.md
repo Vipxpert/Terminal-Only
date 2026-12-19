@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): git's network calls (the footer's automatic fetch, pull, push) stop at their time limit together with the helpers git started; on Windows the old call killed git and then waited forever on pipes its credential helper kept open, a likely cause of a terminal run that stood still after its footer's CAMPAIGN line. A terminal run still going after 60 seconds (`LLM_HARNESS_HANG_NOTE`, 0 off) now says once where it waits.
+- fix(verdicts): `@CAMPAIGN <name> | <description> | <word> = <meaning>; ...` keeps the description out of the legend, and a campaign saved the old way reads its first word correctly, so its verdicts are no longer refused as outside the legend.
+- feat(run): a sandbox `@RUN` that fails because the Cargo cache lacks the project's crates says to send `@RUN cargo fetch` alone first.
+
 - fix(rust): the native runner hands sessions between machines like harness.py: `@SPLIT` and `@UNCLAIM` write `.llm_harness/sessions/<name>.json`, the first `@SESSION` naming an unclaimed one takes it over (MOVED MACHINE, the files left uncommitted there, the commits since), `@SESSIONS` lists sessions known only from another machine, and `@SESSION_END` removes the file; until now it wrote and read none, so a session handed off under Rust never reached the other machine.
 
 - fix(git): on a trust checkpoint, which has no upstream of its own, the footer's UPSTREAM line and `@GIT_STATUS` compare it with its base branch's upstream (such as origin/main) and say that `@GIT_PULL` fast-forwards an empty checkpoint and its base together; a folder left on another chat's empty checkpoint sat 62 commits behind with nothing said. `run.cmd` passes its source folder as `"...\."` so the Rust-binary freshness check no longer fails with IndexError on every install.

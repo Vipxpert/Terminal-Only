@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: unverified on Windows: run_capped (git network calls stopped with their child processes) and the 60-second STILL RUNNING note are tested only in the Linux sandbox; the stuck replay in halagames-tools was not reproduced, so the hang note is what tells the next one apart. Also: tests/verdict_provenance_test.py failed once inside run_all (a verdict after a passing check names the check) and passed alone twice, on the old and the new harness: flaky.
+
 - 2026-12-19: gap: the Rust runner now writes and reads portable session files (native.rs, unit-tested in the Linux sandbox only), but unlike harness.py it does not commit them as project memory, so after @UNCLAIM under Rust the file waits uncommitted until the next commit; and in both runners a session left running (never @UNCLAIM'd) writes no file, so the other machine does not see it.
 
 - 2026-12-19: unverified live: on a trust checkpoint the footer's UPSTREAM line and @GIT_STATUS now compare with the base branch's upstream and name @GIT_PULL (tests/checkpoint_upstream_test.py, Linux sandbox only), and run.cmd's Rust-binary freshness check no longer dies on the trailing backslash of its source path (Windows only, untested); the Rust port (N035) has no such checkpoint comparison yet. Still open from the same machine switch: read-only git (log, rev-list, fetch) in an untrusted chat goes to the desk one command at a time, and a git diff in @RUN prints a CRLF warning per file (300+ lines) before its result.
