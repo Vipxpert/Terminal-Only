@@ -22,7 +22,9 @@ Done:
 - 9698-9769 swarm_history_text, swarm_watch_status, swarm_pace_line, swarm_watch_all_open (swarmwatch.rs)
 - 9772-9903 DESK_AGENT_ENV, paint, paint_line, NETWORK_FS, path_on_network, desk_dir, desk_name, desk_*_path, desk_available, desk_wanted, desk_trust_elsewhere, desk_script, desk_queue, desk_queued_same, desk_same_note, desk_pending (desk.rs)
 - 9906-10164 desk_wait, desk_tab_alive, desk_beat, desk_proxy_ready/call/serve_once/worker, desk_beat_once, desk_claim_live, desk_show_window (bool), wt_hidden_pids, desk_cmd_item (deskproxy.rs)
-- 10167-10385 desk_queue_review, desk_crash_*, desk_open (Option<Value>: pid, "test", "wt", "explorer"), desk_send, desk_widens, desk_cmd_rows, desk_live_path, desk_stop_run, desk_record_halt, desk_spawn_run (setsid on unix), desk_run_cli, DESK_NOT_APPLIED_RE, desk_runs_in_view (deskopen.rs); next: desk_not_applied at 10388
+- 10167-10385 desk_queue_review, desk_crash_*, desk_open (Option<Value>: pid, "test", "wt", "explorer"), desk_send, desk_widens, desk_cmd_rows, desk_live_path, desk_stop_run, desk_record_halt, desk_spawn_run (setsid on unix), desk_run_cli, DESK_NOT_APPLIED_RE, desk_runs_in_view (deskopen.rs)
+- 10388-10727 desk_not_applied, desk_gray, desk_color_output, desk_feed_rows, desk_ask_body, desk_item_summary, recommendation, desk_is_review, DESK_REC, desk_review_choices (lookahead by hand), git_head_stamp, desk_review_rows, desk_send_cmd (shlex_split in pyutil), desk_script_console (deskreview.rs); next: desk_watch_close at 10730
+- PM-030: r2/mod.rs defines println!/print! macros that shadow std's in every r2 module and call stubs::print / write_out (working stand-ins with push_capture / pop_capture); at merge point them at engine::common
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
