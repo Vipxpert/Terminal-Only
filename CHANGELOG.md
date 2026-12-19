@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(tree): when a name has several nodes in the tree, `@TREE sync` matches the one with a written description, so `| prune` removes the bare line-range copies instead of the description, also for a `# Stage` line whose name holds parentheses.
+
 - fix(tree): `@TREE sync` no longer grows a branch on every run: same-named nested helpers (emit, walk, load) each match their own existing node, preferring the one under the same parent, and a `# Stage` comment node with parentheses in its name matches again.
 - fix(git): a `@GIT_COMMIT` of code verified in earlier scripts, placed after this script's changelog or doc edit, runs after it instead of being refused as "placed after code edits ()".
 - test: suites that write `@RUN python ...` get a `python` link where only `python3` exists, and the rule-tag suite checks the `[L1-Compaction]` rule that replaced the old clause.

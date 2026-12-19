@@ -5328,7 +5328,8 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
             head, desc = label, ""
         key = _tree_norm_key(head)
         # Comment (constraint): a '# Stage: X (detail)' comment node has parentheses in its own name, so splitting the line at ' (' cut its key short and it never matched again; the whole line's key is tried too
-        en = {"label": label, "head": head.strip(), "desc": desc, "key": key, "keys": {key, _tree_norm_key(label)} - {""}, "ind": ind, "children": [], "matched": False}
+        parts = label.split(" (")
+        en = {"label": label, "head": head.strip(), "desc": desc, "key": key, "keys": {_tree_norm_key(" (".join(parts[:n])) for n in range(1, len(parts) + 1)} - {""}, "ind": ind, "children": [], "matched": False}
         while len(ex_stack) > 1 and ind <= ex_stack[-1]["ind"]:
             ex_stack.pop()
         ex_stack[-1]["children"].append(en)
@@ -5344,6 +5345,11 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
     added, unmatched_nodes = [], []
     preserved = [0]
 
+    # Comment (decision): when a name has several existing nodes, the one with a written description is matched, so a prune drops the bare '(Lx-Ly)' copies and never the description a person wrote (2026-12-19: the code graph stage lost its description that way)
+    def _pick_described(cands):
+        free = [e for e in cands if not e["matched"]]
+        return next((e for e in free if e["desc"] and not re.search(r"\(L\d+-L\d+\)$", e["label"])), None) or (free[0] if free else None)
+
     def keep_unmatched(en):
         unmatched_nodes.append(en)
         return {"text": en["label"], "children": [keep_unmatched(c) for c in en["children"]]}
@@ -5351,7 +5357,7 @@ def tree_sync_branch(tree_lines, rel, code_lines_list, prune=False, descs=None):
     def merge_children(code_children, ex_parent_children):
         out_nodes = []
         for cn in code_children:
-            ex = next((e for e in ex_parent_children if cn["key"] in e["keys"] and not e["matched"]), None) or next((e for e in ex_by_key.get(cn["key"], []) if not e["matched"]), None)
+            ex = _pick_described([e for e in ex_parent_children if cn["key"] in e["keys"]]) or _pick_described(ex_by_key.get(cn["key"], []))
             nd = descs.get(cn["key"])
             if ex is not None:
                 ex["matched"] = True

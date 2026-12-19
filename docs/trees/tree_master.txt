@@ -904,6 +904,7 @@
         └── emit() (L5073-L5077)
     ├── _tree_insert_new_file() (L5087-L5142)
     ├── tree_sync_branch() (L5145-L5280)
+        ├── _pick_described() (Of a name's existing nodes, the free one with a written description, else the first free one)
         ├── keep_unmatched() (L5213-L5215)
         ├── merge_children() (L5217-L5242)
         ├── collect_strays() (L5246-L5253)
@@ -2431,7 +2432,8 @@
     ├── ps_inline_program_test.py
         └── check() (L16-L20)
     └── tree_sync_repeat_test.py
-        └── check() (L18-L22)
+        ├── check() (L18-L22)
+        └── dup_before() (Copies a described tree line as a bare line-range duplicate just above it)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
     ├── #* Utility setup (Install checklist and session start)
     ├── #* Turn manifest & standing rules (11-label manifest with Talk and the goal line with the session aim; [L1-Harness], [L1-Sessions])
