@@ -22,7 +22,12 @@ pub fn git_policy() -> serde_json::Value { unimplemented!("PORT-STUB r1 git_poli
 pub fn session_tree_pending_line(session: Option<&str>) -> String { unimplemented!("PORT-STUB r1 session_tree_pending_line") }
 pub fn footer_lean() -> bool { unimplemented!("PORT-STUB r1 footer_lean") }
 
+pub fn user_runs_path() -> String { unimplemented!("PORT-STUB r1 user_runs_path") }
+pub fn user_messages_path() -> String { unimplemented!("PORT-STUB r1 user_messages_path") }
+
 // r3
+pub fn _wait_status(w: &serde_json::Value, me: &str) -> (bool, String) { unimplemented!("PORT-STUB r3 _wait_status") }
+pub fn session_owns_advisor_scope(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_owns_advisor_scope") }
 pub fn messages_path() -> String { unimplemented!("PORT-STUB r3 messages_path") }
 pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Option<&str>) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r3 _new_replies_since") }
 pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
@@ -50,3 +55,7 @@ pub fn continue_in(r: &serde_json::Value) -> String { unimplemented!("PORT-STUB 
 pub fn flush_session_tree() { unimplemented!("PORT-STUB r2 flush_session_tree") }
 pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> bool { unimplemented!("PORT-STUB r2 scope_overlap") }
 pub fn swarm_path() -> String { unimplemented!("PORT-STUB r2 swarm_path") }
+pub fn literal_base(pattern: &str) -> String { unimplemented!("PORT-STUB r2 literal_base") }
+pub fn scope_item(item: &str) -> (String, String, Option<i64>) { unimplemented!("PORT-STUB r2 scope_item") }
+pub fn desk_dir() -> String { unimplemented!("PORT-STUB r2 desk_dir") }
+pub fn desk_name(session: &str) -> String { unimplemented!("PORT-STUB r2 desk_name") }

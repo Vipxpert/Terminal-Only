@@ -230,6 +230,27 @@ pub fn py_oserror(e: &std::io::Error, prog: &str) -> String {
     }
 }
 
+/// Python's "%g" of a float (6 significant digits, trailing zeros dropped).
+pub fn fmt_g(v: f64) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    if !v.is_finite() {
+        return if v.is_nan() { "nan".into() } else if v > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    let exp = v.abs().log10().floor() as i32;
+    let sci = format!("{:.5e}", v);
+    let (m, e) = sci.split_once('e').unwrap();
+    let e: i32 = e.parse().unwrap_or(exp);
+    if e < -4 || e >= 6 {
+        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+        format!("{}e{}{:02}", m, if e < 0 { '-' } else { '+' }, e.abs())
+    } else {
+        let s = format!("{:.*}", (5 - e).max(0) as usize, v);
+        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+    }
+}
+
 /// The text of a Python float with %.Nf.
 pub fn fmt_f(v: f64, n: usize) -> String {
     format!("{:.*}", n, v)

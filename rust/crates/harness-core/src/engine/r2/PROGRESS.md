@@ -6,6 +6,7 @@ Done:
 - 6991-7290 session registry, portable manifests, touch_session, chat links (sessions.rs)
 - 7290-7380 project check commands, --check, --link (checks.rs); run_check_command returns CheckRc (Code / Timeout / NoStart for Python's int / "timeout" / None)
 - 7380-7559 reply waits, deadlocks, unfinished-work report, _FOOT_CTX and foot_* (unfinished.rs); unfinished_report has no try/except equivalent
+- 7560-7759 advisor territory, tree_link, wait_inbox, advisor_for, contract files, held_paths (advisors.rs); next: contract_pin_outside at 7761
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
