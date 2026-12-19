@@ -4,6 +4,7 @@
 use super::pyutil::*;
 use super::sessions::*;
 use super::stubs::*;
+use super::events::*;
 use super::guard::*;
 use super::treepage::*;
 use super::unfinished::*;

@@ -2,6 +2,7 @@
 // harness.py 8956-9169: [UNBLOCKED] notices, commit placement, the edit guard (guard_ops), unsettled clashes and the @RUN scope watch.
 
 use super::pyutil::*;
+use super::events::*;
 use super::scopechange::*;
 use super::scopes::*;
 use super::sessions::*;

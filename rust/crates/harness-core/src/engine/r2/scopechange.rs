@@ -2,6 +2,7 @@
 // harness.py 8759-8955: waking waiters, @SCOPE / @SCOPE_END / @SESSION_END (apply_scope_change) and note_waiting.
 
 use super::pyutil::*;
+use super::events::*;
 use super::scopes::*;
 use super::sessions::*;
 use super::state::*;
