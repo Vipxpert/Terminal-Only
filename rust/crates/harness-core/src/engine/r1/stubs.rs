@@ -78,9 +78,72 @@ pub fn tree_sync_branch(_tree_lines: &[String], _rel: &str, _code_lines: &[Strin
     unimplemented!("PORT-STUB r1 tree_sync_branch")
 }
 
-// Comment: harness.py L2642, later in r1 itself; -> (checkpoint record or None, its upstream or None)
-pub fn checkpoint_upstream() -> (Option<Value>, Option<String>) {
-    unimplemented!("PORT-STUB r1 checkpoint_upstream")
+// Comment: harness.py L3011, later in r1 itself; -> (exit code, stdout, stderr)
+pub fn run_git_network(_args: &[&str], _timeout: u64, _quiet: bool) -> (i32, String, String) {
+    unimplemented!("PORT-STUB r1 run_git_network")
+}
+
+// Comment: harness.py L6033, later in r1 itself
+pub fn ctx(_kind: &str, _item: &str, _status: &str, _reason: &str) {
+    unimplemented!("PORT-STUB r1 ctx")
+}
+
+// Comment: harness.py L16178 (r3), a plain constant copied so r1 compiles
+pub const SOLO_FETCH_EVERY: i64 = 1800;
+
+// Comment: harness.py L16199 (r3)
+pub fn solo_on() -> bool {
+    unimplemented!("PORT-STUB r3 solo_on")
+}
+
+// Comment: harness.py L17925 (r3)
+pub fn trust_path() -> String {
+    unimplemented!("PORT-STUB r3 trust_path")
+}
+
+// Comment: harness.py L17930 (r3)
+pub fn trust_key() -> String {
+    unimplemented!("PORT-STUB r3 trust_key")
+}
+
+// Comment: r3 global GLOSSARY (harness.py L15827), read by key
+pub fn glossary(_key: &str) -> String {
+    unimplemented!("PORT-STUB r3 GLOSSARY")
+}
+
+// Comment: harness.py L15854 (r3)
+pub fn gloss_due(_key: &str) -> bool {
+    unimplemented!("PORT-STUB r3 gloss_due")
+}
+
+// Comment: harness.py L21410 (r4); '' when no signal holds
+pub fn layer_brief_reason(_conds: &[&str]) -> String {
+    unimplemented!("PORT-STUB r4 layer_brief_reason")
+}
+
+// Comment: harness.py L24525 (r4); '' when the install is not held
+pub fn install_blocked(_src: &str) -> String {
+    unimplemented!("PORT-STUB r4 install_blocked")
+}
+
+// Comment: harness.py L24708 (r4)
+pub fn home_dir() -> String {
+    unimplemented!("PORT-STUB r4 home_dir")
+}
+
+// Comment: harness.py L6834 (r2); the lock is held while the returned guard lives
+pub fn home_lock() -> Box<dyn std::any::Any> {
+    unimplemented!("PORT-STUB r2 home_lock")
+}
+
+// Comment: harness.py L21973 (r4); -> the error text, '' on success
+pub fn enter_workspace(_path: Option<&str>) -> String {
+    unimplemented!("PORT-STUB r4 enter_workspace")
+}
+
+// Comment: harness.py L25804 (r4)
+pub fn arg_value(_name: &str) -> Option<String> {
+    unimplemented!("PORT-STUB r4 arg_value")
 }
 
 // Comment: harness.py L22055 (r4)

@@ -37,3 +37,5 @@ pub mod git;
 pub use git::*;
 pub mod git_accounts;
 pub use git_accounts::*;
+pub mod footer_git;
+pub use footer_git::*;

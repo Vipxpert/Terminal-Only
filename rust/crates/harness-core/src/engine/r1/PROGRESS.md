@@ -15,6 +15,7 @@ Done:
 - L1958-2213 Stage: Journal and undo -> journal.rs; its round-trip test (save_history, history_path, journal_entries, run_undo) is #[ignore] until r2's session_tree_after_save is real, since save_json calls it
 - L2211-2405 Stage: Git, first part (GIT_READS, run_git, git_blockers, .gitignore/.gitattributes defaults, carry_state, git_init, upstream_ref, git_status_report, MEMORY_FILES, COMMIT_TYPES, REPO_KINDS, ACTIVE_S, park_tokens, unpark_tokens) -> git.rs; RUN_MARKS is now a JSON map, as Python's dict
 - L2416-2600 Stage: Git, guards and accounts (repo_guard .. account_problem) -> git_accounts.rs; account_problem returns an enum for Python's tuples; parsers and new_branch_problem compared with harness.py
+- L2602-2780 count_pair, upstream_status, checkpoint_upstream, the footer rule registry (FOOTER_RULES filled at first use with r1's rules, footer_rule for other ranges; FootText for Python's str-or-list), INSTALL STALE / GIT ACCOUNT / UNPUSHED rules, unpushed_age, user_runs_path, user_messages_path, tell_chat, tell_cli -> footer_git.rs
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -23,7 +24,10 @@ print (stand-in for a redirectable common::print, asked of the leader in PM-026)
 agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)); tree_node_paths, tree_file_name (r1 L4927, L5495, until ported);
 session_write_limit, outside_paths (r3); warn_stale_reads, tree_fix_file, tree_sync_branch, checkpoint_upstream (r1, until ported); set_mode, merge_tokens_text (r4);
 prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time);
-state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active, ask_key (r3).
+state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active, ask_key (r3);
+run_git_network, ctx (r1, until ported); home_lock (r2); SOLO_FETCH_EVERY (copied value), solo_on, trust_path, trust_key, GLOSSARY as glossary(key), gloss_due (r3);
+layer_brief_reason, install_blocked, home_dir, enter_workspace, arg_value (r4).
+Note from the leader (PM-027): serde_json preserve_order is switched on at integration, so JSON maps will keep insertion order there.
 
 Skipped: none
 
