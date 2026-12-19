@@ -36,7 +36,7 @@ pub fn session_roles(rec: &serde_json::Value, reg: Option<&serde_json::Value>, n
 pub fn session_has_advisor(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_has_advisor") }
 pub fn _wait_status(w: &serde_json::Value, me: &str) -> (bool, String) { unimplemented!("PORT-STUB r3 _wait_status") }
 pub fn session_owns_advisor_scope(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_owns_advisor_scope") }
-pub fn messages_path() -> String { unimplemented!("PORT-STUB r3 messages_path") }
+pub use crate::engine::r3::messages_path;
 pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Option<&str>) -> Vec<serde_json::Value> { unimplemented!("PORT-STUB r3 _new_replies_since") }
 pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
 pub fn trust_path() -> String { unimplemented!("PORT-STUB r3 trust_path") }
@@ -98,9 +98,9 @@ pub static HISTORY_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented
 pub fn mark_messages_delivered(me: &str, ids: &[String]) { unimplemented!("PORT-STUB r3 mark_messages_delivered") }
 pub fn return_loan(reg: &mut serde_json::Value, holder: &str, owner: &str, result: &str, force: bool) { unimplemented!("PORT-STUB r3 return_loan") }
 pub fn harness_call(shell: &str) -> String { unimplemented!("PORT-STUB r4 harness_call") }
-pub fn peer_messages_path() -> String { unimplemented!("PORT-STUB r3 peer_messages_path") }
+pub use crate::engine::r3::peer_messages_path;
 pub fn peers_path() -> String { unimplemented!("PORT-STUB r3 peers_path") }
-pub fn _norm_ws(path: &str) -> String { unimplemented!("PORT-STUB r3 _norm_ws") }
+pub use crate::engine::r3::_norm_ws;
 pub fn mark_peer_message_delivered(ids: &[String]) { unimplemented!("PORT-STUB r3 mark_peer_message_delivered") }
 pub fn _peer_alias_for_ws(peers_doc: &serde_json::Value, ws_norm: &str, fallback: &str) -> String { unimplemented!("PORT-STUB r3 _peer_alias_for_ws") }
 

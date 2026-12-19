@@ -25,3 +25,7 @@ pub mod swarmlife;
 pub use swarmlife::*;
 pub mod swarmrun;
 pub use swarmrun::*;
+pub mod split;
+pub use split::*;
+pub mod peers;
+pub use peers::*;

@@ -4,6 +4,7 @@
 use super::stubs::*;
 use super::util::*;
 use super::swarmrun::*;
+use super::split::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;
 use crate::engine::r2::*;
@@ -13,7 +14,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
 
-fn launch_json(l: Option<Launch>) -> Value {
+pub fn launch_json(l: Option<Launch>) -> Value {
     match l {
         Some(Launch::Pid(p)) => json!(p),
         Some(Launch::Wt) => json!("wt"),
@@ -139,7 +140,7 @@ pub fn swarm_pause(me: &str, name: &str, text: &str) {
         roster[name]["paused"] = Value::Null;
         let _ = save_json(Path::new(&swarm_path()), &roster);
         let prompt = "Your swarm leader {leader} paused you and now resumes you. Send a harness script as session {name} (for example @LIST_DIR /) to read any messages in its footer, then go on with your task where you stopped and report back with @MESSAGE {leader} | ... | wait none.";
-        if !swarm_wake(me, name, prompt) {
+        if !swarm_wake(me, name, Some(prompt)) {
             let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
             roster[name]["state"] = json!("paused");
             let _ = save_json(Path::new(&swarm_path()), &roster);
