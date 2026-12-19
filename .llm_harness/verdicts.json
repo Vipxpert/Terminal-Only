@@ -3905,6 +3905,363 @@
     "fp": "f4fc9feb0c6e04b410aeec2b347d9515d461d90d"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#style_flags\tport-r1": {
+   "path": "harness.py#style_flags",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.3958633,
+   "inventory": {
+    "harness.py#style_flags": "5e470fccc47ab936e30d34040070669ebb7f7dee"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#toc_scope_name\tport-r1": {
+   "path": "harness.py#toc_scope_name",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.427701,
+   "inventory": {
+    "harness.py#toc_scope_name": "efd54d1c6e9c3c8a05724b97088ad9f829b7f048"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#scope_around\tport-r1": {
+   "path": "harness.py#scope_around",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.4594893,
+   "inventory": {
+    "harness.py#scope_around": "9dc93f9f0c67082e2388ca2a91afd5cd8ee3bdbc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_node_paths\tport-r1": {
+   "path": "harness.py#tree_node_paths",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.4909658,
+   "inventory": {
+    "harness.py#tree_node_paths": "361f63424150e7db739873d22b09b314b3320962"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#legend_words\tport-r1": {
+   "path": "harness.py#legend_words",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.5226376,
+   "inventory": {
+    "harness.py#legend_words": "46fb5d380b2511ef75d083a973359eb59232efab"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#campaign_about\tport-r1": {
+   "path": "harness.py#campaign_about",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.5535493,
+   "inventory": {
+    "harness.py#campaign_about": "26fe982233cb6f4dde5d718a702a94eebf6283d5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_tree_norm_key\tport-r1": {
+   "path": "harness.py#_tree_norm_key",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.5851123,
+   "inventory": {
+    "harness.py#_tree_norm_key": "8e98e191db5b9316f0667f1a6fb6b1079fa0d871"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_code_struct_tree\tport-r1": {
+   "path": "harness.py#_code_struct_tree",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.6159132,
+   "inventory": {
+    "harness.py#_code_struct_tree": "ecdb8b2414205de56211b16058e35c74f8ea4f1e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_branch_skeleton\tport-r1": {
+   "path": "harness.py#tree_branch_skeleton",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.6464005,
+   "inventory": {
+    "harness.py#tree_branch_skeleton": "65c5b44cb28bf78189933541be12c5c4e57deb63"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_file_name\tport-r1": {
+   "path": "harness.py#tree_file_name",
+   "verdict": "ported",
+   "note": "engine r1/tree.rs; compared with harness.py",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.6769023,
+   "inventory": {
+    "harness.py#tree_file_name": "5b489e4c5bf4dacde412ffb17d442ccce832d247"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#print_toc\tport-r1": {
+   "path": "harness.py#print_toc",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; untested",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.707598,
+   "inventory": {
+    "harness.py#print_toc": "7185abccae3801a7c16bf37629a5fe3a5850ea69"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_verdict_mark\tport-r1": {
+   "path": "harness.py#tree_verdict_mark",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; verdict_changes stub",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.7378948,
+   "inventory": {
+    "harness.py#tree_verdict_mark": "6dbba5793dcf2cb435f99e1d2764242312e052a6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#active_campaigns\tport-r1": {
+   "path": "harness.py#active_campaigns",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; untested",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.77072,
+   "inventory": {
+    "harness.py#active_campaigns": "f1eb9b2f554abb87ec22d49b81224bf52af1186f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#apply_campaigns\tport-r1": {
+   "path": "harness.py#apply_campaigns",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; state_lock stub; legend order follows serde keys",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.803843,
+   "inventory": {
+    "harness.py#apply_campaigns": "3a11fae9e760c2c54bbe737e5c9341ddcf7fa1ea"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_foot_campaign\tport-r1": {
+   "path": "harness.py#_foot_campaign",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; untested",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.8364894,
+   "inventory": {
+    "harness.py#_foot_campaign": "1af0ee4b2afcdd9a528aa7d7684744df00797ee4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_find_file\tport-r1": {
+   "path": "harness.py#tree_find_file",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; untested",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.8692646,
+   "inventory": {
+    "harness.py#tree_find_file": "81d85743cb9cc02749d94d7c5d339002e5d85fb0"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#probe_tree\tport-r1": {
+   "path": "harness.py#probe_tree",
+   "verdict": "partial",
+   "note": "engine r1/tree.rs; verdict_changes stub; untested",
+   "session": "port-r1",
+   "script": "CRGP-2413",
+   "time": 1797714992.9010012,
+   "inventory": {
+    "harness.py#probe_tree": "12d13e6311e35d6159bf7e977354bbde10f4c659"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tree",
+    "exit": 0,
+    "at": "CR-2411",
+    "num": 2411,
+    "fp": "91831beb69177a637564bf981d1e8ee5f2351c9d"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
