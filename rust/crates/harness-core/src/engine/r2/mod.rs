@@ -101,3 +101,5 @@ pub mod deskscreen;
 pub use deskscreen::*;
 pub mod desktui;
 pub use desktui::*;
+pub mod deskcli;
+pub use deskcli::*;
