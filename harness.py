@@ -238,7 +238,16 @@ def decode_payload(raw):
     txt = re.sub(r"([A-Za-z][A-Za-z0-9+.\-]*)@@://", r"\1://", txt)
     # Comment (decision): a PowerShell pipe turns non-ASCII text into '?', so a script spells such a character as a code between double angle brackets (U+ and 4 or 5 hex digits) and the harness decodes it here, before any text is matched
     txt = re.sub(r"<<U\+([0-9A-Fa-f]{4,5})>>", lambda m: chr(int(m.group(1), 16)), txt)
+    # Comment (decision): a chat writing a Vietnamese document as <<U+hex>> codes had to check by hand, with its own @RUN, for codes left undecoded (2026-12-18); a malformed code or bytes a pipe broke are named at the top of the run instead
+    left = sorted(set(re.findall(r"<<U\+[^>\n]{0,8}>{0,2}", txt)))
+    if left:
+        PAYLOAD_WARNINGS.append("%d <<U+...>> code(s) were not decoded, since a code takes 4 or 5 hex digits between double angle brackets, so they stay in the text as written: %s" % (len(left), ", ".join(left[:6])))
+    if "\ufffd" in txt:
+        PAYLOAD_WARNINGS.append("the script held %d byte sequence(s) that are not UTF-8, now the replacement character in its text: the pipe changed non-ASCII characters on the way, so spell them as <<U+hex>> codes" % txt.count("\ufffd"))
     return txt.replace(SENT_BT3, BT3).replace(SENT_HSEND, "'@")
+
+
+PAYLOAD_WARNINGS = []
 
 # ---------------------------------------------------------------- Stage: Line-1 header and tree glyphs
 
@@ -4611,6 +4620,24 @@ def _run_banner(cmd):
     return "%s (+%d lines)" % (head, len(lines) - 1)
 
 
+RUN_WRITE_EXT = r"\.(?:cs|py|pyi|ts|tsx|js|jsx|mjs|cjs|vue|svelte|go|rs|java|kt|kts|cpp|cc|cxx|c|h|hpp|swift|dart|php|rb|lua|sh|ps1|gd|html|htm|css|scss|sql)"
+
+
+def run_source_writes(cmd):
+    """Source files a @RUN command writes by itself (a shell redirect, an inline open(..., 'w') or Path(...).write_text, Set-Content, Add-Content or Out-File, sed -i, tee), leaving out temp folders."""
+    # Comment (decision): a chat patched and created a Unity project's C# files through python -c inside @RUN_BLOCK (2026-12-18), so nothing was journaled, scoped or undoable and a long block hit Windows' command-line limit; [L1-Script] forbade it only in words
+    path = r"[\"']?([^\s\"'<>|;&()]+" + RUN_WRITE_EXT + r")[\"']?(?![\w.])"
+    lit = r"[rRbBfF]{0,2}[\"']([^\"'\n]+" + RUN_WRITE_EXT + r")[\"']"
+    hits = re.findall(r"(?<![<>=&\d-])>{1,2}\s*" + path, cmd)
+    hits += re.findall(r"\bopen\(\s*" + lit + r"\s*,\s*(?:mode\s*=\s*)?[rRbBfF]{0,2}[\"'][^\"']*[wax]", cmd)
+    hits += re.findall(r"\bPath\(\s*" + lit + r"\s*\)\s*\.write_(?:text|bytes)\(", cmd)
+    hits += re.findall(r"\b(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?\s(?:-(?:Literal)?Path\s+|-FilePath\s+)?" + path, cmd, re.I)
+    hits += re.findall(r"\bsed\s+(?:-\w*\s+)*-i\S*\s+(?:'[^']*'|\"[^\"]*\"|\S+)\s+" + path, cmd)
+    hits += re.findall(r"\btee\s+(?:-a\s+)?" + path, cmd)
+    temp = re.compile(r"^(?:/tmp/|/var/tmp/|\$env:te?mp|%te?mp%|\$\{?tmpdir)", re.I)
+    return sorted({h for h in hits if not temp.match(h)})
+
+
 def run_command(cmd, timeout, shell, explicit=True):
     """Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time."""
     print("\n=== RUN: %s ===" % _run_banner(cmd))
@@ -4619,6 +4646,11 @@ def run_command(cmd, timeout, shell, explicit=True):
         print("  [QUOTING] this command already runs through a shell, so the $ inside the double-quoted sh -c \"...\" is expanded by that outer shell first ($? and variables set inside become 0 or empty, so an exit $e exits with the wrong status): drop the sh -c wrapper, or put its command in single quotes")
     if GIT_WRITE_RE.search(cmd):
         print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.")
+        return
+    wrote = run_source_writes(cmd)
+    if wrote:
+        print("  [REFUSED] this @RUN writes source files itself (%s), which no journal, undo, scope or tree covers; nothing was run -> change them with @FILE /<path> and @HUNK, or @NEW_FILE /<path>; a file in a folder outside this workspace: open that folder as its own workspace (@WORKSPACE <its path>), or have the user attach it with '@ATTACH <name> normal <path>' and edit <name>::/<path> the same way; output a run needs goes to a temp folder (/tmp, $env:TEMP)" % ", ".join(wrote[:5]))
+        globals()["RUN_FAILED"] = True
         return
     # Comment (workaround): a desk run of ssh -t host "... \$(basename \$f) ..." ran basename in PowerShell on the owner's computer, sent the remote shell a broken loop and still built for 7 minutes (2026-12-14)
     # Comment (constraint): only a run that really goes through PowerShell mangles \$; this project's runs go through Git Bash (shell bash), where \$ is right, and a chat's own @RUN runs in the sandbox's sh or with no shell (2026-12-14)
@@ -14340,6 +14372,8 @@ def attach_directive(P):
             d2.setdefault("folders", {})[cur or name] = {"path": target, "mode": mode, "added_at": time.time()}
             save_json(folders_path(), d2)
         print("  [ATTACH REGISTERED] %s -> %s (%s)" % (cur or name, target, mode))
+        # Comment (decision): a chat read @HELP ATTACH as 'attached folders are read-only' and wrote a normal attached folder's files through @RUN instead (2026-12-18); the registration now says what the mode allows and how
+        print("  -> " + ("read only: @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE and @PROBE with '%s::' paths; nothing is written there" % (cur or name) if mode == "inspect" else "read with '%s::' paths, and edit there the harness way: @SCOPE <aim> | %s::/<path>, then @FILE %s::/<path> with @HUNK, or @NEW_FILE %s::/<path> (journaled outside the folder, undone with @UNDO <n> | %s::); never write its files through @RUN" % ((cur or name,) * 5)))
     else:
         print("  [ATTACH NOT CHANGED] you answered no; nothing attached.")
 
@@ -24257,7 +24291,7 @@ def print_card(shell, workspace):
   @SCOPE <aim> | <path or glob>, ...              declares or changes this session's write scope; other sessions are told once; their scopes are refused to this session's file changes
   (a scope entry may be file#Class.method, file#Class.method > # Stage: Name, file## Stage: Name or tree_file#Node > Path, claiming only that part so others can still edit the rest of the file, or end with ' depth N')
   @SCOPE_END    @SESSION_END                      release this session's scope / end the session; refused while its changes are uncommitted, unless followed by 'handover'; @SESSION_END also waits for blocked work listed under WAITING ON, unless followed by 'drop'
-  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' can read it without writing into it\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
+  @INSPECT on|off <folder> | list                 the in-script form of --inspect: asks the user at the terminal to switch inspect mode for a project folder (all state kept outside it; edits, @RUN, git changes and undo refused); only the user's answer changes it\n  @AGENT_ALLOW <program> [<argument pattern>] | list | clear   the in-script form of --agent-allow: asks the user at the terminal to add to or clear this project's agent-mode @RUN allowlist; refused in auto-shell\n  @ATTACH <name> inspect|normal <path> | list | remove <name>   asks the user at the terminal to attach a folder with a mode (kept outside every repo); then '@GREP <name>:: text', '@FIND', '@LIST_DIR', '@LIST_RECURSIVE' and '@PROBE' read it by 'name::' paths; a folder attached as normal also takes edits: @SCOPE <aim> | <name>::/<path>, then @FILE <name>::/<path> with @HUNK, or @NEW_FILE <name>::/<path> (journaled outside the folder; @UNDO <n> | <name>::); a folder you will work in for long is better opened as its own @WORKSPACE\n  @PEER <alias> <workspace_path> | list | remove <alias>   asks the user at the terminal to register or remove a peer workspace alias (stored in ~/.llm_harness/peers.json) so @MESSAGE <peer>:<session> works across repos; '@PEER list' prints registered peers
   @MESSAGE <session | peer:session | *> | <text>  sends a tracked message (M-### locally, or PM-### across registered @PEER workspaces, idempotent on replay); receipts track queued -> delivered -> ack -> accepted/rejected -> completed
   @MSG_ACK <id> [| ack|accept|reject|done] [| <note>]   records an explicit receipt for local M-### or peer PM-### message <id> (default: ack)
   @WAIT_MSG [<id>|last] [| delivered|ack|accepted|done] [| <sec>]   waits (with no number: until the answer in the chat flow, where Enter or BREAK also end it, and 600s in auto-shell) for <id> (or last sent in this script) to reach target receipt state or receive a reply; persists on the session across Ctrl+C and requires typing 'BREAK <id>' to break and report [WAIT_BROKEN] to the AI; '@WAIT_MSG inbox [| <sec>]' instead ends as soon as any message to this session is waiting (with no number it lasts until one comes or the session ends, not ten minutes), so a chat that starts it in the background is woken, and that run's footer delivers it
@@ -26122,7 +26156,7 @@ def main():
         else:
             rerun = True
             print("  [RE-RUN] [%s] is older than [%s] but only reads and has no saved output, so it runs again; the numbering is unchanged." % (P["id"], state["last_id"]))
-    for w in P["warnings"]:
+    for w in PAYLOAD_WARNINGS + P["warnings"]:
         print("  [WARNING] " + w)
     if not rerun and not P["side"] and not assigned and not claim_number(P, state):
         print("  [STALE OR DUPLICATE SCRIPT] [%s] was taken by another session a moment ago. Nothing was run." % P["id"])

@@ -4,6 +4,12 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: gap: in the rust:1 sandbox run_env, run_timeout, run_block, run_cutoff, run_alert, run_block_banner and attach_edit_normal fail on the old and the new harness alike (likely no 'python' command there, only python3); not looked into.
+- 2026-12-19: idea (from a Gemini chat in halagames-tools): '@SPLIT <name> | <aim> | <paths> | <brief> | workspace <path>' so a split that works in another folder starts there, initialized and linked as a @PEER; today the chat opens the folder as its own @WORKSPACE or the user attaches it as normal.
+- 2026-12-19: friction: a long @RUN_BLOCK on Windows is passed whole on PowerShell's command line and can hit WinError 206; running the block from a temp script file would lift the limit.
+- 2026-12-19: idea: @DOC_BUILD <src.md> | <out.docx> (Pandoc with a reference template) for styled Google Docs exports; asked for once, no tool on that machine.
+- 2026-12-19: friction: @TREE sync /harness.py keeps 40-60 'unmatched kept' duplicates of same-named nested functions (emit, walk, load ...) at old line numbers, growing each sync; the tree node needs a prune pass.
+
 - 2026-12-19: unverified on Windows: run_capped (git network calls stopped with their child processes) and the 60-second STILL RUNNING note are tested only in the Linux sandbox; the stuck replay in halagames-tools was not reproduced, so the hang note is what tells the next one apart. Also: tests/verdict_provenance_test.py failed once inside run_all (a verdict after a passing check names the check) and passed alone twice, on the old and the new harness: flaky.
 
 - 2026-12-19: gap: the Rust runner now writes and reads portable session files (native.rs, unit-tested in the Linux sandbox only), but unlike harness.py it does not commit them as project memory, so after @UNCLAIM under Rust the file waits uncommitted until the next commit; and in both runners a session left running (never @UNCLAIM'd) writes no file, so the other machine does not see it.
