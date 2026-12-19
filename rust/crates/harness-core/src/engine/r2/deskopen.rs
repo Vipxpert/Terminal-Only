@@ -6,6 +6,7 @@ use super::deskact::*;
 use super::deskguard::*;
 use super::deskproxy::*;
 use super::deskreview::*;
+use super::deskwin::*;
 use super::pyutil::*;
 use super::scopes::*;
 use super::state::*;

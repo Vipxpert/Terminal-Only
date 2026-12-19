@@ -137,11 +137,8 @@ pub fn pop_capture() -> String {
     CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default())
 }
 pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<String> { unimplemented!("PORT-STUB r4 ask_key") }
-pub fn desk_find_window(session: &str) -> (i64, bool) { unimplemented!("PORT-STUB r2 desk_find_window") }
-pub fn desk_title_names(title: &str, session: &str) -> bool { unimplemented!("PORT-STUB r2 desk_title_names") }
-pub fn desk_window_group(ws: &str) -> String { unimplemented!("PORT-STUB r2 desk_window_group") }
-pub fn desk_join_mode() -> String { unimplemented!("PORT-STUB r2 desk_join_mode") }
-pub fn desk_other_tab_alive(session: &str) -> bool { unimplemented!("PORT-STUB r2 desk_other_tab_alive") }
+pub fn ancestors(pid: u32, parents: &std::collections::HashMap<u32, u32>) -> std::collections::HashSet<u32> { unimplemented!("PORT-STUB r4 ancestors") }
+pub fn process_parents() -> std::collections::HashMap<u32, u32> { unimplemented!("PORT-STUB r4 process_parents") }
 
 // r1 / r4 (desk proxy)
 pub static TRUSTED: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TRUSTED (set through globals())"));
