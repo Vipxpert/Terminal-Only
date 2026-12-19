@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: gap: R-run-dollar is still the chat's to expand, though the harness sees every @RUN word that starts with $; whether a user-run @RUN on Windows still empties such words after unwrap_powershell is unverified, so it was left as words. The Rust port has no cases or expandable rules yet; when it gets them, a case's 'opens on' signals must stay out of its words (tests/code_exits_hidden_test.py).
+
 - 2026-12-19: gap (from a chat's i18n sweep in halagames-tools): one verdict per chat per path, so a campaign verdict overwrites the chat's own earlier finding on that file; verdicts keyed by (chat, campaign, path) would let them coexist. Also asked for: a VERDICT REMINDER when a commit touches files whose campaign verdict it made STALE, and campaign coverage against a file set in the footer (done 19/32, partial 2). Not built.
 
 - 2026-12-19: gap: in the rust:1 sandbox run_env, run_timeout, run_block, run_cutoff, run_alert, run_block_banner and attach_edit_normal fail on the old and the new harness alike (likely no 'python' command there, only python3); not looked into.

@@ -29,7 +29,7 @@ check("nothing else is dropped", len(text.split("\n")) - len(a.split("\n")) == 1
 import re
 heads = re.findall(r"(?m)^- \*\*L1 \w+ (\S+) `\[", text)
 check("every rule heading uses the em dash", heads and all(d == "\u2014" for d in heads), sorted(set(heads)))
-check("the roles and expandable rules are still read from it", len(h.l1_roles(text)) == 3 and len(h.rule_catalog(text)) == 8, (len(h.l1_roles(text)), len(h.rule_catalog(text))))
+check("the roles and expandable rules are still read from it", len(h.l1_roles(text)) == 3 and len(h.rule_catalog(text)) == 6, (len(h.l1_roles(text)), len(h.rule_catalog(text))))
 gone = os.path.join(tempfile.mkdtemp(), "none.history.txt")
 check("a watcher keeps looking for a worker not on the roster yet", h.swarm_watch_waits(gone, False, 100.0, now=105.0))
 check("it gives up after the grace", not h.swarm_watch_waits(gone, False, 100.0, now=100.0 + h.SWARM_WATCH_GRACE_S + 1))

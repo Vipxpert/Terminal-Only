@@ -18656,7 +18656,9 @@ def sandbox_start(image):
     code, out = docker_run(args + ["--entrypoint", "sleep", image, "infinity"], 600)
     if code != 0:
         share = real.startswith("\\\\") and not root.startswith("\\\\")
-        return "the sandbox did not start: " + out[-300:] + (" | this project is on a network drive (%s is %s), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (root[:2], real) if share else "")
+        # Comment (decision): the R-docker-restart rule asked the AI to spot this text; the harness sees it first, so it says it here
+        ro = " | Docker's storage is read-only, which happens when Docker Desktop started before the Windows restart its installer asked for: restart Windows, then switch trust on again" if "read-only file system" in out else ""
+        return "the sandbox did not start: " + out[-300:] + ro + (" | this project is on a network drive (%s is %s), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive" % (root[:2], real) if share else "")
     # Comment (decision): on the owner's x: drive (an sshfs share) docker started the container with only empty mount stubs (.git/.llm_harness/.venv) or an empty /work, and every run then failed with file not found (2026-12-10, 2026-12-11): always verify host files appear inside /work whenever ls -A succeeds
     code, seen = docker_run(["exec", name, "ls", "-A", "/work"], 60)
     missing = sandbox_mount_missing(root, seen) if code == 0 else []
@@ -20427,6 +20429,11 @@ def _sig_work_borrowed():
     return "this chat borrows another session's work" if foot_mine().get("borrowed") else ""
 
 
+@signal("braked", "another chat or the user braked this chat's work")
+def _sig_braked():
+    return "this chat's work is braked" if foot_mine().get("brake") else ""
+
+
 @signal("recent-milestones", "chats that held this session's work recorded milestones in the past week")
 def _sig_recent_milestones():
     return "milestones recorded this week" if recent_milestones(foot_mine()) else ""
@@ -20976,7 +20983,7 @@ def layers_core(rules_text):
     for n, p, t, b in cases:
         if p != "top":
             continue
-        layers, done = [{"id": "trigger", "text": "", "exits": [{"when": {"words": t}, "go": "open"}]}], set()
+        layers, done = [{"id": "trigger", "text": "", "exits": [{"when": {"words": t}, "go": "open"}] if t else []}], set()
 
         def add(lid, body, parent, depth):
             done.add(lid)
@@ -20984,7 +20991,8 @@ def layers_core(rules_text):
             layers.append(ly)
             for kn, kt, kb in kids.get(parent, []):
                 if kn not in done and depth < 8:
-                    ly["exits"].append({"when": {"words": kt}, "go": kn})
+                    if kt:
+                        ly["exits"].append({"when": {"words": kt}, "go": kn})
                     add(kn, kb, kn, depth + 1)
             if depth:
                 ly["exits"].append({"when": {"words": "this part is handled"}, "go": "back"})
@@ -21393,7 +21401,7 @@ def layer_core_case_skill(rules_text=None):
         ex = {"when": {"words": t}, "go": "open"}
         if n in CASE_ASPECTS:
             ex["aspect"] = CASE_ASPECTS[n]
-        layers, done = [{"id": "trigger", "text": "", "exits": [ex]}], set()
+        layers, done = [{"id": "trigger", "text": "", "exits": [ex] if t else []}], set()
 
         def add(lid, body, parent, depth):
             done.add(lid)
@@ -21401,7 +21409,8 @@ def layer_core_case_skill(rules_text=None):
             layers.append(ly)
             for kn, kt, kb in kids.get(parent, []):
                 if kn not in done and depth < 8:
-                    ly["exits"].append({"when": {"words": kt}, "go": kn})
+                    if kt:
+                        ly["exits"].append({"when": {"words": kt}, "go": kn})
                     add(kn, kb, kn, depth + 1)
             if depth:
                 ly["exits"].append({"when": {"words": "this part is handled"}, "go": "back"})
@@ -24071,7 +24080,8 @@ def l1_cases(rules_text=None):
                 rules_text = f.read()
         except OSError:
             return []
-    return [(n.lower(), p.lower(), t.strip(), b.strip()) for n, p, t, b in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)(?:;\s*opens on:[^)]*)?\)\s+when (.+?):\*\*\s*`(.*)`\s*$", rules_text)]
+    # Comment (decision): owner 2026-12-19: a condition the harness decides by itself (a footer state it computed) is never shown to the AI as words to report; a case that only signals open has no 'when' part, so its trigger is '' and it is offered nowhere
+    return [(n.lower(), p.lower(), (t or "").strip(), b.strip()) for n, p, t, b in re.findall(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)(?:;\s*opens on:[^)]*)?\)(?:\s+when (.+?))?:\*\*\s*`(.*)`\s*$", rules_text)]
 
 
 def case_signals(rules_text=None):
@@ -24087,7 +24097,7 @@ def case_signals(rules_text=None):
 def case_index(cases):
     """The one footer line that names every top-level case by its trigger, so a rule's detail costs nothing until its case comes up."""
     # Comment (decision): the owner's design (2026-12-06): rules that matter only in some situations are listed as 'when <trigger>' with a name, and the body (with its own sub-cases, so expansion can go in stages) prints only on @HELP CASE <name>; a long rule whose clauses are hidden by a brief or by compact L1 was the reason features like @UNCLAIM and the review playbook went unused
-    top = ["%s: %s" % (n, t) for n, p, t, b in cases if p == "top"]
+    top = ["%s: %s" % (n, t) for n, p, t, b in cases if p == "top" and t]
     return ("when one of these holds, first send @HELP CASE <name> and follow what it prints (a case may list sub-cases the same way): " + " | ".join(top)) if top else ""
 
 # Comment (decision): commands every chat already uses (the [L1-Syntax] reads, the script frame and @RUN) are left out of a case's syntax, or a case that only says "never ... in @RUN" would print @RUN's card line
@@ -24160,10 +24170,10 @@ def print_case(name, shell=None):
     if not hit:
         print("\n=== CASE %s ===\n  no such case; cases: %s" % (name, ", ".join(c[0] for c in cases) or "none"))
         return
-    print("\n=== CASE %s: when %s ===\n  %s" % (hit[0], hit[2], hit[3]))
+    print("\n=== CASE %s: %s ===\n  %s" % (hit[0], ("when " + hit[2]) if hit[2] else "opened by the harness", hit[3]))
     working_set_add("cases", [hit[0]])
     print_named_syntax(hit[3], shell)
-    kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0]]
+    kids = ["%s: %s" % (n, t) for n, p, t, b in cases if p == hit[0] and t]
     if kids:
         print("  sub-cases (when one holds, send @HELP CASE <name>): " + " | ".join(kids))
 
@@ -24739,6 +24749,8 @@ def clipboard_script(text):
 def run_clipboard_script():
     """Menu s, paste mode: each Enter runs the harness script on the clipboard with this harness, until q."""
     print("\n  PASTE MODE: copy a harness script from the chat, then press Enter here to run it; q goes back")
+    # Comment (decision): the R-paste-mode rule asked the AI to notice that the user runs scripts here and to tell them; the harness knows it first
+    print("  (a workaround for a window that cannot take a paste, such as Command Prompt or the old PowerShell console: in PowerShell, paste the whole command from the chat with Ctrl+V and press Enter)")
     last = None
     while True:
         ans = ask_line("  Enter = run the copied script, r = run the last one again, q = back: ")

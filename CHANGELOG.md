@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): conditions the harness decides itself are no longer handed to the AI as words to report: the coordination cases stop naming footer states their signals already open them on (a brake now opens coordination through a new `braked` signal), a case opened only by signals is listed nowhere, and the paste-mode and Docker-restart advice moved from expandable rules into the paste screen and the sandbox failure message.
+
 - fix(rules): the campaign and verdict rule and the plan playbook name an in-place sweep across many files (localization, theming, an auth migration, a type or lint sweep) beside ports, so such work is tracked with verdicts too.
 
 - fix(run): a `@RUN` or `@RUN_BLOCK` that writes source files itself (a redirect, an inline `open(..., 'w')` or `write_text`, `Set-Content`, `Out-File`, `sed -i`, `tee`) is refused and names `@FILE`/`@NEW_FILE`, its own `@WORKSPACE` or a normal `@ATTACH` instead; temp-folder output still runs.
