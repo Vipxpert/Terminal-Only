@@ -410,6 +410,9 @@ pub fn harness_call(_shell: &str) -> String {
     unimplemented!("PORT-STUB r4 harness_call")
 }
 
+// Comment: INSPECT_DIR, set at run time by --inspect (harness.py L21986-22003, r4); '' when not inspecting
+pub static INSPECT_DIR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

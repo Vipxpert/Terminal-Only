@@ -28,6 +28,7 @@ Done:
 - L4549-4882 GIT_WRITE_RE (git_write_search), kill_tree, _run_banner, RUN_WRITE_EXT, run_source_writes, run_command (RunCode), RUN_OWN_ENV, run_env, wsl_launcher, bash_keep_win_paths, bash_run_args, run_bash -> run.rs; RUN_PATH_PREFIX (L7313) copied there
 - L4883-5060, L5410-5497 style_flags, toc_scope_name, print_toc, scope_around, tree_node_paths, tree_verdict_mark, active_campaigns, apply_campaigns, _foot_campaign (registered in FOOTER_RULES), legend_words, campaign_about, _tree_norm_key, _code_struct_tree (CodeNode), tree_find_file, tree_branch_skeleton, probe_tree, tree_file_name -> tree.rs (stubs.rs re-exports the four that were stubs)
 - L5071-5408 tree_fix_file, _tree_insert_new_file, tree_sync_branch -> tree_sync.rs, with difflib.get_close_matches (get_close_matches over r1's get_matching_blocks)
+- L5498-5786 TREE_HASHES_PATH (tree_hashes_path), stage_hash, load_tree_hashes, tree_hash_report, check_tree, UNUSED_* regexes, graph_definitions (+ parse_search_graph), text_definitions, check_unused (+ word_hits) -> tree_check.rs
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -44,7 +45,7 @@ kill_tree (r1 L4594, until ported); solo_foreign_commits, solo_state, solo_path 
 session_branch_mismatch (r2); trusted_pull (r3); merge_check; desk_send_cmd, project_checks, run_check_command (r2);
 TRUSTED as trusted(), COMMIT_RECOMMEND (globals set at run time); commit_check_problem, checkpoint_commit_refusal (r3); foreign_uncommitted, desk_proxy_ready, desk_proxy_call, desk_queue_review, desk_recommend (r2);
 print_call_sites, verdict_changes (r1, later in this range, until ported); literal_base (r2);
-TRUSTED["sandbox"] as trusted_sandbox(); ps_quote_problem, desk_send_run, run_console_output, run_console_input (r2); docker_run (return type guessed), dependency_command, sandbox_network, sandbox_args, unwrap_powershell, agent_run_args (r3); harness_call (r4).
+INSPECT_DIR (a Mutex<String> global set at run time, r4); TRUSTED["sandbox"] as trusted_sandbox(); ps_quote_problem, desk_send_run, run_console_output, run_console_input (r2); docker_run (return type guessed), dependency_command, sandbox_network, sandbox_args, unwrap_powershell, agent_run_args (r3); harness_call (r4).
 
 Gaps (need the leader): github_get has no HTTP client among the allowed crates (unimplemented!); ci_wait cannot catch Ctrl+C (no signal crate); start_hang_watch cannot name the main thread's place.
 Note from the leader (PM-027): serde_json preserve_order is switched on at integration, so JSON maps will keep insertion order there.
