@@ -178,6 +178,29 @@ pub fn splitlines(s: &str) -> Vec<&str> {
     splitlines_keep(s, false)
 }
 
+/// `str(d.get(k, default))`: the value's text when the key is there (None prints "None"), else the default.
+pub fn vget_or(v: &Value, k: &str, default: &str) -> String {
+    match v.get(k) {
+        Some(x) => vstr(x),
+        None => default.to_string(),
+    }
+}
+
+/// d.pop(k, None) on a JSON object.
+pub fn vpop(v: &mut Value, k: &str) -> Value {
+    v.as_object_mut().and_then(|o| o.remove(k)).unwrap_or(Value::Null)
+}
+
+/// `k in d` for a JSON object.
+pub fn has(v: &Value, k: &str) -> bool {
+    v.as_object().map(|o| o.contains_key(k)).unwrap_or(false)
+}
+
+/// A global String behind a Mutex, read once.
+pub fn g(m: &std::sync::Mutex<String>) -> String {
+    m.lock().unwrap().clone()
+}
+
 /// The text of a Python float with %.Nf.
 pub fn fmt_f(v: f64, n: usize) -> String {
     format!("{:.*}", n, v)

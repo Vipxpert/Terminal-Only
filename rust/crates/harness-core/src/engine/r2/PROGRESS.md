@@ -3,11 +3,15 @@
 Done:
 - 6634-6771 output paging (output.rs)
 - 6772-6990 runs, locks, numbers, state, pid, inflight (state.rs)
+- 6991-7290 session registry, portable manifests, touch_session, chat links (sessions.rs)
 
 Uncertain / notes for the leader:
 - atexit: Python's atexit.register is ATEXIT in state.rs; main must call atexit_run() before it exits (process::exit skips it).
 - state_lock / home_lock / file_lock take `by` (Python read the caller's name from sys._getframe(2)).
 - Python exceptions (RuntimeError from file_lock) are Err(String).
 - pyutil.rs holds small Python-semantics helpers (char lengths, truthiness, os.path); not re-exported.
+- JSON key order: serde_json is built without preserve_order, so dicts written by the port come out key-sorted where Python keeps insertion order (asked the leader).
+- harness.py defines pid_alive twice (6914 and 9444); Python uses the later one. state.rs holds the first; reconcile at 9444.
+- socket.gethostname is gethostname() in sessions.rs (GetComputerNameExW / libc gethostname).
 
 Stubs (other ranges) are in stubs.rs; lines marked "r2 pending" are this range's own functions not ported yet.

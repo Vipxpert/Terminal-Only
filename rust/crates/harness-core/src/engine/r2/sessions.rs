@@ -1,0 +1,565 @@
+// /port-r2/rust/crates/harness-core/src/engine/r2/sessions.rs
+// harness.py 6991-7290: the session registry, portable session manifests, touch_session and chat links.
+
+use super::pyutil::*;
+use super::state::*;
+use super::stubs::*;
+use crate::engine::common::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+pub fn sessions_path() -> String {
+    join(&[&g(&HARNESS_DIR), "sessions.json"])
+}
+
+/// Current user identity for portable session ownership: LLM_HARNESS_USER override, else pinned @GIT_ACCOUNT, else git user.email / user.name.
+pub fn session_owner_id() -> String {
+    let env_u = env_or("LLM_HARNESS_USER").trim().to_string();
+    if !env_u.is_empty() {
+        return env_u;
+    }
+    if g(&MODE) == "git" {
+        let acc = vtext(vget(&git_policy(), "account")).trim().to_string();
+        if !acc.is_empty() {
+            return acc;
+        }
+        let em = run_git(&["config", "user.email"]).1.trim().to_string();
+        if !em.is_empty() {
+            return em;
+        }
+        let nm = run_git(&["config", "user.name"]).1.trim().to_string();
+        if !nm.is_empty() {
+            return nm;
+        }
+    }
+    String::new()
+}
+
+/// socket.gethostname().
+pub fn gethostname() -> String {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetComputerNameExW(kind: i32, buf: *mut u16, size: *mut u32) -> i32;
+        }
+        let mut buf = [0u16; 256];
+        let mut n: u32 = buf.len() as u32;
+        // ComputerNameDnsHostname = 1, what winsock's gethostname returns
+        if unsafe { GetComputerNameExW(1, buf.as_mut_ptr(), &mut n) } != 0 {
+            return String::from_utf16_lossy(&buf[..n as usize]);
+        }
+        return env_or("COMPUTERNAME");
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn gethostname(name: *mut u8, len: usize) -> i32;
+        }
+        let mut buf = [0u8; 256];
+        if unsafe { gethostname(buf.as_mut_ptr(), buf.len()) } == 0 {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            return String::from_utf8_lossy(&buf[..end]).into_owned();
+        }
+        return String::new();
+    }
+    #[allow(unreachable_code)]
+    String::new()
+}
+
+/// Current machine label for cross-machine handoff notices (never replaces user ownership).
+pub fn session_machine_id() -> String {
+    let e = env_or("LLM_HARNESS_MACHINE");
+    let v = if !e.is_empty() {
+        e
+    } else {
+        let h = gethostname();
+        if h.is_empty() { "local".to_string() } else { h }
+    };
+    v.trim().to_string()
+}
+
+/// True when a session belongs to the current user (or has no owner recorded yet, for legacy compatibility).
+pub fn session_owned_by_me(rec: &Value, me_owner: Option<&str>) -> bool {
+    if !rec.is_object() {
+        return true;
+    }
+    let owner = vtext(vget(rec, "owner")).trim().to_string();
+    let me = match me_owner {
+        Some(m) => m.trim().to_string(),
+        None => session_owner_id().trim().to_string(),
+    };
+    owner.is_empty() || me.is_empty() || owner.to_lowercase() == me.to_lowercase()
+}
+
+pub fn portable_sessions_dir() -> String {
+    join(&[&g(&WORKSPACE_NOTES_DIR), "sessions"])
+}
+
+pub fn portable_session_path(name: &str) -> String {
+    let safe = regex::Regex::new(r"[^\w.-]+").unwrap().replace_all(name.trim(), "_").into_owned();
+    join(&[&portable_sessions_dir(), &(safe + ".json")])
+}
+
+pub fn _session_dirty_count(paths: &[String]) -> usize {
+    if g(&MODE) != "git" || paths.is_empty() {
+        return 0;
+    }
+    let mut args: Vec<String> = vec!["status".into(), "--porcelain".into(), "--".into()];
+    args.extend(paths.iter().map(|p| p.trim_start_matches('/').to_string()));
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let (_, out, _) = run_git(&refs);
+    splitlines(&out).iter().filter(|l| !l.trim().is_empty()).count()
+}
+
+/// Write a git-tracked portable session manifest (.llm_harness/sessions/<name>.json) carrying user-owned identity/brief/roles without machine-local locks, host IDs, or trust state.
+pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files: i64) {
+    if name.is_empty() || !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" {
+        return;
+    }
+    let pdir = portable_sessions_dir();
+    makedirs(&pdir);
+    let git = g(&MODE) == "git";
+    let head = if git { run_git(&["rev-parse", "HEAD"]).1.trim().to_string() } else { String::new() };
+    let branch = if git { run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string() } else { String::new() };
+    let owner = {
+        let o = vtext(vget(rec, "owner"));
+        if !o.is_empty() { o } else { session_owner_id() }
+    };
+    let roles = match vget(rec, "roles") {
+        Value::Array(a) => Value::Array(a.clone()),
+        _ => json!([]),
+    };
+    let link = if valid_link(vget(rec, "link").as_str()) { rec["link"].clone() } else { json!("") };
+    let created_by = if truthy(vget(rec, "created_by")) { rec["created_by"].clone() } else { json!(name) };
+    let or_empty = |k: &str| if truthy(vget(rec, k)) { rec[k].clone() } else { json!("") };
+    let data = json!({
+        "name": name,
+        "owner": owner.trim(),
+        "machine": session_machine_id(),
+        "status": status,
+        "aim": or_empty("aim"),
+        "brief": or_empty("brief"),
+        "created_by": created_by,
+        "role": or_empty("role"),
+        "roles": roles,
+        "lens": or_empty("lens"),
+        "link": link,
+        "head": head,
+        "branch": branch,
+        "dirty_files": dirty_files,
+        "updated_at": now(),
+    });
+    let _ = save_json(Path::new(&portable_session_path(name)), &data);
+}
+
+/// Delete a session's portable manifest when @SESSION_END closes it.
+pub fn remove_portable_session(name: &str) {
+    if name.is_empty() || !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" {
+        return;
+    }
+    let p = portable_session_path(name);
+    if isfile(&p) {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+/// Overlay git-tracked portable session manifests (.llm_harness/sessions/*.json) into a session registry dict without importing machine-local scope locks or host IDs. Returns True if reg changed.
+pub fn sync_portable_sessions(reg: &mut Value) -> bool {
+    let pdir = portable_sessions_dir();
+    if !isdir(&pdir) {
+        return false;
+    }
+    let mut changed = false;
+    let me_machine = session_machine_id();
+    let Ok(rd) = std::fs::read_dir(&pdir) else { return false };
+    let mut entries: Vec<std::fs::DirEntry> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for ent in entries {
+        let name_os = ent.file_name().to_string_lossy().into_owned();
+        if !ent.path().is_file() || !name_os.ends_with(".json") {
+            continue;
+        }
+        let m = load_json(&ent.path(), Value::Null);
+        if !m.is_object() || !truthy(vget(&m, "name")) {
+            continue;
+        }
+        let name = vstr(&m["name"]);
+        let m_ts = py_float(vget(&m, "updated_at"));
+        let m_machine = vtext(vget(&m, "machine"));
+        let or_e = |k: &str| if truthy(vget(&m, k)) { m[k].clone() } else { json!("") };
+        if !reg.is_object() {
+            *reg = json!({});
+        }
+        let local_is_dict = vget(reg, &name).is_object();
+        if !local_is_dict {
+            let mut rec = json!({
+                "owner": or_e("owner"),
+                "last_machine": m_machine,
+                "aim": or_e("aim"),
+                "brief": or_e("brief"),
+                "created_by": if truthy(vget(&m, "created_by")) { m["created_by"].clone() } else { json!(name) },
+                "last_active": m_ts,
+                "unclaimed": vget(&m, "status").as_str() == Some("unclaimed"),
+                "portable": true,
+                "portable_synced_at": m_ts,
+                "dirty_on_last_machine": py_int(vget(&m, "dirty_files")),
+                "remote_head": or_e("head"),
+                "remote_branch": or_e("branch"),
+            });
+            if truthy(vget(&m, "role")) {
+                rec["role"] = m["role"].clone();
+            }
+            if truthy(vget(&m, "roles")) {
+                rec["roles"] = m["roles"].clone();
+            }
+            if truthy(vget(&m, "lens")) {
+                rec["lens"] = m["lens"].clone();
+            }
+            if valid_link(vget(&m, "link").as_str()) {
+                rec["link"] = m["link"].clone();
+            }
+            reg[&name] = rec;
+            changed = true;
+        } else {
+            let local = &mut reg[&name];
+            if !m_machine.is_empty()
+                && m_machine != me_machine
+                && m_ts > py_float(vget(local, "portable_synced_at"))
+                && m_ts > py_float(vget(local, "last_active"))
+            {
+                local["owner"] = if truthy(vget(&m, "owner")) {
+                    m["owner"].clone()
+                } else if truthy(vget(local, "owner")) {
+                    local["owner"].clone()
+                } else {
+                    json!("")
+                };
+                local["last_machine"] = json!(m_machine);
+                if truthy(vget(&m, "aim")) {
+                    local["aim"] = m["aim"].clone();
+                }
+                if truthy(vget(&m, "brief")) {
+                    local["brief"] = m["brief"].clone();
+                }
+                local["unclaimed"] = json!(vget(&m, "status").as_str() == Some("unclaimed"));
+                local["portable_synced_at"] = json!(m_ts);
+                local["dirty_on_last_machine"] = json!(py_int(vget(&m, "dirty_files")));
+                local["remote_head"] = or_e("head");
+                local["remote_branch"] = or_e("branch");
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Load local sessions.json overlaid with git-tracked portable session manifests.
+pub fn load_sessions_synced() -> Value {
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if !truthy(&reg) {
+        reg = json!({});
+    }
+    sync_portable_sessions(&mut reg);
+    reg
+}
+
+fn print_git_log_since(head: &str) {
+    let (lrc, lout, _) = run_git(&["log", "--oneline", "-n", "10", &format!("{head}..HEAD")]);
+    if lrc == 0 && !lout.is_empty() {
+        for ln in splitlines(&lout) {
+            println!("  {ln}");
+        }
+    }
+}
+
+/// Record a session's latest script and activity time in the project's session registry; the first script that names an UNCLAIMED session claims it, and its brief prints once.
+pub fn touch_session(p: &mut Value) -> Result<(), String> {
+    let _lock = state_lock("touch_session")?;
+    let sp = sessions_path();
+    let mut reg = load_json(Path::new(&sp), json!({}));
+    if !reg.is_object() {
+        reg = json!({});
+    }
+    sync_portable_sessions(&mut reg);
+    let sess = vstr(vget(p, "session"));
+    let known = has(&reg, &sess);
+    if !known {
+        let owners: Vec<String> = reg.as_object().unwrap().keys().cloned().collect();
+        for owner in owners {
+            let orec = &mut reg[&owner];
+            let merged: Vec<Value> = vget(orec, "merged_from").as_array().cloned().unwrap_or_default();
+            if merged.iter().any(|m| m.as_str() == Some(sess.as_str())) {
+                orec["merged_from"] = Value::Array(merged.into_iter().filter(|m| m.as_str() != Some(sess.as_str())).collect());
+                println!("=== MERGED: session {} was taken over by {}{} (its scope, notes and queues moved there); this chat starts again with nothing claimed: check @SESSIONS and ask the user before changing anything ===", sess, owner, chat_link(&owner));
+            }
+        }
+    }
+    let mut rec = if known { reg[&sess].clone() } else { json!({}) };
+    // Comment (decision): kept so a machine note pinned to 'machine current' can tell chats that existed at the pin from later ones
+    if !known {
+        rec["created"] = json!(now());
+    }
+    let me_owner = session_owner_id();
+    let me_machine = session_machine_id();
+    let prev_machine = vtext(vget(&rec, "last_machine"));
+    let was_portable = truthy(&vpop(&mut rec, "portable"));
+    let dirty_remote = py_int(&vpop(&mut rec, "dirty_on_last_machine"));
+    let remote_head = vtext(&vpop(&mut rec, "remote_head"));
+    let remote_branch = vtext(&vpop(&mut rec, "remote_branch"));
+    if !me_owner.is_empty() && !truthy(vget(&rec, "owner")) {
+        rec["owner"] = json!(me_owner);
+    }
+    let claimed = if truthy(vget(p, "unclaimed_now")) { false } else { truthy(&vpop(&mut rec, "unclaimed")) };
+    if claimed {
+        rec["link_asked"] = json!(false);
+        rec["claimed_at"] = json!(now());
+        // Comment (decision): owner 2026-12-16: when a manual web chat claims a session previously run in an auto-shell host (e.g. Claude Code), clear the sticky host so @L1_REFRESH and footers use chat mode instead of auto-shell rules
+        if !agent_mode() {
+            vpop(&mut rec, "host");
+            vpop(&mut rec, "host_session_id");
+        }
+        println!("=== CLAIMED: this chat now holds session {}, set up by {} for: {} | brief: {} ===", sess, vget_or(&rec, "created_by", "?"), vget_or(&rec, "aim", ""), vget_or(&rec, "brief", ""));
+        if !prev_machine.is_empty() && prev_machine != me_machine {
+            let warn = if dirty_remote != 0 {
+                format!(" -- WARNING: it had {} uncommitted file(s) on {}; park or commit them there if missing here", dirty_remote, prev_machine)
+            } else {
+                String::new()
+            };
+            let owner = vtext(vget(&rec, "owner"));
+            println!("=== MOVED MACHINE: session {} last ran on {} (owner: {}){} ===", sess, prev_machine, if owner.is_empty() { "unset" } else { &owner }, warn);
+            if !remote_head.is_empty() && g(&MODE) == "git" {
+                let nowh = run_git(&["rev-parse", "HEAD"]);
+                let br = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+                if nowh.0 == 0 && nowh.1 != remote_head {
+                    let (lrc, lout, _) = run_git(&["log", "--oneline", "-n", "10", &format!("{remote_head}..HEAD")]);
+                    if lrc == 0 && !lout.is_empty() {
+                        println!("=== SINCE THE HANDOFF ({} -> {}): ===", if !remote_branch.is_empty() { remote_branch.clone() } else { cprefix(&remote_head, 7).to_string() }, br);
+                        for ln in splitlines(&lout) {
+                            println!("  {ln}");
+                        }
+                    }
+                }
+            }
+        }
+        if was_portable || isfile(&portable_session_path(&sess)) {
+            write_portable_session(&sess, &rec, "active", 0);
+            p["portable_session_changed"] = json!(true);
+        }
+    }
+    rec["last_machine"] = json!(me_machine);
+    // Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)
+    if !truthy(vget(&rec, "unclaimed")) {
+        let h = vpop(&mut rec, "handoff");
+        if truthy(&h) {
+            println!("=== HANDOFF FACTS (seen by the harness when {}'s work came to this chat): {} ===", vget_or(&h, "by", "?"), vget_or(&h, "text", ""));
+            // Comment (decision): the brief describes the checkout at the handoff, so commits made since are named with their oneline subjects right here, because auto-shell chats cannot run raw git log (2026-12-16)
+            let nowh = run_git(&["rev-parse", "HEAD"]);
+            let br = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+            let hhead = vtext(vget(&h, "head"));
+            if !hhead.is_empty() && nowh.0 == 0 && nowh.1 != hhead {
+                let (rc, n, _) = run_git(&["rev-list", "--count", &format!("{hhead}..HEAD")]);
+                let moved = if rc == 0 && vget(&h, "branch").as_str() == Some(br.as_str()) {
+                    format!("{} new commit(s) on {}", n, br)
+                } else {
+                    format!("the checkout moved from {} at {} to {} at {}", vget_or(&h, "branch", "None"), cprefix(&hhead, 7), br, cprefix(&nowh.1, 7))
+                };
+                println!("=== SINCE THE HANDOFF: {}; check them before trusting the brief ===", moved);
+                print_git_log_since(&hhead);
+            }
+        }
+    }
+    {
+        let mut gap = SESSION_GAP.lock().unwrap();
+        gap["prev"] = vget(&rec, "last_script").clone();
+        gap["now"] = vget(p, "id").clone();
+    }
+    rec["last_active"] = json!(now());
+    rec["last_script"] = vget(p, "id").clone();
+    rec["runs"] = json!(py_int(vget(&rec, "runs")) + 1);
+    rec["idle_runs"] = json!(if idle_script(p) { py_int(vget(&rec, "idle_runs")) + 1 } else { 0 });
+    if truthy(vget(p, "session_aim")) {
+        rec["aim"] = p["session_aim"].clone();
+    }
+    if !vget(p, "session_tags").is_null() {
+        let tags_aim = vget(&rec, "tags_aim");
+        let behind = truthy(vget(&rec, "tags")) && !(tags_aim.is_null() || tags_aim == vget(&rec, "aim"));
+        let lines = session_tags_set(&mut rec, &p["session_tags"]);
+        let mut tl = TAG_LINES.lock().unwrap();
+        *tl = lines;
+        if behind && tl.is_empty() {
+            tl.push(format!("[TAGS] this session's tags, kept for its new aim: {}", tags_text(&rec["tags"])));
+        }
+        // Comment (decision): the aim and script number the tags were set under let the footer notice the work moving on (tags_check)
+        rec["tags_aim"] = json!(vtext(vget(&rec, "aim")));
+        rec["tags_num"] = json!(py_int(vget(p, "num")));
+    }
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    for src in [vget(&rec, "used"), vget(p, "used")] {
+        if let Some(a) = src.as_array() {
+            used.extend(a.iter().map(vstr));
+        }
+    }
+    rec["used"] = json!(used.into_iter().collect::<Vec<_>>());
+    reg[&sess] = rec;
+    let _ = save_json(Path::new(&sp), &reg);
+    Ok(())
+}
+
+/// ' (chat: <address>)' for a session whose chat address is known, else ''.
+pub fn chat_link(name: &str) -> String {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let rec = vget(&reg, name);
+    if valid_link(vget(rec, "link").as_str()) {
+        format!(" (chat: {})", vstr(&rec["link"]))
+    } else if truthy(vget(rec, "host_session_id")) {
+        let host = vtext(vget(rec, "host"));
+        format!(" (host: {} session {})", if host.is_empty() { "agent" } else { &host }, vstr(&rec["host_session_id"]))
+    } else {
+        String::new()
+    }
+}
+
+pub fn _link_cancelled(ans: Option<&str>) -> bool {
+    match ans {
+        Some(a) => matches!(a.trim().to_lowercase().as_str(), "n" | "no" | "cancel" | "skip"),
+        None => false,
+    }
+}
+
+pub fn valid_link(link: Option<&str>) -> bool {
+    match link {
+        Some(l) if !l.is_empty() => regex::Regex::new(r"^https?://\S+$").unwrap().is_match(l.trim()),
+        _ => false,
+    }
+}
+
+/// Keep a chat's address in its session record; storing a web URL from a manual chat also clears any stale auto-shell host metadata.
+pub fn store_chat_link(name: &str, address: &str) -> Result<(), String> {
+    let _lock = state_lock("store_chat_link")?;
+    let sp = sessions_path();
+    let mut reg = load_json(Path::new(&sp), json!({}));
+    if has(&reg, name) {
+        reg[name]["link"] = json!(address.trim());
+        reg[name]["link_asked"] = json!(true);
+        if valid_link(Some(address)) && !agent_mode() {
+            vpop(&mut reg[name], "host");
+            vpop(&mut reg[name], "host_session_id");
+        }
+        let _ = save_json(Path::new(&sp), &reg);
+    }
+    Ok(())
+}
+
+/// At a terminal, until it is known: ask for this chat's address, so other chats can point the user back to it.
+pub fn ask_chat_link(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Ok(());
+    }
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let rec = vget(&reg, name).clone();
+    // Comment (decision): a chat a host app runs (Claude Code, OpenCode) has no web page to paste, and its host session id already names it in listings, so the user running that chat's script at the terminal is not asked
+    if valid_link(vget(&rec, "link").as_str()) || truthy(vget(&rec, "link_skipped")) || truthy(vget(&rec, "host_session_id")) {
+        return Ok(());
+    }
+    let mut ans = ask_console(&format!("\nThis chat (session {}) needs its URL.\n  What this is: the URL is just a piece of text, the web page link of this chat. The harness only stores it on this machine so other chats can point you back to this page if you lose it. Nothing is opened or sent anywhere.\nPaste the URL from the browser's address bar, or type n to skip (you can add it later with @CHAT_LINK <URL>): ", name), false);
+    let mut tries = 1;
+    while ans.is_some() && !_link_cancelled(ans.as_deref()) && !valid_link(ans.as_deref()) && tries < 5 {
+        ans = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to skip: ", false);
+        tries += 1;
+    }
+    let Some(a) = ans else { return Ok(()) };
+    if _link_cancelled(Some(&a)) {
+        {
+            let _lock = state_lock("ask_chat_link")?;
+            let sp = sessions_path();
+            let mut reg = load_json(Path::new(&sp), json!({}));
+            if has(&reg, name) {
+                reg[name]["link_skipped"] = json!(true);
+                let _ = save_json(Path::new(&sp), &reg);
+            }
+        }
+        println!("  [SKIPPED] no URL was saved and this chat will not be asked again; add one any time with @CHAT_LINK <URL>");
+        return Ok(());
+    }
+    if !valid_link(Some(&a)) {
+        println!("  [NOT SAVED] no web address was given; you will be asked again on the next script, or use @CHAT_LINK <address>");
+        return Ok(());
+    }
+    store_chat_link(name, &a)
+}
+
+/// @CHAT_LINK [<address>]: ask the user at the terminal for this chat's address (or set it when given), replacing any old address on file.
+pub fn set_chat_link(name: &str, address: Option<String>) -> Result<(), String> {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let rec = vget(&reg, name);
+    let old = if valid_link(vget(rec, "link").as_str()) { vstr(&rec["link"]) } else { String::new() };
+    println!("\n=== CHAT LINK ===");
+    let mut address = address;
+    if address.as_deref().unwrap_or("").is_empty() {
+        println!("  current: {}", if old.is_empty() { "none" } else { &old });
+        address = ask_console(&format!("\nPaste the new URL{}, or type n to cancel. (The URL is just a piece of text: the web page link of this chat, kept on this machine so you can find the page again.): ", if !old.is_empty() { " (Enter keeps the current one)" } else { "" }), false);
+        if _link_cancelled(address.as_deref()) {
+            println!("  [CANCELLED] nothing changed");
+            return Ok(());
+        }
+        let Some(a) = address.clone() else {
+            println!("  -> at a terminal, bare @CHAT_LINK asks the user directly; without one, send @CHAT_LINK <address>");
+            return Ok(());
+        };
+        if !old.is_empty() && a.trim().is_empty() {
+            println!("  kept as it was");
+            return Ok(());
+        }
+        let mut tries = 1;
+        while address.is_some() && !valid_link(address.as_deref()) && tries < 5 {
+            address = ask_console("  That is not a URL (it starts with http). Paste it again, or type n to cancel: ", false);
+            if _link_cancelled(address.as_deref()) {
+                println!("  [CANCELLED] nothing changed");
+                return Ok(());
+            }
+            if !old.is_empty() && address.as_deref().map(|a| a.trim().is_empty()).unwrap_or(false) {
+                println!("  kept as it was");
+                return Ok(());
+            }
+            tries += 1;
+        }
+        if address.as_deref().unwrap_or("").is_empty() || !valid_link(address.as_deref()) {
+            println!("  [NOT SAVED] no web address was given. Nothing changed.");
+            return Ok(());
+        }
+    }
+    let address = address.unwrap_or_default();
+    if !valid_link(Some(&address)) {
+        println!("  [CHAT LINK REFUSED] that is not a web address (it starts with http). Nothing changed.");
+        return Ok(());
+    }
+    store_chat_link(name, &address)?;
+    let a = address.trim();
+    println!("  [CHAT LINK] {} -> {}{}", name, a, if !old.is_empty() && old != a { format!("  (was {old})") } else { String::new() });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links() {
+        assert!(valid_link(Some(" https://claude.ai/chat/x ")));
+        assert!(!valid_link(Some("claude.ai/chat")));
+        assert!(!valid_link(Some("https://a b")));
+        assert!(!valid_link(None));
+        assert!(_link_cancelled(Some(" No ")));
+        assert!(!_link_cancelled(None));
+    }
+
+    #[test]
+    fn owned_by_me() {
+        assert!(session_owned_by_me(&json!({"owner": "A@x"}), Some("a@X")));
+        assert!(!session_owned_by_me(&json!({"owner": "b"}), Some("a")));
+        assert!(session_owned_by_me(&json!({}), Some("a")));
+        assert!(session_owned_by_me(&json!(3), Some("a")));
+    }
+}
