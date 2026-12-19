@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(edit): an `@FILE` hunk followed by `@RENAME` of the same file in one script kept the original bytes and dropped the edit whenever the rename did not rewrite the line-1 header (Markdown, for one), and a file made by `@NEW_FILE` and renamed in the same script was not written; both now land.
+
 - fix(run): git's network calls (the footer's automatic fetch, pull, push) stop at their time limit together with the helpers git started; on Windows the old call killed git and then waited forever on pipes its credential helper kept open, a likely cause of a terminal run that stood still after its footer's CAMPAIGN line. A terminal run still going after 60 seconds (`LLM_HARNESS_HANG_NOTE`, 0 off) now says once where it waits.
 - fix(verdicts): `@CAMPAIGN <name> | <description> | <word> = <meaning>; ...` keeps the description out of the legend, and a campaign saved the old way reads its first word correctly, so its verdicts are no longer refused as outside the legend.
 - feat(run): a sandbox `@RUN` that fails because the Cargo cache lacks the project's crates says to send `@RUN cargo fetch` alone first.

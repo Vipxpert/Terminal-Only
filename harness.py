@@ -1863,7 +1863,10 @@ def execute_ops(ops):
                 # Comment (order): the header is normally fixed when files are written; doing it here lets later hunks in the same script match the file as it will end up
                 cur[dst], meta[dst], cur[rel] = ensure_line1_header(dst, text)[0], meta[rel], None
                 # Comment (invariant): a rename moves a file's exact bytes (binary files, line endings, missing final newline); only a header rewrite or a later edit in the same script re-encodes it, as any edit does
-                moved[dst] = (text, pre[rel]["raw"])
+                # Comment (workaround): an edit made earlier in the same script was dropped: the original bytes were written whenever the header needed no rewrite (a Markdown catalog's hunk vanished on rename, 2026-12-18), and a file created in this script had no bytes at all
+                raw0 = pre[rel]["raw"]
+                if raw0 is not None and decode_bytes(raw0)[0] == text:
+                    moved[dst] = (text, raw0)
                 new_mode[dst] = pre[rel]["mode"]
                 op["status"] = "OK"
                 touch(rel)

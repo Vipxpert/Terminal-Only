@@ -42,6 +42,14 @@ def main():
     out = run("@RENAME /two.py -> /pkg/three.py", "@FILE /pkg/three.py", "@HUNK TOP | header and value",
               "--- [OLD CODE] ---", "# /%s/pkg/three.py" % proj, "other_value = 1", "+++ [NEW CODE] +++", "# /%s/pkg/three.py" % proj, "other_value = 3", "=== [END HUNK] ===")
     check("a hunk that includes the new header matches after the rename", "[OK] /pkg/three.py" in out and "other_value = 3" in read("pkg/three.py"), out)
+    # 2026-12-18: a hunk on a Markdown file followed by its rename in the same script was dropped
+    with open(os.path.join(WS, "catalog.md"), "w") as f:
+        f.write("# Catalog\n- Source: /catalog.md\n")
+    out = run("@FILE /catalog.md", "@HUNK TOP | mark it", "=== OLD ===", "- Source: /catalog.md", "=== NEW ===", "- Source: /catalog_old.md", "=== END ===",
+              "@RENAME /catalog.md -> /catalog_old.md")
+    check("an edit before a rename in the same script is kept", "- Source: /catalog_old.md" in read("catalog_old.md") and not os.path.exists(os.path.join(WS, "catalog.md")), out)
+    out = run("@NEW_FILE /fresh.md", "# Fresh", "made here", "@END_NEW_FILE", "@RENAME /fresh.md -> /fresh2.md")
+    check("a file created and renamed in one script is written", os.path.exists(os.path.join(WS, "fresh2.md")) and "made here" in read("fresh2.md"), out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
