@@ -2924,6 +2924,300 @@
     "fp": "104dd708b4869f5b6ab74f95e3ce25db75b7fd74"
    },
    "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_path\tport-r2": {
+   "path": "harness.py#swarm_path",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested (SHARED_DIR stub)",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702733.9574044,
+   "inventory": {
+    "harness.py#swarm_path": "88618e75a9665915a27dba87bb7ef7be7dec9392"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#pid_stop\tport-r2": {
+   "path": "harness.py#pid_stop",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702733.9896142,
+   "inventory": {
+    "harness.py#pid_stop": "75298def4586accfd40006b5768bba827fe841e3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_gate\tport-r2": {
+   "path": "harness.py#swarm_gate",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.018796,
+   "inventory": {
+    "harness.py#swarm_gate": "b673541a1ea6386614f3e119d329440f718b2fe3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_worktree\tport-r2": {
+   "path": "harness.py#swarm_worktree",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.0580823,
+   "inventory": {
+    "harness.py#swarm_worktree": "d8a2474315e0474bfc016b771f864d907cc0f6b3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_worktree_remove\tport-r2": {
+   "path": "harness.py#swarm_worktree_remove",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.0931404,
+   "inventory": {
+    "harness.py#swarm_worktree_remove": "07770a8349a64e37568e94aac4468da0727512d1"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_lean\tport-r2": {
+   "path": "harness.py#swarm_lean",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; only the unknown-host path tested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.130604,
+   "inventory": {
+    "harness.py#swarm_lean": "2af2cdb50edf236c718b4cfd4c38f1d10b8cedc6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#desktop_shell_launch\tport-r2": {
+   "path": "harness.py#desktop_shell_launch",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested on Windows",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.1758592,
+   "inventory": {
+    "harness.py#desktop_shell_launch": "2de45b5a262822dbe32ffe3e32266de97ef28841"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_watch_pid_path\tport-r2": {
+   "path": "harness.py#_watch_pid_path",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.2184114,
+   "inventory": {
+    "harness.py#_watch_pid_path": "fbe2afa007990f78409583521c17db135b7a0952"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#win_launch_tab\tport-r2": {
+   "path": "harness.py#win_launch_tab",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested, no STARTUPINFO show flag",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.2592797,
+   "inventory": {
+    "harness.py#win_launch_tab": "1e182ffaf399a9bd7b0642e5643f4866d0efcfa9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_watch_waits\tport-r2": {
+   "path": "harness.py#swarm_watch_waits",
+   "verdict": "ported",
+   "note": "engine/r2/swarm.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.2982314,
+   "inventory": {
+    "harness.py#swarm_watch_waits": "0883cca9aff8676e5ddce9704aa2a2d004c447d9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_watch_spawn\tport-r2": {
+   "path": "harness.py#_watch_spawn",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; runs current_exe",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.3297033,
+   "inventory": {
+    "harness.py#_watch_spawn": "096c99398cf01f43caa19ac74254c2871deaea07"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_watch_open\tport-r2": {
+   "path": "harness.py#swarm_watch_open",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.3580174,
+   "inventory": {
+    "harness.py#swarm_watch_open": "a246e39ad80c226d1981438a74e473465898466d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#_watch_pad\tport-r2": {
+   "path": "harness.py#_watch_pad",
+   "verdict": "ported",
+   "note": "engine/r2/swarm.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.3872957,
+   "inventory": {
+    "harness.py#_watch_pad": "97430c7c78c2fcc285a0cc989c55f2b11f66ba7f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
+  },
+  "harness.py#swarm_run_text\tport-r2": {
+   "path": "harness.py#swarm_run_text",
+   "verdict": "partial",
+   "note": "engine/r2/swarm.rs; untested",
+   "session": "port-r2",
+   "script": "S-2248",
+   "time": 1797702734.418721,
+   "inventory": {
+    "harness.py#swarm_run_text": "4caa6a820ec94e3e3d27601addd2bd1429e23de6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r2 2>&1 | grep -E \"^(error|warning)|^ ",
+    "exit": 0,
+    "at": "S-2248",
+    "num": 2248,
+    "fp": "33e8cf6086c0d5fd7f585af90487909364cb13db"
+   },
+   "aim": "port harness.py lines 6634-13263 to Rust (engine range r2)"
   }
  },
  "campaigns": {
