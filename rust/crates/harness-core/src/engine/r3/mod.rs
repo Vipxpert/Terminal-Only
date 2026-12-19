@@ -29,3 +29,7 @@ pub mod split;
 pub use split::*;
 pub mod peers;
 pub use peers::*;
+pub mod directives;
+pub use directives::*;
+pub mod peermsg;
+pub use peermsg::*;

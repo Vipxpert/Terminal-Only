@@ -99,16 +99,14 @@ pub fn mark_messages_delivered(me: &str, ids: &[String]) { unimplemented!("PORT-
 pub fn return_loan(reg: &mut serde_json::Value, holder: &str, owner: &str, result: &str, force: bool) { unimplemented!("PORT-STUB r3 return_loan") }
 pub fn harness_call(shell: &str) -> String { unimplemented!("PORT-STUB r4 harness_call") }
 pub use crate::engine::r3::peer_messages_path;
-pub fn peers_path() -> String { unimplemented!("PORT-STUB r3 peers_path") }
+pub use crate::engine::r3::peers_path;
 pub use crate::engine::r3::_norm_ws;
-pub fn mark_peer_message_delivered(ids: &[String]) { unimplemented!("PORT-STUB r3 mark_peer_message_delivered") }
-pub fn _peer_alias_for_ws(peers_doc: &serde_json::Value, ws_norm: &str, fallback: &str) -> String { unimplemented!("PORT-STUB r3 _peer_alias_for_ws") }
+pub use crate::engine::r3::{_peer_alias_for_ws, mark_peer_message_delivered};
 
 // r1 / r3 (scope change)
 pub static CURRENT_SCRIPT: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 CURRENT_SCRIPT"));
 pub static FAIL_KINDS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 FAIL_KINDS"));
-pub fn swarm_close(reg: &mut serde_json::Value, me: &str, name: &str, discard: bool) { unimplemented!("PORT-STUB r3 swarm_close") }
-pub fn release_unfinished(reg: &mut serde_json::Value, me: &str) { unimplemented!("PORT-STUB r3 release_unfinished") }
+pub use crate::engine::r3::{release_unfinished, swarm_close};
 pub fn session_write_limit(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Option<Vec<String>> { unimplemented!("PORT-STUB r3 session_write_limit") }
 pub fn outside_paths(paths: &[String], allowed: Option<&[String]>) -> Vec<String> { unimplemented!("PORT-STUB r3 outside_paths") }
 // Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time (OutputTee, redirect_stdout), so ported code prints only through print / write_out and captures with push_capture / pop_capture; these stand-ins work (stdout, or the innermost capture) until engine::common's land at merge

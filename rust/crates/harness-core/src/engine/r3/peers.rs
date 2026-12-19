@@ -42,7 +42,7 @@ fn info_path(info: &Value) -> String {
     if info.is_object() { vtext(vget(info, "path")) } else if truthy(info) { py_str(info) } else { String::new() }
 }
 
-pub fn _peer_alias_for_ws(peers_doc: &Value, ws_norm: &str, fallback: Option<&str>) -> String {
+pub fn _peer_alias_for_ws(peers_doc: &Value, ws_norm: &str, fallback: &str) -> String {
     if let Some(m) = vget(peers_doc, "peers").as_object() {
         let mut items: Vec<(&String, &Value)> = m.iter().collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
@@ -52,8 +52,8 @@ pub fn _peer_alias_for_ws(peers_doc: &Value, ws_norm: &str, fallback: Option<&st
             }
         }
     }
-    if let Some(f) = fallback.filter(|f| !f.is_empty()) {
-        return f.to_string();
+    if !fallback.is_empty() {
+        return fallback.to_string();
     }
     let b = basename(ws_norm.trim_end_matches(['\\', '/'])).to_string();
     if b.is_empty() { "peer".into() } else { b }
@@ -164,9 +164,9 @@ mod tests {
         assert_eq!(_norm_ws(""), "");
         let ws = _norm_ws("/tmp/a-ws");
         let doc = json!({"peers": {"zed": {"path": "/tmp/a-ws"}, "other": "/tmp/b"}});
-        assert_eq!(_peer_alias_for_ws(&doc, &ws, None), "zed");
-        assert_eq!(_peer_alias_for_ws(&doc, &_norm_ws("/tmp/c-ws/"), None), "c-ws");
-        assert_eq!(_peer_alias_for_ws(&doc, &_norm_ws("/tmp/c"), Some("fb")), "fb");
+        assert_eq!(_peer_alias_for_ws(&doc, &ws, ""), "zed");
+        assert_eq!(_peer_alias_for_ws(&doc, &_norm_ws("/tmp/c-ws/"), ""), "c-ws");
+        assert_eq!(_peer_alias_for_ws(&doc, &_norm_ws("/tmp/c"), "fb"), "fb");
         assert_eq!(alias_clean("  my peer! "), "my-peer");
     }
 }

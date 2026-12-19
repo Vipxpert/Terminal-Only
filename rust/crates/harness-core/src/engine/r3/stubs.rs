@@ -13,6 +13,7 @@ pub fn sandbox_start(image: &str) -> Option<String> { unimplemented!("PORT-STUB 
 pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 save_trust") }
 pub fn check_evidence(session: &str) -> Value { unimplemented!("PORT-STUB r3 check_evidence") }
+pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn brief_gaps(brief: &str) -> Vec<String> { unimplemented!("PORT-STUB r3 brief_gaps") }
 /// (name, limit, blurb) per role.
 pub fn l1_roles(rules_text: Option<&str>) -> Vec<(String, Value, String)> { unimplemented!("PORT-STUB r3 l1_roles") }
@@ -27,6 +28,7 @@ pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installe
 pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 
 // r4
+pub fn inspect_registry_path() -> String { unimplemented!("PORT-STUB r4 inspect_registry_path") }
 pub fn host_context_trim(host: &str, root: Option<&str>) -> Result<(), String> { unimplemented!("PORT-STUB r4 host_context_trim") }
 /// (its git dir, the repository's common git dir), or None outside a worktree checkout.
 pub fn gitfile_dirs(root: &str) -> Option<(Option<String>, Option<String>)> { unimplemented!("PORT-STUB r4 gitfile_dirs") }
