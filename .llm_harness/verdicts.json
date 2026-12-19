@@ -1335,6 +1335,227 @@
     "none": "no @RUN since its last edit (GC-2214)"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#structure_sig\tport-r1": {
+   "path": "harness.py#structure_sig",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs; differential test on harness.py",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.1707776,
+   "inventory": {
+    "harness.py#structure_sig": "c238b0f9ee31ee11ef9fb12ee61425b52e7942a2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_ascii\tport-r1": {
+   "path": "harness.py#tree_ascii",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs; tested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.2025146,
+   "inventory": {
+    "harness.py#tree_ascii": "7a64df13047d5afe9829a8e902d6e3a4cb1584e3"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#suggest_line_edits\tport-r1": {
+   "path": "harness.py#suggest_line_edits",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs + difflib.rs; output compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.242603,
+   "inventory": {
+    "harness.py#suggest_line_edits": "69f4bc9e04eb9f4675409f06c07c4a85c5d18ee6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#comment_words\tport-r1": {
+   "path": "harness.py#comment_words",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs; covered by the removal report test",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.2780008,
+   "inventory": {
+    "harness.py#comment_words": "6b06fa721e16d4d0742213cb0ffa44476eb9f743"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#report_removed_definitions\tport-r1": {
+   "path": "harness.py#report_removed_definitions",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs; output compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.3149686,
+   "inventory": {
+    "harness.py#report_removed_definitions": "70b0161cbd20154583b45ba4361779c94961799b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#report_removed_comments\tport-r1": {
+   "path": "harness.py#report_removed_comments",
+   "verdict": "ported",
+   "note": "engine r1/fileops.rs; output compared with harness.py",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.3525064,
+   "inventory": {
+    "harness.py#report_removed_comments": "cbb00305907f518f89c7516632cd2942e8493e47"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#resent_hint\tport-r1": {
+   "path": "harness.py#resent_hint",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; untested (reads the cwd folder)",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.389065,
+   "inventory": {
+    "harness.py#resent_hint": "e7589c9a0806d23b94e8fcc2839b94554d678bb2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_place_hint\tport-r1": {
+   "path": "harness.py#tree_place_hint",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; calls the r1 stub tree_node_paths, untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.4258127,
+   "inventory": {
+    "harness.py#tree_place_hint": "f9c922a95ec7b0ec8838227ee3b22fcb60b2db53"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_tree_format_issues\tport-r1": {
+   "path": "harness.py#_tree_format_issues",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; calls the r1 stub tree_file_name, untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.459338,
+   "inventory": {
+    "harness.py#_tree_format_issues": "66b29c594d83b374ad33025a72dea06f9ff7f1bb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_tree_can_touch\tport-r1": {
+   "path": "harness.py#_tree_can_touch",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; calls r2/r3 stubs, untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.4894068,
+   "inventory": {
+    "harness.py#_tree_can_touch": "f4dfd185c2512e316b8563c4553732bbd27c0990"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#_prune_session_tree_pending\tport-r1": {
+   "path": "harness.py#_prune_session_tree_pending",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.5155823,
+   "inventory": {
+    "harness.py#_prune_session_tree_pending": "efcb3eb7d875ef2e30fd560f60b25317854d11ce"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#session_tree_pending_line\tport-r1": {
+   "path": "harness.py#session_tree_pending_line",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; r2 stubs, untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.5409865,
+   "inventory": {
+    "harness.py#session_tree_pending_line": "63edbf2a9fd720f28f446bd47842317120570ae0"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#tree_sync_reminder\tport-r1": {
+   "path": "harness.py#tree_sync_reminder",
+   "verdict": "partial",
+   "note": "engine r1/fileops.rs; r2 stubs, print stand-in, untested",
+   "session": "port-r1",
+   "script": "GCP-2234",
+   "time": 1797702326.5681915,
+   "inventory": {
+    "harness.py#tree_sync_reminder": "9be9ad50a768a4d1451285d93b6ef96c6c8c3aeb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (GCP-2234)"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
