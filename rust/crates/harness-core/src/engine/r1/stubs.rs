@@ -161,6 +161,11 @@ pub fn tty_focus_active() -> bool {
     unimplemented!("PORT-STUB r3 TTY_FOCUS")
 }
 
+// Comment: harness.py L17311 (r3), aliases left at None; -> the key pressed, None when no one is at a terminal
+pub fn ask_key(_prompt: &str, _keys: &str) -> Option<String> {
+    unimplemented!("PORT-STUB r3 ask_key")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

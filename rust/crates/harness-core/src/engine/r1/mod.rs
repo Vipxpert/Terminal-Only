@@ -35,3 +35,5 @@ pub mod journal;
 pub use journal::*;
 pub mod git;
 pub use git::*;
+pub mod git_accounts;
+pub use git_accounts::*;

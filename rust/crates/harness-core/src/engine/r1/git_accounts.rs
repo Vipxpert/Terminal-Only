@@ -1,0 +1,379 @@
+// /port-r1/rust/crates/harness-core/src/engine/r1/git_accounts.rs
+//! harness.py L2416-2600 (Stage: Git, guards and accounts): repo_guard, branch bases and names, and the signed-in git
+//! accounts (Git Credential Manager, the Windows credential list, the GitHub CLI) for pinning one per project.
+
+use super::checks::run_tool;
+use super::consts::*;
+use super::git::{git_blockers, run_git, upstream_ref, ACTIVE_S};
+use super::io::{load_json, save_json};
+use super::payload::truthy;
+use super::pyos::{os_path_join, py_splitlines};
+use super::stubs::{ask_key, print, sessions_path, CURRENT_SESSION};
+use crate::engine::common::{now, which};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+fn rx(s: &str) -> Regex {
+    Regex::new(s).unwrap()
+}
+
+fn lines(s: &str) -> Vec<String> {
+    py_splitlines(s).into_iter().map(|l| l.to_string()).collect()
+}
+
+/// list(dict.fromkeys(...)): first occurrence of each, in order.
+fn dedup(v: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in v {
+        if !out.contains(&x) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// The shared safety checks for operations that affect a whole checkout: no unfinished git operation, no local changes, no other active chat in this folder. '' when it is safe.
+pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
+    let blockers = git_blockers();
+    if !blockers.is_empty() {
+        return format!("an unfinished git operation ({}) must be finished or aborted first", blockers.join(", "));
+    }
+    if clean {
+        let st = run_git(&["status", "--porcelain"]).1;
+        // Comment (decision): the harness's own project memory (.llm_harness/: notes, verdicts, git.json) changes outside commits; git itself refuses a switch that would overwrite it
+        // Comment (decision): in a user's clone of the harness WORKSPACE_NOTES_DIR is a folder in the harness home, so the checkout's own tracked .llm_harness (tokens.json) blocked @GIT_BRANCH from the owner's desk (2026-12-13); both count as the harness's memory
+        let mut mem_dirs = vec![gv(&WORKSPACE_NOTES_DIR), ".llm_harness".to_string()];
+        mem_dirs.dedup();
+        let mem: Vec<String> = mem_dirs.iter().map(|p| format!("{}/", p.replace('\\', "/").trim_end_matches('/'))).collect();
+        let dirty: Vec<String> = lines(&st)
+            .into_iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.chars().skip(3).collect::<String>().trim_matches('"').to_string())
+            .filter(|p| !mem.iter().any(|m| p.starts_with(m.as_str())))
+            .collect();
+        if !dirty.is_empty() {
+            let more = if dirty.len() > 4 { format!(" +{} more", dirty.len() - 4) } else { String::new() };
+            return format!("this checkout has uncommitted or untracked changes ({}{}); commit them (or ask the user) first", dirty[..dirty.len().min(4)].join(", "), more);
+        }
+    }
+    if alone {
+        let t = now();
+        let cs = CURRENT_SESSION.lock().unwrap().clone();
+        // Comment (decision): a session lent to the current chat is paused while borrowed, so it must not block the borrower's repo ops (pull/merge/branch)
+        let reg = load_json(&sessions_path(), json!({}));
+        let mut busy: Vec<String> = reg.as_object().map_or(Vec::new(), |m| {
+            m.iter()
+                .filter(|(nm, rec)| {
+                    Some(nm.as_str()) != cs.as_deref()
+                        && rec.get("lent").filter(|l| truthy(l)).and_then(|l| l.get("to")).and_then(Value::as_str) != cs.as_deref()
+                        && (rec.get("scope").map_or(false, truthy) || t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) < ACTIVE_S as f64)
+                })
+                .map(|(nm, _)| nm.clone())
+                .collect()
+        });
+        busy.sort();
+        if !busy.is_empty() {
+            return format!("other chats are active in this checkout ({}), and {} would change the files under them; give each branch its own folder with @GIT_WORKTREE add instead", busy.join(", "), what);
+        }
+    }
+    String::new()
+}
+
+/// Git does not record where a branch was cut from, so the harness keeps it (shared by all worktrees).
+pub fn remember_base(branch: &str, base: Value) {
+    let path = os_path_join(&[&gv(&SHARED_DIR), "branches.json"]);
+    let mut data = load_json(&path, json!({}));
+    if let Some(m) = data.as_object_mut() {
+        m.insert(branch.to_string(), base);
+    }
+    save_json(&path, &data);
+}
+
+static BRANCH_OK: LazyLock<Regex> = LazyLock::new(|| rx(r"^[\w.\-/]+$"));
+
+pub fn new_branch_problem(name: &str, policy: &Value) -> String {
+    if !BRANCH_OK.is_match(name) || name.starts_with('-') {
+        return format!("'{}' is not a usable branch name", name);
+    }
+    if let Some(pattern) = policy.get("branches").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        let protected = policy.get("protected").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(name)));
+        // Comment (workaround): re.match anchors only at the start, so the pattern is wrapped as ^(?:...); a pattern the regex crate cannot compile counts as not matching
+        if !protected && !Regex::new(&format!("^(?:{})", pattern)).map_or(false, |r| r.is_match(name)) {
+            return format!("{} does not match this project's branch pattern {}", name, pattern);
+        }
+    }
+    String::new()
+}
+
+/// Account names from 'cmdkey /list' output: Git Credential Manager keeps one entry per account as git:https://<account>@<host>. Reading the name from the target keeps this independent of the Windows display language.
+pub fn parse_cmdkey_accounts(text: &str, host: &str) -> Vec<String> {
+    let re = rx(&format!(r"(?i)git:https?://([^@/\s]+)@{}\b", regex::escape(host)));
+    dedup(re.captures_iter(text).map(|c| c[1].to_string()))
+}
+
+pub struct LoginInfo {
+    pub url: String,
+    pub scheme: Option<String>,
+    pub host: String,
+}
+
+static URL_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^(https?)://(?:[^@/]+@)?([^/:]+)"));
+static URL_USER: LazyLock<Regex> = LazyLock::new(|| rx(r"^https?://[^@/]+@"));
+
+/// The remote this branch pushes to (its upstream's, else origin) as {url, scheme, host}; scheme is None for SSH and other non-http remotes; None when there is no remote.
+pub fn remote_login_info() -> Option<LoginInfo> {
+    let (rc, up, _) = upstream_ref();
+    let remote = if rc == 0 { up.split('/').next().unwrap_or("").to_string() } else { "origin".to_string() };
+    let (rc2, url, _) = run_git(&["remote", "get-url", &remote]);
+    if rc2 != 0 || url.trim().is_empty() {
+        return None;
+    }
+    let url = url.trim().to_string();
+    let m = URL_RE.captures(&url);
+    Some(LoginInfo { scheme: m.as_ref().map(|c| c[1].to_string()), host: m.as_ref().map_or(String::new(), |c| c[2].to_string()), url })
+}
+
+pub const GH_SOURCE: &str = "GitHub CLI (gh)";
+
+/// (logins, active) from 'gh auth status --json hosts': only accounts whose state is success count, because that command exits 0 even when a login is broken; garbage gives ([], None).
+pub fn parse_gh_accounts(text: &str, host: &str) -> (Vec<String>, Option<String>) {
+    let Ok(data) = serde_json::from_str::<Value>(text) else { return (Vec::new(), None) };
+    let rows = data.get("hosts").and_then(|h| h.get(host)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let ok: Vec<&Value> = rows.iter().filter(|r| r.is_object() && r.get("state").and_then(Value::as_str) == Some("success") && r.get("login").map_or(false, truthy)).collect();
+    let login = |r: &Value| r["login"].as_str().map_or_else(|| r["login"].to_string(), String::from);
+    (dedup(ok.iter().map(|r| login(r))), ok.iter().find(|r| r.get("active").map_or(false, truthy)).map(|r| login(r)))
+}
+
+/// subprocess.run(argv, stdin=DEVNULL, timeout=secs): Ok(None) on timeout (the child is killed), the output captured only when asked.
+fn run_timed(argv: &[String], secs: u64, capture: bool) -> std::io::Result<Option<(i32, Vec<u8>, Vec<u8>)>> {
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).stdin(Stdio::null());
+    if capture {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
+    let mut child = cmd.spawn()?;
+    let out_h = child.stdout.take().map(|mut s| std::thread::spawn(move || { let mut b = Vec::new(); let _ = s.read_to_end(&mut b); b }));
+    let err_h = child.stderr.take().map(|mut s| std::thread::spawn(move || { let mut b = Vec::new(); let _ = s.read_to_end(&mut b); b }));
+    let start = Instant::now();
+    loop {
+        if let Some(st) = child.try_wait()? {
+            let o = out_h.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+            let e = err_h.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+            return Ok(Some((st.code().unwrap_or(-1), o, e)));
+        }
+        if start.elapsed() >= Duration::from_secs(secs) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Run the gh CLI: (exit code, stdout, stderr); 127 when it is not installed or hangs.
+pub fn run_gh(args: &[&str]) -> (i32, String, String) {
+    // Comment (constraint): on Windows a bare 'gh' finds only gh.exe, so a gh.cmd or gh.bat shim on PATH was taken for no gh at all; shutil.which looks through PATHEXT as the shell does
+    let mut argv = vec![which("gh").unwrap_or_else(|| "gh".to_string())];
+    argv.extend(args.iter().map(|s| s.to_string()));
+    match run_timed(&argv, 20, true) {
+        Ok(Some((rc, o, e))) => (rc, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned()),
+        _ => (127, String::new(), "gh is not available".to_string()),
+    }
+}
+
+static GH_HELPER: LazyLock<Regex> = LazyLock::new(|| rx(r#"gh(\.exe)?"?\s+auth\s+git-credential"#));
+
+/// After pinning an account that came from gh: switch gh's active account to it and say whether git uses gh as its credential helper. The harness never runs 'gh auth setup-git' itself, since that edits the user's git config.
+pub fn gh_after_pin(host: &str, login: &str, source: &str) {
+    if source != GH_SOURCE {
+        return;
+    }
+    let (rc, out, err) = run_gh(&["auth", "switch", "--hostname", host, "--user", login]);
+    let said = if err.is_empty() { &out } else { &err };
+    let last = lines(said.trim()).pop().unwrap_or_else(|| format!("exit code {}", rc));
+    print(&format!("  [GH] {}", if rc == 0 { format!("gh's active account for {} is now {}", host, login) } else { format!("gh auth switch failed: {}", last) }));
+    let helpers = format!("{}\n{}", run_git(&["config", "--get-all", "credential.helper"]).1, run_git(&["config", "--get-all", &format!("credential.https://{}.helper", host)]).1);
+    if !GH_HELPER.is_match(&helpers) {
+        print(&format!("  -> git does not use gh as its credential helper here, so https pushes will not use this account yet; set it up once with: gh auth setup-git --hostname {}", host));
+    }
+}
+
+/// (accounts, source): the signed-in accounts for a host. GitHub is asked through Git Credential Manager ('github list'); failing that, on Windows, the git entries of the credential list.
+pub fn known_accounts(host: &str) -> (Vec<String>, String) {
+    if host == "github.com" {
+        let (rc, out, _) = run_git(&["credential-manager", "github", "list"]);
+        if rc == 0 {
+            let found: Vec<String> = lines(&out).iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            if !found.is_empty() {
+                return (dedup(found), "Git Credential Manager".to_string());
+            }
+        }
+    }
+    if cfg!(windows) {
+        let (rc, out, _) = run_tool(&["cmdkey", "/list"], None);
+        if rc == Some(0) {
+            let found = parse_cmdkey_accounts(&out, host);
+            if !found.is_empty() {
+                return (found, "the Windows credential list".to_string());
+            }
+        }
+    }
+    // Comment (decision): the GitHub CLI is the last source, for machines (a headless Linux server, say) that have gh but no Git Credential Manager; it lists only accounts that are signed in and healthy
+    if host == "github.com" {
+        let (rc, out, _) = run_gh(&["auth", "status", "--hostname", host, "--json", "hosts", "--no-refresh"]);
+        if rc == 0 {
+            let (found, _active) = parse_gh_accounts(&out, host);
+            if !found.is_empty() {
+                return (found, GH_SOURCE.to_string());
+            }
+        }
+    }
+    (Vec::new(), String::new())
+}
+
+/// Before a push or pull the user asked for: when several accounts are signed in for the remote's host and this project has none pinned, ask once (at a terminal, one key) which one it uses and pin it in this clone's git config, so Git Credential Manager never has to show its chooser for this project on this machine. Silent when the remote is not https, the URL names the user, an account is pinned (in any git config), fewer than two accounts exist, or nobody is at a terminal.
+pub fn offer_account_pin() {
+    let Some(info) = remote_login_info() else { return };
+    let Some(scheme) = info.scheme.clone() else { return };
+    if URL_USER.is_match(&info.url) {
+        return;
+    }
+    let key = format!("credential.{}://{}.username", scheme, info.host);
+    if !run_git(&["config", "--get", &key]).1.trim().is_empty() {
+        return;
+    }
+    let (mut accounts, _) = known_accounts(&info.host);
+    if accounts.len() < 2 {
+        return;
+    }
+    loop {
+        let shown: Vec<String> = accounts.iter().take(9).cloned().collect();
+        let listing = shown.iter().enumerate().map(|(i, a)| format!("    {}. {}", i + 1, a)).collect::<Vec<_>>().join("\n");
+        let keys = (1..=shown.len()).map(|i| i.to_string()).collect::<String>() + "ax";
+        let pressed = ask_key(&format!("\nSeveral accounts are signed in for {}. Which one does this project use?\n{}\nPress 1-{} (asked once for this project on this machine), A to add another account, X to decide later: ", info.host, listing, shown.len()), &keys);
+        if pressed.as_deref() == Some("a") {
+            accounts = add_account(&info.host).0;
+            continue;
+        }
+        if let Some(p) = pressed.filter(|p| !p.is_empty() && p != "x") {
+            let pick = &shown[p.parse::<usize>().unwrap_or(1) - 1];
+            run_git(&["config", "--local", &key, pick]);
+            print(&format!("  [PINNED] {} -> {} (this project on this machine)", info.host, pick));
+        }
+        return;
+    }
+}
+
+/// The picker's A key: run Git Credential Manager's own sign-in to add another account (GitHub only), then return the refreshed (accounts, source). The browser page does not say which account it is for, so the user is told to check first.
+pub fn add_account(host: &str) -> (Vec<String>, String) {
+    if host != "github.com" {
+        print("  adding an account from here works for github.com only; sign in with your git host's own tool");
+        return known_accounts(host);
+    }
+    print("  Git Credential Manager will open its sign-in. Before you authorize, make sure the browser is signed in to the account you want to add.");
+    let argv: Vec<String> = ["git", "credential-manager", "github", "login"].iter().map(|s| s.to_string()).collect();
+    match run_timed(&argv, 600, false) {
+        Ok(Some((rc, _, _))) => print(&format!("  sign-in {}", if rc == 0 { "finished".to_string() } else { format!("ended with code {}", rc) })),
+        Ok(None) => {
+            print("  the sign-in could not run: Command '['git', 'credential-manager', 'github', 'login']' timed out after 600 seconds");
+            return known_accounts(host);
+        }
+        Err(e) => {
+            print(&format!("  the sign-in could not run: {}", e));
+            return known_accounts(host);
+        }
+    }
+    known_accounts(host)
+}
+
+/// Before a push or pull the user asked for: say which account is pinned (and warn if it is no longer signed in), so a sign-in window that opens can be answered with the right one.
+pub fn announce_account() {
+    let Some(info) = remote_login_info() else { return };
+    let Some(scheme) = info.scheme.clone() else { return };
+    let pinned = run_git(&["config", "--get", &format!("credential.{}://{}.username", scheme, info.host)]).1.trim().to_string();
+    if !pinned.is_empty() {
+        let (accounts, source) = known_accounts(&info.host);
+        if !accounts.is_empty() && !accounts.iter().any(|a| a.to_lowercase() == pinned.to_lowercase()) {
+            print(&format!("  [ACCOUNT WARNING] pinned account {} for {} is no longer signed in ({} has: {}); run @GIT_ACCOUNT to switch or sign {} back in", pinned, info.host, source, accounts.join(", "), pinned));
+        } else {
+            print(&format!("  [ACCOUNT] signing in to {} as {} (pinned for this project); if a sign-in window opens, authorize {} in the browser", info.host, pinned, pinned));
+        }
+    }
+}
+
+/// account_problem's answer: Python's ("gone", pinned, host, source, accounts) and ("signin", host) tuples.
+#[derive(Debug, PartialEq)]
+pub enum AccountProblem {
+    Gone { pinned: String, host: String, source: String, accounts: Vec<String> },
+    Signin { host: String },
+}
+
+/// What is wrong with this project's git sign-in (signal git-account, footer GIT ACCOUNT): Gone when the pinned account is no longer signed in, Signin when the automatic fetch could not sign in and no account is pinned, None otherwise; the signed-in accounts are looked up at most once per fetch interval and cached in fetch.json.
+pub fn account_problem() -> Option<AccountProblem> {
+    if gv(&MODE) != "git" {
+        return None;
+    }
+    let info = remote_login_info()?;
+    let scheme = info.scheme.clone()?;
+    let pinned = run_git(&["config", "--get", &format!("credential.{}://{}.username", scheme, info.host)]).1.trim().to_string();
+    let stamp = os_path_join(&[&gv(&SHARED_DIR), "fetch.json"]);
+    if !pinned.is_empty() {
+        let setting = std::env::var("LLM_HARNESS_FETCH").unwrap_or_else(|_| "60".into()).trim().to_lowercase();
+        if setting == "off" {
+            return None;
+        }
+        let every: f64 = if !setting.is_empty() && setting.chars().all(|c| c.is_ascii_digit()) { setting.parse().unwrap_or(60.0) } else { 60.0 };
+        let mut seen = load_json(&stamp, json!({}));
+        if !seen.is_object() || !truthy(&seen) {
+            seen = json!({});
+        }
+        let ckey = format!("acct:{}", info.host);
+        let cached = seen.get(&ckey).filter(|c| c.is_object()).cloned().unwrap_or(json!({}));
+        let (accounts, source): (Vec<String>, String) = if now() - cached.get("t").and_then(Value::as_f64).unwrap_or(0.0) >= every {
+            let (a, s) = known_accounts(&info.host);
+            seen[ckey.as_str()] = json!({"t": now(), "accounts": a, "source": s});
+            save_json(&stamp, &seen);
+            (a, s)
+        } else {
+            (cached.get("accounts").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()), cached.get("source").and_then(Value::as_str).unwrap_or("").to_string())
+        };
+        if !accounts.is_empty() && !accounts.iter().any(|a| a.to_lowercase() == pinned.to_lowercase()) {
+            return Some(AccountProblem::Gone { pinned, host: info.host, source, accounts });
+        }
+        return None;
+    }
+    if !load_json(&stamp, json!({})).get("_signin").map_or(false, truthy) {
+        return None;
+    }
+    Some(AccountProblem::Signin { host: info.host })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn parsers_match_python() {
+        let cmdkey = "Target: LegacyGeneric:target=git:https://alice@github.com\nTarget: git:https://Bob@GitHub.com\nTarget: git:https://alice@github.com\nTarget: git:https://carol@github.company.com\n";
+        let gh = r#"{"hosts": {"github.com": [{"state": "success", "login": "alice", "active": false}, {"state": "error", "login": "bob"}, {"state": "success", "login": "dave", "active": true}, "x"]}}"#;
+        let branches = ["feat/x", "-bad", "a b", "release/1.2", "hotfix", "main"];
+        let policy = json!({"branches": "(feat|release)/", "protected": ["hotfix"]});
+        let input = json!({"c": cmdkey, "g": gh, "b": branches, "p": policy}).to_string();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([h.parse_cmdkey_accounts(d['c'], 'github.com'), h.parse_gh_accounts(d['g'], 'github.com'), h.parse_gh_accounts('nope', 'github.com'), [h.new_branch_problem(b, d['p']) for b in d['b']]]))", root);
+        let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let want: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let g = parse_gh_accounts(gh, "github.com");
+        let bad = parse_gh_accounts("nope", "github.com");
+        let got = json!([parse_cmdkey_accounts(cmdkey, "github.com"), [g.0, g.1], [bad.0, bad.1], branches.iter().map(|b| new_branch_problem(b, &policy)).collect::<Vec<_>>()]);
+        assert_eq!(got, want);
+    }
+}

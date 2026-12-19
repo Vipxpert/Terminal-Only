@@ -14,6 +14,7 @@ Done:
 - L1713-1956 execute_ops -> execute.rs (with the RUN_FAILED / FAIL_KINDS globals of L5895-5897); builds, untested until warn_stale_reads, tree_fix_file, tree_sync_branch, run_git (r1) and the r3/r4 report stubs are real
 - L1958-2213 Stage: Journal and undo -> journal.rs; its round-trip test (save_history, history_path, journal_entries, run_undo) is #[ignore] until r2's session_tree_after_save is real, since save_json calls it
 - L2211-2405 Stage: Git, first part (GIT_READS, run_git, git_blockers, .gitignore/.gitattributes defaults, carry_state, git_init, upstream_ref, git_status_report, MEMORY_FILES, COMMIT_TYPES, REPO_KINDS, ACTIVE_S, park_tokens, unpark_tokens) -> git.rs; RUN_MARKS is now a JSON map, as Python's dict
+- L2416-2600 Stage: Git, guards and accounts (repo_guard .. account_problem) -> git_accounts.rs; account_problem returns an enum for Python's tuples; parsers and new_branch_problem compared with harness.py
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -22,7 +23,7 @@ print (stand-in for a redirectable common::print, asked of the leader in PM-026)
 agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)); tree_node_paths, tree_file_name (r1 L4927, L5495, until ported);
 session_write_limit, outside_paths (r3); warn_stale_reads, tree_fix_file, tree_sync_branch, checkpoint_upstream (r1, until ported); set_mode, merge_tokens_text (r4);
 prune_emptied_parents, report_pruned (r3); report_kb_format, kb_touch (r4); CURRENT_SCRIPT (global set at run time);
-state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active (r3).
+state_lock, chat_link, path_in, scope_owner (r2); content_fingerprint, start/poll/stop_tty_focus, TTY_FOCUS["active"] as tty_focus_active, ask_key (r3).
 
 Skipped: none
 
@@ -39,4 +40,6 @@ Uncertain:
 - journal: a history entry's "files" are walked in serde_json's sorted key order, not the order they were written, so @UNDO prints files alphabetically.
 - _FOOTER_GIT: the cache key is "git" plus the NUL-joined args (Python: a tuple), "up" for the upstream lookup.
 - park_tokens: a tokens.json that is not valid UTF-8 is treated like an unreadable one (None); Python would raise.
+- new_branch_problem: the policy pattern runs in the regex crate as ^(?:pattern); one it cannot compile counts as not matching.
+- run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.
 - ask_console: the prompt is written to CONOUT$ as UTF-8 bytes (Python's text mode uses the locale encoding); drain_console declares _kbhit/_getwch (Windows) and tcflush (unix) from the C runtime, as no allowed crate offers them.
