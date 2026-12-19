@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-19: gap (a chat in halagames-tools wrote a 90-line python -c wrapper to stream a Unity WebGL build): a @RUN at the user's own terminal shows nothing until the command ends (run_command captures with communicate; only desk console runs mirror live), so a 10-minute build looks hung and chats build their own progress loops; tee the output live at a terminal while still capturing it for the chat (Rust port, N035). The 60s STILL RUNNING note now at least names run_command. Unity's '-logFile -' prints its log to standard output (not checked here), so with live output a plain @RUN of the build command would do.
+
 - 2026-12-19: gap: R-run-dollar is still the chat's to expand, though the harness sees every @RUN word that starts with $; whether a user-run @RUN on Windows still empties such words after unwrap_powershell is unverified, so it was left as words. The Rust port has no cases or expandable rules yet; when it gets them, a case's 'opens on' signals must stay out of its words (tests/code_exits_hidden_test.py).
 
 - 2026-12-19: gap (from a chat's i18n sweep in halagames-tools): one verdict per chat per path, so a campaign verdict overwrites the chat's own earlier finding on that file; verdicts keyed by (chat, campaign, path) would let them coexist. Also asked for: a VERDICT REMINDER when a commit touches files whose campaign verdict it made STALE, and campaign coverage against a file set in the footer (done 19/32, partial 2). Not built.

@@ -10861,6 +10861,9 @@ def desk_retry_fits(item, shown):
 
 def ps_quote_problem(cmd):
     """Why a run would be mangled by Windows PowerShell before the program sees it: a backslash before $ inside double quotes, written for bash, which PowerShell does not take as an escape, so it expands the $VAR or runs the $(...) on this computer. -> the refusal text, or None."""
+    # Comment (decision): a chat's 'python -c "..."' build wrapper failed with a SyntaxError because PowerShell ends a double-quoted text at \" (a backslash is no escape there), so the program reached Python cut (halagames-tools, 2026-12-19)
+    if re.search(r'\b(?:python3?|py|node|ruby|perl)(?:\.exe)?\s+-[ce]\s+"', cmd, re.I) and '\\"' in cmd:
+        return "on Windows a run goes through PowerShell, where a backslash does not escape a double quote: the \\\" in this inline program ends its \"...\" early, so the program reaches the interpreter cut. A program longer than a line or two goes in a file: @NEW_FILE /tools/<name>.py (marked @REPEATABLE when the user will rerun it), then @RUN python tools/<name>.py; a short one uses only single quotes inside. Nothing was run."
     if not re.search(r'"[^"]*\\\$[^"]*"', cmd):
         return None
     return "on Windows a run goes through PowerShell, where a backslash does not escape $: inside \"...\" PowerShell expands $VAR and runs $(...) on this computer before the program (ssh) sees it. Put the remote command in single quotes, which PowerShell passes as they are (double a ' inside them), or write `$ (backtick) for a $ the remote shell should get; for a remote script with pipes, quotes or loops, send it on ssh's standard input instead: a single-quoted here-string piped to ssh -T <host> bash -s. Nothing was run."

@@ -2531,9 +2531,11 @@
         └── check() (L18-L22)
     ├── code_exits_hidden_test.py
         └── check() (L18-L22)
-    └── redo_markers_test.py
+    ├── redo_markers_test.py
         ├── check() (L18-L22)
         └── redo() (L25-L26)
+    └── ps_inline_program_test.py
+        └── check() (L16-L20)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
     ├── #* Utility setup (Install checklist and session start)
     ├── #* Turn manifest & standing rules (11-label manifest with Talk and the goal line with the session aim; [L1-Harness], [L1-Sessions])

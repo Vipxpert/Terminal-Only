@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): on Windows, a `@RUN` with an inline `python -c` / `node -e` program holding an escaped double quote is refused before PowerShell cuts it, and names the file route; [L1-Script] says a program longer than a few lines goes in a project file run by `@RUN`, never an inline `-c` body.
+
 - fix(script): the refusals that offer `@REDO`, and the [L1-Script] rule, name all three correction markers including `=== [END TEXT] ===`; a guessed bracketed closer such as `=== [END REDO] ===` is taken, while a hunk's own bare markers inside the quoted text stay text.
 
 - fix(rules): conditions the harness decides itself are no longer handed to the AI as words to report: the coordination cases stop naming footer states their signals already open them on (a brake now opens coordination through a new `braked` signal), a case opened only by signals is listed nowhere, and the paste-mode and Docker-restart advice moved from expandable rules into the paste screen and the sandbox failure message.
