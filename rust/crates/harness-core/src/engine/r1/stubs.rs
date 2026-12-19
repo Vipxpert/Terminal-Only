@@ -43,6 +43,26 @@ pub fn agent_mode() -> bool {
     unimplemented!("PORT-STUB r3 agent_mode")
 }
 
+// Comment: harness.py L4927, later in r1 itself; Python returns a dict {line index: path}, kept here in its order
+pub fn tree_node_paths(_lines: &[String]) -> Vec<(usize, String)> {
+    unimplemented!("PORT-STUB r1 tree_node_paths")
+}
+
+// Comment: harness.py L5495, later in r1 itself; only its truthiness is used so far
+pub fn tree_file_name(_p: &str, _here: &str) -> bool {
+    unimplemented!("PORT-STUB r1 tree_file_name")
+}
+
+// Comment: harness.py L16534 (r3); None = no limit
+pub fn session_write_limit(_rec: &Value, _reg: &Value, _name: &str) -> Option<Vec<String>> {
+    unimplemented!("PORT-STUB r3 session_write_limit")
+}
+
+// Comment: harness.py L16570 (r3)
+pub fn outside_paths(_paths: &[String], _allowed: &[String]) -> Vec<String> {
+    unimplemented!("PORT-STUB r3 outside_paths")
+}
+
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")

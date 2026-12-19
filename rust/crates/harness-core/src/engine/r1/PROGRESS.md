@@ -10,12 +10,14 @@ Done:
 - L603-813 Stage: Matching -> matching.rs
 - L815-901 Stage: Syntax checks and rollback -> checks.rs (pre-images as PreImage)
 - L903-1336 Stage: Payload parser (DIRECTIVES, DEBUG_SKELETON, parse_payload) -> payload.rs; P is a JSON object (tuples as arrays, the 'seen' set as an array); a differential test compares it with harness.py's P key by key
+- L1338-1711 Stage: Executing file operations, first part (NEXT_STEPS, tree reminders, line-edit tips, removed definition/comment reports, resent_hint) -> fileops.rs; difflib.SequenceMatcher(autojunk=False).get_opcodes -> difflib.rs; the printed reports are built by *_lines / line_edit_tips functions and compared with harness.py's stdout
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
 Stubs (stubs.rs, private): sessions_path, session_tree_after_save, run_project_checks (r2), CURRENT_SESSION (r2 global);
 print (stand-in for a redirectable common::print, asked of the leader in PM-026); scope_around, _tree_norm_key (r1 L4914, L5020, until ported);
-agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)).
+agent_mode (r3), note_audience (r4, guessed -> (who Value, text, own)); tree_node_paths, tree_file_name (r1 L4927, L5495, until ported);
+session_write_limit, outside_paths (r3).
 
 Skipped: none
 
@@ -26,3 +28,5 @@ Uncertain:
 - recent_harness_writes keys: a non-string path or sha becomes "None".
 - os.path.join on Windows: a rooted part without drive restarts the path (ntpath keeps the drive).
 - check_files: .py syntax checked by the python on PATH (UNCHECKED when none); a .json error text is serde_json's, not json.loads'.
+- sessions.json written by the tree reminders: serde_json sorts keys, Python keeps insertion order (same data, other byte order).
+- tree_txt_files: glob's '*.txt' matched with common::fnmatch; directories named *.txt are skipped (glob would list them and read_text fail).

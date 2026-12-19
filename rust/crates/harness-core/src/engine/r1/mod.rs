@@ -26,3 +26,6 @@ pub mod checks;
 pub use checks::*;
 pub mod payload;
 pub use payload::*;
+pub mod difflib;
+pub mod fileops;
+pub use fileops::*;
