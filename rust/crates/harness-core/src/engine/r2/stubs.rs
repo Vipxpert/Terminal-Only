@@ -76,8 +76,6 @@ pub const DESK_TURN_QUIET_S: f64 = 180.0;
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
-pub fn desk_show_window() -> bool { unimplemented!("PORT-STUB r2 desk_show_window") }
-pub fn wt_hidden_pids(text: Option<&str>) -> Vec<i64> { unimplemented!("PORT-STUB r2 wt_hidden_pids") }
 pub fn no_real_tabs() -> bool { unimplemented!("PORT-STUB r2 no_real_tabs") }
 
 // r4 (swarm)
@@ -110,8 +108,15 @@ pub fn swarm_close(reg: &mut serde_json::Value, me: &str, name: &str, discard: b
 pub fn release_unfinished(reg: &mut serde_json::Value, me: &str) { unimplemented!("PORT-STUB r3 release_unfinished") }
 pub fn session_write_limit(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Option<Vec<String>> { unimplemented!("PORT-STUB r3 session_write_limit") }
 pub fn outside_paths(paths: &[String], allowed: Option<&[String]>) -> Vec<String> { unimplemented!("PORT-STUB r3 outside_paths") }
-pub fn desk_proxy_ready(session: Option<&str>) -> bool { unimplemented!("PORT-STUB r2 desk_proxy_ready") }
-pub fn desk_proxy_call(session: Option<&str>, payload: &serde_json::Value, wait_secs: f64) -> Option<serde_json::Value> { unimplemented!("PORT-STUB r2 desk_proxy_call") }
+pub fn desk_open(session: &str, ws: &str) -> serde_json::Value { unimplemented!("PORT-STUB r2 desk_open") }
+
+// r1 / r4 (desk proxy)
+pub static TRUSTED: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TRUSTED (set through globals())"));
+pub fn sandbox_args(sb: &serde_json::Value, cmd: &str, timeout: i64) -> (Option<Vec<String>>, String) { unimplemented!("PORT-STUB r4 sandbox_args") }
+pub fn dependency_command(cmd: &str) -> bool { unimplemented!("PORT-STUB r4 dependency_command") }
+pub fn sandbox_network(sb: &serde_json::Value, on: bool) -> (bool, String) { unimplemented!("PORT-STUB r4 sandbox_network") }
+pub static MEMORY_FILES: LazyLock<std::collections::HashMap<String, String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 MEMORY_FILES"));
+pub fn safe_rel(p: &str, allow_root: bool) -> Option<String> { unimplemented!("PORT-STUB r1 safe_rel") }
 
 // r1 (scope helpers)
 pub fn decode_bytes(raw: &[u8]) -> (String, serde_json::Value) { unimplemented!("PORT-STUB r1 decode_bytes") }

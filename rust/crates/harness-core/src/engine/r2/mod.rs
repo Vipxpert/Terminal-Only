@@ -65,3 +65,5 @@ pub mod swarmwatch;
 pub use swarmwatch::*;
 pub mod desk;
 pub use desk::*;
+pub mod deskproxy;
+pub use deskproxy::*;
