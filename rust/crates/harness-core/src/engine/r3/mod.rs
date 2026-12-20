@@ -77,3 +77,5 @@ pub mod extras;
 pub use extras::*;
 pub mod trustui;
 pub use trustui::*;
+pub mod agentrun;
+pub use agentrun::*;

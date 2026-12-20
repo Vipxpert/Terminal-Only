@@ -43,7 +43,7 @@ pub use crate::engine::r3::agent_mode;
 
 // r4
 pub fn home_dir() -> String { unimplemented!("PORT-STUB r4 home_dir") }
-pub fn host_session_id() -> String { unimplemented!("PORT-STUB r4 host_session_id") }
+pub use crate::engine::r3::host_session_id;
 pub static SESSION_GAP: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 SESSION_GAP"));
 pub static INSPECT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 INSPECT_DIR"));
 pub static CLONE_ROLE: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CLONE_ROLE"));
@@ -70,7 +70,7 @@ pub use crate::engine::r3::session_role;
 
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
-pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
+pub use crate::engine::r3::agent_turn_path;
 pub fn tell_chat(session: &str, text: &str) { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
 pub use crate::engine::r3::copy_to_clipboard;
 pub use crate::engine::r3::pygments_ready;
