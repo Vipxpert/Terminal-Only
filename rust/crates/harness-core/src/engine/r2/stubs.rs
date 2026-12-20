@@ -30,7 +30,7 @@ pub fn ctx(kind: &str, item: &str, status: &str, reason: &str) { unimplemented!(
 
 // r3
 pub use crate::engine::r3::_format_wait_requirements;
-pub fn gloss_due(key: &str) -> bool { unimplemented!("PORT-STUB r3 gloss_due") }
+pub use crate::engine::r3::gloss_due;
 pub fn session_is_watch_advisor(rec: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 session_is_watch_advisor") }
 pub fn session_roles(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Vec<String> { unimplemented!("PORT-STUB r3 session_roles") }
 pub fn session_has_advisor(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_has_advisor") }
@@ -66,7 +66,7 @@ pub static GOAL_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!(
 
 // r3 (more)
 pub use crate::engine::r3::evidence_text;
-pub static GLOSSARY: LazyLock<serde_json::Value> = LazyLock::new(|| unimplemented!("PORT-STUB r3 GLOSSARY"));
+pub use crate::engine::r3::GLOSSARY;
 pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 session_role") }
 
 // r2 pending (desk, harness.py 9841-12263)
@@ -162,7 +162,7 @@ pub static _FOOTER_GIT: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::n
 // r3 / r4 (footer)
 pub use crate::engine::r3::print_wait_tail;
 pub fn print_auto_line(state: &serde_json::Value) { unimplemented!("PORT-STUB r3 print_auto_line") }
-pub fn glossary_commit() { unimplemented!("PORT-STUB r3 glossary_commit") }
+pub use crate::engine::r3::glossary_commit;
 pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
 pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }
 pub fn ago_text(ts: f64) -> String { unimplemented!("PORT-STUB r4 ago_text") }

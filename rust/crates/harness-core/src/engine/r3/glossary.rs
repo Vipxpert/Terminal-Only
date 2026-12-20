@@ -1,0 +1,426 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/glossary.rs
+// harness.py 15731-15997: @MILESTONE, the handshake's states line, the AUTO switch, the L1 anchor and compact turns, the footer glossary (explain once per rules window), the working set and restore line, @HELP TAG, and --compacted.
+
+use super::stubs::*;
+use super::enforce::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{LazyLock, Mutex};
+
+/// @MILESTONE <what is done>: a borrower records a finished step on the session whose work it holds.
+pub fn milestone_directive(p: &Value) -> Result<(), String> {
+    let me = vtext(vget(p, "session"));
+    let mut text = vtext(vget(p, "milestone")).trim().to_string();
+    if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) || me.is_empty() {
+        println!("  [MILESTONE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing recorded.");
+        return Ok(());
+    }
+    if text.is_empty() {
+        println!("  [MILESTONE REFUSED] say what is done: @MILESTONE <what is done>. Nothing recorded.");
+        return Ok(());
+    }
+    let (target, ev);
+    {
+        let _lock = state_lock("milestone_directive")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        let owners: Vec<String> = vget(vget(&reg, &me), "borrowed").as_array().cloned().unwrap_or_default().iter().map(|b| vtext(vget(b, "from"))).filter(|f| reg.get(f).is_some()).collect();
+        let mut t = if owners.len() == 1 { Some(owners[0].clone()) } else { None };
+        if owners.len() > 1 {
+            if let Some((head, rest)) = text.split_once('|') {
+                if owners.contains(&head.trim().to_string()) && !rest.trim().is_empty() {
+                    t = Some(head.trim().to_string());
+                    text = rest.trim().to_string();
+                }
+            }
+        }
+        let Some(tg) = t else {
+            println!("  [MILESTONE REFUSED] {}. Nothing recorded.", if owners.is_empty() { "this session borrows no work".to_string() } else { format!("it borrows from several sessions ({}): write @MILESTONE <owner> | <what is done>", owners.join(", ")) });
+            return Ok(());
+        };
+        ev = check_evidence(&me);
+        let mut log = vget(&reg[&tg], "milestones").as_array().cloned().unwrap_or_default();
+        log.push(json!({"by": me, "script": *CURRENT_SCRIPT.lock().unwrap(), "text": cprefix(&text, 300), "time": now(), "evidence": ev}));
+        let start = log.len().saturating_sub(20);
+        reg[&tg]["milestones"] = json!(log[start..].to_vec());
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        target = tg;
+    }
+    println!("  [MILESTONE] recorded on {target}'s session: {}{}", cprefix(&text, 120), evidence_text(&ev));
+    Ok(())
+}
+
+/// One handshake line with the switches that change how the harness behaves on this machine for this project.
+pub fn harness_states_line() -> String {
+    let e = |k: &str| env(k).unwrap_or_default();
+    let copy = if !e("LLM_HARNESS_NO_COPY").is_empty() || !e("LLM_HARNESS_NO_PROMPT").is_empty() {
+        "off"
+    } else if e("LLM_HARNESS_COPY").to_lowercase() == "auto" {
+        "always at once"
+    } else if e("LLM_HARNESS_COPY").to_lowercase() == "ask" {
+        "always asks"
+    } else {
+        "at once while the terminal is in front, otherwise asks"
+    };
+    let fetch = env("LLM_HARNESS_FETCH").unwrap_or_else(|| "60".into()).trim().to_lowercase();
+    format!(
+        "=== HARNESS STATES (this machine, this project): stewardship {} | auto-copy of the output: {copy} | upstream fetch: {}{} ==={}",
+        if steward_on() { "on" } else { "off" },
+        if fetch == "off" { "off".to_string() } else { format!("at most every {fetch} s") },
+        if auto_on() { " | AUTO status line ON" } else { "" },
+        if step_on() { " | step mode ON" } else { "" }
+    )
+}
+
+pub fn auto_path() -> String {
+    join(&[&g(&HARNESS_DIR), "auto.json"])
+}
+
+/// True when the user switched the AUTO status line on for this project on this machine (--auto on); anything unreadable counts as off.
+pub fn auto_on() -> bool {
+    if g(&HARNESS_DIR).is_empty() {
+        return false;
+    }
+    truthy(vget(&load_json(Path::new(&auto_path()), json!({})), "on"))
+}
+
+pub static L1_REFRESH: Mutex<bool> = Mutex::new(false);
+pub static PING_ONLY: Mutex<bool> = Mutex::new(false);
+pub const COMPACT_MAX_TURNS: i64 = 50;
+pub const COMPACT_MAX_TURNS_AGENT: i64 = 80;
+
+/// Loose periodic safety ceiling (default 50 clean turns in chat mode, 80 in auto-shell) before full L1 reprints automatically.
+pub fn compact_max_turns() -> i64 {
+    let default = if agent_audience() { COMPACT_MAX_TURNS_AGENT } else { COMPACT_MAX_TURNS };
+    match env("LLM_HARNESS_COMPACT_MAX_TURNS").filter(|v| !v.is_empty()) {
+        None => default.max(2),
+        Some(v) => v.trim().parse::<i64>().map(|n| n.max(2)).unwrap_or(default),
+    }
+}
+
+fn cur_session() -> String {
+    CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default()
+}
+
+/// Footer-only anchor (<num>-<6hex>), compact-turn counter, and pending host-hook compaction reason on CURRENT_SESSION.
+pub fn session_l1_anchor(state: Option<&Value>, rotate: bool, bump_turn: bool, pop_compacted: bool) -> Result<(String, i64, String), String> {
+    let cs = cur_session();
+    if cs.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return Ok((String::new(), 0, String::new()));
+    }
+    let _lock = state_lock("session_l1_anchor")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return Ok((String::new(), 0, String::new())) };
+    let mut changed = false;
+    let hook_reason = rec.get("compacted_reason").map(vtext).unwrap_or_default();
+    if pop_compacted && rec.get("compacted_reason").is_some() {
+        rec.as_object_mut().unwrap().remove("compacted_reason");
+        changed = true;
+    }
+    if rotate || !truthy(vget(rec, "l1_anchor")) {
+        let num = state.map(|s| py_int(vget(s, "last_num"))).unwrap_or(0);
+        let raw = format!("{cs}|{num}|{:.6}|{}|{}", now(), std::process::id(), vtext(vget(rec, "l1_anchor")));
+        rec["l1_anchor"] = json!(format!("{num}-{}", &sha256_hex(raw.as_bytes())[..6]));
+        rec["l1_compact_turns"] = json!(0);
+        rec.as_object_mut().unwrap().remove("l1_token");
+        changed = true;
+    } else if bump_turn {
+        rec["l1_compact_turns"] = json!(py_int(vget(rec, "l1_compact_turns")) + 1);
+        changed = true;
+    }
+    let out = (vtext(vget(rec, "l1_anchor")), py_int(vget(rec, "l1_compact_turns")), hook_reason);
+    if changed {
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+    }
+    Ok(out)
+}
+
+// Comment (decision): the owner's design (2026-12-06): footer lines that repeat on every run (checkpoint, trust, install state, this chat's scope, the session list, the reread hint) explain themselves once per rules window, the stretch between two full rules prints that the L1 anchor marks; after that they print their tag and specifics only, and a full print (refresh, compaction, a new chat) explains them again, so an explanation a summary dropped comes back with the rules; refusals and failures always print in full
+pub static GLOSSARY: LazyLock<Value> = LazyLock::new(|| {
+    json!({
+        "CHECKPOINT": "the user reviews it when back and keeps, discards or rolls it back, so commit each verified step with a clear message, without asking the user first (each commit queues a --trust review in their desk tab by itself, and that review is their confirmation): each commit is a point they can return to",
+        "TRUSTED BY THE USER": "instead of handing the user a script (commit only verified work, as always); the harness still refuses push, a rebase or conflicting pull (@GIT_PULL brings in the user's own upstream commits: a fast-forward, or '@GIT_PULL merge' when clean), branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and the questions only the terminal can answer (@TAKEOVER, @ATTACH, @PEER) wait for the user with no time limit: tell them what waits; a command that needs the user's own console (ssh or sudo asking for a password, a device on their network, a program outside the sandbox) goes to them as '@DESK --run <command>', never handed to them to type",
+        "INSTALL STALE (held)": "the user's keep in --trust review (k; c to go on trusting; p to push too) installs it",
+        "INSTALL STALE": "run.cmd here (run.sh on Linux and macOS) installs it and opens the menu; a chat hands the user @RUN cmd.exe /c run.cmd --install-only (sh run.sh --install-only), or sends '@DESK --run' with that command when it is trusted or in auto-shell, since its @RUN then runs in the sandbox, where cmd.exe is not",
+        "TRUST NOT CARRIED OVER": "a rewind, /clear or new chat gets a new host id and trust never moves by itself: tell the user in one line and pass on the --trust offer as the line names it (through @DESK when there is a desk), never move it yourself",
+        "OTHER SESSIONS": "@SESSIONS lists each one's aim, write scope and chat address",
+        "[REVISIT]": "the file or definitions were read before and are unchanged since: reread only what is no longer verbatim in your context; a reference you need whole and no longer hold verbatim -> reread it whole in one probe: @PROBE /<file> | Lines | all",
+    })
+});
+pub const GLOSSARY_STATE: &[&str] = &["CHECKPOINT", "TRUSTED BY THE USER", "INSTALL STALE (held)", "INSTALL STALE", "TRUST NOT CARRIED OVER", "OTHER SESSIONS"];
+
+/// Python's _GLOSSARY_RUN dict: this output's explained and shown tags, and the cached rules window.
+#[derive(Default, Clone)]
+pub struct GlossaryRun {
+    pub long: Vec<String>,
+    pub seen: Vec<String>,
+    pub win_key: Option<(String, bool)>,
+    pub win: (String, BTreeSet<String>),
+}
+pub static _GLOSSARY_RUN: Mutex<Option<GlossaryRun>> = Mutex::new(None);
+
+fn gloss_keys() -> Vec<String> {
+    let mut k: Vec<String> = GLOSSARY.as_object().unwrap().keys().cloned().collect();
+    k.sort();
+    k
+}
+
+/// (anchor, keys): the current rules window and the footer explanations already given in it; ('', empty) when every explanation must print.
+pub fn glossary_window() -> (String, BTreeSet<String>) {
+    let key = (cur_session(), *L1_REFRESH.lock().unwrap());
+    {
+        let run = _GLOSSARY_RUN.lock().unwrap();
+        if let Some(r) = run.as_ref().filter(|r| r.win_key.as_ref() == Some(&key)) {
+            return r.win.clone();
+        }
+    }
+    let (mut win, mut done) = (String::new(), BTreeSet::new());
+    if !key.0.is_empty() && !g(&HARNESS_DIR).is_empty() && compact_on() && !key.1 {
+        let rec = vget(&load_json(Path::new(&sessions_path()), json!({})), &key.0).clone();
+        let anc = vtext(vget(&rec, "l1_anchor"));
+        let gl = vget(&rec, "glossary");
+        if !anc.is_empty() && !truthy(vget(&rec, "compacted_reason")) {
+            done = if vget(gl, "anchor") == anc.as_str() { strs(vget(gl, "keys")).into_iter().collect() } else { BTreeSet::new() };
+            win = anc;
+        }
+    }
+    let mut run = _GLOSSARY_RUN.lock().unwrap();
+    let r = run.get_or_insert_with(GlossaryRun::default);
+    r.win_key = Some(key);
+    r.win = (win, done);
+    r.win.clone()
+}
+
+/// True when a footer line should carry its explanation: the first time in this rules window and in this output.
+pub fn gloss_due(key: &str) -> bool {
+    {
+        let mut run = _GLOSSARY_RUN.lock().unwrap();
+        let r = run.get_or_insert_with(GlossaryRun::default);
+        r.seen.push(key.to_string());
+        if r.long.iter().any(|k| k == key) {
+            return false;
+        }
+    }
+    let (win, done) = glossary_window();
+    if !win.is_empty() && done.contains(key) {
+        return false;
+    }
+    _GLOSSARY_RUN.lock().unwrap().get_or_insert_with(GlossaryRun::default).long.push(key.to_string());
+    true
+}
+
+/// After the footer: keep which explanations this rules window has given, and which tags this run showed.
+// Comment (workaround): Python's state_lock raised out of this; r2's callers expect no result, so a lock that cannot be had keeps nothing
+pub fn glossary_commit() {
+    let run = _GLOSSARY_RUN.lock().unwrap().take().unwrap_or_default();
+    let cs = cur_session();
+    if run.seen.is_empty() || cs.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return;
+    }
+    let (win, done) = run.win.clone();
+    let Ok(_lock) = state_lock("glossary_commit") else { return };
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return };
+    let anc = vtext(vget(rec, "l1_anchor"));
+    // Comment (invariant): explanations given before the anchor turned over in this run (a full print the earlier footer lines could not foresee) do not count for the new window
+    let keys: BTreeSet<String> = if !win.is_empty() && anc == win { done.into_iter().chain(run.long.iter().cloned()).collect() } else { run.long.iter().cloned().collect() };
+    let seen: BTreeSet<String> = run.seen.iter().cloned().collect();
+    let gl = json!({"anchor": anc, "keys": keys.into_iter().collect::<Vec<_>>(), "last": seen.into_iter().collect::<Vec<_>>()});
+    if rec.get("glossary") != Some(&gl) {
+        rec["glossary"] = gl;
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+    }
+}
+
+/// Note a case opened ('cases'), knowledge entries read or written ('kb') or command syntax printed ('syntax') since the last full rules print.
+pub fn working_set_add(kind: &str, names: &[String]) -> Result<(), String> {
+    let cs = cur_session();
+    if cs.is_empty() || g(&HARNESS_DIR).is_empty() || names.is_empty() {
+        return Ok(());
+    }
+    let _lock = state_lock("working_set_add")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return Ok(()) };
+    let mut ws = if rec["working_set"].is_object() { rec["working_set"].clone() } else { json!({}) };
+    let have = strs(vget(&ws, kind));
+    let add: Vec<String> = names.iter().filter(|n| !have.contains(n)).cloned().collect();
+    // Comment (invariant): the working set empties at every full rules print, while kb_held keeps every entry this session read or added, so kb_touch can name them again in a later rules window
+    let held = strs(vget(rec, "kb_held"));
+    let keep: Vec<String> = if kind == "kb" { names.iter().filter(|n| !held.contains(n)).cloned().collect() } else { vec![] };
+    if !ws[kind].is_array() {
+        ws[kind] = json!([]);
+    }
+    if !add.is_empty() || !keep.is_empty() {
+        let mut all = have;
+        all.extend(add);
+        ws[kind] = json!(all);
+        rec["working_set"] = ws;
+        if !keep.is_empty() {
+            let mut h = held;
+            h.extend(keep);
+            let start = h.len().saturating_sub(200);
+            rec["kb_held"] = json!(h[start..].to_vec());
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+    }
+    Ok(())
+}
+
+/// After a full rules print: the footer tags and the cases and knowledge entries used since the last full print, which a summary may have dropped; the working set then starts over.
+pub fn restore_line(_anchor: &str) -> Result<(), String> {
+    let cs = cur_session();
+    if cs.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return Ok(());
+    }
+    let (gl, ws, held);
+    {
+        let _lock = state_lock("restore_line")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return Ok(()) };
+        gl = vget(rec, "glossary").clone();
+        ws = vget(rec, "working_set").clone();
+        held = strs(vget(rec, "kb_held"));
+        if truthy(&ws) {
+            rec["working_set"] = json!({});
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
+    // Comment (decision): a state line (checkpoint, trust, install, session list) that this full print does not show no longer applies, and restoring its meaning told an untrusted new chat about trust (trust_home_race_test); only event tags such as [REVISIT] come back
+    let long = _GLOSSARY_RUN.lock().unwrap().as_ref().map(|r| r.long.clone()).unwrap_or_default();
+    let last: BTreeSet<String> = strs(vget(&gl, "last")).into_iter().collect();
+    let tags: Vec<String> = last.into_iter().filter(|k| GLOSSARY.get(k).is_some() && !GLOSSARY_STATE.contains(&k.as_str()) && !long.contains(k)).collect();
+    let mut parts: Vec<String> = vec![];
+    if !tags.is_empty() {
+        parts.push(format!("tags: {}", tags.iter().map(|k| format!("{k} = {}", vtext(&GLOSSARY[k]))).collect::<Vec<_>>().join("; ")));
+    }
+    let cases = strs(vget(&ws, "cases"));
+    if !cases.is_empty() {
+        parts.push(format!("cases opened: {} (@HELP CASE <name>)", cases.join(", ")));
+    }
+    let kb = strs(vget(&ws, "kb"));
+    if !kb.is_empty() {
+        parts.push(format!("knowledge read or added: {} (@KB <id>)", kb[..kb.len().min(12)].join(", ")));
+    }
+    let earlier: Vec<String> = held.into_iter().filter(|i| !kb.contains(i)).collect();
+    if !earlier.is_empty() {
+        // Comment (decision): the owner (2026-12-08) wants knowledge back by relevance: an entry held from an earlier window returns only when a file of its technology was read or changed since the last full print; the rest is a count, and kb_touch names them again once a file of theirs is touched
+        let lib = kb_library();
+        let tech_of = |id: &str| lib.iter().find(|e| e["id"] == id).map(|e| vtext(&e["tech"]));
+        let touched = strs(vget(&ws, "kb_touched"));
+        let back: Vec<String> = earlier.iter().filter(|i| tech_of(i).map(|t| touched.contains(&t)).unwrap_or(false)).cloned().collect();
+        let rest = earlier.len() - back.len();
+        if !back.is_empty() {
+            parts.push(format!("knowledge held from earlier for what the files worked on use: {} (@KB <id>)", back[..back.len().min(12)].join(", ")));
+        }
+        if rest > 0 {
+            parts.push(format!("{rest} more entr{} held from earlier, for technologies no file touched since the last full print (named again when one is)", if rest == 1 { "y" } else { "ies" }));
+        }
+    }
+    if !parts.is_empty() {
+        println!("[L1-Restore] what this session used before this full print, which a summary may have dropped: {} | reread only what the current work still needs; this list starts over now, so what is not reread drops off", parts.join(" | "));
+    }
+    Ok(())
+}
+
+/// @HELP TAG [name]: what a footer tag means.
+pub fn print_tag(name: &str) {
+    if name.is_empty() {
+        println!("\n=== TAGS (each footer line explains itself once per full rules print, then shows its tag and specifics only) ===");
+        for k in gloss_keys() {
+            println!("  {k}: {}", vtext(&GLOSSARY[&k]));
+        }
+        return;
+    }
+    let want = name.trim().trim_matches(|c| "[]=: ".contains(c)).to_uppercase();
+    let hits: Vec<String> = gloss_keys().into_iter().filter(|k| k.trim_matches(|c| c == '[' || c == ']').to_uppercase().starts_with(&want)).collect();
+    println!("\n=== TAG {} ===", name.trim());
+    for k in &hits {
+        println!("  {k}: {}", vtext(&GLOSSARY[k]));
+    }
+    if hits.is_empty() {
+        println!("  no stored explanation for that tag; tags: {} | a rule tag ([L1-...]) prints with @HELP L1-<name>, a case with @HELP CASE <name>", gloss_keys().join(", "));
+    }
+}
+
+/// Host-hook / user command: harness.py --workspace <folder> --compacted [<session>] [<reason>].
+pub fn compacted_cli() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--compacted").unwrap_or(0);
+    let mut rest: Vec<String> = vec![];
+    let mut j = i + 1;
+    while j < args.len() {
+        if ["--workspace", "--shell", "--host"].contains(&args[j].as_str()) {
+            j += 2;
+            continue;
+        }
+        if args[j].starts_with("--") {
+            j += 1;
+            continue;
+        }
+        rest.push(args[j].clone());
+        j += 1;
+    }
+    let err = enter_workspace(arg_value("--workspace"));
+    if !err.is_empty() {
+        println!("usage: harness.py --workspace <project folder> --compacted [--host <host session id>] [<session>] [<reason>] | {err}");
+        return Ok(());
+    }
+    let host = arg_value("--host").filter(|h| !h.is_empty());
+    let (names, reason);
+    {
+        let _lock = state_lock("compacted_cli")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        let all: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        // Comment (decision): a host hook knows only its own chat's id; marking every session made the other chats in the project lose their anchors and reprint all the rules, so --host marks just the sessions that chat ran
+        let (n, r): (Vec<String>, String) = if let Some(h) = &host {
+            (all.iter().filter(|n| reg[n.as_str()].is_object() && reg[n.as_str()]["host_session_id"] == h.as_str()).cloned().collect(), rest.join(" ").trim().to_string())
+        } else if !rest.is_empty() && reg.get(&rest[0]).is_some() {
+            (vec![rest[0].clone()], rest[1..].join(" ").trim().to_string())
+        } else if !rest.is_empty() {
+            (all.clone(), rest.join(" ").trim().to_string())
+        } else {
+            (all.clone(), String::new())
+        };
+        let r = if r.is_empty() { "host compaction hook (--compacted) | High".to_string() } else { r };
+        for nm in &n {
+            if let Some(rec) = reg.get_mut(nm).filter(|x| x.is_object()) {
+                let o = rec.as_object_mut().unwrap();
+                o.remove("l1_anchor");
+                o.remove("l1_token");
+                o.remove("turn_seen");
+                o.insert("l1_compact_turns".into(), json!(0));
+                o.insert("compacted_reason".into(), json!(r));
+            }
+        }
+        if !n.is_empty() {
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+        names = n;
+        reason = r;
+    }
+    println!("COMPACTED: marked {} ({reason}); next run will restore full L1 and report the reason.", if names.is_empty() { "no matching session".to_string() } else { names.join(", ") });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glossary_bits() {
+        assert_eq!(gloss_keys().first().map(|s| s.as_str()), Some("CHECKPOINT"));
+        push_capture();
+        print_tag("revisit");
+        print_tag("nope");
+        let out = pop_capture();
+        assert!(out.contains("=== TAG revisit ===\n  [REVISIT]: the file or definitions were read before"));
+        assert!(out.contains("no stored explanation for that tag; tags: CHECKPOINT, INSTALL STALE, INSTALL STALE (held), OTHER SESSIONS, TRUST NOT CARRIED OVER, TRUSTED BY THE USER, [REVISIT]"));
+        std::env::set_var("LLM_HARNESS_COMPACT_MAX_TURNS", "1");
+        let a = std::panic::catch_unwind(compact_max_turns);
+        std::env::remove_var("LLM_HARNESS_COMPACT_MAX_TURNS");
+        let _ = a;
+    }
+}
