@@ -456,7 +456,8 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
     }
     // Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
     // Comment (decision): @MORE is sent word for word again for each next part, so it is never answered with the saved output of the last one
-    let no_replay = t(&p, "repeatable") || t(&p, "more") || t(&p, "unsends") || env("LLM_HARNESS_DESK_SESSION").is_some_and(|s| !s.is_empty());
+    // Comment (decision): owner 2026-12-21: the replay guard is for manual chat only; a host in auto-shell sends each script on purpose (it never double-pastes), so a resent script runs again instead of answering with the saved output, which made chats reword scripts just to run them
+    let no_replay = agent_mode() || t(&p, "repeatable") || t(&p, "more") || t(&p, "unsends") || env("LLM_HARNESS_DESK_SESSION").is_some_and(|s| !s.is_empty());
     let id = py_str(vget(&p, "id"));
     if t(&p, "side") {
         if !side_allowed(&p) {
