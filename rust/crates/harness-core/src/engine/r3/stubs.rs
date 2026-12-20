@@ -20,7 +20,6 @@ pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
 pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 /// (rc, upstream ref, stderr), as Python's upstream_ref().
 pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
-pub fn brief_gaps(brief: &str) -> Vec<String> { unimplemented!("PORT-STUB r3 brief_gaps") }
 /// (name, limit, blurb) per role.
 pub fn l1_roles(rules_text: Option<&str>) -> Vec<(String, Value, String)> { unimplemented!("PORT-STUB r3 l1_roles") }
 /// (role, role set, worker limit, lens info).

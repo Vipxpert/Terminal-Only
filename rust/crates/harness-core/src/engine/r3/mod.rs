@@ -47,3 +47,5 @@ pub mod swarmext;
 pub use swarmext::*;
 pub mod switches;
 pub use switches::*;
+pub mod loans;
+pub use loans::*;

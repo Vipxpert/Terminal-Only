@@ -3,6 +3,7 @@
 
 use super::stubs::*;
 use super::swarmlife::*;
+use super::*;
 use super::util::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;

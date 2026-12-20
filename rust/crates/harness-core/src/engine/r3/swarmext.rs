@@ -7,6 +7,7 @@
 
 use super::peermsg::*;
 use super::split::*;
+use super::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;
 use crate::engine::r2::*;

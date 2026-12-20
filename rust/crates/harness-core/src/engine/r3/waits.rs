@@ -3,6 +3,7 @@
 
 use super::stubs::*;
 use super::messages::*;
+use super::*;
 use super::peers::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;

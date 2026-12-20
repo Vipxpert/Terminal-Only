@@ -2,6 +2,7 @@
 // harness.py 14151-14231: message states, the message and peer-bus paths, and the user's --peer command.
 
 use super::stubs::*;
+use super::*;
 use super::util::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;

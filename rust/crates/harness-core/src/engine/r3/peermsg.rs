@@ -2,6 +2,7 @@
 // harness.py 14472-14554: recording a cross-workspace PM-### message (with its same-message guard), marking peer messages delivered, and the peer's replies since a time.
 
 use super::peers::*;
+use super::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;
 use regex::Regex;
