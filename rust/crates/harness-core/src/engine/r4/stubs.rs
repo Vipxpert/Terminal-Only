@@ -271,22 +271,15 @@ pub(crate) use super::cases::l1_cases;
 
 pub(crate) use super::knowledge::{kb_entries, kb_format_problems, KB_FIELDS};
 
-// Comment: harness.py L22931 (r4, not ported yet)
-pub fn kb_project_dir() -> String {
-    unimplemented!("PORT-STUB r4 kb_project_dir")
-}
+pub(crate) use super::kb_facts::{kb_inbox_dir, kb_project_dir};
 
 pub(crate) use super::ctx_import::layer_skill_read;
 pub(crate) use crate::engine::r1::stubs::home_dir;
 
 
-// Comment: harness.py L22963 (r4, not ported yet)
-pub fn kb_inbox_dir() -> String {
-    unimplemented!("PORT-STUB r4 kb_inbox_dir")
-}
 
 // Comment: harness.py L22921 (r4, not ported yet): the knowledge library read once per run; move this global there when that section is ported
-pub static _KB_LIBRARY: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+pub(crate) use super::kb_facts::_KB_LIBRARY;
 
 // Comment: harness.py L23658 (r4, not ported yet); [0] is the approval
 pub fn skill_state(_r: &Value) -> (Value, Value) {
