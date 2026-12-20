@@ -1,0 +1,955 @@
+// /port-r2/rust/crates/harness-core/src/engine/r4b/mainrun.rs
+// harness.py 25845-26514: main (the command-line dispatch and one script's run), footer_profile_text, process_started, run_timing_log, and the __main__ block as entry().
+
+use super::stubs::*;
+#[allow(unused_imports)]
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use crate::engine::r3::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::io::{IsTerminal, Read};
+use std::path::Path;
+use std::sync::Mutex;
+
+/// RUN_WORKSPACE: the project folder this run entered (set through globals() in Python).
+pub static RUN_WORKSPACE: Mutex<String> = Mutex::new(String::new());
+/// CURRENT_RUN: '<script id>@<time>' of the running script.
+pub static CURRENT_RUN: Mutex<Option<String>> = Mutex::new(None);
+/// COMMIT_RECOMMEND: a desk recommendation that waits for this script's commit (run_git_ops sends it).
+pub static COMMIT_RECOMMEND: Mutex<Option<(Value, String)>> = Mutex::new(None);
+/// HANG_WATCH: set once start_hang_watch ran for this process.
+pub static HANG_WATCH: Mutex<bool> = Mutex::new(false);
+
+fn has(argv: &[String], flag: &str) -> bool {
+    argv.iter().skip(1).any(|a| a == flag)
+}
+
+fn t(p: &Value, k: &str) -> bool {
+    truthy(vget(p, k))
+}
+
+fn arr(p: &Value, k: &str) -> Vec<Value> {
+    vget(p, k).as_array().cloned().unwrap_or_default()
+}
+
+fn opt_str(p: &Value, k: &str) -> Option<String> {
+    vget(p, k).as_str().filter(|s| !s.is_empty()).map(|s| s.to_string())
+}
+
+fn seen(p: &Value) -> Vec<String> {
+    strs(vget(p, "seen"))
+}
+
+/// Python's print_footer(state) as a statement; its value is not used here.
+fn footer(state: &Value) -> Result<i32, String> {
+    print_footer(state)?;
+    Ok(0)
+}
+
+/// The command-line program: dispatches the user's terminal commands, else runs one script from stdin. Returns the exit code.
+// Comment (workaround): Python's sys.exit(n) calls and uncaught exceptions become the returned code; an error a Rust helper reports (a state lock it could not take) is printed and gives exit 1, as Python's traceback did
+pub fn main() -> i32 {
+    match main_run() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+fn main_run() -> Result<i32, String> {
+    // Comment (workaround): Python switched stdout and stderr to UTF-8 with replacement; Rust writes UTF-8 already
+    let argv = sys_argv();
+    let shell = arg_value("--shell").unwrap_or_else(|| if cfg!(windows) { "powershell".into() } else { "bash".into() }).to_lowercase();
+    let stdin_tty = std::io::stdin().is_terminal();
+    // Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
+    if !(has(&argv, "--menu") || has(&argv, "--launch")) && (has(&argv, "--workspace") || has(&argv, "--shell") || !stdin_tty) {
+        tee_install();
+        if agent_mode() && experimental_context() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) && env("LLM_HARNESS_NO_PAGE").map_or(true, |s| s.is_empty()) {
+            tee_hold();
+        }
+    }
+    let after = |flag: &str| -> Vec<String> { argv.iter().position(|a| a == flag).map(|i| argv[i + 1..].to_vec()).unwrap_or_default() };
+    if has(&argv, "--version") {
+        println!("llm_harness v{VERSION}");
+        return Ok(0);
+    }
+    if has(&argv, "--launch") { return sys_exit(launch_cli()); }
+    if has(&argv, "--merge-memory") { return sys_exit(merge_memory_cli(&after("--merge-memory"))); }
+    if has(&argv, "--check") { check_cli()?; return Ok(0); }
+    if has(&argv, "--steward") { steward_cli(); return Ok(0); }
+    if has(&argv, "--step") { step_cli(); return Ok(0); }
+    if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
+    if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }
+    if has(&argv, "--contract-close") { contract_close_cli()?; return Ok(0); }
+    if has(&argv, "--swarm-hosts") { swarm_hosts_cli(); return Ok(0); }
+    if has(&argv, "--auto") { auto_cli(); return Ok(0); }
+    if has(&argv, "--compact") { compact_cli(); return Ok(0); }
+    if has(&argv, "--experimental-context") { experimental_context_cli(); return Ok(0); }
+    if has(&argv, "--session-surgery") { session_surgery_cli(); return Ok(0); }
+    if has(&argv, "--unsend") { unsend_cli()?; return Ok(0); }
+    if has(&argv, "--compacted") { compacted_cli()?; return Ok(0); }
+    if has(&argv, "--conformance") { conformance_cli(); return Ok(0); }
+    if has(&argv, "--new-turn") { new_turn_cli(); return Ok(0); }
+    if has(&argv, "--turn-end") { turn_end_cli(); return Ok(0); }
+    if has(&argv, "--pipeline-adapter") { pipeline_adapter_cli(); return Ok(0); }
+    if has(&argv, "--push-kept") { return sys_exit(push_kept_cli()); }
+    if has(&argv, "--swarm-watch") { swarm_watch_cli(); return Ok(0); }
+    if has(&argv, "--swarm-run") { swarm_run_cli(); return Ok(0); }
+    if has(&argv, "--desk-run") {
+        let rest = after("--desk-run");
+        if let Some(path) = rest.first() {
+            desk_run_cli(path, rest.get(1).map(|s| s.as_str()));
+        }
+        return sys_exit(0);
+    }
+    if has(&argv, "--desk-follow") {
+        let err = enter_workspace(arg_value("--workspace"));
+        if !err.is_empty() {
+            println!("usage: harness.py --workspace <project folder> --desk-follow on|off|show | {err}");
+            return Ok(0);
+        }
+        desk_follow_cli(&arg_value("--desk-follow").filter(|s| !s.is_empty()).unwrap_or_else(|| "show".into()))?;
+        return Ok(0);
+    }
+    if has(&argv, "--desk") {
+        // Comment (decision): the desk tab is no run of the user's to record or copy to the clipboard
+        desk_cli();
+        return sys_exit(0);
+    }
+    if has(&argv, "--agent-allow") { agent_allow_cli(); return Ok(0); }
+    if has(&argv, "--rules") { rules_cli(); return Ok(0); }
+    if has(&argv, "--trust") { trust_cli(); return Ok(0); }
+    if has(&argv, "--role") { role_cli(); return Ok(0); }
+    // Comment (constraint): main's return value never reaches the exit code (the __main__ block ignores it), and the launchers and push_after_keep read these two commands' exit codes
+    if has(&argv, "--context-export") { return Ok(context_export_cli()); }
+    if has(&argv, "--context-import") { return Ok(context_import_cli()); }
+    if has(&argv, "--update-guard") { return Ok(update_guard_cli()); }
+    if has(&argv, "--skills") { return Ok(skills_cli()); }
+    if has(&argv, "--inspect") { inspect_cli(); return Ok(0); }
+    if has(&argv, "--link") { link_cli()?; return Ok(0); }
+    if has(&argv, "--pick") { pick_cli(); return Ok(0); }
+    if has(&argv, "--tell") { tell_cli(); return Ok(0); }
+    if has(&argv, "--unfinished") { unfinished_cli(); return Ok(0); }
+    if has(&argv, "--peer") { peer_cli(); return Ok(0); }
+    if has(&argv, "--merge") { merge_session_cli()?; return Ok(0); }
+    for flag in ["--release", "--unbrake"] {
+        if has(&argv, flag) {
+            session_cli(flag)?;
+            return Ok(0);
+        }
+    }
+    if has(&argv, "--grant") || has(&argv, "--revoke") { grant_cli()?; return Ok(0); }
+    if has(&argv, "--confirm-verdict") { confirm_verdict_cli(); return Ok(0); }
+    // Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
+    if has(&argv, "--menu") || (argv.len() == 1 && stdin_tty) {
+        return Ok(menu_cli());
+    }
+    // Comment (decision): every other option was dispatched above, so --help, -h or an option the harness does not know prints the user's terminal commands instead of the start-up screen, and a chat or user guessing a flag (such as --trusted) learns the real one
+    let unknown: Vec<String> = argv.iter().skip(1).filter(|a| a.starts_with('-') && !["--workspace", "--shell", "--menu"].contains(&a.as_str())).cloned().collect();
+    if !unknown.is_empty() {
+        print_cli_help(&shell, &unknown);
+        return Ok(0);
+    }
+    if argv.len() > 1 || stdin_tty {
+        handshake(&arg_value("--workspace").unwrap_or_default(), &shell);
+        return Ok(0);
+    }
+    let mut raw = vec![];
+    let _ = std::io::stdin().read_to_end(&mut raw);
+    let raw_txt = decode_payload(&raw);
+    // Comment (decision): a PowerShell here-string pasted into Git Bash never reaches python, so the harness got nothing and ran in whatever folder the terminal was in; an empty script now stops at once and shows the form that works in the user's shell
+    if raw_txt.trim().is_empty() {
+        empty_script_help();
+        return Ok(0);
+    }
+    // Comment (decision): a low-tier model in Antigravity piped raw Python into the harness (2026-12-07), which ran as a nameless numbered script with only a stray-lines warning; input with no directive line is never a script, so it stops here and says what to send
+    if !splitlines(&raw_txt).iter().any(|l| l.trim_start().starts_with('@')) {
+        not_a_script_help(&raw_txt);
+        return Ok(0);
+    }
+    start_tty_focus(false);
+    let mut p = parse_payload(&raw_txt);
+    if agent_mode() {
+        // Comment (decision): @SESSIONS only lists, and the footer itself tells chats to use it, yet a read-only script holding it went to the desk for y or n (Gemini, 2026-12-12); N011 blocks managing sessions, not reading them
+        let blocked = ["@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"];
+        let mut hit: Vec<String> = seen(&p).into_iter().filter(|d| blocked.contains(&d.as_str())).collect();
+        // Comment (decision): the user asked that auto-shell chats never manage sessions (N011, S-431), and the swarm needs a leader that opens workers (decision 8 of docs/plan.md), so only '@SPLIT ... | run <host>' passes here; create_session's swarm_gate then refuses it unless this chat is trusted, is no worker itself, the host passed conformance and the cap allows
+        let run_tail = Regex::new(r"\|\s*run\s+\S+\s*$").unwrap();
+        if hit.iter().any(|h| h == "@SPLIT") && splitlines(&raw_txt).iter().filter(|l| l.trim().starts_with("@SPLIT")).all(|l| run_tail.is_match(l)) {
+            hit.retain(|h| h != "@SPLIT");
+        }
+        // Comment (decision): a worker reports to its leader and the leader answers it with @MESSAGE (decision 5 of docs/plan.md); the target is known only after the workspace is entered, so @MESSAGE passes here and send_messages refuses every message that is not between a swarm leader and its own running worker
+        // Comment (decision): a leader pauses and resumes its own worker with @BRAKE (decision 8 of docs/plan.md, no new command), checked against the roster in send_messages the same way, so @BRAKE passes here too while @BRAKE_ACK stays refused
+        if hit.iter().any(|h| h == "@MESSAGE" || h == "@BRAKE") {
+            hit.retain(|h| h != "@MESSAGE" && h != "@BRAKE");
+            p["swarm_messages_only"] = json!(true);
+        }
+        hit.sort();
+        // Comment (decision): the owner wanted no paste scripts at all once the desk exists (2026-12-10): with a desk, a script with session operations goes there after the project is known (nothing of it runs before), and only without one is it refused here
+        // Comment (decision): @SIDE is never needed in auto-shell, so sending it to the desk asked the user to approve a line that does nothing for them (agent_advisor_test failed on Windows, where the desk exists); it is refused with the hint wherever the desk is
+        if hit.iter().any(|h| h == "@SIDE") {
+            println!("  [REFUSED] @SIDE is not used in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send the same script without it (reads, searches and allowed @RUN run at once; changes go to the user's desk tab).");
+            return Ok(0);
+        }
+        if !hit.is_empty() && desk_available() && (t(&p, "session") || !host_session_id().is_empty()) {
+            p["desk_ops"] = json!(hit);
+        } else if !hit.is_empty() {
+            println!("  [REFUSED] session operation {} is not allowed in auto-shell (Terminal-Only) mode. Nothing was run, not even the other lines of this script. Auto-shell scripts need no @SIDE: send a plain harness script (reads, searches and allowed @RUN).", hit.join(", "));
+            let hand: Vec<String> = splitlines(&raw_txt).iter().map(|l| l.trim()).filter(|l| hit.iter().any(|h| l.split(' ').next() == Some(h.as_str()))).map(|l| l.to_string()).collect();
+            println!("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: {}", hand.join(" ; "));
+            return Ok(0);
+        }
+    }
+    script_run(p, raw_txt, shell)
+}
+
+fn local_hms(ts: f64) -> String {
+    let tm = localtime(ts);
+    format!("{:02}:{:02}:{:02}", tm.hour, tm.min, tm.sec)
+}
+
+fn mark(k: &str, v: Value) {
+    RUN_MARKS.lock().unwrap().insert(k.to_string(), v);
+}
+
+/// The part of main that runs one parsed script, from the output capture to the script's number.
+fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, String> {
+    tee_install();
+    let t_start = now();
+    mark("run", json!(t_start));
+    mark("id", json!(py_str(vget(&p, "id"))));
+    println!("=== llm_harness v{VERSION} | EXECUTING [{}: {}] ===", opt_str(&p, "id").unwrap_or_else(|| "UNKNOWN".into()), py_str(vget(&p, "title")));
+    let mut place = opt_str(&p, "workspace");
+    // Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git
+    if place.is_none() && agent_mode() && !host_session_id().is_empty() {
+        let mut d = abspath(".");
+        while !d.is_empty() && !(isdir(&join(&[&d, ".llm_harness"])) || Path::new(&join(&[&d, ".git"])).exists()) {
+            d = if dirname(&d) != d { dirname(&d) } else { String::new() };
+        }
+        if !d.is_empty() && !is_install_home(&d) {
+            place = Some(d);
+            println!("  (no @WORKSPACE line: using the project this chat runs in)");
+        }
+    // Comment (decision): the user pasted a script a chat handed them, inside the project, and it was refused for the missing @WORKSPACE line (2026-12-08); at the user's terminal the same folder is taken only when its session registry already holds the script's @SESSION, so a script pasted into another project still stops
+    } else if place.is_none() && t(&p, "session") {
+        let s = py_str(vget(&p, "session"));
+        if let Some(d) = registered_project(&abspath("."), &s) {
+            println!("  (no @WORKSPACE line: session {s} is registered in {d}, so it runs there)");
+            place = Some(d);
+        }
+    }
+    let err = enter_workspace(place);
+    if !err.is_empty() {
+        println!("  [REFUSED] {err} Nothing was run.");
+        // Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual
+        println!("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP SCRIPT); the standing rules print on the next run that has one.");
+        return Ok(0);
+    }
+    println!("  Workspace: {} | {}", abspath("."), mode_label());
+    *RUN_WORKSPACE.lock().unwrap() = abspath(".");
+    if let Some(ops) = p["ops"].as_array_mut() {
+        for op in ops.iter_mut() {
+            if vget(op, "type").as_str() == Some("tree_sync") && truthy(vget(op, "auto_tree")) && !truthy(vget(op, "file")) {
+                op["file"] = json!(tree_find_file(&py_str(vget(op, "src"))).unwrap_or_else(|| "docs/trees/tree_master.txt".into()));
+            }
+        }
+    }
+    // Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
+    if agent_mode() && !t(&p, "session") && !t(&p, "side") {
+        let hid = host_session_id();
+        let known = if hid.is_empty() { None } else { opt_str(vget(vget(&load_json(Path::new(&agent_turn_path()), json!({})), "hosts"), &hid), "session") };
+        if let Some(k) = known {
+            if vget(vget(&load_json(Path::new(&sessions_path()), json!({})), &k), "host_session_id").as_str() == Some(hid.as_str()) {
+                p["session"] = json!(k);
+                println!("  (no @SESSION line: continuing this chat's session {k})");
+            }
+        }
+    }
+    let inspect = g(&INSPECT_DIR);
+    if !inspect.is_empty() {
+        println!("  INSPECT MODE: nothing is written in this project; the harness keeps its state in {inspect}");
+        if ["ops", "runs", "git", "undo", "git_init", "picks"].iter().any(|k| t(&p, k)) {
+            println!("  [REFUSED] inspect mode allows only reads and searches: file edits, @RUN, git changes and undo are refused here. Nothing was run.");
+            return footer(&Value::Null);
+        }
+    }
+    let mut state = load_state();
+    // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
+    review_wait();
+    let session = py_str(vget(&p, "session"));
+    let trusted = trust_for(&session);
+    *TRUSTED.lock().unwrap() = trusted.clone();
+    // Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
+    // Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
+    // Comment (decision): owner 2026-12-14: the work mode is the user's own choice, and a chat the user runs by hand must set it too; a script the user runs at their own terminal is that choice, while a chat's script sends it to the desk, where the user's y is
+    let wm = opt_str(&p, "work_mode");
+    let wm_ok = wm.as_deref().map_or(false, |w| w == "solo" || w == "collab");
+    if let Some(w) = wm.as_deref().filter(|_| !wm_ok) {
+        println!("  [WORK MODE REFUSED] '@WORK_MODE solo' (only you work on it, one machine at a time) or '@WORK_MODE collab' (other people too), not '{w}'");
+    }
+    let dup: Vec<String> = strs(vget(&p, "desk_cmds")).into_iter().filter(|a| matches!(a.split_whitespace().next(), Some("--work-mode") | Some("--solo"))).collect();
+    if let Some(d0) = dup.first() {
+        println!("  [DESK REFUSED] the work mode is set with the script line '@WORK_MODE solo' or '@WORK_MODE collab' (in a chat's own script it asks the user in the desk), not with '@DESK {d0}'");
+        p["desk_cmds"] = json!(strs(vget(&p, "desk_cmds")).into_iter().filter(|a| !dup.contains(a)).collect::<Vec<_>>());
+    }
+    if wm_ok && agent_mode() {
+        let mut cmds = strs(vget(&p, "desk_cmds"));
+        cmds.insert(0, format!("--work-mode {}", wm.clone().unwrap()));
+        p["desk_cmds"] = json!(cmds);
+    } else if wm_ok && g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() {
+        let mut st = solo_state();
+        if !st.is_object() {
+            st = json!({});
+        }
+        st["on"] = json!(wm.as_deref() == Some("solo"));
+        st["at"] = json!(now());
+        makedirs(&g(&HARNESS_DIR));
+        let _ = save_json(Path::new(&solo_path()), &st);
+        println!("  [WORK MODE] {} for this project on this machine, set by this script you ran", if wm.as_deref() == Some("solo") { "solo" } else { "collaboration" });
+    }
+    for pk in arr(&p, "picks") {
+        git_pick_directive(&mut p, &pk);
+    }
+    if agent_mode() && (t(&p, "desk_cmds") || t(&p, "desk_runs") || t(&p, "desk_takebacks")) {
+        for tb in strs(vget(&p, "desk_takebacks")) {
+            desk_take_back(&p, &tb);
+        }
+        for args in strs(vget(&p, "desk_cmds")) {
+            // Comment (order): a recommendation sent before the commit saved the old head, so the review hid it as given for other work; with a commit in the script it waits for that commit (run_git_ops)
+            if truthy(&trusted) && args.split_whitespace().next() == Some("--recommend") && arr(&p, "git").iter().any(|g| vget(g, "kind").as_str() == Some("commit")) {
+                *COMMIT_RECOMMEND.lock().unwrap() = Some((p.clone(), args));
+                continue;
+            }
+            desk_send_cmd(&mut p, &args);
+        }
+        for cmd in strs(vget(&p, "desk_runs")) {
+            desk_run_cmd(&mut p, &cmd);
+        }
+        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_init", "scope_end", "session_end", "msgs", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
+        if !busy {
+            return footer(&state);
+        }
+    }
+    // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
+    let solo_has_on = solo_state().get("on").is_some();
+    if g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() && !solo_has_on && (t(&p, "ops") || t(&p, "git")) {
+        println!("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice on this machine, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too");
+        return footer(&state);
+    }
+    let mut prune_hits: Vec<String> = vec![];
+    for op in arr(&p, "ops") {
+        if vget(&op, "type").as_str() == Some("tree_sync") && t(&op, "prune") {
+            let (tf, src) = (safe_rel(&py_str(vget(&op, "file")), false), safe_rel(&py_str(vget(&op, "src")), false));
+            if let (Some(tf), Some(src)) = (tf, src) {
+                if isfile(&tf) && isfile(&src) {
+                    let tl: Vec<String> = read_text(&tf).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
+                    let cl: Vec<String> = read_text(&src).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
+                    let (_, _, _, unm, e) = tree_sync_branch(&tl, &src, &cl, true);
+                    if e.is_none() && !unm.is_empty() {
+                        prune_hits.extend(unm);
+                    }
+                }
+            }
+        }
+    }
+    if !prune_hits.is_empty() {
+        println!("\n=== TREE PRUNE CONFIRMATION ({} node(s) to delete) ===", prune_hits.len());
+        for u in &prune_hits {
+            println!("  {u}");
+        }
+        if agent_mode() {
+            if desk_send(&mut p, &raw_txt) {
+                return footer(&state);
+            }
+            println!("  [REFUSED] @TREE sync | prune deletes {} unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run.", prune_hits.len());
+            return footer(&state);
+        } else if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+            let ans = ask_line(&format!("Delete these {} unmatched tree node(s)? [y/N]: ", prune_hits.len())).unwrap_or_default();
+            if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
+                println!("  [CANCELLED] tree prune cancelled; nothing was deleted.");
+                return footer(&state);
+            }
+        }
+    }
+    // Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
+    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
+        return footer(&state);
+    }
+    if agent_mode() && t(&p, "desk") {
+        println!("  [REFUSED] @DESK: no desk tab could open here (it needs Windows), so nothing of this script ran. Drop the @DESK line to run it as usual.");
+        return footer(&state);
+    }
+    if t(&p, "desk_ops") {
+        let ops = strs(vget(&p, "desk_ops"));
+        println!("  [REFUSED] session operation {} is not allowed in auto-shell (Terminal-Only) mode, and no desk tab could open for it. Nothing was run, not even the other lines of this script.", ops.join(", "));
+        let hand: Vec<&str> = splitlines(&raw_txt).into_iter().map(|l| l.trim()).filter(|l| ops.iter().any(|o| l.split(' ').next() == Some(o.as_str()))).collect();
+        println!("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: {}", hand.join(" ; "));
+        return footer(&state);
+    }
+    let edits = ["@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"];
+    if agent_mode() && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
+        println!("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.");
+        // Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
+        let tr = vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()).clone();
+        let hid = host_session_id();
+        let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let other = !vget(&tr, "host_session_id").is_null() && vget(&tr, "host_session_id").as_str() != Some(hid.as_str());
+        if !hid.is_empty() && !session.is_empty() && vget(&tr, "session").as_str() == Some(session.as_str()) && other {
+            println!("  -> the user trusted session {session} in an earlier chat: ask them to trust this chat first with {}, and send this script again once they have; only if they decline, hand them this script to paste in their terminal, with '@WORKSPACE {cwd}' as its second line", trust_offer(&session));
+        } else {
+            println!("  -> hand the user this script to paste in their terminal, with '@WORKSPACE {cwd}' as its second line; or, so this chat applies its own edits and commits on a checkpoint branch they review later, use {}", trust_offer(&session));
+        }
+        return footer(&state);
+    }
+    name_session(&p);
+    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
+        let (txt, redo_err) = expand_redo(&raw_txt);
+        if let Some(e) = redo_err {
+            println!("  [REFUSED] {e}. Nothing was run.");
+            return footer(&state);
+        }
+        raw_txt = txt;
+        p = parse_payload(&raw_txt);
+        name_session(&p);
+        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
+    }
+    script_number(p, raw_txt, shell, state, trusted, t_start)
+}
+
+fn print_replay_output(prior: &Value, session: &str) {
+    *AUTO_COPY.lock().unwrap() = true;
+    println!("{}", py_str(vget(prior, "output")).trim_end_matches('\n'));
+    replay_wait_note(session);
+}
+
+const REPLAY_AI: &str = "already ran and this paste is identical, so nothing was run again (the same paste arrived twice, usually a duplicated copy). For the AI: if you already answered this script, reply in one or two lines and remind what is pending; if this output is new to you, read it as that script's result and continue. Its saved output:";
+
+/// The part of main that decides a script's number: replay, undo or run again of an identical paste, a fresh number, or a refusal.
+fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value, trusted: Value, t_start: f64) -> Result<i32, String> {
+    let start = tee_text().map(|s| s.len()).unwrap_or(0);
+    let (mut rerun, mut assigned) = (false, false);
+    let session = py_str(vget(&p, "session"));
+    let sess_opt = if session.is_empty() { None } else { Some(session.as_str()) };
+    if t(&p, "repeatable") && (!vget(&p, "num").is_null() || !side_allowed(&p)) {
+        println!("  [REFUSED] a @REPEATABLE script has no number and may only read, search and @RUN, so running it again can never change files twice. Nothing was run.");
+        return footer(&state);
+    }
+    // Comment (decision): the session is named before any replay, undo or refusal can end the run, so the footer of every such run describes this chat as it is now; the registration (touch_session) and the one-time deliveries stay below and happen only for a run that executes
+    *CURRENT_SESSION.lock().unwrap() = sess_opt.map(|s| s.to_string());
+    *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
+    if t(&p, "repeatable") {
+        println!("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed");
+    }
+    // Comment (decision): [REPLAY] protects manual clipboard pastes from accidental double-pastes, never desk-approved runs where the user explicitly pressed y on a fresh queued item (e.g. a second @DESK --run ssh restart, 2026-12-11)
+    // Comment (decision): @MORE is sent word for word again for each next part, so it is never answered with the saved output of the last one
+    let no_replay = t(&p, "repeatable") || t(&p, "more") || t(&p, "unsends") || env("LLM_HARNESS_DESK_SESSION").is_some_and(|s| !s.is_empty());
+    let id = py_str(vget(&p, "id"));
+    if t(&p, "side") {
+        if !side_allowed(&p) {
+            println!("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.");
+            return footer(&state);
+        }
+        let prior = if no_replay { Value::Null } else { load_json(Path::new(&side_run_path(&raw_txt)), Value::Null) };
+        if truthy(&prior) {
+            println!("  [REPLAY] this @SIDE script {REPLAY_AI}");
+            print_replay_output(&prior, &session);
+            return footer(&state);
+        }
+        println!("  [SIDE] runs outside the numbering: no script number used, nothing journaled");
+    } else if vget(&p, "num").is_null() {
+        // Comment (decision): owner 2026-12-15: a chat re-sent a status check and got the saved output of the first one, so it read an old git status as now and told the user to press y on a script that had already run; replay guards against a duplicated human paste, and a host chat's read-only script is no paste, so it runs fresh
+        let fresh_read = agent_mode() && read_only(&p);
+        let mut prior = if no_replay || fresh_read { None } else { find_run_by_key(&payload_key(&raw_txt)) };
+        let choice = match &prior { Some(pr) => repaste_choice(&py_str(vget(pr, "id")), sess_opt), None => "R".into() };
+        if let Some(pr) = prior.as_ref().filter(|_| choice == "U") {
+            if let Some(c) = Regex::new(r"-(\d+)$").unwrap().captures(&py_str(vget(pr, "id"))) {
+                undo_from(c[1].parse().unwrap_or(0), sess_opt, &mut state);
+            }
+            return footer(&state);
+        }
+        if let Some(pr) = prior.as_ref().filter(|_| choice == "E") {
+            println!("  [EXECUTE AGAIN] [{}] runs again under a new number", py_str(vget(pr, "id")));
+            prior = None;
+            p["again"] = json!(true);
+        }
+        if let Some(pr) = prior {
+            println!("  [REPLAY] [{}] {REPLAY_AI}", py_str(vget(&pr, "id")));
+            print_replay_output(&pr, &session);
+            println!("\n  -> to run it again on purpose, change its title; at a terminal the user is asked instead: replay, undo, or execute again.");
+            return footer(&state);
+        }
+        // Comment (invariant): only a finished run is saved for replay, so an identical paste that arrives while the first one is still running would find nothing and run everything a second time; the claim makes it halt, and it is released when this process exits
+        let held = if no_replay || fresh_read { None } else { claim_inflight(&payload_key(&raw_txt), Some(&raw_txt))? };
+        if let Some(h) = held {
+            println!("  [DUPLICATE PASTE: STILL RUNNING] this identical script has been running since {} (process {}), so this paste was not run. Pasting it again after the first run has finished replays that run's saved output.", local_hms(py_float(vget(&h, "started"))), py_int(vget(&h, "pid")));
+            println!("  -> for the AI: this is not a result; the script is still running, so wait for the user to paste its output.");
+            return footer(&state);
+        }
+        assign_number(&mut p, &mut state)?;
+        assigned = true;
+        println!("  [ASSIGNED] {}", py_str(vget(&p, "id")));
+    } else if py_int(vget(&p, "num")) <= py_int(vget(&state, "last_num")) {
+        let num = py_int(vget(&p, "num"));
+        let prior = find_run(num);
+        let same = prior.as_ref().is_some_and(|pr| vget(pr, "key").as_str() == Some(payload_key(&raw_txt).as_str()));
+        let choice = if same { repaste_choice(&id, sess_opt) } else { "R".into() };
+        if same && choice == "U" {
+            undo_from(num, sess_opt, &mut state);
+            return footer(&state);
+        }
+        if same && choice == "E" {
+            println!("  [EXECUTE AGAIN] [{id}] runs again under a new number");
+            p["id"] = json!(Regex::new(r"-\d+$").unwrap().replace(&id, "").to_string());
+            p["again"] = json!(true);
+            assign_number(&mut p, &mut state)?;
+            assigned = true;
+            println!("  [ASSIGNED] {}", py_str(vget(&p, "id")));
+        } else if same {
+            println!("  [REPLAY] [{id}] {REPLAY_AI}");
+            print_replay_output(prior.as_ref().unwrap(), &session);
+            return footer(&state);
+        } else if prior.is_some() || !read_only(&p) {
+            println!("  [STALE OR DUPLICATE SCRIPT] [{id}] is not newer than the last executed script [{}]. Nothing was run.", py_str(vget(&state, "last_id")));
+            println!("  -> Use the next script number printed below; do not reuse an executed number.");
+            return footer(&state);
+        } else {
+            rerun = true;
+            println!("  [RE-RUN] [{id}] is older than [{}] but only reads and has no saved output, so it runs again; the numbering is unchanged.", py_str(vget(&state, "last_id")));
+        }
+    }
+    let mut warns = PAYLOAD_WARNINGS.lock().unwrap().clone();
+    warns.extend(strs(vget(&p, "warnings")));
+    for w in warns {
+        println!("  [WARNING] {w}");
+    }
+    if !rerun && !t(&p, "side") && !assigned && !claim_number(&p, &mut state)? {
+        println!("  [STALE OR DUPLICATE SCRIPT] [{}] was taken by another session a moment ago. Nothing was run.", py_str(vget(&p, "id")));
+        println!("  -> write @SCRIPT [<ACT>: <title>] without a number and the harness assigns a free one.");
+        return footer(&state);
+    }
+    script_body(p, raw_txt, shell, state, trusted, t_start, start)
+}
+
+/// The part of main that runs a numbered (or side) script's directives, edits, git work, runs and reads, then prints the footer.
+fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, trusted: Value, t_start: f64, start: usize) -> Result<i32, String> {
+    let session = py_str(vget(&p, "session"));
+    let sess_opt = if session.is_empty() { None } else { Some(session.as_str()) };
+    if !session.is_empty() {
+        let known: Vec<&str> = DIRECTIVES.split_whitespace().collect();
+        let mut used: Vec<String> = seen(&p).into_iter().filter(|d| known.contains(&d.as_str())).collect();
+        used.sort();
+        used.dedup();
+        p["used"] = json!(used);
+        touch_session(&mut p)?;
+        record_host(&p)?;
+        check_waiting(&session, !(t(&p, "side") || t(&p, "repeatable")))?;
+        if !vget(&p, "chat_link").is_null() {
+            set_chat_link(&session, vget(&p, "chat_link").as_str().map(|s| s.to_string()))?;
+        }
+        if !t(&p, "again") {
+            ask_chat_link(&session)?;
+        }
+    } else if !vget(&p, "chat_link").is_null() {
+        println!("  [CHAT LINK REFUSED] @CHAT_LINK needs an @SESSION line. Nothing changed.");
+    }
+    *CURRENT_SESSION.lock().unwrap() = sess_opt.map(|s| s.to_string());
+    let id = py_str(vget(&p, "id"));
+    *CURRENT_SCRIPT.lock().unwrap() = Some(id.clone());
+    *CURRENT_RUN.lock().unwrap() = Some(format!("{id}@{}", fmt_f(now(), 6)));
+    *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
+    *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
+    *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
+    *CONTEXT_WANTED.lock().unwrap() = t(&p, "context");
+    let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));
+    *PING_ONLY.lock().unwrap() = t(&p, "ping") && !busy;
+    unsend_messages(&mut p)?;
+    enforce_session_wait(&mut p)?;
+    enforce_brake(&mut p)?;
+    if t(&p, "peer") {
+        peer_directive(&p);
+    }
+    send_messages(&mut p)?;
+    apply_msg_acks(&p)?;
+    print_ping(&p);
+    if !vget(&p, "scope").is_null() {
+        let mut q = p.clone();
+        q["scope_end"] = json!(false);
+        q["session_end"] = json!(false);
+        apply_scope_change(&mut q)?;
+    }
+    expand_rename_ops(&mut p);
+    guard_attached_ops(&mut p);
+    expand_text_ops(&mut p);
+    expand_delete_ops(&mut p);
+    guard_ops(&mut p)?;
+    if t(&p, "goal") {
+        let goal = py_str(vget(&p, "goal"));
+        state["goal"] = json!(goal);
+        write_goal(&goal);
+        println!("  [GOAL SET] {goal}");
+    }
+    if t(&p, "steward") { steward_directive(&p); }
+    if t(&p, "takeover") { takeover_directive(&p)?; }
+    if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
+    if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
+    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    if t(&p, "contracts") { contract_directive(&p)?; }
+    if t(&p, "attach") { attach_directive(&p); }
+    if t(&p, "inspect") { inspect_directive(&p); }
+    if t(&p, "agent_allow") { agent_allow_directive(&p); }
+    if !vget(&p, "milestone").is_null() { milestone_directive(&p)?; }
+    if t(&p, "git_init") && !agent_mode() {
+        git_init(vget(&p, "git_init").as_str());
+    }
+    commit_order_warning(&mut p);
+    let mut git_ok = false;
+    let gits = arr(&p, "git");
+    let kind = |op: &Value| py_str(vget(op, "kind"));
+    let argl = |op: &Value| vget(op, "arg").as_str().unwrap_or("").to_lowercase();
+    let is_git = g(&MODE) == "git";
+    if t(&p, "undo") && (t(&p, "ops") || t(&p, "git")) {
+        println!("  [REFUSED] @UNDO must be in its own script (probes, searches, notes and @RUN may ride along). No changes were made.");
+        println!("  -> resend the undo and the other changes as separate scripts with consecutive numbers.");
+    // Comment (decision): a trusted chat sat on a checkpoint branch with no upstream and could not bring in the user's own GitHub edits, so the user had to switch trust off, pull and trust again; a plain @GIT_PULL is a fast-forward of the user's own upstream, which trusted_pull allows
+    } else if (t(&p, "git") || t(&p, "git_init")) && agent_mode() && truthy(&trusted) && (t(&p, "git_init") || gits.iter().any(|op| !TRUST_GIT_KINDS.contains(&kind(op).as_str()) && !(kind(op) == "pull" && ["", "merge"].contains(&argl(op).as_str())))) {
+        println!("  [REFUSED] trusted auto-shell: only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat; push, a rebase pull, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.");
+        println!("  -> resend the commit and the edits without those lines, and tell the user what waits for them.");
+    } else if (t(&p, "git") || t(&p, "git_init")) && agent_mode() && !truthy(&trusted) {
+        println!("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.");
+        println!("  -> finish the work, then tell the user what to commit; they send that commit from the chat-browser flow or their own terminal, or let this chat commit itself with {}", trust_offer(&session));
+    } else if t(&p, "git") && !is_git {
+        println!("  [REFUSED] git directives in a no-git workspace. No changes were made.");
+        println!("  -> drop the @GIT_* lines, or start the script with @GIT_INIT to make this folder a git repository, and resend.");
+    } else {
+        git_ok = true;
+        if t(&p, "git") {
+            let is_repo = |op: &Value| REPO_KINDS.contains(&kind(op).as_str()) || kind(op) == "remote";
+            let mut repo_ops: Vec<Value> = gits.iter().filter(|op| is_repo(op)).cloned().collect();
+            // Comment (order): repository actions ran before the script's edits, so a conflict could not be resolved with @HUNK and continued in one script: the continue was refused for the markers the same script's hunks were about to remove, and the hunks were skipped with it (2026-12-07); a --continue now waits for the edits
+            let finish: Vec<Value> = if t(&p, "ops") { repo_ops.iter().filter(|op| ["pull", "merge"].contains(&kind(op).as_str()) && argl(op).trim() == "--continue").cloned().collect() } else { vec![] };
+            repo_ops.retain(|op| !finish.contains(op));
+            p["finish_git"] = json!(finish);
+            // Comment (decision): a commit always ran before the script's edits, so a chat needed one script for the edits and checks and another just to commit; a @GIT_COMMIT written after an @RUN now waits for the edits and the runs and commits only when all of them passed
+            // Comment (order): a @GIT_FOLD ran at once while the @GIT_COMMIT blocks re-slicing it waited for the runs, so the fold found its paths missing and was undone (2026-12-07); when any commit waits, the fold and every commit wait with it, in script order
+            let mut gits = gits.clone();
+            if gits.iter().any(|op| kind(op) == "fold") && gits.iter().any(|op| t(op, "after_run")) {
+                for op in gits.iter_mut() {
+                    if ["fold", "commit"].contains(&kind(op).as_str()) {
+                        op["after_run"] = json!(true);
+                    }
+                }
+                p["git"] = json!(gits.clone());
+            }
+            let deferred: Vec<Value> = gits.iter().filter(|op| t(op, "after_run")).cloned().collect();
+            // Comment (order): owner 2026-12-15: a @GIT_PUSH after a @GIT_COMMIT that waits for the runs pushed first ('nothing to push') and the commit stayed local; the push now waits for that commit
+            let late_push: Vec<Value> = if deferred.is_empty() { vec![] } else { repo_ops.iter().filter(|op| kind(op) == "push").cloned().collect() };
+            repo_ops.retain(|op| !late_push.contains(op));
+            p["deferred_git"] = json!(deferred);
+            p["late_push"] = json!(late_push);
+            let git_rest: Vec<Value> = gits.iter().filter(|op| !is_repo(op) && !t(op, "after_run")).cloned().collect();
+            git_ok = if git_rest.is_empty() { true } else { run_git_ops(&git_rest) };
+            if git_ok && !git_rest.is_empty() {
+                let num = py_int(vget(&p, "num"));
+                state["committed_through"] = json!(if t(&p, "ops") { num - 1 } else { num });
+            }
+            if git_ok && !repo_ops.is_empty() {
+                git_ok = if truthy(&trusted) && agent_mode() { let mut tr = trusted.clone(); trusted_pull(&mut tr, &argl(&repo_ops[0])) } else { run_repo_ops(&repo_ops) };
+            }
+        }
+        if t(&p, "undo") {
+            for spec in strs(vget(&p, "undo")) {
+                undo_attached(&spec, &mut state);
+            }
+        } else if t(&p, "ops") && !git_ok {
+            println!("\n  [SKIPPED] file changes in this script, because the commit before them failed. -> fix the commit, then resend.");
+        } else if t(&p, "ops") {
+            let (hunk_log, files_log) = execute_ops(&arr(&p, "ops"));
+            if truthy(&files_log) {
+                save_history(&p, &raw_txt, &hunk_log, &files_log);
+            }
+            if t(&p, "finish_git") && *RUN_FAILED.lock().unwrap() {
+                println!("\n  [SKIPPED] the --continue in this script, because an edit before it did not apply, so the conflict may still be there -> fix the edit, then send it with the --continue again.");
+                git_ok = false;
+            } else if t(&p, "finish_git") {
+                git_ok = run_repo_ops(&arr(&p, "finish_git"));
+            }
+        }
+    }
+    if (t(&p, "git") || t(&p, "git_init")) && !git_ok {
+        FAIL_KINDS.lock().unwrap().insert("git".into());
+    }
+    if t(&p, "attached_ops") && git_ok && !t(&p, "undo") && !agent_mode() {
+        run_attached_edits(&p, &raw_txt);
+    }
+    if t(&p, "notes") {
+        execute_note_ops(&arr(&p, "notes"));
+    }
+    let run_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
+    let prior_failed = (t(&p, "git") && !git_ok) || (t(&p, "ops") && *RUN_FAILED.lock().unwrap());
+    let watched = if t(&p, "runs") { watch_other_scopes(sess_opt) } else { None };
+    let mut runs_ok = true;
+    // Comment (decision): a run that wrote its output into the project (suite_result.txt) left an untracked file that later stood in the way of the user's review; files a script's runs create and leave untracked are named right away, so the chat removes them or writes such output outside the project
+    let has_runs = t(&p, "runs");
+    let untracked = || -> std::collections::BTreeSet<String> { if is_git && has_runs { run_git(&["ls-files", "--others", "--exclude-standard"]).1.lines().map(|s| s.to_string()).collect() } else { Default::default() } };
+    let loose_before = untracked();
+    for r in arr(&p, "runs") {
+        let cmd = py_str(vget(&r, "cmd"));
+        if prior_failed && !t(&r, "always") {
+            let first = cprefix(cmd.lines().next().unwrap_or(""), 80).to_string();
+            println!("\n=== RUN: {first} ===\n  [SKIPPED] earlier @GIT_COMMIT or @FILE failed in this script (use @RUN_ALWAYS to run anyway)");
+            runs_ok = false;
+            continue;
+        }
+        let explicit = vget(&r, "explicit").as_bool().unwrap_or(true);
+        runs_ok = run_command(&cmd, vget(&r, "timeout").as_f64(), &run_shell, explicit) == 0 && runs_ok;
+    }
+    let touched: Vec<String> = arr(&p, "ops").iter().flat_map(|op| [vget(op, "file"), vget(op, "to")].into_iter().filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| s.trim_start_matches('/').to_string()))).collect();
+    let left: Vec<String> = untracked().into_iter().filter(|x| !loose_before.contains(x) && !touched.contains(x)).collect();
+    if !left.is_empty() {
+        let named: Vec<String> = left.iter().take(8).map(|x| format!("/{x}")).collect();
+        println!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them", named.join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
+    }
+    let late = arr(&p, "deferred_git");
+    let run_failed = *RUN_FAILED.lock().unwrap();
+    if !late.is_empty() && git_ok && runs_ok && !run_failed {
+        if run_git_ops(&late) {
+            state["committed_through"] = json!(py_int(vget(&p, "num")));
+            if t(&p, "late_push") && !run_repo_ops(&arr(&p, "late_push")) {
+                FAIL_KINDS.lock().unwrap().insert("git".into());
+            }
+        } else {
+            FAIL_KINDS.lock().unwrap().insert("git".into());
+        }
+    } else if !late.is_empty() {
+        if t(&p, "late_push") {
+            println!("\n  [PUSH HELD] the @GIT_PUSH waits for the @GIT_COMMIT before it, which did not commit, so nothing was pushed");
+        }
+        println!("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and {}, so nothing was committed -> fix it and send the commit again with the fix.", if !git_ok { "an earlier commit failed" } else if !runs_ok { "a run failed or was skipped" } else { "an edit did not apply" });
+    }
+    // Comment (order): @SCOPE_END and @SESSION_END check for uncommitted work, so they must run after deferred_git (commits moved after edits or placed after @RUN); running them earlier refused release even when the same script committed the file right afterward
+    if t(&p, "scope_end") || t(&p, "session_end") {
+        _DIRTY.lock().unwrap().clear();
+        let mut q = p.clone();
+        q["scope"] = Value::Null;
+        apply_scope_change(&mut q)?;
+    }
+    // Comment (order): owner 2026-12-16: when a script has both @SCOPE_END and @ROLE, run @ROLE after @SCOPE_END so releasing held files and switching roles works in one script
+    if t(&p, "role") && t(&p, "scope_end") {
+        role_directive(&p)?;
+    }
+    if let Some(w) = &watched {
+        report_scope_changes(w);
+    }
+    if t(&p, "git_status") {
+        git_status_report();
+    }
+    script_reads(p, raw_txt, shell, state, t_start, start)
+}
+
+/// The end of main: the reads (or the pure leader's refusal), waits, help, memory, the run record and the footer.
+fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start: f64, start: usize) -> Result<i32, String> {
+    let cs = CURRENT_SESSION.lock().unwrap().clone();
+    let read_reg = if cs.is_some() { load_json(Path::new(&sessions_path()), json!({})) } else { json!({}) };
+    let can_read = match &cs { Some(c) => session_can_read(vget(&read_reg, c), Some(&read_reg), Some(c)), None => true };
+    let reads = ["list_dir", "list_rec", "finds", "greps", "xrefs", "probes"].iter().any(|k| t(&p, k));
+    if !can_read && reads {
+        println!("\n  [REFUSED] pure leader cannot read project files (it only watches session states, routes @MESSAGE, and spawns/gates workers; add advisor via '@DESK --session-role {} leader+advisor' if read-only code inspection is needed)", cs.clone().unwrap_or_default());
+        apply_campaigns(&p);
+        record_verdicts(&p);
+    } else {
+        for d in strs(vget(&p, "list_dir")) {
+            timed(&|| attached_read(&|a| run_list(a, false), &d));
+        }
+        for d in strs(vget(&p, "list_rec")) {
+            timed(&|| attached_read(&|a| run_list(a, true), &d));
+        }
+        for f in strs(vget(&p, "finds")) {
+            timed(&|| attached_read(&|a| run_find(a), &f));
+        }
+        for gr in strs(vget(&p, "greps")) {
+            timed(&|| attached_read(&|a| run_grep(a), &gr));
+        }
+        for s in strs(vget(&p, "xrefs")) {
+            timed(&|| run_xref(&s));
+        }
+        apply_campaigns(&p);
+        record_verdicts(&p);
+        for pr in strs(vget(&p, "probes")) {
+            timed(&|| attached_read(&|a| run_probe(a), &pr));
+        }
+    }
+    // Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
+    wait_for_messages(&p)?;
+    for a in arr(&p, "kb_adds") {
+        kb_add(&py_str(vget(&a, "tech")), &py_str(vget(&a, "text")));
+    }
+    if t(&p, "more") {
+        print_more();
+    }
+    let st_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
+    for h in strs(vget(&p, "helps")) {
+        print_help(&h, &machine_shell(Some(&st_shell)));
+    }
+    for a in arr(&p, "verdict_lists") {
+        list_verdicts(&py_str(&a));
+    }
+    ensure_merge_drivers();
+    auto_commit_memory(&p);
+    save_state(&state)?;
+    let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
+    save_run(&p, &raw_txt, &body);
+    let _ = desk_feed_add(&p, &raw_txt, &body);
+    desk_track(&p);
+    let others = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "scope_end", "session_end", "msgs"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
+    if t(&p, "git") && !others {
+        println!("\n  -> this script only did git work: put the next known change, test or probe in the same script as the commit, so no turn is spent on git alone.");
+    }
+    let session = py_str(vget(&p, "session"));
+    announce_scope_changes(&session, !(t(&p, "side") || t(&p, "repeatable")))?;
+    print_sessions(if session.is_empty() { None } else { Some(&session) }, false);
+    let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
+    auto_verdict(&p, &body)?;
+    // Comment (decision): @HANDSHAKE is the first script of a chat started from a split's output, which never saw the handshake: this run prints what the handshake would have (the card for this machine's shell and the whole workflow and rules); a chat that began from the handshake never sends it, so nothing prints twice
+    if t(&p, "handshake") {
+        println!();
+        print_card(&machine_shell(vget(&state, "shell").as_str()), &abspath("."));
+        print_rules_file();
+    }
+    println!("\n=== RUN TIME: {}s ===", fmt_f(now() - t_start, 1));
+    mark("footer", json!(now()));
+    let rid = opt_str(&p, "id").or_else(|| RUN_MARKS.lock().unwrap().get("id").and_then(|v| v.as_str().map(|s| s.to_string()))).unwrap_or_default();
+    mark("id", json!(rid));
+    // Comment (decision): desk-approved child runs discard everything from === THIS SESSION / === L1 CONTRACT onward when recording for the chat, and print_footer's git status stalled SSH returns for 10-30s on SSHFS while spamming L1 rules into the desk view (2026-12-11); skip it under LLM_HARNESS_DESK_SESSION
+    if env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+        // Comment (workaround): swarm_smoke_w13 (2026-12-14): inside agy's sandbox a worker's footer took 20-55 s while its run took 5-7 s, and the same footer run from a console took under a second, so a worker's footer is profiled and a slow one names what it waited on in the timing log
+        // Comment (workaround): Rust has no cProfile; a worker's slow footer is logged with its git times only (footer_profile stays empty)
+        let worker = env("LLM_HARNESS_SWARM_WORKER").is_some_and(|s| !s.is_empty());
+        if worker {
+            mark("git_times", json!([]));
+        }
+        let r = print_footer(&state);
+        if worker {
+            let slow = now() - py_float(RUN_MARKS.lock().unwrap().get("footer").unwrap_or(&Value::Null)) > 5.0;
+            mark("footer_profile", json!(if slow { footer_profile_text(&[], None) } else { String::new() }));
+        }
+        r?;
+    }
+    mark("footer_done", json!(now()));
+    Ok(0)
+}
+
+/// The harness functions and outside calls a slow footer spent its time in, slowest first, one per line; rows are (cumulative seconds, label, calls).
+pub fn footer_profile_text(rows: &[(f64, String, i64)], top: Option<usize>) -> String {
+    let mut rows = rows.to_vec();
+    rows.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    rows.iter().take(top.unwrap_or(14)).map(|(ct, label, nc)| format!("    {:>6}s {:>5} call(s)  {}\n", fmt_f(*ct, 1), nc, label)).collect()
+}
+
+/// When this process was created (Windows: its creation time), or None.
+#[cfg(windows)]
+pub fn process_started() -> Option<f64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        lo: u32,
+        hi: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessTimes(h: isize, c: *mut FileTime, e: *mut FileTime, k: *mut FileTime, u: *mut FileTime) -> i32;
+    }
+    let (mut c, mut e, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+    // Comment (workaround): ctypes' call into kernel32 becomes a direct FFI call (std only, no crate)
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+    if ok == 0 {
+        return None;
+    }
+    Some(((((c.hi as u64) << 32) + c.lo as u64) as f64 - 116444736000000000.0) / 1e7)
+}
+
+#[cfg(not(windows))]
+pub fn process_started() -> Option<f64> {
+    None
+}
+
+/// A swarm worker's run (or any run with LLM_HARNESS_TIMING=1) appends one line on where its time went. -> the line, or None.
+pub fn run_timing_log(marks: Option<&serde_json::Map<String, Value>>, now_t: Option<f64>) -> Option<String> {
+    // Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): a worker's harness runs printed RUN TIME 12-16 s while agy reported 45-60 s for each command; RUN TIME leaves out the footer and everything before the run, so each phase is logged where the leader and the owner can read it
+    let own = RUN_MARKS.lock().unwrap().clone();
+    let marks = marks.cloned().unwrap_or(own);
+    let worker = env("LLM_HARNESS_SWARM_WORKER").unwrap_or_default().rsplit('/').next().unwrap_or("").to_string();
+    if worker.is_empty() && env("LLM_HARNESS_TIMING").as_deref() != Some("1") {
+        return None;
+    }
+    let n = now_t.unwrap_or_else(now);
+    let get = |k: &str| marks.get(k).and_then(|v| v.as_f64()).filter(|x| *x != 0.0);
+    let born = get("process").or_else(|| get("import")).unwrap_or(n);
+    let run = get("run").unwrap_or(n);
+    let foot = get("footer").unwrap_or(n);
+    let done = get("footer_done").unwrap_or(foot);
+    let imp = get("import").unwrap_or(born);
+    let id = marks.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("-");
+    let f1 = |x: f64| fmt_f(x, 1);
+    let line = format!("{} {}: python start {}s, before the run {}s, run {}s, footer {}s, after it {}s, total {}s\n", local_hms(born), id, f1(imp - born), f1(run - imp), f1(foot - run), f1(done - foot), f1(n - done), f1(n - born));
+    let path = if worker.is_empty() { join(&[&home_dir(), "timing.log"]) } else { join(&[&g(&SHARED_DIR), "swarm", &format!("{worker}.timing.log")]) };
+    makedirs(&dirname(&path));
+    let profile = marks.get("footer_profile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut slow: Vec<(f64, String, String)> = marks.get("git_times").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| (py_float(&x[0]), py_str(&x[1]), py_str(&x[2]))).collect()).unwrap_or_default();
+    slow.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    let gits: String = if profile.is_empty() { String::new() } else { slow.iter().take(8).filter(|x| x.0 >= 0.5).map(|(dt, a, rc)| format!("    git {:>5}s (exit {rc})  git {a}\n", fmt_f(*dt, 1))).collect() };
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(format!("{line}{profile}{gits}").as_bytes());
+    }
+    Some(line)
+}
+
+/// The __main__ block: the hang watch, main, the user-run record and the clipboard offer, then the output released, focus restored and the timing logged. Returns the exit code.
+pub fn entry() -> i32 {
+    start_hang_watch(None);
+    *HANG_WATCH.lock().unwrap() = true;
+    let code = main();
+    // Comment (workaround): Python's sys.exit and an uncaught exception skipped record_user_run and offer_copy; SYS_EXIT says main ended that way
+    if !SYS_EXIT.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = std::panic::catch_unwind(record_user_run);
+        offer_copy(None);
+    }
+    tee_release();
+    stop_tty_focus(false);
+    mark("process", process_started().map(|x| json!(x)).unwrap_or(Value::Null));
+    run_timing_log(None, None);
+    code
+}
+
+/// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
+pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn sys_exit(code: i32) -> Result<i32, String> {
+    SYS_EXIT.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_bits() {
+        assert_eq!(footer_profile_text(&[(0.5, "a".into(), 2), (3.25, "b".into(), 1)], None), "       3.2s     1 call(s)  b\n       0.5s     2 call(s)  a\n");
+        let mut m = serde_json::Map::new();
+        for (k, v) in [("import", 100.0), ("run", 101.0), ("footer", 103.5), ("footer_done", 104.0)] {
+            m.insert(k.into(), json!(v));
+        }
+        m.insert("id".into(), json!("S-1"));
+        if env("LLM_HARNESS_SWARM_WORKER").is_none() && env("LLM_HARNESS_TIMING").is_none() {
+            assert_eq!(run_timing_log(Some(&m), Some(105.0)), None);
+        }
+        assert!(has(&["x".to_string(), "--menu".into()], "--menu") && !has(&["--menu".to_string()], "--menu"));
+    }
+}
