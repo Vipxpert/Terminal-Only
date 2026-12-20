@@ -15,10 +15,12 @@ pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
 pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
-/// (tok, session tok, bucket tok, project tok, pastes, bucket key, session).
-pub fn record_copied_tokens(text: &str, replay: bool, bucket_key: Option<&str>, session: Option<&str>) -> (i64, i64, i64, i64, i64, String, String) { unimplemented!("PORT-STUB r3 record_copied_tokens") }
 
 // r1
+/// {"scheme", "host", ...} of the remote's login, or Null.
+pub fn remote_login_info() -> Value { unimplemented!("PORT-STUB r1 remote_login_info") }
+/// (signed-in account names, the rest of Python's tuple).
+pub fn known_accounts(host: &str) -> (Vec<String>, Value) { unimplemented!("PORT-STUB r1 known_accounts") }
 /// Python's sys.stdout.text(): everything this run printed so far (the OutputTee's buffer); '' when the output is not teed.
 pub fn stdout_text() -> String { unimplemented!("PORT-STUB r1 sys.stdout.text (OutputTee)") }
 pub fn drain_console(fi: Option<i64>) { unimplemented!("PORT-STUB r1 drain_console") }
