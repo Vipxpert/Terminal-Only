@@ -106,8 +106,16 @@ fn launch_value(l: Launch) -> Value {
     }
 }
 
+#[cfg(test)]
+pub static TEST_DESK_OPEN: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
+
 /// Open the chat's desk tab, or find it open. -> a true value when one runs or started, else None.
 pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(opened) = TEST_DESK_OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        opened.push((session.to_string(), ws.to_string()));
+        return Some(json!(1));
+    }
     if let Some(note) = desk_crash_note(session) {
         print(&note);
     }

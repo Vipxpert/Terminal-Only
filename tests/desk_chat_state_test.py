@@ -1,9 +1,9 @@
-# /llm_harness/tests/desk_chat_state_test.py
+# /llm_harness.swarm-readme-intro-desk-suites/tests/desk_chat_state_test.py
 """The desk's chat state: after --new-turn the chat shows as in its turn, after --turn-end (Claude Code's Stop hook) as done, and a new prompt makes it working again; the header carries the sign; a session with no turn shows none."""
 import importlib.util, json, os, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.join(REPO, "harness.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
 RESULTS = []
 
 
@@ -27,10 +27,20 @@ def main():
         return p.stdout.decode("utf-8", "replace")
 
     os.environ["LLM_HARNESS_HOME"] = home
-    spec = importlib.util.spec_from_file_location("lh_chat_state", HARNESS)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
+    try:
+        spec = importlib.util.spec_from_file_location("lh_chat_state", HARNESS)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    except (ImportError, FileNotFoundError):
+        m = None
+        print("SKIP desk chat state in-process checks (the Rust test suite_ports_desk::desk_chat_state_suite has these checks)")
     out = cli("--new-turn", "ev1")
+    if m is None:
+        end_out = cli("--turn-end")
+        check("--turn-end (the Stop hook) prints TURN ENDED", "TURN ENDED" in end_out, end_out)
+        cli("--new-turn", "ev2")
+        print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
+        sys.exit(0 if all(RESULTS) else 1)
     m.enter_workspace(ws)
     path = m.agent_turn_path()
     data = json.load(open(path))
