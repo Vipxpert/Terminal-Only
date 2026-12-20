@@ -1,0 +1,473 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/opsexpand.rs
+// harness.py 17546-17798: pruning emptied folders, expanding folder @RENAME / @DELETE_FILE and @TEXT_REPLACE into per-file ops, @SIDE and read-only checks, @REDO, the saved runs, the state and goal, and the GOAL footer lines.
+
+use super::stubs::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::LazyLock;
+
+/// After files left their folders, remove each emptied folder above them, up to the workspace root; a folder holding only __pycache__ counts as empty. -> (removed folders, [(folder, error)]).
+pub fn prune_emptied_parents(paths: &[String]) -> (Vec<String>, Vec<(String, std::io::Error)>) {
+    let (mut gone, mut kept) = (vec![], vec![]);
+    for p in paths {
+        let mut d = dirname(p);
+        while !d.is_empty() {
+            if !isdir(&d) {
+                d = dirname(&d);
+                continue;
+            }
+            let names: Vec<String> = std::fs::read_dir(&d).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+            if !names.is_empty() && !names.iter().all(|n| n == "__pycache__" && isdir(&join(&[&d, n]))) {
+                break;
+            }
+            let res = (|| -> std::io::Result<()> {
+                for n in &names {
+                    std::fs::remove_dir_all(join(&[&d, n]))?;
+                }
+                std::fs::remove_dir(&d)
+            })();
+            match res {
+                Ok(()) => gone.push(d.clone()),
+                Err(e) => {
+                    kept.push((d.clone(), e));
+                    break;
+                }
+            }
+            d = dirname(&d);
+        }
+    }
+    (gone, kept)
+}
+
+pub fn report_pruned(result: &(Vec<String>, Vec<(String, std::io::Error)>)) {
+    let (gone, kept) = result;
+    if !gone.is_empty() {
+        let mut g2: Vec<String> = gone.clone();
+        g2.sort();
+        g2.dedup();
+        println!("\n  [FOLDERS REMOVED] {} (emptied)", g2.iter().map(|d| format!("/{d}")).collect::<Vec<_>>().join(", "));
+    }
+    for (d, e) in kept {
+        let who = lock_holders(d);
+        let hint = if !who.is_empty() {
+            format!("held open by {}", who.join(", "))
+        } else if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "something has it open (a terminal, editor or watcher whose working folder is inside it): close it and remove the folder by hand, or install psutil to name the holder".into()
+        } else {
+            py_oserror(e, d)
+        };
+        println!("  [FOLDER KEPT] /{d} could not be removed: {hint}");
+    }
+}
+
+/// os.walk(top), top-down: (folder, subfolder names, file names) per folder, symbolic links to folders listed but not entered.
+fn walk(top: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
+    let mut out = vec![];
+    let mut stack = vec![top.to_string()];
+    while let Some(root) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let (mut dirs, mut files) = (vec![], vec![]);
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(name);
+            } else {
+                files.push(name);
+            }
+        }
+        for d in dirs.iter().rev() {
+            let p = join(&[&root, d]);
+            if !std::fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                stack.push(p);
+            }
+        }
+        out.push((root, dirs, files));
+    }
+    out
+}
+
+fn norm(s: &str) -> String {
+    s.trim().replace('\\', "/").trim_matches('/').to_string()
+}
+
+fn fsize(p: &str) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+fn blocked(op: &Value, why: String) -> Value {
+    let mut o = op.clone();
+    o["blocked"] = json!(why);
+    o
+}
+
+fn ops_of(p: &Value) -> Vec<Value> {
+    vget(p, "ops").as_array().cloned().unwrap_or_default()
+}
+
+/// @RENAME on a folder becomes one rename per file. Refused whole when the destination exists, the folder holds a symbolic link, or the move would be into itself.
+pub fn expand_rename_ops(p: &mut Value) {
+    let mut out = vec![];
+    for op in ops_of(p) {
+        let src = norm(&vtext(vget(&op, "file")));
+        let dst = norm(&vtext(vget(&op, "to")));
+        if op["type"] != "rename" || truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) || src.is_empty() || !isdir(&src) || isfile(&src) {
+            out.push(op);
+            continue;
+        }
+        let mut why = String::new();
+        if safe_rel(&src, false).is_none() || safe_rel(if dst.is_empty() { "." } else { &dst }, false).is_none() {
+            why = "a folder inside the repository, away from git and harness internals, is needed on both sides".into();
+        // Comment (constraint): os.path.normcase turns "/" into "\" on Windows, which made the "into itself" test miss and let a folder move into itself; compare lowercased forward-slash paths instead
+        } else if src == dst {
+            why = "the source and the destination are the same folder".into();
+        } else if src.to_lowercase() == dst.to_lowercase() {
+            why = "this would only change the case, which is the same folder on Windows and macOS; rename it through an intermediate name".into();
+        } else if dst.to_lowercase().starts_with(&format!("{}/", src.to_lowercase())) {
+            why = "a folder cannot be moved into itself".into();
+        } else if Path::new(&dst).exists() && (isfile(&dst) || std::fs::read_dir(&dst).map(|mut r| r.next().is_some()).unwrap_or(false)) {
+            why = format!("/{dst} already exists and is not empty; move into a free path, or move its files one by one");
+        }
+        let mut files: Vec<String> = vec![];
+        for (root, dirs, fs) in walk(&src) {
+            for name in dirs.iter().chain(fs.iter()) {
+                let p = join(&[&root, name]);
+                if std::fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(false) && why.is_empty() {
+                    why = format!("it holds a symbolic link ({}); move those by hand", p.replace('\\', "/"));
+                }
+            }
+            files.extend(fs.iter().map(|f| join(&[&root, f]).replace('\\', "/")));
+        }
+        if why.is_empty() && files.is_empty() {
+            why = format!("/{src} holds no files");
+        }
+        if why.is_empty() && files.iter().map(|f| fsize(f)).sum::<u64>() > 50 * 1024 * 1024 {
+            why = format!("/{src} holds more than 50 MB, too much for the undo journal");
+        }
+        if !why.is_empty() {
+            out.push(blocked(&op, format!("folder rename refused: {why}. Nothing was moved")));
+            continue;
+        }
+        files.sort();
+        for f in files {
+            let to = format!("{dst}{}", &f[src.len()..]);
+            out.push(json!({"type": "rename", "file": f, "to": to, "scope": "TOP", "label": format!("Rename (in /{src}) to /{to}"), "folder": src}));
+        }
+    }
+    p["ops"] = json!(out);
+}
+
+/// @DELETE_FILE on a folder or glob becomes one delete per file.
+pub fn expand_delete_ops(p: &mut Value) {
+    let mut out = vec![];
+    for op in ops_of(p) {
+        let target = norm(&vtext(vget(&op, "file")));
+        if op["type"] != "delete" || truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) || target.is_empty() || isfile(&target) {
+            out.push(op);
+            continue;
+        }
+        let is_dir = isdir(&target);
+        let mut files: Vec<String> = if is_dir {
+            let mut v: Vec<String> = walk(&target).into_iter().flat_map(|(r, _, fs)| fs.into_iter().map(move |f| join(&[&r, &f]).replace('\\', "/"))).collect();
+            v.sort();
+            v
+        } else if target.contains(['*', '?', '[']) {
+            glob_files(&target)
+        } else {
+            out.push(op);
+            continue;
+        };
+        files.retain(|f| safe_rel(f, false).is_some());
+        if files.is_empty() {
+            out.push(blocked(&op, format!("nothing to delete: /{target} holds or matches no file")));
+            continue;
+        }
+        let size: u64 = files.iter().map(|f| fsize(f)).sum();
+        if size > 50 * 1024 * 1024 {
+            out.push(blocked(&op, format!("/{target} holds {} MB, too much for the undo bin; delete it with @RUN only if losing it for good is fine", size / 1048576)));
+            continue;
+        }
+        for f in files {
+            out.push(json!({"type": "delete", "file": f, "scope": "TOP", "label": format!("Delete file (in /{target})"), "folder": if is_dir { json!(target) } else { Value::Null }}));
+        }
+    }
+    p["ops"] = json!(out);
+}
+
+/// Check each @TEXT_REPLACE's total match count against its expect, then turn it into one edit per file it touches.
+pub fn expand_text_ops(p: &mut Value) {
+    let mut out: Vec<Value> = vec![];
+    let mut renames: HashMap<String, String> = HashMap::new();
+    let mut sim: HashMap<String, Vec<String>> = HashMap::new();
+    let strip = |s: &str| s.trim().replace('\\', "/").trim_start_matches('/').to_string();
+    for mut op in ops_of(p) {
+        if op["type"] == "rename" && !truthy(vget(&op, "malformed")) && !truthy(vget(&op, "blocked")) {
+            renames.insert(strip(&vtext(&op["to"])), strip(&vtext(&op["file"])));
+        }
+        if op["type"] != "text" || truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
+            out.push(op);
+            continue;
+        }
+        let file = vtext(vget(&op, "file"));
+        let (path, scope) = match file.split_once('#') { Some((a, b)) => (a.to_string(), b.trim().to_string()), None => (file.clone(), String::new()) };
+        let target = strip(&path);
+        let mut src_of: HashMap<String, String> = HashMap::new();
+        let files: Vec<String> = if !target.is_empty() && isfile(&target) {
+            vec![target.clone()]
+        } else if renames.get(&target).map(|r| isfile(r)).unwrap_or(false) {
+            // Comment (order): counting happens before anything runs, while the file still sits at its old path; the edit itself runs after the rename, in script order
+            src_of.insert(target.clone(), renames[&target].clone());
+            vec![target.clone()]
+        } else {
+            let named: Vec<String> = if target.contains(['*', '?', '[']) { glob_files(&target) } else { repo_files(".").into_iter().filter(|f| path_in(f, if target.is_empty() { "**" } else { &target })).collect() };
+            let depth = if vget(&op, "depth").is_null() { None } else { Some(py_int(&op["depth"])) };
+            named.into_iter().filter(|f| within_depth(f, &literal_base(&target), depth)).collect()
+        };
+        let find = vtext(vget(&op, "find"));
+        let (mut hits, mut per_file): (Vec<(String, usize, usize)>, Vec<(String, usize, usize, usize, Vec<String>)>) = (vec![], vec![]);
+        for f in &files {
+            let src = src_of.get(f).cloned().unwrap_or_else(|| f.clone());
+            if safe_rel(&src, false).is_none() || fsize(&src) > 2_000_000 {
+                continue;
+            }
+            // Comment (order): edits run in script order, so a @TEXT_REPLACE counts against the file as the earlier @TEXT_REPLACE lines of this script leave it, not as it sat before the script
+            let lines: Vec<String> = match sim.get(&src) {
+                Some(l) => l.clone(),
+                None => {
+                    let raw = read_bytes(&src);
+                    if raw[..raw.len().min(4096)].contains(&0) {
+                        continue;
+                    }
+                    decode_bytes(&raw).0.split('\n').map(String::from).collect()
+                }
+            };
+            let (mut lo, mut hi) = (0usize, lines.len());
+            if !scope.is_empty() {
+                let (l, h, note) = resolve_scope(f, &lines, &scope);
+                if note.is_some() {
+                    continue;
+                }
+                lo = l;
+                hi = h;
+            }
+            let found: Vec<(usize, usize)> = (lo..hi.min(lines.len())).filter(|i| !find.is_empty() && lines[*i].contains(&find)).map(|i| (i, lines[i].matches(&find).count())).collect();
+            if !found.is_empty() {
+                hits.extend(found.iter().map(|(i, c)| (f.clone(), *i, *c)));
+                per_file.push((f.clone(), lo, hi, found.iter().map(|(_, c)| c).sum(), lines));
+            }
+        }
+        let total: usize = hits.iter().map(|h| h.2).sum();
+        let expect = py_int(vget(&op, "expect"));
+        if total as i64 != expect {
+            let mut where_ = hits.iter().take(12).map(|(f, i, _)| format!("/{f}:{}", i + 1)).collect::<Vec<_>>().join(", ");
+            if hits.len() > 12 {
+                where_ += " ...";
+            }
+            op["blocked"] = json!(format!("found {total} occurrence(s), expected {expect}{}; nothing was replaced. Check with @GREP and resend with the right scope or expect", if hits.is_empty() { String::new() } else { format!(": {where_}") }));
+            out.push(op);
+            continue;
+        }
+        let replace = vtext(vget(&op, "replace"));
+        for (f, lo, hi, count, lines) in per_file {
+            let mut nl = lines[..lo].to_vec();
+            nl.extend(lines[lo..hi.min(lines.len())].iter().map(|l| l.replace(&find, &replace)));
+            nl.extend(lines[hi.min(lines.len())..].iter().cloned());
+            sim.insert(src_of.get(&f).cloned().unwrap_or_else(|| f.clone()), nl);
+            out.push(json!({"type": "text_file", "file": f, "scope": format!("TEXT{}", if scope.is_empty() { String::new() } else { format!(" {scope}") }), "label": format!("{} ({count} here)", vtext(vget(&op, "label"))),
+                // Comment (invariant): a whole-file replace has no range to keep, so its end is unbounded; the range was measured before the script ran, and an earlier hunk that adds lines above the target pushed it past the stored end and made it mismatch
+                "find": find, "replace": replace, "lo": lo, "hi": if scope.is_empty() { 1_000_000_000usize } else { hi }, "count": count}));
+        }
+    }
+    p["ops"] = json!(out);
+}
+
+fn changes(p: &Value) -> bool {
+    let t = |k: &str| truthy(vget(p, k));
+    let peer = vtext(vget(p, "peer"));
+    let role = vget(p, "role");
+    t("ops") || t("notes") || t("goal") || t("git") || t("undo") || t("git_init") || !vget(p, "scope").is_null() || t("scope_end") || t("session_end") || t("msgs") || t("brake_ack") || t("verdicts") || t("campaigns")
+        || (!peer.is_empty() && peer.to_lowercase() != "list") || t("steward") || t("takeover") || t("borrow") || t("reclaim") || t("unclaim") || !(role.is_null() || *role == "list") || t("milestone")
+}
+
+/// A @SIDE script may only read, search and @RUN: no file, note, goal, git or undo actions.
+pub fn side_allowed(p: &Value) -> bool {
+    !changes(p)
+}
+
+pub fn side_run_path(raw_txt: &str) -> String {
+    let k = payload_key(raw_txt);
+    join(&[&runs_dir(), &format!("side_{}.json", cprefix(&k, 16))])
+}
+
+/// @REDO <n>, optionally followed by corrections: script n's saved text, corrected, replaces the @REDO block. -> (text, error).
+pub fn expand_redo(raw: &str) -> (String, Option<String>) {
+    static REDO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@REDO\s+\d+\s*$").unwrap());
+    static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@(SCRIPT|SESSION|WORKSPACE)\b").unwrap());
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== \[END [A-Z ]+\] ===$").unwrap());
+    let lines: Vec<&str> = raw.split('\n').collect();
+    let Some(i) = lines.iter().position(|l| REDO.is_match(l.trim())) else { return (raw.to_string(), None) };
+    let num: i64 = lines[i].split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+    let run = find_run(num);
+    let payload = run.as_ref().map(|r| vtext(vget(r, "payload"))).unwrap_or_default();
+    if payload.is_empty() {
+        return (raw.to_string(), Some(format!("@REDO {num}: no saved text for script {num} (only scripts run by a harness that keeps script text, and only the newest {RUNS_KEEP} runs)")));
+    }
+    let mut text = payload.split('\n').filter(|l| !HEAD.is_match(l.trim())).collect::<Vec<_>>().join("\n");
+    let mut j = i + 1;
+    // Comment (decision): two chats guessed the closing marker (=== [END REDO] ===, === END ===) because the refusals that offer @REDO named only its first two markers (2026-12-19); any '=== [END <word>] ===' but the hunk's own closes a correction now, and the refusal shows the whole shape
+    // Comment (constraint): the bare === OLD === / === NEW === / === END === are a hunk's own markers and appear inside the text a correction quotes, so only the bracketed forms mark a correction
+    let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != *TXT_OLD).cloned().collect();
+    let middle: Vec<String> = TXT_NEW_MS.iter().filter(|m| **m != *TXT_NEW).cloned().collect();
+    let closer = |s: &str| CLOSE.is_match(s) && !END_MS.iter().any(|m| m == s);
+    while j < lines.len() && opener.iter().any(|o| o == lines[j].trim()) {
+        let k = (j + 1..lines.len()).find(|x| middle.iter().any(|m| m == lines[*x].trim()));
+        let e = k.and_then(|k| (k + 1..lines.len()).find(|x| closer(lines[*x].trim())));
+        let (Some(k), Some(e)) = (k, e) else {
+            return (raw.to_string(), Some(format!("@REDO {num}: a correction is three marker lines, each alone on its line: --- [OLD TEXT] ---, then the old text, +++ [NEW TEXT] +++, then the new text, === [END TEXT] ===")));
+        };
+        let old = lines[j + 1..k].join("\n");
+        let new = lines[k + 1..e].join("\n");
+        let n = text.matches(&old).count();
+        if n != 1 {
+            return (raw.to_string(), Some(format!("@REDO {num}: a correction's old text is found {n} times in script {num}, not once: '{}'", cprefix(&old, 80))));
+        }
+        text = text.replacen(&old, &new, 1);
+        j = e + 1;
+    }
+    let mut outl: Vec<String> = lines[..i].iter().map(|s| s.to_string()).collect();
+    outl.push(text);
+    outl.extend(lines[j..].iter().map(|s| s.to_string()));
+    (outl.join("\n"), None)
+}
+
+/// Keep only the newest RUNS_KEEP saved runs matching the pattern: numbered runs by name, side runs by modification time.
+pub fn prune_runs(folder: &str, pattern: &str, by_time: bool) {
+    let mut files = py_glob(&join(&[folder, pattern]));
+    if by_time {
+        let mt = |p: &String| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        files.sort_by(|a, b| mt(a).partial_cmp(&mt(b)).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b)));
+    } else {
+        files.sort();
+    }
+    let n = files.len().saturating_sub(RUNS_KEEP);
+    for stale in &files[..n] {
+        let _ = std::fs::remove_file(stale);
+    }
+}
+
+/// Keep a run's output (without its footer) for replay; only the newest RUNS_KEEP runs are kept.
+pub fn save_run(p: &Value, raw_txt: &str, body: &str) {
+    let d = runs_dir();
+    makedirs(&d);
+    let id = vtext(vget(p, "id"));
+    if truthy(vget(p, "side")) {
+        let _ = save_json(Path::new(&side_run_path(raw_txt)), &json!({"id": id, "key": payload_key(raw_txt), "output": body}));
+        prune_runs(&d, "side_*.json", true);
+        return;
+    }
+    let num = py_int(vget(p, "num"));
+    for old in py_glob(&join(&[&d, &format!("{num:06}_*.json")])) {
+        let _ = std::fs::remove_file(old);
+    }
+    static BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_-]").unwrap());
+    let name = format!("{num:06}_{}.json", BAD.replace_all(&id, "_"));
+    let _ = save_json(Path::new(&join(&[&d, &name])), &json!({"id": id, "key": payload_key(raw_txt), "output": body, "payload": raw_txt}));
+    // Comment (constraint): numbered runs and side runs are pruned separately; sorted together, every name that starts with a digit sorts before "side_" and a flood of side runs would delete all the numbered runs first, breaking @REDO and replay
+    prune_runs(&d, "[0-9]*_*.json", false);
+}
+
+pub fn find_run(num: i64) -> Option<Value> {
+    let found = py_glob(&join(&[&runs_dir(), &format!("{num:06}_*.json")]));
+    found.first().map(|f| load_json(Path::new(f), Value::Null)).filter(|v| !v.is_null())
+}
+
+pub const LOOP_AT: i64 = 3;
+
+/// True for a script that did and read nothing: no changes, no searches, no probes, no help.
+pub fn idle_script(p: &Value) -> bool {
+    let t = |k: &str| truthy(vget(p, k));
+    read_only(p) && !(t("probes") || t("xrefs") || t("greps") || t("finds") || t("list_dir") || t("list_rec") || t("helps") || t("git_status") || t("verdict_lists"))
+}
+
+/// True when a script only reads: no file, note, goal, git, undo or @RUN actions.
+pub fn read_only(p: &Value) -> bool {
+    !(changes(p) || truthy(vget(p, "runs")))
+}
+
+/// Numbering and shell from the machine-local state file; the goal from .llm_harness/goal.md, which travels with the project.
+pub fn load_state() -> Value {
+    let mut st = json!({"last_num": 0, "last_id": "", "committed_through": 0, "goal": "", "shell": ""});
+    let sp = g(&STATE_PATH);
+    let wnd = g(&WORKSPACE_NOTES_DIR);
+    if g(&MODE) == "git" && !isfile(&sp) && isfile(&join(&[&wnd, "state.json"])) {
+        carry_state(&wnd, true);
+        println!("  (carried numbering and undo history from .llm_harness/ into git mode)");
+    }
+    if let Some(o) = load_json(Path::new(&sp), json!({})).as_object() {
+        for (k, v) in o {
+            st[k] = v.clone();
+        }
+    }
+    let gp = g(&GOAL_PATH);
+    if isfile(&gp) {
+        st["goal"] = json!(read_text(&gp).unwrap_or_default().trim());
+    } else if truthy(vget(&st, "goal")) {
+        write_goal(&vtext(&st["goal"]));
+    }
+    st
+}
+
+/// Keep the pinned goal in the project tree beside notes.md, so moves, clones and pulls carry it.
+pub fn write_goal(text: &str) {
+    makedirs(&g(&WORKSPACE_NOTES_DIR));
+    let _ = std::fs::write(g(&GOAL_PATH), format!("{}\n", text.trim()));
+}
+
+/// Python's import-time @footer_rule registrations of the GOAL lines; main calls it once at startup, after register_footer_rules_r3a.
+pub fn register_footer_rules_r3b() {
+    footer_rule("GOAL", &["goal-set"], _foot_goal);
+    footer_rule("GOAL (not set)", &["goal-missing"], _foot_goal_missing);
+}
+
+pub fn _foot_goal(_why: &str) -> Value {
+    json!(format!("GOAL: {}", py_str(vget(&foot_state(), "goal"))))
+}
+
+pub fn _foot_goal_missing(_why: &str) -> Value {
+    json!("GOAL: not set -> pin the user's long-term goal with @GOAL <text> in the next script")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ops_bits() {
+        let p = json!({"ops": [], "notes": [], "scope": null, "runs": [], "role": "list", "peer": "LIST"});
+        assert!(side_allowed(&p) && read_only(&p) && idle_script(&p));
+        assert!(!read_only(&json!({"runs": ["x"], "scope": null})));
+        assert!(!side_allowed(&json!({"scope": {"aim": "x"}})));
+        assert!(!idle_script(&json!({"scope": null, "greps": ["x"]})));
+        let d = std::env::temp_dir().join(format!("r3prune-{}", super::super::util::uuid4_hex()));
+        std::fs::create_dir_all(d.join("a/b/__pycache__")).unwrap();
+        let base = d.to_string_lossy().into_owned();
+        let (gone, kept) = prune_emptied_parents(&[format!("{base}/a/b/f.txt")]);
+        assert!(kept.is_empty());
+        assert_eq!(gone[0], format!("{base}/a/b"));
+        assert!(!d.join("a").exists());
+        let _ = std::fs::remove_dir_all(&d);
+        let w = std::env::temp_dir().join(format!("r3walk-{}", super::super::util::uuid4_hex()));
+        std::fs::create_dir_all(w.join("x/y")).unwrap();
+        std::fs::write(w.join("x/y/z.txt"), "1").unwrap();
+        std::fs::write(w.join("top.txt"), "1").unwrap();
+        let n: usize = walk(&w.to_string_lossy()).iter().map(|(_, _, f)| f.len()).sum();
+        assert_eq!(n, 2);
+        let _ = std::fs::remove_dir_all(&w);
+    }
+}

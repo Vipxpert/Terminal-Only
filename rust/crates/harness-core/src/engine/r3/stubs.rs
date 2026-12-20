@@ -14,9 +14,15 @@ pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 save_trust") }
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
-pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
 
 // r1
+pub fn glob_files(pattern: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 glob_files") }
+pub fn carry_state(src: &str, with_state: bool) { unimplemented!("PORT-STUB r1 carry_state") }
+pub static TXT_OLD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_OLD"));
+pub static TXT_NEW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_NEW"));
+pub static TXT_OLD_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_OLD_MS"));
+pub static TXT_NEW_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_NEW_MS"));
+pub static END_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 END_MS"));
 /// {"scheme", "host", ...} of the remote's login, or Null.
 pub fn remote_login_info() -> Value { unimplemented!("PORT-STUB r1 remote_login_info") }
 /// (signed-in account names, the rest of Python's tuple).

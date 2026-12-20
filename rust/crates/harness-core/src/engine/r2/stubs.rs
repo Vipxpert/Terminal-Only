@@ -36,10 +36,10 @@ pub use crate::engine::r3::_wait_status;
 pub use crate::engine::r3::session_owns_advisor_scope;
 pub use crate::engine::r3::messages_path;
 pub use crate::engine::r3::_new_replies_since;
-pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
+pub use crate::engine::r3::load_state;
 pub fn trust_path() -> String { unimplemented!("PORT-STUB r3 trust_path") }
 pub fn trust_key() -> String { unimplemented!("PORT-STUB r3 trust_key") }
-pub fn idle_script(p: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 idle_script") }
+pub use crate::engine::r3::idle_script;
 pub fn agent_mode() -> bool { unimplemented!("PORT-STUB r3 agent_mode") }
 
 // r4
