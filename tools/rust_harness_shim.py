@@ -8,7 +8,9 @@ import os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-if os.environ.get("LLM_RUST_SHIM_FALLBACK") == "1":
+# Comment (invariant): the marker names the binary's process (exec keeps the shim's pid), so only a call the binary makes itself is its fallback; a harness call further down (a host the conformance check starts, a hook) inherits the marker, and with a plain "1" it was taken for a fallback and never ran
+_mark = os.environ.get("LLM_RUST_SHIM_FALLBACK", "")
+if _mark and (os.name == "nt" or _mark == str(os.getppid())):
     data = b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
     names = sorted(set(re.findall(r"(?m)^\s*(@[A-Z_]+)", data.decode("utf-8", "replace"))))
     log = os.environ.get("LLM_RUST_UNPORTED_LOG") or os.path.join(ROOT, "rust", "target", "unported.log")
@@ -31,7 +33,7 @@ if __name__ != "__main__":
 else:
     binary = os.environ.get("LLM_RUST_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness" + (".exe" if os.name == "nt" else ""))
     # Comment (decision): LLM_HARNESS_PY must name an existing file, or the binary looks for harness.py beside itself and in the home folder and silently runs Python; this file is that target, so a fallback is counted instead of passing
-    env = dict(os.environ, LLM_HARNESS_PY=os.path.abspath(__file__), LLM_RUST_SHIM_FALLBACK="1", LLM_HARNESS_SELF=os.environ.get("LLM_HARNESS_SELF") or os.path.abspath(__file__))
+    env = dict(os.environ, LLM_HARNESS_PY=os.path.abspath(__file__), LLM_RUST_SHIM_FALLBACK=str(os.getpid()), LLM_HARNESS_SELF=os.environ.get("LLM_HARNESS_SELF") or os.path.abspath(__file__))
     if os.name == "nt":
         import subprocess
         sys.exit(subprocess.call([binary] + sys.argv[1:], env=env))
