@@ -10761,6 +10761,108 @@
     "none": "no @RUN since its last edit (S-2598)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#host_cli_path\tport-r2": {
+   "path": "harness.py#host_cli_path",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; missing-program case tested",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.0202472,
+   "inventory": {
+    "harness.py#host_cli_path": "8bb6420b668441a73e90a1a832ca653c3b8bed59"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#user_path_add\tport-r2": {
+   "path": "harness.py#user_path_add",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; Windows FFI never compiled in the Linux sandbox",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.070287,
+   "inventory": {
+    "harness.py#user_path_add": "4e72f2c7ddfa6d6630cfda580f0ce3b82821e17e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#offer_claude_cli\tport-r2": {
+   "path": "harness.py#offer_claude_cli",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; untested",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.1173759,
+   "inventory": {
+    "harness.py#offer_claude_cli": "46d54ae5a042f2d7e7bb6a055979ad66aba0d46b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#swarm_hosts_setup\tport-r2": {
+   "path": "harness.py#swarm_hosts_setup",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.1657352,
+   "inventory": {
+    "harness.py#swarm_hosts_setup": "836d2863c0182172f1e7c570629e79c51fb4d9e8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#host_cli_broken\tport-r2": {
+   "path": "harness.py#host_cli_broken",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; missing-program case tested",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.2148921,
+   "inventory": {
+    "harness.py#host_cli_broken": "dcba37dd53ee6373bce65f98922ee10331321441"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#swarm_hosts_cli\tport-r2": {
+   "path": "harness.py#swarm_hosts_cli",
+   "verdict": "partial",
+   "note": "engine/r3/hostsetup.rs; untested",
+   "session": "port-r2",
+   "script": "S-2604",
+   "time": 1797739118.268057,
+   "inventory": {
+    "harness.py#swarm_hosts_cli": "bdac2e28fd3c181ccc0a955649cb0b888dcd964d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2604)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
