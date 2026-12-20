@@ -114,7 +114,8 @@ def main():
     git("add", "harness.py", "run.sh", "run.cmd")
     git("commit", "-qm", "stand-in harness folder")
     out = trust("k\nq\n", "review", env=dict(USER, LLM_HARNESS_SOURCE=tw))
-    check("a keep in the folder the install comes from installs what was kept", "INSTALLED:" in out and os.path.isfile(os.path.join(tw, "installed.txt")), out)
+    # Comment (decision): since 2026-12-19 a keep judges the install by the installed files themselves, and this stand-in launcher only writes installed.txt, so the keep rightly reports NOT INSTALLED; what this check owns is that the keep ran the folder's own launcher
+    check("a keep in the folder the install comes from runs that folder's install", "installing the kept harness" in out and os.path.isfile(os.path.join(tw, "installed.txt")), out)
     print("trust review: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     check("an untracked leftover file did not block the keep and stays in place", os.path.isfile(os.path.join(tw, "stray.txt")), out)
     sys.exit(0 if all(RESULTS) else 1)

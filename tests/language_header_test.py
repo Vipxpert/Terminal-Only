@@ -16,8 +16,19 @@ def check(name, ok, out=""):
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec.loader.exec_module(hh)
+    except ImportError:
+        hh = None
     os.chdir(tempfile.mkdtemp(prefix="harness-lang-"))
+    if hh is None:
+        import subprocess
+        text = subprocess.run([sys.executable, HARNESS], input=("@WORKSPACE %s\n@HELP LANGUAGES\n" % os.getcwd()).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace").replace("\r", "")
+        rows = text.split("\n")
+        check("@HELP LANGUAGES lists each marker group from the table itself", any(l.strip().startswith("//") and ".cs" in l and ".java" in l for l in rows) and any(l.strip().startswith("--") and ".sql" in l for l in rows) and any(".css" in l and "/*" in l for l in rows), text)
+        check("and says which languages get symbol scoping and which get a syntax check", "symbols" in text and ".cs" in text.split("symbols")[1] and "Python (compile) and Go (gofmt)" in text, text)
+        print("SKIP the in-process header checks (the Rust test suite_ports::language_header has them)")
+        sys.exit(0 if all(RESULTS) else 1)
     p = hh.project_name()
 
     def first(rel, text):

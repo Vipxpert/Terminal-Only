@@ -842,6 +842,108 @@ fn agent_restrict_console() {
     assert_eq!(got, None, "in agent mode a terminal question gets no answer at once");
 }
 
+/// tests/language_header_test.py: each language's own comment marker, below a doctype, XML declaration, PHP tag, shebang or coding line
+#[test]
+fn language_header() {
+    use crate::engine::r1::fileops::COMMENT_LINE_RE;
+    use crate::engine::r1::header::{ensure_line1_header, _PROJECT};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut p = _PROJECT.lock().unwrap();
+        p.clear();
+        p.push("p".into());
+    }
+    let first = |rel: &str, text: &str| ensure_line1_header(rel, text).0.split('\n').map(String::from).collect::<Vec<_>>();
+    for (rel, body, marker) in [("Game/Player.cs", "using System;\n", "// "), ("src/Main.java", "package app;\n", "// "), ("src/Main.kt", "fun main() {}\n", "// "), ("src/lib.rs", "fn main() {}\n", "// "), ("src/a.cpp", "#include <a>\n", "// "), ("db/q.sql", "select 1;\n", "-- ")] {
+        let l = first(rel, body);
+        assert_eq!((l[0].as_str(), l[1].as_str()), (format!("{marker}/p/{rel}").as_str(), body.trim_end_matches('\n')), "{rel} gets the header with its own marker");
+    }
+    assert_eq!(first("site.css", "body {}\n")[0], "/* /p/site.css */", "CSS gets a block-comment header");
+    let l = first("web/index.html", "<!DOCTYPE html>\n<html></html>\n");
+    assert!(l[0].to_lowercase().starts_with("<!doctype") && l[1] == "<!-- /p/web/index.html -->", "HTML keeps its doctype first: {l:?}");
+    let l = first("conf/app.xml", "<?xml version=\"1.0\"?>\n<a/>\n");
+    assert!(l[0].starts_with("<?xml") && l[1] == "<!-- /p/conf/app.xml -->", "XML keeps its declaration first: {l:?}");
+    let l = first("web/page.php", "<?php\necho 1;\n");
+    assert!(l[0] == "<?php" && l[1] == "// /p/web/page.php", "PHP gets the header below its opening tag: {l:?}");
+    assert_eq!(ensure_line1_header("web/plain.php", "<html>text</html>\n"), ("<html>text</html>\n".into(), "N/A"), "a PHP file that starts with plain text is left alone");
+    let once = ensure_line1_header("Game/Player.cs", "using System;\n").0;
+    let twice = ensure_line1_header("Game/Player.cs", &once);
+    assert!(twice.0 == once && twice.0.matches("/p/Game/Player.cs").count() == 1 && twice.1 == "Valid", "running again keeps exactly one header");
+    let l = first("tool.py", "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nprint(1)\n");
+    assert!(l[0].starts_with("#!") && l[1].contains("coding") && l[2] == "# /p/tool.py", "Python puts the header below the shebang and coding line: {l:?}");
+    assert_eq!(ensure_line1_header("data.json", "{\"a\": 1}\n"), ("{\"a\": 1}\n".into(), "N/A"), "JSON takes no comment");
+    for s in ["// Comment (decision): x", "    # Comment: y", "/* Comment: z */", "<!-- Comment (order): w -->", "-- Comment: q"] {
+        assert!(COMMENT_LINE_RE.is_match(s), "the Comment convention is recognised: {s}");
+    }
+    for s in ["// a plain comment", "# comment-like text", "int comments = 1;", "--i;"] {
+        assert!(!COMMENT_LINE_RE.is_match(s), "not mistaken for a Comment line: {s}");
+    }
+}
+
+/// tests/checkpoint_return_test.py: a review answered on another branch switches to the checkpoint only when nothing would come along; a network drive's mode-only changes stop mode tracking
+#[test]
+fn checkpoint_return_switch() {
+    use crate::engine::r3::keep::checkpoint_return;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let home = std::env::temp_dir().join(format!("cpr-home-{}", std::process::id()));
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("LLM_HARNESS_HOME", &home);
+        for (k, v) in [("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"), ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t"), ("LLM_HARNESS_DESK_NETWORK", "0")] {
+            std::env::set_var(k, v);
+        }
+    }
+    let git = |a: &[&str]| String::from_utf8_lossy(&std::process::Command::new("git").args(a).output().unwrap().stdout).trim().to_string();
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let repo = || {
+        let d = std::env::temp_dir().join(format!("cpr-{}-{}", std::process::id(), n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::env::set_current_dir(&d).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "core.fileMode", "true"]);
+        std::fs::write("run.sh", "echo hi\n").unwrap();
+        git(&["update-index", "--add", "--chmod=+x", "run.sh"]);
+        git(&["commit", "-q", "-m", "start"]);
+        git(&["branch", "trust/a"]);
+        git(&["checkout", "-q", "-b", "trust/b"]);
+    };
+    let here = || git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    repo();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions("run.sh", std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let ok = checkpoint_return("trust/b", "trust/a");
+    let at = here();
+    let other = git(&["rev-parse", "--verify", "--quiet", "trust/b"]);
+    repo();
+    std::fs::write("run.sh", "echo hi\necho more\n").unwrap();
+    let dirty = checkpoint_return("trust/b", "trust/a");
+    let dirty_at = here();
+    // Comment (constraint): the branch records run.sh as executable and the file on disk is not (a fresh write on Unix, no executable bit on Windows), so the two differ in mode only
+    repo();
+    let mode_local = checkpoint_return("trust/b", "trust/a");
+    let mode_local_at = here();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_DESK_NETWORK", "1") };
+    let mode_net = checkpoint_return("trust/b", "trust/a");
+    let (net_at, fm) = (here(), git(&["config", "core.fileMode"]));
+    std::env::set_current_dir(&back).unwrap();
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::remove_var("LLM_HARNESS_DESK_NETWORK");
+        std::env::remove_var("LLM_HARNESS_HOME");
+    }
+    assert!(ok && at == "trust/a", "a clean project on another branch switches to the checkpoint branch: {at}");
+    assert!(!other.is_empty(), "and the other branch stays");
+    assert!(!dirty && dirty_at == "trust/b", "an uncommitted change refuses the switch: {dirty_at}");
+    assert!(!mode_local && mode_local_at == "trust/b", "a mode-only change on a local drive still refuses: {mode_local_at}");
+    assert!(mode_net && net_at == "trust/a" && fm == "false", "on a network drive a mode-only change stops mode tracking and switches: {net_at} {fm}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
