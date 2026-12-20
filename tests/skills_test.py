@@ -60,8 +60,34 @@ def approve(ws, env, what, answer="y"):
         os.chdir(old)
         os.environ.clear()
         os.environ.update(saved)
-        print("SKIP skills in-process approval checks (the Rust test suite_ports_skills::skills_suite has these checks)")
-        sys.exit(0 if all(RESULTS) else 1)
+        if os.name == "nt":
+            print("SKIP skills in-process approval checks (no POSIX pseudo-terminal on Windows; the Rust test suite_ports_skills::skills_suite has these checks)")
+            sys.exit(0 if all(RESULTS) else 1)
+        # Comment (constraint): the Rust engine has no Python module to call, and approval is only ever typed at the owner's terminal, so the owner's own '--skills <folder> approve <what>' runs in a pseudo-terminal and answers at the (y/N) prompt
+        import pty, select, time
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(ws)
+            os.execve(sys.executable, [sys.executable, HARNESS, "--skills", ws, "approve", what], env)
+        out, sent, end = b"", False, time.time() + 60
+        try:
+            while time.time() < end:
+                if not select.select([fd], [], [], 0.5)[0]:
+                    continue
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+                if not sent and b"(y/N)" in out:
+                    os.write(fd, (answer + "\n").encode("utf-8"))
+                    sent = True
+        finally:
+            os.close(fd)
+        _, status = os.waitpid(pid, 0)
+        return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace").replace("\r", "")
     hh.skill_answer = lambda names: answer
     buf = io.StringIO()
     try:
