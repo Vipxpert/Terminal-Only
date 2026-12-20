@@ -31,9 +31,8 @@ pub fn compact_mode_info() -> (String, String, bool) {
     if host.is_empty() {
         return ("anchor".into(), String::new(), true);
     }
-    // Comment (workaround): Python read knowledge/compactor.txt beside its own file; the Rust program reads it beside its executable
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
-    let text = std::fs::read_to_string(join(&[&exe_dir, "knowledge", "compactor.txt"])).unwrap_or_default();
+    // Comment (workaround): Python read knowledge/compactor.txt beside its own file; the Rust program reads it in the folder its rules come from (RULES_DIR: beside the harness, or the repository root for a development build), since beside the bare executable no knowledge folder sits, and every chat got anchor mode
+    let text = std::fs::read_to_string(join(&[&crate::engine::r1::consts::RULES_DIR, "knowledge", "compactor.txt"])).unwrap_or_default();
     let hrx = Regex::new(r"(?m)^host:\s*(\S+)").unwrap();
     let mrx = Regex::new(r"(?m)^mode:\s*(\w+)").unwrap();
     for block in Regex::new(r"(?m)^## ").unwrap().split(&text).skip(1) {

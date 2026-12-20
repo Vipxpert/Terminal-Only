@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): the Rust engine reads the compactor knowledge from the harness's own folder, so a claude.ai chat gets proof mode as with harness.py instead of anchor mode.
+
 - fix(engine): the Rust engine's CI wait asks GitHub's API through curl when gh is missing, instead of stopping with an unported request; the sign-in goes to curl on stdin, never on its command line.
 
 - fix(engine): a trusted chat's '@DESK --recommend' is saved before its commit queues the --trust review, so the review opens in the desk tab with the recommendation already under its keys instead of filling it in later.
