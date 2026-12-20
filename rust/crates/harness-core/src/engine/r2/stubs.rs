@@ -65,7 +65,7 @@ pub fn read_text(path: &str) -> std::io::Result<String> { unimplemented!("PORT-S
 pub static GOAL_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GOAL_PATH"));
 
 // r3 (more)
-pub fn evidence_text(e: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 evidence_text") }
+pub use crate::engine::r3::evidence_text;
 pub static GLOSSARY: LazyLock<serde_json::Value> = LazyLock::new(|| unimplemented!("PORT-STUB r3 GLOSSARY"));
 pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 session_role") }
 

@@ -12,7 +12,6 @@ pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PO
 pub fn sandbox_start(image: &str) -> Option<String> { unimplemented!("PORT-STUB r3 sandbox_start") }
 pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 save_trust") }
-pub fn check_evidence(session: &str) -> Value { unimplemented!("PORT-STUB r3 check_evidence") }
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
 pub fn brief_gaps(brief: &str) -> Vec<String> { unimplemented!("PORT-STUB r3 brief_gaps") }
