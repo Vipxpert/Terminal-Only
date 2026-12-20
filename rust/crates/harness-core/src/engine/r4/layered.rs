@@ -89,8 +89,8 @@ pub fn layer_rule_applies(rule: &Value) -> bool {
         Some(m) => session_roles(&rec, Some(&reg), Some(m)).into_iter().collect(),
         None => ["worker", "advisor"].iter().map(|s| s.to_string()).collect(),
     };
-    // Comment (workaround): harness.py never defines GIT_MODE, so a 'git' or 'nogit' audience or requirement raises NameError there; the port keeps that until the leader settles it
-    let git_mode = || -> bool { panic!("NameError: name 'GIT_MODE' is not defined") };
+    // Comment (decision): harness.py raises NameError here (GIT_MODE never defined); the port answers from the workspace git mode
+    let git_mode = || -> bool { crate::engine::r1::gv(&crate::engine::r1::MODE) == "git" };
     for a in py_iter(rule.get("for")) {
         let a = a.as_str().unwrap_or("");
         if ["worker", "advisor", "leader"].contains(&a) && !roles.contains(a) {

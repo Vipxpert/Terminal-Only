@@ -62,10 +62,10 @@ pub fn expanded_rules(rules_text: Option<&str>) -> Vec<(String, String)> {
 }
 
 /// @RULE_EXPAND, @RULE_DISCARD, @RULE_GO and @RULES: this session's expandable rules, each change with its reason, and the rules of its layered skills.
-pub fn execute_rule_op(op: &Value, snap: Option<&Value>) {
+pub fn execute_rule_op(op: &Value, snap: Option<&super::layer_print::WaitingSnapshot>) {
     let action = op["action"].as_str().unwrap_or("");
     if action == "rule_go" {
-        return execute_rule_go(op, snap);
+        return super::layer_print::execute_rule_go(op, snap);
     }
     let cat = rule_catalog(None);
     if action == "rules" {

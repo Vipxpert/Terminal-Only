@@ -5,9 +5,24 @@
 pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, enter_workspace, host_session_id, print, scope_path_covers, sessions_path, state_lock, CURRENT_SESSION, INSPECT_DIR};
 pub(crate) use super::rule_ops::{install_stale, layer_brief_reason, layer_signal_reason};
 
-// Comment: harness.py L21664 (r4, not ported yet)
-pub fn execute_rule_go(_op: &Value, _snap: Option<&Value>) {
-    unimplemented!("PORT-STUB r4 execute_rule_go")
+// Comment: harness.py L15888 (r3)
+pub fn working_set_add(_kind: &str, _names: &[String]) {
+    unimplemented!("PORT-STUB r3 working_set_add")
+}
+
+// Comment: harness.py L22342 (r4, not ported yet); the note's layered rule, None when no note matches
+pub fn note_rule_find(_want: &str) -> Option<Value> {
+    unimplemented!("PORT-STUB r4 note_rule_find")
+}
+
+// Comment: harness.py L24173 (r4, not ported yet)
+pub fn print_named_syntax(_text: &str, _shell: Option<&str>) {
+    unimplemented!("PORT-STUB r4 print_named_syntax")
+}
+
+// Comment: harness.py L24195 (r4, not ported yet)
+pub fn print_case(_name: &str, _shell: Option<&str>) {
+    unimplemented!("PORT-STUB r4 print_case")
 }
 
 // Comment: harness.py L23806 (r4, not ported yet); this session's tags, kept by kind
