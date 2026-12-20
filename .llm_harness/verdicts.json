@@ -9486,6 +9486,108 @@
     "none": "no @RUN since its last edit (S-2545)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#estimate_tokens\tport-r2": {
+   "path": "harness.py#estimate_tokens",
+   "verdict": "ported",
+   "note": "engine/r3/tokens.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738121.8796186,
+   "inventory": {
+    "harness.py#estimate_tokens": "de6dd0fb266cf13660a625c35f323451d1c38186"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#usable_accounts\tport-r2": {
+   "path": "harness.py#usable_accounts",
+   "verdict": "ported",
+   "note": "engine/r3/tokens.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738121.9104476,
+   "inventory": {
+    "harness.py#usable_accounts": "4c385a59edba9785ace30ad8f97a309e5b00c617"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#token_bucket_key\tport-r2": {
+   "path": "harness.py#token_bucket_key",
+   "verdict": "partial",
+   "note": "engine/r3/tokens.rs; untested (r1 stubs)",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738121.9416525,
+   "inventory": {
+    "harness.py#token_bucket_key": "847a56785c5403ba535a78d3a9a3992355224c3d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_normalize_tokens_doc\tport-r2": {
+   "path": "harness.py#_normalize_tokens_doc",
+   "verdict": "ported",
+   "note": "engine/r3/tokens.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738121.9719534,
+   "inventory": {
+    "harness.py#_normalize_tokens_doc": "e6f7bbabcb93d6528239dcc6be0c9029c423073c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#record_copied_tokens\tport-r2": {
+   "path": "harness.py#record_copied_tokens",
+   "verdict": "partial",
+   "note": "engine/r3/tokens.rs; untested",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738122.0012681,
+   "inventory": {
+    "harness.py#record_copied_tokens": "f6828286ae60b164406fa80b470457232af4b240"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#lock_holders\tport-r2": {
+   "path": "harness.py#lock_holders",
+   "verdict": "partial",
+   "note": "engine/r3/tokens.rs; no psutil, always []",
+   "session": "port-r2",
+   "script": "S-2549",
+   "time": 1797738122.0334213,
+   "inventory": {
+    "harness.py#lock_holders": "15ed6c77065074e5cac2788788baa721e720b494"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2549)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
