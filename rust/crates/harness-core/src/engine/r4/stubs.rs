@@ -225,3 +225,18 @@ pub fn kb_hint_state() -> Value {
 pub fn install_source() -> String {
     unimplemented!("PORT-STUB r4 install_source")
 }
+
+// Comment: harness.py L16509 (r3)
+pub fn session_roles(_rec: &Value, _reg: Option<&Value>, _name: Option<&str>) -> Vec<String> {
+    unimplemented!("PORT-STUB r3 session_roles")
+}
+
+// Comment: harness.py L23097 (r4, not ported yet); [0] is the set of official tags
+pub fn tag_registry() -> (std::collections::BTreeSet<String>, Value) {
+    unimplemented!("PORT-STUB r4 tag_registry")
+}
+
+// Comment: harness.py L24107 (r4, not ported yet); each case's name first
+pub fn l1_cases(_rules_text: Option<&str>) -> Vec<Vec<String>> {
+    unimplemented!("PORT-STUB r4 l1_cases")
+}

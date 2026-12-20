@@ -5,7 +5,10 @@
 
 - signals.rs: L20255-20683 (open_ledgers, brief_reason, rule_catalog, CONTEXT_FORMAT, the signal table with every _sig_ check, trust_record, harness_owner, _foot_listen, _foot_woke; LISTEN and WOKE registered in r1's FOOTER_RULES)
 
+- layered.rs: L20685-20960 (LAYER_AUDIENCES, LAYER_GO, LAYER_ASPECTS, LAYER_TARGET_RE, layer_signal_known, layer_rule_applies, LAYER_REST_MAX, LAYER_REST_HOW, layer_rest_text, layer_rest_problem, layer_rule_check, layer_skill_check, layer_pos_new, layer_view, layer_move, layer_step, layer_brief_rule; py_repr/py_str helpers)
+
 ## Uncertain
+- harness.py never defines GIT_MODE, so layer_rule_applies raises NameError on a 'git'/'nogit' audience or requirement; the port panics the same way (reported to the leader).
 - The signal table is a LazyLock built by signal_section/signal (Python fills dicts at import); LAYER_SIGNALS is an ordered Vec, SIGNAL_GROUP holds Option<section>.
 - r4/stubs.rs holds PORT-STUB r4 stand-ins for install_stale, layer_signal_reason, kb_hint_state and install_source until those later r4 sections are ported.
 - codex_mcp_ids reads [mcp_servers.<id>] headers and [mcp_servers] keys by hand, and trim_toml does not parse its result back (no TOML crate allowed); Python uses tomllib for both.
