@@ -176,7 +176,7 @@ pub fn recent_harness_writes(since: f64) -> HashMap<String, HashSet<String>> {
 }
 
 // Comment (constraint): Python's errno 13 (EACCES) and 22 (EINVAL); on Windows they come from these winerror codes (access denied, sharing and lock violations, invalid parameter)
-fn transient_write_error(e: &std::io::Error) -> bool {
+pub(crate) fn transient_write_error(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(13) | Some(22)) || (cfg!(windows) && matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33) | Some(87)))
 }
 

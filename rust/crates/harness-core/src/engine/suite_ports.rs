@@ -17,6 +17,87 @@ fn rules_text() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).expect("workflow_commands.txt beside the repository root")
 }
 
+/// tests/run_bash_test.py (the Windows-only pick of bash runs only where harness.py's suite runs on Windows)
+#[test]
+fn run_bash() {
+    use crate::engine::r1::run::wsl_launcher;
+    assert!(wsl_launcher(Some(r"C:\Windows\System32\bash.exe")), "WSL's System32 launcher is recognized");
+    assert!(wsl_launcher(Some("C:/Users/a/AppData/Local/Microsoft/WindowsApps/bash.exe")), "WSL's WindowsApps alias is recognized");
+    assert!(!wsl_launcher(Some(r"C:\Program Files\Git\bin\bash.exe")), "Git Bash is not taken for WSL");
+}
+
+/// tests/write_retry_test.py: a held file (EINVAL, EACCES) is retried, a full disk is not
+#[test]
+fn write_retry() {
+    use crate::engine::r1::io::{transient_write_error, write_bytes};
+    assert!(transient_write_error(&std::io::Error::from_raw_os_error(22)), "EINVAL from a file held for a moment is retried");
+    assert!(transient_write_error(&std::io::Error::from_raw_os_error(13)), "EACCES the same");
+    assert!(!transient_write_error(&std::io::Error::from_raw_os_error(28)), "ENOSPC fails at once");
+    let dir = std::env::temp_dir().join(format!("harness-retry-{}", std::process::id()));
+    let target = dir.join("f.txt");
+    write_bytes(target.to_str().unwrap(), b"done\n").expect("a plain write succeeds");
+    assert_eq!(std::fs::read(&target).unwrap(), b"done\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// tests/json_atomic_test.py: a reader never sees a state file empty or half-written, and no temp file is left
+#[test]
+fn json_atomic() {
+    use crate::engine::common::{load_json, save_json_raw};
+    use serde_json::{json, Map, Value};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let dir = std::env::temp_dir().join(format!("harness-atomic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.json");
+    let mut big = Map::new();
+    for i in 0..400 {
+        big.insert(format!("session{i}"), json!({"aim": "an aim that is long enough to make the file big ".repeat(4), "n": i}));
+    }
+    let big = Value::Object(big);
+    save_json_raw(&path, &big).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (p2, s2) = (path.clone(), stop.clone());
+    let reader = std::thread::spawn(move || {
+        let mut bad = vec![];
+        while !s2.load(Ordering::SeqCst) {
+            let got = load_json(&p2, Value::Null);
+            if got.as_object().map_or(true, |o| o.len() != 400) {
+                bad.push(got.as_object().map(|o| o.len()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        bad
+    });
+    for _ in 0..300 {
+        save_json_raw(&path, &big).unwrap();
+    }
+    stop.store(true, Ordering::SeqCst);
+    let bad = reader.join().unwrap();
+    assert!(bad.is_empty(), "a reader never sees a state file empty or half-written: {} bad reads, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
+    let left: Vec<String> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
+    assert!(left.is_empty(), "no temp files are left behind: {left:?}");
+    assert_eq!(load_json(&dir.join("missing.json"), json!("none")), json!("none"), "a file that really is missing gives the default at once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// tests/note_when_test.py (the footer half runs the program)
+#[test]
+fn note_when() {
+    use crate::engine::r4::layered::{layer_rule_check, layer_step};
+    use crate::engine::r4::notes::note_rule;
+    use serde_json::json;
+    let r = note_rule(&json!({"id": "N9", "text": "(when: ledger, dirty) SHORT || LONG"}));
+    let (pos, _) = layer_step(&r, None, &[], None);
+    assert_eq!(pos["at"], "waiting", "a conditioned note waits while none of its signals holds: {pos}");
+    let (pos, fired) = layer_step(&r, Some(&pos), &["dirty".to_string()], None);
+    assert!(pos["at"] == "brief" && fired.is_some(), "a signal opens it at its brief: {pos}");
+    let (pos, _) = layer_step(&r, Some(&pos), &[], None);
+    assert_eq!(pos["at"], "waiting", "it goes back to waiting once none holds: {pos}");
+    let problems = layer_rule_check(&r, "note N9");
+    assert!(problems.is_empty(), "its rule passes the layered rule checks: {problems:?}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
