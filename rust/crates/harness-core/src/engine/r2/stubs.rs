@@ -31,11 +31,9 @@ pub fn ctx(kind: &str, item: &str, status: &str, reason: &str) { unimplemented!(
 // r3
 pub use crate::engine::r3::_format_wait_requirements;
 pub use crate::engine::r3::gloss_due;
-pub fn session_is_watch_advisor(rec: &serde_json::Value) -> bool { unimplemented!("PORT-STUB r3 session_is_watch_advisor") }
-pub fn session_roles(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Vec<String> { unimplemented!("PORT-STUB r3 session_roles") }
-pub fn session_has_advisor(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_has_advisor") }
+pub use crate::engine::r3::{session_has_advisor, session_is_watch_advisor, session_roles};
 pub use crate::engine::r3::_wait_status;
-pub fn session_owns_advisor_scope(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> bool { unimplemented!("PORT-STUB r3 session_owns_advisor_scope") }
+pub use crate::engine::r3::session_owns_advisor_scope;
 pub use crate::engine::r3::messages_path;
 pub use crate::engine::r3::_new_replies_since;
 pub fn load_state() -> serde_json::Value { unimplemented!("PORT-STUB r3 load_state") }
@@ -67,7 +65,7 @@ pub static GOAL_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!(
 // r3 (more)
 pub use crate::engine::r3::evidence_text;
 pub use crate::engine::r3::GLOSSARY;
-pub fn session_role(rec: &serde_json::Value) -> String { unimplemented!("PORT-STUB r3 session_role") }
+pub use crate::engine::r3::session_role;
 
 // r2 pending (desk, harness.py 9841-12263)
 
@@ -107,8 +105,7 @@ pub use crate::engine::r3::{_peer_alias_for_ws, mark_peer_message_delivered};
 pub static CURRENT_SCRIPT: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 CURRENT_SCRIPT"));
 pub static FAIL_KINDS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 FAIL_KINDS"));
 pub use crate::engine::r3::{release_unfinished, swarm_close};
-pub fn session_write_limit(rec: &serde_json::Value, reg: Option<&serde_json::Value>, name: Option<&str>) -> Option<Vec<String>> { unimplemented!("PORT-STUB r3 session_write_limit") }
-pub fn outside_paths(paths: &[String], allowed: Option<&[String]>) -> Vec<String> { unimplemented!("PORT-STUB r3 outside_paths") }
+pub use crate::engine::r3::{outside_paths, session_write_limit};
 // Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time (OutputTee, redirect_stdout), so ported code prints only through print / write_out and captures with push_capture / pop_capture; these stand-ins work (stdout, or the innermost capture) until engine::common's land at merge
 thread_local! {
     static CAPTURES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };

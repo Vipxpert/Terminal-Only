@@ -17,18 +17,10 @@ pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") 
 pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
 
 // r1
+pub static RULES_PATH: std::sync::LazyLock<std::sync::Mutex<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 RULES_PATH"));
 pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 /// (rc, upstream ref, stderr), as Python's upstream_ref().
 pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
-/// (name, limit, blurb) per role.
-pub fn l1_roles(rules_text: Option<&str>) -> Vec<(String, Value, String)> { unimplemented!("PORT-STUB r3 l1_roles") }
-/// (role, role set, worker limit, lens info).
-pub fn parse_role_spec(spec: &str, roles_map: Option<&Value>) -> (Option<String>, Value, Option<i64>, Option<Vec<Value>>) { unimplemented!("PORT-STUB r3 parse_role_spec") }
-/// (watch only, advisor domain).
-pub fn role_spec_flags(spec: &str) -> (bool, String) { unimplemented!("PORT-STUB r3 role_spec_flags") }
-/// roles: {name: [limit, blurb]}.
-pub fn role_problem(reg: &Value, name: &str, rec: &Value, want: &str, roles: &Value, role_set: &Value, worker_limit: Option<i64>, watch_only: bool, domain: &str) -> Option<String> { unimplemented!("PORT-STUB r3 role_problem") }
-pub fn role_grant_problem(reg: &Value, me: &str, role: &str, own: bool, role_set: &Value) -> Option<String> { unimplemented!("PORT-STUB r3 role_grant_problem") }
 pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installed") }
 pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 

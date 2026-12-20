@@ -116,7 +116,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         run_host = parts.pop().unwrap().split_whitespace().nth(1).map(|h| h.to_lowercase());
     }
     // Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
-    let (mut role, mut role_set, mut worker_limit, mut territory, mut raw_role, mut lens_info, mut watch_only, mut adv_domain): (Option<String>, Value, Option<i64>, Vec<String>, Option<String>, Option<Vec<Value>>, bool, String) = (None, Value::Null, None, vec![], None, None, false, String::new());
+    let (mut role, mut role_set, mut worker_limit, mut territory, mut raw_role, mut lens_info, mut watch_only, mut adv_domain): (Option<String>, Value, Option<Vec<String>>, Vec<String>, Option<String>, Option<(String, String, String, String)>, bool, String) = (None, Value::Null, None, vec![], None, None, false, String::new());
     if let Some(m) = parts.first().and_then(|p| ROLE_PART.captures(p)).map(|c| (c[1].to_string(), c[2].to_lowercase(), c.get(3).map(|x| x.as_str().to_string()))) {
         parts[0] = m.0;
         territory = path_list(&m.2.unwrap_or_default());
@@ -140,12 +140,12 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     if let Some(raw) = &raw_role {
         let roles: serde_json::Map<String, Value> = l1_roles(None).into_iter().map(|(n, lim, b)| (n, json!([lim, b]))).collect();
         let mut cand = json!({"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set, "advisor_watch": watch_only, "advisor_domain": adv_domain});
-        if let Some(l) = worker_limit {
+        if let Some(l) = &worker_limit {
             cand["worker_limit"] = json!(l);
         }
         let problem = match &role {
             None => Some(format!("no role named {raw} (roles: {})", roles.keys().cloned().collect::<Vec<_>>().join(", "))),
-            Some(r) => role_grant_problem(reg, me, r, false, &role_set).or_else(|| role_problem(reg, &name, &cand, r, &Value::Object(roles.clone()), &role_set, worker_limit, watch_only, &adv_domain)),
+            Some(r) => role_grant_problem(reg, me, r, false, &role_set).or_else(|| role_problem(reg, &name, &cand, r, &Value::Object(roles.clone()), &role_set, worker_limit.as_deref(), watch_only, &adv_domain)),
         };
         if let Some(p) = problem {
             println!("  [SESSION REFUSED] {name} was not created: {p}");
@@ -174,7 +174,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         if !territory.is_empty() {
             rec["territory"] = json!(territory);
         }
-        if let Some(l) = worker_limit {
+        if let Some(l) = &worker_limit {
             rec["worker_limit"] = json!(l);
         }
         if watch_only {
@@ -183,8 +183,8 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         if !adv_domain.is_empty() {
             rec["advisor_domain"] = json!(adv_domain);
         }
-        if let Some(l) = lens_info.as_ref().and_then(|l| l.first()) {
-            rec["lens"] = l.clone();
+        if let Some(l) = &lens_info {
+            rec["lens"] = json!(l.0);
         }
     }
     if !paths.is_empty() {

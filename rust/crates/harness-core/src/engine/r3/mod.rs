@@ -49,3 +49,5 @@ pub mod switches;
 pub use switches::*;
 pub mod loans;
 pub use loans::*;
+pub mod roles;
+pub use roles::*;
