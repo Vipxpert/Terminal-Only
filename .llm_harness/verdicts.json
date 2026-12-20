@@ -12760,6 +12760,74 @@
     "none": "no @RUN since its last edit (S-2736)"
    },
    "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#main\tport-r2": {
+   "path": "harness.py#main",
+   "verdict": "partial",
+   "note": "r4b/mainrun.rs, split into main_run/script_run/script_number/script_body/script_reads; OutputTee and many r1/r4 callees are stubs; sys.exit becomes a return code plus SYS_EXIT",
+   "session": "port-r2",
+   "script": "S-2752",
+   "time": 1797760593.8653426,
+   "inventory": {
+    "harness.py#main": "f0a085fb059c58c387653d72f66c0f8418561289"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2752)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#footer_profile_text\tport-r2": {
+   "path": "harness.py#footer_profile_text",
+   "verdict": "partial",
+   "note": "r4b/mainrun.rs: formats (cumtime, label, calls) rows; Rust has no cProfile, so the rows come from the caller",
+   "session": "port-r2",
+   "script": "S-2752",
+   "time": 1797760593.8994079,
+   "inventory": {
+    "harness.py#footer_profile_text": "98fd8db35c6589bef358280a9f5f44d7673ce90b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2752)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#process_started\tport-r2": {
+   "path": "harness.py#process_started",
+   "verdict": "ported",
+   "note": "r4b/mainrun.rs: GetProcessTimes through direct kernel32 FFI; None off Windows",
+   "session": "port-r2",
+   "script": "S-2752",
+   "time": 1797760593.9324362,
+   "inventory": {
+    "harness.py#process_started": "7e8edd4ba321285a2083d2ad5c8f5cb0966e1d66"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2752)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#run_timing_log\tport-r2": {
+   "path": "harness.py#run_timing_log",
+   "verdict": "ported",
+   "note": "r4b/mainrun.rs, tested (no log without the worker or timing env)",
+   "session": "port-r2",
+   "script": "S-2752",
+   "time": 1797760593.965147,
+   "inventory": {
+    "harness.py#run_timing_log": "85f2f3f8e2575a6136d0aad0ba7038eeb2f6dc70"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2752)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
   }
  },
  "campaigns": {
