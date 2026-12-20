@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): a script with no @SESSION line no longer registers a session named None in the Rust engine, which made the next chat's @GIT_PULL, @GIT_MERGE and branch work refuse with 'other chats are active (None)'.
+
 - feat(engine): the four ported ranges of harness.py build as one Rust engine: every range's stand-ins are re-exports of the owning range's real function (thin adapters where a range was written against Python's shapes), one copy each of the case index and the tokens merge, and the output tee (r1 OutputTee) is wired to the shared print layer, so a run's output is copied, held and paged as in Python; all 143 engine unit tests pass.
 
 - fix(engine): the session tree page is built with LF line ends on a Windows checkout too, as Python's template is; a development build of the Rust engine finds workflow_commands.txt and the knowledge library in the repository root, so it prints the standing rules.

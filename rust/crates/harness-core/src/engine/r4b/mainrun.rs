@@ -12,6 +12,12 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Read};
 use std::path::Path;
+
+/// The script's @SESSION name, '' when it has none (Python's P["session"] is None there and reads false).
+// Comment (invariant): py_str turns a missing session into the text 'None', which registered a session named None and refused the next chat's @GIT_PULL with 'other chats are active (None)'
+fn session_of(p: &Value) -> String {
+    vget(p, "session").as_str().unwrap_or("").to_string()
+}
 use std::sync::Mutex;
 
 // Comment: harness.py sets TRUSTED through globals() in main (L26048) and reads it with globals().get, so it starts unset (Null)
@@ -284,7 +290,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     let mut state = load_state();
     // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
     review_wait();
-    let session = py_str(vget(&p, "session"));
+    let session = session_of(&p);
     let trusted = trust_for(&session);
     *TRUSTED.lock().unwrap() = trusted.clone();
     // Comment (decision): in agent mode the AI may inspect and plan but never apply code changes; the user pastes the script in their own terminal, where it runs as the user and applies; the one exception is the chat the user trusted at their terminal (--trust), so they can drive it from another device
@@ -436,7 +442,7 @@ const REPLAY_AI: &str = "already ran and this paste is identical, so nothing was
 fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value, trusted: Value, t_start: f64) -> Result<i32, String> {
     let start = tee_text().map(|s| s.len()).unwrap_or(0);
     let (mut rerun, mut assigned) = (false, false);
-    let session = py_str(vget(&p, "session"));
+    let session = session_of(&p);
     let sess_opt = if session.is_empty() { None } else { Some(session.as_str()) };
     if t(&p, "repeatable") && (!vget(&p, "num").is_null() || !side_allowed(&p)) {
         println!("  [REFUSED] a @REPEATABLE script has no number and may only read, search and @RUN, so running it again can never change files twice. Nothing was run.");
@@ -540,7 +546,7 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
 
 /// The part of main that runs a numbered (or side) script's directives, edits, git work, runs and reads, then prints the footer.
 fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, trusted: Value, t_start: f64, start: usize) -> Result<i32, String> {
-    let session = py_str(vget(&p, "session"));
+    let session = session_of(&p);
     let sess_opt = if session.is_empty() { None } else { Some(session.as_str()) };
     if !session.is_empty() {
         let known: Vec<&str> = DIRECTIVES.split_whitespace().collect();
@@ -812,7 +818,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     if t(&p, "git") && !others {
         println!("\n  -> this script only did git work: put the next known change, test or probe in the same script as the commit, so no turn is spent on git alone.");
     }
-    let session = py_str(vget(&p, "session"));
+    let session = session_of(&p);
     announce_scope_changes(&session, !(t(&p, "side") || t(&p, "repeatable")))?;
     print_sessions(if session.is_empty() { None } else { Some(&session) }, false);
     let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
