@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/roledirs.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/roledirs.rs
 // harness.py 16749-16933: @ROLE and --session-role, @TAKEOVER, @STEWARD and --merge.
 
 use super::stubs::*;
@@ -189,27 +189,27 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
     let src = clean(&vtext(vget(p, "takeover")));
     let me = vtext(vget(p, "session"));
     if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) || me.is_empty() {
-        println!("  [TAKEOVER REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
+        crate::engine::common::print("  [TAKEOVER REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
         return Ok(());
     }
     let reg = load_json(Path::new(&sessions_path()), json!({}));
     if src.is_empty() || src == me || reg.get(&src).is_none() {
         let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
         names.sort();
-        println!("  [TAKEOVER REFUSED] expected @TAKEOVER <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+        crate::engine::common::print(&format!("  [TAKEOVER REFUSED] expected @TAKEOVER <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
         return Ok(());
     }
     let when = ago_text(py_float(vget(&reg[&src], "last_active")));
     // Comment (decision): a script can ask but never decide: another chat's work moves only on the user's own answer at the terminal, so no terminal means no change
     let Some(ans) = ask_console(&format!("\nSession {me} asks to take over what session {src} holds (its write scope, grants, notes, verdicts and unread messages; {src} was last active {when}).\n  What this is: a take-over moves everything that other chat holds (its claimed files, notes, messages) to this chat, so this chat continues its work; use it when that chat is finished or lost.\n  If you agree: the other session is merged into this one and its work is now this chat's.\nPress Enter to agree, or type n to leave it as it is: "), true) else {
-        println!("  [TAKEOVER NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+        crate::engine::common::print("  [TAKEOVER NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
         return Ok(());
     };
     if yes(&ans) {
         merge_sessions(&src, &me)?;
-        println!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)");
+        crate::engine::common::print(&format!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)"));
     } else {
-        println!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work");
+        crate::engine::common::print(&format!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work"));
     }
     Ok(())
 }
