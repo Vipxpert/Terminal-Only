@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskopen.rs
+// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/deskopen.rs
 // harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
 
 use super::desk::*;
@@ -55,7 +55,7 @@ pub fn desk_queue_review() -> Option<Value> {
         Some(i) => i,
         None => {
             let i = desk_cmd_item(&session, &ws, &json!(["--trust", "review"]), "--trust review");
-            println!("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat {session}'; it shows every commit made until the user answers it, so never send one yourself; the '@DESK --recommend' of this script shows under its keys");
+            print(&format!("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat {session}'; it shows every commit made until the user answers it, so never send one yourself; the '@DESK --recommend' of this script shows under its keys"));
             i
         }
     };
@@ -72,13 +72,12 @@ pub fn desk_crash_show(session: &str, text: &str, wait: bool) {
     // Comment (decision): another project's tab ended with '[process exited with code 1]' and no error to read (2026-12-10): a restarted tab's error was drawn on the full-screen view, which the exit wiped
     makedirs(&desk_dir());
     let _ = std::fs::write(desk_crash_path(session), text);
-    print!("\x1b[?25h\x1b[?1049l");
+    write_out("\x1b[?25h\x1b[?1049l");
     let lines = splitlines(text.trim_end());
-    println!("{}", lines[lines.len().saturating_sub(25)..].join("\n"));
-    println!("this error is saved for the chat in {}", desk_crash_path(session));
+    print(&lines[lines.len().saturating_sub(25)..].join("\n"));
+    print(&format!("this error is saved for the chat in {}", desk_crash_path(session)));
     if wait {
-        print!("press Enter to close this tab ");
-        let _ = std::io::stdout().flush();
+        write_out("press Enter to close this tab ");
         let mut s = String::new();
         let _ = std::io::stdin().read_line(&mut s);
     }
@@ -93,6 +92,7 @@ pub fn desk_crash_note(session: &str) -> Option<String> {
     let p = desk_crash_path(session);
     let text = std::fs::read_to_string(&p).ok()?;
     let told = format!("{p}.told");
+    let _ = std::fs::remove_file(&told);
     std::fs::rename(&p, &told).ok()?;
     let last: Vec<String> = splitlines(&text).iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
     Some(format!("  [DESK] the desk tab of chat {} failed: {} (the whole error: {}); the tab opens again now", session, last.last().map(|s| s.as_str()).unwrap_or("no message"), told))
@@ -106,10 +106,18 @@ fn launch_value(l: Launch) -> Value {
     }
 }
 
+#[cfg(test)]
+pub static TEST_DESK_OPEN: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
+
 /// Open the chat's desk tab, or find it open. -> a true value when one runs or started, else None.
 pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(opened) = TEST_DESK_OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        opened.push((session.to_string(), ws.to_string()));
+        return Some(json!(1));
+    }
     if let Some(note) = desk_crash_note(session) {
-        println!("{note}");
+        print(&note);
     }
     let tab = desk_tab_path(session);
     let rec = obj(load_json(Path::new(&tab), json!({})));
@@ -182,7 +190,7 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
     let fresh = existing.is_none();
     let item = match existing {
         Some(i) => {
-            println!("{}", desk_same_note(&i));
+            print(&desk_same_note(&i));
             i
         }
         None => {
@@ -201,13 +209,13 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
         }
         return false;
     }
-    println!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session);
+    print(&format!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session));
     // Comment (constraint): Claude Code moves a tool call to the background after about 2 minutes, so the run waits well under that and a later answer reaches the chat through the footer (THE USER RAN AT THEIR TERMINAL)
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(90.0);
     match desk_wait(&item, wait, Some(&ws)) {
-        None => println!("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste."),
-        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" }),
-        Some(_) => println!("  [DESK] the user cancelled it with n: nothing from this script ran. Ask them what to change."),
+        None => print("  -> for the AI: the user has not answered yet; the output (or the cancel) reaches you in a later harness run's footer as THE USER RAN AT THEIR TERMINAL. Go on with reads and plans meanwhile, never send this script again, and never hand the user a script to paste."),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => print(&format!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" })),
+        Some(_) => print("  [DESK] the user cancelled it with n: nothing from this script ran. Ask them what to change."),
     }
     true
 }
