@@ -1,11 +1,15 @@
-# /llm_harness/tests/review_recommend_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/review_recommend_test.py
 """The chat's recommended review answer: '@DESK --recommend <k|c|p|d> | <why>' is parsed, kept for one checkpoint branch only, and shown by --trust review."""
 import os, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-recommend-home-")
 sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+try:
+    import harness as hh  # noqa: E402
+except ImportError:
+    print("SKIP review recommend (in-process; the Rust test suite_ports::review_recommend has these checks)")
+    sys.exit(0)
 
 RESULTS = []
 

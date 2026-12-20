@@ -138,6 +138,70 @@ fn manual_chat_host_switch() {
     }
 }
 
+/// A fresh harness home for a test (LLM_HARNESS_HOME), as the Python suites set one.
+fn fresh_home(tag: &str) -> std::path::PathBuf {
+    let h = std::env::temp_dir().join(format!("{tag}-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    unsafe { std::env::set_var("LLM_HARNESS_HOME", &h) };
+    h
+}
+
+/// tests/review_recommend_test.py
+#[test]
+fn review_recommend() {
+    use crate::engine::r2::deskreview::{desk_review_hint, parse_recommend, review_recommendation, save_recommendation, DESK_REC};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = fresh_home("recommend");
+    assert_eq!(parse_recommend("--recommend c | feature work; do not push yet"), Some(("c".into(), "feature work; do not push yet".into())), "a key and its reason are parsed");
+    assert_eq!(parse_recommend("--recommend K"), Some(("k".into(), String::new())), "a reason is optional");
+    assert!(parse_recommend("--recommend r 2 | x").is_none() && parse_recommend("--recommend").is_none(), "a key the review does not take is refused");
+    save_recommendation("proj", "trust/s-1", "c", "keep it on the feature branch", "s", "");
+    let rec = review_recommendation("proj", "trust/s-1");
+    assert!(rec.as_ref().map_or(false, |r| r["key"] == "c" && r["why"] == "keep it on the feature branch"), "the recommendation shows for its own checkpoint: {rec:?}");
+    assert!(review_recommendation("proj", "trust/s-2").is_none(), "a later checkpoint does not inherit it");
+    assert!(review_recommendation("other", "trust/s-1").is_none(), "another project does not see it");
+    let item = serde_json::json!({"id": "9-rev", "argv": ["--trust", "review"]});
+    assert_eq!(desk_review_hint(&item), "k, c, p or d answers it here, y opens the whole review", "with no recommendation the bar names only the keys");
+    DESK_REC.lock().unwrap().insert("9-rev".into(), Some(("c".into(), "keep it on the branch".into())));
+    assert!(desk_review_hint(&item).ends_with("| THE CHAT RECOMMENDS c"), "the bar names the recommended key");
+    DESK_REC.lock().unwrap().remove("9-rev");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// tests/review_recommend_stale_test.py: a recommendation belongs to the commits the chat had made when it gave it.
+#[test]
+fn review_recommend_stale() {
+    use crate::engine::r2::deskreview::{desk_recommend, review_recommendation};
+    use crate::engine::r3::trustbits::{trust_key, trust_path};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = fresh_home("rec-stale");
+    let ws = std::env::temp_dir().join(format!("rec-stale-ws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let git = |a: &[&str]| {
+        let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).current_dir(&ws).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "-b", "trust/x-1"]);
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let key = trust_key();
+    let tp = trust_path();
+    std::fs::create_dir_all(std::path::Path::new(&tp).parent().unwrap()).unwrap();
+    std::fs::write(&tp, serde_json::json!({key.clone(): {"checkpoint": {"branch": "trust/x-1", "base_branch": "main", "base_sha": base, "since": 0}}}).to_string()).unwrap();
+    let p = serde_json::json!({"session": "s"});
+    assert!(!desk_recommend(&p, "--recommend p | old words") && review_recommendation(&key, "trust/x-1").is_none(), "a recommendation on a checkpoint with no commit yet is refused");
+    git(&["commit", "-q", "--allow-empty", "-m", "work 1"]);
+    assert!(desk_recommend(&p, "--recommend k | for work 1") && review_recommendation(&key, "trust/x-1").map_or(false, |r| r["why"] == "for work 1"), "one given after a commit is saved and shown");
+    git(&["commit", "-q", "--allow-empty", "-m", "work 2"]);
+    assert!(review_recommendation(&key, "trust/x-1").is_none(), "a later commit hides it, since it never saw that work");
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// tests/redo_markers_test.py: the saved script is run 7 of a throwaway workspace.
 #[test]
 fn redo_markers() {
