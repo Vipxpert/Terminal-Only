@@ -19,7 +19,9 @@ for which in rust python; do
     n=$((n+1))
     printf '@SCRIPT [C: step %s]\n%b\n@WORKSPACE %s\n' "$n" "$s" "$T/proj" > $T/script.txt
     echo "----- step $n"
-    if [ $which = rust ]; then LLM_HARNESS_PY=/nonexistent "$BIN" < $T/script.txt 2>&1 | sed '/=== L1 CONTRACT/q' || true; else python3 "$ROOT/harness.py" < $T/script.txt 2>&1 | sed '/=== L1 CONTRACT/q' || true; fi
+    # Comment (decision): the rules print is cut off by default, since it is long and the same on both sides; REPRO_FULL=1 keeps it, for differences inside the rules themselves
+    cut_at=${REPRO_FULL:+/^NEVER MATCHES$/q}
+    if [ $which = rust ]; then LLM_HARNESS_PY=/nonexistent "$BIN" < $T/script.txt 2>&1 | sed "${cut_at:-/=== L1 CONTRACT/q}" || true; else python3 "$ROOT/harness.py" < $T/script.txt 2>&1 | sed "${cut_at:-/=== L1 CONTRACT/q}" || true; fi
   done
   rm -rf $T
 done
