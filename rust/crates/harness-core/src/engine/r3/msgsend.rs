@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/msgsend.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/msgsend.rs
 // harness.py 15104-15429: @WAIT_MSG (wait_for_messages), @PING, sending @MESSAGE / @SCOPE_REQUEST / @BRAKE (send_messages), and the replay's wait note and rerun hint.
 
 use super::stubs::*;
@@ -362,7 +362,9 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 continue;
             }
         }
-        if kind == "message" && messages_only && swarm_ws.is_none() && tree_link(&reg, &me, &to_clean).is_empty() {
+        // Comment (decision): the owner never wanted auto-shell chats kept from answering: a manual chat off the session tree could message one and leave it waiting on a reply it was refused to send (proj-advisor and readme-intro, 2026-12-21), so a reply ('re M-###', the form the WAITING ON YOU line asks for) goes to any session
+        static REPLY_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^re\s+M-\d+\b").unwrap());
+        if kind == "message" && messages_only && swarm_ws.is_none() && !REPLY_RX.is_match(&text) && tree_link(&reg, &me, &to_clean).is_empty() {
             println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree (to the session that split this one off, one it split off, or between an advisor and the sessions whose files it advises) and between a swarm leader and its own workers; other chats get it from the user, at their terminal");
             continue;
         }

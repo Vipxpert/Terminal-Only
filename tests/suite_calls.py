@@ -6,7 +6,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 rows = []
 for f in sorted(glob.glob(os.path.join(here, "*_test.py"))):
     src = open(f, encoding="utf-8").read()
-    if "exec_module" not in src or "except ImportError" in src:
+    if "exec_module" not in src or re.search(r"except \(?[\w, ]*ImportError", src):
         continue
     names = set(re.findall(r"(\w+)\s*=\s*importlib\.util\.module_from_spec", src))
     names |= set(re.findall(r"exec_module\((\w+)\)", src))

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): an auto-shell chat can answer any session that messaged it ('@MESSAGE <sender> | re M-### ...'), so a chat off its session tree is no longer left waiting on a reply the harness refused to send.
+
 - fix(build): rust\build.cmd's Docker build uses a build folder per checkout, so a placeholder engine built from another checkout is never installed, and tools\engine_install.cmd switches to Rust only after the installed engine passes tools\engine_smoke.cmd.
 
 - feat(launcher): 'python harness.py --engine rust' runs scripts on the Rust engine (bin/llm_harness_engine, built by rust\build.cmd --engine-only and put in by tools\engine_install.cmd), '--engine python' switches back; runs with arguments (desk, menu, hooks) stay on harness.py for now.

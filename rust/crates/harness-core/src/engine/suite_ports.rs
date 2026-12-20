@@ -319,6 +319,134 @@ fn tree_hashes_memory() {
     assert!(src.contains(r#""git.json", "tree_hashes.json""#), "the harness's own memory commit lists tree_hashes.json");
 }
 
+/// tests/note_own_merge_test.py: a merge keeps a note's own tag, and the parser reads it back
+#[test]
+fn note_own_merge() {
+    use crate::engine::r4b::merges::{merge_notes_text, parse_notes_text};
+    let base = "<!-- llm_harness_notes_next_id: 2 -->\n- [N001] Env: shared\n";
+    let ours = "<!-- llm_harness_notes_next_id: 3 -->\n- [N001] Env: shared\n- [N002] [own: alpha] Todo: mine\n";
+    let theirs = "<!-- llm_harness_notes_next_id: 3 -->\n- [N001] Env: shared\n- [N002] Todo: theirs\n";
+    let out = merge_notes_text(base, ours, theirs).unwrap();
+    assert!(out.contains("[own: alpha] Todo: mine") && out.contains("Todo: theirs") && out.contains("Env: shared"), "the merge keeps the own tag and the other note: {out}");
+    let (notes, _) = parse_notes_text(&out).unwrap();
+    let mine: Vec<_> = notes.iter().filter(|n| n["text"] == "Todo: mine").collect();
+    assert!(mine.len() == 1 && mine[0]["own"] == serde_json::json!(true) && mine[0]["for"] == serde_json::json!(["alpha"]), "read as an own note pinned to its chat: {notes:?}");
+}
+
+/// tests/playbook_test.py (its in-process half): playbook files, and the shipped ones
+#[test]
+fn playbook() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use crate::engine::r4::skills::playbook_files;
+    let fx = std::env::temp_dir().join(format!("harness-pb-{}", std::process::id()));
+    std::fs::create_dir_all(&fx).unwrap();
+    std::fs::write(fx.join("alpha.txt"), "# /demo/playbooks/alpha.txt\n# use when: a small thing needs a plan\nStep one.\nStep two.\n").unwrap();
+    std::fs::write(fx.join("beta.txt"), "# use when: a large thing needs a plan\nOnly step.\n").unwrap();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_PLAYBOOKS", &fx) };
+    let books: std::collections::HashMap<String, String> = playbook_files().into_iter().collect();
+    let mut names: Vec<_> = books.keys().cloned().collect();
+    names.sort();
+    assert_eq!(names, ["alpha", "beta"], "each playbook is read");
+    assert!(books["alpha"].starts_with("# use when:") && !books["alpha"].contains("/demo/"), "without the automatic header line: {:?}", books["alpha"]);
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_PLAYBOOKS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../../playbooks")) };
+    let shipped: std::collections::HashMap<String, String> = playbook_files().into_iter().collect();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_PLAYBOOKS") };
+    for n in ["plan-first", "plan-project", "review", "intro"] {
+        assert!(shipped.contains_key(n), "the shipped playbooks include {n}");
+    }
+    let bad: Vec<_> = shipped.iter().filter(|(_, t)| !t.split('\n').next().unwrap_or("").contains("use when:") || t.chars().count() > 3500 || t.split('\n').count() > 40).map(|(n, _)| n.clone()).collect();
+    assert!(bad.is_empty(), "every shipped playbook says when to use it and stays short: {bad:?}");
+    let _ = std::fs::remove_dir_all(&fx);
+}
+
+/// tests/repeat_less_test.py (its in-process half): the knowledge format check
+#[test]
+fn repeat_less() {
+    use crate::engine::r4::knowledge::kb_format_problems;
+    let entry = |id: &str, tags: &str| format!("## {id}\ntags: {tags}\nsymptom: s\ntrap: t\nfix: f\nobserved: o\nvariables: v\nverified: tested\n");
+    let good = format!("# tech: demo\n\n{}", entry("demo-good", "demo, high-confidence"));
+    let bad = format!("{good}{}wrapped line without indent\n", entry("demo-bad", "demo, high-confidence, low-confidence").replace("observed: o", "observerd: o"));
+    let probs = kb_format_problems(&bad, None, true);
+    assert!(probs.len() == 1 && ["demo-bad", "unknown field", "not indented", "2 confidence tags", "missing observed"].iter().all(|w| probs[0].contains(w)), "a misspelt field, an unindented line and two confidence tags are named: {probs:?}");
+    assert!(!kb_format_problems(&entry("x-y", "demo"), None, true).is_empty() && kb_format_problems(&entry("x-y", "demo"), None, false).is_empty(), "strict mode wants a confidence tag; the plain mode does not");
+}
+
+/// tests/case_index_test.py (its in-process half): case lines parse, the index names top-level cases
+#[test]
+fn case_index_parse() {
+    let text = "- **L1 Case - `[a]` (top) when x happens:** `do A`\n- **L1 Case - `[a-more]` (a) when y follows:** `do B`\n- **L1 Case - `[c]` (top) when z:** `do C`\n";
+    let cases = l1_cases(Some(text));
+    let t = |a: &str, b: &str, c: &str, d: &str| (a.to_string(), b.to_string(), c.to_string(), d.to_string());
+    assert_eq!(cases, vec![t("a", "top", "x happens", "do A"), t("a-more", "a", "y follows", "do B"), t("c", "top", "z", "do C")], "case lines parse into name, parent, trigger and body");
+    let idx = case_index(&cases);
+    assert!(idx.contains("a: x happens") && idx.contains("c: z") && !idx.contains("a-more"), "the index names top-level cases only: {idx}");
+}
+
+/// tests/case_open_test.py (its in-process half): case signals, and every one is in the signal table
+#[test]
+fn case_open_signals() {
+    use crate::engine::r4::signals::LAYER_SIGNALS;
+    let text = "- **L1 Case - `[a]` (top; opens on: deadlock, work-lent) when x happens:** `do A`\n- **L1 Case - `[b]` (a) when y:** `do B`\n";
+    let t = |a: &str, b: &str, c: &str, d: &str| (a.to_string(), b.to_string(), c.to_string(), d.to_string());
+    assert_eq!(l1_cases(Some(text)), vec![t("a", "top", "x happens", "do A"), t("b", "a", "y", "do B")], "a case line with signals still parses");
+    assert_eq!(case_signals(Some(text)), vec![("a".to_string(), vec!["deadlock".to_string(), "work-lent".to_string()])], "case_signals reads the signals");
+    let real = case_signals(Some(&rules_text()));
+    let unknown: Vec<_> = real.iter().flat_map(|(_, s)| s.iter()).filter(|s| !LAYER_SIGNALS.iter().any(|(n, _)| n == s)).collect();
+    assert!(!real.is_empty() && unknown.is_empty(), "every signal a real case opens on is in the table: {unknown:?}");
+    let of = |c: &str| real.iter().find(|(n, _)| n == c).map(|(_, s)| s.clone()).unwrap_or_default();
+    assert!(of("coordination").contains(&"work-inherited".to_string()) && of("coordination-borrow").contains(&"work-borrowed".to_string()), "the coordination cases open on the session signals: {real:?}");
+}
+
+/// tests/memory_merge_test.py (its in-process half): notes merge by id, verdicts by key
+#[test]
+fn memory_merge() {
+    use crate::engine::r4b::merges::{merge_notes_text, merge_verdicts_text, parse_notes_text};
+    use serde_json::{json, Value};
+    let notes = |next: i64, lines: &[&str]| format!("<!-- llm_harness_notes_next_id: {next} -->\n") + &lines.iter().map(|l| format!("- {l}\n")).collect::<String>();
+    let mn = |b: &str, o: &str, t: &str| merge_notes_text(b, o, t).unwrap();
+    let base = notes(2, &["[N001] base"]);
+    let m = mn("", &notes(2, &["[N001] from ours"]), &notes(2, &["[N001] from theirs"]));
+    assert!(m.contains("[N001] from ours") && m.contains("[N002] from theirs") && m.contains("next_id: 3"), "same-id additions both kept: {m}");
+    assert_eq!(mn("", &notes(2, &["[N001] same"]), &notes(2, &["[N001] same"])).matches("same").count(), 1, "identical additions stay one note");
+    let m = mn(&base, &notes(3, &["[N001] base edited here", "[N002] mine"]), &notes(3, &["[N001] base", "[N002] theirs new"]));
+    assert!(m.contains("base edited here") && m.contains("[N002] mine") && m.contains("theirs new"), "an edit and a new note both survive: {m}");
+    assert!(!mn(&base, &base, &notes(2, &[])).contains("[N001]") && !mn(&base, &notes(2, &[]), &base).contains("[N001]"), "a removed note stays removed");
+    let m = mn(&base, &notes(2, &["[N001] our edit"]), &notes(2, &["[N001] their edit"]));
+    assert!(m.contains("[N001] our edit") && m.contains("the other side's edit of N001) their edit"), "both edit one note: {m}");
+    assert!(mn("", &notes(2, &["[N001] [pin: a, b] pinned"]), &notes(2, &[])).contains("[N001] [pin: a, b] pinned"), "pins survive a merge");
+    assert!(merge_notes_text(&base, &base, "<<<<<<< ours\n- [N001] x\n=======\n").is_err(), "a side that cannot be read is refused");
+    let (na, _) = parse_notes_text(&mn("", &notes(3, &["[N001] a", "[N002] b"]), &notes(3, &["[N001] c", "[N002] d"]))).unwrap();
+    let ids: std::collections::HashSet<_> = na.iter().map(|n| n["id"].to_string()).collect();
+    assert!(ids.len() == na.len() && na.len() == 4, "no duplicate ids: {na:?}");
+    let mv = |b: Value, o: Value, t: Value| -> Value { serde_json::from_str(&merge_verdicts_text(&b.to_string(), &o.to_string(), &t.to_string()).unwrap()).unwrap() };
+    let m = mv(json!({}), json!({"verdicts": {"x\ta": {"time": 1, "verdict": "ok"}}}), json!({"verdicts": {"y\tb": {"time": 2, "verdict": "bad"}}}));
+    assert!(m["verdicts"].get("x\ta").is_some() && m["verdicts"].get("y\tb").is_some() && m["verdicts"].as_object().unwrap().len() == 2, "one-side verdicts are kept: {m}");
+    let b = json!({"verdicts": {"k": {"time": 1, "verdict": "old"}}});
+    let m = mv(b.clone(), json!({"verdicts": {"k": {"time": 5, "verdict": "mine"}}}), json!({"verdicts": {"k": {"time": 9, "verdict": "theirs"}}}));
+    assert_eq!(m["verdicts"]["k"]["verdict"], "theirs", "the newer verdict wins");
+    assert!(mv(b.clone(), b, json!({"verdicts": {}}))["verdicts"].get("k").is_none(), "a removed verdict stays removed");
+    let m = mv(json!({}), json!({"campaigns": {"c1": {"time": 1}}}), json!({"campaigns": {"c2": {"time": 1}}}));
+    assert!(m["campaigns"].get("c1").is_some() && m["campaigns"].get("c2").is_some(), "campaigns merge by name: {m}");
+    for rule in ["notes.md merge=llm-harness-notes", "verdicts.json merge=llm-harness-verdicts", "tokens.json merge=llm-harness-tokens", "tree_hashes.json merge=llm-harness-treehashes"] {
+        assert!(crate::engine::r1::git::GITATTRIBUTES_DEFAULT.contains(rule), "the default .gitattributes has {rule}");
+    }
+}
+
+/// tests/unfinished_work_test.py (its in-process check): outside git mode nothing is shown
+#[test]
+fn unfinished_work() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use crate::engine::r1::consts::MODE;
+    let was = MODE.read().unwrap().clone();
+    *MODE.write().unwrap() = "plain".into();
+    let got = crate::engine::r2::unfinished::unfinished_work_lines(&serde_json::json!({"alpha": {"aim": "x"}}), Some("alpha"));
+    *MODE.write().unwrap() = was;
+    assert!(got.is_empty(), "outside git mode nothing is shown: {got:?}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
