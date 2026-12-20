@@ -447,6 +447,138 @@ fn unfinished_work() {
     assert!(got.is_empty(), "outside git mode nothing is shown: {got:?}");
 }
 
+/// tests/language_scope_test.py: definitions in C#, Java, Kotlin, Rust, C and C++ are found, statements and prose are not, and brace blocks end at their own brace
+#[test]
+fn language_scope() {
+    use crate::engine::r1::graph::CODE_EXTS;
+    use crate::engine::r1::scope::{block_bounds, def_info};
+    let name = |l: &str| def_info(l).map(|d| d.0);
+    let miss = |cases: &[(&str, &str)]| cases.iter().filter(|(l, w)| name(l).as_deref() != Some(*w)).map(|(l, w)| (l.to_string(), name(l), w.to_string())).collect::<Vec<_>>();
+    let found = |lines: &[&str]| lines.iter().filter(|l| name(l).is_some()).map(|l| (l.to_string(), name(l))).collect::<Vec<_>>();
+    let cases = [
+        ("    public class Player : MonoBehaviour", "Player"), ("namespace Game", "Game"), ("        public Player(int hp)", "Player"), ("        public async Task<int> Heal(int amount)", "Heal"),
+        ("        private static void Log(string s) => Console.WriteLine(s);", "Log"), ("        public override string ToString()", "ToString"), ("    public static void main(String[] args) {", "main"),
+        ("    void run() {", "run"), ("    public int read() throws IOException {", "read"), ("public record Point(int x, int y) {", "Point"), ("fun main() {", "main"),
+        ("    override fun toString(): String {", "toString"), ("fun String.shout() = uppercase()", "shout"), ("data class Point(val x: Int)", "Point"), ("object Config {", "Config"),
+        ("    pub async fn run(&self) -> Result<()> {", "run"), ("impl Player {", "Player"), ("mod tests {", "tests"), ("int main(int argc, char** argv)", "main"),
+        ("void Player::Heal(int a) const {", "Heal"), ("static int helper(int v) {", "helper"), ("struct Node {", "Node"),
+    ];
+    let bad = miss(&cases);
+    assert!(bad.is_empty(), "definitions are found in C#, Java, Kotlin, Rust, C and C++: {bad:?}");
+    let nots = [
+        "            await Task.Delay(1);", "            return amount;", "            health = hp;", "        [SerializeField] private int health;",
+        "        if (x) {", "        } else if (y) {", "        for (int i = 0; i < n; i++) {", "        catch (Exception e) {", "        while (a) {", "        synchronized (this) {",
+        "        new Thread(() -> {", "        return foo(bar);", "        throw new Foo(x);", "    printf(\"hi\");", "    std::cout << foo(x) << \"\\n\";",
+        "    x = foo(a)", "    assert foo(x)", "    if a and foo(b):", "    a and foo(b)", "    print(foo(x))", "    return foo(a)", "const x = foo(a)", "export default connect(mapState)(Foo)",
+        "    x := foo(a)", "    go foo(x)", "    defer foo()", "let y = foo(1);",
+    ];
+    let wrong = found(&nots);
+    assert!(wrong.is_empty(), "calls, conditions and statements are not mistaken for definitions: {wrong:?}");
+    let old = [("def foo(a, b):", "foo"), ("class A:", "A"), ("    async def run(self):", "run"), ("func (s *Server) Start() error {", "Start"), ("  render() {", "render"), ("  async fetchData(id) {", "fetchData"), ("const f = (a) => a", "f"), ("export function load() {", "load")];
+    let bad = miss(&old);
+    assert!(bad.is_empty(), "Python, Go and JS definitions are found as before: {bad:?}");
+    let cs: Vec<String> = [
+        "namespace Game", "{", "    [Serializable]", "    public class Player : MonoBehaviour", "    {", "        [SerializeField] private int health;", "", "        public Player(int hp)", "        {", "            health = hp;", "        }", "",
+        "        [Obsolete(\"use Heal\")]", "        public async Task<int> Heal(int amount)", "        {", "            await Task.Delay(1);", "            return amount;", "        }", "", "        private static void Log(string s) => Console.WriteLine(s);", "    }", "}",
+    ].iter().map(|s| s.to_string()).collect();
+    let at = |lines: &[String], key: &str| lines.iter().position(|l| l.contains(key)).unwrap();
+    let has = |part: &[String], key: &str| part.iter().any(|l| l.contains(key));
+    let (lo, hi) = block_bounds(&cs, at(&cs, "Heal(int amount)"), false);
+    let body = &cs[lo..hi];
+    assert!(body[0].trim().starts_with("[Obsolete") && body[body.len() - 1].trim() == "}" && has(body, "Task.Delay") && !has(body, "Log("), "a C# method's block runs from its attribute to its closing brace, Allman braces included: {body:?}");
+    let (lo, hi) = block_bounds(&cs, at(&cs, "public Player(int hp)"), false);
+    assert!(has(&cs[lo..hi], "health = hp") && !has(&cs[lo..hi], "Heal"), "a constructor's block does not swallow the method after it: {:?}", &cs[lo..hi]);
+    let (lo, hi) = block_bounds(&cs, at(&cs, "public class Player"), false);
+    assert!(cs[lo].trim() == "[Serializable]" && cs[hi - 1].trim() == "}" && has(&cs[lo..hi], "Log("), "a class block starts at its attribute and ends at its closing brace: {:?}", &cs[lo..hi]);
+    assert!([".cs", ".java", ".kt", ".rs", ".cpp", ".h", ".swift"].iter().all(|e| CODE_EXTS.contains(e)), "the source files of these languages are scanned for @XREF and the Unused probe");
+    let unity = [
+        ("    void Start()", "Start"), ("    void Update()", "Update"), ("    void OnTriggerEnter2D(Collider2D collision)", "OnTriggerEnter2D"), ("    private void Awake()", "Awake"), ("    IEnumerator Fade(float t)", "Fade"),
+        ("    List<int> Items()", "Items"), ("    public IActionResult Get([FromQuery] int id)", "Get"), ("    public void Run(Dictionary<string, int> map, int n = 3)", "Run"), ("object Config {", "Config"),
+        ("record Point(int x, int y) {", "Point"), ("mod tests;", "tests"),
+    ];
+    let bad = miss(&unity);
+    assert!(bad.is_empty(), "Unity-style methods with no modifier and the brace on the next line are found: {bad:?}");
+    let prose = [
+        "headers: module headers install location (posix_local is /local/ prefixed)", "    Return a tuple (low, high) where low and high are", "    WARNING: It would be disastrous to call run_until_complete()",
+        "    year, month, day (required, base 1)", "    Returns None (see below)", "object is then obtained by calling opener with (*name*, *flags*).", "record to it.", "extension module development.",
+        "STAT                    stat()", "float constructor (for example, '-2.3' or '1e10')", "object types: modules, functions, classes,",
+    ];
+    let wrong = found(&prose);
+    assert!(wrong.is_empty(), "prose lines in docstrings and comments are not mistaken for definitions: {wrong:?}");
+    let snip: Vec<String> = "class A : MonoBehaviour\n{\n    void Start()\n    {\n        x = 1;\n    }\n\n    void Update()\n    {\n        y = 2;\n    }\n}".split('\n').map(String::from).collect();
+    let (lo, hi) = block_bounds(&snip, at(&snip, "void Start()"), false);
+    assert!(has(&snip[lo..hi], "x = 1") && !has(&snip[lo..hi], "y = 2"), "a modifier-less Allman method's block ends at its own closing brace: {:?}", &snip[lo..hi]);
+}
+
+/// tests/tree_hashes_merge_test.py: the tree hashes merge keeps both sides, refuses a malformed side, and the shipped defaults name the file
+#[test]
+fn tree_hashes_merge() {
+    use crate::engine::r1::git::{GITATTRIBUTES_DEFAULT, GITIGNORE_DEFAULT};
+    use crate::engine::r4b::merges::{merge_tree_hashes_text, MERGE_DRIVERS};
+    let base = r#"{"nodes": {}}"#;
+    let ours = r#"{"nodes": {"a": {"hash": "1", "time": 10}, "c": {"hash": "3", "time": 5}}}"#;
+    let theirs = r#"{"nodes": {"a": {"hash": "2", "time": 20}, "b": {"hash": "9", "time": 1}, "c": {"hash": "x", "time": 1}}}"#;
+    let out: serde_json::Value = serde_json::from_str(&merge_tree_hashes_text(base, ours, theirs).unwrap()).unwrap();
+    let n = &out["nodes"];
+    assert!(n.as_object().map(|m| m.len()) == Some(3) && n["a"]["hash"] == "2" && n["c"]["hash"] == "3", "the merge keeps both sides' nodes and the newer one on a conflict: {out}");
+    assert!(merge_tree_hashes_text(base, "[1]", theirs).is_err(), "a malformed side is refused instead of destroying the file");
+    assert!(GITATTRIBUTES_DEFAULT.contains("tree_hashes.json merge=llm-harness-treehashes") && GITIGNORE_DEFAULT.contains("!.llm_harness/tree_hashes.json") && MERGE_DRIVERS.iter().any(|(k, v)| *k == "llm-harness-treehashes" && *v == "treehashes"), "the shipped defaults name the tree hashes file");
+}
+
+/// tests/readonly_directives_test.py: @TAKEOVER and @STEWARD are neither read-only nor side-allowed
+#[test]
+fn readonly_directives() {
+    use crate::engine::r1::payload::parse_payload;
+    use crate::engine::r3::opsexpand::{read_only, side_allowed};
+    let parse = |l: &str| serde_json::Value::Object(parse_payload(&format!("@SCRIPT [C: x]\n@SESSION alpha | alpha work\n{l}\n")));
+    let (take, stew, plain) = (parse("@TAKEOVER beta"), parse("@STEWARD on"), parse("@LIST_DIR /"));
+    assert!(!read_only(&take) && !side_allowed(&take), "@TAKEOVER is neither read-only nor side-allowed: {take}");
+    assert!(!read_only(&stew) && !side_allowed(&stew), "@STEWARD is neither read-only nor side-allowed: {stew}");
+    assert!(read_only(&plain) && side_allowed(&plain), "control: a plain listing is both: {plain}");
+}
+
+/// tests/knowledge_test.py (in-process half): entries are read with their fields, found by technology, symptom or tag words, retired ones only when asked, and the shipped library is clean
+#[test]
+fn knowledge() {
+    use crate::engine::r4::knowledge::{kb_entries, kb_format_problems, kb_lint};
+    use crate::engine::r4::library::kb_rank;
+    let fx = std::env::temp_dir().join(format!("harness-kb-port-{}", std::process::id()));
+    std::fs::create_dir_all(&fx).unwrap();
+    let entry = |id: &str, tags: &str, symptom: &str, trap: &str, fix: &str, extra: &str| format!("## {id}\ntags: {tags}\nsymptom: {symptom}\ntrap: {trap}\nfix: {fix}\nverified: tested 2026-11\n{extra}\n");
+    let mut alpha = "# tech: alpha-lang\n# detect: alpha\n\n".to_string();
+    alpha += &entry("alpha-eager-call", "eager, callback, freeze", "The window freezes during a callback.", "Calling the function instead of passing it runs it early.", "Pass the function itself.", "");
+    alpha += &entry("alpha-old-way", "eager", "Old advice.", "Old trap.", "Old fix.", "obsolete: alpha-eager-call");
+    alpha += "## alpha-wrapped\ntags: wrap\nsymptom: A long note\ntrap: first part\n  continued on the next line\nfix: the fix\nverified: tested 2026-11\n";
+    std::fs::write(fx.join("alpha.txt"), alpha).unwrap();
+    let beta: String = (1..9).map(|i| entry(&format!("beta-{i}"), "join, memory", &format!("Memory blows up after a join {i}."), &format!("trap {i}"), &format!("fix {i}"), "")).collect();
+    std::fs::write(fx.join("beta.txt"), format!("# tech: beta-db\n# detect: *\n\n{beta}")).unwrap();
+    let entries = kb_entries(Some(fx.to_str().unwrap()));
+    let _ = std::fs::remove_dir_all(&fx);
+    let s = |e: &serde_json::Value, k: &str| e[k].as_str().unwrap_or("").to_string();
+    let mut all: Vec<(String, String)> = entries.iter().map(|e| (s(e, "tech"), String::new())).collect();
+    all.dedup();
+    assert!(entries.len() == 11 && s(&entries[0], "tech") == "alpha-lang" && s(&entries[0], "id") == "alpha-eager-call" && s(&entries[0], "fix") == "Pass the function itself.", "entries are read with their technology, id and fields: {:?}", entries.first());
+    let wrapped = entries.iter().find(|e| s(e, "id") == "alpha-wrapped").unwrap();
+    assert!(s(wrapped, "trap") == "first part continued on the next line" && s(wrapped, "fix") == "the fix", "a value continues on an indented line: {wrapped}");
+    let ids = |w: &str| kb_rank(w, &entries, &all).0.iter().map(|e| s(e, "id")).collect::<Vec<_>>();
+    assert_eq!(ids("alpha-lang"), ["alpha-eager-call", "alpha-wrapped"], "a technology name finds its entries, retired ones left out");
+    assert_eq!(ids("freezes callback").first().map(String::as_str), Some("alpha-eager-call"), "a symptom word finds the entry");
+    assert_eq!(ids("wrap"), ["alpha-wrapped"], "a tag finds the entries that carry it");
+    assert!(ids("eager obsolete").iter().any(|i| i == "alpha-old-way"), "retired entries appear when asked for");
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../knowledge");
+    let real = kb_entries(Some(lib));
+    assert!(real.len() >= 10, "the shipped library has entries: {} in {lib}", real.len());
+    let lint = kb_lint(&real);
+    assert!(lint.is_empty(), "the shipped library has no malformed, repeated or contradicted entries: {lint:?}");
+    let mut names: Vec<String> = std::fs::read_dir(lib).unwrap().filter_map(|d| d.ok()).map(|d| d.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".txt")).collect();
+    names.sort();
+    let text = |n: &str| std::fs::read_to_string(format!("{lib}/{n}")).unwrap_or_default();
+    let plain: Vec<_> = names.iter().flat_map(|n| kb_format_problems(&text(n), None, false)).collect();
+    assert!(plain.is_empty(), "no shipped entry has a line the library would drop, or a confidence tag repeated or unknown: {plain:?}");
+    let strict = kb_format_problems(&text("starter.txt"), None, true);
+    assert!(names.iter().any(|n| n == "starter.txt") && strict.is_empty(), "the starter entries have every field and one confidence tag: {strict:?}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
