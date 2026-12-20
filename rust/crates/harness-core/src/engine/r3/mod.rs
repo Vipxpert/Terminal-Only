@@ -79,3 +79,5 @@ pub mod trustui;
 pub use trustui::*;
 pub mod agentrun;
 pub use agentrun::*;
+pub mod trustcli;
+pub use trustcli::*;

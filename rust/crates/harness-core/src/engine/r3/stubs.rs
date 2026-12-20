@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 // r3 pending
-pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
 
 // r1
 pub fn git_init(ident: Option<&str>) { unimplemented!("PORT-STUB r1 git_init") }
@@ -40,6 +39,10 @@ pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
 
 // r4
+/// {rule id: (its signals, its text)} of the advisory rules.
+pub fn rule_catalog(rules_text: Option<&str>) -> std::collections::BTreeMap<String, (Value, String)> { unimplemented!("PORT-STUB r4 rule_catalog") }
+/// (rules discarded for this machine, rules discarded for this project): {rule id: {"why", "at"}} each.
+pub fn rule_wide() -> (Value, Value) { unimplemented!("PORT-STUB r4 rule_wide") }
 pub fn conformance_path() -> String { unimplemented!("PORT-STUB r4 conformance_path") }
 /// The conformance record of one host: {"verdict", "version", ...}.
 pub fn conformance_host(host: &str, template: &[String]) -> Value { unimplemented!("PORT-STUB r4 conformance_host") }
