@@ -1,4 +1,4 @@
-# /llm_harness/tests/wait_banner_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/wait_banner_test.py
 """Wait-banner test for llm_harness: a waiting run ends with one plain line saying whose answer it waits for, to which message, and how to stop; the bottom of a run lists the waits it ended and a wait still open; a worker's ADVISOR line says how to relay a request."""
 import contextlib, importlib.util, io, os, sys, tempfile
 
@@ -44,7 +44,9 @@ def main():
     with contextlib.redirect_stdout(buf):
         hh.print_wait_tail()
     check("the bottom of a run lists the waits it ended", "WAITS THIS RUN: M-014 answered by M-015" in buf.getvalue(), buf.getvalue())
-    src = open(HARNESS, encoding="utf-8").read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import harness_source
+    src = harness_source.source_text(HARNESS)
     check("a worker's ADVISOR line says how to relay a request", "it sees neither your chat nor the screen" in src)
     check("the advisor asks while the user is choosing and hands workers the collapsed prototype", "answer and ask before you send a script that acts on it" in src and "collapse the mockup to that one version" in src)
     print("wait banner: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
