@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/waits.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/waits.rs
 // harness.py 14888-15103: how a message wait reads (requirements, plain sentence, banner, tail, the STILL WAITING footer line), breaking it, replies since a time, queueing a message's automatic wait, whether a wait is met, and auto-shell's background waits.
 
 use super::stubs::*;
@@ -83,7 +83,7 @@ pub fn wait_plain(w: &Value) -> String {
 /// The line a waiting run shows last, so the person at the terminal sees at once what it waits for and how to stop it.
 pub fn wait_banner(me: &str, w: &Value) {
     let mids = strs(vget(w, "mids"));
-    println!("\n=== WAITING NOW: session {me} waits {}; it goes on by itself when that arrives. To stop waiting: type BREAK {} and press Enter ===", wait_plain(w), mids.first().cloned().unwrap_or_default());
+    crate::engine::common::print(&format!("\n=== WAITING NOW: session {me} waits {}; it goes on by itself when that arrives. To stop waiting: type BREAK {} and press Enter ===", wait_plain(w), mids.first().cloned().unwrap_or_default()));
 }
 
 /// Record how a wait ended, for the line at the very bottom of this run's output.
@@ -96,7 +96,7 @@ pub fn wait_done(w: &Value, how: &str) {
 pub fn print_wait_tail() {
     let log = WAIT_LOG.lock().unwrap().clone();
     if !log.is_empty() {
-        println!("=== WAITS THIS RUN: {} ===", log.join("; "));
+        crate::engine::common::print(&format!("=== WAITS THIS RUN: {} ===", log.join("; ")));
     }
     footer_rules_print(&["STILL WAITING"]);
 }

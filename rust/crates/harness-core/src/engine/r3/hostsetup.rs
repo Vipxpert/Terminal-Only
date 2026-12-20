@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/hostsetup.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/hostsetup.rs
 // harness.py 18872-19083: finding a host's command-line program, adding a folder to the Windows user PATH, the optional Claude Code install, and --swarm-hosts (install, sign in and check every swarm host).
 
 use super::stubs::*;
@@ -126,9 +126,18 @@ pub fn CLAUDE_CLI_INSTALL() -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+#[cfg(test)]
+pub type RunHereHook = Box<dyn FnMut(&[String]) -> String + Send>;
+#[cfg(test)]
+pub static TEST_RUN_HERE: std::sync::Mutex<Option<RunHereHook>> = std::sync::Mutex::new(None);
+
 /// Runs a setup program in this terminal, its output going straight to the user. -> its exit code as text ("0" when it worked), or the error.
 // Comment (workaround): Python's subprocess.run let the installer talk to the terminal directly; the child inherits the console here the same way, outside the run's captured output
 fn run_here(cmd: &[String]) -> String {
+    #[cfg(test)]
+    if let Some(f) = TEST_RUN_HERE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(cmd);
+    }
     match Command::new(&cmd[0]).args(&cmd[1..]).status() {
         Ok(s) => s.code().map(|c| c.to_string()).unwrap_or_else(|| "None".into()),
         Err(e) => py_oserror(&e, &cmd[0]),
@@ -146,7 +155,7 @@ pub fn offer_claude_cli(assume_yes: bool) {
     if !asked.is_object() {
         asked = json!({});
     }
-    let mut remember = |what: &str, asked: &mut Value| {
+    let remember = |what: &str, asked: &mut Value| {
         asked[what] = json!(now());
         makedirs(&home_dir());
         let _ = std::fs::write(&mark, asked.to_string());
@@ -160,14 +169,14 @@ pub fn offer_claude_cli(assume_yes: bool) {
         }
         remember("install", &mut asked);
         if !assume_yes && !setup_ask("Optional: install the Claude Code command-line program (claude)? --conformance claude-code and swarm workers run it; it signs in with a Claude account.") {
-            println!("  (not asked again; to install it later run: {})", inst.last().unwrap());
+            crate::engine::common::print(&format!("  (not asked again; to install it later run: {})", inst.last().unwrap()));
             return;
         }
-        println!("  installing Claude Code with its own installer...");
+        crate::engine::common::print("  installing Claude Code with its own installer...");
         let code = run_here(&inst);
         exe = host_cli_path("claude");
         if exe.is_none() {
-            println!("  WARNING: the Claude Code install left no claude program (exit {code}); to try by hand: {}", inst.last().unwrap());
+            crate::engine::common::print(&format!("  WARNING: the Claude Code install left no claude program (exit {code}); to try by hand: {}", inst.last().unwrap()));
             return;
         }
         fresh = true;
@@ -175,21 +184,21 @@ pub fn offer_claude_cli(assume_yes: bool) {
     if which("claude").is_none() {
         let d = dirname(exe.as_deref().unwrap_or(""));
         if !cfg!(windows) {
-            println!("  claude is in {d}, which is not on PATH: add  export PATH=\"{d}:$PATH\"  to your shell profile (~/.bashrc or ~/.zshrc)");
+            crate::engine::common::print(&format!("  claude is in {d}, which is not on PATH: add  export PATH=\"{d}:$PATH\"  to your shell profile (~/.bashrc or ~/.zshrc)"));
         } else if asked.get("path").is_none() {
             remember("path", &mut asked);
             if setup_ask(&format!("claude is in {d}, which is not on your PATH, so typing claude in a terminal fails. Add that folder to your user PATH?")) {
                 match user_path_add(&d) {
-                    Some(err) => println!("  WARNING: could not change PATH ({err})"),
-                    None => println!("  added to your user PATH: terminals opened from now on find claude"),
+                    Some(err) => crate::engine::common::print(&format!("  WARNING: could not change PATH ({err})")),
+                    None => crate::engine::common::print("  added to your user PATH: terminals opened from now on find claude"),
                 }
             } else {
-                println!("  (not asked again; the harness finds claude there anyway)");
+                crate::engine::common::print("  (not asked again; the harness finds claude there anyway)");
             }
         }
     }
     if fresh {
-        println!("  sign in to Claude Code once: open a new terminal, run claude and follow its sign-in");
+        crate::engine::common::print("  sign in to Claude Code once: open a new terminal, run claude and follow its sign-in");
     }
 }
 

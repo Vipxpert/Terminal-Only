@@ -14,9 +14,13 @@ def check(name, ok, detail=""):
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-    h = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(h)
+    try:
+        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+        h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(h)
+    except (ImportError, FileNotFoundError):
+        print("SKIP claude cli (in-process; the Rust test suite_ports_sessions::claude_cli_suite has these checks)")
+        return 0
     root = tempfile.mkdtemp(prefix="harness-claude-cli-")
     saved_env = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "LLM_HARNESS_HOME", "LLM_SKIP_CLAUDE", "PATH")}
     real = (h.shutil.which, h.subprocess.run, h.setup_interactive, h.setup_ask)

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/loans.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/loans.rs
 // harness.py 16257-16441: loans of a session's work (shift_paths, loan_scripts, return_loan, @BORROW / @RECLAIM), a handover brief's gaps, and @UNCLAIM.
 
 use super::stubs::*;
@@ -137,7 +137,7 @@ pub fn borrow_directive(p: &Value) -> Result<(), String> {
         let files = strs(vget(&lent, "paths")).iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ");
         let ans = ask_console(&format!("\nSession {me} asks for its work back from {holder} ({files}; {holder} was last active {}).\n  What this is: the files this chat lent out return to its scope.\n  If you agree (Enter): they come back now, including the other chat's uncommitted changes in them; n only asks the other chat to give them back.\nPress Enter to take it back now, with {holder}'s uncommitted changes in those files, or type n to only ask {holder} to return it: ", ago(&holder)), true);
         let Some(ans) = ans else {
-            println!("  [RECLAIM NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+            crate::engine::common::print("  [RECLAIM NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
             return Ok(());
         };
         let _lock = state_lock("borrow_directive")?;
@@ -147,11 +147,11 @@ pub fn borrow_directive(p: &Value) -> Result<(), String> {
                 let lent = reg[&me].as_object_mut().and_then(|o| o.remove("lent")).unwrap_or(json!({}));
                 let aim = vtext(vget(&lent, "aim"));
                 shift_paths(&mut reg, &holder, &me, &strs(vget(&lent, "paths")), if aim.is_empty() { None } else { Some(&aim) });
-                println!("  [RECLAIMED] {me} holds its work again ({holder} no longer had it on record)");
+                crate::engine::common::print(&format!("  [RECLAIMED] {me} holds its work again ({holder} no longer had it on record)"));
             }
         } else {
             log_event(json!({"session": me, "kind": "message", "to": holder, "text": format!("asks for its work back: finish what you are on, then @RETURN {me} | <what was done>")}));
-            println!("  [SENT] {holder} is asked to return {me}'s work");
+            crate::engine::common::print(&format!("  [SENT] {holder} is asked to return {me}'s work"));
         }
         let _ = save_json(Path::new(&sessions_path()), &reg);
         return Ok(());
@@ -161,23 +161,23 @@ pub fn borrow_directive(p: &Value) -> Result<(), String> {
     if src.is_empty() || src == me || reg.get(&src).is_none() {
         let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
         names.sort();
-        println!("  [BORROW REFUSED] expected @BORROW <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+        crate::engine::common::print(&format!("  [BORROW REFUSED] expected @BORROW <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
         return Ok(());
     }
     let srec = reg[&src].clone();
     if truthy(vget(&srec, "unclaimed")) {
-        println!("  [BORROW REFUSED] {src} is unclaimed: name it in a new chat's @SESSION line to take it whole. Nothing changed.");
+        crate::engine::common::print(&format!("  [BORROW REFUSED] {src} is unclaimed: name it in a new chat's @SESSION line to take it whole. Nothing changed."));
         return Ok(());
     }
     let lent = vget(&srec, "lent").clone();
     let holder = vtext(vget(&lent, "to"));
     if !holder.is_empty() && holder == me {
-        println!("  [BORROW REFUSED] this session already holds {src}'s work. Nothing changed.");
+        crate::engine::common::print(&format!("  [BORROW REFUSED] this session already holds {src}'s work. Nothing changed."));
         return Ok(());
     }
     let paths = if !holder.is_empty() { strs(vget(&lent, "paths")) } else { strs(vget(vget(&srec, "scope"), "paths")) };
     if paths.is_empty() {
-        println!("  [BORROW REFUSED] {src} holds no files to lend. Nothing changed.");
+        crate::engine::common::print(&format!("  [BORROW REFUSED] {src} holds no files to lend. Nothing changed."));
         return Ok(());
     }
     let files = paths.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ");
@@ -187,7 +187,7 @@ pub fn borrow_directive(p: &Value) -> Result<(), String> {
     let beyond = match &allowed { Some(a) => outside_paths(&paths, Some(a)), None => vec![] };
     if !beyond.is_empty() {
         let rlabel = session_roles(&mine, Some(&reg), Some(&me)).join("+");
-        println!("  [BORROW REFUSED] this session holds [{rlabel}], and {src}'s work includes {}. Nothing changed; a session whose write scope covers those files borrows them instead.", beyond.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", "));
+        crate::engine::common::print(&format!("  [BORROW REFUSED] this session holds [{rlabel}], and {src}'s work includes {}. Nothing changed; a session whose write scope covers those files borrows them instead.", beyond.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")));
         return Ok(());
     }
     // Comment (decision): a loan has one owner and at most one holder; borrowing work that is already lent moves the loan from its holder to this chat, so the work always returns to its owner and loans never chain
@@ -197,7 +197,7 @@ pub fn borrow_directive(p: &Value) -> Result<(), String> {
         format!("\nSession {me} asks to borrow {src}'s work ({files}; {src} was last active {}; it stays {src}'s and comes back with @RETURN or @RECLAIM).\n  What this is: lending lets this chat work on that session's files while the files still belong to the original session.\n  If you agree: this chat can edit those files until it returns them or the owner asks for them back.\nPress Enter to lend it, or type n to leave it: ", ago(&src))
     };
     let Some(ans) = ask_console(&q, true) else {
-        println!("  [BORROW NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+        crate::engine::common::print("  [BORROW NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
         return Ok(());
     };
     let _lock = state_lock("borrow_directive")?;

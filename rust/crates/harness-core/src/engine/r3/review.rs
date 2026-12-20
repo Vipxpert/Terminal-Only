@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/review.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/review.rs
 // harness.py 18177-18414: starting a trust checkpoint, the UNREVIEWED TRUSTED WORK notice, earlier trust branches, --trust review, and keeping with c / p (review_busy.json and review_wait).
 
 use super::stubs::*;
@@ -277,21 +277,32 @@ pub fn review_busy_path() -> String {
     join(&[&home_dir(), "review_busy.json"])
 }
 
+#[cfg(test)]
+pub type KeepAndTrustHook = Box<dyn FnMut(&Value, &str, bool, bool) + Send>;
+#[cfg(test)]
+pub static TEST_KEEP_AND_TRUST_NOW: std::sync::Mutex<Option<KeepAndTrustHook>> = std::sync::Mutex::new(None);
+
 /// Review choices c and p: keep_and_trust_now, marked in review_busy.json while it runs, so a chat's script that arrives in that moment waits for it.
 pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
     // Comment (decision): a chat's run landed while the owner's p was merging, pushing and installing with trust switched off, saw NOT TRUSTED and an unpushed commit, and told the owner they had pressed k and switched trust off (2026-12-12); the mark lets that run wait for the keep to end
+    struct ClearMark(String);
+    impl Drop for ClearMark {
+        fn drop(&mut self) {
+            let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
+            if let Some(o) = marks.as_object_mut() {
+                o.remove(&self.0);
+            }
+            let _ = save_json(Path::new(&review_busy_path()), &marks);
+        }
+    }
     let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
     if !marks.is_object() {
         marks = json!({});
     }
     marks[key] = json!({"since": now(), "pid": std::process::id()});
     let _ = save_json(Path::new(&review_busy_path()), &marks);
+    let _clear = ClearMark(key.to_string());
     keep_and_trust_now(data, key, push, trust_again);
-    let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
-    if let Some(o) = marks.as_object_mut() {
-        o.remove(key);
-    }
-    let _ = save_json(Path::new(&review_busy_path()), &marks);
 }
 
 /// Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project, wait for it, up to two minutes.
@@ -307,18 +318,23 @@ pub fn review_wait() {
             break;
         }
         if now() - start > 120.0 {
-            println!("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends: if this run says NOT TRUSTED, that is why; tell the user you wait for it, and send the script again after it");
+            crate::engine::common::print("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends: if this run says NOT TRUSTED, that is why; tell the user you wait for it, and send the script again after it");
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     if now() - start >= 0.5 {
-        println!("  [WAITED {}s] the user was keeping this chat's work in --trust review (c or p switch trust off for the merge, push and install, then on again); it has ended, so this script runs with trust as it stands now", (now() - start) as i64);
+        crate::engine::common::print(&format!("  [WAITED {}s] the user was keeping this chat's work in --trust review (c or p switch trust off for the merge, push and install, then on again); it has ended, so this script runs with trust as it stands now", (now() - start) as i64));
     }
 }
 
 /// Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint.
 pub fn keep_and_trust_now(data: &Value, key: &str, push: bool, trust_again: bool) {
+    #[cfg(test)]
+    if let Some(f) = TEST_KEEP_AND_TRUST_NOW.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        f(data, key, push, trust_again);
+        return;
+    }
     let t = vget(data, key).clone();
     *PUSH_PENDING.lock().unwrap() = if push { vec![true] } else { vec![] };
     let mut d = data.clone();

@@ -22,9 +22,13 @@ def printed(m, *rids):
 
 def main():
     os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-footrules-home-")
-    spec = importlib.util.spec_from_file_location("lh_footer_rules", HARNESS)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
+    try:
+        spec = importlib.util.spec_from_file_location("lh_footer_rules", HARNESS)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    except (ImportError, FileNotFoundError):
+        print("SKIP footer rules (in-process; the Rust test suite_ports_sessions::footer_rules_suite has these checks)")
+        sys.exit(0)
     check("every signal has a check and a meaning", set(m.SIGNAL_CHECKS) == set(m.LAYER_SIGNALS) and all(m.LAYER_SIGNALS.values()), sorted(set(m.SIGNAL_CHECKS) ^ set(m.LAYER_SIGNALS)))
     bad = [(rid, s) for rid, (sigs, _) in m.FOOTER_RULES.items() for s in sigs if s not in m.LAYER_SIGNALS]
     check("every footer rule names registered signals", m.FOOTER_RULES and not bad, bad)

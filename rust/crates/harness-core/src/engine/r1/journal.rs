@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/journal.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/journal.rs
 //! harness.py L1958-2213 (Stage: Journal and undo): the per-script journal under HISTORY_DIR, console questions, and
 //! @UNDO (exact restore of a pre-image, or reverse hunks when the file changed since).
 
@@ -159,8 +159,17 @@ pub fn drain_console(fi: &std::fs::File) {
     }
 }
 
+#[cfg(test)]
+pub type AskConsoleHook = Box<dyn FnMut(&str) -> Option<String> + Send>;
+#[cfg(test)]
+pub static TEST_ASK_CONSOLE: std::sync::Mutex<Option<AskConsoleHook>> = std::sync::Mutex::new(None);
+
 /// Ask the person at the terminal while the script itself arrives on stdin; None when no one is there (output captured, no console, or prompts turned off).
 pub fn ask_console(prompt: &str, yes_no: bool) -> Option<String> {
+    #[cfg(test)]
+    if let Some(f) = TEST_ASK_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(prompt);
+    }
     use std::io::IsTerminal;
     if std::env::var("LLM_HARNESS_NO_PROMPT").map_or(false, |v| !v.is_empty()) || agent_mode() {
         return None;

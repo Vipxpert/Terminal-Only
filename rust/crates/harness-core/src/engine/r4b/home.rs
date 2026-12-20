@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/home.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/home.rs
 // harness.py 24712-24903: the menu's project list, a line typed at the menu, ages, the clipboard and paste mode, the pipeline adapter for a plugin-driven manual chat, and the reachability check of project folders.
 
 use super::stubs::*;
@@ -68,11 +68,22 @@ pub fn record_project(path: &str) {
     let _ = save_json(Path::new(&pp), &data);
 }
 
+#[cfg(test)]
+pub static TEST_ASK_LINE_INPUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// One line typed at the menu, or None at the end of the input, so a scripted run ends cleanly.
 // Comment (workaround): Ctrl+C is not caught as KeyboardInterrupt here; it ends the process as Rust's default does
 pub fn ask_line(prompt: &str) -> Option<String> {
     write_out(prompt);
     let _ = std::io::stdout().flush();
+    #[cfg(test)]
+    if let Some(ans) = TEST_ASK_LINE_INPUT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let ans = ans.trim_end_matches(['\n', '\r']).to_string();
+        if tee_text().is_some() {
+            tee_parts_append(&format!("{ans}\n"));
+        }
+        return Some(ans.trim().to_string());
+    }
     let mut ans = String::new();
     match std::io::stdin().read_line(&mut ans) {
         Ok(0) | Err(_) => {

@@ -15,6 +15,8 @@ mod suite_ports;
 mod suite_ports_desk;
 #[cfg(test)]
 mod suite_ports_sandbox;
+#[cfg(test)]
+mod suite_ports_sessions;
 
 pub use r1::*;
 pub use r2::*;
