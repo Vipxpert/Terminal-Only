@@ -161,7 +161,7 @@ pub static _FOOTER_GIT: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::n
 
 // r3 / r4 (footer)
 pub use crate::engine::r3::print_wait_tail;
-pub fn print_auto_line(state: &serde_json::Value) { unimplemented!("PORT-STUB r3 print_auto_line") }
+pub use crate::engine::r3::print_auto_line;
 pub use crate::engine::r3::glossary_commit;
 pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
 pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }

@@ -45,3 +45,5 @@ pub mod glossary;
 pub use glossary::*;
 pub mod swarmext;
 pub use swarmext::*;
+pub mod switches;
+pub use switches::*;
