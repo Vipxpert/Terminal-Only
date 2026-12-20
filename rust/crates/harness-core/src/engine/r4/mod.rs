@@ -37,6 +37,8 @@ pub mod kb_ops;
 pub use kb_ops::*;
 pub mod tags;
 pub use tags::*;
+pub mod tag_match;
+pub use tag_match::*;
 pub mod cases;
 pub use cases::*;
 
