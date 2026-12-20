@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/sandbox.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/sandbox.rs
 // harness.py 18619-18866: a trusted chat's docker sandbox (its name, docker runs, starting and stopping it, its git and dependency mounts, the dependency-install network rule, the exec arguments), starting Docker Desktop, and setup's questions.
 
 use super::stubs::*;
@@ -44,8 +44,37 @@ fn run_merged(cmd: &mut Command, secs: f64) -> Result<(Option<i32>, String), Str
     }
 }
 
+#[cfg(test)]
+pub type DockerRunHook = Box<dyn FnMut(&[&str], f64) -> (Option<i32>, String) + Send>;
+#[cfg(test)]
+pub type DockerUpHook = Box<dyn FnMut(f64) -> (bool, String) + Send>;
+#[cfg(test)]
+pub type SandboxStartHook = Box<dyn FnMut(&str) -> Option<String> + Send>;
+#[cfg(test)]
+pub type SandboxArgsHook = Box<dyn FnMut(&Value, &str, Option<f64>) -> (Option<Vec<String>>, String) + Send>;
+#[cfg(test)]
+pub static TEST_DOCKER_RUN: std::sync::Mutex<Option<DockerRunHook>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_DOCKER_INSTALLED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_DOCKER_UP: std::sync::Mutex<Option<DockerUpHook>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_DOCKER_DESKTOP_LAUNCH: std::sync::Mutex<Option<Box<dyn FnMut() -> bool + Send>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_SANDBOX_START: std::sync::Mutex<Option<SandboxStartHook>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_SANDBOX_ARGS: std::sync::Mutex<Option<SandboxArgsHook>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_SETUP_INTERACTIVE: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_WHICH_DOCKER: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+
 /// Run one docker command. -> (exit code, output); the code is None when docker is missing or hung.
 pub fn docker_run(args: &[&str], timeout: f64) -> (Option<i32>, String) {
+    #[cfg(test)]
+    if let Some(f) = TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(args, timeout);
+    }
     match run_merged(Command::new("docker").args(args), timeout) {
         Ok(r) => r,
         Err(e) => (None, e),
@@ -63,6 +92,10 @@ pub fn docker_bin_dir() -> Option<String> {
 
 /// Whether a docker command is on PATH, or on Windows in Docker Desktop's own folder, which is then added to this process's PATH.
 pub fn docker_installed() -> bool {
+    #[cfg(test)]
+    if let Some(v) = *TEST_DOCKER_INSTALLED.lock().unwrap_or_else(|e| e.into_inner()) {
+        return v;
+    }
     if which("docker").is_some() {
         return true;
     }
@@ -89,6 +122,10 @@ fn realpath(p: &str) -> String {
 
 /// Start this project's sandbox container for a trusted chat. -> error text, or None once it runs.
 pub fn sandbox_start(image: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(f) = TEST_SANDBOX_START.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(image);
+    }
     if !docker_installed() {
         return Some("Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or switch it on with --no-sandbox".into());
     }
@@ -246,6 +283,10 @@ fn tail200(s: &str) -> String {
 
 /// The docker command that runs one trusted @RUN inside the sandbox. -> (args, ""), or (None, why) when the sandbox cannot run.
 pub fn sandbox_args(sb: &Value, cmd: &str, timeout: Option<f64>) -> (Option<Vec<String>>, String) {
+    #[cfg(test)]
+    if let Some(f) = TEST_SANDBOX_ARGS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(sb, cmd, timeout);
+    }
     let container = vtext(vget(sb, "container"));
     let state = "{{.State.Running}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}";
     let (mut code, mut out) = docker_run(&["inspect", "-f", state, &container], 30.0);
@@ -292,6 +333,10 @@ pub fn sandbox_args(sb: &Value, cmd: &str, timeout: Option<f64>) -> (Option<Vec<
 
 /// Whether Docker answers; when it does not and Docker Desktop is installed, start it and wait up to wait seconds. -> (True, "") or (False, why).
 pub fn docker_up(wait: f64) -> (bool, String) {
+    #[cfg(test)]
+    if let Some(f) = TEST_DOCKER_UP.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(wait);
+    }
     let (code, out) = docker_run(&["info", "--format", "{{.ServerVersion}}"], 30.0);
     if code == Some(0) {
         return (true, String::new());
@@ -303,7 +348,13 @@ pub fn docker_up(wait: f64) -> (bool, String) {
     println!("  Docker Desktop was not running: started it, waiting up to {}s for it to come up...", wait as i64);
     let end = now() + wait;
     while now() < end {
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        #[cfg(test)]
+        let skip_sleep = TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        #[cfg(not(test))]
+        let skip_sleep = false;
+        if !skip_sleep {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
         if docker_run(&["info", "--format", "{{.ServerVersion}}"], 30.0).0 == Some(0) {
             println!("  Docker Desktop is up.");
             return (true, String::new());
@@ -315,7 +366,14 @@ pub fn docker_up(wait: f64) -> (bool, String) {
 /// Docker Desktop's program on Windows: three folders above docker.exe on PATH, else under Program Files. -> its path, or None.
 pub fn docker_desktop_exe() -> Option<String> {
     let mut cands: Vec<String> = vec![];
-    if let Some(d) = which("docker") {
+    #[cfg(test)]
+    let docker_path = {
+        let g = TEST_WHICH_DOCKER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ov) = g.as_ref() { ov.clone() } else { which("docker") }
+    };
+    #[cfg(not(test))]
+    let docker_path = which("docker");
+    if let Some(d) = docker_path {
         cands.push(join(&[&dirname(&dirname(&dirname(&realpath(&d)))), "Docker Desktop.exe"]));
     }
     for v in ["ProgramFiles", "ProgramW6432"] {
@@ -328,6 +386,10 @@ pub fn docker_desktop_exe() -> Option<String> {
 
 /// Start Docker Desktop detached (Windows: its program; macOS: open -a Docker). -> True when it was launched.
 pub fn docker_desktop_launch() -> bool {
+    #[cfg(test)]
+    if let Some(f) = TEST_DOCKER_DESKTOP_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f();
+    }
     if cfg!(target_os = "macos") {
         return run_timeout(Command::new("open").args(["-a", "Docker"]).stdin(Stdio::null()).stderr(Stdio::null()), 30.0).map(|(s, _)| s.success()).unwrap_or(false);
     }
@@ -345,6 +407,10 @@ pub fn docker_desktop_launch() -> bool {
 
 /// Whether a person runs this setup at a terminal: not --install-only, and both stdin and stdout are a console.
 pub fn setup_interactive() -> bool {
+    #[cfg(test)]
+    if let Some(v) = *TEST_SETUP_INTERACTIVE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return v;
+    }
     // Comment (decision): stdout too, 2026-12-12: an install whose output is captured (a keep's install in the desk tab) cannot show its questions, yet used up the ask-once marks, so the owner's next update at the terminal offered nothing
     env("LLM_INSTALL_ONLY").as_deref() != Some("1") && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }

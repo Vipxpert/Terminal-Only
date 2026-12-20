@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/trustcli.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/trustcli.rs
 // harness.py 19493-19714: the user's --trust (on with a checkpoint and maybe a sandbox, off, show, review), --rules and --agent-allow.
 
 use super::stubs::*;
@@ -110,40 +110,40 @@ pub fn trust_cli() {
             // Comment (decision): Docker Desktop cannot mount a network drive, so trust in a project on sshfs (Y:) started Docker, waited, and only then fell back (Gemini's report, 2026-12-12); a project on a network drive skips the sandbox before Docker is touched
             if fit.is_some() && path_on_network(".") {
                 told = true;
-                println!("  [NO SANDBOX] this project is on a network drive ({}), which Docker Desktop cannot mount, so trust goes on without the {} sandbox and Docker is not started: its @RUN runs only what you allow with --agent-allow, on this machine", abspath("."), fit.clone().unwrap());
+                print(&format!("  [NO SANDBOX] this project is on a network drive ({}), which Docker Desktop cannot mount, so trust goes on without the {} sandbox and Docker is not started: its @RUN runs only what you allow with --agent-allow, on this machine", abspath("."), fit.clone().unwrap()));
                 fit = None;
             }
             // Comment (decision): inside Antigravity's Windows sandbox, docker cannot reach Docker Desktop directly (2026-12-16); with a desk tab available, the live outside-sandbox desk tab proxies Docker @RUN safely, and only without a desk does Antigravity skip Docker
             if fit.is_some() && vtext(vget(&rec, "host")).to_lowercase() == "antigravity" && !desk_available() {
                 told = true;
-                println!("  [NO SANDBOX] Antigravity runs inside its own terminal sandbox and no desk tab is available to proxy Docker, so trust goes on without the {} sandbox: its @RUN runs only what you allow with --agent-allow, on this machine", fit.clone().unwrap());
+                print(&format!("  [NO SANDBOX] Antigravity runs inside its own terminal sandbox and no desk tab is available to proxy Docker, so trust goes on without the {} sandbox: its @RUN runs only what you allow with --agent-allow, on this machine", fit.clone().unwrap()));
                 fit = None;
             }
             if let Some(f) = fit {
                 // Comment (decision): a minimal install offers Docker Desktop here, where it is first needed (the owner, 2026-12-10)
                 if !docker_installed() && setup_interactive() && setup_ask(&format!("Docker is not installed, and the {f} sandbox for this chat needs it. Install Docker Desktop now?")) {
                     if let Some(w) = ensure_docker(180.0) {
-                        println!("  WARNING: {w}");
+                        print(&format!("  WARNING: {w}"));
                     }
                 }
                 let (up, down) = if docker_installed() { docker_up(180.0) } else { (false, "Docker is not installed".to_string()) };
                 if up {
                     image = Some(f.clone());
                     auto = true;
-                    println!("  Docker answers, so the chat gets a sandbox with {f}, the image that fits this project (--no-sandbox keeps its @RUN to your allowlist on this machine instead)");
+                    print(&format!("  Docker answers, so the chat gets a sandbox with {f}, the image that fits this project (--no-sandbox keeps its @RUN to your allowlist on this machine instead)"));
                 } else {
                     told = true;
                     let d = if down.is_empty() { "Docker did not answer".to_string() } else { down };
-                    println!("  [NO SANDBOX] {}, so trust goes on without the {f} sandbox: its @RUN runs only what you allow with --agent-allow, on this machine; once Docker runs, switch trust on again to get the sandbox", d.split_whitespace().collect::<Vec<_>>().join(" "));
+                    print(&format!("  [NO SANDBOX] {}, so trust goes on without the {f} sandbox: its @RUN runs only what you allow with --agent-allow, on this machine; once Docker runs, switch trust on again to get the sandbox", d.split_whitespace().collect::<Vec<_>>().join(" ")));
                 }
             }
         }
         if let Some(img) = image.clone() {
-            println!("  starting the sandbox (Docker image {img}; the first start may pull the image)...");
+            print(&format!("  starting the sandbox (Docker image {img}; the first start may pull the image)..."));
             match sandbox_start(&img) {
                 Some(e) if auto => {
                     told = true;
-                    println!("  [NO SANDBOX] the {img} sandbox did not start ({e}), so trust goes on without it: its @RUN runs only what you allow with --agent-allow, on this machine");
+                    print(&format!("  [NO SANDBOX] the {img} sandbox did not start ({e}), so trust goes on without it: its @RUN runs only what you allow with --agent-allow, on this machine"));
                     image = None;
                 }
                 Some(e) => {
@@ -152,7 +152,7 @@ pub fn trust_cli() {
                         makedirs(&home_dir());
                         save_trust(&key, data.get(&key).cloned());
                     }
-                    println!("  [REFUSED] {e}. Trust was not switched on{}.", cp.as_ref().map(|c| format!(" (the project stays on its checkpoint branch {})", py_str(&c["branch"]))).unwrap_or_default());
+                    print(&format!("  [REFUSED] {e}. Trust was not switched on{}.", cp.as_ref().map(|c| format!(" (the project stays on its checkpoint branch {})", py_str(&c["branch"]))).unwrap_or_default()));
                     return;
                 }
                 None => sb = json!({"image": img, "container": sandbox_name()}),
@@ -164,8 +164,8 @@ pub fn trust_cli() {
         save_trust(&key, data.get(&key).cloned());
         if image.is_none() && !told {
             match sandbox_hint(None) {
-                (_, Some(why)) => println!("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine ({why})"),
-                (Some(_), None) => println!("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: {}", trust_offer(&word)),
+                (_, Some(why)) => print(&format!("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine ({why})")),
+                (Some(_), None) => print(&format!("  [NO SANDBOX] its @RUN runs only what you allow with --agent-allow, on this machine; to let it build and test in a container instead: {}", trust_offer(&word))),
                 _ => {}
             }
         }
@@ -173,9 +173,9 @@ pub fn trust_cli() {
     let t = vget(&data, &key).clone();
     // Comment (invariant): --trust off keeps the checkpoint alone in the entry (no session), so an entry without a session is trust switched off, not trust with no end time
     if truthy(vget(&t, "session")) && (vget(&t, "until").is_null() || py_float(&t["until"]) > now()) {
-        println!("TRUST for {}: session {} ({} session {}) applies its own edits and commits {}. The harness still refuses its push, a rebase or conflicting pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. {} Switch off: --trust off", abspath("."), py_str(&t["session"]), py_str(vget(&t, "host")), py_str(&t["host_session_id"]), trust_until_text(&t), trust_run_text(&t, true));
+        print(&format!("TRUST for {}: session {} ({} session {}) applies its own edits and commits {}. The harness still refuses its push, a rebase or conflicting pull, branches, tags, accounts, remotes and changes to .git, .llm_harness, .claude, .opencode, .codex and .agents, and its terminal questions wait for you. {} Switch off: --trust off", abspath("."), py_str(&t["session"]), py_str(vget(&t, "host")), py_str(&t["host_session_id"]), trust_until_text(&t), trust_run_text(&t, true)));
     } else {
-        println!("TRUST for {}: off (auto-shell chats hand you their edit and commit scripts)", abspath("."));
+        print(&format!("TRUST for {}: off (auto-shell chats hand you their edit and commit scripts)", abspath(".")));
     }
     let cp = vget(vget(&data, &key), "checkpoint").clone();
     if truthy(&cp) {
