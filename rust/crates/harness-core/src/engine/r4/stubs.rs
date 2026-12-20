@@ -10,9 +10,16 @@ pub fn working_set_add(_kind: &str, _names: &[String]) {
     unimplemented!("PORT-STUB r3 working_set_add")
 }
 
-// Comment: harness.py L22342 (r4, not ported yet); the note's layered rule, None when no note matches
-pub fn note_rule_find(_want: &str) -> Option<Value> {
-    unimplemented!("PORT-STUB r4 note_rule_find")
+pub(crate) use super::notes::note_rule_find;
+
+// Comment: harness.py L22434 (r4, not ported yet); (notes, next id), Err for the OSError/ValueError its callers catch
+pub fn load_workspace_notes(_path: Option<&str>) -> Result<(Vec<Value>, i64), String> {
+    unimplemented!("PORT-STUB r4 load_workspace_notes")
+}
+
+// Comment: harness.py L24750 (r4, not ported yet); None at end of input
+pub fn ask_line(_prompt: &str) -> Option<String> {
+    unimplemented!("PORT-STUB r4 ask_line")
 }
 
 // Comment: harness.py L24173 (r4, not ported yet)

@@ -23,6 +23,10 @@ pub mod workspace;
 pub use workspace::*;
 pub mod mode;
 pub use mode::*;
+pub mod guard;
+pub use guard::*;
+pub mod notes;
+pub use notes::*;
 pub mod cases;
 pub use cases::*;
 
