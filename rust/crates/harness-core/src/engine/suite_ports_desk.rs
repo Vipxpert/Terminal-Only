@@ -12,26 +12,36 @@ use crate::engine::r2::desk::{
     desk_tab_path, desk_wanted, paint, paint_line, path_on_network,
 };
 use crate::engine::r2::deskact::{
-    desk_act, desk_ensure_user_run, desk_exit_log, desk_flush_keys, desk_run_output, desk_run_recorded,
-    run_console_input, DESK_RUN_FAILED_RE,
+    desk_act, desk_code_stamp, desk_ensure_user_run, desk_exit_log, desk_feed_add, desk_feed_path, desk_flush_keys,
+    desk_follow_cli, desk_run_output, desk_run_recorded, desk_track, run_console_input, DESK_RUN_FAILED_RE,
 };
-use crate::engine::r2::deskalert::{desk_chat_state, desk_notify, desk_notify_cmd, desk_notify_on, desk_settled_row};
-use crate::engine::r2::deskfeed::{desk_entries, DeskCache, DESK_WAIT_CODE};
+use crate::engine::r2::deskalert::{
+    desk_chat_state, desk_focus_on, desk_focus_toggle, desk_notify, desk_notify_cmd, desk_notify_on, desk_settled_row,
+};
+use crate::engine::r2::deskfeed::{ansi_wrap, desk_entries, desk_script_cat, DeskCache, DeskEntry, DESK_WAIT_CODE};
 use crate::engine::r2::deskguard::{
     desk_answer_label, desk_key_too_soon, desk_mark_answer, desk_needs_console, desk_retry_fits, desk_run_cmd,
     desk_send_run, desk_take_back, desk_too_soon_reason, ps_quote_problem, DESK_ARM_S, DESK_RAW,
 };
 use crate::engine::r2::deskopen::{
-    desk_cmd_rows, desk_crash_note, desk_crash_show, desk_crash_since, desk_live_path, desk_queue_review,
+    desk_cmd_rows, desk_crash_note, desk_crash_show, desk_crash_since, desk_live_path, desk_open, desk_queue_review,
     desk_runs_in_view, desk_send, desk_widens, TEST_DESK_OPEN,
 };
-use crate::engine::r2::deskproxy::{desk_beat_once, desk_cmd_item, desk_wait};
-use crate::engine::r2::deskreview::{desk_script_console, desk_send_cmd};
-use crate::engine::r2::deskscreen::{desk_chat_chip, desk_header, desk_key_assemble, desk_key_decode, desk_note_raw};
+use crate::engine::r2::deskproxy::{desk_beat_once, desk_cmd_item, desk_show_window, desk_tab_alive, desk_wait, wt_hidden_pids};
+use crate::engine::r2::deskreview::{
+    desk_color_output, desk_feed_rows, desk_item_summary, desk_not_applied, desk_review_choices, desk_script_console,
+    desk_send_cmd,
+};
+use crate::engine::r2::deskscreen::{
+    desk_chat_chip, desk_entry_plain, desk_frame, desk_header, desk_key_assemble, desk_key_decode, desk_note_raw,
+    desk_step, DeskFrame,
+};
+use crate::engine::r2::desktui::desk_tui;
 use crate::engine::r2::deskview::{code_lang, code_paint, desk_hunk_view, desk_preview, CODE_COLORS};
 use crate::engine::r2::deskwin::{
-    desk_guide_toggle, desk_join_mode, desk_other_tab_alive, desk_pref_set, desk_prefs_path, desk_tab_zoom, desk_title_names,
-    desk_window_prefs, desk_window_remember, desk_zoom_note, TEST_FIND_WIN, TEST_WIN_RECT,
+    desk_guide_open, desk_guide_toggle, desk_join_mode, desk_other_tab_alive, desk_pref_set, desk_prefs_path,
+    desk_tab_zoom, desk_title_names, desk_window_prefs, desk_window_remember, desk_zoom_note, TEST_FIND_WIN,
+    TEST_WIN_RECT,
 };
 use crate::engine::r2::sessions::sessions_path;
 use crate::engine::r2::swarm::{win_launch_tab, TEST_WT_LAUNCH};
@@ -978,6 +988,478 @@ fn desk_core() {
     );
 
     *CURRENT_SESSION.lock().unwrap() = prev_sess;
+    let _ = std::env::set_current_dir(&prev_cwd);
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// tests/desk_tui_test.py
+// Comment (decision): M-008 Python-only internals kept in tests/desk_tui_test.py (not faked here):
+// (1) harness_core.py Python launcher stamp via g.__file__ reassignment;
+// (2) KeyboardInterrupt raised from a monkeypatched desk_act during console/SSH run (Rust has no KeyboardInterrupt);
+// (3) Python monkeypatches of desk_act/desk_spawn_run/desk_review_rows/ask_line/copy_to_clipboard/shutil.get_terminal_size
+//     and spawning current_exe() in desk_act/desk_spawn_run (covered by subprocess desk suites).
+#[test]
+fn desk_tui_suite() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = fresh_home("tui");
+    let ws = fresh_dir("tui-ws");
+    let prev_cwd = std::env::current_dir().unwrap();
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let ws_s = ws.to_string_lossy().into_owned();
+    let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
+    let _np = EnvGuard::set("LLM_HARNESS_NO_PROMPT", "1");
+    let _dk = EnvGuard::remove("LLM_HARNESS_DESK");
+    let _sw = EnvGuard::remove("LLM_HARNESS_SWARM_WORKER");
+    let _nr = EnvGuard::remove("LLM_HARNESS_NO_REAL_TABS");
+    let _sr = EnvGuard::remove("LLM_SUITE_RUN");
+
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap();
+    let plain = |s: &str| ansi.replace_all(s, "").into_owned();
+
+    // 1. ansi_wrap and desk_key_decode
+    let mut line = String::from("\x1b[42m");
+    for i in 0..20 {
+        line.push_str(&format!("\x1b[3{}mab\x1b[39m", i % 7 + 1));
+    }
+    let wr = ansi_wrap(&line, 10);
+    assert!(
+        wr.len() >= 4 && wr[1..].iter().all(|r| r.starts_with("\x1b[42") || r.chars().take(12).collect::<String>().contains("\x1b[42")),
+        "wrapped line keeps background on every row: {wr:?}"
+    );
+    let rows = ansi_wrap(&format!("\x1b[31m{}", "x".repeat(25)), 10);
+    assert!(
+        rows.len() == 3
+            && rows.iter().map(|r| plain(r)).collect::<String>() == "x".repeat(25)
+            && rows.iter().all(|r| plain(r).len() <= 10)
+            && rows[1].starts_with("\x1b[31m"),
+        "ansi_wrap cuts by visible width and carries colour: {rows:?}"
+    );
+    let decoded: Vec<Option<String>> = ["\u{e0}H", "\x00Q", "\x1b[5~", "\x1b[F", "o", "Z", "3", "k", "p", "\r", "+", "=", "-", "0", "t", "h", "f"]
+        .iter()
+        .map(|s| desk_key_decode(s))
+        .collect();
+    let want_dec: Vec<Option<String>> = [Some("up"), Some("pgdn"), Some("pgup"), Some("end"), Some("o"), None, Some("3"), Some("k"), Some("p"), None, Some("+"), Some("+"), Some("-"), Some("0"), Some("t"), Some("h"), Some("f")]
+        .iter()
+        .map(|o| o.map(String::from))
+        .collect();
+    assert_eq!(decoded, want_dec, "keys decode from Windows pairs, escape sequences and letters");
+
+    // 2. desk_frame, desk_step, anchoring, view filters 1-4, desk_script_cat, follow/home/end, _mul
+    let mk_entry = |key: &str, kind: &'static str, cat: &str, at: f64, body_n: usize, out_n: usize, long: bool, waiting: bool, item: Option<Value>| -> DeskEntry {
+        let mut b: Vec<String> = (0..body_n).map(|i| format!("  {key} body {i}")).collect();
+        if long {
+            b.insert(0, format!("  {}", "w".repeat(200)));
+        }
+        DeskEntry {
+            key: key.into(),
+            kind,
+            cat: cat.into(),
+            at,
+            title: format!("T {key}"),
+            body: b,
+            out: (0..out_n).map(|i| format!("  {key} out {i}")).collect(),
+            waiting,
+            running: false,
+            item,
+        }
+    };
+    let e_base = vec![
+        mk_entry("r1", "run", "read", 1.0, 3, 5, false, false, None),
+        mk_entry("a1", "ask", "change", 2.0, 2, 0, false, false, None),
+        mk_entry("r2", "run", "read", 3.0, 2, 4, false, false, None),
+        mk_entry("r4", "run", "read", 4.0, 2, 0, true, false, None),
+        mk_entry("r3", "run", "read", 5.0, 30, 0, false, false, None),
+    ];
+    let frame = |st: &Value, entries: &[DeskEntry]| -> (DeskFrame, (String, usize, String)) {
+        let mut lay = None;
+        let f = desk_frame(st, &mut lay, "s", entries, Some(80), Some(12));
+        let top_row = f.rows[f.top].clone();
+        (f, top_row)
+    };
+
+    let mut st = json!({"view": "both", "outputs": true, "follow": false, "anchor": ["r2", 0, 0, 3.0], "pyg": true});
+    let (f, r) = frame(&st, &e_base);
+    assert!(r.0 == "r2" && r.1 == 0, "the anchor puts its entry's line at the top: {r:?}");
+    desk_step(&mut st, "o", &f);
+    let (f, r) = frame(&st, &e_base);
+    assert!(r.0 == "r2" && r.1 == 0 && st["outputs"] == json!(false), "hiding outputs keeps the same line at the top: {r:?}");
+    st["outputs"] = json!(true);
+    st["anchor"] = json!(["r1", 6, 0, 1.0]);
+    let (f, r) = frame(&st, &e_base);
+    assert!(r.0 == "r1" && r.1 == 6, "a line inside an output can be the top: {r:?}");
+    desk_step(&mut st, "o", &f);
+    let (f, r) = frame(&st, &e_base);
+    assert!(r.0 == "r1" && plain(&r.2).contains("output hidden"), "when output is hidden, top is hidden-output line: {r:?}");
+    st["outputs"] = json!(true);
+    st["anchor"] = json!(["a1", 0, 0, 2.0]);
+    desk_step(&mut st, "2", &f);
+    let (f, r) = frame(&st, &e_base);
+    assert!(r.0 == "r2" && f.shown.iter().all(|e| e.kind == "run"), "view without anchored entry shows next entry in time: {r:?}");
+    desk_step(&mut st, "3", &f);
+    let (_, r) = frame(&st, &e_base);
+    assert!(r.0 == "a1" && r.1 == 0, "switching back returns to anchored entry: {r:?}");
+
+    let mut e3 = e_base.clone();
+    e3.push(mk_entry("c1", "run", "change", 2.5, 2, 0, false, false, None));
+    e3.push(mk_entry("w1", "ask", "change", 2.7, 2, 0, false, true, Some(json!({"id": "w1"}))));
+    let mut views: HashMap<&str, Vec<String>> = HashMap::new();
+    for k in ["1", "2", "3", "4"] {
+        let mut s3 = json!({"view": "both", "outputs": true, "follow": true, "anchor": null, "pyg": true});
+        let mut lay = None;
+        let f0 = desk_frame(&s3, &mut lay, "s", &e3, Some(80), Some(12));
+        desk_step(&mut s3, k, &f0);
+        let f1 = desk_frame(&s3, &mut lay, "s", &e3, Some(80), Some(12));
+        views.insert(k, f1.shown.iter().map(|e| e.key.clone()).collect());
+    }
+    assert!(
+        views["1"].contains(&"c1".into())
+            && views["1"].contains(&"a1".into())
+            && !views["2"].contains(&"c1".into())
+            && views["2"].contains(&"r1".into())
+            && !views["2"].contains(&"a1".into()),
+        "views 1 and 2 split changes vs thinking: {views:?}"
+    );
+    assert!(views["4"] == vec!["w1".to_string()] && views["3"].len() == e3.len(), "view 4 shows waiting only, 3 shows all: {views:?}");
+    assert!(
+        desk_script_cat("@SESSION a | b\n@FILE /x.py") == "change"
+            && desk_script_cat("@GIT_COMMIT m") == "change"
+            && desk_script_cat("@GIT_STATUS\n@PROBE /x | Lines | 1-2\n@RUN pytest") == "read"
+            && desk_script_cat("@TAKEOVER beta") == "change"
+    );
+
+    st["anchor"] = json!(["r4", 1, 0, 4.0]);
+    let (mut f, _) = frame(&st, &e_base);
+    let mut tops = vec![f.top];
+    for _ in 0..3 {
+        desk_step(&mut st, "down", &f);
+        let (nf, _) = frame(&st, &e_base);
+        tops.push(nf.top);
+        f = nf;
+    }
+    assert_eq!(tops, vec![tops[0], tops[0] + 1, tops[0] + 2, tops[0] + 3], "Down moves one row at a time through wrapped lines");
+
+    let mut st = json!({"view": "both", "outputs": true, "follow": true, "anchor": null, "pyg": true});
+    let (f1, _) = frame(&st, &e_base);
+    let mut e2 = e_base.clone();
+    e2.push(mk_entry("r9", "run", "read", 9.0, 2, 0, false, false, None));
+    let (f2, _) = frame(&st, &e2);
+    assert!(f2.top == f2.maxtop && f2.rows[f2.rows.len() - 2].0 == "r9" && f2.top > f1.top, "at bottom, view follows new entries");
+    desk_step(&mut st, "home", &f2);
+    let mut e2b = e2.clone();
+    e2b.push(mk_entry("r10", "run", "read", 10.0, 2, 0, false, false, None));
+    let (f3, _) = frame(&st, &e2b);
+    assert!(f3.top == 0 && st["follow"] == json!(false), "scrolled up, new entries leave view where it is");
+    desk_step(&mut st, "end", &f3);
+    assert_eq!(st["follow"], json!(true), "End follows again");
+
+    // Repeated arrow cap (_mul)
+    let big_rows: Vec<(String, usize, String)> = (0..520).map(|i| ("e".to_string(), i, "x".to_string())).collect();
+    let fr_big = DeskFrame {
+        text: String::new(),
+        rows: big_rows,
+        top: 50,
+        height: 20,
+        maxtop: 500,
+        shown: vec![mk_entry("e", "run", "read", 0.0, 1, 0, false, false, None)],
+        waiting: vec![],
+        body: vec![],
+        header: vec![],
+        bar: String::new(),
+        ends: HashMap::new(),
+        win: HashSet::new(),
+        target: None,
+    };
+    let mut sa = json!({"follow": false, "anchor": null, "_mul": 6});
+    desk_step(&mut sa, "down", &fr_big);
+    let mut sb = json!({"follow": false, "anchor": null, "_mul": 99});
+    desk_step(&mut sb, "down", &fr_big);
+    assert!(sa["anchor"][1] == 56 && sb["anchor"][1] == 60, "repeated arrow moves by _mul capped at half screen");
+
+    // 3. desk_feed_add, desk_entries, desk_track, desk_follow_cli
+    {
+        let _ag = EnvGuard::set("CLAUDE_CODE_SESSION_ID", "h1");
+        let _tt = EnvGuard::set("LLM_HARNESS_DESK_TEST_TAB", "1");
+        let p_run = json!({"session": "s1", "id": "S-7"});
+        let big_out = "line\n".repeat(400);
+        for _ in 0..65 {
+            desk_feed_add(&p_run, "@SESSION s1 | look at things\n@FILE /x.py\n@HUNK f | g\n=== OLD ===\na = 1\n=== NEW ===\na = 2\n=== END ===", &big_out).unwrap();
+        }
+        let feed = load_json(Path::new(&desk_feed_path("s1")), json!([]));
+        let arr = feed.as_array().unwrap();
+        let last_lines = arr.last().unwrap()["output"].as_str().unwrap().split('\n').count();
+        assert!(arr.len() == 60 && last_lines <= 301, "feed keeps newest 60 runs and cuts output to 300 lines");
+
+        let mut cache = DeskCache::default();
+        let ents = desk_entries("s1", &ws_s, &mut cache);
+        let runs: Vec<&DeskEntry> = ents.iter().filter(|e| e.kind == "run").collect();
+        let last_run = runs.last().unwrap();
+        assert!(
+            plain(&last_run.title).contains("look at things")
+                && last_run.body.iter().any(|b| plain(b).trim().starts_with("@FILE"))
+                && last_run.body.iter().any(|b| plain(b).trim().ends_with("- a = 1"))
+                && last_run.body.iter().any(|b| plain(b).trim().ends_with("+ a = 2")),
+            "run shows aim, directives, and OLD/NEW diff"
+        );
+
+        *TEST_DESK_OPEN.lock().unwrap() = Some(vec![]);
+        push_capture();
+        desk_track(&p_run);
+        desk_track(&p_run);
+        let _ = pop_capture();
+        let calls_len = TEST_DESK_OPEN.lock().unwrap().as_ref().unwrap().len();
+        assert_eq!(calls_len, 2, "with no tab open, each run opens it again");
+
+        save_json(Path::new(&desk_tab_path("s1")), &json!({"pid": std::process::id()})).unwrap();
+        push_capture();
+        desk_track(&p_run);
+        let _ = pop_capture();
+        assert_eq!(TEST_DESK_OPEN.lock().unwrap().as_ref().unwrap().len(), 2, "a live tab is never opened a second time");
+
+        save_json(Path::new(&desk_tab_path("s1")), &json!({})).unwrap();
+        push_capture();
+        desk_follow_cli("off").unwrap();
+        desk_track(&p_run);
+        let fo = pop_capture();
+        assert!(TEST_DESK_OPEN.lock().unwrap().as_ref().unwrap().len() == 2 && fo.contains("OFF"), "follow off opens no tab");
+
+        push_capture();
+        desk_follow_cli("on").unwrap();
+        desk_track(&p_run);
+        let _ = pop_capture();
+        let calls = TEST_DESK_OPEN.lock().unwrap().take().unwrap();
+        assert_eq!(calls.len(), 3, "follow on opens it again");
+    }
+
+    // 4. desk_open older-code refusal, current-code reuse, and NO_REAL_TABS
+    {
+        let _no_tt = EnvGuard::remove("LLM_HARNESS_DESK_TEST_TAB");
+        let _rw = EnvGuard::set("LLM_HARNESS_DESK_RESTART_WAIT", "0.2");
+        std::fs::create_dir_all(desk_dir()).unwrap();
+        save_json(Path::new(&desk_tab_path("s2")), &json!({"pid": std::process::id(), "code": "old"})).unwrap();
+        push_capture();
+        let got = desk_open("s2", &ws_s);
+        let out = pop_capture();
+        assert!(got.is_none() && out.contains("older harness"), "live tab on older code is refused: {got:?} {out}");
+
+        save_json(Path::new(&desk_tab_path("s2")), &json!({"pid": std::process::id(), "code": desk_code_stamp()})).unwrap();
+        assert_eq!(desk_open("s2", &ws_s), Some(json!(std::process::id())), "live tab on current code is reused");
+
+        let _nr2 = EnvGuard::set("LLM_HARNESS_NO_REAL_TABS", "1");
+        assert!(desk_open("s10", &ws_s).is_none(), "under suite runner no real desk tab opens");
+    }
+
+    // 5. desk_tui full-screen loop (alt screen, title, sync output, restarted tab, 60-key batch, scrollback s, select v, view 2 y/g guard)
+    {
+        let _cols = EnvGuard::set("COLUMNS", "90");
+        let _lines = EnvGuard::set("LINES", "20");
+        let mut ks = ["2", "o", "3", "q"].into_iter().map(String::from);
+        let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
+        let mut buf: Vec<u8> = vec![];
+        let why = desk_tui("s1", &ws_s, Some(&mut rk), Some(&mut buf));
+        let txt = String::from_utf8_lossy(&buf).into_owned();
+        let pt = plain(&txt);
+        assert!(
+            why == "quit"
+                && txt.contains("\x1b[?1049h")
+                && txt.contains("\x1b]0;s1\x07")
+                && txt.contains("\x1b[?2026h")
+                && txt.contains("\x1b[?2026l")
+                && pt.contains("DESK  chat s1")
+                && pt.contains("2 thinking")
+                && pt.contains("4 waits for you"),
+            "full screen draws pinned guide, title, sync output and closes on q"
+        );
+
+        let mut ks = ["q"].into_iter().map(String::from);
+        let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
+        let mut buf: Vec<u8> = vec![];
+        let _ = desk_tui("s1", &ws_s, Some(&mut rk), Some(&mut buf));
+        let txt = String::from_utf8_lossy(&buf).into_owned();
+        assert!(!txt.contains("\x1b[2J") && txt.contains("\x1b[K\x1b[J"), "first frame does not clear screen and clears below last row");
+
+        {
+            let _par = EnvGuard::set("LLM_HARNESS_DESK_PARENT", "1");
+            let mut ks = ["q"].into_iter().map(String::from);
+            let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
+            let mut buf: Vec<u8> = vec![];
+            let _ = desk_tui("s1", &ws_s, Some(&mut rk), Some(&mut buf));
+            let txt = String::from_utf8_lossy(&buf).into_owned();
+            assert!(!txt.contains("\x1b[?1049h") && txt.contains("\x1b[H\x1b[2J\x1b[H"), "restarted tab skips ?1049h and clears in first frame");
+        }
+
+        let mut seq: Vec<String> = std::iter::repeat("down".to_string()).take(60).collect();
+        seq.push("o".into());
+        seq.push("q".into());
+        let mut it_k = seq.into_iter();
+        let mut rk = |_t: f64| it_k.next();
+        let mut buf: Vec<u8> = vec![];
+        let _ = desk_tui("s1", &ws_s, Some(&mut rk), Some(&mut buf));
+        let txt = String::from_utf8_lossy(&buf).into_owned();
+        assert!(txt.matches("\x1b[H").count() <= 4 && it_k.next().is_none(), "60 queued scroll keys batch into <= 4 draws");
+
+        save_json(
+            Path::new(&desk_feed_path("s_copy")),
+            &json!([{"id": "S-99", "at": 100.0, "script": "@SESSION s_copy | copy check\n@PROBE /a.py | Lines | 1-1", "output": "LINE_ONE\nLINE_TWO\nLINE_THREE"}]),
+        )
+        .unwrap();
+        let mut cache_c = DeskCache::default();
+        let ents_c = desk_entries("s_copy", &ws_s, &mut cache_c);
+        let plain_e = desk_entry_plain(&ents_c[0]);
+        assert!(plain_e.contains("LINE_ONE") && plain_e.contains("LINE_THREE") && !plain_e.contains("\x1b["), "desk_entry_plain strips ANSI and keeps full output");
+
+        let mut ks = ["s", "any", "q"].into_iter().map(String::from);
+        let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
+        let mut buf: Vec<u8> = vec![];
+        let _ = desk_tui("s_copy", &ws_s, Some(&mut rk), Some(&mut buf));
+        let s_out = String::from_utf8_lossy(&buf).into_owned();
+        assert!(s_out.contains("\x1b[?1049l") && s_out.matches("\x1b[?1049h").count() >= 2 && s_out.contains("LINE_THREE"), "s enters native scrollback and returns");
+
+        let mut ks = ["v", "up", "up", "q"].into_iter().map(String::from);
+        let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
+        let mut buf: Vec<u8> = vec![];
+        let _ = desk_tui("s_copy", &ws_s, Some(&mut rk), Some(&mut buf));
+        let v_out = plain(&String::from_utf8_lossy(&buf));
+        assert!(v_out.contains("SELECTING"), "v starts visual selection mode");
+    }
+
+    // 6. Narrow status bar wrapping & waiting script history clamping
+    let long_a = desk_queue("s1", &format!("@SESSION s1 | long\n{}", (0..60).map(|i| format!("@PROBE /x{i} | Lines | 1-1")).collect::<Vec<_>>().join("\n")), &ws_s);
+    let mut cache_n = DeskCache::default();
+    let ents_n = desk_entries("s1", &ws_s, &mut cache_n);
+    let mut lay_n = None;
+    let narrow = desk_frame(
+        &json!({"view": "both", "outputs": true, "follow": false, "anchor": [format!("a:{}", long_a["id"].as_str().unwrap()), 0, 0, long_a["at"]], "pyg": true}),
+        &mut lay_n,
+        "s1",
+        &ents_n,
+        Some(45),
+        Some(20),
+    );
+    assert!(
+        plain(&narrow.text).contains("n cancels it") && narrow.header.len() + narrow.body.len() + ansi_wrap(&narrow.bar, 44).len() == 20,
+        "bottom status bar wraps on narrow terminals"
+    );
+
+    let hist_feed: Vec<Value> = (1..8).map(|i| json!({"id": format!("S-{i}"), "at": i as f64, "script": format!("@SESSION s_hist | hist {i}\n@PROBE /a.py | Lines | 1-1"), "output": "ok"})).collect();
+    save_json(Path::new(&desk_feed_path("s_hist")), &json!(hist_feed)).unwrap();
+    let mut w_hist = desk_queue("s_hist", "@SESSION s_hist | ssh check\n@RUN_BLOCK\nssh pi@10.0.0.5 uptime\n@END_RUN_BLOCK\n", &ws_s);
+    w_hist["console"] = json!(true);
+    save_json(Path::new(&desk_item_path(&w_hist)), &w_hist).unwrap();
+    let mut cache_h = DeskCache::default();
+    let ents_h = desk_entries("s_hist", &ws_s, &mut cache_h);
+    let mut lay_h = None;
+    let fr_h = desk_frame(
+        &json!({"view": "both", "outputs": false, "follow": false, "anchor": [format!("a:{}", w_hist["id"].as_str().unwrap()), 0, 0, w_hist["at"]], "pyg": true, "guide": true}),
+        &mut lay_h,
+        "s_hist",
+        &ents_h,
+        Some(100),
+        Some(30),
+    );
+    let body_txt = fr_h.body.iter().map(|l| plain(l)).collect::<Vec<_>>().join("\n");
+    assert!(
+        fr_h.top <= fr_h.maxtop && body_txt.contains("hist 7") && fr_h.target.as_ref().map(|t| t.key.as_str()) == Some(format!("a:{}", w_hist["id"].as_str().unwrap()).as_str()),
+        "waiting script at bottom keeps prior history visible above it"
+    );
+
+    // 7. Review choices, item summary, feed rows, not_applied, color_output, header/guide/focus, runs_in_view
+    let ch = desk_review_choices("  -> run --trust review at your terminal to choose: k keep it (merge into main); c keep it and go on trusting s1 (a new checkpoint from main); p keep it and push main, then go on trusting s1; d discard it (back to main; the work stays on trust/x); r <n> roll back to commit n (later ones go to a backup branch); m b<n> merge that work into main (after k or d); x b<n> delete that branch");
+    let ch_keys: Vec<&str> = ch.iter().map(|c| c.0.as_str()).collect();
+    assert!(ch_keys == vec!["k", "c", "p", "d", "r <n>", "m b<n>", "x b<n>"] && ch[3].1.ends_with("trust/x)"), "review choices parse with inner semicolon");
+
+    let sm = desk_item_summary(&json!({"script": "@SESSION s1 | fix the parser\n@FILE /a.py\n@HUNK f | x\n@TEXT_REPLACE /b.py\n@RUN_BLOCK\npytest\n@END_RUN_BLOCK\n@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT\n@GIT_PUSH"}));
+    assert!(sm.starts_with("'fix the parser': edits /a.py, /b.py; runs a block of commands; 1 commit(s); a push"), "summary: {sm}");
+    assert_eq!(desk_item_summary(&json!({"argv": ["--trust", "review"]})), "the harness command --trust review");
+
+    let hk = "@SESSION s1 | edit\n@FILE /x.py\n@HUNK f | g\n=== OLD ===\na = 1\n=== NEW ===\na = 2\n=== END ===";
+    let (gb, _) = desk_feed_rows(&json!({"script": hk, "output": "  [MISMATCH] /x.py | Scope: f | g | Check: -\n  [REFUSED (held back)] /y.py | Scope: TOP | h"}));
+    assert!(plain(&gb[0]).contains("NOT APPLIED (mismatch)") && gb[1..].iter().all(|r| r.contains("\x1b[90m")) && !gb.iter().any(|r| r.contains("\x1b[41") || r.contains("\x1b[42")));
+    let (ok_b, _) = desk_feed_rows(&json!({"script": hk, "output": "  [OK] /x.py | Scope: f | g | Check: PASS\n  [RELEASE REFUSED] this session's changes are not committed yet"}));
+    assert!(!plain(&ok_b[0]).contains("NOT APPLIED"));
+
+    let g80: Vec<String> = desk_header("s1", &json!({"view": "both", "outputs": true, "pyg": true, "follow": true}), 80).iter().map(|l| plain(l)).collect();
+    let g80_txt = g80.join("\n");
+    assert!(g80_txt.contains("t tell the chat") && g80_txt.contains("v select+scroll") && g80_txt.contains("s mouse-scrollback") && g80_txt.contains("+/-/0 text") && g80_txt.contains("q close") && g80_txt.contains("f pop on"));
+    let g_col: Vec<String> = desk_header("s1", &json!({"view": "both", "outputs": true, "pyg": true, "follow": true, "guide": false}), 80).iter().map(|l| plain(l)).collect();
+    assert!(!g_col.iter().any(|l| l.contains("t tell the chat")) && g_col.iter().any(|l| l.contains("h guide off")));
+    assert!(desk_guide_open(None) && !desk_guide_toggle() && !desk_guide_open(None) && desk_guide_toggle());
+    assert!(desk_focus_on(None) && !desk_focus_toggle() && !desk_focus_on(None) && desk_focus_toggle());
+
+    let probe_col = desk_color_output(&[
+        "=== FILE: /demo.py (Total: 2L | Line-1 Header: Valid) ===".into(),
+        "--- [On-Disk Lines 1-2 of 2] ---".into(),
+        "def hi():".into(),
+        "    return 'ok'".into(),
+        "  (0.1s)".into(),
+    ]);
+    assert!(probe_col.iter().any(|l| l.contains("\x1b[") && l.contains("def")) && probe_col.iter().any(|l| l.contains("\x1b[") && plain(l).contains("'ok'")));
+    let toc_col = desk_color_output(&[
+        "=== FILE: /demo.py (Total: 50L | Line-1 Header: Valid) ===".into(),
+        "--- [SCOPE NOT RESOLVED: 'foo' not found | Signature TOC shown instead] ---".into(),
+        "  L4104: def wsl_launcher(path):".into(),
+        "  (0.1s)".into(),
+    ]);
+    assert!(toc_col.iter().any(|l| l.contains("L4104:") && l.contains("\x1b[") && l.contains("def") && l.contains("wsl_launcher")));
+
+    assert!(desk_runs_in_view(&json!({"argv": ["--trust", "s1", "--no-sandbox"]})) && desk_runs_in_view(&json!({"script": "@SESSION s1 | x"})) && !desk_runs_in_view(&json!({"argv": ["--trust", "review"]})));
+    assert!(desk_not_applied(&["  [REFUSED] the sandbox did not start: docker: Error".into()]).is_none() && desk_not_applied(&["  [REFUSED (held back)] /y.py | Scope: TOP | h".into()]).as_deref() == Some("refused"));
+
+    // 8. Waiting sort order, starting state, wt_hidden_pids, desk_show_window, desk_tab_alive, dead/live claims, running bar
+    save_json(Path::new(&desk_feed_path("s_sort")), &json!([{"id": "S-1", "at": 100.0, "script": "@SESSION s_sort | run\n@PROBE /a.py | Lines | 1-1", "output": "ok"}])).unwrap();
+    let mut w_sort = desk_queue("s_sort", "@SESSION s_sort | ask\n@FILE /a.py", &ws_s);
+    w_sort["at"] = json!(1.0);
+    save_json(Path::new(&desk_item_path(&w_sort)), &w_sort).unwrap();
+    let ents_sort = desk_entries("s_sort", &ws_s, &mut DeskCache::default());
+    assert!(ents_sort.last().unwrap().waiting && ents_sort.last().unwrap().key == format!("a:{}", w_sort["id"].as_str().unwrap()));
+    let mut c_st = DeskCache::default();
+    c_st.starting.insert(w_sort["id"].as_str().unwrap().into(), now());
+    let ents_st = desk_entries("s_sort", &ws_s, &mut c_st);
+    assert!(ents_st.last().unwrap().running && !ents_st.last().unwrap().waiting);
+
+    assert_eq!(wt_hidden_pids(Some("23560 0\n4410 132498\nnoise\n")), vec![23560]);
+    assert_eq!(wt_hidden_pids(Some("4410 132498\n")), Vec::<i64>::new());
+    assert_eq!(wt_hidden_pids(Some("ANY 1\n23560 0\n4410 132498\n")), vec![23560]);
+    assert_eq!(wt_hidden_pids(Some("ANY 0\n8256 0\n")), Vec::<i64>::new());
+    assert_eq!(desk_show_window(), cfg!(windows));
+
+    let me = std::process::id();
+    assert!(desk_tab_alive(&json!({"pid": me, "beat": now()})) && !desk_tab_alive(&json!({"pid": me, "beat": now() - 60.0})) && desk_tab_alive(&json!({"pid": me})) && !desk_tab_alive(&json!({"pid": 99999999, "beat": now()})));
+
+    // Dead claim + non-empty live file -> recorded as interrupted (owner 2026-12-15); dead claim without live file -> waits for y and stale claim is taken over
+    let itx = desk_queue("s7", "@SESSION s7 | x\n@PROBE /a.txt | Lines | 1-1", &ws_s);
+    std::fs::write(format!("{}.claim", desk_result_path(&itx)), "99999999").unwrap();
+    std::fs::write(desk_live_path(&itx), "half a run\n").unwrap();
+    let ents7 = desk_entries("s7", &ws_s, &mut DeskCache::default());
+    assert!(!ents7.last().unwrap().waiting && !ents7.last().unwrap().running && plain(&ents7.last().unwrap().title).contains("interrupted"));
+
+    let itx2 = desk_queue("s7", "@SESSION s7 | x2\n@PROBE /a.txt | Lines | 1-1", &ws_s);
+    std::fs::write(format!("{}.claim", desk_result_path(&itx2)), "99999999").unwrap();
+    let ents7b = desk_entries("s7", &ws_s, &mut DeskCache::default());
+    assert!(ents7b.last().unwrap().waiting && !ents7b.last().unwrap().running);
+    push_capture();
+    let r_stale = desk_act(&itx2, "n", false, None, None);
+    let _ = pop_capture();
+    assert!(r_stale != "taken" && load_json(Path::new(&desk_result_path(&itx2)), json!({}))["state"] == "cancelled");
+
+    let ity = desk_queue("s7", "@SESSION s7 | y\n@PROBE /a.txt | Lines | 1-1", &ws_s);
+    std::fs::write(format!("{}.claim", desk_result_path(&ity)), me.to_string()).unwrap();
+    assert_eq!(desk_act(&ity, "n", false, None, None), "taken");
+
+    // Running item shows RUNNING with live output and bar says y and n wait until it ends
+    let it3 = desk_queue("s9", "@SESSION s9 | slow one\n@PROBE /a.txt | Lines | 1-1", &ws_s);
+    std::fs::write(desk_live_path(&it3), "first line\n").unwrap();
+    std::fs::write(format!("{}.claim", desk_result_path(&it3)), me.to_string()).unwrap();
+    let ents9 = desk_entries("s9", &ws_s, &mut DeskCache::default());
+    let e3 = ents9.iter().find(|e| e.key == format!("a:{}", it3["id"].as_str().unwrap())).unwrap();
+    assert!(e3.running && !e3.waiting && plain(&e3.title).contains("RUNNING") && e3.out.iter().any(|l| plain(l).contains("first line")));
+    let mut lay9 = None;
+    let fr3 = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
+    assert!(plain(&fr3.bar).contains("y and n wait until it ends"));
+    let prev_sig = lay9.as_ref().unwrap().0;
+    let _ = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
+    assert_eq!(lay9.as_ref().unwrap().0, prev_sig, "layout cache signature stays identical when nothing changes");
+
     let _ = std::env::set_current_dir(&prev_cwd);
     let _ = std::fs::remove_dir_all(&ws);
     let _ = std::fs::remove_dir_all(&home);
