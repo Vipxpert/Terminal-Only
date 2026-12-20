@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): a trusted chat's '@DESK --recommend' is saved before its commit queues the --trust review, so the review opens in the desk tab with the recommendation already under its keys instead of filling it in later.
+
 - fix(engine): the Rust engine keeps the replay guard for manual chat only: in auto-shell a script sent again runs again, instead of answering with the saved output of the first run.
 
 - fix(engine): a script with no @SESSION line no longer registers a session named None in the Rust engine, which made the next chat's @GIT_PULL, @GIT_MERGE and branch work refuse with 'other chats are active (None)'.
