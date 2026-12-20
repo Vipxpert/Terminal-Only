@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/ci.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/ci.rs
 //! harness.py L3060-3345: after a push to GitHub, wait at the user's terminal for the CI/CD checks it started
 //! (asked through gh, else GitHub's REST API with the sign-in git keeps) and say how they ended.
 
@@ -132,10 +132,46 @@ pub fn github_headers(base: &str, token: &str) -> Vec<(String, String)> {
 /// One GET from GitHub's REST API. -> (HTTP status, parsed JSON or None, the X-RateLimit-Remaining header or None); status 0 when GitHub could not be reached. A JSON null comes back as None, as json.loads gives Python.
 pub fn github_get(path: &str, token: &str) -> (u16, Option<Value>, Option<String>) {
     let base = github_api_base();
-    let _url = format!("{}/{}", base, path.trim_start_matches('/'));
-    let _headers = github_headers(&base, token);
-    // Comment (constraint): the port may use regex, serde and serde_json only, none of which speaks HTTPS, so the request itself waits for an HTTP client the leader allows
-    unimplemented!("PORT-GAP github_get: no HTTP client among the allowed crates")
+    let url = format!("{}/{}", base, path.trim_start_matches('/'));
+    let headers: String = github_headers(&base, token).iter().map(|(k, v)| format!("{k}: {v}\n")).collect();
+    // Comment (decision): the port may use regex, serde and serde_json only, none of which speaks HTTPS, so the request goes through curl, which Windows 10 and later, macOS and Linux all ship; the headers go in on stdin (-H @-), so the token never shows in a process list
+    let Ok(Some((rc, out))) = run_with_input(&["curl", "-sS", "-m", "20", "-H", "@-", "-D", "-", "--", &url], &headers, 25, &[]) else { return (0, None, None) };
+    if rc != 0 {
+        return (0, None, None);
+    }
+    parse_curl_reply(&out)
+}
+
+/// curl -D - output (header blocks, then the body) -> (HTTP status, parsed JSON or None, X-RateLimit-Remaining or None), as urllib gives github_get in Python.
+fn parse_curl_reply(out: &str) -> (u16, Option<Value>, Option<String>) {
+    // Comment (invariant): a proxy's CONNECT answer or a 100 Continue comes as its own header block before the real one, so the last block that starts with HTTP/ is GitHub's answer
+    let mut rest = out;
+    let mut head = "";
+    while rest.starts_with("HTTP/") {
+        let Some(i) = rest.find("\r\n\r\n").map(|i| (i, 4)).or_else(|| rest.find("\n\n").map(|i| (i, 2))) else {
+            head = rest;
+            rest = "";
+            break;
+        };
+        head = &rest[..i.0];
+        rest = &rest[i.0 + i.1..];
+    }
+    let code: u16 = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    if code == 0 {
+        return (0, None, None);
+    }
+    let left = head.lines().skip(1).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("X-RateLimit-Remaining").then(|| v.trim().to_string())
+    });
+    if !(200..300).contains(&code) {
+        return (code, None, left);
+    }
+    // Comment (workaround): Python's json.loads raised ValueError on a 2xx body that is no JSON, which github_get answered with status 0
+    match serde_json::from_str::<Value>(rest) {
+        Ok(v) => (code, Some(v).filter(|v| !v.is_null()), left),
+        Err(_) => (0, None, None),
+    }
 }
 
 /// How the CI wait asks GitHub: through gh (ci_gh_ask) or the REST API (ci_rest_asker).
