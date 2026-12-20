@@ -110,3 +110,118 @@ pub static HOST_TRIM: LazyLock<Value> = LazyLock::new(|| {
 pub const HOST_TRIM_MARK: (&str, &str) = ("# >>> llm_harness host trim: LLM_HARNESS_HOST_TRIM=0 removes this block", "# <<< llm_harness host trim");
 pub const CODEX_TOP: &[&str] = &["web_search = \"disabled\""];
 pub const CODEX_LEAN: &[&str] = &["apps._default.enabled=false", "plugins._default.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false", "features.view_image=false", "features.multi_agent=false", "tools.update_plan.enabled=false", "tools.experimental_request_user_input.enabled=false"];
+
+pub(crate) use crate::engine::r1::stubs::{foot_session, gloss_due, solo_foreign_commits, solo_state, trust_key, trust_path};
+
+// Comment: harness.py L7548 (r2); the session registry the footer reads
+pub fn foot_reg() -> Value {
+    unimplemented!("PORT-STUB r2 foot_reg")
+}
+
+// Comment: harness.py L7552 (r2); this chat's session record
+pub fn foot_mine() -> Value {
+    unimplemented!("PORT-STUB r2 foot_mine")
+}
+
+// Comment: harness.py L7556 (r2)
+pub fn foot_state() -> Value {
+    unimplemented!("PORT-STUB r2 foot_state")
+}
+
+// Comment: harness.py L7560 (r2)
+pub fn advisor_territory(_rec: Option<&Value>) -> Vec<String> {
+    unimplemented!("PORT-STUB r2 advisor_territory")
+}
+
+// Comment: harness.py L7602 (r2)
+pub fn inbox_listening(_me: &str) -> bool {
+    unimplemented!("PORT-STUB r2 inbox_listening")
+}
+
+// Comment: harness.py L7720 (r2)
+pub fn inbox_woke_path(_me: &str) -> String {
+    unimplemented!("PORT-STUB r2 inbox_woke_path")
+}
+
+// Comment: harness.py L7724 (r2); '' when the listener did not end
+pub fn inbox_woke_take(_me: Option<&str>) -> String {
+    unimplemented!("PORT-STUB r2 inbox_woke_take")
+}
+
+// Comment: harness.py L7891 (r2)
+pub fn foot_contracts() -> Vec<Value> {
+    unimplemented!("PORT-STUB r2 foot_contracts")
+}
+
+// Comment: harness.py L7896 (r2)
+pub fn foot_advisor() -> Option<String> {
+    unimplemented!("PORT-STUB r2 foot_advisor")
+}
+
+// Comment: harness.py L7901 (r2)
+pub fn recent_milestones(_rec: &Value) -> Vec<Value> {
+    unimplemented!("PORT-STUB r2 recent_milestones")
+}
+
+// Comment: harness.py L7406 (r2); (from, to, the wait) per reply owed
+pub fn unanswered_reply_waits(_reg: &Value) -> Vec<(String, String, Value)> {
+    unimplemented!("PORT-STUB r2 unanswered_reply_waits")
+}
+
+// Comment: harness.py L7431 (r2); (names in the circle, detail) per deadlock
+pub fn find_deadlocks(_reg: &Value) -> Vec<(Vec<String>, Value)> {
+    unimplemented!("PORT-STUB r2 find_deadlocks")
+}
+
+// Comment: harness.py L7225 (r2)
+pub fn valid_link(_link: Option<&Value>) -> bool {
+    unimplemented!("PORT-STUB r2 valid_link")
+}
+
+// Comment: harness.py L9102 (r2)
+pub fn unsettled_clashes() -> Vec<Value> {
+    unimplemented!("PORT-STUB r2 unsettled_clashes")
+}
+
+// Comment: harness.py L15776 (r3)
+pub fn auto_on() -> bool {
+    unimplemented!("PORT-STUB r3 auto_on")
+}
+
+// Comment: copied from harness.py L17764 (r3)
+pub const LOOP_AT: i64 = 3;
+
+// Comment: harness.py L18000 (r3); the trust record, None when untrusted
+pub fn trust_for(_session: Option<&str>) -> Option<Value> {
+    unimplemented!("PORT-STUB r3 trust_for")
+}
+
+// Comment: harness.py L19840 (r3); the Codex session id, '' when none
+pub fn codex_hooks_off() -> String {
+    unimplemented!("PORT-STUB r3 codex_hooks_off")
+}
+
+// Comment: harness.py L19854 (r3)
+pub fn host_name() -> String {
+    unimplemented!("PORT-STUB r3 host_name")
+}
+
+// Comment: harness.py L21294 (r4, not ported yet)
+pub fn install_stale() -> bool {
+    unimplemented!("PORT-STUB r4 install_stale")
+}
+
+// Comment: harness.py L21391 (r4, not ported yet)
+pub fn layer_signal_reason(_name: &str) -> String {
+    unimplemented!("PORT-STUB r4 layer_signal_reason")
+}
+
+// Comment: harness.py L23410 (r4, not ported yet)
+pub fn kb_hint_state() -> Value {
+    unimplemented!("PORT-STUB r4 kb_hint_state")
+}
+
+// Comment: harness.py L24554 (r4, not ported yet)
+pub fn install_source() -> String {
+    unimplemented!("PORT-STUB r4 install_source")
+}
