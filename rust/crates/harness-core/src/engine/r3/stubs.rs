@@ -7,9 +7,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 // r3 pending
-/// Free bytes on the system drive, or None when unknown.
-pub fn docker_disk_free() -> Option<f64> { unimplemented!("PORT-STUB r3 docker_disk_free") }
-pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PORT-STUB r3 agy_allow_harness") }
 pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
 pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
 
