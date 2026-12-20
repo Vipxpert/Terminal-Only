@@ -611,6 +611,86 @@ fn portable_session_owner() {
     assert!(!got.is_empty(), "session_machine_id() works without LLM_HARNESS_MACHINE");
 }
 
+/// tests/layer_rest_test.py (in-process half): a long flat note is a problem with the ' || ' template, a briefed or conditional one is not, a skill's long first layer is, standing rules and knowledge are left out
+#[test]
+fn layer_rest() {
+    use crate::engine::r4::layered::{layer_rest_problem, layer_skill_check};
+    use crate::engine::r4::notes::note_rule;
+    use serde_json::json;
+    let p = |text: String| layer_rest_problem(&note_rule(&json!({"id": "N001", "text": text})), "");
+    let long = p(format!("Todo: {}", "x".repeat(200)));
+    assert!(!long.is_empty() && long[0].contains("||"), "a long flat note is a problem, with the ' || ' template: {long:?}");
+    assert!(p(format!("Todo || {}", "x".repeat(200))).is_empty(), "a briefed note is not");
+    assert!(p(format!("(when: failed) {}", "x".repeat(200))).is_empty(), "a note behind a condition shows nothing until it holds, so it is not");
+    let skill = json!({"id": "sk", "rules": [{"id": "r1", "kind": "skill", "layers": [{"id": "a", "text": "y".repeat(200)}]}]});
+    let got = layer_skill_check(&skill, None, None);
+    assert!(got.iter().any(|g| g.contains("at most")), "a skill rule with a long first layer is a problem: {got:?}");
+    assert!(layer_rest_problem(&json!({"id": "L1-X", "kind": "rule", "layers": [{"id": "full", "text": "z".repeat(500)}]}), "").is_empty() && layer_rest_problem(&json!({"id": "k", "kind": "knowledge", "layers": [{"id": "title", "text": "z".repeat(500)}]}), "").is_empty(), "standing rules and knowledge are left out");
+}
+
+/// tests/context_export_test.py (in-process half): a brief with no rule and a case with a missing parent are reported
+#[test]
+fn context_export_problems() {
+    use crate::engine::r4::context::layers_core;
+    let bad = "- **L1 Rule - `[L1-A]`:** `full a`\n- **L1 Brief - `[L1-B]` (failed):** `brief b`\n- **L1 Case - `[c1]` (nope) when x happens:** `do y`\n";
+    let got = layers_core(bad).1;
+    assert!(got.iter().any(|g| g.contains("brief L1-B")) && got.iter().any(|g| g.contains("c1") && g.contains("nope")), "a brief with no rule and a case with a missing parent are reported: {got:?}");
+}
+
+/// tests/sandbox_hint_test.py: the sandbox image fits the project's files, a Windows-only build gets none and says why, and the trust offer carries it
+#[test]
+fn sandbox_hint() {
+    use crate::engine::r3::trustui::{sandbox_hint, trust_offer};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let project = |files: &[(&str, &str)]| {
+        let root = std::env::temp_dir().join(format!("harness-sbhint-{}-{}", std::process::id(), n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        std::fs::create_dir_all(&root).unwrap();
+        for (rel, text) in files {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        root
+    };
+    let hint = |files: &[(&str, &str)]| sandbox_hint(Some(project(files).to_str().unwrap()));
+    let s = |v: &str| Some(v.to_string());
+    assert_eq!(hint(&[("package.json", "{}")]), (s("node:22"), None), "package.json gets node");
+    assert_eq!(hint(&[("App.sln", ""), ("web/package.json", "{}")]).0, s("mcr.microsoft.com/dotnet/sdk:10.0"), "a solution with web assets gets the .NET SDK");
+    assert_eq!(hint(&[("Cargo.toml", "")]).0, s("rust:1"), "Cargo.toml gets rust");
+    assert_eq!(hint(&[("src/App.csproj", "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>")]).0, s("mcr.microsoft.com/dotnet/sdk:10.0"), "a project one folder down is found");
+    let wpf = hint(&[("WayText/WayText.csproj", "<Project><PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF></PropertyGroup></Project>")]);
+    assert!(wpf.0.is_none() && wpf.1.as_deref().unwrap_or("").contains("Windows"), "a WPF project gets no image and says why: {wpf:?}");
+    let vc = hint(&[("Game.vcxproj", "")]);
+    assert!(vc.0.is_none() && vc.1.as_deref().unwrap_or("").contains("Windows"), "a Visual C++ project gets no image: {vc:?}");
+    assert_eq!(hint(&[("node_modules/package.json", "{}")]), (None, None), "build output folders are skipped");
+    assert_eq!(hint(&[]), (None, None), "an empty project gets nothing");
+    let here = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    std::env::set_current_dir(project(&[("package.json", "{}")])).unwrap();
+    let node = trust_offer("s1");
+    std::env::set_current_dir(project(&[("WayText/WayText.csproj", "<UseWindowsForms>true</UseWindowsForms>")])).unwrap();
+    let win = trust_offer("s1");
+    std::env::set_current_dir(here).unwrap();
+    assert!(node.contains("--trust s1 --sandbox node:22"), "the ready command carries the fitting image: {node}");
+    assert!(win.contains("no --sandbox for this project") && win.contains("--agent-allow"), "for a Windows-only build it says no sandbox can build it: {win}");
+}
+
+/// tests/scope_hint_test.py (in-process half): a scope naming a missing tree node lists the names under its parent, or the top-level names
+#[test]
+fn scope_hint_tree() {
+    use crate::engine::r1::scope::{resolve_tree_scope, tree_nodes};
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/trees/tree_master.txt")).unwrap();
+    let lines: Vec<String> = text.split('\n').map(String::from).collect();
+    let nodes = tree_nodes(&lines);
+    assert!(nodes.iter().any(|n| n.2.contains("note_brief_test.py")), "the tree lists the test files");
+    // Comment: the tree holds two /tests nodes (the repository's and harness-cli's), so a short parent path is ambiguous and the probe answers that instead
+    let parent = "/llm_harness > /tests";
+    let note = resolve_tree_scope(&lines, &format!("{parent} > no_such_node_xyz")).2.unwrap_or_default();
+    assert!(note.contains("not found under") && note.contains("_test.py"), "a missing child lists the names under its parent: {note}");
+    let top = resolve_tree_scope(&lines, "no_such_top_xyz").2.unwrap_or_default();
+    assert!(top.contains("the nodes there are:") && !top.split(';').next().unwrap_or("").contains("under"), "a missing top-level node lists the top-level names: {top}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {

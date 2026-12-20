@@ -195,10 +195,12 @@ pub fn layer_core_case_skill(rules_text: Option<&str>) -> Option<Value> {
     if cases.is_empty() {
         return None;
     }
-    let mut kids: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
+    let sigs = crate::engine::r4b::cases::case_signals(None);
+    let mut kids: BTreeMap<String, Vec<(String, String, String, Vec<String>)>> = BTreeMap::new();
     for (n, p, t, b) in &cases {
         if p != "top" {
-            kids.entry(p.clone()).or_default().push((n.clone(), t.clone(), b.clone()));
+            let ks = sigs.iter().find(|s| &s.0 == n).map(|s| s.1.clone()).unwrap_or_default();
+            kids.entry(p.clone()).or_default().push((n.clone(), t.clone(), b.clone(), ks));
         }
     }
     let mut rules: Vec<Value> = Vec::new();

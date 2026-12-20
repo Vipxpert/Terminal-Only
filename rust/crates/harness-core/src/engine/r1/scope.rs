@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/scope.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/scope.rs
 //! harness.py L311-602 (Stage: Scope resolution): which lines open a definition, where a block ends, and how a scope
 //! path (Class.method, Parent > # Stage, a tree node path) resolves to a line range.
 
@@ -543,6 +543,11 @@ pub fn resolve_tree_scope(lines: &[String], scope: &str) -> (usize, usize, Optio
             })
             .collect();
         let cands = if exact.is_empty() { cands } else { exact };
+        // Comment (decision): a segment may skip levels, so under '/llm_harness' the name '/tests' also matched harness-cli's /tests deep below, and the ambiguity note asked for 'Parent > /tests', the very path given; the shallowest match wins when it alone sits nearest the parent
+        let cands = match cands.iter().map(|&j| nodes[j].1).min() {
+            Some(top) if cands.len() > 1 && cands.iter().filter(|&&j| nodes[j].1 == top).count() == 1 => cands.into_iter().filter(|&j| nodes[j].1 == top).collect(),
+            _ => cands,
+        };
         if cands.is_empty() {
             return (0, lines.len(), Some(format!("node '{}' not found{}", seg, tree_children_hint(&nodes, lo, hi, cur))), None);
         }

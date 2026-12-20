@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(context): a sub-case that opens on signals (coordination-advisor) is reachable in --context-export, which reported the shipped rules as broken.
+
+- fix(scope): a full tree path such as '/llm_harness > /tests' now picks the nearest of several nodes with the same name, instead of calling it ambiguous and asking for the very path given.
+
 - fix(messages): an auto-shell chat can answer any session that messaged it ('@MESSAGE <sender> | re M-### ...'), so a chat off its session tree is no longer left waiting on a reply the harness refused to send.
 
 - fix(build): rust\build.cmd's Docker build uses a build folder per checkout, so a placeholder engine built from another checkout is never installed, and tools\engine_install.cmd switches to Rust only after the installed engine passes tools\engine_smoke.cmd.
