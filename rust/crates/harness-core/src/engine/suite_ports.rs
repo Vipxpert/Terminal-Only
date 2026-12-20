@@ -1282,6 +1282,55 @@ fn layered_rules() {
     assert!(pt.is_empty(), "a tag of the official list is a signal a rule may wait for: {pt:?}");
 }
 
+/// tests/library_tags_test.py (in-process part): the official tag list resolves spellings, kinds and file patterns; entries get their tags; a session gets a stack's entries only on a shared stack, area or workflow
+#[test]
+fn library_tags() {
+    use crate::engine::r4::tag_match::{file_stacks, item_tags, library_match, tag_files, tag_resolve, ItemTags};
+    use crate::engine::r4::tags::{tag_registry, _TAG_REGISTRY};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let load = |dir: &std::path::Path| {
+        #[allow(unused_unsafe)]
+        unsafe { std::env::set_var("LLM_HARNESS_KNOWLEDGE", dir) };
+        _TAG_REGISTRY.lock().unwrap().clear();
+    };
+    let set = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<BTreeSet<String>>();
+    let hit = |w: &str| tag_resolve(w, false).0;
+    let base = std::env::temp_dir().join(format!("harness-library-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (empty, kdir) = (base.join("empty"), base.join("knowledge"));
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(&kdir).unwrap();
+    std::fs::write(kdir.join("tags.list"), "stack unity = unity3d\nstack csharp = c#, c-sharp | *.cs\nstack vue = vuejs | *.vue\nstack python = py | *.py\nstack godot | *.gd\narea gamedev\narea frontend = front-end\nworkflow debugging = debug\n").unwrap();
+    load(&empty);
+    let (k, o) = tag_registry();
+    let none = tag_resolve("unity", false);
+    load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../knowledge"));
+    let real = [hit("C#"), hit("PostgreSQL"), hit("node.js"), hit("psql"), hit("ui"), hit("area:frontend"), hit("area:python")];
+    let stacks = [file_stacks(".github/workflows/ci.yml"), file_stacks("src/App.vue"), file_stacks("README.md"), file_stacks("lib/x.h"), file_stacks("deploy/Dockerfile")];
+    let gen = item_tags(&json!({"tech": "google-oauth", "cls": {"area": ["auth"]}, "tags": "python, docker, debugging"}));
+    let stk = item_tags(&json!({"tech": "vue", "cls": {}, "tags": "router, python"}));
+    load(&kdir);
+    let fixture = (hit("godot"), hit("vuejs"), tag_files().get("vue").cloned(), file_stacks("src/Main.CS"));
+    _TAG_REGISTRY.lock().unwrap().clear();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_KNOWLEDGE") };
+    let _ = std::fs::remove_dir_all(&base);
+    let s = |x: &str| Some(x.to_string());
+    assert!(k.is_empty() && o.is_empty() && none.0.is_none() && none.1.is_none() && none.2 == json!([]), "a missing tag list resolves nothing and does not fail");
+    assert_eq!(real[..3], [s("csharp"), s("postgres"), s("nodejs")], "the shipped list maps spellings to one official name");
+    assert_eq!(real[3..5], [None, None], "related ideas are not other names");
+    assert_eq!(real[5..], [s("frontend"), None], "a kind qualifier keeps a word to that kind");
+    assert_eq!(stacks, [set(&["github-actions"]), set(&["vue"]), set(&[]), set(&[]), set(&["docker"])], "the shipped patterns map files to stacks, and ambiguous files to none");
+    assert!(fixture.0 == s("godot") && fixture.1 == s("vue") && fixture.2 == Some(json!(["*.vue"])) && fixture.3 == set(&["csharp"]), "a tag line with file patterns and no other names loads, and patterns stay out of the other names: {fixture:?}");
+    let want_gen: ItemTags = [("stack", set(&[])), ("area", set(&["auth"])), ("workflow", set(&["debugging"]))].into_iter().map(|(a, b)| (a.to_string(), b)).collect();
+    assert!(gen == want_gen && stk["stack"] == set(&["vue", "python"]), "a file naming only areas or workflows stays general; a stack file keeps its technology and stack words: {gen:?} {stk:?}");
+    let ops = json!({"area": ["devops"], "workflow": ["review"]});
+    let tags = |st: &[&str], ar: &[&str]| -> ItemTags { [("stack", set(st)), ("area", set(ar)), ("workflow", set(&[]))].into_iter().map(|(a, b)| (a.to_string(), b)).collect() };
+    assert!(library_match(&ops, &tags(&["ag-grid"], &[])).is_none() && library_match(&ops, &tags(&["docker"], &["devops"])) == Some(2) && library_match(&json!({"stack": ["python"]}), &stk) == Some(1), "a session naming no stack gets a stack's entries only when they share an area or workflow");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
