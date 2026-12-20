@@ -7097,6 +7097,153 @@
     "fp": "e55935ab3aa7dada7c5d92719504ef08d7b090c8"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_skill_md\tport-r1": {
+   "path": "harness.py#layer_skill_md",
+   "verdict": "ported",
+   "note": "r4/ctx_import.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.6392007,
+   "inventory": {
+    "harness.py#layer_skill_md": "298ee344822b8971e21e31ac0b3ef7034da55966"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_exit_words\tport-r1": {
+   "path": "harness.py#layer_exit_words",
+   "verdict": "ported",
+   "note": "r4/ctx_import.rs, covered through layer_skill_md",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.672371,
+   "inventory": {
+    "harness.py#layer_exit_words": "8414b518b8f6e849de33858ff2fa68b8fffa33df"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_skill_read\tport-r1": {
+   "path": "harness.py#layer_skill_read",
+   "verdict": "partial",
+   "note": "r4/ctx_import.rs; matched with Python on BOM, non-dict and missing files; a JSON error is worded by serde_json, not Python",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.7054594,
+   "inventory": {
+    "harness.py#layer_skill_read": "dd8097c07181078fc7a7911c9daf58ef528037b2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#context_import\tport-r1": {
+   "path": "harness.py#context_import",
+   "verdict": "partial",
+   "note": "r4/ctx_import.rs; untested (waits on kb_entries, skills_all, tag_registry); layers.json written without ensure_ascii=False",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.737257,
+   "inventory": {
+    "harness.py#context_import": "2018d7f18847c1dc6f6bdcca29d5afe81e9616a6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#context_import_cli\tport-r1": {
+   "path": "harness.py#context_import_cli",
+   "verdict": "partial",
+   "note": "r4/ctx_import.rs; untested; JSON errors worded by serde_json",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.7684553,
+   "inventory": {
+    "harness.py#context_import_cli": "ae6fae3380472121da82642463621656b77d90a4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#rule_wide\tport-r1": {
+   "path": "harness.py#rule_wide",
+   "verdict": "partial",
+   "note": "r4/ctx_import.rs; untested (r1 home_dir stub)",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.7998679,
+   "inventory": {
+    "harness.py#rule_wide": "a7845e3d14f626509f8e21b77b8e9f94552c2a76"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#rule_states\tport-r1": {
+   "path": "harness.py#rule_states",
+   "verdict": "partial",
+   "note": "r4/ctx_import.rs; untested",
+   "session": "port-r1",
+   "script": "CRGP-2563",
+   "time": 1797738374.8329234,
+   "inventory": {
+    "harness.py#rule_states": "f5b5eac0cd2e52f4bd6563356332dd37532fc047"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CDR-2562",
+    "num": 2562,
+    "fp": "98003cf8703b47783e7101140bf170d89bcdf221"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
   }
  },
  "campaigns": {
