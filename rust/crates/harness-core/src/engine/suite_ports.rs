@@ -1026,6 +1026,44 @@ fn verdict_clear() {
     assert_eq!(after_nosession, vec!["a.py\tb"], "with no session nothing is cleared");
 }
 
+/// tests/unfinished_tail_test.py: an output with no script footer (a keep, a review) gets the unfinished-work report; a footer, a non-project or no git gets nothing
+#[test]
+fn unfinished_tail() {
+    use crate::engine::r1::consts::{MODE, WORKSPACE_NOTES_DIR};
+    use crate::engine::r2::unfinished::{unfinished_tail, UNFINISHED_HEAD, UNFINISHED_NONE};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let tmp = std::env::temp_dir().join(format!("harness-tail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (repo, bare) = (tmp.join("repo"), tmp.join("bare"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&bare).unwrap();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_HOME", tmp.join("home")) };
+    std::process::Command::new("git").args(["init", "-q"]).arg(&repo).output().unwrap();
+    *WORKSPACE_NOTES_DIR.write().unwrap() = ".llm_harness".into();
+    *MODE.write().unwrap() = "git".into();
+    std::env::set_current_dir(&bare).unwrap();
+    let none_project = unfinished_tail("some output");
+    std::env::set_current_dir(&repo).unwrap();
+    std::fs::create_dir_all(".llm_harness").unwrap();
+    let clean = unfinished_tail("some output");
+    std::fs::write("a.txt", "x\n").unwrap();
+    let t = unfinished_tail("KEPT: something merged\n");
+    let footer = unfinished_tail("...\n=== NEXT SCRIPT NUMBER: 12 ===\n");
+    *MODE.write().unwrap() = "nogit".into();
+    let nogit = unfinished_tail("some output");
+    *MODE.write().unwrap() = "git".into();
+    std::env::set_current_dir(&back).unwrap();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_HOME") };
+    assert_eq!(none_project, "", "a folder that is no project gets nothing");
+    assert_eq!(clean, format!("\n{UNFINISHED_NONE}"), "a project with nothing unfinished gets the one-line none report");
+    assert!(t.starts_with(&format!("\n{UNFINISHED_HEAD}")) && t.contains("changed by no session: 1 file(s) not committed: /a.txt"), "an output with no footer gets the report, naming a changed file no session made: {t}");
+    assert_eq!(footer, "", "an output that already ends with a script footer gets nothing more");
+    assert_eq!(nogit, "", "outside git mode it gets nothing");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
