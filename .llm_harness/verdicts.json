@@ -6677,6 +6677,237 @@
     "fp": "7664b7cf5bf85490a8835f4b5ec765a831b25710"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_rule_check\tport-r1": {
+   "path": "harness.py#layer_rule_check",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python on valid, broken and unreachable rules",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.367627,
+   "inventory": {
+    "harness.py#layer_rule_check": "9eddb397e0b574b0f9562bd139268ef6606dd1bd"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_skill_check\tport-r1": {
+   "path": "harness.py#layer_skill_check",
+   "verdict": "partial",
+   "note": "r4/layered.rs; matched with Python without known_skills; the core and installed-skill branches wait on l1_cases (later r4)",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.4010384,
+   "inventory": {
+    "harness.py#layer_skill_check": "afadda70a0e90c1dad921c555081b143c80d12f9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_rest_text\tport-r1": {
+   "path": "harness.py#layer_rest_text",
+   "verdict": "ported",
+   "note": "r4/layered.rs, covered by layered_engine_matches_python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.4332387,
+   "inventory": {
+    "harness.py#layer_rest_text": "1278265af5b2059c8ff4e7a779cbe0f4638ff03d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_rest_problem\tport-r1": {
+   "path": "harness.py#layer_rest_problem",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.4671373,
+   "inventory": {
+    "harness.py#layer_rest_problem": "21e6e3fb29bcf3f6aa687245a0bd5c82370b2c5e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_pos_new\tport-r1": {
+   "path": "harness.py#layer_pos_new",
+   "verdict": "ported",
+   "note": "r4/layered.rs, covered by layered_engine_matches_python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.502428,
+   "inventory": {
+    "harness.py#layer_pos_new": "995475ae4b1f3800e98beb4907d11797ad9c4448"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_view\tport-r1": {
+   "path": "harness.py#layer_view",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.5377228,
+   "inventory": {
+    "harness.py#layer_view": "198e31c778d3aa86f934431af86f1aed10a79c75"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_move\tport-r1": {
+   "path": "harness.py#layer_move",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.572789,
+   "inventory": {
+    "harness.py#layer_move": "74374f49c0455ff19c4a3bb5551bab7563574bfb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_step\tport-r1": {
+   "path": "harness.py#layer_step",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python over a 10-turn sequence",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.6060848,
+   "inventory": {
+    "harness.py#layer_step": "d62dcc9a0d558c91e17e318dbdc41977ca61e573"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_brief_rule\tport-r1": {
+   "path": "harness.py#layer_brief_rule",
+   "verdict": "ported",
+   "note": "r4/layered.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.6387331,
+   "inventory": {
+    "harness.py#layer_brief_rule": "6224812fb2b4acb08c12ea0965674c5e46d6b422"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_signal_known\tport-r1": {
+   "path": "harness.py#layer_signal_known",
+   "verdict": "partial",
+   "note": "r4/layered.rs; the tag: branch waits on tag_registry (later r4)",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.6711123,
+   "inventory": {
+    "harness.py#layer_signal_known": "df07d7459c8603f217e9e92ad54d5bbea0982b08"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_rule_applies\tport-r1": {
+   "path": "harness.py#layer_rule_applies",
+   "verdict": "partial",
+   "note": "r4/layered.rs; untested (r3 session_roles stub); GIT_MODE is undefined in Python, kept as a NameError panic",
+   "session": "port-r1",
+   "script": "CRGP-2546",
+   "time": 1797738045.7027996,
+   "inventory": {
+    "harness.py#layer_rule_applies": "510269fca899fe9717554035792d802e6b084d0e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 0,
+    "at": "CRGP-2546",
+    "num": 2546,
+    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
   }
  },
  "campaigns": {
