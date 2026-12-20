@@ -1,0 +1,280 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/roledirs.rs
+// harness.py 16749-16933: @ROLE and --session-role, @TAKEOVER, @STEWARD and --merge.
+
+use super::stubs::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::LazyLock;
+
+fn roles_value() -> Value {
+    Value::Object(l1_roles(None).into_iter().map(|(n, lim, b)| (n, json!([lim, b]))).collect())
+}
+
+fn yes(ans: &str) -> bool {
+    ["", "y", "yes"].contains(&ans.trim().to_lowercase().as_str())
+}
+
+fn clean(s: &str) -> String {
+    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
+    RX.replace_all(s, "-").trim_matches('-').to_string()
+}
+
+/// Sets role, roles and the role's optional keys on a session record (a None drops the key).
+fn set_role(rec: &mut Value, want: &str, role_set: &Value, worker_limit: &Option<Vec<String>>, watch_only: bool, adv_domain: &str, lens: &Option<(String, String, String, String)>) {
+    rec["role"] = json!(want);
+    rec["roles"] = role_set.clone();
+    let items: [(&str, Option<Value>); 4] = [
+        ("worker_limit", worker_limit.as_ref().map(|w| json!(w))),
+        ("advisor_watch", if watch_only { Some(json!(true)) } else { None }),
+        ("advisor_domain", if adv_domain.is_empty() { None } else { Some(json!(adv_domain)) }),
+        ("lens", lens.as_ref().map(|l| json!(l.0))),
+    ];
+    let o = rec.as_object_mut().unwrap();
+    for (k, v) in items {
+        match v {
+            Some(v) => {
+                o.insert(k.into(), v);
+            }
+            None => {
+                o.remove(k);
+            }
+        }
+    }
+}
+
+/// @ROLE <name or a+b>: this session picks its role set, once; @ROLE list describes them. Changing a picked role is the user's.
+pub fn role_directive(p: &Value) -> Result<(), String> {
+    // Comment (decision): owner 2026-12-12 & 2026-12-16: 3 orthogonal primitives (worker, advisor, leader) + 2 scopes (worker_scope, advisor_scope); a default session holds [worker, advisor] until narrowed
+    let me = vtext(vget(p, "session"));
+    let raw_want = if truthy(vget(p, "role")) { vtext(&p["role"]) } else { "list".into() };
+    let roles = roles_value();
+    let role_list = l1_roles(None);
+    if raw_want == "list" {
+        println!("  [ROLES] default session holds [worker, advisor] on its project (or pure [worker] when an advisor already owns its territory); @ROLE <name or a+b> narrows it once, and a later change is the user's:");
+        for (n, lim, b) in &role_list {
+            println!("    {n}{}: {b}", if lim.is_empty() { String::new() } else { format!(" ({lim})") });
+        }
+        for (n, rspec, t, lim, b) in l1_lenses_full(None) {
+            println!("    lens {n} = {rspec} ({t}{}): {b}", if lim.is_empty() { String::new() } else { format!("; {lim}") });
+        }
+        return Ok(());
+    }
+    if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) || me.is_empty() {
+        println!("  [ROLE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
+        return Ok(());
+    }
+    let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
+    let (watch_only, adv_domain) = role_spec_flags(&raw_want);
+    let Some(want) = want else {
+        let names: Vec<String> = role_list.iter().map(|r| r.0.clone()).collect();
+        println!("  [ROLE REFUSED] no role named {raw_want}; roles: {} (or '+' combinations like leader+advisor). Nothing changed.", if names.is_empty() { "none (workflow_commands.txt defines none)".to_string() } else { names.join(", ") });
+        return Ok(());
+    };
+    let rs_label = strs(&role_set).join("+");
+    let cur_label;
+    let had;
+    {
+        let _lock = state_lock("role_directive")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if !reg[&me].is_object() {
+            reg[&me] = json!({});
+        }
+        let rec = reg[&me].clone();
+        let cur = if truthy(vget(&rec, "role")) || truthy(vget(&rec, "roles")) { Some(session_roles(&rec, None, None)) } else { None };
+        if cur.as_ref().map(|c| json!(c) == role_set).unwrap_or(false) && rec["worker_limit"] == json!(worker_limit) && truthy(vget(&rec, "advisor_watch")) == watch_only && vtext(vget(&rec, "advisor_domain")) == adv_domain {
+            println!("  [ROLE] {me} already holds [{rs_label}]; nothing changed");
+            return Ok(());
+        }
+        let mut cand = rec.clone();
+        let terr = if truthy(vget(p, "territory")) { p["territory"].clone() } else { vget(&rec, "territory").clone() };
+        cand["territory"] = if truthy(&terr) { terr } else { json!([]) };
+        cand["advisor_watch"] = json!(watch_only);
+        cand["advisor_domain"] = json!(adv_domain);
+        let problem = role_grant_problem(&reg, &me, &want, true, &role_set).or_else(|| role_problem(&reg, &me, &cand, &want, &roles, &role_set, worker_limit.as_deref(), watch_only, &adv_domain));
+        if let Some(pb) = problem {
+            println!("  [ROLE REFUSED] {pb}. Nothing changed.");
+            return Ok(());
+        }
+        if let Some(c) = &cur {
+            let cl = c.join("+");
+            // Comment (decision): owner 2026-12-16 (N015/N031): in manual chat (not agent_mode), confirm role changes directly at the user's terminal with ask_console instead of forcing @DESK --session-role (which is auto-shell only)
+            if !agent_mode() {
+                let ans = ask_console(&format!("\nThe AI asks to change session {me}'s role from [{cl}] to [{rs_label}] ({raw_want}).\nPress Enter or y to agree, or type n to keep [{cl}]: "), true);
+                let Some(ans) = ans else {
+                    println!("  [ROLE REFUSED] {me} picked [{cl}] earlier, and changing a picked role is the user's: '@DESK --session-role {me} {raw_want}' sent in a script (it opens in the user's desk tab, where they run it with y), or confirm '@ROLE {raw_want}' interactively at your terminal. Nothing changed.");
+                    return Ok(());
+                };
+                if !yes(&ans) {
+                    println!("  [ROLE REFUSED] you answered no; {me} stays [{cl}]. Nothing changed.");
+                    return Ok(());
+                }
+            } else {
+                println!("  [ROLE REFUSED] {me} picked [{cl}] earlier, and changing a picked role is the user's: '@DESK --session-role {me} {raw_want}' sent in a script (it opens in the user's desk tab, where they run it with y). Nothing changed.");
+                return Ok(());
+            }
+        }
+        let recm = &mut reg[&me];
+        set_role(recm, &want, &role_set, &worker_limit, watch_only, &adv_domain, &lens);
+        if truthy(vget(p, "territory")) {
+            recm["territory"] = p["territory"].clone();
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        had = cur.is_some();
+        cur_label = cur.map(|c| c.join("+")).unwrap_or_default();
+    }
+    let changed_note = if had { format!(" (changed from [{cur_label}] by your answer at the terminal)") } else { String::new() };
+    let lens_note = match &lens {
+        Some(l) => format!(" | the {} lens: keep the {} tag in this session's @SESSION line ('| tags: ..., {}')", l.0, l.2, l.2),
+        None => String::new(),
+    };
+    println!("  [ROLE] {me} now holds [{rs_label}]{changed_note}: its definition stays in the rules print as [L1-Role], and changing it is the user's{lens_note}");
+    Ok(())
+}
+
+/// User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>.
+pub fn session_role_cli() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--session-role").unwrap_or(0);
+    let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
+    let err = enter_workspace(arg_value("--workspace"));
+    let roles = roles_value();
+    let raw_want = if rest.len() == 2 { rest[1].to_lowercase() } else { String::new() };
+    let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
+    let (watch_only, adv_domain) = role_spec_flags(&raw_want);
+    let Some(want) = want.filter(|_| err.is_empty()) else {
+        let names: Vec<String> = roles.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        let lenses: Vec<String> = l1_lenses(None).into_iter().map(|l| l.0).collect();
+        println!("usage: harness.py --workspace <project folder> --session-role <session> <{}> (or '+' combination like leader+advisor) or a lens <{}>{}", names.join("|"), lenses.join("|"), if err.is_empty() { String::new() } else { format!(" | {err}") });
+        return Ok(());
+    };
+    let name = rest[0].clone();
+    let was;
+    {
+        let _lock = state_lock("session_role_cli")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(&name).is_none() {
+            let mut names: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+            names.sort();
+            println!("SESSION ROLE NOT CHANGED: no session named {name} here; sessions: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+            return Ok(());
+        }
+        let mut cand = reg[&name].clone();
+        cand["advisor_watch"] = json!(watch_only);
+        cand["advisor_domain"] = json!(adv_domain);
+        if let Some(pb) = role_problem(&reg, &name, &cand, &want, &roles, &role_set, worker_limit.as_deref(), watch_only, &adv_domain) {
+            println!("SESSION ROLE NOT CHANGED: {pb}");
+            return Ok(());
+        }
+        let rec = reg[&name].clone();
+        was = session_roles(&rec, Some(&reg), Some(&name)).join("+");
+        set_role(&mut reg[&name], &want, &role_set, &worker_limit, watch_only, &adv_domain, &lens);
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+    }
+    println!("SESSION ROLE: {name} now holds [{}] (it held [{was}]); its chat reads the new definition as [L1-Role] in its next rules print", strs(&role_set).join("+"));
+    Ok(())
+}
+
+fn ago_text(last: f64) -> String {
+    let age = now() - last;
+    if age < 7200.0 { format!("{}m ago", (age / 60.0).floor() as i64) } else { format!("{}h ago", (age / 3600.0).floor() as i64) }
+}
+
+/// @TAKEOVER <session>: this chat asks to absorb another chat's work, the same as the user's --merge; only the user's answer at the terminal does it.
+pub fn takeover_directive(p: &Value) -> Result<(), String> {
+    let src = clean(&vtext(vget(p, "takeover")));
+    let me = vtext(vget(p, "session"));
+    if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) || me.is_empty() {
+        println!("  [TAKEOVER REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
+        return Ok(());
+    }
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    if src.is_empty() || src == me || reg.get(&src).is_none() {
+        let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
+        names.sort();
+        println!("  [TAKEOVER REFUSED] expected @TAKEOVER <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+        return Ok(());
+    }
+    let when = ago_text(py_float(vget(&reg[&src], "last_active")));
+    // Comment (decision): a script can ask but never decide: another chat's work moves only on the user's own answer at the terminal, so no terminal means no change
+    let Some(ans) = ask_console(&format!("\nSession {me} asks to take over what session {src} holds (its write scope, grants, notes, verdicts and unread messages; {src} was last active {when}).\n  What this is: a take-over moves everything that other chat holds (its claimed files, notes, messages) to this chat, so this chat continues its work; use it when that chat is finished or lost.\n  If you agree: the other session is merged into this one and its work is now this chat's.\nPress Enter to agree, or type n to leave it as it is: "), true) else {
+        println!("  [TAKEOVER NOT DONE] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+        return Ok(());
+    };
+    if yes(&ans) {
+        merge_sessions(&src, &me)?;
+        println!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)");
+    } else {
+        println!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work");
+    }
+    Ok(())
+}
+
+/// @STEWARD [on | off]: the AI asks to switch the opt-in backlog-and-review rule; only the user's answer at the terminal changes it.
+pub fn steward_directive(p: &Value) {
+    let word = vtext(vget(p, "steward")).to_lowercase();
+    if !["on", "off", "status"].contains(&word.as_str()) {
+        println!("  [STEWARD REFUSED] expected @STEWARD on, @STEWARD off or @STEWARD alone. Nothing changed.");
+        return;
+    }
+    if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) {
+        println!("  [STEWARD REFUSED] a @SIDE or @REPEATABLE script cannot change it. Nothing changed.");
+        return;
+    }
+    let cur = steward_on();
+    if word == "status" {
+        println!("  [STEWARD] project stewardship is {} for this project on this machine", if cur { "ON" } else { "OFF" });
+        return;
+    }
+    if (word == "on") == cur {
+        println!("  [STEWARD] it is already {} here; nothing to ask", word.to_uppercase());
+        return;
+    }
+    // Comment (decision): a script can ask but never decide: the switch changes only on the user's own answer at the terminal, so no terminal means no change
+    let Some(ans) = ask_console(&format!("\nThe AI asks to switch project stewardship {} for this project on this machine ({}).\n  What this is: stewardship adds a rule that makes the AI keep a backlog file and review the work before calling it done.\n  If you agree: the setting is saved for this project on this machine only, and you can switch it back.\nPress Enter to agree, or type n to leave it as it is: ", word.to_uppercase(), if word == "on" { "it keeps docs/backlog.md and reviews before calling work done" } else { "the backlog and review rule leaves the footer" }), true) else {
+        println!("  [STEWARD NOT CHANGED] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+        return;
+    };
+    if yes(&ans) {
+        makedirs(&g(&HARNESS_DIR));
+        let _ = save_json(Path::new(&steward_path()), &json!({"on": word == "on"}));
+        println!("  [STEWARD {}] project stewardship is now {} for this project on this machine (your answer at the terminal)", word.to_uppercase(), word.to_uppercase());
+    } else {
+        println!("  [STEWARD NOT CHANGED] you answered no; it stays {}", if cur { "ON" } else { "OFF" });
+    }
+}
+
+/// User-only command: --merge <from_session> <into_session>.
+pub fn merge_session_cli() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--merge").unwrap_or(0);
+    let src = args.get(i + 1).map(|a| clean(a)).unwrap_or_default();
+    let dst = args.get(i + 2).map(|a| clean(a)).unwrap_or_default();
+    let err = enter_workspace(arg_value("--workspace"));
+    if !err.is_empty() || src.is_empty() || dst.is_empty() || src == dst {
+        println!("usage: harness.py --workspace <project folder> --merge <from_session> <into_session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
+        return Ok(());
+    }
+    merge_sessions(&src, &dst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roledir_bits() {
+        let mut rec = json!({"lens": "pm", "advisor_watch": true});
+        set_role(&mut rec, "worker", &json!(["worker"]), &None, false, "", &None);
+        assert_eq!(rec, json!({"role": "worker", "roles": ["worker"]}));
+        push_capture();
+        steward_directive(&json!({"steward": "maybe"}));
+        let out = pop_capture();
+        assert!(out.contains("[STEWARD REFUSED] expected @STEWARD on"));
+        assert_eq!(clean(" x y "), "x-y");
+    }
+}

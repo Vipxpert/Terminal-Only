@@ -51,3 +51,5 @@ pub mod loans;
 pub use loans::*;
 pub mod roles;
 pub use roles::*;
+pub mod roledirs;
+pub use roledirs::*;

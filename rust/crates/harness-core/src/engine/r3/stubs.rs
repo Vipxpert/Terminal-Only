@@ -15,6 +15,7 @@ pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
 pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
+pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> { unimplemented!("PORT-STUB r3 merge_sessions") }
 
 // r1
 pub static RULES_PATH: std::sync::LazyLock<std::sync::Mutex<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 RULES_PATH"));
