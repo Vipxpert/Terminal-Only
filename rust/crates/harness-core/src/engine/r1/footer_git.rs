@@ -1,0 +1,279 @@
+// /port-r1/rust/crates/harness-core/src/engine/r1/footer_git.rs
+//! harness.py L2602-2780: what the upstream has that this checkout lacks, the trust checkpoint's upstream, the footer
+//! rule registry (FOOTER_RULES, foot_memo, footer_rule, footer_rules_print) with the git footer rules, and messages the
+//! user types at the terminal for a chat (tell_chat, tell_cli).
+
+use super::consts::*;
+use super::git::{run_git, upstream_ref};
+use super::git_accounts::{account_problem, AccountProblem};
+use super::io::{load_json, save_json};
+use super::payload::truthy;
+use super::pyos::{os_path_join, py_splitlines};
+use super::footer_more::{run_git_network, _foot_parked, _foot_solo_others, _foot_upstream, _foot_work_mode_unset};
+use super::stubs::{arg_value, ctx, enter_workspace, gloss_due, glossary, home_dir, home_lock, install_blocked, layer_brief_reason, print, sessions_path, solo_on, trust_key, trust_path, SOLO_FETCH_EVERY};
+use crate::engine::common::now;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+/// (commits only on the left, commits only on the right) for a 'A...B' range; (0, 0) when git cannot say.
+pub fn count_pair(spec: &str) -> (i64, i64) {
+    let out = run_git(&["rev-list", "--left-right", "--count", spec]).1;
+    let parts: Vec<&str> = out.split_whitespace().collect();
+    match parts.as_slice() {
+        [l, r] => match (l.parse::<i64>(), r.parse::<i64>()) {
+            (Ok(l), Ok(r)) => (l, r),
+            _ => (0, 0),
+        },
+        _ => (0, 0),
+    }
+}
+
+static SIGNIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)terminal prompts disabled|could not read username|authentication failed|invalid username or password").unwrap());
+
+/// Fetch the upstream at most every LLM_HARNESS_FETCH seconds (default 60; 'off' never; a failure or being offline is silent) and say what it has that this checkout lacks: {"up", "ahead", "behind", "files"}, or None when there is no upstream or nothing is missing. Fetching only moves the remote-tracking refs; no file in the checkout changes.
+pub fn upstream_status() -> Option<Value> {
+    if gv(&MODE) != "git" {
+        return None;
+    }
+    let (rc_up, mut up, _) = upstream_ref();
+    let mut cp: Option<Value> = None;
+    if rc_up != 0 {
+        let (c, u) = checkpoint_upstream();
+        cp = c;
+        up = u.filter(|u| !u.is_empty())?;
+    }
+    let setting = std::env::var("LLM_HARNESS_FETCH").unwrap_or_else(|_| "60".into()).trim().to_lowercase();
+    if setting != "off" {
+        let mut every: f64 = if !setting.is_empty() && setting.chars().all(|c| c.is_ascii_digit()) { setting.parse().unwrap_or(60.0) } else { 60.0 };
+        if solo_on() {
+            every = every.max(SOLO_FETCH_EVERY as f64);
+        }
+        let stamp = os_path_join(&[&gv(&SHARED_DIR), "fetch.json"]);
+        let mut seen = load_json(&stamp, json!({}));
+        if !seen.is_object() || !truthy(&seen) {
+            seen = json!({});
+        }
+        if now() - seen.get(&up).and_then(Value::as_f64).unwrap_or(0.0) >= every {
+            // Comment (decision): the time is stored even when the fetch fails, so being offline costs one short wait per interval, not one per script
+            // Comment (constraint): with several accounts signed in, Git Credential Manager opens an account chooser on every fetch; a fetch nobody asked for must never do that, so it runs quiet and is simply skipped when it cannot authenticate by itself
+            let remote = up.split('/').next().unwrap_or("").to_string();
+            let (rc_f, out_f, err_f) = run_git_network(&["fetch", "--quiet", &remote], 8, true);
+            seen["_signin"] = json!(rc_f != 0 && SIGNIN_RE.is_match(&format!("{} {}", out_f, err_f)));
+            seen[up.as_str()] = json!(now());
+            save_json(&stamp, &seen);
+        }
+    }
+    let reference = if cp.is_some() { up.clone() } else { "@{u}".to_string() };
+    let (ahead, behind) = count_pair(&format!("HEAD...{}", reference));
+    if behind == 0 {
+        return None;
+    }
+    let files: Vec<String> = py_splitlines(&run_git(&["diff", "--name-only", &format!("HEAD...{}", reference)]).1).into_iter().map(|s| s.to_string()).collect();
+    Some(json!({"up": up, "ahead": ahead, "behind": behind, "files": files, "checkpoint": cp}))
+}
+
+/// On the project's trust checkpoint branch, which never has an upstream of its own: (the checkpoint, its base branch's upstream such as origin/main); (None, None) elsewhere or when the base has no upstream.
+pub fn checkpoint_upstream() -> (Option<Value>, Option<String>) {
+    // Comment (workaround): the owner came back to a machine whose folder sat on another chat's empty checkpoint 62 commits behind origin/main (2026-12-19); with no upstream on the checkpoint, neither the footer nor @GIT_STATUS said so, and the chat spent five desk prompts on raw git to find out
+    let trust = load_json(&trust_path(), json!({}));
+    let cp = trust.get(trust_key().as_str()).and_then(|t| t.get("checkpoint")).filter(|c| truthy(c)).cloned().unwrap_or(json!({}));
+    let branch = cp.get("branch").filter(|b| truthy(b)).and_then(Value::as_str).map(String::from);
+    let base = cp.get("base_branch").filter(|b| truthy(b)).and_then(Value::as_str).map(String::from);
+    let (Some(branch), Some(base)) = (branch, base) else { return (None, None) };
+    if run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1 != branch {
+        return (None, None);
+    }
+    let (rc, up, _) = run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{}@{{u}}", base)]);
+    if rc == 0 && !up.is_empty() { (Some(cp), Some(up)) } else { (None, None) }
+}
+
+// Comment (decision): owner 2026-12-12: a footer line that shows on a condition is a rule like any other, not an if -> print: the signal table decides when (the same signals rules and notes use), the layered engine steps it from waiting to shown, and its function only words it; tests/stray_prints_ratchet_test.py keeps new hand-written conditional footer prints from coming back
+
+/// What a footer rule's function returns: one line ('' stays quiet) or several (a list, printed line by line).
+pub enum FootText {
+    One(String),
+    Many(Vec<String>),
+}
+
+pub type FooterRender = fn(&str) -> FootText;
+
+/// FOOTER_RULES: rule id -> (signals, render). Python fills it with @footer_rule at import; here r1's rules are listed at first use and other ranges add theirs with footer_rule.
+pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, FooterRender)>>> = LazyLock::new(|| {
+    let mut m: HashMap<String, (Vec<&'static str>, FooterRender)> = HashMap::new();
+    m.insert("INSTALL STALE".into(), (vec!["install-stale"], _foot_install_stale as FooterRender));
+    m.insert("GIT ACCOUNT".into(), (vec!["git-account"], _foot_git_account as FooterRender));
+    m.insert("UNPUSHED".into(), (vec!["unpushed-old"], _foot_unpushed as FooterRender));
+    m.insert("PARKED".into(), (vec!["parked-work"], _foot_parked as FooterRender));
+    m.insert("SHARED PROJECT?".into(), (vec!["solo-others"], _foot_solo_others as FooterRender));
+    m.insert("WORK MODE NOT SET".into(), (vec!["work-mode-unset"], _foot_work_mode_unset as FooterRender)); m.insert("CAMPAIGN".into(), (vec!["campaign-running"], super::tree::_foot_campaign as FooterRender));
+    m.insert("UPSTREAM".into(), (vec!["upstream-ahead"], _foot_upstream as FooterRender)); m.insert("LINK".into(), (vec!["link-due"], super::verdicts::_foot_link as FooterRender)); m.insert("LISTEN".into(), (vec!["not-listening"], crate::engine::r4::_foot_listen as FooterRender)); m.insert("WOKE".into(), (vec!["listener-woke"], crate::engine::r4::_foot_woke as FooterRender)); m.insert("KNOWLEDGE NEW".into(), (vec!["knowledge-new"], crate::engine::r4::library::_foot_knowledge_new as FooterRender)); m.insert("KNOWLEDGE".into(), (vec!["knowledge-unseen"], crate::engine::r4::library::_foot_knowledge as FooterRender));
+    Mutex::new(m)
+});
+static _FOOT_MEMO: LazyLock<Mutex<HashMap<String, Box<dyn Any + Send>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static _FOOT_MEMO_ON: AtomicBool = AtomicBool::new(false);
+
+/// A costly lookup (git log, rev-list, an upstream check) done once while one footer rule is decided and worded, since its signal and its wording both need it; outside footer_rules_print it is simply called.
+pub fn foot_memo<T: Clone + Send + 'static>(key: &str, f: impl FnOnce() -> T) -> T {
+    if !_FOOT_MEMO_ON.load(Ordering::SeqCst) {
+        return f();
+    }
+    if let Some(v) = _FOOT_MEMO.lock().unwrap().get(key).and_then(|b| b.downcast_ref::<T>()) {
+        return v.clone();
+    }
+    let v = f();
+    _FOOT_MEMO.lock().unwrap().insert(key.to_string(), Box::new(v.clone()));
+    v
+}
+
+/// Register a footer line as a rule shown while one of its signals holds; the function gets the reason and returns the line's text ('' to stay quiet, such as a line that speaks only once per rules window).
+pub fn footer_rule(rid: &str, signals: Vec<&'static str>, render: FooterRender) {
+    FOOTER_RULES.lock().unwrap().insert(rid.to_string(), (signals, render));
+}
+
+/// Print these footer rules in order: each is stepped by the layered engine on its signals (layer_brief_reason, a waiting layer and a shown one) and printed only once it stands at shown.
+pub fn footer_rules_print(rids: &[&str]) {
+    for rid in rids {
+        let (sigs, render) = FOOTER_RULES.lock().unwrap().get(*rid).cloned().unwrap_or_else(|| panic!("KeyError: {}", rid));
+        _FOOT_MEMO.lock().unwrap().clear();
+        _FOOT_MEMO_ON.store(true, Ordering::SeqCst);
+        let why = layer_brief_reason(&sigs);
+        let text = if why.is_empty() { FootText::One(String::new()) } else { render(&why) };
+        _FOOT_MEMO_ON.store(false, Ordering::SeqCst);
+        _FOOT_MEMO.lock().unwrap().clear();
+        // Comment (decision): a rule may word several lines (one per waiting chat, per borrowed piece); a line starting with two spaces is a list item under the line before and prints as it is
+        let (items, shown) = match text {
+            FootText::One(t) => (vec![t.clone()], !t.is_empty()),
+            FootText::Many(v) => (v.clone(), !v.is_empty()),
+        };
+        for t in items.iter().filter(|t| !t.is_empty()) {
+            print(&if t.starts_with("  ") { t.clone() } else { format!("=== {} ===", t) });
+        }
+        if shown {
+            ctx("rule", rid, "shown", &format!("footer rule: {}", why));
+        }
+    }
+}
+
+/// This workspace holds its own harness.py (the harness project) and it differs from the running, installed one, so a pull or an edit has not been installed yet.
+pub fn _foot_install_stale(_why: &str) -> FootText {
+    let held = install_blocked(".");
+    if !held.is_empty() {
+        let g = if gloss_due("INSTALL STALE (held)") { format!(": {}", glossary("INSTALL STALE (held)")) } else { String::new() };
+        return FootText::One(format!("INSTALL STALE: this workspace's harness.py differs from the installed one ({}), and it stays uninstalled while {}{}", *SELF_PATH, held, g));
+    }
+    let g = if gloss_due("INSTALL STALE") { format!(": {}", glossary("INSTALL STALE")) } else { String::new() };
+    FootText::One(format!("INSTALL STALE: this workspace's harness.py differs from the installed one ({}), so a pull or an edit here is not installed yet{}", *SELF_PATH, g))
+}
+
+/// The pinned account is no longer signed in, or the automatic fetch could not sign in without a pin.
+pub fn _foot_git_account(_why: &str) -> FootText {
+    FootText::One(match account_problem() {
+        None => String::new(),
+        Some(AccountProblem::Gone { pinned, host, source, accounts }) => format!("GIT ACCOUNT: pinned account {} for {} is no longer signed in ({} has: {}). Pick another with @GIT_ACCOUNT, or sign {} back in", pinned, host, source, accounts.join(", "), pinned),
+        Some(AccountProblem::Signin { host }) => format!("GIT ACCOUNT: the automatic fetch could not sign in to {} and this project has no account pinned; with several accounts signed in that is the usual reason. Pin one once with @GIT_ACCOUNT (kept for this project on this machine only)", host),
+    })
+}
+
+/// Commits this checkout has and its upstream lacks, once the oldest is more than a day old (LLM_HARNESS_UNPUSHED_HOURS changes the limit), for signal unpushed-old and footer UNPUSHED: (count, upstream, age) or None. It holds when the branch is only ahead too, which UPSTREAM does not cover, and it never fetches.
+pub fn unpushed_age() -> Option<(usize, String, String)> {
+    if gv(&MODE) != "git" {
+        return None;
+    }
+    let (rc, up, _) = upstream_ref();
+    if rc != 0 {
+        return None;
+    }
+    let (rc, out, _) = run_git(&["log", "@{u}..HEAD", "--format=%ct"]);
+    let stamps: Vec<i64> = if rc == 0 { out.split_whitespace().filter(|x| x.chars().all(|c| c.is_ascii_digit())).filter_map(|x| x.parse().ok()).collect() } else { Vec::new() };
+    let oldest = *stamps.iter().min()?;
+    let limit: f64 = std::env::var("LLM_HARNESS_UNPUSHED_HOURS").unwrap_or_else(|_| "24".into()).trim().parse().unwrap_or(24.0);
+    let hours = (now() - oldest as f64) / 3600.0;
+    if hours < limit {
+        return None;
+    }
+    let age = if hours >= 48.0 { format!("{} day(s)", (hours / 24.0).floor() as i64) } else { format!("{} hour(s)", hours as i64) };
+    Some((stamps.len(), up.trim().to_string(), age))
+}
+
+pub fn _foot_unpushed(_why: &str) -> FootText {
+    FootText::One(match foot_memo("unpushed", unpushed_age) {
+        Some((n, up, age)) => format!("UNPUSHED: this checkout has {} commit(s) that {} lacks, the oldest {} old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead)", n, up, age),
+        None => String::new(),
+    })
+}
+
+/// Outputs of the runs the user made at their own terminal, per project, kept outside every project like trust.json.
+pub fn user_runs_path() -> String {
+    os_path_join(&[&home_dir(), "user_runs.json"])
+}
+
+/// Messages the user typed at their own terminal for the chats working in a project, per project, kept outside every project like user_runs.json.
+pub fn user_messages_path() -> String {
+    os_path_join(&[&home_dir(), "user_messages.json"])
+}
+
+/// Keep a message the user typed at their terminal for the chat working as session in the current project; it sees it once, at its next harness run. -> True when kept.
+pub fn tell_chat(session: &str, text: &str) -> bool {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || session.is_empty() {
+        return false;
+    }
+    let _lock = home_lock();
+    let mut data = load_json(&user_messages_path(), json!({}));
+    if !data.is_object() || !truthy(&data) {
+        data = json!({});
+    }
+    let key = trust_key();
+    let old: Vec<Value> = data.get(&key).and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter(|m| m.is_object()).cloned().collect());
+    let mut msgs: Vec<Value> = old[old.len().saturating_sub(9)..].to_vec();
+    msgs.push(json!({"at": now(), "session": session, "text": text.chars().take(2000).collect::<String>(), "seen": []}));
+    data[key.as_str()] = Value::Array(msgs);
+    save_json(&user_messages_path(), &data);
+    true
+}
+
+/// User-only command: harness.py --workspace <folder> --tell <session> "<message>".
+pub fn tell_cli() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--tell").unwrap_or_else(|| panic!("ValueError: '--tell' is not in list"));
+    let sess = args.get(i + 1).cloned().unwrap_or_default();
+    let text = args.get(i + 2).cloned().unwrap_or_default();
+    let err = enter_workspace(arg_value("--workspace").as_deref());
+    if !err.is_empty() || sess.is_empty() || text.is_empty() || sess.starts_with("--") || text.starts_with("--") {
+        print(&format!("usage: harness.py --workspace <project folder> --tell <session> \"<message for the chat working as that session>\"{}", if err.is_empty() { String::new() } else { format!(" | {}", err) }));
+        return;
+    }
+    let reg = load_json(&sessions_path(), json!({}));
+    let mut names: Vec<String> = reg.as_object().map_or(Vec::new(), |m| m.keys().cloned().collect());
+    if !names.contains(&sess) {
+        names.sort();
+        print(&format!("no session named {} in this project; sessions: {}", sess, if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+        return;
+    }
+    tell_chat(&sess, &text);
+    print(&format!("TOLD: the chat working as {} sees it at its next step (its next harness run), so it need not stop first", sess));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memo_and_count_pair() {
+        let mut calls = 0;
+        assert_eq!(foot_memo("k", || { calls += 1; 7 }), 7);
+        assert_eq!(foot_memo("k", || { calls += 1; 8 }), 8);
+        assert_eq!(calls, 2);
+        _FOOT_MEMO_ON.store(true, Ordering::SeqCst);
+        assert_eq!(foot_memo("k", || 1), 1);
+        assert_eq!(foot_memo("k", || 2), 1);
+        _FOOT_MEMO_ON.store(false, Ordering::SeqCst);
+        _FOOT_MEMO.lock().unwrap().clear();
+        assert_eq!(count_pair("no-such-ref...HEAD"), (0, 0));
+        assert!(FOOTER_RULES.lock().unwrap().contains_key("UNPUSHED"));
+    }
+}
