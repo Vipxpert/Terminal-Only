@@ -28,6 +28,12 @@ pub static RUN_WORKSPACE: Mutex<String> = Mutex::new(String::new());
 /// CURRENT_RUN: '<script id>@<time>' of the running script.
 // Comment (invariant): one global for the whole engine, owned by r1::refs: a second static of the same name here was the one main set, so the read log saw no run at all, and [REVISIT], [STALE READ] and the whole-read and verdict hints never fired
 pub use crate::engine::r1::refs::CURRENT_RUN;
+/// A trusted chat's @GIT_MERGE <branch>: git can merge it into HEAD with no conflict (a trial in git's object store, the work tree untouched). --continue and --abort, and a git too old for merge-tree --write-tree, wait for the user.
+fn trusted_merge_clean(op: &Value) -> bool {
+    let arg = vget(op, "arg").as_str().unwrap_or("").trim().to_string();
+    !arg.is_empty() && !arg.starts_with('-') && crate::engine::r1::git::run_git(&["merge-tree", "--write-tree", "HEAD", &arg]).0 == 0
+}
+
 /// COMMIT_RECOMMEND: a desk recommendation that waits for this script's commit (run_git_ops sends it).
 pub static COMMIT_RECOMMEND: Mutex<Option<(Value, String)>> = Mutex::new(None);
 /// HANG_WATCH: set once start_hang_watch ran for this process.
@@ -628,8 +634,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         println!("  [REFUSED] @UNDO must be in its own script (probes, searches, notes and @RUN may ride along). No changes were made.");
         println!("  -> resend the undo and the other changes as separate scripts with consecutive numbers.");
     // Comment (decision): a trusted chat sat on a checkpoint branch with no upstream and could not bring in the user's own GitHub edits, so the user had to switch trust off, pull and trust again; a plain @GIT_PULL is a fast-forward of the user's own upstream, which trusted_pull allows
-    } else if (t(&p, "git") || t(&p, "git_init")) && agent_mode() && truthy(&trusted) && (t(&p, "git_init") || gits.iter().any(|op| !TRUST_GIT_KINDS.contains(&kind(op).as_str()) && !(kind(op) == "pull" && ["", "merge"].contains(&argl(op).as_str())))) {
-        println!("  [REFUSED] trusted auto-shell: only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat; push, a rebase pull, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.");
+    // Comment (decision): owner 2026-12-21: a leader merging its worker's finished branch had to send the merge to the desk for a y, though the merged commits land on the checkpoint and show in --trust review like the chat's own; a @GIT_MERGE <branch> that git can merge with no conflict runs, a conflicting one still waits for the user
+    } else if (t(&p, "git") || t(&p, "git_init")) && agent_mode() && truthy(&trusted) && (t(&p, "git_init") || gits.iter().any(|op| !TRUST_GIT_KINDS.contains(&kind(op).as_str()) && !(kind(op) == "pull" && ["", "merge"].contains(&argl(op).as_str())) && !(kind(op) == "merge" && trusted_merge_clean(op)))) {
+        println!("  [REFUSED] trusted auto-shell: only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat, and a @GIT_MERGE <branch> that merges with no conflict; push, a rebase pull, a conflicting merge, branches, tags, accounts, remotes and @GIT_INIT wait for the user at their terminal, so nothing in git changed and no file change in this script was applied. @GIT_STATUS still works.");
         println!("  -> resend the commit and the edits without those lines, and tell the user what waits for them.");
     } else if (t(&p, "git") || t(&p, "git_init")) && agent_mode() && !truthy(&trusted) {
         println!("  [REFUSED] auto-shell: git changes (commit, fold, push, pull, branch, tag, account, remote, init) need an approval the user gives in the conversation, which the harness cannot receive yet; @GIT_STATUS still works. No changes were made.");
@@ -670,7 +677,8 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
                 state["committed_through"] = json!(if t(&p, "ops") { num - 1 } else { num });
             }
             if git_ok && !repo_ops.is_empty() {
-                git_ok = if truthy(&trusted) && agent_mode() { let mut tr = trusted.clone(); trusted_pull(&mut tr, &argl(&repo_ops[0])) } else { run_repo_ops(&repo_ops) };
+                // Comment (constraint): a trusted chat's repo ops are only pulls and clean @GIT_MERGE <branch>es (the gate above); only a pull goes through trusted_pull, which moves the checkpoint's base, while a merged branch stays in the review as the chat's work
+                git_ok = if truthy(&trusted) && agent_mode() && kind(&repo_ops[0]) == "pull" { let mut tr = trusted.clone(); trusted_pull(&mut tr, &argl(&repo_ops[0])) } else { run_repo_ops(&repo_ops) };
             }
         }
         if t(&p, "undo") {

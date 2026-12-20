@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(trust): a trusted chat runs '@GIT_MERGE <branch>' itself when the branch merges with no conflict (the merged commits show in the next --trust review); a conflicting merge still waits for the user.
+
 - fix(context): a sub-case that opens on signals (coordination-advisor) is reachable in --context-export, which reported the shipped rules as broken.
 
 - fix(scope): a full tree path such as '/llm_harness > /tests' now picks the nearest of several nodes with the same name, instead of calling it ambiguous and asking for the very path given.
