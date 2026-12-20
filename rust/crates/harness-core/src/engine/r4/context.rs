@@ -18,7 +18,7 @@ fn clean(s: &str) -> String {
 static BRIEF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Brief\W*(\[[^\]]+\])`?\s*\(([^)]*)\)[`:*\s]*(.*)$").unwrap());
 static RULE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Rule\W*(\[[^\]]+\])`?\s*(?:\(([\w-]+)\))?[`:*\s]*(.*)$").unwrap());
 
-fn add_case_layer(layers: &mut Vec<Value>, done: &mut HashSet<String>, kids: &BTreeMap<String, Vec<(String, String, String)>>, lid: &str, body: &str, parent: &str, depth: usize) {
+pub(crate) fn add_case_layer(layers: &mut Vec<Value>, done: &mut HashSet<String>, kids: &BTreeMap<String, Vec<(String, String, String)>>, lid: &str, body: &str, parent: &str, depth: usize) {
     done.insert(lid.to_string());
     let idx = layers.len();
     layers.push(json!({"id": lid, "text": body, "retain": true, "exits": []}));

@@ -2,7 +2,23 @@
 //! Functions, constants and globals of other ranges that r4 calls before they are ported (docs/port-engine.md rule 5); r1's
 //! stand-ins are reused so a global such as CURRENT_SESSION stays one object. The leader removes these when the ranges merge.
 
-pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, enter_workspace, host_session_id, layer_brief_reason, print, sessions_path, state_lock, CURRENT_SESSION};
+pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, enter_workspace, host_session_id, print, scope_path_covers, sessions_path, state_lock, CURRENT_SESSION, INSPECT_DIR};
+pub(crate) use super::rule_ops::{install_stale, layer_brief_reason, layer_signal_reason};
+
+// Comment: harness.py L21664 (r4, not ported yet)
+pub fn execute_rule_go(_op: &Value, _snap: Option<&Value>) {
+    unimplemented!("PORT-STUB r4 execute_rule_go")
+}
+
+// Comment: harness.py L23806 (r4, not ported yet); this session's tags, kept by kind
+pub fn session_tags_now() -> Value {
+    unimplemented!("PORT-STUB r4 session_tags_now")
+}
+
+// Comment: harness.py L8593 (r2); [0] is the item's path
+pub fn scope_item(_item: &str) -> (String, Value) {
+    unimplemented!("PORT-STUB r2 scope_item")
+}
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -206,15 +222,6 @@ pub fn host_name() -> String {
     unimplemented!("PORT-STUB r3 host_name")
 }
 
-// Comment: harness.py L21294 (r4, not ported yet)
-pub fn install_stale() -> bool {
-    unimplemented!("PORT-STUB r4 install_stale")
-}
-
-// Comment: harness.py L21391 (r4, not ported yet)
-pub fn layer_signal_reason(_name: &str) -> String {
-    unimplemented!("PORT-STUB r4 layer_signal_reason")
-}
 
 // Comment: harness.py L23410 (r4, not ported yet)
 pub fn kb_hint_state() -> Value {

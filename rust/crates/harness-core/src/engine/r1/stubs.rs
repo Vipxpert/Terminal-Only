@@ -124,10 +124,8 @@ pub fn gloss_due(_key: &str) -> bool {
     unimplemented!("PORT-STUB r3 gloss_due")
 }
 
-// Comment: harness.py L21410 (r4); '' when no signal holds
-pub fn layer_brief_reason(_conds: &[&str]) -> String {
-    unimplemented!("PORT-STUB r4 layer_brief_reason")
-}
+// Comment: harness.py L21410 (r4)
+pub use crate::engine::r4::layer_brief_reason;
 
 // Comment: harness.py L24525 (r4); '' when the install is not held
 pub fn install_blocked(_src: &str) -> String {
