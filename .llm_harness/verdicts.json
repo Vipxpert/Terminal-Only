@@ -9367,6 +9367,125 @@
     "none": "no @RUN since its last edit (S-2541)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#parse_focus_events\tport-r2": {
+   "path": "harness.py#parse_focus_events",
+   "verdict": "ported",
+   "note": "engine/r3/focus.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.4196022,
+   "inventory": {
+    "harness.py#parse_focus_events": "8746f0d297947895caca74e62515b57e8eff6989"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#start_tty_focus\tport-r2": {
+   "path": "harness.py#start_tty_focus",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; Linux termios FFI only; untested",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.4553962,
+   "inventory": {
+    "harness.py#start_tty_focus": "54a6d9bd77fe12064ca598830e457a1f7729c1ce"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#poll_tty_focus\tport-r2": {
+   "path": "harness.py#poll_tty_focus",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; untested",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.4915776,
+   "inventory": {
+    "harness.py#poll_tty_focus": "4a33f0c4dccffc23a63e43a7e954e4c4d1fac315"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#stop_tty_focus\tport-r2": {
+   "path": "harness.py#stop_tty_focus",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; untested",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.5295215,
+   "inventory": {
+    "harness.py#stop_tty_focus": "df7e254c16569ccdd809a0941cb0e92f5942a29d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#terminal_has_focus\tport-r2": {
+   "path": "harness.py#terminal_has_focus",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; Win32 FFI untested",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.5626082,
+   "inventory": {
+    "harness.py#terminal_has_focus": "0dc87f0adf762d9c430376296c3e6a077b97f426"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#ask_key\tport-r2": {
+   "path": "harness.py#ask_key",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; untested (needs a terminal); Linux and Windows only",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.594504,
+   "inventory": {
+    "harness.py#ask_key": "c3085b4fe746437b4da066c7c8f98237e49ad0a2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#offer_copy\tport-r2": {
+   "path": "harness.py#offer_copy",
+   "verdict": "partial",
+   "note": "engine/r3/focus.rs; untested (r1 stubs)",
+   "session": "port-r2",
+   "script": "S-2545",
+   "time": 1797738042.6282146,
+   "inventory": {
+    "harness.py#offer_copy": "bc1c7a95874a61a9d0954c70a65c0b691f47d8fa"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2545)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
