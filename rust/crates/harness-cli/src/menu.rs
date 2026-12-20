@@ -1,18 +1,15 @@
 // /llm_harness/rust/crates/harness-cli/src/menu.rs
-//! Native Rust interactive Terminal CLI menu (`--menu` / `--launch`) with a direct
-//! option to launch the browser Web UI (`w`), native Rust CLI commands (`1`-`7`, `u`),
-//! and legacy Python menu fallback (`l`).
+//! Pure-Rust interactive Terminal CLI menu (`--menu` / `--launch`) with direct
+//! browser Web UI launcher (`w`), desk queue watcher (`d`), trust checkpoint review (`t`),
+//! static UI export (`e`), zero-Python hook installer (`s`), and native workspace tools (`1`-`6`, `u`).
 
 use crate::native::execute_native;
 use harness_core::VERSION;
 use harness_desk::updater::{default_install_bin_path, run_self_update};
-use harness_git::scope::SessionRegistry;
 use harness_rules::kb::search_kb;
-use harness_rules::notes::parse_notes;
 use harness_tree::check::check_tree;
-use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn prompt_line<R: BufRead, W: Write>(input: &mut R, out: &mut W, label: &str) -> io::Result<Option<String>> {
     write!(out, "{label}")?;
@@ -25,34 +22,33 @@ fn prompt_line<R: BufRead, W: Write>(input: &mut R, out: &mut W, label: &str) ->
     Ok(Some(line.trim().to_string()))
 }
 
-/// Run the interactive Terminal CLI menu against arbitrary I/O streams (unit-testable without a TTY).
-pub fn run_menu_with_io<R, W, FUi, FLegacy>(
+/// Run the pure-Rust interactive Terminal CLI menu against arbitrary I/O streams (unit-testable without a TTY).
+pub fn run_menu_with_io<R, W, FUi>(
     ws: &Path,
     input: &mut R,
     out: &mut W,
     mut open_ui: FUi,
-    mut open_legacy: FLegacy,
 ) -> Result<(), String>
 where
     R: BufRead,
     W: Write,
     FUi: FnMut(&Path) -> Result<(), String>,
-    FLegacy: FnMut(&Path) -> Result<(), String>,
 {
     loop {
-        writeln!(out, "\n=== Terminal-Only (llm_harness v{VERSION} | Rust) ===").map_err(|e| e.to_string())?;
+        writeln!(out, "\n=== Terminal-Only (llm_harness v{VERSION} | Pure Rust) ===").map_err(|e| e.to_string())?;
         writeln!(out, "  Workspace: {}\n", ws.display()).map_err(|e| e.to_string())?;
         writeln!(out, "  w) Launch Web UI (browser CLI)").map_err(|e| e.to_string())?;
         writeln!(out, "  d) Desk watcher (approve queued agent requests)").map_err(|e| e.to_string())?;
-        writeln!(out, "  s) Switch this project to native Rust hooks (zero-Python)").map_err(|e| e.to_string())?;
+        writeln!(out, "  t) Trust checkpoint status / review").map_err(|e| e.to_string())?;
+        writeln!(out, "  s) Switch host hooks to native Rust binary (zero-Python)").map_err(|e| e.to_string())?;
         writeln!(out, "  1) Sessions (list active & unclaimed)").map_err(|e| e.to_string())?;
         writeln!(out, "  2) Notes (list workspace notes)").map_err(|e| e.to_string())?;
         writeln!(out, "  3) Check architecture tree").map_err(|e| e.to_string())?;
         writeln!(out, "  4) Search shared knowledge (KB)").map_err(|e| e.to_string())?;
         writeln!(out, "  5) Set session role / lens").map_err(|e| e.to_string())?;
         writeln!(out, "  6) Paste & run @SCRIPT natively").map_err(|e| e.to_string())?;
+        writeln!(out, "  e) Export Phase 1 static Web UI bundle").map_err(|e| e.to_string())?;
         writeln!(out, "  u) Update llm_harness binary (GitHub Releases)").map_err(|e| e.to_string())?;
-        writeln!(out, "  l) Legacy Terminal CLI menu (harness.py)").map_err(|e| e.to_string())?;
         writeln!(out, "  q) Quit\n").map_err(|e| e.to_string())?;
 
         let Some(choice) = prompt_line(input, out, "choose: ").map_err(|e| e.to_string())? else {
@@ -72,22 +68,17 @@ where
                         let mut buf = Vec::new();
                         harness_desk::trust::run_trust_review_with_io(ws, &mut dummy, &mut buf)?;
                         Ok(0)
-                    } else if let Some(cmd) = item.command.strip_prefix("--run ") {
-                        let cap = harness_desk::runner::run_shell_capture_with_timeout(
-                            cmd,
-                            ws,
-                            std::time::Duration::from_secs(120),
-                        )?;
-                        match cap.outcome {
-                            harness_desk::runner::RunOutcome::Exited(c) => Ok(c),
-                            harness_desk::runner::RunOutcome::TimedOutKilled => Ok(124),
-                        }
                     } else {
-                        Ok(0)
+                        harness_desk::web::run_desk_script_or_cmd(ws, item)
                     }
                 });
                 if let Err(e) = res {
                     writeln!(out, "  [DESK ERROR] {e}").map_err(|e| e.to_string())?;
+                }
+            }
+            "t" | "trust" => {
+                if let Err(e) = harness_desk::trust::run_trust_review_with_io(ws, input, out) {
+                    writeln!(out, "  [TRUST ERROR] {e}").map_err(|e| e.to_string())?;
                 }
             }
             "s" | "switch" => {
@@ -102,28 +93,37 @@ where
                 }
             }
             "1" => {
-                let sfile = ws.join(".git").join("llm_harness").join("sessions_rs.json");
-                let reg = SessionRegistry::load(&sfile);
-                writeln!(out, "=== SESSIONS ({}) ===", reg.sessions.len()).map_err(|e| e.to_string())?;
-                if reg.sessions.is_empty() {
-                    writeln!(out, "  (none registered in Rust registry yet)").map_err(|e| e.to_string())?;
+                let st = harness_desk::web::build_ui_state(ws);
+                writeln!(out, "=== SESSIONS ({}) ===", st.sessions.len()).map_err(|e| e.to_string())?;
+                if st.sessions.is_empty() {
+                    writeln!(out, "  (no sessions registered yet)").map_err(|e| e.to_string())?;
                 }
-                for (name, rec) in &reg.sessions {
-                    let sc = rec
-                        .scope
-                        .as_ref()
-                        .map(|s| s.paths.join(", "))
-                        .unwrap_or_else(|| "none".to_string());
-                    writeln!(out, "  {name} [{}] | aim: {} | scope: {sc}", rec.roles.join("+"), rec.aim)
-                        .map_err(|e| e.to_string())?;
+                for s in &st.sessions {
+                    let sc = if s.scope_paths.is_empty() {
+                        "none".to_string()
+                    } else {
+                        s.scope_paths.join(", ")
+                    };
+                    writeln!(
+                        out,
+                        "  {} [{} | {}] | aim: {} | scope: {sc}",
+                        s.name,
+                        s.roles.join("+"),
+                        s.status,
+                        if s.aim.is_empty() { &s.brief } else { &s.aim }
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
             }
             "2" => {
-                let raw = fs::read_to_string(ws.join(".llm_harness").join("notes.md")).unwrap_or_default();
-                let notes = parse_notes(&raw);
-                writeln!(out, "=== NOTES ({}) ===", notes.len()).map_err(|e| e.to_string())?;
-                for n in notes {
-                    writeln!(out, "  {} ({}): {}", n.id, n.owner, n.body).map_err(|e| e.to_string())?;
+                let st = harness_desk::web::build_ui_state(ws);
+                writeln!(out, "=== NOTES ({}) ===", st.notes.len()).map_err(|e| e.to_string())?;
+                for n in &st.notes {
+                    if n.owner.is_empty() {
+                        writeln!(out, "  {}: {}", n.id, n.brief).map_err(|e| e.to_string())?;
+                    } else {
+                        writeln!(out, "  {} ({}): {}", n.id, n.owner, n.brief).map_err(|e| e.to_string())?;
+                    }
                 }
             }
             "3" => match check_tree(ws, "/docs/trees/tree_master.txt") {
@@ -165,9 +165,7 @@ where
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default();
                 if !sess.is_empty() && !role.is_empty() {
-                    let sfile = ws.join(".git").join("llm_harness").join("sessions_rs.json");
-                    let mut reg = SessionRegistry::load(&sfile);
-                    match reg.set_role(&sess, &role).and_then(|m| reg.save(&sfile).map(|_| m)) {
+                    match harness_desk::web::set_session_role(ws, &sess, &role) {
                         Ok(m) => writeln!(out, "  [ROLE SET] {m}").map_err(|e| e.to_string())?,
                         Err(e) => writeln!(out, "  [ROLE REFUSED] {e}").map_err(|e| e.to_string())?,
                     }
@@ -192,20 +190,29 @@ where
                     }
                 }
             }
+            "e" | "export" => {
+                let dir_in = prompt_line(input, out, "Export directory [ui_dist]: ")
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default();
+                let out_dir = if dir_in.is_empty() {
+                    ws.join("ui_dist")
+                } else {
+                    PathBuf::from(dir_in)
+                };
+                match harness_desk::web::export_static_bundle(ws, &out_dir) {
+                    Ok(()) => writeln!(out, "  [EXPORTED] {}", out_dir.display()).map_err(|e| e.to_string())?,
+                    Err(e) => writeln!(out, "  [EXPORT ERROR] {e}").map_err(|e| e.to_string())?,
+                }
+            }
             "u" => match default_install_bin_path().and_then(|dst| {
                 run_self_update("Vipxpert/Terminal-Only", &dst, None, false)
             }) {
                 Ok(msg) => writeln!(out, "  [UPDATED] {msg}").map_err(|e| e.to_string())?,
                 Err(e) => writeln!(out, "  [UPDATE ERROR] {e}").map_err(|e| e.to_string())?,
             },
-            "l" => {
-                if let Err(e) = open_legacy(ws) {
-                    writeln!(out, "  [LEGACY MENU ERROR] {e}").map_err(|e| e.to_string())?;
-                }
-            }
             "" => {}
             other => {
-                writeln!(out, "  unknown choice '{other}' (use w, 1-6, u, l, or q)").map_err(|e| e.to_string())?;
+                writeln!(out, "  unknown choice '{other}' (use w, d, t, s, 1-6, e, u, or q)").map_err(|e| e.to_string())?;
             }
         }
     }
@@ -214,39 +221,31 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::Cursor;
 
     #[test]
-    fn menu_dispatches_web_ui_native_sessions_and_legacy_fallback() {
+    fn menu_dispatches_web_ui_native_sessions_and_trust_status() {
         let dir = std::env::temp_dir().join(format!("harness-menu-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let mut input = Cursor::new(b"w\n1\nl\nq\n".to_vec());
+        let mut input = Cursor::new(b"w\n1\nt\nq\n".to_vec());
         let mut out = Vec::new();
         let mut ui_called = false;
-        let mut legacy_called = false;
 
-        run_menu_with_io(
-            &dir,
-            &mut input,
-            &mut out,
-            |_| {
-                ui_called = true;
-                Ok(())
-            },
-            |_| {
-                legacy_called = true;
-                Ok(())
-            },
-        )
+        run_menu_with_io(&dir, &mut input, &mut out, |_| {
+            ui_called = true;
+            Ok(())
+        })
         .unwrap();
 
         let text = String::from_utf8(out).unwrap();
         assert!(ui_called, "w should invoke Web UI launcher");
-        assert!(legacy_called, "l should invoke legacy menu fallback");
         assert!(text.contains("w) Launch Web UI (browser CLI)"));
         assert!(text.contains("=== SESSIONS (0) ==="));
+        assert!(text.contains("No active trust checkpoint."));
+        assert!(!text.contains("harness.py"), "legacy Python menu item must be removed");
         let _ = fs::remove_dir_all(&dir);
     }
 }

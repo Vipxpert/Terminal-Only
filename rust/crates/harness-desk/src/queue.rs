@@ -56,26 +56,123 @@ pub fn enqueue_item(
     Ok(item)
 }
 
-/// List pending desk items sorted by creation time.
+/// List pending desk items sorted by creation time across both `desk/queue/*.json`
+/// and live `.git/llm_harness/desk/<session>.<id>.json` files without `.done.json`.
 pub fn list_pending(workspace: &Path) -> Vec<DeskItem> {
-    let dir = queue_dir(workspace);
-    let Ok(rd) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
     let mut items = Vec::new();
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Ok(raw) = fs::read_to_string(&p) {
-            if let Ok(item) = serde_json::from_str::<DeskItem>(&raw) {
-                items.push(item);
+    let mut seen = std::collections::BTreeSet::new();
+    if let Ok(rd) = fs::read_dir(queue_dir(workspace)) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
             }
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if let Ok(item) = serde_json::from_str::<DeskItem>(&raw) {
+                    seen.insert(item.id.clone());
+                    items.push(item);
+                }
+            }
+        }
+    }
+    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    if let Ok(rd) = fs::read_dir(&desk_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !fname.ends_with(".json") || fname.ends_with(".done.json") {
+                continue;
+            }
+            let stem = fname.trim_end_matches(".json");
+            if desk_dir.join(format!("{stem}.done.json")).exists() {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let id = val
+                .get("id")
+                .and_then(|x| x.as_str())
+                .unwrap_or(stem)
+                .to_string();
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let session = val
+                .get("session")
+                .and_then(|x| x.as_str())
+                .unwrap_or("session")
+                .to_string();
+            let script = val.get("script").and_then(|x| x.as_str());
+            let command = script
+                .or_else(|| val.get("command").and_then(|x| x.as_str()))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if command.is_empty() {
+                continue;
+            }
+            let at_raw = val.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let created_ms = if at_raw > 10_000_000_000.0 {
+                at_raw as u128
+            } else if at_raw > 0.0 {
+                (at_raw * 1000.0) as u128
+            } else {
+                0
+            };
+            items.push(DeskItem {
+                id,
+                session,
+                command,
+                is_script: script.is_some(),
+                created_ms,
+            });
         }
     }
     items.sort_by_key(|i| i.created_ms);
     items
+}
+
+fn mark_live_desk_done(workspace: &Path, id: &str, approved: bool, exit_code: i32) {
+    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let Ok(rd) = fs::read_dir(&desk_dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !fname.ends_with(".json") || fname.ends_with(".done.json") {
+            continue;
+        }
+        let stem = fname.trim_end_matches(".json");
+        if stem == id || stem.ends_with(&format!(".{id}")) {
+            let done_path = desk_dir.join(format!("{stem}.done.json"));
+            if !done_path.exists() {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                let done_json = serde_json::json!({
+                    "state": if approved { "ran" } else { "denied" },
+                    "exit": exit_code,
+                    "at": now,
+                    "output": [if approved { "Approved in --desk-watch" } else { "Denied in --desk-watch" }],
+                });
+                let _ = write_atomic(&done_path, done_json.to_string().as_bytes());
+            }
+            break;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,7 +331,12 @@ where
                     1
                 }
             };
-            let _ = fs::remove_file(qdir.join(format!("{}.json", item.id)));
+            let qfile = qdir.join(format!("{}.json", item.id));
+            if qfile.is_file() {
+                let _ = fs::remove_file(&qfile);
+            } else {
+                mark_live_desk_done(workspace, &item.id, true, code);
+            }
             append_desk_done(
                 workspace,
                 Some(&item.session),
@@ -246,7 +348,12 @@ where
             writeln!(out, "  [DESK DONE] {} (exit {code})", item.id).map_err(|e| e.to_string())?;
             handled += 1;
         } else if ans == "n" || ans == "no" {
-            let _ = fs::remove_file(qdir.join(format!("{}.json", item.id)));
+            let qfile = qdir.join(format!("{}.json", item.id));
+            if qfile.is_file() {
+                let _ = fs::remove_file(&qfile);
+            } else {
+                mark_live_desk_done(workspace, &item.id, false, 1);
+            }
             append_desk_done(
                 workspace,
                 Some(&item.session),

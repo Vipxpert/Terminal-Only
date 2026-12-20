@@ -20,7 +20,7 @@ use harness_fs::probe::{
 };
 use harness_desk::queue::{enqueue_item, wait_for_inbox};
 use harness_desk::runner::{run_shell_capture_with_timeout, RunOutcome};
-use harness_desk::terminal::{decide_copy_policy, drain_console_input, CopyPolicy};
+use harness_desk::terminal::{drain_console_input, run_post_script_copy};
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
 };
@@ -31,11 +31,11 @@ use harness_git::git::{
 use harness_git::messages::MessageQueue;
 use harness_git::scope::{SessionRecord, SessionRegistry};
 use harness_git::worktree::{create_trust_worktree, remove_trust_worktree};
-use harness_rules::contracts::ContractStore;
+use harness_rules::contracts::{Contract, ContractStore};
 use harness_rules::footer::{parse_standing_rules, render_footer};
 use harness_rules::kb::search_kb;
 use harness_rules::layered::LayeredState;
-use harness_rules::notes::{add_note, parse_notes, remove_note};
+use harness_rules::notes::Note;
 use harness_rules::verdicts::VerdictStore;
 use harness_tree::check::check_tree;
 use harness_tree::parser::{normalize_tree_glyphs, probe_tree};
@@ -318,12 +318,36 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
         match d {
             Directive::Workspace(_) => {}
             Directive::Session { name, aim } => {
+                let clean_aim = aim
+                    .split('|')
+                    .next()
+                    .unwrap_or(aim)
+                    .trim()
+                    .to_string();
+                if !clean_aim.is_empty() {
+                    current_aim = clean_aim;
+                }
                 if !name.is_empty() {
                     current_session = name.clone();
                     out.push_str(&claim_portable_session(&ws, &sessions_file, &current_session)?);
-                }
-                if !aim.is_empty() {
-                    current_aim = aim.clone();
+                    if current_session != "default" {
+                        let mut reg = SessionRegistry::load(&sessions_file);
+                        let entry = reg
+                            .sessions
+                            .entry(current_session.clone())
+                            .or_insert_with(|| SessionRecord {
+                                aim: current_aim.clone(),
+                                roles: vec!["worker".to_string(), "advisor".to_string()],
+                                lens: None,
+                                worker_limit: None,
+                                scope: None,
+                                dirty_files: Vec::new(),
+                            });
+                        if !current_aim.is_empty() && entry.aim != current_aim {
+                            entry.aim = current_aim.clone();
+                        }
+                        let _ = reg.save(&sessions_file);
+                    }
                 }
             }
             Directive::Scope { aim, paths } => {
@@ -682,11 +706,15 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                             .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("prune"))
                             .unwrap_or("");
                         let tpath = resolve_tree_target(raw_tree);
-                        let sum = sync_file_symbols(&ws, file_arg, tpath)?;
-                        scorecard.push(format!(
-                            "  [OK (+{} added, {} preserved)] {tpath} | Synced {file_arg}",
-                            sum.added, sum.preserved
-                        ));
+                        match sync_file_symbols(&ws, file_arg, tpath) {
+                            Ok(sum) => scorecard.push(format!(
+                                "  [OK (+{} added, {} preserved)] {tpath} | Synced {file_arg}",
+                                sum.added, sum.preserved
+                            )),
+                            Err(e) => scorecard.push(format!(
+                                "  [TREE SYNC REMINDER] {tpath} | {e}"
+                            )),
+                        }
                     }
                     other => return Err(format!("unsupported @TREE subcommand: {other}")),
                 }
@@ -717,10 +745,13 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                             .lines()
                             .map(|l| l.to_string())
                             .collect();
-                        apply_line_edits(&old_lines, edits)?.join("\n")
+                        apply_line_edits(&old_lines, edits)
+                            .map_err(|e| format!("{rel} (Scope: {scope} | {label}): {e}"))?
+                            .join("\n")
                     }
                 };
-                let updated = apply_whole_line_hunk(&content, old, &replacement)?;
+                let updated = apply_whole_line_hunk(&content, old, &replacement)
+                    .map_err(|e| format!("{rel} (Scope: {scope} | {label}): {e}"))?;
                 write_atomic(&target, updated.as_bytes())?;
                 if current_session != "default" {
                     let mut reg = SessionRegistry::load(&sessions_file);
@@ -777,11 +808,11 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     Some((o, b)) => (o.trim(), b.trim()),
                     None => ("user", rest.trim()),
                 };
-                let note = add_note(&ws, owner, body)?;
+                let note = harness_desk::web::add_note_preserving_format(&ws, owner, body)?;
                 out.push_str(&format!("  [NOTE ADDED] {}\n", note.id));
             }
             Directive::NoteRemove(id) => {
-                let removed = remove_note(&ws, id)?;
+                let removed = harness_desk::web::remove_note_preserving_format(&ws, id)?;
                 if removed {
                     out.push_str(&format!("  [NOTE REMOVED] {}\n", id.trim()));
                 } else {
@@ -796,6 +827,84 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 ));
             }
             Directive::Other { name, rest } => match name.as_str() {
+                "@HANDSHAKE" => {
+                    want_full_l1 = true;
+                    let st = harness_desk::web::build_ui_state(&ws);
+                    out.push_str(&format!(
+                        "\n=== HANDSHAKE (Pure-Rust llm_harness v{VERSION}) ===\n"
+                    ));
+                    out.push_str(&format!(
+                        "  Project: {} | Branch: {} | Workspace: {}\n",
+                        st.project, st.branch, st.workspace
+                    ));
+                    if !st.goal.is_empty() {
+                        out.push_str(&format!("  Goal: {}\n", st.goal));
+                    }
+                    if let Some(me) = st.sessions.iter().find(|s| s.name == current_session) {
+                        out.push_str(&format!(
+                            "  Session: {} [{}] | Aim: {}\n",
+                            me.name,
+                            me.roles.join("+"),
+                            me.aim
+                        ));
+                        if !me.brief.is_empty() {
+                            out.push_str(&format!("  Handoff brief: {}\n", me.brief));
+                        }
+                    }
+                    out.push_str("  Syntax card: @SCRIPT [<letters>: <title>] | @SESSION <name> | <aim> | @WORKSPACE <dir> | @SCOPE <aim> | <paths> | @PROBE /<file> | <Lines|Scope|Tree> | <arg> | @GREP <pat> [| in <glob>] | @FIND <pat> | @LIST_DIR /<dir> | @FILE /<path> + @HUNK <scope> | <label> | @TEXT_REPLACE /<path> | @NEW_FILE /<path> | @DELETE_FILE /<path> | @RENAME /<old> -> /<new> | @TREE <check|sync|fix> | @RUN <cmd> | @RUN_BLOCK | @GIT_STATUS | @GIT_COMMIT <msg> | @NOTE_ADD / @NOTE_EDIT / @NOTE_REMOVE | @CONTRACT / @CONTRACT_CLOSE / @CONTRACTS | @VERDICT / @VERDICTS | @MESSAGE / @MSG_ACK / @WAIT_MSG | @SPLIT / @UNCLAIM / @ROLE / @SCOPE_END / @SESSION_END\n");
+                    if !st.contracts.is_empty() {
+                        out.push_str("  Active contracts:\n");
+                        for c in st.contracts.iter().filter(|c| c.active) {
+                            out.push_str(&format!(
+                                "    {} ({}) on {}: {}\n",
+                                c.id, c.advisor, c.target_glob, c.body
+                            ));
+                        }
+                    }
+                }
+                "@NOTE_EDIT" => {
+                    let mut parts = rest.trim().splitn(2, char::is_whitespace);
+                    let id = parts.next().unwrap_or("").trim();
+                    let body = parts.next().unwrap_or("").trim();
+                    if id.is_empty() || body.is_empty() {
+                        return Err("@NOTE_EDIT requires '<note-id> <text>'".to_string());
+                    }
+                    match harness_desk::web::edit_note_preserving_format(&ws, id, body)? {
+                        Some(n) => out.push_str(&format!("  [NOTE EDITED] {}\n", n.id)),
+                        None => out.push_str(&format!("  [NOTE NOT FOUND] {id}\n")),
+                    }
+                }
+                "@NOTE_LIST" | "@NOTES" => {
+                    let filter = rest.trim().to_ascii_uppercase();
+                    let st = harness_desk::web::build_ui_state(&ws);
+                    out.push_str(&format!("\n=== NOTES ({}) ===\n", st.notes.len()));
+                    for n in &st.notes {
+                        if !filter.is_empty() && n.id.to_ascii_uppercase() != filter {
+                            continue;
+                        }
+                        let owner_lbl = if n.owner.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", n.owner)
+                        };
+                        if !filter.is_empty() && !n.detail.is_empty() {
+                            out.push_str(&format!("  [{}]{owner_lbl} {} || {}\n", n.id, n.brief, n.detail));
+                        } else {
+                            out.push_str(&format!("  [{}]{owner_lbl} {}\n", n.id, n.brief));
+                        }
+                    }
+                }
+                "@CONTRACTS" => {
+                    let st = harness_desk::web::build_ui_state(&ws);
+                    let active: Vec<_> = st.contracts.iter().filter(|c| c.active).collect();
+                    out.push_str(&format!("\n=== CONTRACTS ({}) ===\n", active.len()));
+                    for c in active {
+                        out.push_str(&format!(
+                            "  {} (by {}) for {}: {}\n",
+                            c.id, c.advisor, c.target_glob, c.body
+                        ));
+                    }
+                }
                 "@KB" => {
                     let kb_dir = ws.join("knowledge");
                     let hits = search_kb(&kb_dir, rest)?;
@@ -813,37 +922,47 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     let (to, body) = rest
                         .split_once('|')
                         .ok_or_else(|| "@MESSAGE requires '<to> | <body>'".to_string())?;
-                    // Queued @MESSAGE is allowed even when target session is UNCLAIMED so handoffs land immediately.
-                    let mut q = MessageQueue::load(&messages_file);
-                    let msg = q.send(&current_session, to.trim(), body.trim());
-                    q.save(&messages_file)?;
+                    let msg = harness_desk::web::send_merged_message(
+                        &ws,
+                        &current_session,
+                        to.trim(),
+                        body.trim(),
+                    )?;
                     out.push_str(&format!(
                         "  [MESSAGE SENT] {} -> {}: {}\n",
                         msg.id, msg.to, msg.body
                     ));
                 }
                 "@ACK" | "@MSG_ACK" => {
-                    let mut q = MessageQueue::load(&messages_file);
-                    if q.ack(rest.trim()) {
-                        q.save(&messages_file)?;
-                        out.push_str(&format!("  [ACK] {}\n", rest.trim()));
+                    let mid = rest.trim().split('|').next().unwrap_or(rest).trim();
+                    if harness_desk::web::ack_merged_message(&ws, mid)? {
+                        out.push_str(&format!("  [ACK] {mid}\n"));
                     } else {
-                        out.push_str(&format!("  [ACK NOT FOUND] {}\n", rest.trim()));
+                        out.push_str(&format!("  [ACK NOT FOUND] {mid}\n"));
                     }
                 }
                 "@WAIT_MSG" => {
                     wait_msg_ran = true;
-                    let q = MessageQueue::load(&messages_file);
-                    let unread = q.unread_for(&current_session);
+                    let st = harness_desk::web::build_ui_state(&ws);
+                    let unread: Vec<_> = st
+                        .messages
+                        .into_iter()
+                        .filter(|m| {
+                            !m.acked
+                                && m.from != current_session
+                                && (m.to == "*"
+                                    || m.to.split(',').any(|t| t.trim() == current_session))
+                        })
+                        .collect();
                     out.push_str(&format!(
                         "\n=== WAIT_MSG ({} unread for {current_session}) ===\n",
                         unread.len()
                     ));
-                    for m in unread {
+                    for m in &unread {
                         out.push_str(&format!("  {} from {}: {}\n", m.id, m.from, m.body));
                     }
                     let trimmed = rest.trim();
-                    if trimmed.starts_with("inbox") && q.unread_for(&current_session).is_empty() {
+                    if trimmed.starts_with("inbox") && unread.is_empty() {
                         let timeout_secs: u64 = trimmed
                             .split_whitespace()
                             .collect::<Vec<_>>()
@@ -885,19 +1004,26 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     let (target, body) = rest
                         .split_once('|')
                         .ok_or_else(|| "@CONTRACT requires '<target_glob> | <body>'".to_string())?;
-                    let mut store = ContractStore::load(&contracts_file);
-                    let c = store.add(&current_session, target, body);
-                    store.save(&contracts_file)?;
+                    let c = harness_desk::web::add_standing_contract(
+                        &ws,
+                        &current_session,
+                        target,
+                        body,
+                    )?;
                     out.push_str(&format!("  [CONTRACT ADDED] {} for {}\n", c.id, c.target_glob));
                 }
                 "@CONTRACT_END" | "@CONTRACT_CLOSE" => {
+                    let cid = rest.trim();
                     let mut store = ContractStore::load(&contracts_file);
-                    let reg = SessionRegistry::load(&sessions_file);
-                    let live: std::collections::BTreeSet<String> =
-                        reg.sessions.keys().cloned().collect();
-                    store.close_or_supersede(rest.trim(), &current_session, true, &live)?;
-                    store.save(&contracts_file)?;
-                    out.push_str(&format!("  [CONTRACT CLOSED] {}\n", rest.trim()));
+                    if store.contracts.iter().any(|c| c.id.eq_ignore_ascii_case(cid) && c.active) {
+                        let reg = SessionRegistry::load(&sessions_file);
+                        let live: std::collections::BTreeSet<String> =
+                            reg.sessions.keys().cloned().collect();
+                        store.close_or_supersede(cid, &current_session, true, &live)?;
+                        store.save(&contracts_file)?;
+                    }
+                    let _ = harness_desk::web::close_contract_any(&ws, cid)?;
+                    out.push_str(&format!("  [CONTRACT CLOSED] {cid}\n"));
                 }
                 "@VERDICT" => {
                     let parts: Vec<&str> = rest.splitn(3, '|').map(|s| s.trim()).collect();
@@ -1085,9 +1211,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         out.push_str("  Primitives: worker | advisor | leader (combine with '+')\n");
                         out.push_str("  Lenses: ba (advisor+worker: docs/prototypes/, docs/specs/) | architect (advisor+worker: docs/trees/, docs/plan.md) | qa (advisor+worker: tests/, docs/debug/) | pm (leader+advisor: watch-only)\n");
                     } else {
-                        let mut reg = SessionRegistry::load(&sessions_file);
-                        let msg = reg.set_role(&current_session, spec)?;
-                        reg.save(&sessions_file)?;
+                        let msg = harness_desk::web::set_session_role(&ws, &current_session, spec)?;
                         out.push_str(&format!("  [ROLE SET] {msg}\n"));
                     }
                 }
@@ -1153,9 +1277,27 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
 
     let rules_text = fs::read_to_string(ws.join("workflow_commands.txt")).unwrap_or_default();
     let rules = parse_standing_rules(&rules_text);
-    let notes_text = fs::read_to_string(ws.join(".llm_harness").join("notes.md")).unwrap_or_default();
-    let notes = parse_notes(&notes_text);
-    let contracts = ContractStore::load(&contracts_file).contracts;
+    let ui_footer = harness_desk::web::build_ui_state(&ws);
+    let notes: Vec<Note> = ui_footer
+        .notes
+        .into_iter()
+        .map(|n| Note {
+            id: n.id,
+            owner: n.owner,
+            body: n.brief,
+        })
+        .collect();
+    let contracts: Vec<Contract> = ui_footer
+        .contracts
+        .into_iter()
+        .map(|c| Contract {
+            id: c.id,
+            advisor: c.advisor,
+            target_glob: c.target_glob,
+            body: c.body,
+            active: c.active,
+        })
+        .collect();
     out.push('\n');
     out.push_str(&render_footer(
         &current_session,
@@ -1166,9 +1308,8 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
         &contracts,
     ));
 
-    if wait_msg_ran {
-        let pol = decide_copy_policy(false, true, true, false, "", true);
-        debug_assert_eq!(pol, CopyPolicy::AskUser);
+    if let Some(copy_note) = run_post_script_copy(&out, wait_msg_ran) {
+        eprintln!("{copy_note}");
     }
     drain_console_input();
     Ok(out)
@@ -1303,6 +1444,49 @@ mod tests {
         assert!(out.contains("return a * b"));
         assert!(!dir.join("math_ops.py").exists());
         assert!(dir.join(".git/llm_harness/trash/math_ops.py").is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_handshake_and_cross_store_webui_parity() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-pure-rust-{nanos}"));
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".llm_harness/goal.md"), "Ship pure-Rust harness\n").unwrap();
+        fs::write(
+            dir.join(".llm_harness/notes.md"),
+            "<!-- llm_harness_notes_next_id: 10 -->\n- [N009] [pin: *] Keep Rust canonical\n",
+        )
+        .unwrap();
+
+        let script = concat!(
+            "@SCRIPT [PN: pure-rust handshake & state]\n",
+            "@SESSION rust-ui | Build Web UI | tags: rust, web\n",
+            "@HANDSHAKE\n",
+            "@NOTE_ADD own | Todo: finish cutover || Zero Python\n",
+            "@NOTE_EDIT N010 Todo: finish cutover || Verified in Rust\n",
+            "@CONTRACT rust/** | Pure Rust only\n",
+            "@CONTRACTS\n",
+            "@NOTE_LIST N010\n",
+            "@MESSAGE worker-b | Ready for claim\n",
+        );
+        let out = execute_native(script, &dir).unwrap();
+        assert!(out.contains("=== HANDSHAKE (Pure-Rust llm_harness"), "{out}");
+        assert!(out.contains("Goal: Ship pure-Rust harness"), "{out}");
+        assert!(out.contains("[NOTE ADDED] N010") && out.contains("[NOTE EDITED] N010"), "{out}");
+        assert!(out.contains("[CONTRACT ADDED] C001"), "{out}");
+        assert!(out.contains("Verified in Rust"), "{out}");
+
+        let ui = harness_desk::web::build_ui_state(&dir);
+        let s = ui.sessions.iter().find(|x| x.name == "rust-ui").unwrap();
+        assert_eq!(s.aim, "Build Web UI");
+        assert_eq!(ui.active_contracts, 1);
+        assert!(ui.messages.iter().any(|m| m.id == "M-001" && m.to == "worker-b"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -5,8 +5,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+globset.workspace = true
 harness-core = { path = "../harness-core" }
 harness-git = { path = "../harness-git" }
 harness-rules = { path = "../harness-rules" }
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

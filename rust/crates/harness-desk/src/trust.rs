@@ -32,18 +32,185 @@ pub fn trust_store_path(ws: &Path) -> PathBuf {
     ws.join(".git").join("llm_harness").join("trust_rs.json")
 }
 
+fn home_trust_path() -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("LLM_HARNESS_HOME") {
+        return Some(PathBuf::from(custom).join("trust.json"));
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join(".llm_harness").join("trust.json"))
+}
+
+fn norm_trust_ws_key(ws: &Path) -> String {
+    let raw = ws.to_string_lossy().replace('/', "\\");
+    raw.trim_end_matches('\\').to_ascii_lowercase()
+}
+
+fn load_home_trust_record(ws: &Path) -> Option<TrustRecord> {
+    let tr_path = home_trust_path()?;
+    let raw = fs::read_to_string(&tr_path).ok()?;
+    let serde_json::Value::Object(map) = serde_json::from_str(&raw).ok()? else {
+        return None;
+    };
+    let target = norm_trust_ws_key(ws);
+    for (k, val) in map {
+        if norm_trust_ws_key(Path::new(&k)) != target {
+            continue;
+        }
+        let until_expired = val
+            .get("until")
+            .and_then(|u| u.as_f64())
+            .map(|u| {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                u > 0.0 && u < now
+            })
+            .unwrap_or(false);
+        let Some(cp) = val.get("checkpoint").and_then(|c| c.as_object()) else {
+            continue;
+        };
+        let branch = cp
+            .get("branch")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if branch.is_empty() || (branch.is_empty() && until_expired) {
+            continue;
+        }
+        let session = val
+            .get("session")
+            .and_then(|x| x.as_str())
+            .unwrap_or("trusted")
+            .to_string();
+        let base_branch = cp
+            .get("base_branch")
+            .and_then(|x| x.as_str())
+            .unwrap_or("main")
+            .to_string();
+        let base_sha: String = cp
+            .get("base_sha")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(12)
+            .collect();
+        let sandbox = val
+            .get("sandbox")
+            .and_then(|sb| {
+                sb.as_str().map(|s| s.to_string()).or_else(|| {
+                    sb.get("image")
+                        .and_then(|i| i.as_str())
+                        .map(|s| s.to_string())
+                })
+            })
+            .filter(|s| !s.is_empty());
+        let started_at = cp
+            .get("since")
+            .or_else(|| val.get("since"))
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0) as u64;
+        return Some(TrustRecord {
+            session,
+            branch,
+            base_branch,
+            base_sha,
+            sandbox,
+            started_at,
+        });
+    }
+    None
+}
+
+fn sync_home_trust_record(ws: &Path, active: Option<&TrustRecord>) {
+    // Comment (invariant): never touch the user's global ~/.llm_harness/trust.json for ephemeral std::env::temp_dir() test workspaces unless LLM_HARNESS_HOME is explicitly isolated.
+    if std::env::var_os("LLM_HARNESS_HOME").is_none() && ws.starts_with(std::env::temp_dir()) {
+        return;
+    }
+    let Some(tr_path) = home_trust_path() else {
+        return;
+    };
+    if !tr_path.is_file() {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(&tr_path) else {
+        return;
+    };
+    let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&raw) else {
+        return;
+    };
+    let target = norm_trust_ws_key(ws);
+    let existing_key = map
+        .keys()
+        .find(|k| norm_trust_ws_key(Path::new(k)) == target)
+        .cloned();
+    match active {
+        None => {
+            if let Some(k) = existing_key {
+                map.remove(&k);
+                if let Ok(txt) = serde_json::to_string_pretty(&serde_json::Value::Object(map)) {
+                    let _ = write_atomic(&tr_path, txt.as_bytes());
+                }
+            }
+        }
+        Some(rec) => {
+            let key = existing_key.unwrap_or(target);
+            let mut entry = map
+                .remove(&key)
+                .and_then(|v| match v {
+                    serde_json::Value::Object(o) => Some(o),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            entry.insert("session".to_string(), serde_json::json!(rec.session));
+            entry.insert("since".to_string(), serde_json::json!(rec.started_at as f64));
+            entry.insert("until".to_string(), serde_json::Value::Null);
+            if let Some(ref sb) = rec.sandbox {
+                entry.insert("sandbox".to_string(), serde_json::json!({ "image": sb }));
+            }
+            entry.insert(
+                "checkpoint".to_string(),
+                serde_json::json!({
+                    "branch": rec.branch,
+                    "base_branch": rec.base_branch,
+                    "base_sha": rec.base_sha,
+                    "since": rec.started_at as f64,
+                }),
+            );
+            map.insert(key, serde_json::Value::Object(entry));
+            if let Ok(txt) = serde_json::to_string_pretty(&serde_json::Value::Object(map)) {
+                let _ = write_atomic(&tr_path, txt.as_bytes());
+            }
+        }
+    }
+}
+
 impl TrustStore {
     pub fn load(ws: &Path) -> Self {
-        fs::read_to_string(trust_store_path(ws))
+        let local: Self = fs::read_to_string(trust_store_path(ws))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if local.active.is_some() {
+            return local;
+        }
+        Self {
+            active: load_home_trust_record(ws),
+        }
     }
 
     pub fn save(&self, ws: &Path) -> Result<(), String> {
+        let path = trust_store_path(ws);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("create trust dir failed: {e}"))?;
+        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("serialize trust store failed: {e}"))?;
-        write_atomic(&trust_store_path(ws), json.as_bytes())
+        write_atomic(&path, json.as_bytes())?;
+        sync_home_trust_record(ws, self.active.as_ref());
+        Ok(())
     }
 }
 

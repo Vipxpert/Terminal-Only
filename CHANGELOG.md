@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rust-ui): cut `harness-cli`, `harness-desk`, `run.cmd`, and `run.sh` over to native Rust execution (removing `harness.py` subprocess delegation, legacy Python menu fallback, and Python desk script execution); unify `web.rs` and `native.rs` on canonical lock-safe `.git/llm_harness/sessions.json` (`shared_state::with_state_lock`), support native `@HANDSHAKE`, `@NOTE_EDIT`, `@NOTE_LIST`, and `@CONTRACTS` in `llm_harness`, pipe Web UI `Copy @HANDSHAKE` and desk `@SCRIPT` approvals through `llm_harness`, add one-click `POST /api/hooks/switch-rust` in Settings, add inline Session Tree Team Proposal / Team Review preview nodes (`team.json`, `reusable_sessions`, `/api/team/save|approve|reject`), and share live `.git/llm_harness` + `~/.llm_harness` stores, Rust view-model layout/contract matching, and Modern-CLI session/contract/note/settings controls end-to-end.
+
 - fix(install): the install a keep in `--trust review` runs is judged by the installed files, not the installer's exit code, so a keep that leaves the old harness in place says NOT INSTALLED and names the console command instead of INSTALLED; the install rule and the INSTALL STALE footer name `@DESK --run` for trusted and auto-shell chats, whose `@RUN` runs in the sandbox where `cmd.exe` is not.
 
 - fix(messages): `@UNSEND` of a message its reader already read ends the sender's own wait on it at once, so the chat is no longer held until BREAK; in a manual chat the terminal asks the user right there whether to take the message back too, instead of printing a command to type.

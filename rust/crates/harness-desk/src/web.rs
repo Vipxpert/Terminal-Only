@@ -9,14 +9,21 @@ use crate::trust::{
     apply_review_action, list_checkpoint_commits, start_trust, stop_trust, ReviewAction,
     TrustRecord, TrustStore,
 };
+use globset::Glob;
 use harness_core::hunk::write_atomic;
+use harness_core::session::{
+    resolve_portable_mode, resolve_work_mode, LocalOverrides, PortableSessionMode, ProjectPolicy,
+    WorkMode,
+};
 use harness_git::git::{git_current_branch, git_status_porcelain};
 use harness_git::messages::MessageQueue;
-use harness_git::scope::SessionRegistry;
+use harness_git::scope::{resolve_role_or_lens, ScopeClaim, SessionRecord, SessionRegistry};
 use harness_rules::contracts::ContractStore;
 use harness_rules::notes::{add_note, parse_notes, remove_note};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -30,20 +37,42 @@ const MAX_BODY_BYTES: usize = 256 * 1024;
 const EMBEDDED_LOGO: &[u8] = include_bytes!("../../../../docs/assets/logo.png");
 const EMBEDDED_SPA: &str = include_str!("ui.html");
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UiSession {
     pub name: String,
     pub aim: String,
+    pub brief: String,
     pub roles: Vec<String>,
     pub lens: Option<String>,
+    pub scope_aim: String,
     pub scope_paths: Vec<String>,
     pub dirty_files: Vec<String>,
+    pub status: String,
+    pub unclaimed: bool,
+    pub parent: Option<String>,
+    pub last_script: String,
+    pub last_active_ms: u64,
+    pub machine: String,
+    pub host: String,
+    pub chat_link: String,
+    pub contract_ids: Vec<String>,
+    pub unread_in: usize,
+    pub unread_out: usize,
+    pub pos_h: UiPoint,
+    pub pos_v: UiPoint,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UiContract {
     pub id: String,
     pub advisor: String,
+    pub paths: Vec<String>,
     pub target_glob: String,
     pub body: String,
     pub active: bool,
@@ -84,6 +113,8 @@ pub struct UiDeskDone {
     pub exit: i32,
     #[serde(default)]
     pub at: u64,
+    #[serde(default)]
+    pub output: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,16 +122,86 @@ pub struct UiNote {
     pub id: String,
     pub owner: String,
     pub body: String,
+    pub brief: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiSettings {
+    pub work_mode: String,
+    pub portable_sessions: String,
+    pub steward: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamMember {
+    pub name: String,
+    #[serde(default = "default_team_role")]
+    pub role: String,
+    #[serde(default)]
+    pub aim: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default = "default_team_host")]
+    pub host: String,
+    /// `"new"` (open a new worker/session) or `"reuse"` (assign an existing idle chat).
+    #[serde(default = "default_team_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub reuse_session: Option<String>,
+}
+
+fn default_team_role() -> String {
+    "worker".to_string()
+}
+
+fn default_team_host() -> String {
+    "claude-code".to_string()
+}
+
+fn default_team_mode() -> String {
+    "new".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamProposal {
+    #[serde(default = "default_team_id")]
+    pub id: String,
+    #[serde(default)]
+    pub leader: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default = "default_team_status")]
+    pub status: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub members: Vec<TeamMember>,
+}
+
+fn default_team_id() -> String {
+    "team-1".to_string()
+}
+
+fn default_team_status() -> String {
+    "pending".to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UiState {
     pub project: String,
     pub workspace: String,
+    pub is_current: bool,
     pub goal: String,
     pub branch: String,
+    pub last_active_ms: u64,
     pub dirty: bool,
     pub dirty_count: usize,
+    pub has_waiting: bool,
+    pub has_dirty: bool,
+    pub has_unwrapped: bool,
+    pub goal_pos_h: UiPoint,
+    pub goal_pos_v: UiPoint,
     pub sessions: Vec<UiSession>,
     pub waiting: Vec<DeskItem>,
     pub desk_done: Vec<UiDeskDone>,
@@ -110,13 +211,16 @@ pub struct UiState {
     pub contracts: Vec<UiContract>,
     pub messages: Vec<UiMessage>,
     pub notes: Vec<UiNote>,
+    pub settings: UiSettings,
+    pub team_proposal: Option<TeamProposal>,
+    pub reusable_sessions: Vec<String>,
 }
 
 fn sessions_store_path(workspace: &Path) -> PathBuf {
     workspace
         .join(".git")
         .join("llm_harness")
-        .join("sessions_rs.json")
+        .join("sessions.json")
 }
 
 fn messages_store_path(workspace: &Path) -> PathBuf {
@@ -126,46 +230,1424 @@ fn messages_store_path(workspace: &Path) -> PathBuf {
         .join("messages_rs.json")
 }
 
+fn home_harness_dir() -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("LLM_HARNESS_HOME") {
+        return Some(PathBuf::from(custom));
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join(".llm_harness"))
+}
+
+fn norm_ws_key(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    raw.trim_end_matches('\\').to_ascii_lowercase()
+}
+
+fn norm_rel_path(raw: &str) -> String {
+    let main_part = raw.split('#').next().unwrap_or(raw);
+    main_part
+        .trim()
+        .trim_start_matches('/')
+        .replace('\\', "/")
+}
+
+fn strip_ansi(text: &str) -> String {
+    let Ok(re) = Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]") else {
+        return text.to_string();
+    };
+    re.replace_all(text, "").into_owned()
+}
+
+fn split_note_layers(body: &str) -> (String, String) {
+    if let Some((b, d)) = body.split_once(" || ") {
+        (b.trim().to_string(), d.trim().to_string())
+    } else {
+        (body.trim().to_string(), String::new())
+    }
+}
+
+fn normalize_note_entry(id: String, raw_owner: String, raw_body: String) -> UiNote {
+    let mut owner = raw_owner.trim().to_string();
+    let mut clean_body = raw_body.trim().to_string();
+    // Comment (workaround): harness.py encodes pinned/session notes as `- [N008] [own: sess] | body` or `- [N011] [pin: *] body`.
+    while clean_body.starts_with('[') {
+        let Some(end) = clean_body.find(']') else {
+            break;
+        };
+        let tag = clean_body[1..end].trim();
+        if !(tag.starts_with("own:") || tag.starts_with("pin:") || tag == "own") {
+            break;
+        }
+        if owner.is_empty() {
+            owner = tag.to_string();
+        } else {
+            owner = format!("{owner}, {tag}");
+        }
+        let rest = clean_body[end + 1..].trim_start();
+        clean_body = rest.strip_prefix('|').unwrap_or(rest).trim().to_string();
+    }
+    let (brief, detail) = split_note_layers(&clean_body);
+    UiNote {
+        id,
+        owner,
+        body: clean_body,
+        brief,
+        detail,
+    }
+}
+
+pub fn add_note_preserving_format(workspace: &Path, owner: &str, body: &str) -> Result<UiNote, String> {
+    let path = workspace.join(".llm_harness").join("notes.md");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let re_counter = Regex::new(r"<!--\s*llm_harness_notes_next_id:\s*(\d+)\s*-->").unwrap();
+    if let Some(cap) = re_counter.captures(&existing) {
+        let cur_next = cap[1].parse::<u32>().unwrap_or(1);
+        let max_existing = parse_notes(&existing)
+            .iter()
+            .filter_map(|n| n.id.strip_prefix('N')?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0);
+        let id_num = cur_next.max(max_existing + 1);
+        let id = format!("N{:03}", id_num);
+        let new_next = id_num + 1;
+        let updated_head = re_counter
+            .replace(
+                &existing,
+                format!("<!-- llm_harness_notes_next_id: {new_next} -->"),
+            )
+            .into_owned();
+        let prefix = if owner.is_empty() || owner == "user" {
+            String::new()
+        } else if owner.starts_with("own") || owner.starts_with("pin:") {
+            format!("[{owner}] ")
+        } else {
+            format!("({owner}) ")
+        };
+        let mut out = updated_head;
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("- [{id}] {prefix}{}\n", body.trim()));
+        write_atomic(&path, out.as_bytes())?;
+        return Ok(normalize_note_entry(
+            id,
+            if owner == "user" { String::new() } else { owner.to_string() },
+            body.trim().to_string(),
+        ));
+    }
+    let n = add_note(workspace, owner, body)?;
+    Ok(normalize_note_entry(n.id, n.owner, n.body))
+}
+
+pub fn edit_note_preserving_format(
+    workspace: &Path,
+    id: &str,
+    new_body: &str,
+) -> Result<Option<UiNote>, String> {
+    let clean_body = new_body.trim();
+    if clean_body.is_empty() {
+        return Err("note body cannot be empty".to_string());
+    }
+    let path = workspace.join(".llm_harness").join("notes.md");
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let target_id = id.trim().to_ascii_uppercase();
+    let needle = format!("- [{target_id}]");
+    let mut updated_lines = Vec::new();
+    let mut edited: Option<UiNote> = None;
+    for raw in existing.lines() {
+        let line = raw.trim_end_matches('\r');
+        if edited.is_none() && line.trim_start().to_ascii_uppercase().starts_with(&needle) {
+            let after_id = line.trim_start()[needle.len()..].trim_start();
+            let mut prefix_tags = Vec::new();
+            let mut cursor = after_id;
+            if !clean_body.starts_with('[') && !clean_body.starts_with('(') {
+                if cursor.starts_with('(') {
+                    if let Some(end) = cursor.find(')') {
+                        prefix_tags.push(cursor[..=end].to_string());
+                        cursor = cursor[end + 1..].trim_start();
+                    }
+                }
+                while cursor.starts_with('[') {
+                    let Some(end) = cursor.find(']') else {
+                        break;
+                    };
+                    let inner = cursor[1..end].trim();
+                    if !(inner.starts_with("own") || inner.starts_with("pin:")) {
+                        break;
+                    }
+                    prefix_tags.push(cursor[..=end].to_string());
+                    let rest = cursor[end + 1..].trim_start();
+                    cursor = rest.strip_prefix('|').unwrap_or(rest).trim_start();
+                }
+            }
+            let prefix_str = if prefix_tags.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", prefix_tags.join(" "))
+            };
+            let rebuilt_rest = format!("{prefix_str}{clean_body}");
+            updated_lines.push(format!("- [{target_id}] {rebuilt_rest}"));
+            let parsed_one = parse_notes(&format!("- [{target_id}] {rebuilt_rest}\n"));
+            edited = parsed_one
+                .into_iter()
+                .next()
+                .map(|n| normalize_note_entry(n.id, n.owner, n.body))
+                .or_else(|| Some(normalize_note_entry(target_id.clone(), String::new(), clean_body.to_string())));
+        } else {
+            updated_lines.push(line.to_string());
+        }
+    }
+    let Some(note) = edited else {
+        return Ok(None);
+    };
+    let mut out = updated_lines.join("\n");
+    out.push('\n');
+    write_atomic(&path, out.as_bytes())?;
+    Ok(Some(note))
+}
+
+pub fn remove_note_preserving_format(workspace: &Path, id: &str) -> Result<bool, String> {
+    let path = workspace.join(".llm_harness").join("notes.md");
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return Ok(false);
+    };
+    if existing.contains("llm_harness_notes_next_id:") {
+        let needle = format!("- [{}]", id.trim().to_ascii_uppercase());
+        let mut kept = Vec::new();
+        let mut removed = false;
+        for raw in existing.lines() {
+            let line = raw.trim_end_matches('\r');
+            if line.trim_start().to_ascii_uppercase().starts_with(&needle) {
+                removed = true;
+            } else {
+                kept.push(line);
+            }
+        }
+        if !removed {
+            return Ok(false);
+        }
+        let mut out = kept.join("\n");
+        out.push('\n');
+        write_atomic(&path, out.as_bytes())?;
+        return Ok(true);
+    }
+    remove_note(workspace, id)
+}
+
+fn glob_matches_path(pattern: &str, candidate: &str) -> bool {
+    let pat = norm_rel_path(pattern);
+    let cand = norm_rel_path(candidate);
+    if pat.is_empty() || cand.is_empty() {
+        return false;
+    }
+    if pat == cand {
+        return true;
+    }
+    let prefix = pat
+        .strip_suffix("/**")
+        .or_else(|| pat.strip_suffix("/*"))
+        .unwrap_or(&pat);
+    if !prefix.contains('*') && !prefix.contains('?') {
+        if cand == prefix || cand.starts_with(&format!("{prefix}/")) {
+            return true;
+        }
+    }
+    if let Ok(g) = Glob::new(&pat) {
+        if g.compile_matcher().is_match(&cand) {
+            return true;
+        }
+    }
+    false
+}
+
 fn load_notes(workspace: &Path) -> Vec<UiNote> {
     let raw = fs::read_to_string(workspace.join(".llm_harness").join("notes.md"))
         .unwrap_or_default();
-    parse_notes(&raw)
-        .into_iter()
-        .map(|n| UiNote {
-            id: n.id,
-            owner: n.owner,
-            body: n.body,
-        })
-        .collect()
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    let parsed = parse_notes(&raw);
+    if !parsed.is_empty() {
+        return parsed
+            .into_iter()
+            .map(|n| normalize_note_entry(n.id, n.owner, n.body))
+            .collect();
+    }
+    // Comment (workaround): parse legacy Python notes.md formats (`## N004 ...`, `- N004: ...`, or `- **N004** ...`) when bracketed `- [N001]` lines are absent.
+    let re_head = Regex::new(r"^(?:##+|[-*])\s+\*?\*?\[?(N\d{3,})\]?\*?\*?(?:\s*\(([^)]*)\))?[:\s-]*(.*)$").unwrap();
+    let mut notes: Vec<UiNote> = Vec::new();
+    let mut cur: Option<(String, String, Vec<String>)> = None;
+    for raw_line in raw.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(cap) = re_head.captures(line.trim()) {
+            if let Some((id, owner, lines)) = cur.take() {
+                let body = lines.join(" ").trim().to_string();
+                if !body.is_empty() {
+                    let (brief, detail) = split_note_layers(&body);
+                    notes.push(UiNote { id, owner, body, brief, detail });
+                }
+            }
+            let id = cap[1].to_string();
+            let owner = cap.get(2).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+            let first = cap.get(3).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+            let mut lines = Vec::new();
+            if !first.is_empty() {
+                lines.push(first);
+            }
+            cur = Some((id, owner, lines));
+        } else if let Some((_, _, ref mut lines)) = cur {
+            let t = line.trim();
+            if !t.is_empty() && !t.starts_with("# ") {
+                lines.push(t.to_string());
+            }
+        }
+    }
+    if let Some((id, owner, lines)) = cur {
+        let body = lines.join(" ").trim().to_string();
+        if !body.is_empty() {
+            let (brief, detail) = split_note_layers(&body);
+            notes.push(UiNote { id, owner, body, brief, detail });
+        }
+    }
+    notes
 }
 
-/// Latest completed desk/user runs (newest first, capped at 30).
+fn summarize_script_label(script: &str) -> String {
+    for raw in script.lines() {
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("@SESSION ") || t.starts_with("@WORKSPACE ") {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("@SCRIPT ") {
+            return rest.trim().to_string();
+        }
+        return t.chars().take(120).collect();
+    }
+    "script".to_string()
+}
+
+fn load_merged_waiting(workspace: &Path) -> Vec<DeskItem> {
+    list_pending(workspace)
+}
+
+/// Latest completed desk/user runs (newest first, capped at 30), merging `desk_done.jsonl`,
+/// live `.git/llm_harness/desk/*.done.json`, and `~/.llm_harness/user_runs.json`.
 fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
-    let path = workspace
+    let mut items: Vec<UiDeskDone> = Vec::new();
+    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+
+    let jsonl_path = workspace
         .join(".git")
         .join("llm_harness")
         .join("desk_done.jsonl");
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let mut items: Vec<UiDeskDone> = raw
-        .lines()
-        .filter_map(|line| {
+    if let Ok(raw) = fs::read_to_string(&jsonl_path) {
+        for line in raw.lines() {
             let t = line.trim();
             if t.is_empty() {
-                None
-            } else {
-                serde_json::from_str::<UiDeskDone>(t).ok()
+                continue;
             }
-        })
-        .collect();
-    items.reverse();
+            if let Ok(d) = serde_json::from_str::<UiDeskDone>(t) {
+                if !d.id.is_empty() {
+                    seen_ids.insert(d.id.clone());
+                }
+                items.push(d);
+            }
+        }
+    }
+
+    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    if let Ok(rd) = fs::read_dir(&desk_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !fname.ends_with(".done.json") {
+                continue;
+            }
+            let stem = fname.trim_end_matches(".done.json");
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let req_val = fs::read_to_string(desk_dir.join(format!("{stem}.json")))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+            let id = req_val
+                .as_ref()
+                .and_then(|r| r.get("id").and_then(|x| x.as_str()))
+                .unwrap_or(stem)
+                .to_string();
+            if !seen_ids.insert(id.clone()) {
+                continue;
+            }
+            let session = req_val
+                .as_ref()
+                .and_then(|r| r.get("session").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .or_else(|| stem.split_once('.').map(|(s, _)| s.to_string()));
+            let label = req_val
+                .as_ref()
+                .and_then(|r| {
+                    r.get("script")
+                        .or_else(|| r.get("command"))
+                        .and_then(|x| x.as_str())
+                        .map(summarize_script_label)
+                })
+                .unwrap_or_else(|| id.clone());
+            let state = val.get("state").and_then(|x| x.as_str()).unwrap_or("ran");
+            let approved = !matches!(state, "denied" | "rejected" | "cancelled");
+            let exit = val.get("exit").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+            let at = val.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0) as u64;
+            let output = val
+                .get("output")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    let tail: Vec<String> = arr
+                        .iter()
+                        .rev()
+                        .take(32)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .filter_map(|v| v.as_str().map(strip_ansi))
+                        .collect();
+                    tail.join("\n")
+                })
+                .unwrap_or_default();
+            items.push(UiDeskDone {
+                session,
+                id,
+                label,
+                approved,
+                exit,
+                at,
+                output,
+            });
+        }
+    }
+
+    if let Some(home) = home_harness_dir() {
+        let ur_path = home.join("user_runs.json");
+        if let Ok(raw) = fs::read_to_string(&ur_path) {
+            if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw) {
+                let target_key = norm_ws_key(workspace);
+                for (k, v) in map {
+                    if norm_ws_key(Path::new(&k)) != target_key {
+                        continue;
+                    }
+                    if let Some(arr) = v.as_array() {
+                        for (idx, run) in arr.iter().rev().take(15).enumerate() {
+                            let at = run.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0) as u64;
+                            let id = format!("ur-{at}-{idx}");
+                            if !seen_ids.insert(id.clone()) {
+                                continue;
+                            }
+                            let label = run
+                                .get("what")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("terminal run")
+                                .to_string();
+                            let session = run
+                                .get("session")
+                                .and_then(|x| x.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_string());
+                            let output = run
+                                .get("lines")
+                                .and_then(|x| x.as_array())
+                                .map(|lines| {
+                                    lines
+                                        .iter()
+                                        .take(24)
+                                        .filter_map(|l| l.as_str().map(strip_ansi))
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                })
+                                .unwrap_or_default();
+                            items.push(UiDeskDone {
+                                session,
+                                id,
+                                label,
+                                approved: true,
+                                exit: 0,
+                                at,
+                                output,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    items.sort_by(|a, b| b.at.cmp(&a.at));
     items.truncate(30);
     items
 }
 
-/// Build a live `UiState` snapshot from the workspace's git, sessions, desk queue, and contracts.
-pub fn build_ui_state(workspace: &Path) -> UiState {
+fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
+    let mut by_id: BTreeMap<String, UiContract> = BTreeMap::new();
+    let rs_store = ContractStore::load(&workspace.join(".llm_harness").join("contracts_rs.json"));
+    for c in rs_store.contracts {
+        let paths: Vec<String> = c
+            .target_glob
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        by_id.insert(
+            c.id.clone(),
+            UiContract {
+                id: c.id,
+                advisor: c.advisor,
+                paths,
+                target_glob: c.target_glob,
+                body: c.body,
+                active: c.active,
+            },
+        );
+    }
+
+    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    if let Ok(raw) = fs::read_to_string(&py_path) {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw) {
+            for (id, val) in map {
+                if by_id.contains_key(&id) {
+                    continue;
+                }
+                let advisor = val
+                    .get("by")
+                    .or_else(|| val.get("advisor"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("advisor")
+                    .to_string();
+                let paths: Vec<String> = val
+                    .get("paths")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| p.as_str().map(|s| s.trim().to_string()))
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let target_glob = if paths.is_empty() {
+                    val.get("target_glob")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("*")
+                        .to_string()
+                } else {
+                    paths.join(", ")
+                };
+                let body = val
+                    .get("text")
+                    .or_else(|| val.get("body"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let kind = val.get("kind").and_then(|x| x.as_str()).unwrap_or("standing");
+                let active = val
+                    .get("active")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(kind != "closed" && kind != "inactive");
+                by_id.insert(
+                    id.clone(),
+                    UiContract {
+                        id,
+                        advisor,
+                        paths,
+                        target_glob,
+                        body,
+                        active,
+                    },
+                );
+            }
+        }
+    }
+    by_id.into_values().collect()
+}
+
+fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
+    let mut out: Vec<UiMessage> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    let rs_q = MessageQueue::load(&messages_store_path(workspace));
+    for m in rs_q.messages {
+        seen.insert(m.id.clone());
+        out.push(UiMessage {
+            id: m.id,
+            from: m.from,
+            to: m.to,
+            body: m.body,
+            acked: m.acked,
+        });
+    }
+
+    let py_msg_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    if let Ok(raw) = fs::read_to_string(&py_msg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let arr_opt = val
+                .as_array()
+                .or_else(|| val.get("messages").and_then(|x| x.as_array()))
+                .or_else(|| val.get("msgs").and_then(|x| x.as_array()));
+            if let Some(arr) = arr_opt {
+                for (i, item) in arr.iter().enumerate() {
+                    let id = item
+                        .get("id")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| format!("PY-{:03}", i + 1));
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    let from = item
+                        .get("from")
+                        .or_else(|| item.get("sender"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("session")
+                        .to_string();
+                    let receipts_obj = item.get("receipts").and_then(|x| x.as_object());
+                    let broadcast = item
+                        .get("broadcast")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false);
+                    let to = item
+                        .get("to")
+                        .or_else(|| item.get("target"))
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string())
+                        .or_else(|| {
+                            receipts_obj.and_then(|rc| {
+                                if rc.is_empty() {
+                                    None
+                                } else {
+                                    Some(rc.keys().cloned().collect::<Vec<_>>().join(", "))
+                                }
+                            })
+                        })
+                        .unwrap_or_else(|| if broadcast { "*".to_string() } else { "you".to_string() });
+                    let body = item
+                        .get("body")
+                        .or_else(|| item.get("text"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let acked = item
+                        .get("acked")
+                        .or_else(|| item.get("handled"))
+                        .or_else(|| item.get("seen"))
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or_else(|| {
+                            receipts_obj
+                                .filter(|rc| !rc.is_empty())
+                                .map(|rc| {
+                                    rc.values().all(|r| {
+                                        let st = r
+                                            .get("state")
+                                            .and_then(|x| x.as_str())
+                                            .unwrap_or("queued");
+                                        !matches!(st, "queued" | "delivered")
+                                    })
+                                })
+                                .unwrap_or(false)
+                        });
+                    if !body.is_empty() {
+                        out.push(UiMessage { id, from, to, body, acked });
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(home) = home_harness_dir() {
+        let pm_path = home.join("peer_messages.json");
+        if let Ok(raw) = fs::read_to_string(&pm_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let target_ws = norm_ws_key(workspace);
+                if let Some(arr) = val.get("msgs").and_then(|x| x.as_array()) {
+                    for item in arr {
+                        let from_ws = item
+                            .get("from_ws")
+                            .and_then(|x| x.as_str())
+                            .map(|s| norm_ws_key(Path::new(s)))
+                            .unwrap_or_default();
+                        let to_ws = item
+                            .get("to_ws")
+                            .and_then(|x| x.as_str())
+                            .map(|s| norm_ws_key(Path::new(s)))
+                            .unwrap_or_default();
+                        if from_ws != target_ws && to_ws != target_ws {
+                            continue;
+                        }
+                        let Some(id) = item.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()) else {
+                            continue;
+                        };
+                        if !seen.insert(id.clone()) {
+                            continue;
+                        }
+                        let from = item
+                            .get("from_session")
+                            .or_else(|| item.get("from_alias"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("peer")
+                            .to_string();
+                        let to = item
+                            .get("to_session")
+                            .or_else(|| item.get("to_alias"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("peer")
+                            .to_string();
+                        let body = item
+                            .get("text")
+                            .or_else(|| item.get("body"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let acked = item
+                            .get("acked")
+                            .or_else(|| item.get("seen"))
+                            .and_then(|x| x.as_bool())
+                            .unwrap_or_else(|| {
+                                item.get("receipt")
+                                    .and_then(|r| r.get("state"))
+                                    .and_then(|s| s.as_str())
+                                    .map(|st| !matches!(st, "queued" | "delivered"))
+                                    .unwrap_or(false)
+                            });
+                        if !body.is_empty() {
+                            out.push(UiMessage { id, from, to, body, acked });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if std::env::var_os("LLM_HARNESS_HOME").is_some() || !workspace.starts_with(std::env::temp_dir()) {
+        if let Some(home) = home_harness_dir() {
+            let um_path = home.join("user_messages.json");
+            if let Ok(raw) = fs::read_to_string(&um_path) {
+                if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw) {
+                    let target_ws = norm_ws_key(workspace);
+                    for (k, val) in map {
+                        if norm_ws_key(Path::new(&k)) != target_ws {
+                            continue;
+                        }
+                        if let Some(arr) = val.as_array() {
+                            for item in arr {
+                                let to = item
+                                    .get("session")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .trim()
+                                    .to_string();
+                                let body = item
+                                    .get("text")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .trim()
+                                    .to_string();
+                                if to.is_empty() || body.is_empty() {
+                                    continue;
+                                }
+                                if out.iter().any(|m| m.from == "you" && m.to == to && m.body == body) {
+                                    continue;
+                                }
+                                let at_ms = (item.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0) * 1000.0) as u64;
+                                let id = format!("UM-{at_ms}");
+                                if !seen.insert(id.clone()) {
+                                    continue;
+                                }
+                                let acked = item
+                                    .get("seen")
+                                    .and_then(|x| x.as_array())
+                                    .map(|s| !s.is_empty())
+                                    .unwrap_or(false);
+                                out.push(UiMessage {
+                                    id,
+                                    from: "you".to_string(),
+                                    to,
+                                    body,
+                                    acked,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn load_merged_trust(workspace: &Path) -> UiTrust {
+    let active = TrustStore::load(workspace).active;
+    let commits = match active.as_ref() {
+        Some(rec) if !rec.base_sha.is_empty() => list_checkpoint_commits(workspace, &rec.base_sha)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(sha, message)| UiCommit { sha, message })
+            .collect(),
+        _ => Vec::new(),
+    };
+    UiTrust { active, commits }
+}
+
+fn load_ui_settings(workspace: &Path) -> UiSettings {
+    let proj_path = workspace.join(".llm_harness").join("git.json");
+    let loc_path = workspace.join(".git").join("llm_harness").join("state.json");
+    let proj: ProjectPolicy = fs::read_to_string(&proj_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let loc: LocalOverrides = fs::read_to_string(&loc_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let work_mode = match resolve_work_mode(&proj, &loc) {
+        Some(WorkMode::Solo) => "solo".to_string(),
+        Some(WorkMode::Collab) => "collab".to_string(),
+        None => {
+            let solo_flag = fs::read_to_string(workspace.join(".git").join("llm_harness").join("solo.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| v.get("on").and_then(|b| b.as_bool()));
+            match solo_flag {
+                Some(true) => "solo".to_string(),
+                Some(false) => "collab".to_string(),
+                None => "unset".to_string(),
+            }
+        }
+    };
+    let portable_sessions = match resolve_portable_mode(&proj, &loc) {
+        PortableSessionMode::On => "on".to_string(),
+        PortableSessionMode::Redact => "redact".to_string(),
+        PortableSessionMode::Off => "off".to_string(),
+    };
+    let mut steward = fs::read_to_string(workspace.join(".git").join("llm_harness").join("steward.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("on").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+    if !steward && workspace.join("docs").join("backlog.md").is_file() {
+        steward = true;
+    }
+    UiSettings {
+        work_mode,
+        portable_sessions,
+        steward,
+    }
+}
+
+fn normalize_roles_and_lens(
+    roles_raw: Vec<String>,
+    role_str: Option<&str>,
+    lens_str: Option<&str>,
+) -> (Vec<String>, Option<String>) {
+    let mut roles: Vec<String> = roles_raw
+        .into_iter()
+        .filter(|r| !r.trim().is_empty())
+        .collect();
+    let mut lens: Option<String> = lens_str
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(spec) = role_str.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        for part in spec.split('+') {
+            let p = part.trim();
+            match p {
+                "worker" | "advisor" | "leader" => {
+                    if !roles.iter().any(|r| r == p) {
+                        roles.push(p.to_string());
+                    }
+                }
+                "ba" | "architect" | "qa" | "pm" => {
+                    if lens.is_none() {
+                        lens = Some(p.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if roles.is_empty() {
+        roles = vec!["worker".to_string(), "advisor".to_string()];
+    }
+    (roles, lens)
+}
+
+fn status_rank(st: &str) -> u8 {
+    match st {
+        "waiting" => 0,
+        "running" => 1,
+        "unclaimed" => 2,
+        "idle" => 3,
+        _ => 4,
+    }
+}
+
+fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
+    let goal_w = 330i32;
+    let goal_h = 72i32;
+    let node_w = 208i32;
+    let node_h = 122i32;
+    let gap_x = 40i32;
+    // Comment (invariant): keep >=108px vertical gap between relation rows so 64px message bubbles fit inside the inter-row corridor even below 3-flag (190px) cards.
+    let gap_y = 108i32;
+
+    let known: BTreeSet<String> = sessions.iter().map(|s| s.name.clone()).collect();
+    let parent_map: BTreeMap<String, Option<String>> = sessions
+        .iter()
+        .map(|s| {
+            let p = s
+                .parent
+                .as_ref()
+                .filter(|pn| *pn != &s.name && known.contains(*pn))
+                .cloned();
+            (s.name.clone(), p)
+        })
+        .collect();
+
+    for s in sessions.iter_mut() {
+        if let Some(clean_p) = parent_map.get(&s.name) {
+            s.parent = clean_p.clone();
+        }
+    }
+
+    let depth_of = |start: &str| -> usize {
+        let mut d = 1usize;
+        let mut cur = start;
+        let mut visited = BTreeSet::new();
+        visited.insert(cur.to_string());
+        while let Some(Some(p)) = parent_map.get(cur) {
+            if !visited.insert(p.clone()) || d >= 6 {
+                break;
+            }
+            d += 1;
+            cur = p;
+        }
+        d
+    };
+
+    let mut depth_buckets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (idx, s) in sessions.iter().enumerate() {
+        depth_buckets.entry(depth_of(&s.name)).or_default().push(idx);
+    }
+    let widest_cnt = depth_buckets.values().map(|r| r.len()).max().unwrap_or(1) as i32;
+    let widest_px = (widest_cnt * node_w + (widest_cnt - 1).max(0) * gap_x).max(goal_w);
+    let canvas_w = (widest_px + 96).max(960);
+    let goal_pos_h = UiPoint {
+        x: ((canvas_w - goal_w) / 2).max(48),
+        y: 28,
+    };
+    let mut x_of: BTreeMap<String, i32> = BTreeMap::new();
+    let mut row_y = 28 + goal_h.max(108) + 76;
+    for (&depth, raw_indices) in &depth_buckets {
+        let mut max_h = node_h;
+        if depth == 1 {
+            let cnt = raw_indices.len() as i32;
+            let row_w = cnt * node_w + (cnt - 1).max(0) * gap_x;
+            let start_x = ((canvas_w - row_w) / 2).max(48);
+            for (col, &idx) in raw_indices.iter().enumerate() {
+                let x = start_x + (col as i32) * (node_w + gap_x);
+                sessions[idx].pos_h = UiPoint { x, y: row_y };
+                x_of.insert(sessions[idx].name.clone(), x);
+                max_h = max_h.max(est_card_h(&sessions[idx]));
+            }
+        } else {
+            // Comment (invariant): always center each child group at its parent's horizontal midpoint unless it would clash with a preceding child group on the same layer.
+            let mut groups: BTreeMap<(i32, String), Vec<usize>> = BTreeMap::new();
+            for &idx in raw_indices {
+                let p_name = sessions[idx].parent.clone().unwrap_or_default();
+                let p_cx = sessions[idx]
+                    .parent
+                    .as_deref()
+                    .and_then(|p| x_of.get(p).copied())
+                    .map(|px| px + node_w / 2)
+                    .unwrap_or(canvas_w / 2);
+                groups.entry((p_cx, p_name)).or_default().push(idx);
+            }
+            let mut cursor_x = 48i32;
+            for ((p_cx, _), grp) in groups {
+                let cnt = grp.len() as i32;
+                let grp_w = cnt * node_w + (cnt - 1).max(0) * gap_x;
+                let desired_left = (p_cx - grp_w / 2).max(48);
+                let start_x = desired_left.max(cursor_x);
+                for (col, &idx) in grp.iter().enumerate() {
+                    let x = start_x + (col as i32) * (node_w + gap_x);
+                    sessions[idx].pos_h = UiPoint { x, y: row_y };
+                    x_of.insert(sessions[idx].name.clone(), x);
+                    max_h = max_h.max(est_card_h(&sessions[idx]));
+                }
+                cursor_x = start_x + grp_w + gap_x;
+            }
+        }
+        row_y += max_h + gap_y;
+    }
+
+    let goal_pos_v = UiPoint { x: 28, y: 24 };
+    let mut children_of: BTreeMap<Option<String>, Vec<usize>> = BTreeMap::new();
+    for (idx, s) in sessions.iter().enumerate() {
+        children_of.entry(s.parent.clone()).or_default().push(idx);
+    }
+    let mut cy = 24 + 108 + 24;
+    let mut placed = BTreeSet::new();
+    fn est_card_h(s: &UiSession) -> i32 {
+        let mut flags = 0i32;
+        if !s.dirty_files.is_empty() {
+            flags += 1;
+        }
+        if !s.scope_paths.is_empty() {
+            flags += 1;
+        }
+        if s.unclaimed {
+            flags += 1;
+        }
+        if !s.host.is_empty() || !s.machine.is_empty() {
+            flags += 1;
+        }
+        138 + if flags >= 3 {
+            52
+        } else if flags >= 1 {
+            26
+        } else {
+            0
+        }
+    }
+    fn place_vertical(
+        parent_key: Option<String>,
+        indent: i32,
+        children_of: &BTreeMap<Option<String>, Vec<usize>>,
+        sessions: &mut [UiSession],
+        placed: &mut BTreeSet<usize>,
+        cy: &mut i32,
+    ) {
+        if let Some(kids) = children_of.get(&parent_key) {
+            for &idx in kids {
+                if !placed.insert(idx) {
+                    continue;
+                }
+                sessions[idx].pos_v = UiPoint {
+                    x: 70 + indent * 42,
+                    y: *cy,
+                };
+                *cy += est_card_h(&sessions[idx]) + 24;
+                let name = sessions[idx].name.clone();
+                place_vertical(
+                    Some(name),
+                    (indent + 1).min(5),
+                    children_of,
+                    sessions,
+                    placed,
+                    cy,
+                );
+            }
+        }
+    }
+    place_vertical(None, 0, &children_of, sessions, &mut placed, &mut cy);
+    for idx in 0..sessions.len() {
+        if placed.insert(idx) {
+            sessions[idx].pos_v = UiPoint { x: 70, y: cy };
+            cy += est_card_h(&sessions[idx]) + 24;
+        }
+    }
+
+    (goal_pos_h, goal_pos_v)
+}
+
+fn load_merged_sessions(
+    workspace: &Path,
+    real_dirty_paths: &[String],
+    waiting: &[DeskItem],
+    contracts: &[UiContract],
+    messages: &[UiMessage],
+) -> (Vec<UiSession>, UiPoint, UiPoint) {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut map: BTreeMap<String, UiSession> = BTreeMap::new();
+
+    let rs_reg = SessionRegistry::load(&sessions_store_path(workspace));
+    for (name, rec) in rs_reg.sessions {
+        let (scope_aim, scope_paths) = match rec.scope {
+            Some(sc) => (sc.aim, sc.paths),
+            None => (String::new(), Vec::new()),
+        };
+        map.insert(
+            name.clone(),
+            UiSession {
+                name,
+                aim: rec.aim,
+                brief: String::new(),
+                roles: if rec.roles.is_empty() {
+                    vec!["worker".to_string(), "advisor".to_string()]
+                } else {
+                    rec.roles
+                },
+                lens: rec.lens,
+                scope_aim,
+                scope_paths,
+                dirty_files: rec.dirty_files,
+                status: String::new(),
+                unclaimed: false,
+                parent: None,
+                last_script: String::new(),
+                last_active_ms: 0,
+                machine: String::new(),
+                host: String::new(),
+                chat_link: String::new(),
+                contract_ids: Vec::new(),
+                unread_in: 0,
+                unread_out: 0,
+                pos_h: UiPoint::default(),
+                pos_v: UiPoint::default(),
+            },
+        );
+    }
+
+    let py_sess_path = workspace.join(".git").join("llm_harness").join("sessions.json");
+    if let Ok(raw) = fs::read_to_string(&py_sess_path) {
+        if let Ok(serde_json::Value::Object(py_map)) = serde_json::from_str(&raw) {
+            for (name, val) in py_map {
+                let Some(obj) = val.as_object() else {
+                    continue;
+                };
+                let aim = obj
+                    .get("aim")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let brief = obj
+                    .get("brief")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let roles_arr: Vec<String> = obj
+                    .get("roles")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|r| r.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let role_str = obj.get("role").and_then(|x| x.as_str());
+                let lens_str = obj.get("lens").and_then(|x| x.as_str());
+                let (roles, lens) = normalize_roles_and_lens(roles_arr, role_str, lens_str);
+
+                let (py_scope_aim, py_scope_paths) = match obj.get("scope") {
+                    Some(serde_json::Value::Object(sc)) => {
+                        let sa = sc
+                            .get("aim")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let sp: Vec<String> = sc
+                            .get("paths")
+                            .or_else(|| sc.get("files"))
+                            .and_then(|x| x.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|p| p.as_str().map(norm_rel_path))
+                                    .filter(|p| !p.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (sa, sp)
+                    }
+                    _ => (String::new(), Vec::new()),
+                };
+
+                let unclaimed = obj
+                    .get("unclaimed")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let parent = obj
+                    .get("split_from")
+                    .or_else(|| obj.get("parent"))
+                    .or_else(|| obj.get("created_by"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && s != &name);
+                let last_script = obj
+                    .get("last_script")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let last_active_sec = obj
+                    .get("last_active")
+                    .or_else(|| obj.get("created"))
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(0.0);
+                let last_active_ms = if last_active_sec > 10_000_000_000.0 {
+                    last_active_sec as u64
+                } else if last_active_sec > 0.0 {
+                    (last_active_sec * 1000.0) as u64
+                } else {
+                    0
+                };
+                let machine = obj
+                    .get("last_machine")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let host = obj
+                    .get("host")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let chat_link = obj
+                    .get("link")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                if let Some(existing) = map.get_mut(&name) {
+                    if existing.aim.is_empty() && !aim.is_empty() {
+                        existing.aim = aim;
+                    }
+                    if existing.brief.is_empty() {
+                        existing.brief = brief;
+                    }
+                    if existing.lens.is_none() && lens.is_some() {
+                        existing.lens = lens;
+                    }
+                    if existing.roles.iter().any(|r| r.contains('+')) && !roles.is_empty() {
+                        existing.roles = roles;
+                    }
+                    if existing.scope_paths.is_empty() && !py_scope_paths.is_empty() {
+                        existing.scope_aim = py_scope_aim;
+                        existing.scope_paths = py_scope_paths;
+                    }
+                    existing.unclaimed |= unclaimed;
+                    if existing.parent.is_none() {
+                        existing.parent = parent;
+                    }
+                    if existing.last_script.is_empty() {
+                        existing.last_script = last_script;
+                    }
+                    existing.last_active_ms = existing.last_active_ms.max(last_active_ms);
+                    if existing.machine.is_empty() {
+                        existing.machine = machine;
+                    }
+                    if existing.host.is_empty() {
+                        existing.host = host;
+                    }
+                    if existing.chat_link.is_empty() {
+                        existing.chat_link = chat_link;
+                    }
+                } else {
+                    map.insert(
+                        name.clone(),
+                        UiSession {
+                            name,
+                            aim,
+                            brief,
+                            roles,
+                            lens,
+                            scope_aim: py_scope_aim,
+                            scope_paths: py_scope_paths,
+                            dirty_files: Vec::new(),
+                            status: String::new(),
+                            unclaimed,
+                            parent,
+                            last_script,
+                            last_active_ms,
+                            machine,
+                            host,
+                            chat_link,
+                            contract_ids: Vec::new(),
+                            unread_in: 0,
+                            unread_out: 0,
+                            pos_h: UiPoint::default(),
+                            pos_v: UiPoint::default(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    let portable_dir = workspace.join(".llm_harness").join("sessions");
+    if let Ok(rd) = fs::read_dir(&portable_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let Some(name) = val
+                .get("name")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let aim = val.get("aim").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let brief = val.get("brief").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let unclaimed = val.get("status").and_then(|x| x.as_str()) == Some("unclaimed");
+            let machine = val.get("machine").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let chat_link = val.get("link").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let parent = val
+                .get("created_by")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s != &name);
+            let updated_sec = val.get("updated_at").and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let updated_ms = if updated_sec > 0.0 {
+                (updated_sec * 1000.0) as u64
+            } else {
+                0
+            };
+            let roles_arr: Vec<String> = val
+                .get("roles")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|r| r.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (roles, lens) = normalize_roles_and_lens(
+                roles_arr,
+                val.get("role").and_then(|x| x.as_str()),
+                val.get("lens").and_then(|x| x.as_str()),
+            );
+
+            if let Some(ex) = map.get_mut(&name) {
+                if ex.aim.is_empty() && !aim.is_empty() {
+                    ex.aim = aim;
+                }
+                if ex.brief.is_empty() && !brief.is_empty() {
+                    ex.brief = brief;
+                }
+                if ex.machine.is_empty() && !machine.is_empty() {
+                    ex.machine = machine;
+                }
+                if ex.chat_link.is_empty() && !chat_link.is_empty() {
+                    ex.chat_link = chat_link;
+                }
+                if ex.parent.is_none() {
+                    ex.parent = parent;
+                }
+                ex.unclaimed |= unclaimed;
+                ex.last_active_ms = ex.last_active_ms.max(updated_ms);
+            } else {
+                map.insert(
+                    name.clone(),
+                    UiSession {
+                        name,
+                        aim,
+                        brief,
+                        roles,
+                        lens,
+                        scope_aim: String::new(),
+                        scope_paths: Vec::new(),
+                        dirty_files: Vec::new(),
+                        status: String::new(),
+                        unclaimed,
+                        parent,
+                        last_script: String::new(),
+                        last_active_ms: updated_ms,
+                        machine,
+                        host: String::new(),
+                        chat_link,
+                        contract_ids: Vec::new(),
+                        unread_in: 0,
+                        unread_out: 0,
+                        pos_h: UiPoint::default(),
+                        pos_v: UiPoint::default(),
+                    },
+                );
+            }
+        }
+    }
+
+    let mut sessions: Vec<UiSession> = map.into_values().collect();
+    for s in &mut sessions {
+        if !s.scope_paths.is_empty() {
+            for dp in real_dirty_paths {
+                if s.scope_paths.iter().any(|sp| glob_matches_path(sp, dp))
+                    && !s.dirty_files.iter().any(|existing| norm_rel_path(existing) == *dp)
+                {
+                    s.dirty_files.push(dp.clone());
+                }
+            }
+        }
+
+        let has_wait = waiting.iter().any(|w| w.session == s.name);
+        let age_ms = if s.last_active_ms > 0 && now_ms >= s.last_active_ms {
+            Some(now_ms - s.last_active_ms)
+        } else {
+            None
+        };
+        s.status = if has_wait {
+            "waiting".to_string()
+        } else if s.unclaimed {
+            "unclaimed".to_string()
+        } else if !s.dirty_files.is_empty()
+            || (!s.scope_paths.is_empty() && age_ms.map(|a| a <= 21_600_000).unwrap_or(true))
+            || age_ms.map(|a| a <= 900_000).unwrap_or(false)
+        {
+            "running".to_string()
+        } else if age_ms.map(|a| a >= 259_200_000).unwrap_or(false) {
+            "stale".to_string()
+        } else {
+            "idle".to_string()
+        };
+
+        let mut matched_contracts = Vec::new();
+        let candidate_paths: Vec<&String> =
+            s.scope_paths.iter().chain(s.dirty_files.iter()).collect();
+        for c in contracts.iter().filter(|c| c.active) {
+            let matches_path = !candidate_paths.is_empty()
+                && c.paths
+                    .iter()
+                    .any(|pat| candidate_paths.iter().any(|cp| glob_matches_path(pat, cp)));
+            if matches_path || c.advisor == s.name {
+                matched_contracts.push(c.id.clone());
+            }
+        }
+        s.contract_ids = matched_contracts;
+
+        s.unread_in = messages
+            .iter()
+            .filter(|m| {
+                !m.acked
+                    && m.from != s.name
+                    && (m.to == "*" || m.to.split(',').any(|t| t.trim() == s.name))
+            })
+            .count();
+        s.unread_out = messages
+            .iter()
+            .filter(|m| !m.acked && m.from == s.name)
+            .count();
+    }
+
+    sessions.sort_by(|a, b| {
+        status_rank(&a.status)
+            .cmp(&status_rank(&b.status))
+            .then_with(|| b.last_active_ms.cmp(&a.last_active_ms))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let (goal_pos_h, goal_pos_v) = compute_tree_positions(&mut sessions);
+    (sessions, goal_pos_h, goal_pos_v)
+}
+
+fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let project = workspace
         .file_name()
         .and_then(|s| s.to_str())
@@ -177,83 +1659,74 @@ pub fn build_ui_state(workspace: &Path) -> UiState {
         .to_string();
     let branch = git_current_branch(workspace).unwrap_or_else(|_| "main".to_string());
     let status = git_status_porcelain(workspace).unwrap_or_default();
-    let dirty_count = status.len();
+    // Comment (invariant): exclude .llm_harness/* memory files from dirty counts to match harness.py git_dirty().
+    let real_dirty_paths: Vec<String> = status
+        .into_iter()
+        .map(|e| norm_rel_path(&e.path))
+        .filter(|p| !p.is_empty() && p != ".llm_harness" && !p.starts_with(".llm_harness/"))
+        .collect();
+    let dirty_count = real_dirty_paths.len();
 
-    let reg = SessionRegistry::load(
-        &workspace
-            .join(".git")
-            .join("llm_harness")
-            .join("sessions_rs.json"),
+    let waiting = load_merged_waiting(workspace);
+    let contracts = load_merged_contracts(workspace);
+    let active_contracts = contracts.iter().filter(|c| c.active).count();
+    let messages = load_merged_messages(workspace);
+    let unread_messages = messages.iter().filter(|m| !m.acked).count();
+    let (sessions, goal_pos_h, goal_pos_v) = load_merged_sessions(
+        workspace,
+        &real_dirty_paths,
+        &waiting,
+        &contracts,
+        &messages,
     );
-    let sessions: Vec<UiSession> = reg
-        .sessions
-        .into_iter()
-        .map(|(name, rec)| UiSession {
-            name,
-            aim: rec.aim,
-            roles: rec.roles,
-            lens: rec.lens,
-            scope_paths: rec.scope.map(|s| s.paths).unwrap_or_default(),
-            dirty_files: rec.dirty_files,
-        })
-        .collect();
+    let has_waiting = !waiting.is_empty();
+    let has_dirty = dirty_count > 0;
+    let has_unwrapped = sessions
+        .iter()
+        .any(|s| !s.dirty_files.is_empty() || !s.scope_paths.is_empty() || s.unclaimed);
 
-    let waiting = list_pending(workspace);
-    let contract_store = ContractStore::load(
-        &workspace
-            .join(".llm_harness")
-            .join("contracts_rs.json"),
-    );
-    let active_contracts = contract_store.contracts.iter().filter(|c| c.active).count();
-    let contracts: Vec<UiContract> = contract_store
-        .contracts
-        .into_iter()
-        .map(|c| UiContract {
-            id: c.id,
-            advisor: c.advisor,
-            target_glob: c.target_glob,
-            body: c.body,
-            active: c.active,
-        })
-        .collect();
-
-    let msg_store = MessageQueue::load(&messages_store_path(workspace));
-    let unread_messages = msg_store.messages.iter().filter(|m| !m.acked).count();
-    let messages: Vec<UiMessage> = msg_store
-        .messages
-        .into_iter()
-        .map(|m| UiMessage {
-            id: m.id,
-            from: m.from,
-            to: m.to,
-            body: m.body,
-            acked: m.acked,
-        })
-        .collect();
-
-    let trust_store = TrustStore::load(workspace);
-    let commits = match trust_store.active.as_ref() {
-        Some(rec) => list_checkpoint_commits(workspace, &rec.base_sha)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(sha, message)| UiCommit { sha, message })
-            .collect(),
-        None => Vec::new(),
-    };
-    let trust = UiTrust {
-        active: trust_store.active,
-        commits,
-    };
+    let trust = load_merged_trust(workspace);
     let desk_done = load_desk_done(workspace);
     let notes = load_notes(workspace);
+    let settings = load_ui_settings(workspace);
+    let team_proposal = load_team_proposal(workspace);
+    let trust_review_sess = trust
+        .active
+        .as_ref()
+        .filter(|_| !trust.commits.is_empty())
+        .map(|a| a.session.as_str());
+    let reusable_sessions: Vec<String> = sessions
+        .iter()
+        .filter(|s| {
+            s.dirty_files.is_empty()
+                && !waiting.iter().any(|w| w.session == s.name)
+                && trust_review_sess != Some(s.name.as_str())
+                && matches!(s.status.as_str(), "idle" | "unclaimed" | "stale")
+        })
+        .map(|s| s.name.clone())
+        .collect();
+    let max_sess_ms = sessions.iter().map(|s| s.last_active_ms).max().unwrap_or(0);
+    let max_done_ms = desk_done
+        .iter()
+        .map(|d| d.at.saturating_mul(1000))
+        .max()
+        .unwrap_or(0);
+    let last_active_ms = max_sess_ms.max(max_done_ms);
 
     UiState {
         project,
         workspace: workspace.display().to_string(),
+        is_current,
         goal,
         branch,
-        dirty: dirty_count > 0,
+        last_active_ms,
+        dirty: has_dirty,
         dirty_count,
+        has_waiting,
+        has_dirty,
+        has_unwrapped,
+        goal_pos_h,
+        goal_pos_v,
         sessions,
         waiting,
         desk_done,
@@ -263,14 +1736,229 @@ pub fn build_ui_state(workspace: &Path) -> UiState {
         contracts,
         messages,
         notes,
+        settings,
+        team_proposal,
+        reusable_sessions,
     }
+}
+
+fn team_proposal_path(workspace: &Path) -> PathBuf {
+    workspace.join(".git").join("llm_harness").join("team.json")
+}
+
+/// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
+pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
+    let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
+    serde_json::from_str::<TeamProposal>(&raw).ok()
+}
+
+/// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
+pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<TeamProposal, String> {
+    let path = team_proposal_path(workspace);
+    let dir = path.parent().unwrap_or(workspace);
+    if prop.id.trim().is_empty() {
+        prop.id = "team-1".to_string();
+    }
+    if prop.status.trim().is_empty() {
+        prop.status = "pending".to_string();
+    }
+    if prop.created_at == 0 {
+        prop.created_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+    }
+    for m in &mut prop.members {
+        m.name = m.name.trim().to_string();
+        m.role = if m.role.trim().is_empty() {
+            "worker".to_string()
+        } else {
+            m.role.trim().to_string()
+        };
+        m.aim = m.aim.trim().to_string();
+        m.host = if m.host.trim().is_empty() {
+            "claude-code".to_string()
+        } else {
+            m.host.trim().to_string()
+        };
+        m.mode = if m.mode.eq_ignore_ascii_case("reuse") {
+            "reuse".to_string()
+        } else {
+            "new".to_string()
+        };
+        m.files = m
+            .files
+            .iter()
+            .map(|f| norm_rel_path(f))
+            .filter(|f| !f.is_empty())
+            .collect();
+        if m.mode == "new" {
+            m.reuse_session = None;
+        } else {
+            m.reuse_session = m
+                .reuse_session
+                .as_ref()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+    }
+    prop.members.retain(|m| !m.name.is_empty());
+    let txt = serde_json::to_string_pretty(&prop).map_err(|e| e.to_string())?;
+    harness_git::shared_state::with_state_lock(
+        dir,
+        harness_git::shared_state::LOCK_WAIT,
+        || write_atomic(&path, txt.as_bytes()),
+    )?;
+    Ok(prop)
+}
+
+/// Approve the pending `.git/llm_harness/team.json` proposal in one step:
+/// - `new` members become unclaimed sessions (with optional scope claim) ready for launch/handoff.
+/// - `reuse` members receive a handoff message with their new aim/role/files so they join on next run.
+pub fn approve_team_proposal(workspace: &Path) -> Result<(TeamProposal, Vec<String>), String> {
+    let mut prop = load_team_proposal(workspace)
+        .ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string())?;
+    if prop.status != "pending" {
+        return Err(format!("team proposal is already {}", prop.status));
+    }
+    if prop.members.is_empty() {
+        return Err("team proposal has no members to approve".to_string());
+    }
+    let leader = if prop.leader.trim().is_empty() {
+        "you".to_string()
+    } else {
+        prop.leader.trim().to_string()
+    };
+    let mut actions = Vec::new();
+    for m in &prop.members {
+        if m.mode == "reuse" {
+            let target = m.reuse_session.as_deref().unwrap_or(m.name.as_str()).trim();
+            if target.is_empty() {
+                continue;
+            }
+            let files_txt = if m.files.is_empty() {
+                "none".to_string()
+            } else {
+                m.files.join(", ")
+            };
+            let body = format!(
+                "[TEAM APPROVED] Reused as {} ({}) | aim: {} | files: {}",
+                m.role, m.host, m.aim, files_txt
+            );
+            let _ = send_merged_message(workspace, &leader, target, &body)?;
+            let _ = set_session_role(workspace, target, &m.role);
+            actions.push(format!("reused {target} ({})", m.role));
+        } else {
+            let brief = format!(
+                "Team proposal {} (host: {}){}",
+                prop.id,
+                m.host,
+                if m.files.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | scope: {}", m.files.join(", "))
+                }
+            );
+            let req = CreateSessionRequest {
+                name: m.name.clone(),
+                aim: if m.aim.is_empty() {
+                    format!("Team member ({})", m.role)
+                } else {
+                    m.aim.clone()
+                },
+                role: m.role.clone(),
+                parent: prop.leader.trim().to_string(),
+                brief,
+            };
+            match create_unclaimed_session(workspace, req) {
+                Ok(created) => {
+                    if !m.files.is_empty() {
+                        let _ = set_session_scope(workspace, &created, &m.aim, &m.files);
+                    }
+                    actions.push(format!("created {created} ({})", m.role));
+                }
+                Err(_) => {
+                    let _ = set_session_role(workspace, &m.name, &m.role);
+                    actions.push(format!("updated {} ({})", m.name, m.role));
+                }
+            }
+        }
+    }
+    prop.status = "approved".to_string();
+    let saved = save_team_proposal(workspace, prop)?;
+    Ok((saved, actions))
+}
+
+/// Reject the pending `.git/llm_harness/team.json` proposal.
+pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
+    let mut prop = load_team_proposal(workspace)
+        .ok_or_else(|| "no team proposal found".to_string())?;
+    prop.status = "rejected".to_string();
+    save_team_proposal(workspace, prop)
+}
+
+/// Build a live `UiState` snapshot from the workspace's git, sessions, desk queue, and contracts.
+pub fn build_ui_state(workspace: &Path) -> UiState {
+    build_ui_state_with_flag(workspace, true)
+}
+
+/// Discover local harness projects on this machine (`primary_workspace` first, followed by
+/// existing non-UNC, non-swarm local checkouts in `~/.llm_harness/projects.json`).
+pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
+    let mut out = vec![build_ui_state_with_flag(primary_workspace, true)];
+    let primary_key = norm_ws_key(primary_workspace);
+    let Some(home) = home_harness_dir() else {
+        return out;
+    };
+    let Ok(raw) = fs::read_to_string(home.join("projects.json")) else {
+        return out;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return out;
+    };
+    let Some(proj_map) = val.get("projects").and_then(|p| p.as_object()) else {
+        return out;
+    };
+
+    let mut candidates: Vec<(u64, PathBuf)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    seen.insert(primary_key);
+
+    for (raw_path, meta) in proj_map {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+            continue;
+        }
+        let lower = trimmed.replace('/', "\\").to_ascii_lowercase();
+        if lower.contains(".swarm\\") {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        let key = norm_ws_key(&p);
+        if !seen.insert(key) {
+            continue;
+        }
+        if !p.join(".git").exists() && !p.join(".llm_harness").exists() {
+            continue;
+        }
+        let last_used = meta
+            .get("last_used")
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0) as u64;
+        candidates.push((last_used, p));
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in candidates.into_iter().take(10) {
+        out.push(build_ui_state_with_flag(&path, false));
+    }
+    out
 }
 
 /// Phase 1 static bundle exporter: writes `projects.json`, `homeData.js`, `index.html`, and `assets/logo.png` into `out_dir`.
 pub fn export_static_bundle(workspace: &Path, out_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("create export dir failed: {e}"))?;
-    let state = build_ui_state(workspace);
-    let projects_json = serde_json::to_string_pretty(&vec![&state])
+    let states = discover_projects(workspace);
+    let projects_json = serde_json::to_string_pretty(&states)
         .map_err(|e| format!("serialize projects.json failed: {e}"))?;
     write_atomic(&out_dir.join("projects.json"), projects_json.as_bytes())?;
 
@@ -390,6 +2078,864 @@ struct SessionRequest {
     session: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct EditNoteRequest {
+    id: String,
+    body: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateSessionRequest {
+    name: String,
+    #[serde(default)]
+    aim: String,
+    #[serde(default)]
+    brief: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    parent: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetScopeRequest {
+    session: String,
+    #[serde(default)]
+    aim: String,
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddContractRequest {
+    #[serde(default)]
+    advisor: String,
+    paths: String,
+    body: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateSettingsRequest {
+    #[serde(default)]
+    goal: Option<String>,
+    #[serde(default)]
+    work_mode: Option<String>,
+    #[serde(default)]
+    portable_sessions: Option<String>,
+    #[serde(default)]
+    steward: Option<bool>,
+}
+
+fn allowed_local_workspaces(primary: &Path) -> Vec<PathBuf> {
+    let mut out = vec![primary.to_path_buf()];
+    let mut seen = BTreeSet::new();
+    seen.insert(norm_ws_key(primary));
+    let Some(home) = home_harness_dir() else {
+        return out;
+    };
+    let Ok(raw) = fs::read_to_string(home.join("projects.json")) else {
+        return out;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return out;
+    };
+    let Some(proj_map) = val.get("projects").and_then(|p| p.as_object()) else {
+        return out;
+    };
+    for raw_path in proj_map.keys() {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.replace('/', "\\").to_ascii_lowercase().contains(".swarm\\") {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        if seen.insert(norm_ws_key(&p)) && (p.join(".git").exists() || p.join(".llm_harness").exists()) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn resolve_target_workspace(primary: &Path, requested: &str) -> Result<PathBuf, &'static str> {
+    let req = requested.trim();
+    if req.is_empty() {
+        return Ok(primary.to_path_buf());
+    }
+    let req_key = norm_ws_key(Path::new(req));
+    for cand in allowed_local_workspaces(primary) {
+        if norm_ws_key(&cand) == req_key {
+            return Ok(cand);
+        }
+    }
+    Err("unregistered workspace")
+}
+
+fn sync_user_terminal_message(workspace: &Path, to: &str, body: &str) {
+    if std::env::var_os("LLM_HARNESS_HOME").is_none() && workspace.starts_with(std::env::temp_dir()) {
+        return;
+    }
+    let Some(home) = home_harness_dir() else {
+        return;
+    };
+    let um_path = home.join("user_messages.json");
+    let mut doc: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&um_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let key = norm_ws_key(workspace);
+    let mut arr: Vec<serde_json::Value> = doc
+        .remove(&key)
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    if arr.len() >= 9 {
+        let drop_n = arr.len() - 9;
+        arr.drain(0..drop_n);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let clipped: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect();
+    arr.push(serde_json::json!({
+        "at": now,
+        "session": to,
+        "text": clipped,
+        "seen": [],
+    }));
+    doc.insert(key, serde_json::Value::Array(arr));
+    if let Ok(txt) = serde_json::to_string_pretty(&serde_json::Value::Object(doc)) {
+        let _ = write_atomic(&um_path, txt.as_bytes());
+    }
+}
+
+pub fn send_merged_message(
+    workspace: &Path,
+    from: &str,
+    to: &str,
+    msg_body: &str,
+) -> Result<harness_git::messages::Message, String> {
+    let mpath = messages_store_path(workspace);
+    if let Some(parent) = mpath.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let py_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    let mut py_doc: serde_json::Value = fs::read_to_string(&py_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({ "seq": 0, "msgs": [] }));
+    let py_seq = py_doc
+        .get("seq")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0) as u32;
+
+    let mut q = MessageQueue::load(&mpath);
+    if py_seq > q.next_id {
+        q.next_id = py_seq;
+    }
+    let msg = q.send(from, to, msg_body);
+    q.save(&mpath)?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let broadcast = to == "*";
+    let targets: Vec<&str> = if broadcast {
+        Vec::new()
+    } else {
+        to.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect()
+    };
+    let mut receipts = serde_json::Map::new();
+    for t in &targets {
+        receipts.insert(
+            (*t).to_string(),
+            serde_json::json!({ "state": "queued", "note": "", "time": now }),
+        );
+    }
+    if let Some(obj) = py_doc.as_object_mut() {
+        obj.insert("seq".to_string(), serde_json::json!(q.next_id));
+        let arr = obj
+            .entry("msgs".to_string())
+            .or_insert_with(|| serde_json::json!([]))
+            .as_array_mut();
+        if let Some(list) = arr {
+            list.push(serde_json::json!({
+                "id": msg.id,
+                "from": from,
+                "text": msg_body,
+                "key": format!("webui|{from}|{to}|{msg_body}"),
+                "time": now,
+                "broadcast": broadcast,
+                "receipts": receipts,
+            }));
+        }
+        if let Ok(txt) = serde_json::to_string_pretty(&py_doc) {
+            let _ = write_atomic(&py_path, txt.as_bytes());
+        }
+    }
+
+    if from == "you" && !broadcast {
+        for t in &targets {
+            sync_user_terminal_message(workspace, t, msg_body);
+        }
+    }
+    Ok(msg)
+}
+
+fn py_msg_is_acked(item: &serde_json::Value) -> bool {
+    item.get("acked")
+        .or_else(|| item.get("handled"))
+        .and_then(|b| b.as_bool())
+        .unwrap_or_else(|| {
+            item.get("receipts")
+                .and_then(|x| x.as_object())
+                .filter(|rc| !rc.is_empty())
+                .map(|rc| {
+                    rc.values().all(|r| {
+                        let st = r.get("state").and_then(|x| x.as_str()).unwrap_or("queued");
+                        !matches!(st, "queued" | "delivered")
+                    })
+                })
+                .unwrap_or(false)
+        })
+}
+
+pub fn ack_merged_message(workspace: &Path, id: &str) -> Result<bool, String> {
+    match ack_or_delete_message(workspace, id, false) {
+        Ok(()) => Ok(true),
+        Err(("404 Not Found", _)) => Ok(false),
+        Err((_, e)) => Err(e.to_string()),
+    }
+}
+
+fn ack_or_delete_message(
+    workspace: &Path,
+    id: &str,
+    delete: bool,
+) -> Result<(), (&'static str, &'static str)> {
+    let mut hit = false;
+    let mpath = messages_store_path(workspace);
+    if mpath.is_file() {
+        let mut q = MessageQueue::load(&mpath);
+        if let Some(idx) = q
+            .messages
+            .iter()
+            .position(|m| m.id.eq_ignore_ascii_case(id.trim()))
+        {
+            if delete {
+                if q.messages[idx].acked {
+                    return Err(("409 Conflict", "cannot delete handled message"));
+                }
+                q.messages.remove(idx);
+            } else {
+                q.messages[idx].acked = true;
+            }
+            q.save(&mpath)
+                .map_err(|_| ("500 Internal Server Error", "failed saving messages_rs.json"))?;
+            hit = true;
+        }
+    }
+
+    let py_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    if let Ok(raw) = fs::read_to_string(&py_path) {
+        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let key = if val.get("msgs").and_then(|x| x.as_array()).is_some() {
+                Some("msgs")
+            } else if val.get("messages").and_then(|x| x.as_array()).is_some() {
+                Some("messages")
+            } else {
+                None
+            };
+            if let Some(k) = key {
+                if let Some(arr) = val.get_mut(k).and_then(|x| x.as_array_mut()) {
+                    if let Some(idx) = arr.iter().position(|m| {
+                        m.get("id")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.eq_ignore_ascii_case(id.trim()))
+                            .unwrap_or(false)
+                    }) {
+                        let already = py_msg_is_acked(&arr[idx]);
+                        if delete {
+                            if already && !hit {
+                                return Err(("409 Conflict", "cannot delete handled message"));
+                            }
+                            arr.remove(idx);
+                        } else if let Some(obj) = arr[idx].as_object_mut() {
+                            obj.insert("acked".to_string(), serde_json::Value::Bool(true));
+                            if let Some(rc) = obj.get_mut("receipts").and_then(|x| x.as_object_mut()) {
+                                for r in rc.values_mut() {
+                                    if let Some(ro) = r.as_object_mut() {
+                                        ro.insert("state".to_string(), serde_json::json!("ack"));
+                                    }
+                                }
+                            }
+                        }
+                        if let Ok(txt) = serde_json::to_string_pretty(&val) {
+                            let _ = write_atomic(&py_path, txt.as_bytes());
+                            hit = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if hit {
+        return Ok(());
+    }
+
+    if id.trim().to_ascii_uppercase().starts_with("PM-") {
+        if let Some(home) = home_harness_dir() {
+            let pm_path = home.join("peer_messages.json");
+            if let Ok(raw) = fs::read_to_string(&pm_path) {
+                if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(arr) = val.get_mut("msgs").and_then(|x| x.as_array_mut()) {
+                        if let Some(idx) = arr.iter().position(|m| {
+                            m.get("id")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.eq_ignore_ascii_case(id.trim()))
+                                .unwrap_or(false)
+                        }) {
+                            let already = arr[idx]
+                                .get("acked")
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(false);
+                            if delete {
+                                if already {
+                                    return Err(("409 Conflict", "cannot delete handled message"));
+                                }
+                                arr.remove(idx);
+                            } else if let Some(obj) = arr[idx].as_object_mut() {
+                                obj.insert("acked".to_string(), serde_json::Value::Bool(true));
+                                if let Some(ro) = obj.get_mut("receipt").and_then(|x| x.as_object_mut()) {
+                                    ro.insert("state".to_string(), serde_json::json!("ack"));
+                                }
+                            }
+                            if let Ok(txt) = serde_json::to_string_pretty(&val) {
+                                let _ = write_atomic(&pm_path, txt.as_bytes());
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(ms_str) = id
+        .trim()
+        .strip_prefix("UM-")
+        .or_else(|| id.trim().strip_prefix("um-"))
+    {
+        if let Ok(target_ms) = ms_str.parse::<u64>() {
+            if let Some(home) = home_harness_dir() {
+                let um_path = home.join("user_messages.json");
+                if let Ok(raw) = fs::read_to_string(&um_path) {
+                    if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&raw) {
+                        let target_ws = norm_ws_key(workspace);
+                        let ws_key = map
+                            .keys()
+                            .find(|k| norm_ws_key(Path::new(k)) == target_ws)
+                            .cloned();
+                        if let Some(k) = ws_key {
+                            if let Some(arr) = map.get_mut(&k).and_then(|x| x.as_array_mut()) {
+                                if let Some(idx) = arr.iter().position(|m| {
+                                    let ms = (m.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0)
+                                        * 1000.0)
+                                        as u64;
+                                    ms == target_ms
+                                }) {
+                                    let already = arr[idx]
+                                        .get("seen")
+                                        .and_then(|x| x.as_array())
+                                        .map(|s| !s.is_empty())
+                                        .unwrap_or(false);
+                                    if delete {
+                                        if already {
+                                            return Err((
+                                                "409 Conflict",
+                                                "cannot delete handled message",
+                                            ));
+                                        }
+                                        arr.remove(idx);
+                                    } else if let Some(obj) = arr[idx].as_object_mut() {
+                                        let sess = obj
+                                            .get("session")
+                                            .and_then(|x| x.as_str())
+                                            .unwrap_or("webui")
+                                            .to_string();
+                                        obj.insert("seen".to_string(), serde_json::json!([sess]));
+                                    }
+                                    if let Ok(txt) =
+                                        serde_json::to_string_pretty(&serde_json::Value::Object(map))
+                                    {
+                                        let _ = write_atomic(&um_path, txt.as_bytes());
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Err(("404 Not Found", "not found"))
+}
+
+pub fn add_standing_contract(
+    workspace: &Path,
+    advisor_raw: &str,
+    paths_raw: &str,
+    body_raw: &str,
+) -> Result<UiContract, String> {
+    let advisor = if advisor_raw.trim().is_empty() {
+        "proj-advisor"
+    } else {
+        advisor_raw.trim()
+    };
+    if !valid_id(advisor) {
+        return Err("invalid advisor session name".to_string());
+    }
+    let paths: Vec<String> = paths_raw
+        .split(',')
+        .map(norm_rel_path)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if paths.is_empty() {
+        return Err("at least one target path or glob is required".to_string());
+    }
+    let body = body_raw.trim();
+    if body.is_empty() {
+        return Err("contract text is required".to_string());
+    }
+    if body.chars().count() > 800 {
+        return Err("standing contract text exceeds 800-character cap".to_string());
+    }
+
+    let seq_path = workspace
+        .join(".git")
+        .join("llm_harness")
+        .join("contracts_seq.json");
+    let seq_n = fs::read_to_string(&seq_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("n").and_then(|x| x.as_u64()))
+        .unwrap_or(0) as u32;
+
+    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    let mut py_map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&py_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let max_py = py_map
+        .keys()
+        .filter_map(|k| k.strip_prefix('C')?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+
+    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    let mut rs_store = ContractStore::load(&rs_path);
+    let max_rs = rs_store
+        .contracts
+        .iter()
+        .filter_map(|c| c.id.strip_prefix('C')?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        .max(rs_store.next_id);
+
+    let next_n = seq_n.max(max_py).max(max_rs) + 1;
+    let id = format!("C{:03}", next_n);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+
+    if let Some(p) = seq_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _ = write_atomic(
+        &seq_path,
+        serde_json::json!({ "n": next_n }).to_string().as_bytes(),
+    );
+
+    py_map.insert(
+        id.clone(),
+        serde_json::json!({
+            "by": advisor,
+            "paths": paths,
+            "text": body,
+            "kind": "standing",
+            "opener": advisor,
+            "at": now,
+        }),
+    );
+    if let Some(p) = py_path.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let py_txt = serde_json::to_string_pretty(&serde_json::Value::Object(py_map))
+        .map_err(|e| e.to_string())?;
+    write_atomic(&py_path, py_txt.as_bytes())?;
+
+    let target_glob = paths.join(", ");
+    rs_store.next_id = next_n;
+    rs_store.contracts.push(harness_rules::contracts::Contract {
+        id: id.clone(),
+        advisor: advisor.to_string(),
+        target_glob: target_glob.clone(),
+        body: body.to_string(),
+        active: true,
+    });
+    let _ = rs_store.save(&rs_path);
+
+    Ok(UiContract {
+        id,
+        advisor: advisor.to_string(),
+        paths,
+        target_glob,
+        body: body.to_string(),
+        active: true,
+    })
+}
+
+pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
+    let target = id.trim();
+    if !valid_id(target) {
+        return Err("invalid contract id".to_string());
+    }
+    let mut found = false;
+
+    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    if rs_path.is_file() {
+        let mut rs_store = ContractStore::load(&rs_path);
+        for c in &mut rs_store.contracts {
+            if c.id.eq_ignore_ascii_case(target) && c.active {
+                c.active = false;
+                found = true;
+            }
+        }
+        if found {
+            rs_store.save(&rs_path)?;
+        }
+    }
+
+    for py_path in [
+        workspace.join(".llm_harness").join("contracts.json"),
+        workspace.join(".git").join("llm_harness").join("contracts.json"),
+    ] {
+        if let Ok(raw) = fs::read_to_string(&py_path) {
+            if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&raw) {
+                let hit = map
+                    .keys()
+                    .find(|k| k.eq_ignore_ascii_case(target))
+                    .cloned();
+                if let Some(k) = hit {
+                    map.remove(&k);
+                    found = true;
+                    let txt = serde_json::to_string_pretty(&serde_json::Value::Object(map))
+                        .map_err(|e| e.to_string())?;
+                    write_atomic(&py_path, txt.as_bytes())?;
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn create_unclaimed_session(
+    workspace: &Path,
+    req: CreateSessionRequest,
+) -> Result<String, String> {
+    let name = req.name.trim();
+    if !valid_id(name) || name.eq_ignore_ascii_case("goal") || name.eq_ignore_ascii_case("you") {
+        return Err("valid session name (letters, digits, '-', '_') is required".to_string());
+    }
+    let aim = req.aim.trim();
+    if aim.is_empty() {
+        return Err("session aim is required".to_string());
+    }
+    let st_now = build_ui_state(workspace);
+    if st_now.sessions.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
+        return Err(format!("session '{name}' already exists"));
+    }
+    let role_spec = if req.role.trim().is_empty() {
+        "worker+advisor"
+    } else {
+        req.role.trim()
+    };
+    let (roles, lens, worker_limit) = resolve_role_or_lens(role_spec)?;
+    let parent = req.parent.trim();
+    let creator = if !parent.is_empty() && valid_id(parent) {
+        parent
+    } else {
+        name
+    };
+    let brief = req.brief.trim();
+
+    let sfile = sessions_store_path(workspace);
+    if let Some(p) = sfile.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let mut reg = SessionRegistry::load(&sfile);
+    reg.sessions.insert(
+        name.to_string(),
+        SessionRecord {
+            aim: aim.to_string(),
+            roles: roles.clone(),
+            lens: lens.clone(),
+            worker_limit,
+            scope: None,
+            dirty_files: Vec::new(),
+        },
+    );
+    reg.save(&sfile)?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let machine = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default();
+
+    let state_dir = sfile.parent().unwrap_or(workspace);
+    let _ = harness_git::shared_state::with_state_lock(
+        state_dir,
+        harness_git::shared_state::LOCK_WAIT,
+        || {
+            let mut doc = harness_git::shared_state::read_object(&sfile)?.unwrap_or_default();
+            let slot = doc
+                .entry(name.to_string())
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if let serde_json::Value::Object(py_rec) = slot {
+                py_rec.insert("aim".to_string(), serde_json::json!(aim));
+                py_rec.insert("unclaimed".to_string(), serde_json::Value::Bool(true));
+                py_rec.insert("brief".to_string(), serde_json::json!(brief));
+                py_rec.insert("created_by".to_string(), serde_json::json!(creator));
+                py_rec.insert("last_active".to_string(), serde_json::json!(now));
+                py_rec.insert("role".to_string(), serde_json::json!(role_spec));
+                py_rec.insert("roles".to_string(), serde_json::json!(roles));
+                if let Some(ref l) = lens {
+                    py_rec.insert("lens".to_string(), serde_json::json!(l));
+                }
+                if !machine.is_empty() {
+                    py_rec.insert("last_machine".to_string(), serde_json::json!(machine));
+                }
+            }
+            let txt = harness_git::shared_state::to_python_json(&serde_json::Value::Object(doc))?;
+            write_atomic(&sfile, txt.as_bytes())
+        },
+    );
+
+    if st_now.settings.portable_sessions != "off" {
+        let pdir = workspace.join(".llm_harness").join("sessions");
+        let _ = fs::create_dir_all(&pdir);
+        let portable_doc = serde_json::json!({
+            "name": name,
+            "machine": if st_now.settings.portable_sessions == "redact" { "" } else { machine.as_str() },
+            "status": "unclaimed",
+            "aim": aim,
+            "brief": brief,
+            "created_by": creator,
+            "role": role_spec,
+            "roles": roles,
+            "lens": lens.unwrap_or_default(),
+            "link": "",
+            "branch": st_now.branch,
+            "dirty_files": 0,
+            "updated_at": now,
+        });
+        if let Ok(txt) = serde_json::to_string_pretty(&portable_doc) {
+            let _ = write_atomic(&pdir.join(format!("{name}.json")), txt.as_bytes());
+        }
+    }
+
+    Ok(name.to_string())
+}
+
+fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static str, String)> {
+    let target = sess.trim();
+    if !valid_id(target) {
+        return Err(("400 Bad Request", "invalid session id".to_string()));
+    }
+    let st_now = build_ui_state(workspace);
+    let Some(found) = st_now.sessions.iter().find(|s| s.name == target) else {
+        return Err(("404 Not Found", format!("session '{target}' not found")));
+    };
+    if !found.dirty_files.is_empty() {
+        return Err((
+            "409 Conflict",
+            format!(
+                "session '{target}' has {} uncommitted file(s); commit or revert before ending",
+                found.dirty_files.len()
+            ),
+        ));
+    }
+
+    let sfile = sessions_store_path(workspace);
+    if sfile.is_file() {
+        let mut reg = SessionRegistry::load(&sfile);
+        if reg.sessions.remove(target).is_some() {
+            reg.save(&sfile)
+                .map_err(|e| ("500 Internal Server Error", e))?;
+        }
+    }
+    let legacy_rs = workspace
+        .join(".git")
+        .join("llm_harness")
+        .join("sessions_rs.json");
+    if legacy_rs.is_file() {
+        let mut legacy_reg = SessionRegistry::load(&legacy_rs);
+        if legacy_reg.sessions.remove(target).is_some() {
+            let _ = legacy_reg.save(&legacy_rs);
+        }
+    }
+
+    let portable_file = workspace
+        .join(".llm_harness")
+        .join("sessions")
+        .join(format!("{target}.json"));
+    if portable_file.is_file() {
+        let _ = fs::remove_file(&portable_file);
+    }
+    Ok(())
+}
+
+pub fn set_session_scope(
+    workspace: &Path,
+    sess: &str,
+    aim_raw: &str,
+    raw_paths: &[String],
+) -> Result<Vec<String>, String> {
+    let target = sess.trim();
+    if !valid_id(target) {
+        return Err("invalid session id".to_string());
+    }
+    let clean_paths: Vec<String> = raw_paths
+        .iter()
+        .flat_map(|s| s.split(','))
+        .map(norm_rel_path)
+        .filter(|p| !p.is_empty())
+        .collect();
+
+    let sfile = sessions_store_path(workspace);
+    if let Some(p) = sfile.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let mut reg = SessionRegistry::load(&sfile);
+    let st_now = build_ui_state(workspace);
+    for s in &st_now.sessions {
+        reg.sessions
+            .entry(s.name.clone())
+            .or_insert_with(|| SessionRecord {
+                aim: s.aim.clone(),
+                roles: s.roles.clone(),
+                lens: s.lens.clone(),
+                worker_limit: None,
+                scope: (!s.scope_paths.is_empty()).then_some(ScopeClaim {
+                    aim: s.scope_aim.clone(),
+                    paths: s.scope_paths.clone(),
+                }),
+                dirty_files: s.dirty_files.clone(),
+            });
+    }
+
+    let scope_aim = if aim_raw.trim().is_empty() {
+        reg.sessions
+            .get(target)
+            .map(|r| r.aim.clone())
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| "Web UI scope grant".to_string())
+    } else {
+        aim_raw.trim().to_string()
+    };
+
+    let claimed = if clean_paths.is_empty() {
+        reg.release_scope(target);
+        Vec::new()
+    } else {
+        reg.claim_scope(target, &scope_aim, &clean_paths)?
+    };
+    reg.save(&sfile)?;
+    Ok(claimed)
+}
+
+fn update_ui_settings(
+    workspace: &Path,
+    req: UpdateSettingsRequest,
+) -> Result<UiSettings, String> {
+    if let Some(goal) = req.goal {
+        let gdir = workspace.join(".llm_harness");
+        fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
+        let trimmed = goal.trim();
+        let content = if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed}\n")
+        };
+        write_atomic(&gdir.join("goal.md"), content.as_bytes())?;
+    }
+
+    if req.work_mode.is_some() || req.portable_sessions.is_some() {
+        let proj_path = workspace.join(".llm_harness").join("git.json");
+        if let Some(p) = proj_path.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let mut proj: ProjectPolicy = fs::read_to_string(&proj_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if let Some(wm) = req.work_mode {
+            let parsed = match wm.trim().to_ascii_lowercase().as_str() {
+                "solo" => WorkMode::Solo,
+                "collab" => WorkMode::Collab,
+                other => return Err(format!("invalid work_mode '{other}' (expected solo|collab)")),
+            };
+            proj.work_mode = Some(parsed);
+            let solo_path = workspace.join(".git").join("llm_harness").join("solo.json");
+            if let Some(sp) = solo_path.parent() {
+                let _ = fs::create_dir_all(sp);
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let solo_doc = serde_json::json!({ "on": parsed == WorkMode::Solo, "at": now });
+            let _ = write_atomic(&solo_path, solo_doc.to_string().as_bytes());
+        }
+        if let Some(pm) = req.portable_sessions {
+            proj.portable_sessions = Some(match pm.trim().to_ascii_lowercase().as_str() {
+                "on" => PortableSessionMode::On,
+                "redact" => PortableSessionMode::Redact,
+                "off" => PortableSessionMode::Off,
+                other => {
+                    return Err(format!(
+                        "invalid portable_sessions '{other}' (expected on|redact|off)"
+                    ))
+                }
+            });
+        }
+        let json = serde_json::to_string_pretty(&proj).map_err(|e| e.to_string())?;
+        write_atomic(&proj_path, json.as_bytes())?;
+    }
+
+    if let Some(on) = req.steward {
+        let st_path = workspace
+            .join(".git")
+            .join("llm_harness")
+            .join("steward.json");
+        if let Some(p) = st_path.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let txt = serde_json::json!({ "on": on }).to_string();
+        write_atomic(&st_path, txt.as_bytes())?;
+    }
+
+    Ok(load_ui_settings(workspace))
+}
+
 fn is_loopback_host(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -488,18 +3034,195 @@ fn parse_review_action(raw: &str, index: Option<usize>) -> Result<ReviewAction, 
     }
 }
 
+/// Update a session's 3-primitive role set or lens in canonical `.git/llm_harness/sessions.json`
+/// under `state.lock`, preserving existing session aim and enforcing held-scope role boundaries.
+pub fn set_session_role(workspace: &Path, sess: &str, role: &str) -> Result<String, String> {
+    let sess = sess.trim();
+    let role = role.trim();
+    if !valid_id(sess) || role.is_empty() {
+        return Err("valid session and role are required".to_string());
+    }
+    let sfile = sessions_store_path(workspace);
+    if let Some(parent) = sfile.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut reg = SessionRegistry::load(&sfile);
+    if !reg.sessions.contains_key(sess) {
+        let st_now = build_ui_state(workspace);
+        if let Some(found) = st_now.sessions.into_iter().find(|s| s.name == sess) {
+            reg.sessions.insert(
+                sess.to_string(),
+                harness_git::scope::SessionRecord {
+                    aim: found.aim,
+                    roles: found.roles,
+                    lens: found.lens,
+                    worker_limit: None,
+                    scope: (!found.scope_paths.is_empty()).then_some(
+                        harness_git::scope::ScopeClaim {
+                            aim: found.scope_aim,
+                            paths: found.scope_paths,
+                        },
+                    ),
+                    dirty_files: found.dirty_files,
+                },
+            );
+        }
+    }
+    let msg = reg.set_role(sess, role)?;
+    reg.save(&sfile)?;
+    let state_dir = sfile.parent().unwrap_or(workspace);
+    let _ = harness_git::shared_state::with_state_lock(
+        state_dir,
+        harness_git::shared_state::LOCK_WAIT,
+        || {
+            let mut doc = harness_git::shared_state::read_object(&sfile)?.unwrap_or_default();
+            if let Some(entry) = doc.get_mut(sess).and_then(|v| v.as_object_mut()) {
+                entry.insert("role".to_string(), serde_json::json!(role));
+                let txt =
+                    harness_git::shared_state::to_python_json(&serde_json::Value::Object(doc))?;
+                write_atomic(&sfile, txt.as_bytes())?;
+            }
+            Ok(())
+        },
+    );
+    Ok(msg)
+}
+
 fn deny_desk_item(workspace: &Path, id: &str) -> Result<(), &'static str> {
     let p = queue_dir(workspace).join(format!("{id}.json"));
-    let Ok(raw) = fs::read_to_string(&p) else {
-        return Err("not found");
-    };
-    let item = serde_json::from_str::<DeskItem>(&raw).ok();
-    fs::remove_file(&p).map_err(|_| "failed to remove queue item")?;
-    // Comment (invariant): record denial in desk_done.jsonl so @WAIT_MSG inbox listeners wake up just like terminal n.
-    if let Some(it) = item {
-        let _ = append_desk_done(workspace, Some(&it.session), &it.id, &it.command, false, 1);
+    if let Ok(raw) = fs::read_to_string(&p) {
+        let item = serde_json::from_str::<DeskItem>(&raw).ok();
+        fs::remove_file(&p).map_err(|_| "failed to remove queue item")?;
+        // Comment (invariant): record denial in desk_done.jsonl so @WAIT_MSG inbox listeners wake up just like terminal n.
+        if let Some(it) = item {
+            let _ = append_desk_done(workspace, Some(&it.session), &it.id, &it.command, false, 1);
+        }
+        return Ok(());
     }
-    Ok(())
+    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    if let Ok(rd) = fs::read_dir(&desk_dir) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !fname.ends_with(".json") || fname.ends_with(".done.json") {
+                continue;
+            }
+            let stem = fname.trim_end_matches(".json");
+            let matches_suffix = stem == id || stem.ends_with(&format!(".{id}"));
+            if !matches_suffix {
+                continue;
+            }
+            let done_path = desk_dir.join(format!("{stem}.done.json"));
+            if done_path.exists() {
+                return Err("not found");
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let done_json = serde_json::json!({
+                "state": "denied",
+                "exit": 1,
+                "at": now,
+                "output": ["Denied from Web UI"]
+            });
+            let sess = stem.split_once('.').map(|(s, _)| s);
+            write_atomic(&done_path, done_json.to_string().as_bytes())
+                .map_err(|_| "failed to record desk denial")?;
+            let _ = append_desk_done(workspace, sess, id, "desk script", false, 1);
+            return Ok(());
+        }
+    }
+    Err("not found")
+}
+
+/// Execute a non-review `DeskItem` (`--run <cmd>` or `@SCRIPT` payload) from CLI `--desk-watch` or `--menu`.
+pub fn run_desk_script_or_cmd(workspace: &Path, item: &DeskItem) -> Result<i32, String> {
+    if let Some(cmd) = item.command.strip_prefix("--run ") {
+        let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))?;
+        Ok(match cap.outcome {
+            RunOutcome::Exited(c) => c,
+            RunOutcome::TimedOutKilled => 124,
+        })
+    } else if item.is_script || item.command.trim_start().starts_with("@SCRIPT") {
+        let (code, _) = run_native_desk_script(workspace, &item.command)?;
+        Ok(code)
+    } else {
+        Ok(0)
+    }
+}
+
+fn locate_rust_harness_bin(workspace: &Path) -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("LLM_HARNESS_BIN") {
+        let p = PathBuf::from(custom);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let is_lh = exe
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("llm_harness"))
+            .unwrap_or(false);
+        if is_lh && exe.is_file() {
+            return Some(exe);
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "llm_harness.exe"
+    } else {
+        "llm_harness"
+    };
+    if let Some(home) = home_harness_dir() {
+        let installed = home.join("bin").join(bin_name);
+        if installed.is_file() {
+            return Some(installed);
+        }
+    }
+    for rel in [
+        format!("rust/target/release/{bin_name}"),
+        format!("rust/target/debug/{bin_name}"),
+    ] {
+        let cand = workspace.join(rel);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn run_native_desk_script(workspace: &Path, script: &str) -> Result<(i32, String), String> {
+    let rust_bin = locate_rust_harness_bin(workspace)
+        .ok_or_else(|| "native llm_harness binary not found (build with rust/build.cmd or set LLM_HARNESS_BIN)".to_string())?;
+    let mut child = Command::new(&rust_bin)
+        .arg("--native")
+        .arg("--workspace")
+        .arg(workspace)
+        .current_dir(workspace)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to spawn {}: {e}", rust_bin.display()))?;
+    if let Some(mut sin) = child.stdin.take() {
+        let _ = sin.write_all(script.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("failed waiting on native desk script: {e}"))?;
+    let mut combined = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err_txt = String::from_utf8_lossy(&out.stderr);
+    if !err_txt.trim().is_empty() {
+        if !combined.ends_with('\n') && !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(&err_txt);
+    }
+    let code = out.status.code().unwrap_or(1);
+    Ok((code, strip_ansi(&combined)))
 }
 
 // Comment (invariant): approve executes only the queued DeskItem loaded from disk by validated id, never raw command text supplied in the HTTP body.
@@ -510,33 +3233,102 @@ fn approve_desk_item(
     index: Option<usize>,
 ) -> Result<(i32, String), (&'static str, String)> {
     let p = queue_dir(workspace).join(format!("{id}.json"));
-    let Ok(raw) = fs::read_to_string(&p) else {
-        return Err(("404 Not Found", "not found".to_string()));
-    };
-    let item = serde_json::from_str::<DeskItem>(&raw)
-        .map_err(|e| ("500 Internal Server Error", format!("invalid queue item: {e}")))?;
+    if let Ok(raw) = fs::read_to_string(&p) {
+        let item = serde_json::from_str::<DeskItem>(&raw)
+            .map_err(|e| ("500 Internal Server Error", format!("invalid queue item: {e}")))?;
 
-    let (code, output) = if item.command.starts_with("--trust review") {
-        let action = parse_review_action(review_action.unwrap_or("k"), index)
-            .map_err(|e| ("400 Bad Request", e.to_string()))?;
-        let msg = apply_review_action(workspace, action)
-            .map_err(|e| ("400 Bad Request", e))?;
-        (0, msg)
-    } else if let Some(cmd) = item.command.strip_prefix("--run ") {
-        let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
-            .map_err(|e| ("500 Internal Server Error", e))?;
-        let exit_code = match cap.outcome {
-            RunOutcome::Exited(c) => c,
-            RunOutcome::TimedOutKilled => 124,
+        let (code, output) = if item.command.starts_with("--trust review") {
+            let action = parse_review_action(review_action.unwrap_or("k"), index)
+                .map_err(|e| ("400 Bad Request", e.to_string()))?;
+            let msg = apply_review_action(workspace, action)
+                .map_err(|e| ("400 Bad Request", e))?;
+            (0, msg)
+        } else if let Some(cmd) = item.command.strip_prefix("--run ") {
+            let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
+                .map_err(|e| ("500 Internal Server Error", e))?;
+            let exit_code = match cap.outcome {
+                RunOutcome::Exited(c) => c,
+                RunOutcome::TimedOutKilled => 124,
+            };
+            (exit_code, cap.output)
+        } else if item.is_script || item.command.trim_start().starts_with("@SCRIPT") {
+            run_native_desk_script(workspace, &item.command)
+                .map_err(|e| ("500 Internal Server Error", e))?
+        } else {
+            (0, String::new())
         };
-        (exit_code, cap.output)
-    } else {
-        (0, String::new())
-    };
 
-    let _ = fs::remove_file(&p);
-    let _ = append_desk_done(workspace, Some(&item.session), &item.id, &item.command, true, code);
-    Ok((code, output))
+        let _ = fs::remove_file(&p);
+        let _ = append_desk_done(workspace, Some(&item.session), &item.id, &item.command, true, code);
+        return Ok((code, output));
+    }
+
+    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    if let Ok(rd) = fs::read_dir(&desk_dir) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !fname.ends_with(".json") || fname.ends_with(".done.json") {
+                continue;
+            }
+            let stem = fname.trim_end_matches(".json");
+            if !(stem == id || stem.ends_with(&format!(".{id}"))) {
+                continue;
+            }
+            let done_path = desk_dir.join(format!("{stem}.done.json"));
+            if done_path.exists() {
+                return Err(("404 Not Found", "not found".to_string()));
+            }
+            let raw = fs::read_to_string(&path)
+                .map_err(|e| ("500 Internal Server Error", e.to_string()))?;
+            let val: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| ("500 Internal Server Error", e.to_string()))?;
+            let sess = val
+                .get("session")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| stem.split_once('.').map(|(s, _)| s.to_string()))
+                .unwrap_or_else(|| "session".to_string());
+            let (code, output, label) = if let Some(sc) = val.get("script").and_then(|x| x.as_str()) {
+                let lbl = summarize_script_label(sc);
+                let (c, out) = run_native_desk_script(workspace, sc)
+                    .map_err(|e| ("500 Internal Server Error", e))?;
+                (c, out, lbl)
+            } else if let Some(cmd) = val
+                .get("command")
+                .and_then(|x| x.as_str())
+                .and_then(|c| c.strip_prefix("--run "))
+            {
+                let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
+                    .map_err(|e| ("500 Internal Server Error", e))?;
+                let c = match cap.outcome {
+                    RunOutcome::Exited(ec) => ec,
+                    RunOutcome::TimedOutKilled => 124,
+                };
+                (c, strip_ansi(&cap.output), format!("--run {cmd}"))
+            } else {
+                (0, String::new(), id.to_string())
+            };
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let lines: Vec<&str> = output.lines().collect();
+            let done_json = serde_json::json!({
+                "state": "ran",
+                "exit": code,
+                "at": now,
+                "output": lines,
+            });
+            let _ = write_atomic(&done_path, done_json.to_string().as_bytes());
+            let _ = append_desk_done(workspace, Some(&sess), id, &label, true, code);
+            return Ok((code, output));
+        }
+    }
+
+    Err(("404 Not Found", "not found".to_string()))
 }
 
 fn send_http_with_cookie(
@@ -595,6 +3387,7 @@ pub fn handle_connection_with_mode(
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
     let mut header_token = String::new();
+    let mut header_workspace = String::new();
     let mut cookie_header = String::new();
     let mut host_header = String::new();
     let mut origin_header = String::new();
@@ -610,6 +3403,8 @@ pub fn handle_connection_with_mode(
             let val = v.trim();
             if key.eq_ignore_ascii_case("x-harness-token") {
                 header_token = val.to_string();
+            } else if key.eq_ignore_ascii_case("x-harness-workspace") {
+                header_workspace = val.to_string();
             } else if key.eq_ignore_ascii_case("cookie") {
                 cookie_header = val.to_string();
             } else if key.eq_ignore_ascii_case("host") {
@@ -698,385 +3493,492 @@ pub fn handle_connection_with_mode(
                 set_cookie.as_deref(),
             );
         }
-        ("GET", "/api/state") => {
+        _ => {
             if !authed {
                 send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
                 return;
             }
-            let st = build_ui_state(workspace);
-            let body = serde_json::to_vec(&st).unwrap_or_else(|_| b"{}".to_vec());
-            send_http(&mut stream, "200 OK", "application/json", &body);
-        }
-        ("POST", "/api/desk/deny") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let id = if !body.is_empty() {
-                serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
-            } else {
-                query_param(query, "id").map(|s| s.to_string())
-            }
-            .unwrap_or_default();
-            if !valid_id(&id) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
-                return;
-            }
-            match deny_desk_item(workspace, &id) {
-                Ok(()) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
-                Err("not found") => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
-                Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/messages/send") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let Ok(req) = serde_json::from_slice::<SendMessageRequest>(&body) else {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
-                return;
-            };
-            let from = if req.from.trim().is_empty() { "you" } else { req.from.trim() };
-            let to = req.to.trim();
-            let msg_body = req.body.trim();
-            if to.is_empty() || msg_body.is_empty() {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "to and body are required"}));
-                return;
-            }
-            let mpath = messages_store_path(workspace);
-            if let Some(parent) = mpath.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e.to_string()}));
-                    return;
-                }
-            }
-            let mut q = MessageQueue::load(&mpath);
-            let msg = q.send(from, to, msg_body);
-            if let Err(e) = q.save(&mpath) {
-                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e}));
-                return;
-            }
-            send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg}));
-        }
-        ("POST", "/api/messages/ack") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let id = if !body.is_empty() {
-                serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
-            } else {
-                query_param(query, "id").map(|s| s.to_string())
-            }
-            .unwrap_or_default();
-            if !valid_id(&id) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
-                return;
-            }
-            let mpath = messages_store_path(workspace);
-            let mut q = MessageQueue::load(&mpath);
-            if !q.ack(&id) {
-                send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"}));
-                return;
-            }
-            if let Err(e) = q.save(&mpath) {
-                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e}));
-                return;
-            }
-            send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id}));
-        }
-        ("POST", "/api/messages/delete") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let id = if !body.is_empty() {
-                serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
-            } else {
-                query_param(query, "id").map(|s| s.to_string())
-            }
-            .unwrap_or_default();
-            if !valid_id(&id) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
-                return;
-            }
-            let mpath = messages_store_path(workspace);
-            let mut q = MessageQueue::load(&mpath);
-            let Some(idx) = q
-                .messages
-                .iter()
-                .position(|m| m.id.eq_ignore_ascii_case(id.trim()))
-            else {
-                send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"}));
-                return;
-            };
-            if q.messages[idx].acked {
-                send_json(&mut stream, "409 Conflict", serde_json::json!({"ok": false, "error": "cannot delete handled message"}));
-                return;
-            }
-            q.messages.remove(idx);
-            if let Err(e) = q.save(&mpath) {
-                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e}));
-                return;
-            }
-            send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id}));
-        }
-        ("POST", "/api/trust/start") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let Ok(req) = serde_json::from_slice::<TrustStartRequest>(&body) else {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
-                return;
-            };
-            let sess = req.session.trim();
-            if !valid_id(sess) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid session id"}));
-                return;
-            }
-            match start_trust(workspace, sess, req.sandbox.filter(|s| !s.trim().is_empty())) {
-                Ok(rec) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "record": rec})),
-                Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/trust/stop") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            match stop_trust(workspace) {
-                Ok(msg) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg})),
-                Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/trust/review") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let Ok(req) = serde_json::from_slice::<TrustReviewRequest>(&body) else {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
-                return;
-            };
-            let action = match parse_review_action(&req.action, req.index) {
-                Ok(a) => a,
+            let primary_ws = workspace;
+            let resolved_ws = match resolve_target_workspace(primary_ws, &header_workspace) {
+                Ok(p) => p,
                 Err(e) => {
-                    send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e}));
+                    send_json(&mut stream, "403 Forbidden", serde_json::json!({"ok": false, "error": e}));
                     return;
                 }
             };
-            match apply_review_action(workspace, action) {
-                Ok(msg) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg})),
-                Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/notes/add") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
+            let workspace = resolved_ws.as_path();
+
+            match (method, path) {
+                ("GET", "/api/state") => {
+                    let st = build_ui_state(workspace);
+                    let body = serde_json::to_vec(&st).unwrap_or_else(|_| b"{}".to_vec());
+                    send_http(&mut stream, "200 OK", "application/json", &body);
                 }
-            };
-            let Ok(req) = serde_json::from_slice::<AddNoteRequest>(&body) else {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
-                return;
-            };
-            let note_body = req.body.trim();
-            if note_body.is_empty() {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "body is required"}));
-                return;
-            }
-            let owner = if req.owner.trim().is_empty() { "user" } else { req.owner.trim() };
-            match add_note(workspace, owner, note_body) {
-                Ok(n) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "note": {"id": n.id, "owner": n.owner, "body": n.body}})),
-                Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/notes/remove") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
+                ("GET", "/api/projects") => {
+                    let projects = discover_projects(primary_ws);
+                    let body = serde_json::to_vec(&projects).unwrap_or_else(|_| b"[]".to_vec());
+                    send_http(&mut stream, "200 OK", "application/json", &body);
                 }
-            };
-            let id = if !body.is_empty() {
-                serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
-            } else {
-                query_param(query, "id").map(|s| s.to_string())
-            }
-            .unwrap_or_default();
-            if !valid_id(&id) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
-                return;
-            }
-            match remove_note(workspace, &id) {
-                Ok(true) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
-                Ok(false) => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
-                Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/desk/approve") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let (id, review_action, index) = if !body.is_empty() {
-                match serde_json::from_slice::<ApproveDeskRequest>(&body) {
-                    Ok(req) => (req.id, req.review_action, req.index),
-                    Err(_) => {
-                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                ("POST", "/api/desk/deny") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let id = if !body.is_empty() {
+                        serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
+                    } else {
+                        query_param(query, "id").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    if !valid_id(&id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
                         return;
                     }
+                    match deny_desk_item(workspace, &id) {
+                        Ok(()) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
+                        Err("not found") => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
+                    }
                 }
-            } else {
-                (
-                    query_param(query, "id").unwrap_or("").to_string(),
-                    query_param(query, "review_action").map(|s| s.to_string()),
-                    query_param(query, "index").and_then(|s| s.parse::<usize>().ok()),
-                )
-            };
-            if !valid_id(&id) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
-                return;
-            }
-            match approve_desk_item(workspace, &id, review_action.as_deref(), index) {
-                Ok((exit, output)) => send_json(
-                    &mut stream,
-                    "200 OK",
-                    serde_json::json!({"ok": true, "id": id, "exit": exit, "output": output}),
-                ),
-                Err((st, e)) => send_json(&mut stream, st, serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/sessions/role") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
+                ("POST", "/api/desk/approve") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let (id, review_action, index) = if !body.is_empty() {
+                        match serde_json::from_slice::<ApproveDeskRequest>(&body) {
+                            Ok(req) => (req.id, req.review_action, req.index),
+                            Err(_) => {
+                                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                                return;
+                            }
+                        }
+                    } else {
+                        (
+                            query_param(query, "id").unwrap_or("").to_string(),
+                            query_param(query, "review_action").map(|s| s.to_string()),
+                            query_param(query, "index").and_then(|s| s.parse::<usize>().ok()),
+                        )
+                    };
+                    if !valid_id(&id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
+                        return;
+                    }
+                    match approve_desk_item(workspace, &id, review_action.as_deref(), index) {
+                        Ok((exit, output)) => send_json(
+                            &mut stream,
+                            "200 OK",
+                            serde_json::json!({"ok": true, "id": id, "exit": exit, "output": output}),
+                        ),
+                        Err((st, e)) => send_json(&mut stream, st, serde_json::json!({"ok": false, "error": e})),
+                    }
                 }
-            };
-            let Ok(req) = serde_json::from_slice::<SetRoleRequest>(&body) else {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
-                return;
-            };
-            let sess = req.session.trim();
-            let role = req.role.trim();
-            if !valid_id(sess) || role.is_empty() {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "valid session and role are required"}));
-                return;
-            }
-            let sfile = sessions_store_path(workspace);
-            if let Some(parent) = sfile.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e.to_string()}));
-                    return;
+                ("POST", "/api/messages/send") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<SendMessageRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let from = if req.from.trim().is_empty() { "you" } else { req.from.trim() };
+                    let to = req.to.trim();
+                    let msg_body = req.body.trim();
+                    if to.is_empty() || msg_body.is_empty() {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "to and body are required"}));
+                        return;
+                    }
+                    match send_merged_message(workspace, from, to, msg_body) {
+                        Ok(msg) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/messages/ack") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let id = if !body.is_empty() {
+                        serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
+                    } else {
+                        query_param(query, "id").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    if !valid_id(&id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
+                        return;
+                    }
+                    match ack_or_delete_message(workspace, &id, false) {
+                        Ok(()) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
+                        Err((st, e)) => send_json(&mut stream, st, serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/messages/delete") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let id = if !body.is_empty() {
+                        serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
+                    } else {
+                        query_param(query, "id").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    if !valid_id(&id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
+                        return;
+                    }
+                    match ack_or_delete_message(workspace, &id, true) {
+                        Ok(()) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
+                        Err((st, e)) => send_json(&mut stream, st, serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/trust/start") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<TrustStartRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let sess = req.session.trim();
+                    if !valid_id(sess) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid session id"}));
+                        return;
+                    }
+                    match start_trust(workspace, sess, req.sandbox.filter(|s| !s.trim().is_empty())) {
+                        Ok(rec) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "record": rec})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/trust/stop") => {
+                    match stop_trust(workspace) {
+                        Ok(msg) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/trust/review") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<TrustReviewRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let action = match parse_review_action(&req.action, req.index) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e}));
+                            return;
+                        }
+                    };
+                    match apply_review_action(workspace, action) {
+                        Ok(msg) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": msg})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/contracts/add") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<AddContractRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    match add_standing_contract(workspace, &req.advisor, &req.paths, &req.body) {
+                        Ok(c) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "contract": c})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/contracts/close") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let id = if !body.is_empty() {
+                        serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
+                    } else {
+                        query_param(query, "id").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    match close_contract_any(workspace, &id) {
+                        Ok(true) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
+                        Ok(false) => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/notes/add") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<AddNoteRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let note_body = req.body.trim();
+                    if note_body.is_empty() {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "body is required"}));
+                        return;
+                    }
+                    let owner = if req.owner.trim().is_empty() { "user" } else { req.owner.trim() };
+                    match add_note_preserving_format(workspace, owner, note_body) {
+                        Ok(n) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "note": {"id": n.id, "owner": n.owner, "body": n.body, "brief": n.brief, "detail": n.detail}})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/notes/edit") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<EditNoteRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    if !valid_id(&req.id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
+                        return;
+                    }
+                    match edit_note_preserving_format(workspace, &req.id, &req.body) {
+                        Ok(Some(n)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "note": n})),
+                        Ok(None) => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/notes/remove") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let id = if !body.is_empty() {
+                        serde_json::from_slice::<IdRequest>(&body).ok().map(|r| r.id)
+                    } else {
+                        query_param(query, "id").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    if !valid_id(&id) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid id"}));
+                        return;
+                    }
+                    match remove_note_preserving_format(workspace, &id) {
+                        Ok(true) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": id})),
+                        Ok(false) => send_json(&mut stream, "404 Not Found", serde_json::json!({"ok": false, "error": "not found"})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/settings") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<UpdateSettingsRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    match update_ui_settings(workspace, req) {
+                        Ok(s) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "settings": s})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/hooks/switch-rust") => {
+                    let target_root = if std::env::var_os("LLM_HARNESS_HOME").is_some()
+                        || workspace.starts_with(std::env::temp_dir())
+                    {
+                        workspace.to_path_buf()
+                    } else {
+                        std::env::var_os("HOME")
+                            .or_else(|| std::env::var_os("USERPROFILE"))
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| workspace.to_path_buf())
+                    };
+                    let bin_path = locate_rust_harness_bin(workspace)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "llm_harness".to_string());
+                    let mut installed = Vec::new();
+                    for agent in ["antigravity", "claude-code"] {
+                        match crate::hooks::install_host_hooks(&target_root, agent, &bin_path) {
+                            Ok(p) => installed.push(format!("{agent} -> {}", p.display())),
+                            Err(e) => {
+                                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": format!("{agent}: {e}")}));
+                                return;
+                            }
+                        }
+                    }
+                    send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "installed": installed}));
+                }
+                ("POST", "/api/sessions/create") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<CreateSessionRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    match create_unclaimed_session(workspace, req) {
+                        Ok(name) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": name})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/sessions/end") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let sess = if !body.is_empty() {
+                        serde_json::from_slice::<SessionRequest>(&body).ok().map(|r| r.session)
+                    } else {
+                        query_param(query, "session").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    match end_session_clean(workspace, &sess) {
+                        Ok(()) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": sess})),
+                        Err((st, e)) => send_json(&mut stream, st, serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/sessions/scope") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<SetScopeRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    match set_session_scope(workspace, &req.session, &req.aim, &req.paths) {
+                        Ok(paths) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "paths": paths})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/sessions/role") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<SetRoleRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let sess = req.session.trim();
+                    let role = req.role.trim();
+                    match set_session_role(workspace, sess, role) {
+                        Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/sessions/release") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let sess = if !body.is_empty() {
+                        serde_json::from_slice::<SessionRequest>(&body).ok().map(|r| r.session)
+                    } else {
+                        query_param(query, "session").map(|s| s.to_string())
+                    }
+                    .unwrap_or_default();
+                    if !valid_id(&sess) {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid session id"}));
+                        return;
+                    }
+                    if let Err(e) = set_session_scope(workspace, &sess, "", &[]) {
+                        send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e}));
+                        return;
+                    }
+                    send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": sess}));
+                }
+                ("POST", "/api/team/save") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(prop) = serde_json::from_slice::<TeamProposal>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid team proposal json"}));
+                        return;
+                    };
+                    match save_team_proposal(workspace, prop) {
+                        Ok(saved) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/team/approve") => {
+                    match approve_team_proposal(workspace) {
+                        Ok((saved, actions)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved, "actions": actions})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/team/reject") => {
+                    match reject_team_proposal(workspace) {
+                        Ok(saved) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                _ => {
+                    send_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
                 }
             }
-            let mut reg = SessionRegistry::load(&sfile);
-            match reg.set_role(sess, role).and_then(|m| reg.save(&sfile).map(|_| m)) {
-                Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
-                Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
-            }
-        }
-        ("POST", "/api/sessions/release") => {
-            if !authed {
-                send_http(&mut stream, "401 Unauthorized", "application/json", b"{\"error\":\"unauthorized\"}");
-                return;
-            }
-            let body = match read_json_body(&mut reader, content_len) {
-                Ok(b) => b,
-                Err((st, msg)) => {
-                    send_http(&mut stream, st, "application/json", msg);
-                    return;
-                }
-            };
-            let sess = if !body.is_empty() {
-                serde_json::from_slice::<SessionRequest>(&body).ok().map(|r| r.session)
-            } else {
-                query_param(query, "session").map(|s| s.to_string())
-            }
-            .unwrap_or_default();
-            if !valid_id(&sess) {
-                send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid session id"}));
-                return;
-            }
-            let sfile = sessions_store_path(workspace);
-            let mut reg = SessionRegistry::load(&sfile);
-            reg.release_scope(&sess);
-            if let Err(e) = reg.save(&sfile) {
-                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e}));
-                return;
-            }
-            send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": sess}));
-        }
-        _ => {
-            send_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
         }
     }
 }
@@ -1137,6 +4039,72 @@ mod tests {
         let mut resp = String::new();
         s.read_to_string(&mut resp).unwrap();
         resp
+    }
+
+    #[test]
+    fn team_proposal_save_edit_and_approve_lifecycle() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-ui-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"lead-1":{"aim":"Lead port","roles":["leader","worker"],"last_active":1797650000.0},"idle-chat":{"aim":"Old work","roles":["worker"],"last_active":1000.0}}"#,
+        )
+        .unwrap();
+
+        let st0 = build_ui_state(&dir);
+        assert!(
+            st0.reusable_sessions.iter().any(|s| s == "idle-chat"),
+            "idle session with no dirty files must be reusable: {:?}",
+            st0.reusable_sessions
+        );
+
+        let prop = TeamProposal {
+            id: "team-port".to_string(),
+            leader: "lead-1".to_string(),
+            note: "Port remaining modules".to_string(),
+            status: "pending".to_string(),
+            created_at: 0,
+            members: vec![
+                TeamMember {
+                    name: "port-r3".to_string(),
+                    role: "worker".to_string(),
+                    aim: "Port clipboard & desk".to_string(),
+                    files: vec!["rust/crates/harness-desk/src/terminal.rs".to_string()],
+                    host: "claude-code".to_string(),
+                    mode: "new".to_string(),
+                    reuse_session: None,
+                },
+                TeamMember {
+                    name: "qa-rev".to_string(),
+                    role: "qa".to_string(),
+                    aim: "Review parity tests".to_string(),
+                    files: vec!["tests/**".to_string()],
+                    host: "manual".to_string(),
+                    mode: "reuse".to_string(),
+                    reuse_session: Some("idle-chat".to_string()),
+                },
+            ],
+        };
+        let saved = save_team_proposal(&dir, prop).unwrap();
+        assert_eq!(saved.members.len(), 2);
+
+        let (approved, actions) = approve_team_proposal(&dir).unwrap();
+        assert_eq!(approved.status, "approved");
+        assert_eq!(actions.len(), 2);
+
+        let st1 = build_ui_state(&dir);
+        assert!(st1.sessions.iter().any(|s| s.name == "port-r3" && s.unclaimed));
+        assert!(st1
+            .messages
+            .iter()
+            .any(|m| m.to == "idle-chat" && m.body.contains("[TEAM APPROVED]")));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1466,6 +4434,246 @@ mod tests {
             &format!("POST /api/sessions/release HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-appr\r\nContent-Length: {}\r\n\r\n{brel}", brel.len()),
         );
         assert!(r_rel.starts_with("HTTP/1.1 200") && r_rel.contains("ui-dev"), "got: {r_rel}");
+
+        handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merges_legacy_python_stores_and_computes_view_model() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-web-real-{nanos}"));
+        fs::create_dir_all(dir.join(".llm_harness/sessions")).unwrap();
+        fs::create_dir_all(dir.join(".git/llm_harness/desk")).unwrap();
+
+        let git = |args: &[&str]| {
+            let st = Command::new("git").args(args).current_dir(&dir).status().unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        git(&["init"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        fs::create_dir_all(dir.join("rust/crates/harness-desk/src")).unwrap();
+        fs::write(dir.join("rust/crates/harness-desk/src/web.rs"), "fn main() {}\n").unwrap();
+        fs::write(dir.join(".llm_harness/tokens.json"), "{}\n").unwrap();
+        git(&["add", "rust/crates/harness-desk/src/web.rs", ".llm_harness/tokens.json"]);
+        git(&["commit", "-m", "init"]);
+
+        // Modify both a real file and a .llm_harness memory file: only the real file should count.
+        fs::write(dir.join("rust/crates/harness-desk/src/web.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+        fs::write(dir.join(".llm_harness/tokens.json"), "{\"t\":1}\n").unwrap();
+
+        fs::write(
+            dir.join(".llm_harness/contracts.json"),
+            r#"{"C004":{"by":"ui-advisor","paths":["rust/crates/harness-desk/**","docs/specs/web-ui.md"],"text":"Modern CLI SPA","kind":"standing"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".llm_harness/notes.md"),
+            "<!-- llm_harness_notes_next_id: 37 -->\n- [N036] [own: proj-advisor] | Todo: ship real data || Wire Python & Rust stores\n",
+        )
+        .unwrap();
+
+        let now_sec = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            serde_json::json!({
+                "lead-ui": {
+                    "aim": "Coordinate Web UI polish",
+                    "role": "leader+advisor",
+                    "last_active": now_sec,
+                    "last_script": "P-100",
+                    "scope": ""
+                },
+                "desk-worker": {
+                    "aim": "Implement web.rs view-model",
+                    "role": "worker+qa",
+                    "created_by": "lead-ui",
+                    "last_active": now_sec,
+                    "last_script": "CR-101",
+                    "scope": {
+                        "aim": "Patch web.rs",
+                        "paths": ["rust/crates/harness-desk/**"]
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.join(".llm_harness/sessions/handoff-doc.json"),
+            r#"{"name":"handoff-doc","machine":"Admin-PC","status":"unclaimed","aim":"Sync docs","brief":"Finish spec","created_by":"handoff-doc","updated_at":1797500000.0}"#,
+        )
+        .unwrap();
+
+        // One pending Python desk script and one already-completed (.done.json) script.
+        fs::write(
+            dir.join(".git/llm_harness/desk/desk-worker.1001.json"),
+            r#"{"id":"1001","session":"desk-worker","script":"@SCRIPT [R: cargo test]\n@RUN cargo test\n","at":1797650000.0}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/desk/lead-ui.1000.json"),
+            r#"{"id":"1000","session":"lead-ui","script":"@SCRIPT [P: probe]\n","at":1797640000.0}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/desk/lead-ui.1000.done.json"),
+            "{\"state\":\"ran\",\"exit\":0,\"at\":1797640005.0,\"output\":[\"\\u001b[32m  [ASSIGNED] P-99\\u001b[0m\"]}",
+        )
+        .unwrap();
+
+        let st = build_ui_state(&dir);
+        assert_eq!(st.dirty_count, 1, "memory file must be excluded from dirty_count");
+        assert!(st.has_waiting && st.has_dirty && st.has_unwrapped);
+        assert_eq!(st.active_contracts, 1);
+        assert_eq!(st.waiting.len(), 1);
+        assert_eq!(st.waiting[0].id, "1001");
+        assert!(
+            st.desk_done.iter().any(|d| d.id == "1000" && d.output.contains("[ASSIGNED] P-99") && !d.output.contains("\u{1b}")),
+            "expected ANSI-stripped desk_done output: {:?}",
+            st.desk_done
+        );
+        assert_eq!(st.notes.len(), 1);
+        assert_eq!(st.notes[0].owner, "own: proj-advisor");
+        assert_eq!(st.notes[0].brief, "Todo: ship real data");
+        assert_eq!(st.notes[0].detail, "Wire Python & Rust stores");
+        let added = add_note_preserving_format(&dir, "user", "Verify counter || Keep 38").unwrap();
+        assert_eq!(added.id, "N037");
+        let notes_after = fs::read_to_string(dir.join(".llm_harness/notes.md")).unwrap();
+        assert!(notes_after.contains("llm_harness_notes_next_id: 38"));
+        let edited = edit_note_preserving_format(&dir, "N036", "Todo: updated brief || Updated detail")
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.owner, "own: proj-advisor");
+        assert_eq!(edited.brief, "Todo: updated brief");
+        assert_eq!(edited.detail, "Updated detail");
+        assert!(remove_note_preserving_format(&dir, "N037").unwrap());
+
+        let worker = st.sessions.iter().find(|s| s.name == "desk-worker").unwrap();
+        let lead = st.sessions.iter().find(|s| s.name == "lead-ui").unwrap();
+        let handoff = st.sessions.iter().find(|s| s.name == "handoff-doc").unwrap();
+        assert_eq!(worker.status, "waiting");
+        assert_eq!(worker.lens.as_deref(), Some("qa"));
+        assert_eq!(worker.contract_ids, vec!["C004".to_string()]);
+        assert_eq!(worker.dirty_files, vec!["rust/crates/harness-desk/src/web.rs".to_string()]);
+        assert_eq!(worker.parent.as_deref(), Some("lead-ui"));
+        assert!(worker.pos_h.y > lead.pos_h.y, "child session must be placed on deeper row than parent");
+        assert_eq!(handoff.status, "unclaimed");
+        assert!(handoff.parent.is_none(), "self created_by must not become a self-parent cycle");
+
+        // Role mutation must refuse dropping worker primitive while Python scope is held, and sync sessions.json when valid.
+        assert!(
+            set_session_role(&dir, "desk-worker", "advisor").is_err(),
+            "must refuse non-worker role while Python sessions.json scope is held"
+        );
+        let role_msg = set_session_role(&dir, "lead-ui", "architect").unwrap();
+        assert!(role_msg.contains("architect"));
+        let py_after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap()).unwrap();
+        assert_eq!(py_after["lead-ui"]["lens"].as_str(), Some("architect"));
+
+        // Verify harness.py messages.json receipts map parsing and ack update.
+        fs::write(
+            dir.join(".git/llm_harness/messages.json"),
+            r#"{"seq":4,"msgs":[{"id":"M-004","from":"lead-ui","text":"Check receipts","time":1797650000.0,"broadcast":false,"receipts":{"desk-worker":{"state":"delivered","note":"","time":1797650001.0}}}]}"#,
+        )
+        .unwrap();
+        let st_msg = build_ui_state(&dir);
+        let m4 = st_msg.messages.iter().find(|m| m.id == "M-004").unwrap();
+        assert_eq!(m4.to, "desk-worker");
+        assert!(!m4.acked);
+        ack_or_delete_message(&dir, "M-004", false).unwrap();
+        let st_msg_after = build_ui_state(&dir);
+        assert!(st_msg_after.messages.iter().find(|m| m.id == "M-004").unwrap().acked);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_modern_cli_mutations_contracts_sessions_settings_and_workspace_guard() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-web-mcli-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ws = dir.clone();
+        let tok = "tok-mcli";
+        let handle = thread::spawn(move || {
+            for stream in listener.incoming().take(8).flatten() {
+                handle_connection(stream, &ws, tok);
+            }
+        });
+
+        // 1. Unregistered X-Harness-Workspace -> 403 Forbidden
+        let r_unreg = send_raw(
+            port,
+            "GET /api/state HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nX-Harness-Workspace: /unregistered/evil/path\r\n\r\n",
+        );
+        assert!(r_unreg.starts_with("HTTP/1.1 403"), "expected 403, got: {r_unreg}");
+
+        // 2. Settings + Goal update -> 200
+        let b_set = r#"{"goal":"Modern CLI parity","work_mode":"solo","portable_sessions":"redact","steward":true}"#;
+        let r_set = send_raw(
+            port,
+            &format!("POST /api/settings HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_set}", b_set.len()),
+        );
+        assert!(r_set.starts_with("HTTP/1.1 200") && r_set.contains("\"steward\":true"), "got: {r_set}");
+        assert!(dir.join(".git/llm_harness/solo.json").is_file(), "expected solo.json mirror");
+
+        // 3. Add standing contract -> C001
+        let b_ca = r#"{"advisor":"proj-advisor","paths":"rust/crates/**, docs/specs/web-ui.md","body":"Keep SPA DRY"}"#;
+        let r_ca = send_raw(
+            port,
+            &format!("POST /api/contracts/add HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_ca}", b_ca.len()),
+        );
+        assert!(r_ca.starts_with("HTTP/1.1 200") && r_ca.contains("C001"), "got: {r_ca}");
+
+        // 4. Create unclaimed session -> 200
+        let b_sc = r#"{"name":"ui-worker","aim":"Wire contracts UI","brief":"Check C001","role":"worker+advisor","parent":"proj-advisor"}"#;
+        let r_sc = send_raw(
+            port,
+            &format!("POST /api/sessions/create HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_sc}", b_sc.len()),
+        );
+        assert!(r_sc.starts_with("HTTP/1.1 200") && r_sc.contains("ui-worker"), "got: {r_sc}");
+
+        // 5. Claim scope on ui-worker -> 200
+        let b_sp = r#"{"session":"ui-worker","aim":"Edit web.rs","paths":["rust/crates/harness-desk/src/web.rs"]}"#;
+        let r_sp = send_raw(
+            port,
+            &format!("POST /api/sessions/scope HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_sp}", b_sp.len()),
+        );
+        assert!(r_sp.starts_with("HTTP/1.1 200") && r_sp.contains("web.rs"), "got: {r_sp}");
+
+        // 6. Verify /api/state reflects goal, settings, contract match C001, and session scope
+        let r_st = send_raw(
+            port,
+            "GET /api/state HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\n\r\n",
+        );
+        assert!(
+            r_st.starts_with("HTTP/1.1 200")
+                && r_st.contains("Modern CLI parity")
+                && r_st.contains("\"portable_sessions\":\"redact\"")
+                && r_st.contains("\"contract_ids\":[\"C001\"]"),
+            "got: {r_st}"
+        );
+
+        // 7. Close contract C001 & end session ui-worker -> 200
+        let b_cc = r#"{"id":"C001"}"#;
+        let r_cc = send_raw(
+            port,
+            &format!("POST /api/contracts/close HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_cc}", b_cc.len()),
+        );
+        assert!(r_cc.starts_with("HTTP/1.1 200"), "got: {r_cc}");
+
+        let b_se = r#"{"session":"ui-worker"}"#;
+        let r_se = send_raw(
+            port,
+            &format!("POST /api/sessions/end HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_se}", b_se.len()),
+        );
+        assert!(r_se.starts_with("HTTP/1.1 200"), "got: {r_se}");
 
         handle.join().unwrap();
         let _ = fs::remove_dir_all(&dir);

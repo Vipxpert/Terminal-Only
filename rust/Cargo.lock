@@ -60,9 +60,11 @@ dependencies = [
 name = "harness-desk"
 version = "3.21.0"
 dependencies = [
+ "globset",
  "harness-core",
  "harness-git",
  "harness-rules",
+ "regex",
  "serde",
  "serde_json",
 ]

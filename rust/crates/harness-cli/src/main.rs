@@ -1,9 +1,9 @@
 // /llm_harness/rust/crates/harness-cli/src/main.rs
-//! `llm_harness` native CLI front-end (Strangler Fig M0/M1).
+//! `llm_harness` pure-Rust CLI and Web UI server entrypoint.
 //!
-//! Handles ported CLI commands natively (`--version`, `--help`, `--merge-tokens`,
-//! `--parse-check`) and transparently delegates unported flags and stdin scripts
-//! to `harness.py` while M1-M4 modules are migrated incrementally.
+//! Executes `@SCRIPT` payloads, the browser Web UI (`--ui` / `--export-ui`),
+//! interactive terminal menu (`--menu`), session/scope/contract/note/message
+//! management, trust checkpoints, and zero-Python host agent hooks natively in Rust.
 
 mod menu;
 mod native;
@@ -13,92 +13,9 @@ use harness_core::state::merge_tokens_text;
 use harness_core::VERSION;
 use std::env;
 use std::fs;
-use std::io::{self, IsTerminal, Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
-
-fn locate_python_harness() -> Option<PathBuf> {
-    if let Ok(p) = env::var("LLM_HARNESS_PY") {
-        let pb = PathBuf::from(p);
-        if pb.is_file() {
-            return Some(pb);
-        }
-    }
-    if let Ok(exe) = env::current_exe() {
-        for ancestor in exe.ancestors().skip(1) {
-            let candidate = ancestor.join("harness.py");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    let cwd_cand = Path::new("harness.py");
-    if cwd_cand.is_file() {
-        return Some(cwd_cand.to_path_buf());
-    }
-    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
-    if let Some(h) = home {
-        let installed = PathBuf::from(h).join(".llm_harness").join("harness.py");
-        if installed.is_file() {
-            return Some(installed);
-        }
-    }
-    None
-}
-
-fn delegate_to_python(args: &[String], pre_stdin: Option<Vec<u8>>) -> ExitCode {
-    let Some(harness_py) = locate_python_harness() else {
-        eprintln!(
-            "llm_harness: unported command requires harness.py fallback, but harness.py was not found (set LLM_HARNESS_PY)"
-        );
-        return ExitCode::from(2);
-    };
-    // Comment (constraint): never call read_to_end() on an interactive TTY (e.g. --menu / --launch),
-    // because stdin never sends EOF and blocks forever before python even spawns.
-    let inherit_tty = pre_stdin.is_none()
-        && (io::stdin().is_terminal()
-            || args.iter().any(|a| a == "--menu" || a == "--launch"));
-    let stdin_buf = if inherit_tty {
-        None
-    } else {
-        match pre_stdin {
-            Some(b) => Some(b),
-            None => {
-                let mut b = Vec::new();
-                let _ = io::stdin().read_to_end(&mut b);
-                Some(b)
-            }
-        }
-    };
-
-    let py_bins: &[&str] = if cfg!(windows) {
-        &["python", "python3"]
-    } else {
-        &["python3", "python"]
-    };
-    for py in py_bins {
-        let mut cmd = Command::new(py);
-        cmd.arg(&harness_py)
-            .args(args)
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
-        if stdin_buf.is_some() {
-            cmd.stdin(Stdio::piped());
-        } else {
-            cmd.stdin(Stdio::inherit());
-        }
-        if let Ok(mut child) = cmd.spawn() {
-            if let (Some(buf), Some(mut sin)) = (&stdin_buf, child.stdin.take()) {
-                let _ = sin.write_all(buf);
-            }
-            if let Ok(status) = child.wait() {
-                return ExitCode::from(status.code().unwrap_or(1) as u8);
-            }
-        }
-    }
-    eprintln!("llm_harness: could not launch python3/python for fallback to {}", harness_py.display());
-    ExitCode::from(2)
-}
+use std::io::{self, IsTerminal, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -108,33 +25,36 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("llm_harness v{VERSION} (Rust Strangler Fig CLI, M0/M1)");
-        println!("Native commands:");
-        println!("  --version                          Print harness version");
-        println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
-        println!("  --parse-check                      Parse a @SCRIPT payload on stdin and report summary");
-        println!("  --native                           Execute @SCRIPT payload natively in Rust");
-        println!("  --kb <query>                       Search shared knowledge/*.txt natively in Rust");
-        println!("  --check-tree [path]                Check docs/trees/tree_master.txt natively in Rust");
-        println!("  --new-turn [<event>] [--last-only] Advance host prompt turn natively in Rust");
-        println!("  --sessions                         List registered sessions natively in Rust");
-        println!("  --notes                            List workspace notes natively in Rust");
-        println!("  --menu                             Open interactive Terminal CLI menu (with Web UI launcher)");
-        println!("  --ui [--port N] [--lan] [--no-open] Launch local Web UI server (127.0.0.1 + token)");
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("llm_harness v{VERSION} (Pure-Rust CLI & Web UI)");
+        println!("Commands (optional --workspace <dir> accepted on workspace commands):");
+        println!("  --ui [--port N] [--lan] [--no-open] Launch live Web UI server (127.0.0.1 + token)");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
-        println!("  --release-asset                    Print the GitHub Release binary filename for this OS/arch");
-        println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Update installed binary from GitHub Releases");
-        println!("  --session-role <session> <role>    Set a session's 3-primitive role set or lens (ba|architect|qa|pm)");
-        println!("  --work-mode [solo|collab] [--local]        Show or set portable work-mode policy");
-        println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions privacy policy");
-        println!("  --desk-watch                       Approve/deny queued desk items and record desk_done.jsonl");
-        println!("  --switch-rust                      One-click switch project hooks to native Rust binary");
-        println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trusted checkpoint branch natively in Rust");
-        println!("  --install-hooks <agent> [--bin P]  Install zero-Python native Rust hooks (antigravity|claude-code)");
-        println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (reads hook JSON on stdin)");
-        println!("  --hook-turn <agent>                Native silent-by-default PreInvocation/UserPromptSubmit hook");
-        println!("Set LLM_HARNESS_NATIVE=auto to run supported stdin @SCRIPT payloads in Rust with fallback.");
+        println!("  --menu                             Open interactive Terminal CLI menu");
+        println!("  --desk-watch                       Approve/deny queued desk items and wake inbox");
+        println!("  --sessions                         List workspace & portable sessions");
+        println!("  --notes                            List workspace notes");
+        println!("  --session-role <session> <role>    Set session 3-primitive role set or lens");
+        println!("  --release <session>                Release write scope held by <session>");
+        println!("  --tell <session> \"<message>\"       Send a user message to <session>");
+        println!("  --contract-close <id>              Close standing contract <id>");
+        println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trust checkpoint branch");
+        println!("  --work-mode [solo|collab] [--local]        Show or set work-mode policy");
+        println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions policy");
+        println!("  --switch-rust                      Switch host hooks (Claude Code & Antigravity) to Rust");
+        println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
+        println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (stdin)");
+        println!("  --hook-turn <agent>                Native PreInvocation/UserPromptSubmit hook (stdin)");
+        println!("  --new-turn [<event>] [--last-only] Advance host prompt turn counter");
+        println!("  --kb <query>                       Search shared knowledge/*.txt");
+        println!("  --check-tree [path]                Check docs/trees/tree_master.txt");
+        println!("  --native                           Execute @SCRIPT payload on stdin in Rust");
+        println!("  --parse-check                      Parse a @SCRIPT payload on stdin and print summary");
+        println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
+        println!("  --release-asset                    Print GitHub Release binary filename for this OS/arch");
+        println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Self-update binary");
+        println!("  --version                          Print harness version");
+        println!("Piping stdin without flags (or with --workspace <dir>) executes @SCRIPT payloads natively in Rust.");
         return ExitCode::SUCCESS;
     }
 
@@ -155,9 +75,7 @@ fn main() -> ExitCode {
                 i += 1;
             }
         }
-        let sfile = ws.join(".git").join("llm_harness").join("sessions_rs.json");
-        let mut reg = harness_git::scope::SessionRegistry::load(&sfile);
-        match reg.set_role(&sess, &role).and_then(|m| reg.save(&sfile).map(|_| m)) {
+        match harness_desk::web::set_session_role(&ws, &sess, &role) {
             Ok(msg) => {
                 println!("[ROLE SET] {msg}");
                 return ExitCode::SUCCESS;
@@ -279,6 +197,97 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if args.iter().any(|a| a == "--tell") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut sess = String::new();
+        let mut text = String::new();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--tell" && i + 2 < args.len() {
+                sess = args[i + 1].clone();
+                text = args[i + 2].clone();
+                i += 3;
+            } else {
+                i += 1;
+            }
+        }
+        if sess.trim().is_empty() || text.trim().is_empty() {
+            eprintln!("usage: llm_harness [--workspace <dir>] --tell <session> \"<message>\"");
+            return ExitCode::from(2);
+        }
+        match harness_desk::web::send_merged_message(&ws, "you", &sess, &text) {
+            Ok(m) => {
+                println!("[MESSAGE SENT] {} -> {}: {}", m.id, m.to, m.body);
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("TELL ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--contract-close") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut cid = String::new();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--contract-close" && i + 1 < args.len() {
+                cid = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match harness_desk::web::close_contract_any(&ws, &cid) {
+            Ok(true) => {
+                println!("[CONTRACT CLOSED] {cid}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(false) => {
+                eprintln!("[CONTRACT NOT FOUND] {cid}");
+                return ExitCode::from(1);
+            }
+            Err(e) => {
+                eprintln!("CONTRACT CLOSE ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--release") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut sess = String::new();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--release" && i + 1 < args.len() {
+                sess = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match harness_desk::web::set_session_scope(&ws, &sess, "", &[]) {
+            Ok(_) => {
+                println!("[SCOPE RELEASED] {sess}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("RELEASE ERROR: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.iter().any(|a| a == "--desk-watch") {
         let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut i = 0;
@@ -294,18 +303,13 @@ fn main() -> ExitCode {
         let mut reader = stdin.lock();
         let mut stdout = io::stdout();
         let res = harness_desk::queue::process_pending_desk_with_io(&ws, &mut reader, &mut stdout, |item| {
-            if let Some(cmd) = item.command.strip_prefix("--run ") {
-                let cap = harness_desk::runner::run_shell_capture_with_timeout(
-                    cmd,
-                    &ws,
-                    std::time::Duration::from_secs(120),
-                )?;
-                match cap.outcome {
-                    harness_desk::runner::RunOutcome::Exited(c) => Ok(c),
-                    harness_desk::runner::RunOutcome::TimedOutKilled => Ok(124),
-                }
-            } else {
+            if item.command.starts_with("--trust review") {
+                let mut dummy = io::Cursor::new(b"k\n".to_vec());
+                let mut buf = Vec::new();
+                harness_desk::trust::run_trust_review_with_io(&ws, &mut dummy, &mut buf)?;
                 Ok(0)
+            } else {
+                harness_desk::web::run_desk_script_or_cmd(&ws, item)
             }
         });
         match res {
@@ -600,14 +604,6 @@ fn main() -> ExitCode {
             &mut reader,
             &mut stdout,
             |w| harness_desk::web::serve_ui(w, 0, false, true),
-            |_| {
-                let code = delegate_to_python(&["--launch".to_string()], None);
-                if code == ExitCode::SUCCESS {
-                    Ok(())
-                } else {
-                    Err("legacy harness.py --launch exited non-zero".to_string())
-                }
-            },
         );
         if let Err(e) = res {
             eprintln!("MENU ERROR: {e}");
@@ -646,10 +642,22 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if args.first().map(|s| s.as_str()) == Some("--export-ui") {
-        let out_dir = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ui_dist"));
-        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        match harness_desk::web::export_static_bundle(&cwd, &out_dir) {
+    if args.iter().any(|a| a == "--export-ui") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut out_dir = PathBuf::from("ui_dist");
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--export-ui" && i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                out_dir = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match harness_desk::web::export_static_bundle(&ws, &out_dir) {
             Ok(()) => {
                 println!("Exported static UI data bundle to {}", out_dir.display());
                 return ExitCode::SUCCESS;
@@ -727,25 +735,54 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if args.len() == 1 && args[0] == "--sessions" {
-        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let reg = harness_git::scope::SessionRegistry::load(
-            &cwd.join(".git").join("llm_harness").join("sessions_rs.json"),
-        );
-        println!("=== SESSIONS ({}) ===", reg.sessions.len());
-        for (name, rec) in &reg.sessions {
-            println!("  {name} [{}] | aim: {}", rec.roles.join("+"), rec.aim);
+    if args.iter().any(|a| a == "--sessions") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let st = harness_desk::web::build_ui_state(&ws);
+        println!("=== SESSIONS ({}) ===", st.sessions.len());
+        for s in &st.sessions {
+            let role_lbl = match &s.lens {
+                Some(l) => format!("{}+lens:{l}", s.roles.join("+")),
+                None => s.roles.join("+"),
+            };
+            println!(
+                "  {} [{} | {}] | aim: {}",
+                s.name,
+                role_lbl,
+                s.status,
+                if s.aim.is_empty() { &s.brief } else { &s.aim }
+            );
         }
         return ExitCode::SUCCESS;
     }
 
-    if args.len() == 1 && args[0] == "--notes" {
-        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let raw = fs::read_to_string(cwd.join(".llm_harness").join("notes.md")).unwrap_or_default();
-        let notes = harness_rules::notes::parse_notes(&raw);
-        println!("=== NOTES ({}) ===", notes.len());
-        for n in notes {
-            println!("  [{}] ({}) {}", n.id, n.owner, n.body);
+    if args.iter().any(|a| a == "--notes") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let st = harness_desk::web::build_ui_state(&ws);
+        println!("=== NOTES ({}) ===", st.notes.len());
+        for n in &st.notes {
+            if n.owner.is_empty() {
+                println!("  [{}] {}", n.id, n.brief);
+            } else {
+                println!("  [{}] ({}) {}", n.id, n.owner, n.brief);
+            }
         }
         return ExitCode::SUCCESS;
     }
@@ -793,14 +830,23 @@ fn main() -> ExitCode {
         }
     }
 
-    if args.len() == 1 && args[0] == "--native" {
+    if args.iter().any(|a| a == "--native") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
         let mut buf = String::new();
         if let Err(e) = io::stdin().read_to_string(&mut buf) {
             eprintln!("llm_harness: stdin read error: {e}");
             return ExitCode::from(1);
         }
-        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        match native::execute_native(&buf, &cwd) {
+        match native::execute_native(&buf, &ws) {
             Ok(out) => {
                 print!("{out}");
                 return ExitCode::SUCCESS;
@@ -853,19 +899,63 @@ fn main() -> ExitCode {
         }
     }
 
-    let native_mode = env::var("LLM_HARNESS_NATIVE").unwrap_or_else(|_| "auto".to_string());
-    if args.is_empty() && !native_mode.eq_ignore_ascii_case("off") {
-        let mut raw = Vec::new();
-        if io::stdin().read_to_end(&mut raw).is_ok() {
-            let text = String::from_utf8_lossy(&raw);
-            let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            if let Ok(out) = native::execute_native(&text, &cwd) {
-                print!("{out}");
-                return ExitCode::SUCCESS;
-            }
-            return delegate_to_python(&args, Some(raw));
+    // Bare call or `--workspace <dir>` alone: open native Rust menu on an interactive TTY,
+    // or execute the piped @SCRIPT payload directly in Rust when stdin is piped.
+    let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut unknown: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--workspace" && i + 1 < args.len() {
+            ws = PathBuf::from(&args[i + 1]);
+            i += 2;
+        } else {
+            unknown.push(args[i].clone());
+            i += 1;
         }
     }
 
-    delegate_to_python(&args, None)
+    if !unknown.is_empty() {
+        eprintln!(
+            "llm_harness: unknown option(s): {} (run 'llm_harness --help' for native Rust commands)",
+            unknown.join(" ")
+        );
+        return ExitCode::from(2);
+    }
+
+    // Comment (constraint): never call read_to_end() on an interactive TTY (e.g. --menu / --launch),
+    // because stdin never sends EOF and blocks forever before the interactive menu opens.
+    if io::stdin().is_terminal() {
+        let stdin = io::stdin();
+        let mut reader = stdin.lock();
+        let mut stdout = io::stdout();
+        if let Err(e) = menu::run_menu_with_io(
+            &ws,
+            &mut reader,
+            &mut stdout,
+            |w| harness_desk::web::serve_ui(w, 0, false, true),
+        ) {
+            eprintln!("MENU ERROR: {e}");
+            return ExitCode::from(1);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut buf = String::new();
+    if let Err(e) = io::stdin().read_to_string(&mut buf) {
+        eprintln!("llm_harness: stdin read error: {e}");
+        return ExitCode::from(1);
+    }
+    if buf.trim().is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    match native::execute_native(&buf, &ws) {
+        Ok(out) => {
+            print!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("NATIVE ERROR: {e}");
+            ExitCode::from(1)
+        }
+    }
 }

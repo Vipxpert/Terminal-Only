@@ -16,10 +16,11 @@ elif [ -x "$SELF_DIR/rust/dist/linux-x86_64/llm_harness" ]; then
     RUST_BIN="$SELF_DIR/rust/dist/linux-x86_64/llm_harness"
 fi
 if [ -n "$RUST_BIN" ] && [ "${LLM_INSTALL_ONLY:-0}" != "1" ]; then
-    case "${1:-}" in
-        "") exec "$RUST_BIN" --menu ;;
-        --ui|--menu|--launch|--switch-rust|--desk-watch) exec "$RUST_BIN" "$@" ;;
-    esac
+    if [ "$#" -eq 0 ]; then
+        exec "$RUST_BIN" --menu
+    else
+        exec "$RUST_BIN" "$@"
+    fi
 fi
 if [ -n "$INSTALLED_DIR" ] && [ "$SELF_DIR" = "$INSTALLED_DIR" ]; then
     exec "$PY" "$SELF_DIR/harness.py" --launch "$@"
@@ -58,6 +59,9 @@ trap 'exit 130' HUP INT TERM
 after_install() {
     NO_PAUSE=1
     if [ "${LLM_HARNESS_INSTALLING:-0}" = "1" ] || [ "${LLM_INSTALL_ONLY:-0}" = "1" ]; then exit 0; fi
+    if [ -x "$TARGET_DIR/bin/llm_harness" ]; then
+        exec "$TARGET_DIR/bin/llm_harness" --menu "$@"
+    fi
     "$PY" "$TARGET_DIR/harness.py" --menu "$@"
     exit $?
 }
