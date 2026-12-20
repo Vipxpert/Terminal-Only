@@ -9163,6 +9163,91 @@
     "none": "no @RUN since its last edit (S-2525)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#role_directive\tport-r2": {
+   "path": "harness.py#role_directive",
+   "verdict": "partial",
+   "note": "engine/r3/roledirs.rs; untested (RULES_PATH stub)",
+   "session": "port-r2",
+   "script": "S-2530",
+   "time": 1797737682.5725687,
+   "inventory": {
+    "harness.py#role_directive": "0b6825b31a035cb143dd94b6bf9493e72de0ae2d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2530)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#session_role_cli\tport-r2": {
+   "path": "harness.py#session_role_cli",
+   "verdict": "partial",
+   "note": "engine/r3/roledirs.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2530",
+   "time": 1797737682.6135416,
+   "inventory": {
+    "harness.py#session_role_cli": "cae36e194e63b64ce163e4fd1d53c96e05843103"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2530)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#takeover_directive\tport-r2": {
+   "path": "harness.py#takeover_directive",
+   "verdict": "partial",
+   "note": "engine/r3/roledirs.rs; untested",
+   "session": "port-r2",
+   "script": "S-2530",
+   "time": 1797737682.653559,
+   "inventory": {
+    "harness.py#takeover_directive": "43eb2bf7c91add47b8b2a092674b4475e19bd76a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2530)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#steward_directive\tport-r2": {
+   "path": "harness.py#steward_directive",
+   "verdict": "partial",
+   "note": "engine/r3/roledirs.rs; refusal form tested",
+   "session": "port-r2",
+   "script": "S-2530",
+   "time": 1797737682.6909893,
+   "inventory": {
+    "harness.py#steward_directive": "0642c04f1735a7973a3b0b1256cd094015a52b9f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2530)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#merge_session_cli\tport-r2": {
+   "path": "harness.py#merge_session_cli",
+   "verdict": "partial",
+   "note": "engine/r3/roledirs.rs; untested",
+   "session": "port-r2",
+   "script": "S-2530",
+   "time": 1797737682.7352273,
+   "inventory": {
+    "harness.py#merge_session_cli": "49081d9465067be21057633ea0059a94d216d9b2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2530)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
