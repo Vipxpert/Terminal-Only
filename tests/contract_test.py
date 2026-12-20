@@ -1,10 +1,14 @@
-# /llm_harness/tests/contract_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/contract_test.py
 """Contracts (owner, 2026-12-15): an advisor's '@CONTRACT [standing] <globs> | <text>' binds every session holding files under those globs without the user's y, labelled with the advisor and never as the user's; a pin must lie inside the advisor's territory, tests/<p> allowed when src/<p> is; only an advisor sets one; only its advisor, the session that opened the work or the user closes one; a delivery contract outlives its advisor and closes when the opening session ends; standing ones are capped per glob and kept in the project memory; ids are never reused."""
 import json, os, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.py")
 sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+# Comment (decision): the Rust engine is tested by these suites too, where harness.py cannot be imported; the one check that calls it in-process is skipped there, since it lives on as the Rust test suite_ports::contract
+try:
+    import harness as hh  # noqa: E402
+except ImportError:
+    hh = None
 
 RESULTS = []
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
@@ -33,7 +37,10 @@ def load(path):
 
 
 def main():
-    check("a pin outside the territory is outside, the tests twin of a src path is not, and an advisor of the whole project may pin anywhere",
+    if hh is None:
+        print("SKIP a pin outside the territory is outside (in-process; the Rust test suite_ports::contract has it)")
+    else:
+      check("a pin outside the territory is outside, the tests twin of a src path is not, and an advisor of the whole project may pin anywhere",
           hh.contract_pin_outside(["tests/ui/x.py", "tests/api/y.py", "src/ui/a/**", "src/api/**"], ["src/ui/**"]) == ["tests/api/y.py", "src/api/**"] and hh.contract_pin_outside(["src/api/**"], []) == [], "")
     ws = tempfile.mkdtemp(prefix="harness-contract-")
     for p in ("src/ui/a.py", "src/api/b.py", "tests/ui/t.py"):

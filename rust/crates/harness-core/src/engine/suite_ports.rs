@@ -93,6 +93,15 @@ fn code_exits_hidden() {
     assert!(missing.is_empty(), "every 'opens on' signal exists in the signal table: {missing:?}");
 }
 
+/// tests/contract_test.py (its in-process check; the rest runs the program)
+#[test]
+fn contract() {
+    use crate::engine::r2::contracts::contract_pin_outside;
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    assert_eq!(contract_pin_outside(&v(&["tests/ui/x.py", "tests/api/y.py", "src/ui/a/**", "src/api/**"]), &v(&["src/ui/**"])), v(&["tests/api/y.py", "src/api/**"]), "a pin outside the territory is outside, the tests twin of a src path is not");
+    assert!(contract_pin_outside(&v(&["src/api/**"]), &[]).is_empty(), "an advisor of the whole project may pin anywhere");
+}
+
 /// tests/redo_markers_test.py: the saved script is run 7 of a throwaway workspace.
 #[test]
 fn redo_markers() {
