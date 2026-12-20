@@ -8197,6 +8197,258 @@
     "none": "no @RUN since its last edit (S-2484)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#milestone_directive\tport-r2": {
+   "path": "harness.py#milestone_directive",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736994.8689566,
+   "inventory": {
+    "harness.py#milestone_directive": "3e0e0c0b1a1698aa2abc2c8c2854c15588b2cad4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#harness_states_line\tport-r2": {
+   "path": "harness.py#harness_states_line",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested (switch stubs)",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736994.9084947,
+   "inventory": {
+    "harness.py#harness_states_line": "2aee3a5ef2bde8d36ba92c94a9257374c9c4ff09"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#auto_on\tport-r2": {
+   "path": "harness.py#auto_on",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736994.948142,
+   "inventory": {
+    "harness.py#auto_on": "4403e6d731560e2f8bbfaafda2242d672e7c6dd7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#compact_max_turns\tport-r2": {
+   "path": "harness.py#compact_max_turns",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested (agent_audience stub)",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736994.9921207,
+   "inventory": {
+    "harness.py#compact_max_turns": "c692b261094830435f5422d729fa0bee8623880d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#session_l1_anchor\tport-r2": {
+   "path": "harness.py#session_l1_anchor",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.0354156,
+   "inventory": {
+    "harness.py#session_l1_anchor": "1f5345e5f1684e582db4793c6dd2eb422274a0c5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#glossary_window\tport-r2": {
+   "path": "harness.py#glossary_window",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.0774848,
+   "inventory": {
+    "harness.py#glossary_window": "bdc422a0caed57b19c7f53557a21d6dcd9985187"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#gloss_due\tport-r2": {
+   "path": "harness.py#gloss_due",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.1193526,
+   "inventory": {
+    "harness.py#gloss_due": "d7251fb1647a2aefb5a13a1067160b09ea738624"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#glossary_commit\tport-r2": {
+   "path": "harness.py#glossary_commit",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.1562915,
+   "inventory": {
+    "harness.py#glossary_commit": "5073354d605c90e8479e8d2025b7fdb5b320c13d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#working_set_add\tport-r2": {
+   "path": "harness.py#working_set_add",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.1961257,
+   "inventory": {
+    "harness.py#working_set_add": "4efc3156e6d1074a0c2ba80fbc8c1c7f2daead8d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#restore_line\tport-r2": {
+   "path": "harness.py#restore_line",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.2362683,
+   "inventory": {
+    "harness.py#restore_line": "21c20ab8ce7a7e13dd7304c469265a139f45d234"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#print_tag\tport-r2": {
+   "path": "harness.py#print_tag",
+   "verdict": "ported",
+   "note": "engine/r3/glossary.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.279028,
+   "inventory": {
+    "harness.py#print_tag": "231dc6311e4426e72ad1d5b266c4728521262522"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#compacted_cli\tport-r2": {
+   "path": "harness.py#compacted_cli",
+   "verdict": "partial",
+   "note": "engine/r3/glossary.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2499",
+   "time": 1797736995.3219237,
+   "inventory": {
+    "harness.py#compacted_cli": "2c9d0640511ac925c2fa7b28c1ca535b5ed10aac"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "grep -n -E \"pub (fn|struct) (localtime|strftime|Tm|now)\\b\" -A8 rust/crates/harness-core/src/engine/common.rs | head -40",
+    "exit": 0,
+    "at": "S-2499",
+    "num": 2499,
+    "fp": "ab386076095470b7ca366d99cfb7c6ccd2537175"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
