@@ -9,10 +9,7 @@ use std::collections::HashMap;
 // r3 pending
 pub fn host_cli_path(name: &str) -> Option<String> { unimplemented!("PORT-STUB r3 host_cli_path") }
 pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PORT-STUB r3 agy_allow_harness") }
-pub fn sandbox_start(image: &str) -> Option<String> { unimplemented!("PORT-STUB r3 sandbox_start") }
-pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
-pub fn sandbox_stop() { unimplemented!("PORT-STUB r3 sandbox_stop") }
 pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
 
 // r1
@@ -44,8 +41,6 @@ pub static RULES_PATH: std::sync::LazyLock<std::sync::Mutex<String>> = std::sync
 pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 /// (rc, upstream ref, stderr), as Python's upstream_ref().
 pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
-pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installed") }
-pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 
 // r4
 pub static PUSH_PENDING: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());

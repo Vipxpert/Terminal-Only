@@ -1,0 +1,386 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/sandbox.rs
+// harness.py 18619-18866: a trusted chat's docker sandbox (its name, docker runs, starting and stopping it, its git and dependency mounts, the dependency-install network rule, the exec arguments), starting Docker Desktop, and setup's questions.
+
+use super::stubs::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use regex::Regex;
+use serde_json::Value;
+use std::io::{IsTerminal, Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+
+/// The one sandbox container of this project on this machine.
+pub fn sandbox_name() -> String {
+    format!("llm-harness-trust-{}", &sha256_hex(trust_key().as_bytes())[..12])
+}
+
+/// Runs cmd with stdout and stderr captured, killed past secs. -> (exit code or None, stdout then stderr), or Err(why) when it could not start or timed out.
+// Comment (workaround): Python sent stderr into stdout's pipe (one stream, in order); std cannot join two pipes, so stdout comes first and stderr after it
+fn run_merged(cmd: &mut Command, secs: f64) -> Result<(Option<i32>, String), String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let (mut so, mut se) = (child.stdout.take(), child.stderr.take());
+    let h1 = std::thread::spawn(move || { let mut b = vec![]; if let Some(o) = so.as_mut() { let _ = o.read_to_end(&mut b); } b });
+    let h2 = std::thread::spawn(move || { let mut b = vec![]; if let Some(o) = se.as_mut() { let _ = o.read_to_end(&mut b); } b });
+    let t0 = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                let mut b = h1.join().unwrap_or_default();
+                b.extend(h2.join().unwrap_or_default());
+                return Ok((st.code(), String::from_utf8_lossy(&b).trim().to_string()));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if t0.elapsed().as_secs_f64() > secs {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("timed out after {} seconds", fmt_g(secs)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Run one docker command. -> (exit code, output); the code is None when docker is missing or hung.
+pub fn docker_run(args: &[&str], timeout: f64) -> (Option<i32>, String) {
+    match run_merged(Command::new("docker").args(args), timeout) {
+        Ok(r) => r,
+        Err(e) => (None, e),
+    }
+}
+
+/// Docker Desktop's command folder on Windows when docker.exe is there. -> its path, or None.
+pub fn docker_bin_dir() -> Option<String> {
+    let mut bases: Vec<String> = ["ProgramFiles", "ProgramW6432"].iter().filter_map(|v| env(v)).filter(|v| !v.is_empty()).collect();
+    if bases.is_empty() {
+        bases.push(r"C:\Program Files".into());
+    }
+    bases.into_iter().map(|b| join(&[&b, "Docker", "Docker", "resources", "bin"])).find(|d| isfile(&join(&[d, "docker.exe"])))
+}
+
+/// Whether a docker command is on PATH, or on Windows in Docker Desktop's own folder, which is then added to this process's PATH.
+pub fn docker_installed() -> bool {
+    if which("docker").is_some() {
+        return true;
+    }
+    // Comment (workaround): owner 2026-12-06: trust said "Docker is not installed" right after setup installed it, because the terminal was opened before the install and does not see the PATH the installer set
+    if let Some(d) = if cfg!(windows) { docker_bin_dir() } else { None } {
+        std::env::set_var("PATH", format!("{d};{}", env("PATH").unwrap_or_default()));
+        return true;
+    }
+    false
+}
+
+/// The project's top-level entries that the container does not see in /work, from 'ls -A /work' output. -> a list, [] when the mount looks right.
+pub fn sandbox_mount_missing(root: &str, listing: &str) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else { return vec![] };
+    let seen: std::collections::HashSet<&str> = listing.split_whitespace().collect();
+    rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|e| !e.starts_with('.') && !seen.contains(e.as_str())).take(5).collect()
+}
+
+/// os.path.realpath: the path with links resolved, without Windows' \\?\ prefix.
+fn realpath(p: &str) -> String {
+    let r = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| abspath(p));
+    if let Some(u) = r.strip_prefix(r"\\?\UNC\") { format!(r"\\{u}") } else { r.strip_prefix(r"\\?\").map(|s| s.to_string()).unwrap_or(r) }
+}
+
+/// Start this project's sandbox container for a trusted chat. -> error text, or None once it runs.
+pub fn sandbox_start(image: &str) -> Option<String> {
+    if !docker_installed() {
+        return Some("Docker is not installed on this machine (no docker command found): install Docker Desktop (docker.com/products/docker-desktop), start it once, then switch trust on again with --sandbox; or switch it on with --no-sandbox".into());
+    }
+    let (up, why) = docker_up(180.0);
+    if !up {
+        return Some(format!("Docker is not running and could not be started here ({why}): start Docker Desktop, wait until it is up, then switch trust on again"));
+    }
+    // Comment (decision): on a mapped network drive realpath gives the share's \\server path, which docker refuses as no valid Windows path (seen 2026-12-10, x: on an sshfs share); the drive letter is kept, and a share docker still cannot reach is named as the cause
+    let (name, root, real) = (sandbox_name(), abspath("."), realpath("."));
+    docker_run(&["rm", "-f", &name], 60.0);
+    // Comment (invariant): the container sits on its own internal network (no way out) and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks; only a dependency install joins Docker's bridge network, for that one command (run_command)
+    let net = format!("{name}-net");
+    docker_run(&["network", "create", "--internal", &net], 60.0);
+    let mut args: Vec<String> = ["run", "-d", "--name", &name, "--network", &net, "-v", &format!("{root}:/work"), "-w", "/work", "-v", &format!("{SANDBOX_CACHE}:/cache")].iter().map(|s| s.to_string()).collect();
+    let mut keys: Vec<&(&str, &str)> = SANDBOX_CACHE_ENV.iter().collect();
+    keys.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in keys {
+        args.push("-e".into());
+        args.push(format!("{k}={v}"));
+    }
+    let gitm = sandbox_git_mounts(&root, None);
+    for d in TRUST_GUARDED {
+        let p = join(&[&root, d]);
+        if std::path::Path::new(&p).exists() && !(!gitm.is_empty() && *d == ".git") {
+            args.push("-v".into());
+            args.push(format!("{p}:/work/{d}:ro"));
+        }
+    }
+    args.extend(gitm);
+    for d in sandbox_dep_dirs(&root) {
+        args.push("-v".into());
+        args.push(format!("{name}-{}:/work/{d}", d.trim_matches('.')));
+    }
+    args.extend(["--entrypoint".to_string(), "sleep".into(), image.to_string(), "infinity".into()]);
+    let (code, out) = docker_run(&args.iter().map(|s| s.as_str()).collect::<Vec<_>>(), 600.0);
+    if code != Some(0) {
+        let share = real.starts_with(r"\\") && !root.starts_with(r"\\");
+        // Comment (decision): the R-docker-restart rule asked the AI to spot this text; the harness sees it first, so it says it here
+        let ro = if out.contains("read-only file system") { " | Docker's storage is read-only, which happens when Docker Desktop started before the Windows restart its installer asked for: restart Windows, then switch trust on again" } else { "" };
+        let c: Vec<char> = out.chars().collect();
+        let tail: String = c[c.len().saturating_sub(300)..].iter().collect();
+        return Some(format!("the sandbox did not start: {tail}{ro}{}", if share { format!(" | this project is on a network drive ({} is {real}), which Docker may not be able to mount: switch trust on with --no-sandbox instead, or work from a copy on a local drive", cprefix(&root, 2)) } else { String::new() }));
+    }
+    // Comment (decision): on the owner's x: drive (an sshfs share) docker started the container with only empty mount stubs (.git/.llm_harness/.venv) or an empty /work, and every run then failed with file not found (2026-12-10, 2026-12-11): always verify host files appear inside /work whenever ls -A succeeds
+    let (code, seen) = docker_run(&["exec", &name, "ls", "-A", "/work"], 60.0);
+    let missing = if code == Some(0) { sandbox_mount_missing(&root, &seen) } else { vec![] };
+    if !missing.is_empty() {
+        sandbox_stop();
+        let rc: Vec<char> = root.chars().collect();
+        let drive_note = if real.starts_with(r"\\") {
+            format!(" | this project is on a network drive ({} is {real}), which Docker Desktop cannot see", cprefix(&root, 2))
+        } else if cfg!(windows) && rc.len() >= 2 && rc[1] == ':' && rc[0].to_ascii_uppercase() != 'C' {
+            format!(" | {} may be a virtual/SSHFS drive that Docker Desktop cannot bind-mount", cprefix(&root, 2))
+        } else {
+            String::new()
+        };
+        return Some(format!("the sandbox started but does not see this project's files ({} missing in /work){drive_note}: switch trust on with --no-sandbox instead, or work from a copy on a local drive", missing.join(", ")));
+    }
+    None
+}
+
+/// os.path.relpath(path, start) for two absolute paths.
+fn relpath(path: &str, start: &str) -> String {
+    let a: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let b: Vec<&str> = start.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let n = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    let mut parts: Vec<&str> = vec![".."; b.len() - n];
+    parts.extend(&a[n..]);
+    if parts.is_empty() { ".".into() } else { parts.join("/") }
+}
+
+// Comment (workaround): a worktree's .git is a file naming the main repository's git folder by its path on this machine (a Windows path for the owner), which a Linux container cannot open, so a swarm worker's sandboxed git failed (2026-12-08); the container gets the main git folder read-only at a fixed path and, over the worktree's own, a .git file that points there
+/// For a checkout that is a git worktree: the docker mount args that give its git a readable repository inside the sandbox. -> a list of args, [] for an ordinary checkout.
+pub fn sandbox_git_mounts(root: &str, mount: Option<&str>) -> Vec<String> {
+    let mount = mount.unwrap_or("/gitcommon");
+    let gitfile = join(&[root, ".git"]);
+    if !isfile(&gitfile) {
+        return vec![];
+    }
+    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^gitdir:\s*(.+)").unwrap());
+    let text = std::fs::read_to_string(&gitfile).unwrap_or_default();
+    let Some(c) = RX.captures(text.trim()) else { return vec![] };
+    let wdir = realpath(&join(&[root, c[1].trim()]));
+    let cfile = join(&[&wdir, "commondir"]);
+    let rel = if isfile(&cfile) { let r = std::fs::read_to_string(&cfile).unwrap_or_default().trim().to_string(); if r.is_empty() { ".".into() } else { r } } else { ".".to_string() };
+    let common = realpath(&join(&[&wdir, &rel]));
+    let shim = join(&[&wdir, "llm_harness", "sandbox.git"]);
+    makedirs(&dirname(&shim));
+    let _ = std::fs::write(&shim, format!("gitdir: {mount}/{}\n", relpath(&wdir, &common)));
+    vec!["-v".into(), format!("{common}:{mount}:ro"), "-v".into(), format!("{shim}:/work/.git:ro")]
+}
+
+pub fn sandbox_stop() {
+    docker_run(&["rm", "-f", &sandbox_name()], 60.0);
+    docker_run(&["network", "rm", &format!("{}-net", sandbox_name())], 60.0);
+}
+
+// Comment (decision): one cache volume for every project's sandbox, so a package is downloaded once per machine, never the host's own caches (a trusted chat could plant packages there that this machine's builds would then use)
+pub const SANDBOX_CACHE: &str = "llm-harness-cache";
+pub const SANDBOX_CACHE_ENV: &[(&str, &str)] = &[("NPM_CONFIG_CACHE", "/cache/npm"), ("YARN_CACHE_FOLDER", "/cache/yarn"), ("npm_config_store_dir", "/cache/pnpm"), ("BUN_INSTALL_CACHE_DIR", "/cache/bun"), ("PIP_CACHE_DIR", "/cache/pip"), ("UV_CACHE_DIR", "/cache/uv"), ("POETRY_CACHE_DIR", "/cache/poetry"), ("NUGET_PACKAGES", "/cache/nuget"), ("GOMODCACHE", "/cache/go/mod"), ("COMPOSER_CACHE_DIR", "/cache/composer"), ("BUNDLE_PATH", "/cache/bundle"), ("PUB_CACHE", "/cache/pub"), ("HEX_HOME", "/cache/hex"), ("GRADLE_USER_HOME", "/cache/gradle"), ("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2")];
+
+/// The project's dependency folders that get their own volume in the sandbox.
+pub fn sandbox_dep_dirs(root: &str) -> Vec<String> {
+    let have = |names: &[&str]| names.iter().any(|n| isfile(&join(&[root, n])));
+    let mut out = vec![];
+    if have(&["package.json"]) {
+        out.push("node_modules".to_string());
+    }
+    if have(&["pyproject.toml", "requirements.txt", "requirements-dev.txt", "Pipfile"]) {
+        out.push(".venv".to_string());
+    }
+    out
+}
+
+// Comment (decision): only a dependency install or uninstall, as the whole @RUN, gets the network; everything else a trusted chat runs in its sandbox stays offline
+pub static DEPENDENCY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^\s*(?:",
+        r"(?:npm|pnpm|yarn|bun)(?:\s+-\S+)*\s+(?:ci|i|install|add|remove|rm|uninstall|un|update|up|upgrade)\b|yarn\s*$",
+        r"|deno\s+(?:install|add|remove|cache)\b",
+        r"|(?:pip3?|(?:python3?|py)\s+-m\s+pip)\s+(?:install|uninstall|download)\b",
+        r"|uv\s+(?:sync|add|remove|lock|pip\s+(?:install|uninstall))\b|poetry\s+(?:install|add|remove|update|lock)\b|pipenv\s+(?:install|uninstall|sync)\b",
+        r"|dotnet\s+(?:restore\b|tool\s+restore\b|(?:add|remove)\s+(?:\S+\s+)?package\b)",
+        r"|cargo\s+(?:fetch|add|remove|update|generate-lockfile)\b|go\s+(?:mod\s+(?:download|tidy)|get)\b",
+        r"|bundle\s+(?:install|add|remove|update)\b|gem\s+(?:install|uninstall)\b|composer\s+(?:install|require|remove|update)\b",
+        r"|(?:dart|flutter)\s+pub\s+(?:get|add|remove|upgrade)\b|mix\s+deps\.(?:get|update)\b",
+        r"|mvn\s+(?:-\S+\s+)*dependency:(?:go-offline|resolve)\b|swift\s+package\s+(?:resolve|update)\b",
+        r")"
+    ))
+    .unwrap()
+});
+
+/// True for an @RUN that is one dependency install or uninstall with no shell operators.
+pub fn dependency_command(cmd: &str) -> bool {
+    static OPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[|&;<>`\r\n]|\$\(").unwrap());
+    !OPS.is_match(cmd) && DEPENDENCY_RE.is_match(cmd)
+}
+
+/// Join (on) or leave Docker's bridge network for the sandbox container. -> (done, docker's output).
+pub fn sandbox_network(sb: &Value, on: bool) -> (bool, String) {
+    let c = vtext(vget(sb, "container"));
+    let mut a = vec!["network", if on { "connect" } else { "disconnect" }];
+    if !on {
+        a.push("-f");
+    }
+    a.extend(["bridge", c.as_str()]);
+    let (code, out) = docker_run(&a, 60.0);
+    (code == Some(0), out)
+}
+
+fn tail200(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    c[c.len().saturating_sub(200)..].iter().collect()
+}
+
+/// The docker command that runs one trusted @RUN inside the sandbox. -> (args, ""), or (None, why) when the sandbox cannot run.
+pub fn sandbox_args(sb: &Value, cmd: &str, timeout: Option<f64>) -> (Option<Vec<String>>, String) {
+    let container = vtext(vget(sb, "container"));
+    let state = "{{.State.Running}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}";
+    let (mut code, mut out) = docker_run(&["inspect", "-f", state, &container], 30.0);
+    if code != Some(0) {
+        // Comment (constraint): a chat's tool call has its own time limit, so the wait for Docker Desktop here is shorter than when the user switches trust on
+        let (up, why) = docker_up(90.0);
+        if !up {
+            return (None, format!("Docker is not running and could not be started ({why}); if Docker Desktop is starting, send the script again once it is up"));
+        }
+        (code, out) = docker_run(&["inspect", "-f", state, &container], 30.0);
+    }
+    let _ = code;
+    // Comment (invariant): a run cut off during a dependency install can leave the container on the bridge network, so it leaves it before anything else runs; if it cannot, nothing runs
+    if out.split_whitespace().skip(1).any(|w| w == "bridge") {
+        let (done, why) = sandbox_network(sb, false);
+        if !done {
+            return (None, format!("its container is still on the network from an earlier install and could not leave it ({})", tail200(&why)));
+        }
+    }
+    if out.split_whitespace().next().unwrap_or("") != "true" {
+        let (code, o) = docker_run(&["start", &container], 120.0);
+        if code != Some(0) {
+            return (None, format!("its container is not running and could not start ({})", tail200(&o)));
+        }
+    }
+    // Comment (decision): the container has no git config of its own, so every commit a test or build makes there failed with 'unable to auto-detect email address'; it gets the user's name and email from this machine's git config
+    let mut ident: Vec<String> = vec![];
+    for (part, conf) in [("NAME", "user.name"), ("EMAIL", "user.email")] {
+        let value = run_git(&["config", conf]).1.trim().to_string();
+        if !value.is_empty() {
+            ident.extend(["-e".to_string(), format!("GIT_AUTHOR_{part}={value}"), "-e".into(), format!("GIT_COMMITTER_{part}={value}")]);
+        }
+    }
+    // Comment (workaround): Windows git writes CRLF on checkout because of core.autocrlf in the user's global config, which the container does not have, so its git listed every CRLF file as changed (218 in this repository, swarm worker smoke3, 2026-12-08); it gets autocrlf=input, which compares a CRLF file as its LF form and never writes CRLF itself
+    if ["true", "input"].contains(&run_git(&["config", "core.autocrlf"]).1.trim().to_lowercase().as_str()) {
+        ident.extend(["-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=core.autocrlf", "-e", "GIT_CONFIG_VALUE_0=input"].map(String::from));
+    }
+    let t = timeout.filter(|t| *t != 0.0).unwrap_or(3600.0) as i64;
+    let mut args: Vec<String> = vec!["docker".into(), "exec".into(), "-w".into(), "/work".into()];
+    args.extend(ident);
+    args.extend([container, "timeout".into(), t.to_string(), "sh".into(), "-c".into(), cmd.to_string()]);
+    (Some(args), String::new())
+}
+
+/// Whether Docker answers; when it does not and Docker Desktop is installed, start it and wait up to wait seconds. -> (True, "") or (False, why).
+pub fn docker_up(wait: f64) -> (bool, String) {
+    let (code, out) = docker_run(&["info", "--format", "{{.ServerVersion}}"], 30.0);
+    if code == Some(0) {
+        return (true, String::new());
+    }
+    if wait <= 0.0 || !docker_desktop_launch() {
+        let t = tail200(&out);
+        return (false, if t.is_empty() { "docker did not answer".into() } else { t });
+    }
+    println!("  Docker Desktop was not running: started it, waiting up to {}s for it to come up...", wait as i64);
+    let end = now() + wait;
+    while now() < end {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        if docker_run(&["info", "--format", "{{.ServerVersion}}"], 30.0).0 == Some(0) {
+            println!("  Docker Desktop is up.");
+            return (true, String::new());
+        }
+    }
+    (false, format!("Docker Desktop was started but did not come up within {}s", wait as i64))
+}
+
+/// Docker Desktop's program on Windows: three folders above docker.exe on PATH, else under Program Files. -> its path, or None.
+pub fn docker_desktop_exe() -> Option<String> {
+    let mut cands: Vec<String> = vec![];
+    if let Some(d) = which("docker") {
+        cands.push(join(&[&dirname(&dirname(&dirname(&realpath(&d)))), "Docker Desktop.exe"]));
+    }
+    for v in ["ProgramFiles", "ProgramW6432"] {
+        if let Some(b) = env(v).filter(|b| !b.is_empty()) {
+            cands.push(join(&[&b, "Docker", "Docker", "Docker Desktop.exe"]));
+        }
+    }
+    cands.into_iter().find(|c| isfile(c))
+}
+
+/// Start Docker Desktop detached (Windows: its program; macOS: open -a Docker). -> True when it was launched.
+pub fn docker_desktop_launch() -> bool {
+    if cfg!(target_os = "macos") {
+        return run_timeout(Command::new("open").args(["-a", "Docker"]).stdin(Stdio::null()).stderr(Stdio::null()), 30.0).map(|(s, _)| s.success()).unwrap_or(false);
+    }
+    let Some(exe) = (if cfg!(windows) { docker_desktop_exe() } else { None }) else { return false };
+    // Comment (constraint): detached and in its own process group, so Docker Desktop keeps running after this harness run ends and a Ctrl+C at the terminal does not reach it
+    let mut c = Command::new(exe);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x00000008 | 0x00000200);
+    }
+    c.spawn().is_ok()
+}
+
+/// Whether a person runs this setup at a terminal: not --install-only, and both stdin and stdout are a console.
+pub fn setup_interactive() -> bool {
+    // Comment (decision): stdout too, 2026-12-12: an install whose output is captured (a keep's install in the desk tab) cannot show its questions, yet used up the ask-once marks, so the owner's next update at the terminal offered nothing
+    env("LLM_INSTALL_ONLY").as_deref() != Some("1") && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// A yes/no question to the person running setup; no console to answer is a no.
+pub fn setup_ask(question: &str) -> bool {
+    // Comment (workaround): the prompt goes to stdout, since at a console input() writes it to stderr and run.cmd and run.sh send setup's stderr to nul
+    print!("  {question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => false,
+        Ok(_) => line.trim().to_lowercase() == "y",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_bits() {
+        assert!(dependency_command("npm ci") && dependency_command("  pip install -r req.txt") && dependency_command("yarn") && dependency_command("cargo fetch"));
+        assert!(!dependency_command("npm ci && rm -rf /") && !dependency_command("npm test") && !dependency_command("echo $(id)"));
+        assert_eq!(relpath("/a/b/c", "/a/x"), "../b/c");
+        assert_eq!(relpath("/a", "/a"), ".");
+        let d = std::env::temp_dir().join(format!("r3sb-{}", super::super::util::uuid4_hex()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("package.json"), "{}").unwrap();
+        std::fs::write(d.join("x.txt"), "").unwrap();
+        let root = d.to_string_lossy().into_owned();
+        assert_eq!(sandbox_dep_dirs(&root), vec!["node_modules"]);
+        let mut miss = sandbox_mount_missing(&root, "package.json");
+        miss.sort();
+        assert_eq!(miss, vec!["x.txt"]);
+        assert!(sandbox_git_mounts(&root, None).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
