@@ -579,6 +579,38 @@ fn knowledge() {
     assert!(names.iter().any(|n| n == "starter.txt") && strict.is_empty(), "the starter entries have every field and one confidence tag: {strict:?}");
 }
 
+/// tests/menu_fallbacks_test.py (in-process half): paste mode takes the script out of a copied PowerShell command or bash heredoc, a bare script as it is, and refuses text with no @WORKSPACE line
+#[test]
+fn menu_fallbacks() {
+    use crate::engine::r4b::home::clipboard_script;
+    let body = "@SESSION a | b\n@WORKSPACE D:\\x\n@PROBE /a.py | Lines | 1-2\n";
+    let ps = format!("@'\r\n{}'@ | python 'C:\\h\\harness.py'\r\n", body.replace('\n', "\r\n"));
+    assert_eq!(clipboard_script(&ps).replace('\r', ""), body, "a copied PowerShell command gives the script between the here-string marks");
+    let sh = format!("python3 ~/.llm_harness/harness.py <<'EOF'\n{body}EOF\n");
+    assert_eq!(clipboard_script(&sh), body, "a copied bash heredoc gives the script inside it");
+    assert_eq!(clipboard_script(body), body, "a bare script is taken as it is");
+    assert_eq!(clipboard_script("hello\nworld"), "", "text with no @WORKSPACE line is refused");
+}
+
+/// tests/portable_session_owner_test.py (in-process half): a session with no owner matches anyone, an owner matches case-insensitively, and the machine id needs no variable
+#[test]
+fn portable_session_owner() {
+    use crate::engine::r2::sessions::{session_machine_id, session_owned_by_me};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(session_owned_by_me(&serde_json::json!({"aim": "old", "unclaimed": true}), Some("bob")), "legacy session without owner matches any user");
+    let owned = serde_json::json!({"owner": "Vipxpert"});
+    assert!(session_owned_by_me(&owned, Some("vipxpert")) && !session_owned_by_me(&owned, Some("bob")), "owned session matches same user case-insensitively and rejects others");
+    let old = std::env::var("LLM_HARNESS_MACHINE").ok();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_MACHINE") };
+    let got = session_machine_id();
+    if let Some(v) = old {
+        #[allow(unused_unsafe)]
+        unsafe { std::env::set_var("LLM_HARNESS_MACHINE", v) };
+    }
+    assert!(!got.is_empty(), "session_machine_id() works without LLM_HARNESS_MACHINE");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {

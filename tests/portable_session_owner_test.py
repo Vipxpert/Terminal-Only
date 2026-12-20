@@ -1,9 +1,9 @@
-# /llm_harness/tests/portable_session_owner_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/portable_session_owner_test.py
 """User-owned portable session manifests: @UNCLAIM/@SPLIT write .llm_harness/sessions/<name>.json keyed by user (owner) without machine-local locks; another machine for the same user sees and claims the session with a MOVED MACHINE notice; another user does not get it auto-offered as UNCLAIMED; @SESSION_END removes it."""
 import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.join(REPO, "harness.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
 RESULTS = []
 
 
@@ -15,6 +15,12 @@ def check(name, ok, detail=""):
 
 
 def run_inproc(hh, ws, script="", env_extra=None, argv=None):
+    if hh is None:
+        env = dict((k, v) for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE")))
+        env["LLM_HARNESS_FETCH"] = "off"
+        env.update(env_extra or {})
+        p = subprocess.run([sys.executable, HARNESS] + list(argv or []), input=script.encode("utf-8"), cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
+        return p.stdout.decode("utf-8", "replace").replace("\r", "")
     old_cwd = os.getcwd()
     old_env = dict(os.environ)
     old_stdin = sys.stdin
@@ -45,7 +51,11 @@ def run_inproc(hh, ws, script="", env_extra=None, argv=None):
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec.loader.exec_module(hh)
+    except ImportError:
+        hh = None
+        print("SKIP portable_session_owner in-process checks (the Rust test suite_ports::portable_session_owner has them); the rest runs the engine as a process")
 
     with tempfile.TemporaryDirectory() as ws:
         subprocess.run(["git", "init", "-b", "main"], cwd=ws, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -54,7 +64,10 @@ def main():
         with open(os.path.join(ws, "app.py"), "w", encoding="utf-8") as f:
             f.write("print('hi')\n")
         with open(os.path.join(ws, ".gitignore"), "w", encoding="utf-8") as f:
-            f.write(hh.GITIGNORE_DEFAULT)
+            f.write(hh.GITIGNORE_DEFAULT if hh is not None else "")
+        if hh is None:
+            os.remove(os.path.join(ws, ".gitignore"))
+            run_inproc(None, ws, "@WORKSPACE %s\n@LIST_DIR /\n" % ws)
         subprocess.run(["git", "add", "."], cwd=ws, check=True)
         subprocess.run(["git", "commit", "-m", "init"], cwd=ws, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -118,6 +131,8 @@ def main():
         check("@SESSION_END removes the portable manifest", not os.path.isfile(mp), out_end[:1500])
 
         # 7) Legacy session without owner stays claimable by any user
+        if hh is None:
+            return 0 if all(RESULTS) else 1
         check("legacy session without owner matches any user",
               hh.session_owned_by_me({"aim": "old", "unclaimed": True}, me_owner="bob") is True)
         check("owned session matches same user case-insensitively and rejects others",
