@@ -69,3 +69,7 @@ pub mod refs;
 pub use refs::*;
 pub mod verdicts;
 pub use verdicts::*;
+pub mod probe;
+pub use probe::*;
+pub mod tee;
+pub use tee::*;

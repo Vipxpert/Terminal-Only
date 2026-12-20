@@ -236,10 +236,7 @@ pub fn ask_key(_prompt: &str, _keys: &str) -> Option<String> {
     unimplemented!("PORT-STUB r3 ask_key")
 }
 
-// Comment: harness.py L6525 OutputTee.text (r1, until ported); None when stdout is not the tee
-pub fn stdout_text() -> Option<String> {
-    unimplemented!("PORT-STUB r1 OutputTee.text")
-}
+pub use super::tee::stdout_text;
 
 // Comment: the RUN_WORKSPACE global, set at run time (Python reads it with globals().get)
 pub static RUN_WORKSPACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);

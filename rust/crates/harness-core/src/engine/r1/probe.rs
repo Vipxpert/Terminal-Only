@@ -1,0 +1,162 @@
+// /port-r1/rust/crates/harness-core/src/engine/r1/probe.rs
+//! harness.py L6405-6503: @PROBE /file | <mode> | <target> (run_probe).
+
+use super::consts::PROBE_CAP;
+use super::header::{ensure_line1_header, is_tree_file};
+use super::io::{read_text, safe_rel};
+use super::pyos::os_path_isfile;
+use super::refs::{note_inspection, refs_in_scope, FRAGMENT_LINES, WHOLE_CAP};
+use super::scope::resolve_scope;
+use super::search::split_verdict_filter;
+use super::stubs::print;
+use super::tree::{print_toc, probe_tree, tree_branch_skeleton, tree_find_file};
+use super::tree_check::{check_tree, check_unused};
+use super::tree_sync::tree_sync_branch;
+use regex::Regex;
+use std::sync::LazyLock;
+
+static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([0-9]+)\s*-\s*([0-9]+)$").unwrap());
+static PLUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\+([0-9]+)$").unwrap());
+static MINUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-([0-9]+)$").unwrap());
+static ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([0-9]+)$").unwrap());
+
+fn num(s: &str) -> i64 {
+    s.parse::<i64>().unwrap_or(i64::MAX / 4)
+}
+
+/// "\n".join(lines[a:b]) with Python's slice clamping.
+pub fn line_slice(lines: &[String], a: i64, b: i64) -> String {
+    let n = lines.len() as i64;
+    let (a, b) = (a.clamp(0, n), b.clamp(0, n));
+    if a >= b { String::new() } else { lines[a as usize..b as usize].join("\n") }
+}
+
+fn read_or_raise(rel: &str) -> String {
+    read_text(rel).unwrap_or_else(|e| panic!("OSError: {}: {}", rel, e))
+}
+
+pub fn run_probe(spec: &str) {
+    let parts: Vec<String> = spec.split('|').map(|p| p.trim().to_string()).collect();
+    let mode = parts.get(1).map_or(String::new(), |m| m.to_lowercase());
+    let target = parts.get(2).cloned().unwrap_or_default();
+    let Some(rel) = safe_rel(&parts[0], false).filter(|r| os_path_isfile(r)) else {
+        print(&format!("\n=== FILE: /{} (NOT FOUND) ===", parts[0].trim_start_matches('/')));
+        return;
+    };
+    let text = read_or_raise(&rel);
+    let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+    if lines.last().map_or(false, |l| l.is_empty()) {
+        lines.pop();
+    }
+    let tot = lines.len() as i64;
+    print(&format!("\n=== FILE: /{} (Total: {}L | Line-1 Header: {}) ===", rel, tot, ensure_line1_header(&rel, &text).1));
+    let range_src = if target.is_empty() { parts.get(1).cloned().unwrap_or_default() } else { target.clone() };
+    let m = RANGE.captures(&range_src);
+    let rel_spec = parts.get(3).map_or(String::new(), |s| s.trim().to_string());
+    if mode == "toc" {
+        print(&format!("--- [On-Disk Lines 1-{} of {} | Signature TOC] ---", tot, tot));
+        print_toc(&lines, &rel);
+    } else if mode == "tree" {
+        if !is_tree_file(&rel) {
+            let tf = if target.is_empty() { tree_find_file(&rel) } else { None };
+            if let Some(tf) = tf {
+                let tree_lines: Vec<String> = read_or_raise(&tf).split('\n').map(String::from).collect();
+                let (_merged, added, preserved, unmatched, err) = tree_sync_branch(&tree_lines, &rel, &lines, false, None);
+                if err.map_or(true, |e| e.is_empty()) {
+                    print(&format!("--- [Tree merge preview for /{} against /{} (+{} added, {} preserved, {} unmatched kept)] ---", rel, tf, added.len(), preserved, unmatched.len()));
+                    print(&tree_branch_skeleton(&rel, &lines, &target).join("\n"));
+                    for u in &unmatched {
+                        print(&format!("  {}", u));
+                    }
+                    print(&format!("  -> apply programmatically with: @TREE sync /{}", rel));
+                } else {
+                    print(&format!("--- [Tree skeleton from /{}] ---", rel));
+                    print(&tree_branch_skeleton(&rel, &lines, &target).join("\n"));
+                }
+            } else {
+                print(&format!("--- [Tree skeleton from /{}{}] ---", rel, if target.is_empty() { String::new() } else { format!(" | Scope: {}", target) }));
+                print(&tree_branch_skeleton(&rel, &lines, &target).join("\n"));
+            }
+        } else {
+            let extra = &parts[parts.len().min(3)..];
+            let depth = extra.iter().find(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit())).map_or(2, |x| x.parse().unwrap_or(2));
+            let vf = extra.iter().find_map(|x| split_verdict_filter(&format!("| {}", x)).1);
+            probe_tree(&lines, &target, depth, vf.as_ref());
+        }
+    } else if mode == "check" {
+        check_tree(&rel, &lines, &target);
+    } else if mode == "unused" {
+        check_unused(&rel, &lines);
+    } else if mode == "refs" {
+        refs_in_scope(&rel, &lines, Some(&target));
+    } else if mode == "lines" && matches!(target.to_lowercase().as_str(), "all" | "whole") {
+        if tot > WHOLE_CAP as i64 {
+            print(&format!("--- [WHOLE READ REFUSED: {} lines is over {}; read what you work against with Scope or Lines | a-b] ---", tot, WHOLE_CAP));
+            return;
+        }
+        print(&format!("--- [On-Disk Lines 1-{} of {} | whole file] ---", tot, tot));
+        print(&lines.join("\n"));
+        note_inspection(&rel, &lines, 0, tot as usize);
+    } else if let Some(m) = m {
+        let (a, b) = (num(&m[1]).max(1), num(&m[2]).min(tot));
+        print(&format!("--- [On-Disk Lines {}-{} of {}] ---", a, b, tot));
+        print(&line_slice(&lines, a - 1, b));
+        note_inspection(&rel, &lines, (a - 1) as usize, b.max(0) as usize);
+    } else if (mode == "scope" || mode == "lines") && ONE.is_match(&target) {
+        // Comment (decision): a chat that knows a line number (from @GREP or an error) wrote Scope | 160 | +20 and got the signature list instead; a bare number is read as a line here, while @HUNK scopes still treat a number as anchor text
+        let a0 = tot.min(num(&target)).max(1);
+        let (a, b) = match MINUS.captures(&rel_spec) {
+            Some(mb) => ((a0 - num(&mb[1]) + 1).max(1), a0),
+            None => {
+                let n = PLUS.captures(&rel_spec).map_or(40, |mt| num(&mt[1]).max(1));
+                (a0, tot.min(a0 + n - 1))
+            }
+        };
+        let b = b.min(a + PROBE_CAP as i64 - 1);
+        print(&format!("--- [On-Disk Lines {}-{} of {} | from line {}{}] ---", a, b, tot, a0, if rel_spec.is_empty() { String::new() } else { format!(" ({})", rel_spec) }));
+        print(&line_slice(&lines, a - 1, b));
+        note_inspection(&rel, &lines, (a - 1) as usize, b.max(0) as usize);
+    } else {
+        let (lo, hi, note) = resolve_scope(&rel, &lines, Some(&target));
+        if let Some(note) = note.filter(|n| !n.is_empty()) {
+            print(&format!("--- [SCOPE NOT RESOLVED: {} | Signature TOC shown instead] ---", note));
+            print_toc(&lines, &rel);
+            return;
+        }
+        let (lo, hi) = (lo as i64, (hi as i64).min(tot));
+        let (mut s_lo, mut s_hi, mut applied) = (lo, hi, String::new());
+        if !rel_spec.is_empty() {
+            if let Some(t) = PLUS.captures(&rel_spec) {
+                s_hi = hi.min(lo + num(&t[1]).max(1));
+                applied = rel_spec.clone();
+            } else if let Some(t) = MINUS.captures(&rel_spec) {
+                s_lo = lo.max(hi - num(&t[1]));
+                applied = rel_spec.clone();
+            } else if let Some(t) = RANGE.captures(&rel_spec) {
+                let (a, b) = (num(&t[1]).max(1), num(&t[2]));
+                s_lo = hi.min(lo + a - 1);
+                s_hi = hi.min(lo + a.max(b));
+                applied = format!("{}-{}", a, a.max(b));
+            } else if let Some(t) = ONE.captures(&rel_spec) {
+                let a = num(&t[1]).max(1);
+                s_lo = hi.min(lo + a - 1);
+                s_hi = hi.min(lo + a);
+                applied = a.to_string();
+            }
+        }
+        let cut = s_hi.min(s_lo + PROBE_CAP as i64);
+        // Comment (decision): "continue with Lines" led chats to read a small file in slices across prompts; a file small enough to hold whole is pointed to the whole read instead
+        let more = if cut >= s_hi {
+            String::new()
+        } else if tot <= FRAGMENT_LINES as i64 {
+            format!(" | TRUNCATED at {}L: the file is {}L, read it whole with Lines | all", PROBE_CAP, tot)
+        } else {
+            format!(" | TRUNCATED at {}L: continue with Lines {}-{}", PROBE_CAP, cut + 1, s_hi)
+        };
+        let tl = if target.is_empty() { "TOP" } else { target.as_str() };
+        let scope_label = if applied.is_empty() { tl.to_string() } else { format!("{} ({})", tl, applied) };
+        print(&format!("--- [On-Disk Lines {}-{} of {} | Scope: {}{}] ---", s_lo + 1, cut, tot, scope_label, more));
+        print(&line_slice(&lines, s_lo, cut));
+        note_inspection(&rel, &lines, s_lo.max(0) as usize, cut.max(0) as usize);
+    }
+}
