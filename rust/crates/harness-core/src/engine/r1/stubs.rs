@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/stubs.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/stubs.rs
 //! Functions and globals of other ranges that r1 calls before they are ported (docs/port-engine.md rule 5); the leader
 //! removes these when the ranges merge.
 
@@ -138,8 +138,15 @@ pub use super::refs::print_call_sites;
 
 pub use super::verdicts::show_verdicts_for;
 
+#[cfg(test)]
+pub static TEST_TRUSTED_SANDBOX: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
 // Comment: TRUSTED.get("sandbox"): the Docker sandbox a trusted chat's @RUN goes into (TRUSTED is a dict set at run time)
 pub fn trusted_sandbox() -> Option<Value> {
+    #[cfg(test)]
+    if let Some(sb) = TEST_TRUSTED_SANDBOX.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Some(sb);
+    }
     crate::engine::r4b::mainrun::TRUSTED.lock().unwrap().get("sandbox").cloned()
 }
 
