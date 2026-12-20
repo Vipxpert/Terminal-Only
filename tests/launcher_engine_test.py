@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/launcher_engine_test.py
+# /llm_harness/tests/launcher_engine_test.py
 """Launcher engine switch test: an installed launcher runs harness.py until '--engine rust' switches it to bin/llm_harness_engine, passes the arguments, stdin and its own path (LLM_HARNESS_SELF) on, and '--engine python' switches back; the switch refuses an engine that is not installed."""
 import os, shutil, subprocess, sys, tempfile
 
@@ -46,9 +46,11 @@ def main():
     check("a script goes to the engine with stdin, the launcher's own path and the harness code beside it, and its exit code comes back", code == 7 and ("self=%s code=%s args=" % (launcher, os.path.join(inst, "harness_core.py"))) in out and "piped-in" in out, out)
     code, out = run("--engine")
     check("a run with arguments stays on harness.py for now", "FAKE ENGINE" not in out and "engine: rust" in out, out)
-    env["LLM_HARNESS_ENGINE_ARGS"] = "1"
     code, out = run("--new-turn", "x")
-    check("LLM_HARNESS_ENGINE_ARGS=1 sends the arguments on too", code == 7 and "args=--new-turn x" in out, out)
+    check("a run with arguments goes to the engine too", code == 7 and "args=--new-turn x" in out, out)
+    env["LLM_HARNESS_ENGINE_ARGS"] = "0"
+    code, out = run("--new-turn", "x")
+    check("LLM_HARNESS_ENGINE_ARGS=0 keeps a run with arguments on harness.py", "FAKE ENGINE" not in out, out)
     del env["LLM_HARNESS_ENGINE_ARGS"]
     env["LLM_HARNESS_ENGINE"] = "python"
     code, out = run(data=b"")

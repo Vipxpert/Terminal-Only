@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(engine): with the Rust engine switched on, the launcher sends runs with arguments (the desk, the menu, hooks, --trust and the other terminal commands) to it as well; LLM_HARNESS_ENGINE_ARGS=0 keeps them on harness.py while that copy is still installed.
+
 - fix(header): a git worktree writes the main checkout's name into line-1 headers, not its own folder name, so branches from different worktrees no longer conflict on line 1 of shared files.
 
 - feat(trust): a trusted chat runs '@GIT_MERGE <branch>' itself when the branch merges with no conflict (the merged commits show in the next --trust review); a conflicting merge still waits for the user.

@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/harness_launcher.py
+# /llm_harness/harness_launcher.py
 """llm_harness launcher. Setup installs this file as harness.py and the real harness (the repository's harness.py) beside it as harness_core.py. Python compiles the script it is asked to run on every run, about a third of a harness run for a file this size, while it loads an already compiled one in milliseconds; so this launcher keeps the compiled harness in __pycache__, keyed by a hash of the harness's bytes and Python's bytecode version (never the file's time or size, so every edit is seen), and runs it in this file's own globals, so the harness still sees itself as harness.py and every caller (the pasted command, a hook, an importer) works unchanged. Any trouble with the cache falls back to compiling, and a missing harness is said plainly."""
 import os, sys
 
@@ -97,8 +97,8 @@ def _run_engine():
         sys.exit(0)
     if _engine_switch(here) != "rust" or not os.path.isfile(exe):
         return
-    # Comment (decision): the suites prove the engine on scripts piped in; the terminal parts (the desk, the menu, hooks and other switches) have not run on Windows yet, so a run with arguments stays on harness.py until LLM_HARNESS_ENGINE_ARGS=1 or a later change says otherwise
-    if sys.argv[1:] and os.environ.get("LLM_HARNESS_ENGINE_ARGS") != "1":
+    # Comment (decision): owner 2026-12-21: every suite passes on the engine, so the terminal parts (the desk, the menu, hooks and other switches) run on it too, on the way to archiving harness.py; LLM_HARNESS_ENGINE_ARGS=0 keeps a run with arguments on harness.py while that copy is still installed
+    if sys.argv[1:] and os.environ.get("LLM_HARNESS_ENGINE_ARGS") == "0":
         return
     # Comment (invariant): LLM_HARNESS_SELF names this launcher, so the engine finds workflow_commands.txt, playbooks and knowledge beside it and its guards see a path ending in harness.py, as with Python
     core = os.path.join(here, "harness_core.py")
