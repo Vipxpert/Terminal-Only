@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-static SERIAL: Mutex<()> = Mutex::new(());
+// Comment (constraint): every suite port module takes the one lock in suite_ports, since cargo runs the modules' tests in parallel and they all change process-wide env vars
+use super::suite_ports::SERIAL;
 
 fn fresh_dir(prefix: &str) -> PathBuf {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
