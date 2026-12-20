@@ -415,8 +415,17 @@ pub fn setup_interactive() -> bool {
     env("LLM_INSTALL_ONLY").as_deref() != Some("1") && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+#[cfg(test)]
+pub type SetupAskHook = Box<dyn FnMut(&str) -> bool + Send>;
+#[cfg(test)]
+pub static TEST_SETUP_ASK: std::sync::Mutex<Option<SetupAskHook>> = std::sync::Mutex::new(None);
+
 /// A yes/no question to the person running setup; no console to answer is a no.
 pub fn setup_ask(question: &str) -> bool {
+    #[cfg(test)]
+    if let Some(f) = TEST_SETUP_ASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(question);
+    }
     // Comment (workaround): the prompt goes to stdout, since at a console input() writes it to stderr and run.cmd and run.sh send setup's stderr to nul
     print!("  {question} [y/N] ");
     let _ = std::io::stdout().flush();

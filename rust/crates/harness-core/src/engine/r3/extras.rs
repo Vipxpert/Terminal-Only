@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/extras.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/extras.rs
 // harness.py 19085-19354: agy's sandbox Allow rules, setup's optional tools (swarm hosts offer, the o menu, the full/minimal profile, setup_extras), Pygments, the system drive's free space, and installing / starting Docker.
 
 use super::stubs::*;
@@ -154,6 +154,19 @@ pub fn setup_tools_menu() -> Option<String> {
     cur
 }
 
+#[cfg(test)]
+pub static TEST_SETUP_PROFILE_INPUT: std::sync::Mutex<Option<Box<dyn FnMut() -> String + Send>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_ENSURE_DOCKER: std::sync::Mutex<Option<Box<dyn FnMut(f64) -> Option<String> + Send>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_OFFER_CLAUDE_CLI: std::sync::Mutex<Option<Box<dyn FnMut(bool) + Send>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_OFFER_SWARM_HOSTS: std::sync::Mutex<Option<Box<dyn FnMut(bool) + Send>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_PYGMENTS_READY: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_PYGMENTS_INSTALL: std::sync::Mutex<Option<Box<dyn FnMut() -> String + Send>>> = std::sync::Mutex::new(None);
+
 /// How setup treats the optional tools: "full", "minimal", or "existing" (an install from before this choice, or no one to ask). A fresh install asks once and remembers the answer.
 pub fn setup_profile() -> String {
     // Comment (decision): the owner wanted a fresh install to choose between installing the whole suite now and installing each tool on first need, and the update flow left as it was (2026-12-10)
@@ -165,9 +178,19 @@ pub fn setup_profile() -> String {
     if Path::new(&join(&[&home_dir(), "harness.py"])).exists() || !setup_interactive() {
         return "existing".into();
     }
-    print!("  Optional tools: Docker Desktop (the sandbox trusted chats test in), the Claude Code command-line program (swarm workers, conformance runs) and Pygments (code colours in the desk tab).\n  f = install them all now (full), m = offer each one only when something first needs it (minimal) [f/M] ");
-    let mut line = String::new();
-    let answer = match std::io::stdin().read_line(&mut line) { Ok(0) | Err(_) => String::new(), Ok(_) => line.trim().to_lowercase() };
+    let answer = {
+        #[cfg(test)]
+        let hooked = TEST_SETUP_PROFILE_INPUT.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|f| f().trim().to_lowercase());
+        #[cfg(not(test))]
+        let hooked: Option<String> = None;
+        if let Some(a) = hooked {
+            a
+        } else {
+            print!("  Optional tools: Docker Desktop (the sandbox trusted chats test in), the Claude Code command-line program (swarm workers, conformance runs) and Pygments (code colours in the desk tab).\n  f = install them all now (full), m = offer each one only when something first needs it (minimal) [f/M] ");
+            let mut line = String::new();
+            match std::io::stdin().read_line(&mut line) { Ok(0) | Err(_) => String::new(), Ok(_) => line.trim().to_lowercase() }
+        }
+    };
     let profile = if answer.starts_with('f') { "full" } else { "minimal" };
     makedirs(&home_dir());
     let _ = save_json(Path::new(&mark), &json!({"profile": profile, "at": now()}));
@@ -178,18 +201,50 @@ pub fn setup_profile() -> String {
 pub fn setup_extras() -> String {
     let profile = setup_profile();
     if profile == "minimal" {
-        println!("  minimal install: Docker Desktop is offered when you first trust a chat with a sandbox, the Claude Code program when a conformance run needs it, and Pygments when the desk tab first opens");
+        crate::engine::common::print("  minimal install: Docker Desktop is offered when you first trust a chat with a sandbox, the Claude Code program when a conformance run needs it, and Pygments when the desk tab first opens");
         return profile;
     }
-    if let Some(w) = ensure_docker(180.0) {
-        println!("WARNING: {w} (the --sandbox option and its tests need Docker)");
+    let docker_warn = {
+        #[cfg(test)]
+        let h = TEST_ENSURE_DOCKER.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|f| f(180.0));
+        #[cfg(not(test))]
+        let h: Option<Option<String>> = None;
+        match h { Some(r) => r, None => ensure_docker(180.0) }
+    };
+    if let Some(w) = docker_warn {
+        crate::engine::common::print(&format!("WARNING: {w} (the --sandbox option and its tests need Docker)"));
     }
-    offer_claude_cli(profile == "full");
-    offer_swarm_hosts(false);
-    if profile == "full" && setup_interactive() && !pygments_ready() {
-        let err = pygments_install();
+    #[cfg(test)]
+    let claude_hooked = TEST_OFFER_CLAUDE_CLI.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|f| f(profile == "full")).is_some();
+    #[cfg(not(test))]
+    let claude_hooked = false;
+    if !claude_hooked {
+        offer_claude_cli(profile == "full");
+    }
+    #[cfg(test)]
+    let swarm_hooked = TEST_OFFER_SWARM_HOSTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|f| f(false)).is_some();
+    #[cfg(not(test))]
+    let swarm_hooked = false;
+    if !swarm_hooked {
+        offer_swarm_hosts(false);
+    }
+    let pyg_ready = {
+        #[cfg(test)]
+        let h = *TEST_PYGMENTS_READY.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(not(test))]
+        let h: Option<bool> = None;
+        h.unwrap_or_else(pygments_ready)
+    };
+    if profile == "full" && setup_interactive() && !pyg_ready {
+        let err = {
+            #[cfg(test)]
+            let h = TEST_PYGMENTS_INSTALL.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|f| f());
+            #[cfg(not(test))]
+            let h: Option<String> = None;
+            h.unwrap_or_else(pygments_install)
+        };
         if !err.is_empty() {
-            println!("  WARNING: Pygments was not installed ({err}); the desk tab uses its simpler colours and offers it again");
+            crate::engine::common::print(&format!("  WARNING: Pygments was not installed ({err}); the desk tab uses its simpler colours and offers it again"));
         }
     }
     profile

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/pick.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/pick.rs
 //! harness.py L3787-3920: @GIT_PICK, commits copied onto another branch in a temporary worktree, checked, then pushed.
 
 use super::ci::ci_wait;
@@ -37,6 +37,15 @@ fn bad_ref(s: &str) -> bool {
     !REF_OK.is_match(s) || s.starts_with('-') || s.contains("..")
 }
 
+#[cfg(test)]
+pub type DeskSendCmdHook = Box<dyn FnMut(&Value, &str) -> bool + Send>;
+#[cfg(test)]
+pub type PickOntoHook = Box<dyn FnMut(&str, &[String], bool) -> bool + Send>;
+#[cfg(test)]
+pub static TEST_DESK_SEND_CMD: std::sync::Mutex<Option<DeskSendCmdHook>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_PICK_ONTO: std::sync::Mutex<Option<PickOntoHook>> = std::sync::Mutex::new(None);
+
 /// @GIT_PICK <commit> [<commit> ...] onto <branch>: commits copied onto another branch without leaving this one. In auto-shell, or onto a protected branch, it goes to the chat's desk tab as the user's --pick; otherwise it runs here.
 pub fn git_pick_directive(p: &Value, pk: &Value) -> bool {
     // Comment (decision): a Gemini chat wanted one commit on main while another session's files sat uncommitted in the checkout, and wrote raw git (a worktree in %TEMP%, cherry-pick, push) that the run guard refuses (2026-12-10); the owner chose a directive that picks in a temporary worktree, and onto a protected branch picks and pushes on one key in the desk
@@ -47,7 +56,16 @@ pub fn git_pick_directive(p: &Value, pk: &Value) -> bool {
         return false;
     }
     if agent_mode() || pick_protected(&branch) {
-        return desk_send_cmd(&mut p.clone(), &format!("--pick {} {}", branch, commits.join(" ")));
+        let cmd = format!("--pick {} {}", branch, commits.join(" "));
+        #[cfg(test)]
+        if let Some(f) = TEST_DESK_SEND_CMD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            return f(p, &cmd);
+        }
+        return desk_send_cmd(&mut p.clone(), &cmd);
+    }
+    #[cfg(test)]
+    if let Some(f) = TEST_PICK_ONTO.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(&branch, &commits, true);
     }
     pick_onto(&branch, &commits, true)
 }
