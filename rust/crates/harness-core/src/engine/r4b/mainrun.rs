@@ -26,7 +26,8 @@ pub static TRUSTED: std::sync::LazyLock<Mutex<Value>> = std::sync::LazyLock::new
 /// RUN_WORKSPACE: the project folder this run entered (set through globals() in Python).
 pub static RUN_WORKSPACE: Mutex<String> = Mutex::new(String::new());
 /// CURRENT_RUN: '<script id>@<time>' of the running script.
-pub static CURRENT_RUN: Mutex<Option<String>> = Mutex::new(None);
+// Comment (invariant): one global for the whole engine, owned by r1::refs: a second static of the same name here was the one main set, so the read log saw no run at all, and [REVISIT], [STALE READ] and the whole-read and verdict hints never fired
+pub use crate::engine::r1::refs::CURRENT_RUN;
 /// COMMIT_RECOMMEND: a desk recommendation that waits for this script's commit (run_git_ops sends it).
 pub static COMMIT_RECOMMEND: Mutex<Option<(Value, String)>> = Mutex::new(None);
 /// HANG_WATCH: set once start_hang_watch ran for this process.

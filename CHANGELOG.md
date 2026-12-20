@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): the Rust engine keeps one record of the running script, so [REVISIT], [STALE READ] and the whole-read and verdict hints fire again on repeated reads.
+
 - fix(engine): @L1_REFRESH in the Rust engine prints the chat's reason and certainty in its COMPACTION DETECTED line, as harness.py does, instead of 'no reason/certainty specified'.
 
 - fix(engine): the Rust engine reads the compactor knowledge from the harness's own folder, so a claude.ai chat gets proof mode as with harness.py instead of anchor mode.

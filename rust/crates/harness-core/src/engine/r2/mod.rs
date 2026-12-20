@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/mod.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/mod.rs
 //! harness.py lines 6634-13263 (hold_max_s ... up to swarm_launch), ported by worker port-r2.
 //!
 //! Module globals Python reassigns at run time, first assigned in this range:
@@ -9,7 +9,8 @@ use std::sync::Mutex;
 
 pub static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub static SESSIONS_SHOWN: AtomicBool = AtomicBool::new(false);
-pub static CURRENT_PART: Mutex<Option<String>> = Mutex::new(None);
+// Comment (invariant): one global for the whole engine, owned by r1::refs, as CURRENT_RUN; two statics of one name split the writers from the readers
+pub use crate::engine::r1::refs::CURRENT_PART;
 // Comment: Python sets ENDED_HOST only through globals() in apply_scope_change; it has no module-level definition
 pub static ENDED_HOST: AtomicBool = AtomicBool::new(false);
 pub static LOCK_DEPTH: AtomicI64 = AtomicI64::new(0);
