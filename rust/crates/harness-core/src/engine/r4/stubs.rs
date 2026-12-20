@@ -262,10 +262,7 @@ pub fn session_roles(_rec: &Value, _reg: Option<&Value>, _name: Option<&str>) ->
     unimplemented!("PORT-STUB r3 session_roles")
 }
 
-// Comment: harness.py L23097 (r4, not ported yet); (official tag -> kind, other name -> official tag)
-pub fn tag_registry() -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>) {
-    unimplemented!("PORT-STUB r4 tag_registry")
-}
+pub(crate) use super::tags::tag_registry;
 
 pub(crate) use super::cases::l1_cases;
 

@@ -33,6 +33,10 @@ pub mod knowledge;
 pub use knowledge::*;
 pub mod kb_facts;
 pub use kb_facts::*;
+pub mod kb_ops;
+pub use kb_ops::*;
+pub mod tags;
+pub use tags::*;
 pub mod cases;
 pub use cases::*;
 
