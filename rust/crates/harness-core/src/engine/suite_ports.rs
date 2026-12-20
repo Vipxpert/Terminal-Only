@@ -1331,6 +1331,22 @@ fn library_tags() {
     assert!(library_match(&ops, &tags(&["ag-grid"], &[])).is_none() && library_match(&ops, &tags(&["docker"], &["devops"])) == Some(2) && library_match(&json!({"stack": ["python"]}), &stk) == Some(1), "a session naming no stack gets a stack's entries only when they share an area or workflow");
 }
 
+/// harness.py merge_tokens_text: the git merge driver and the install's tokens.json merge
+#[test]
+fn merge_tokens_keeps_every_field() {
+    let base = r#"{"buckets": {"a@m": {"tokens": 5, "sessions": {"s1": {"tokens": 2}}}}}"#;
+    let ours = r#"{"buckets": {"a@m": {"tokens": 9, "last_tok": 4, "last_session": "s1", "sessions": {"s1": {"tokens": 6, "last_chars": 3}}}}}"#;
+    let theirs = r#"{"buckets": {"a@m": {"tokens": 8, "sessions": {"s1": {"tokens": 4}}}, "b@n": {"account": "bob", "tokens": 2}}}"#;
+    let out = crate::engine::r4b::merges::merge_tokens_text(base, ours, theirs).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let a = &v["buckets"]["a@m"];
+    assert_eq!((a["tokens"].as_i64(), a["last_tok"].as_i64(), a["last_session"].as_str(), a["account"].as_str(), a["machine"].as_str()), (Some(12), Some(4), Some("s1"), Some("a"), Some("m")));
+    assert_eq!((a["sessions"]["s1"]["tokens"].as_i64(), a["sessions"]["s1"]["last_chars"].as_i64()), (Some(8), Some(3)));
+    assert_eq!(v["buckets"]["b@n"]["account"].as_str(), Some("bob"));
+    assert!(out.starts_with("{\n \"buckets\""), "harness.py writes one-space indents: {out}");
+    assert!(crate::engine::r4b::merges::merge_tokens_text("", "[1]", "").is_err());
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {

@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): the Rust engine's tokens.json merge (git's merge driver) keeps account, machine, last_tok, last_chars and last_session and writes harness.py's layout; it had dropped those fields.
+
+- feat(engine): 'llm_harness_engine --install-step refusal|changes|merge-tokens|setup-extras|ensure-git' does what run.cmd and run.sh load harness.py for, so an install can run on the engine alone.
+
 - feat(engine): with the Rust engine switched on, the launcher sends runs with arguments (the desk, the menu, hooks, --trust and the other terminal commands) to it as well; LLM_HARNESS_ENGINE_ARGS=0 keeps them on harness.py while that copy is still installed.
 
 - fix(header): a git worktree writes the main checkout's name into line-1 headers, not its own folder name, so branches from different worktrees no longer conflict on line 1 of shared files.

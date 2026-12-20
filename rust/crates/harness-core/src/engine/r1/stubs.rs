@@ -55,7 +55,7 @@ pub use crate::engine::r2::state::home_lock;
 pub use crate::engine::r4::workspace::enter_workspace;
 pub use crate::engine::r4b::menus::arg_value;
 pub use crate::engine::r4::mode::set_mode;
-pub use crate::state::merge_tokens_text;
+pub use crate::engine::r4b::merges::merge_tokens_text;
 pub use crate::engine::r3::opsexpand::prune_emptied_parents;
 pub use crate::engine::r3::opsexpand::report_pruned;
 pub use crate::engine::r4::knowledge::report_kb_format;

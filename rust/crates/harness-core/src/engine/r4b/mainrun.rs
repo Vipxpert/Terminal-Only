@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/mainrun.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/mainrun.rs
 // harness.py 25845-26514: main (the command-line dispatch and one script's run), footer_profile_text, process_started, run_timing_log, and the __main__ block as entry().
 
 use super::stubs::*;
@@ -77,6 +77,40 @@ pub fn main() -> i32 {
     }
 }
 
+/// --install-step <step> [args]: what run.cmd and run.sh used to call inside harness.py, so an install needs only the engine: refusal <src> (prints why and exits 3 while trusted work waits), changes <src> <target> (exits 1 when the install differs), merge-tokens <base> <local> <target>, setup-extras, ensure-git.
+pub fn install_step_cli(rest: &[String]) -> i32 {
+    let arg = |i: usize| rest.get(i).cloned().unwrap_or_default();
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    match arg(0).as_str() {
+        "refusal" => match crate::engine::r4b::install::install_refusal(&arg(1)) {
+            Some(w) => {
+                println!("{w}");
+                3
+            }
+            None => 0,
+        },
+        "changes" => i32::from(!crate::engine::r4b::install::install_changes(&arg(1), &arg(2)).is_empty()),
+        "merge-tokens" => match crate::engine::r4b::merges::merge_tokens_text(&read(&arg(1)), &read(&arg(2)), &read(&arg(3))) {
+            Ok(out) => i32::from(std::fs::write(arg(3), out).is_err()),
+            Err(_) => 1,
+        },
+        "setup-extras" => {
+            crate::engine::r3::extras::setup_extras();
+            0
+        }
+        "ensure-git" => {
+            if let Some(w) = crate::engine::r3::trustgit::ensure_git() {
+                println!("WARNING: {w} (trusted chats need git for their checkpoints)");
+            }
+            0
+        }
+        other => {
+            println!("usage: --install-step refusal <src> | changes <src> <target> | merge-tokens <base> <local> <target> | setup-extras | ensure-git (got '{other}')");
+            2
+        }
+    }
+}
+
 fn main_run() -> Result<i32, String> {
     // Comment (workaround): Python switched stdout and stderr to UTF-8 with replacement; Rust writes UTF-8 already
     let argv = sys_argv();
@@ -94,6 +128,7 @@ fn main_run() -> Result<i32, String> {
         println!("llm_harness v{VERSION}");
         return Ok(0);
     }
+    if has(&argv, "--install-step") { return Ok(install_step_cli(&after("--install-step"))); }
     if has(&argv, "--launch") { return sys_exit(launch_cli()); }
     if has(&argv, "--merge-memory") { return sys_exit(merge_memory_cli(&after("--merge-memory"))); }
     if has(&argv, "--check") { check_cli()?; return Ok(0); }

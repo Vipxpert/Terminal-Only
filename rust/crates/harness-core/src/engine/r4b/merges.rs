@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/merges.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/merges.rs
 // harness.py 25517-25643: the three-way merges of the project memory (notes.md, verdicts.json, tokens.json, tree_hashes.json), git's merge driver entry, and the drivers registered in this repository's git config.
 
 use super::stubs::*;
@@ -137,8 +137,68 @@ pub fn merge_verdicts_text(base: &str, ours: &str, theirs: &str) -> Result<Strin
     Ok(dumps(&out, Some(1), false))
 }
 
-// Comment (decision): the integration keeps one tokens.json merge, crate::state's (the earlier, unit-tested port); r4b's own copy was dropped
-pub use crate::state::merge_tokens_text;
+/// Three-way merge of tokens.json: distinct <account>@<machine> buckets stay separate, while same-bucket and same-session deltas since base add up.
+// Comment (decision): this replaces the re-export of crate::state's typed merge, which kept only tokens, pastes, chars and sessions, so every merged tokens.json lost account, machine, last_tok, last_chars and last_session, and its two-space layout differed from harness.py's one space
+pub fn merge_tokens_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let load = |text: &str| -> Result<Map<String, Value>, String> {
+        let data: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|e| e.to_string())? };
+        if !data.is_object() {
+            return Err("tokens.json is not a JSON object".into());
+        }
+        Ok(tokens::_normalize_tokens_doc(&data)["buckets"].as_object().cloned().unwrap_or_default())
+    };
+    let (bb, ob, tb) = (load(base)?, load(ours)?, load(theirs)?);
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
+    // Comment (invariant): ours keeps its own count and gains only what theirs added since base, never less than ours
+    let bump = |o: &Value, t: &Value, b: &Value, k: &str| json!(n(o, k).max(n(o, k) + (n(t, k) - n(b, k)).max(0)));
+    let empty = json!({});
+    let keys: std::collections::BTreeSet<&String> = bb.keys().chain(ob.keys()).chain(tb.keys()).collect();
+    let mut merged = Map::new();
+    for bkey in keys {
+        let (o_ent, t_ent) = match (ob.get(bkey), tb.get(bkey)) {
+            (None, None) => continue,
+            (None, Some(t)) => {
+                merged.insert(bkey.clone(), t.clone());
+                continue;
+            }
+            (Some(o), None) => {
+                merged.insert(bkey.clone(), o.clone());
+                continue;
+            }
+            (Some(o), Some(t)) => (o, t),
+        };
+        let b_ent = bb.get(bkey).unwrap_or(&empty);
+        let mut ent = o_ent.clone();
+        for k in ["tokens", "pastes", "chars"] {
+            ent[k] = bump(o_ent, t_ent, b_ent, k);
+        }
+        let sess = |v: &Value| v.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
+        let (bs, os, ts) = (sess(b_ent), sess(o_ent), sess(t_ent));
+        let skeys: std::collections::BTreeSet<&String> = bs.keys().chain(os.keys()).chain(ts.keys()).collect();
+        let mut ms = Map::new();
+        for skey in skeys {
+            match (os.get(skey), ts.get(skey)) {
+                (None, None) => {}
+                (None, Some(t)) => {
+                    ms.insert(skey.clone(), t.clone());
+                }
+                (Some(o), None) => {
+                    ms.insert(skey.clone(), o.clone());
+                }
+                (Some(o), Some(t)) => {
+                    let mut s = o.clone();
+                    for k in ["tokens", "pastes", "chars"] {
+                        s[k] = bump(o, t, bs.get(skey).unwrap_or(&empty), k);
+                    }
+                    ms.insert(skey.clone(), s);
+                }
+            }
+        }
+        ent["sessions"] = Value::Object(ms);
+        merged.insert(bkey.clone(), ent);
+    }
+    Ok(dumps(&json!({"buckets": merged}), Some(1), true))
+}
 
 /// Merge of tree_hashes.json by node: the newer 'time' wins.
 pub fn merge_tree_hashes_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
