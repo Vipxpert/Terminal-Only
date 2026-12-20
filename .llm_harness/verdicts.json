@@ -12641,6 +12641,125 @@
     "none": "no @RUN since its last edit (S-2733)"
    },
    "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#conformance_path\tport-r2": {
+   "path": "harness.py#conformance_path",
+   "verdict": "ported",
+   "note": "engine/r4b/conform.rs",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760072.9771962,
+   "inventory": {
+    "harness.py#conformance_path": "510825a75b66e4af865dec2854da4d9cf0330650"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#conformance_cli\tport-r2": {
+   "path": "harness.py#conformance_cli",
+   "verdict": "partial",
+   "note": "engine/r4b/conform.rs; untested (OutputTee stub)",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.014191,
+   "inventory": {
+    "harness.py#conformance_cli": "5aa6e02bfdf8a1c8624f4e5c6566dc7a0ba22119"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#conformance_host\tport-r2": {
+   "path": "harness.py#conformance_host",
+   "verdict": "partial",
+   "note": "engine/r4b/conform.rs; untested; stderr after stdout",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.0507123,
+   "inventory": {
+    "harness.py#conformance_host": "b062cdcbd8d048651122c88e94308286e3288f0a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#print_cli_help\tport-r2": {
+   "path": "harness.py#print_cli_help",
+   "verdict": "partial",
+   "note": "engine/r4b/conform.rs; untested",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.0864515,
+   "inventory": {
+    "harness.py#print_cli_help": "43561364765060cd09612446c45a34d05ae200a8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#bash_like_shell\tport-r2": {
+   "path": "harness.py#bash_like_shell",
+   "verdict": "ported",
+   "note": "engine/r4b/conform.rs",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.1219015,
+   "inventory": {
+    "harness.py#bash_like_shell": "6a99548e374db79cdfac16e9ff83549ac5ae7543"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#empty_script_help\tport-r2": {
+   "path": "harness.py#empty_script_help",
+   "verdict": "partial",
+   "note": "engine/r4b/conform.rs; SELF_PATH stub",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.1583166,
+   "inventory": {
+    "harness.py#empty_script_help": "627477619d5ea3401f290eee6011ed2c2d7970fa"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#not_a_script_help\tport-r2": {
+   "path": "harness.py#not_a_script_help",
+   "verdict": "ported",
+   "note": "engine/r4b/conform.rs",
+   "session": "port-r2",
+   "script": "S-2736",
+   "time": 1797760073.1953943,
+   "inventory": {
+    "harness.py#not_a_script_help": "9b5e870f1f237a639571744beb7a72845f0ac8a6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2736)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
   }
  },
  "campaigns": {
