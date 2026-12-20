@@ -39,6 +39,8 @@ pub mod tags;
 pub use tags::*;
 pub mod tag_match;
 pub use tag_match::*;
+pub mod library;
+pub use library::*;
 pub mod cases;
 pub use cases::*;
 

@@ -247,9 +247,11 @@ pub fn host_name() -> String {
 }
 
 
-// Comment: harness.py L23410 (r4, not ported yet)
-pub fn kb_hint_state() -> Value {
-    unimplemented!("PORT-STUB r4 kb_hint_state")
+pub(crate) use super::library::{kb_hint, kb_hint_state, library_hint};
+
+// Comment: harness.py L24164 (r4b, port-r2)
+pub fn help_lines(_keys: &[&str], _shell: Option<&str>) -> Vec<String> {
+    unimplemented!("PORT-STUB r4b help_lines")
 }
 
 // Comment: harness.py L24554 (r4, not ported yet)
@@ -361,15 +363,6 @@ pub fn print_footer_notes(_hide_pinned: bool, _only_fired: bool) {
     unimplemented!("PORT-STUB r3 print_footer_notes")
 }
 
-// Comment: harness.py L23306 (r4, not ported yet); true when the session has tags
-pub fn library_hint() -> bool {
-    unimplemented!("PORT-STUB r4 library_hint")
-}
-
-// Comment: harness.py L23443 (r4, not ported yet)
-pub fn kb_hint() {
-    unimplemented!("PORT-STUB r4 kb_hint")
-}
 
 // Comment: harness.py L24712 (r4, not ported yet)
 pub fn projects_path() -> String {
