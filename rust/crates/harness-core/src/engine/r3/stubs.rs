@@ -15,9 +15,9 @@ pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 
 pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
 pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
 pub fn read_only(p: &Value) -> bool { unimplemented!("PORT-STUB r3 read_only") }
-pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> { unimplemented!("PORT-STUB r3 merge_sessions") }
 
 // r1
+pub fn verdicts_path() -> String { unimplemented!("PORT-STUB r1 verdicts_path") }
 pub static RULES_PATH: std::sync::LazyLock<std::sync::Mutex<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 RULES_PATH"));
 pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 /// (rc, upstream ref, stderr), as Python's upstream_ref().
@@ -26,6 +26,9 @@ pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installe
 pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 
 // r4
+/// (notes, next id).
+pub fn load_workspace_notes(path: Option<&str>) -> (Vec<Value>, i64) { unimplemented!("PORT-STUB r4 load_workspace_notes") }
+pub fn write_workspace_notes(notes: &[Value], next_id: i64, path: Option<&str>) { unimplemented!("PORT-STUB r4 write_workspace_notes") }
 /// The knowledge entries, each with "id" and "tech".
 pub fn kb_library() -> Vec<Value> { unimplemented!("PORT-STUB r4 kb_library") }
 pub fn inspect_registry_path() -> String { unimplemented!("PORT-STUB r4 inspect_registry_path") }

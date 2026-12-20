@@ -53,3 +53,5 @@ pub mod roles;
 pub use roles::*;
 pub mod roledirs;
 pub use roledirs::*;
+pub mod mergeclip;
+pub use mergeclip::*;

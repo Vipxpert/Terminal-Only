@@ -73,7 +73,7 @@ pub use crate::engine::r3::session_role;
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub fn agent_turn_path() -> String { unimplemented!("PORT-STUB r4 agent_turn_path") }
 pub fn tell_chat(session: &str, text: &str) { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
-pub fn copy_to_clipboard(text: &str) -> (bool, String) { unimplemented!("PORT-STUB copy_to_clipboard (harness.py 17118)") }
+pub use crate::engine::r3::copy_to_clipboard;
 pub fn pygments_ready() -> bool { unimplemented!("PORT-STUB pygments_ready (harness.py 19226)") }
 /// The error text, or "" when the install worked (Python returned a falsy value).
 pub fn pygments_install() -> String { unimplemented!("PORT-STUB pygments_install (harness.py 19235)") }
@@ -135,8 +135,7 @@ pub fn pop_capture() -> String {
     CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default())
 }
 pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<String> { unimplemented!("PORT-STUB r4 ask_key") }
-pub fn ancestors(pid: u32, parents: &std::collections::HashMap<u32, u32>) -> std::collections::HashSet<u32> { unimplemented!("PORT-STUB r4 ancestors") }
-pub fn process_parents() -> std::collections::HashMap<u32, u32> { unimplemented!("PORT-STUB r4 process_parents") }
+pub use crate::engine::r3::{ancestors, process_parents};
 
 // r1 / r4 (desk proxy)
 pub static TRUSTED: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TRUSTED (set through globals())"));

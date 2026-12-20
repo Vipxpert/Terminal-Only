@@ -585,14 +585,14 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
                 let v: Vec<i64> = sel.iter().map(py_int).collect();
                 let (lo, hi) = (v.iter().min().unwrap().max(&0).to_owned(), (*v.iter().max().unwrap()).min(rows_n as i64 - 1));
                 let txt = (lo..=hi).map(|i| ANSI_RE.replace_all(&frame.rows[i as usize].2, "").replace('\r', "")).collect::<Vec<_>>().join("\n");
-                let (ok, how) = copy_to_clipboard(&txt);
+                let (ok, how) = copy_to_clipboard(&txt, None);
                 st["sel"] = Value::Null;
                 st["note"] = json!(if ok { format!("copied {} selected line(s) ({} chars) to {}", hi - lo + 1, txt.chars().count(), how) } else { format!("could not copy: {how}") });
             } else {
                 let pick = &frame.rows[if follow { (rows_n - 1).min(frame.top + frame.height - 1) } else { frame.top }];
                 if let Some(ent) = frame.shown.iter().find(|e| e.key == pick.0) {
                     let txt = desk_entry_plain(ent);
-                    let (ok, how) = copy_to_clipboard(&txt);
+                    let (ok, how) = copy_to_clipboard(&txt, None);
                     st["note"] = json!(if ok { format!("copied entry ({} lines, {} chars) to {}", txt.matches('\n').count() + 1, txt.chars().count(), how) } else { format!("could not copy: {how}") });
                 }
             }
