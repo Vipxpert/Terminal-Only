@@ -11388,6 +11388,69 @@
     "fp": "e66fb8253791151fc32f1aca1fefda5d80ec56b3"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_cli\tport-r2": {
+   "path": "harness.py#trust_cli",
+   "verdict": "partial",
+   "note": "engine/r3/trustcli.rs; untested (r4 stubs, docker)",
+   "session": "port-r2",
+   "script": "S-2650",
+   "time": 1797739982.5202675,
+   "inventory": {
+    "harness.py#trust_cli": "1ed2cbe91dcededc8049d1d81178b14772d9cb1c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r > /tmp/r3t.log 2>&1; rc=$?; grep -E ",
+    "exit": 0,
+    "at": "S-2650",
+    "num": 2650,
+    "fp": "225abb351464250329918682c753c4dfbdb48604"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#rules_cli\tport-r2": {
+   "path": "harness.py#rules_cli",
+   "verdict": "partial",
+   "note": "engine/r3/trustcli.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2650",
+   "time": 1797739982.5719242,
+   "inventory": {
+    "harness.py#rules_cli": "1cdbf69eb50aa33ea92f98361800e570fa676948"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r > /tmp/r3t.log 2>&1; rc=$?; grep -E ",
+    "exit": 0,
+    "at": "S-2650",
+    "num": 2650,
+    "fp": "225abb351464250329918682c753c4dfbdb48604"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agent_allow_cli\tport-r2": {
+   "path": "harness.py#agent_allow_cli",
+   "verdict": "partial",
+   "note": "engine/r3/trustcli.rs; untested; pattern checked by the regex crate",
+   "session": "port-r2",
+   "script": "S-2650",
+   "time": 1797739982.6257484,
+   "inventory": {
+    "harness.py#agent_allow_cli": "fe846179807ded9fc2d76757dc76e4f53b10b479"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r > /tmp/r3t.log 2>&1; rc=$?; grep -E ",
+    "exit": 0,
+    "at": "S-2650",
+    "num": 2650,
+    "fp": "225abb351464250329918682c753c4dfbdb48604"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
