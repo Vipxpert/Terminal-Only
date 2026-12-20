@@ -27,6 +27,8 @@ pub mod guard;
 pub use guard::*;
 pub mod notes;
 pub use notes::*;
+pub mod notes_store;
+pub use notes_store::*;
 pub mod cases;
 pub use cases::*;
 

@@ -12,9 +12,11 @@ pub fn working_set_add(_kind: &str, _names: &[String]) {
 
 pub(crate) use super::notes::note_rule_find;
 
-// Comment: harness.py L22434 (r4, not ported yet); (notes, next id), Err for the OSError/ValueError its callers catch
-pub fn load_workspace_notes(_path: Option<&str>) -> Result<(Vec<Value>, i64), String> {
-    unimplemented!("PORT-STUB r4 load_workspace_notes")
+pub(crate) use super::notes_store::load_workspace_notes;
+
+// Comment: harness.py L17811 (r3)
+pub fn todo_aim_mark(_note_id: &str) {
+    unimplemented!("PORT-STUB r3 todo_aim_mark")
 }
 
 // Comment: harness.py L24750 (r4, not ported yet); None at end of input
