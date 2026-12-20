@@ -11033,6 +11033,193 @@
     "none": "no @RUN since its last edit (S-2627)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_run_text\tport-r2": {
+   "path": "harness.py#trust_run_text",
+   "verdict": "ported",
+   "note": "engine/r3/trustui.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.6815364,
+   "inventory": {
+    "harness.py#trust_run_text": "b84996dd3efd10f5d5832b79c4116a05af807ae7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_offer\tport-r2": {
+   "path": "harness.py#trust_offer",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested (harness_call r4 stub)",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.73211,
+   "inventory": {
+    "harness.py#trust_offer": "d383fd7f219ed23508585bc713b9cf3b564d3d3d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#ready_command\tport-r2": {
+   "path": "harness.py#ready_command",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.782554,
+   "inventory": {
+    "harness.py#ready_command": "c2d20254979a6e7f49acda3c4c1820d140bc8955"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#sandbox_hint\tport-r2": {
+   "path": "harness.py#sandbox_hint",
+   "verdict": "ported",
+   "note": "engine/r3/trustui.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.8257213,
+   "inventory": {
+    "harness.py#sandbox_hint": "828c6c94e76fb97fc87b0227b4dab56871e24816"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_until_text\tport-r2": {
+   "path": "harness.py#trust_until_text",
+   "verdict": "ported",
+   "note": "engine/r3/trustui.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.874536,
+   "inventory": {
+    "harness.py#trust_until_text": "213f62b7236ea087c5c8fe6826d1441ada182bc7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_not_trusted\tport-r2": {
+   "path": "harness.py#_foot_not_trusted",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.9252543,
+   "inventory": {
+    "harness.py#_foot_not_trusted": "2f6b573903ca4e6a7f4b51f23e4462c5a306ed5e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_owner\tport-r2": {
+   "path": "harness.py#_foot_owner",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739449.971342,
+   "inventory": {
+    "harness.py#_foot_owner": "d6c7726f56ad69610afc2bd0dc4084e6895aa79f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_checkpoint\tport-r2": {
+   "path": "harness.py#_foot_checkpoint",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739450.0146592,
+   "inventory": {
+    "harness.py#_foot_checkpoint": "98335ac7ffa2230d77715bb3d59d59fb9f5c9d39"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_trusted\tport-r2": {
+   "path": "harness.py#_foot_trusted",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739450.0606434,
+   "inventory": {
+    "harness.py#_foot_trusted": "d7f3ec97fc1e64f2bcf1d6a17a8f49f68326ea43"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_git_policy\tport-r2": {
+   "path": "harness.py#_foot_git_policy",
+   "verdict": "partial",
+   "note": "engine/r3/trustui.rs; untested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739450.1093097,
+   "inventory": {
+    "harness.py#_foot_git_policy": "859d4b35302130473f953d1031bdf3240202495c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_host_id\tport-r2": {
+   "path": "harness.py#trust_host_id",
+   "verdict": "ported",
+   "note": "engine/r3/trustui.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2632",
+   "time": 1797739450.1551094,
+   "inventory": {
+    "harness.py#trust_host_id": "33ad921ad97c9e5a15bf8ba6c14a698bc6053acc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2632)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
