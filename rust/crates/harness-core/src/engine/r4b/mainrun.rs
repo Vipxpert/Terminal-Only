@@ -573,6 +573,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     *CURRENT_RUN.lock().unwrap() = Some(format!("{id}@{}", fmt_f(now(), 6)));
     *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
     *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
+    *crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap() = vget(&p, "l1_refresh").as_str().unwrap_or("").to_string();
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
     CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);
     let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));

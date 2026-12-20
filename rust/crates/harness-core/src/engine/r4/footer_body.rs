@@ -281,7 +281,7 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
         if !hook_reason.is_empty() {
             print(&if hook_reason.starts_with("L1-PROOF") { format!("  [{}] -> full L1 again, with new codes", hook_reason) } else if hook_reason.starts_with("NEW CHAT") { format!("  [{}] -> full L1 for this chat", hook_reason) } else { format!("  [COMPACTION DETECTED \u{2014} host hook] {} -> restoring full L1", hook_reason) });
         } else if refresh {
-            let why_ref = l1_refresh.as_str().map(String::from).unwrap_or_else(|| "manual @L1_REFRESH (no reason/certainty specified)".into());
+            let why_ref = Some(crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap().clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| "manual @L1_REFRESH (no reason/certainty specified)".into());
             print(&format!("  [COMPACTION DETECTED \u{2014} AI report] {} -> restoring full L1", why_ref));
         } else if periodic_due {
             print(&format!("  [L1 PERIODIC REFRESH] {} clean turns elapsed since last full L1 \u{2014} scheduled safety reminder (certainty: Scheduled, not a compaction detection)", cur_turns + 1));

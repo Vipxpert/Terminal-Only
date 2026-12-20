@@ -89,6 +89,9 @@ pub fn auto_on() -> bool {
 }
 
 pub static L1_REFRESH: Mutex<bool> = Mutex::new(false);
+/// The words given with @L1_REFRESH (how the compaction was detected, and how sure), '' for a bare @L1_REFRESH; Python kept them in L1_REFRESH itself.
+// Comment (invariant): L1_REFRESH became a bool in the port, which dropped the chat's reason, so every refresh printed 'no reason/certainty specified'
+pub static L1_REFRESH_WHY: Mutex<String> = Mutex::new(String::new());
 pub static PING_ONLY: Mutex<bool> = Mutex::new(false);
 pub const COMPACT_MAX_TURNS: i64 = 50;
 pub const COMPACT_MAX_TURNS_AGENT: i64 = 80;
