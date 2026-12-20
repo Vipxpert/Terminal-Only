@@ -1160,6 +1160,58 @@ fn rules_mode() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// tests/steward_prompt_test.py: @STEWARD on/off changes only on the user's own answer at the terminal; no terminal, a side script or an unknown word change nothing
+#[test]
+fn steward_prompt() {
+    use crate::engine::common::{pop_capture, push_capture};
+    use crate::engine::r1::journal::TEST_ASK_CONSOLE;
+    use crate::engine::r3::roledirs::steward_directive;
+    use crate::engine::r3::switches::steward_on;
+    use crate::engine::r4::workspace::enter_workspace;
+    use std::sync::{Arc, Mutex};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let ws = std::env::temp_dir().join(format!("harness-steward-prompt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let err = enter_workspace(Some(&ws.to_string_lossy()));
+    let asked = Arc::new(Mutex::new(0usize));
+    let answer = |v: Option<&'static str>| {
+        let a = asked.clone();
+        *TEST_ASK_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_p: &str| {
+            *a.lock().unwrap() += 1;
+            v.map(String::from)
+        }));
+    };
+    let ask = |word: &str, side: bool| -> (bool, usize, String) {
+        *asked.lock().unwrap() = 0;
+        push_capture();
+        steward_directive(&serde_json::json!({"steward": word, "side": side}));
+        let out = pop_capture();
+        (steward_on(), *asked.lock().unwrap(), out)
+    };
+    let mut seen = Vec::new();
+    answer(Some(""));
+    seen.push(("Enter at the terminal switches it on, after one question", ask("on", false), true, Some(1), ""));
+    seen.push(("asking for what already is so asks nothing", ask("on", false), true, Some(0), ""));
+    answer(Some("n"));
+    seen.push(("answering n leaves it on", ask("off", false), true, Some(1), ""));
+    answer(None);
+    seen.push(("with no terminal nothing changes", ask("off", false), true, None, "NOT CHANGED"));
+    answer(Some(""));
+    seen.push(("a side script cannot ask, so it stays on", ask("off", true), true, Some(0), "REFUSED"));
+    seen.push(("an unknown word is refused and asks nothing", ask("maybe", false), true, Some(0), "REFUSED"));
+    answer(Some("yes"));
+    seen.push(("yes at the terminal switches it off", ask("off", false), false, Some(1), ""));
+    *TEST_ASK_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    std::env::set_current_dir(&back).unwrap();
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(err.is_empty(), "the workspace opens: {err}");
+    for (name, (on, n, out), want_on, want_n, want_text) in seen {
+        assert!(on == want_on && want_n.is_none_or(|w| w == n) && out.contains(want_text), "{name}: on={on} asked={n} out={out}");
+    }
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
