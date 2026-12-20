@@ -225,7 +225,7 @@ pub fn install_run(src: &str) -> i32 {
 
 /// The command that runs this harness again with these arguments.
 // Comment (workaround): Python ran [sys.executable, __file__] + args; the Rust harness is its own executable
-fn self_command(args: &[&str]) -> Command {
+pub fn self_command(args: &[&str]) -> Command {
     let mut c = Command::new(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| SELF_PATH.clone()));
     c.args(args);
     c

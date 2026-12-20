@@ -26,3 +26,5 @@ pub mod card;
 pub use card::*;
 pub mod install;
 pub use install::*;
+pub mod home;
+pub use home::*;

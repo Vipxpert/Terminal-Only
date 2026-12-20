@@ -76,7 +76,7 @@ pub use crate::engine::r3::copy_to_clipboard;
 pub use crate::engine::r3::pygments_ready;
 /// The error text, or "" when the install worked (Python returned a falsy value).
 pub use crate::engine::r3::pygments_install;
-pub fn ask_line(prompt: &str) -> Option<String> { unimplemented!("PORT-STUB ask_line (harness.py 24750)") }
+pub use crate::engine::r4b::home::ask_line;
 
 // r4 (swarm)
 pub use crate::engine::r3::trust_for;
@@ -160,4 +160,4 @@ pub use crate::engine::r3::print_auto_line;
 pub use crate::engine::r3::glossary_commit;
 pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
 pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }
-pub fn ago_text(ts: f64) -> String { unimplemented!("PORT-STUB r4 ago_text") }
+pub use crate::engine::r4b::home::ago_text;
