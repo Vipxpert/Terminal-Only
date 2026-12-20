@@ -231,12 +231,37 @@ pub fn session_roles(_rec: &Value, _reg: Option<&Value>, _name: Option<&str>) ->
     unimplemented!("PORT-STUB r3 session_roles")
 }
 
-// Comment: harness.py L23097 (r4, not ported yet); [0] is the set of official tags
-pub fn tag_registry() -> (std::collections::BTreeSet<String>, Value) {
+// Comment: harness.py L23097 (r4, not ported yet); (official tag -> kind, other name -> official tag)
+pub fn tag_registry() -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>) {
     unimplemented!("PORT-STUB r4 tag_registry")
 }
 
-// Comment: harness.py L24107 (r4, not ported yet); each case's name first
-pub fn l1_cases(_rules_text: Option<&str>) -> Vec<Vec<String>> {
-    unimplemented!("PORT-STUB r4 l1_cases")
+pub(crate) use super::cases::l1_cases;
+
+// Comment: copied from harness.py L22662 (r4, not ported yet)
+pub const KB_FIELDS: &[&str] = &["tags", "symptom", "trap", "fix", "observed", "variables", "verified", "versions", "replaces", "obsolete"];
+
+// Comment: harness.py L22671 (r4, not ported yet)
+pub fn kb_entries(_folder: Option<&str>) -> Vec<Value> {
+    unimplemented!("PORT-STUB r4 kb_entries")
+}
+
+// Comment: harness.py L21111 (r4, next section)
+pub fn layer_skill_read(_folder: &str) -> (Option<Value>, Vec<String>) {
+    unimplemented!("PORT-STUB r4 layer_skill_read")
+}
+
+// Comment: harness.py L23658 (r4, not ported yet); [0] is the approval
+pub fn skill_state(_r: &Value) -> (Value, Value) {
+    unimplemented!("PORT-STUB r4 skill_state")
+}
+
+// Comment: harness.py L23748 (r4, not ported yet); [0] is the list of skills found
+pub fn skills_all() -> (Vec<Value>, Value) {
+    unimplemented!("PORT-STUB r4 skills_all")
+}
+
+// Comment: harness.py L23796 (r4, not ported yet); where a tag came from -> its tags
+pub fn skill_tags(_r: &Value) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    unimplemented!("PORT-STUB r4 skill_tags")
 }

@@ -77,7 +77,7 @@ pub fn layer_signal_known(name: &Value) -> bool {
             return true;
         }
     }
-    LAYER_SIGNALS.iter().any(|(n, _)| *n == name) || name.strip_prefix("tag:").map_or(false, |t| tag_registry().0.contains(t))
+    LAYER_SIGNALS.iter().any(|(n, _)| *n == name) || name.strip_prefix("tag:").map_or(false, |t| tag_registry().0.contains_key(t))
 }
 
 /// True when a layered rule's optional 'for' (mode/role) and 'requires' (role/signal/!signal) preconditions hold right now.
@@ -335,7 +335,7 @@ pub fn layer_skill_check(skill: &Value, known_skills: Option<&Value>, mut warnin
     if !probs.is_empty() {
         return probs;
     }
-    let case_names = || -> BTreeSet<String> { l1_cases(None).into_iter().filter_map(|c| c.into_iter().next()).collect() };
+    let case_names = || -> BTreeSet<String> { l1_cases(None).into_iter().map(|c| c.0).collect() };
     let core_cases = if known_skills.is_some() || warnings_out.is_some() { Some(case_names()) } else { None };
     for r in rules.iter().filter(|r| r.is_object()) {
         let mut all_exits: Vec<Value> = py_iter(r.get("layers")).iter().filter(|l| l.is_object()).flat_map(|l| py_iter(l.get("exits"))).collect();

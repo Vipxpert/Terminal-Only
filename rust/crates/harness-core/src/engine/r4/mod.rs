@@ -8,6 +8,10 @@ pub mod signals;
 pub use signals::*;
 pub mod layered;
 pub use layered::*;
+pub mod context;
+pub use context::*;
+pub mod cases;
+pub use cases::*;
 
 /// harness.py main(); the port-r4 worker replaces this placeholder with the real entry point.
 pub fn main() -> i32 {

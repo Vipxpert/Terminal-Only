@@ -7,6 +7,9 @@
 
 - layered.rs: L20685-20960 (LAYER_AUDIENCES, LAYER_GO, LAYER_ASPECTS, LAYER_TARGET_RE, layer_signal_known, layer_rule_applies, LAYER_REST_MAX, LAYER_REST_HOW, layer_rest_text, layer_rest_problem, layer_rule_check, layer_skill_check, layer_pos_new, layer_view, layer_move, layer_step, layer_brief_rule; py_repr/py_str helpers)
 
+- context.rs: L20978-21110 (layers_core, layers_library, context_export, context_export_cli, LAYERED_SKILL_FILE, cli_workspace_dir, layer_skill_core)
+- cases.rs: L24107-24131 (l1_cases, case_signals, case_index), ported ahead of order so layers_core could be tested
+
 ## Uncertain
 - harness.py never defines GIT_MODE, so layer_rule_applies raises NameError on a 'git'/'nogit' audience or requirement; the port panics the same way (reported to the leader).
 - The signal table is a LazyLock built by signal_section/signal (Python fills dicts at import); LAYER_SIGNALS is an ordered Vec, SIGNAL_GROUP holds Option<section>.
