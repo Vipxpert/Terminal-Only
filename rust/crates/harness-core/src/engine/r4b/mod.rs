@@ -30,3 +30,7 @@ pub mod home;
 pub use home::*;
 pub mod menus;
 pub use menus::*;
+pub mod attached;
+pub use attached::*;
+pub mod merges;
+pub use merges::*;
