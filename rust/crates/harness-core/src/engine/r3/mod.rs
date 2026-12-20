@@ -43,3 +43,5 @@ pub mod enforce;
 pub use enforce::*;
 pub mod glossary;
 pub use glossary::*;
+pub mod swarmext;
+pub use swarmext::*;

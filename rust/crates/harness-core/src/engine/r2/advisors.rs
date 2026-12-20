@@ -111,6 +111,8 @@ pub fn wait_inbox(me: &str, secs: f64) {
             gone = absent && absent_before;
             absent_before = absent;
             beat(&beat_path);
+            // Comment (decision): Rust-only, not in harness.py (PM-043, from the user): a leader waiting in its inbox looks after its swarm workers here, so a worker whose run ended silently, was compacted or hit a usage limit posts to this inbox (or is resumed) and the wait wakes
+            crate::engine::r3::swarm_sweep_ended(me);
         }
         if now() - met_checked > 2.0 {
             met_checked = now();
