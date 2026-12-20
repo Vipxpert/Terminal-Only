@@ -11621,6 +11621,57 @@
     "none": "no @RUN since its last edit (S-2697)"
    },
    "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#print_card\tport-r2": {
+   "path": "harness.py#print_card",
+   "verdict": "ported",
+   "note": "engine/r4b/card.rs; literal length unit tested",
+   "session": "port-r2",
+   "script": "S-2704",
+   "time": 1797758952.4879687,
+   "inventory": {
+    "harness.py#print_card": "72175491265432832ee16f87004d834379a186f4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2704)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#print_rules_file\tport-r2": {
+   "path": "harness.py#print_rules_file",
+   "verdict": "partial",
+   "note": "engine/r4b/card.rs; untested (RULES_PATH stub)",
+   "session": "port-r2",
+   "script": "S-2704",
+   "time": 1797758952.5232317,
+   "inventory": {
+    "harness.py#print_rules_file": "477d98729b47c10caaadcde6bcb641bb94cc9a82"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2704)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#rules_for_mode\tport-r2": {
+   "path": "harness.py#rules_for_mode",
+   "verdict": "ported",
+   "note": "engine/r4b/card.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2704",
+   "time": 1797758952.5584972,
+   "inventory": {
+    "harness.py#rules_for_mode": "039120a32ea73ec67dd4a3194e5b7ea30d7397e4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2704)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
   }
  },
  "campaigns": {
