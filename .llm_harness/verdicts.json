@@ -9843,6 +9843,295 @@
     "none": "no @RUN since its last edit (S-2559)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#print_goal\tport-r2": {
+   "path": "harness.py#print_goal",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.5265307,
+   "inventory": {
+    "harness.py#print_goal": "43808b6bfbb44f6eff15bb062a35cdcf594d52a9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#todo_aim_mark\tport-r2": {
+   "path": "harness.py#todo_aim_mark",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.558438,
+   "inventory": {
+    "harness.py#todo_aim_mark": "15f891c594346998df8f523554b1545617e5bdc9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#todo_no_exit\tport-r2": {
+   "path": "harness.py#todo_no_exit",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.58999,
+   "inventory": {
+    "harness.py#todo_no_exit": "42f08f6072d67e82a9e78a0225a497603976ca07"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#todo_behind\tport-r2": {
+   "path": "harness.py#todo_behind",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.620157,
+   "inventory": {
+    "harness.py#todo_behind": "5bcdcece3b0bd0913827ef422085e75a2ac67e0b"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#print_footer_notes\tport-r2": {
+   "path": "harness.py#print_footer_notes",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.6503146,
+   "inventory": {
+    "harness.py#print_footer_notes": "938963423527d5d47432ec4549a98d460de80647"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#rule_hash\tport-r2": {
+   "path": "harness.py#rule_hash",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.6800544,
+   "inventory": {
+    "harness.py#rule_hash": "7fb0ed5f6fc6756e9d1975e2734c39d792b4df35"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agent_mode\tport-r2": {
+   "path": "harness.py#agent_mode",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.7098823,
+   "inventory": {
+    "harness.py#agent_mode": "e6e7d7d94727fdd8c31537ed777e0abf824533f8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agent_audience\tport-r2": {
+   "path": "harness.py#agent_audience",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.7417636,
+   "inventory": {
+    "harness.py#agent_audience": "3a20e49fe8852f93d8f72ef29a835fd29a9614d0"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agent_allow_path\tport-r2": {
+   "path": "harness.py#agent_allow_path",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.7733312,
+   "inventory": {
+    "harness.py#agent_allow_path": "3701159494c3fe11ced1957af924f61946b19135"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_path\tport-r2": {
+   "path": "harness.py#trust_path",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; home_dir r4 stub",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.8057938,
+   "inventory": {
+    "harness.py#trust_path": "ff106450e1087ebce32f3b7e5d84acc24adeafbc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_key\tport-r2": {
+   "path": "harness.py#trust_key",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.8395948,
+   "inventory": {
+    "harness.py#trust_key": "2d3cace45cf22c80302de33d4661f7df3468e819"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_guarded\tport-r2": {
+   "path": "harness.py#trust_guarded",
+   "verdict": "ported",
+   "note": "engine/r3/trustbits.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.8724892,
+   "inventory": {
+    "harness.py#trust_guarded": "172fc3e5a9482714fdead16628ad389a63fe97b7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#save_trust\tport-r2": {
+   "path": "harness.py#save_trust",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.9056256,
+   "inventory": {
+    "harness.py#save_trust": "68909e7fbd48d707ea2941298996c4d634c2cc21"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#checkpoint_commit_refusal\tport-r2": {
+   "path": "harness.py#checkpoint_commit_refusal",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.9371889,
+   "inventory": {
+    "harness.py#checkpoint_commit_refusal": "470b04a581e31ef4912ef631f93134f9821eec76"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#trust_state\tport-r2": {
+   "path": "harness.py#trust_state",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; off forms unit tested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.9680257,
+   "inventory": {
+    "harness.py#trust_state": "abde7c9f5e78b40b9134984b4b5bf2037d535a11"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#_foot_trust_elsewhere\tport-r2": {
+   "path": "harness.py#_foot_trust_elsewhere",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738437.9985757,
+   "inventory": {
+    "harness.py#_foot_trust_elsewhere": "6295ea07aa32e102f7952ee9f33848ac406dc15c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#worker_trust\tport-r2": {
+   "path": "harness.py#worker_trust",
+   "verdict": "partial",
+   "note": "engine/r3/trustbits.rs; untested",
+   "session": "port-r2",
+   "script": "S-2567",
+   "time": 1797738438.028817,
+   "inventory": {
+    "harness.py#worker_trust": "a4b9849c1ecec8f6263d37e0be6d3b6e2d008164"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2567)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
