@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/guard.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/guard.rs
 // harness.py 8956-9169: [UNBLOCKED] notices, commit placement, the edit guard (guard_ops), unsettled clashes and the @RUN scope watch.
 
 use super::pyutil::*;
@@ -260,7 +260,7 @@ pub fn unsettled_clashes() -> Vec<String> {
         let ago = if idle < 7200.0 { format!("{}m", (idle / 60.0).floor() as i64) } else if idle < 172800.0 { format!("{}h", (idle / 3600.0).floor() as i64) } else { format!("{}d", (idle / 86400.0).floor() as i64) };
         let inloop = lp.contains(o);
         let what = if inloop { format!("the deadlock with {o} over {held}") } else { format!("the work on {held} held by {o}") };
-        if idle < ACTIVE_S {
+        if idle < ACTIVE_S as f64 {
             let extra = if inloop { ", and who goes first to break the deadlock" } else { ", or who waits for whom" };
             out.push(format!("UNSETTLED CLASH: {what} has waited through {n} scripts the user relayed without deciding who does it, so stop passing it to the user: {o} is active (last script {ago} ago), so settle it with {o} yourself: @MESSAGE {o} | <what you must change in which files and why, and a proposed split: who finishes which part first, who hands files over with @DELEGATE{extra}>; go on meanwhile with what is free, and tell the user in one line that you are settling it with {o}"));
         } else {

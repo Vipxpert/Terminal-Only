@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/library.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/library.rs
 //! harness.py L23272-23540: the [TAGS CHECK] line, the footer's library lines, @KB tags, the knowledge footer rules and @KB search.
 
 use super::kb_facts::kb_library;
@@ -365,7 +365,7 @@ pub fn print_kb(words: &str) {
     let active = kb_active(&entries, None);
     if words.trim().is_empty() {
         // Comment (decision): @HELP KB and @HELP @KB both land here, and a chat looking for how to add an entry found only the catalog (2026-12-08), so the command's own card line comes first
-        print(&help_lines(&["@KB"], None).join("\n"));
+        print(&help_lines(&["@KB".to_string()], "").join("\n"));
         print("  pitfalls that AIs keep falling into, by technology; search with @HELP KB <technology or symptom words> (add the word all to include technologies this project does not use, obsolete for retired entries):");
         for (t, es) in &techs {
             let used = active.iter().find(|a| &a.0 == t).map_or(String::new(), |a| format!("   [used here: {}]", a.1));

@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/signals.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/signals.rs
 //! harness.py L20255-20683: open debug ledgers, why a rule is briefed, the advisory rule catalog, and the signal table: every condition the harness decides, grouped in sections, each with its _sig_ check, and the LISTEN and WOKE footer lines.
 
 use super::stubs::*;
@@ -191,7 +191,7 @@ pub fn _sig_listener_woke() -> String {
 }
 
 pub fn _foot_woke(_why: &str) -> FootText {
-    let text = inbox_woke_take(foot_session().as_deref());
+    let text = inbox_woke_take(foot_session().as_deref().unwrap_or(""));
     FootText::One(if text.is_empty() { String::new() } else { format!("WOKE: your background '@WAIT_MSG inbox' ended at {}; start it again before your turn ends", text) })
 }
 
@@ -235,7 +235,7 @@ pub fn _sig_has_advisor() -> String {
         return String::new();
     }
     let reg = foot_reg();
-    let terr = advisor_territory(reg.get(&g));
+    let terr = advisor_territory(reg.get(&g).unwrap_or(&Value::Null));
     format!("{} is the {}", g, if terr.is_empty() { "project's advisor".to_string() } else { format!("advisor of {}", terr.join(", ")) })
 }
 
@@ -350,7 +350,7 @@ pub fn _sig_claude_code() -> String {
         return when(host_name() == "claude-code", "this chat runs in Claude Code");
     }
     let rec = session_rec();
-    if valid_link(rec.get("link")) {
+    if valid_link(rec.get("link").and_then(Value::as_str)) {
         return String::new();
     }
     when(rec.get("host") == Some(&json!("claude-code")), "this chat runs in Claude Code")
@@ -372,7 +372,7 @@ pub fn _sig_idle_loop() -> String {
 }
 
 fn trusted_now() -> Option<Value> {
-    trust_for(cur().as_deref()).filter(truthy)
+    Some(trust_for(cur().as_deref().unwrap_or(""))).filter(truthy)
 }
 
 pub fn _sig_trusted() -> String {

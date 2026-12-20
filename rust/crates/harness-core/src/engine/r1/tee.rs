@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/tee.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tee.rs
 //! harness.py L6505-6632: OutputTee (copies a run's output for replays, holds it and pages it under the host's output limit), OUTPUT_BUDGET and HOLD_MAX_S.
 
 use super::io::{load_json, save_json};
@@ -43,9 +43,9 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         data = json!({});
     }
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-    let (shown, mut rest) = page_output(text, &spool, budget, force, part);
+    let (shown, mut rest) = page_output(text, &spool, Some(budget), force, part);
     // Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
-    let (mut shown, more) = if force { (shown, None) } else { cut_results(&shown, budget) };
+    let (mut shown, more) = if force { (shown, None) } else { cut_results(&shown, Some(budget)) };
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
     let pending = if force { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     if !pending.is_empty() && !shown.contains("\n=== MORE (") {
@@ -53,7 +53,7 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         shown = format!("{}=== UNREAD: {} characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n{}", &shown[..first], pending.chars().count(), &shown[first..]);
     }
     if !force {
-        let (s, late) = split_footer_rules(&shown, budget);
+        let (s, late) = split_footer_rules(&shown, Some(budget));
         shown = s;
         if !late.is_empty() {
             rest = late + &rest;
@@ -181,6 +181,85 @@ pub static STDOUT_TEE: Mutex<Option<Arc<OutputTee>>> = Mutex::new(None);
 /// sys.stdout.text() when stdout is the tee, else None.
 pub fn stdout_text() -> Option<String> {
     STDOUT_TEE.lock().unwrap().as_ref().map(|t| t.text())
+}
+
+/// The stream a tee writes to: the tee it was put over (Python's OutputTee(sys.stdout) when stdout already was one), else the real stdout.
+struct Under(Option<Arc<OutputTee>>);
+impl Write for Under {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let s = String::from_utf8_lossy(b);
+        match &self.0 {
+            Some(t) => {
+                t.write(&s);
+            }
+            None => crate::engine::common::real_write(&s),
+        }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(t) = &self.0 {
+            t.flush();
+        }
+        Ok(())
+    }
+}
+
+// Comment (decision): readme-intro's brief: the print layer (common::write_out) is Python's sys.stdout, so a tee is two things kept together: STDOUT_TEE (what text(), hold and release reach) and the closure common::set_tee gives write_out
+fn put_tee(tee: Option<Arc<OutputTee>>) -> Option<Arc<OutputTee>> {
+    let sink: Option<crate::engine::common::Tee> = tee.clone().map(|t| Box::new(move |s: &str| {
+        t.write(s);
+    }) as crate::engine::common::Tee);
+    let old = std::mem::replace(&mut *STDOUT_TEE.lock().unwrap(), tee);
+    crate::engine::common::set_tee(sink);
+    old
+}
+
+fn current_tee() -> Option<Arc<OutputTee>> {
+    STDOUT_TEE.lock().unwrap().clone()
+}
+
+/// tee = sys.stdout if isinstance(sys.stdout, OutputTee) else OutputTee(sys.stdout); sys.stdout = tee
+pub fn tee_install() {
+    if current_tee().is_none() {
+        put_tee(Some(Arc::new(OutputTee::new(Box::new(Under(None))))));
+    }
+}
+
+/// sys.stdout.hold() when stdout is the tee.
+pub fn tee_hold() {
+    if let Some(t) = current_tee() {
+        t.hold(None);
+    }
+}
+
+/// sys.stdout.release() when stdout is the tee.
+pub fn tee_release() {
+    if let Some(t) = current_tee() {
+        t.release();
+    }
+}
+
+/// real = sys.stdout; sys.stdout = OutputTee(real); try: f() finally: sys.stdout = real
+pub fn with_output_tee(f: &dyn Fn()) {
+    let outer = current_tee();
+    let old = put_tee(Some(Arc::new(OutputTee::new(Box::new(Under(outer))))));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    put_tee(old);
+    if let Err(e) = r {
+        std::panic::resume_unwind(e);
+    }
+}
+
+/// sys.stdout.parts.append(text): text the run's record keeps without printing it.
+pub fn tee_parts_append(text: &str) {
+    if let Some(t) = current_tee() {
+        t.st.lock().unwrap().parts.push(text.to_string());
+    }
+}
+
+/// sys.stdout.text() when stdout is the tee.
+pub fn tee_text() -> Option<String> {
+    stdout_text()
 }
 
 #[cfg(test)]

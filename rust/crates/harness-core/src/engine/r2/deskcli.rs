@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskcli.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskcli.rs
 // harness.py 12873-13038 and 13078-13262: the desk tab's entry point (--desk), and the swarm watcher window (--swarm-watch) with its pinned label and status row and what it has shown of each worker.
 
 use super::deskact::*;
@@ -45,7 +45,7 @@ pub fn desk_cli() {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--desk").unwrap_or(0);
     let session = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || session.is_empty() {
         println!("usage: harness.py --workspace <project folder> --desk <session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return;
@@ -343,7 +343,7 @@ pub fn swarm_watch_cli() {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--swarm-watch").unwrap_or(0);
     let name = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <leader's project> --swarm-watch [<worker>] [--once] | {err}");
         return;

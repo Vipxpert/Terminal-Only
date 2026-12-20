@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/host.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/host.rs
 //! harness.py L19908-20253: the host's project settings trimmed for a Terminal-Only project (HOST TRIM), the --new-turn and --turn-end hook commands, and which standing rules a prompt turn already briefed.
 
 use super::stubs::*;
@@ -247,7 +247,7 @@ pub fn trim_json(data: &mut Value, spec: &Value, mine: &Value, off: bool) -> (bo
 
 /// In a Terminal-Only project (the new-turn hook runs only there, and swarm_launch for a worker's worktree): the host's project settings keep tools and skill lists the agent cannot use here out of its context (HOST_TRIM). Only what the user has not set is added, recorded in host_trim.json (Codex: one marked block), and LLM_HARNESS_HOST_TRIM=0 takes back exactly that; a file git tracks, or one that does not parse, is left untouched. -> a line to print when something changed, else None.
 pub fn host_context_trim(agent: &str, root: Option<&str>, rec_path: Option<&str>) -> Option<String> {
-    let mut spec = HOST_TRIM.get(agent)?.clone();
+    let mut spec = HOST_TRIM().get(agent)?.clone();
     if agent == "claude-code" {
         let plugs = claude_plugin_ids();
         if !plugs.is_empty() {
@@ -359,7 +359,7 @@ fn _ensure_antigravity_desk(sess: Option<&str>) {
         let rec = load_json(&desk_tab_path(sess), json!({}));
         if !desk_tab_alive(&rec) {
             let cwd = std::env::current_dir().map_or(String::new(), |d| d.to_string_lossy().to_string());
-            quietly(|| desk_open(sess, &cwd));
+            quietly(|| { desk_open(sess, &cwd); });
         }
     }
 }
@@ -378,7 +378,7 @@ pub fn new_turn_cli() {
     let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
     let mut continued = false;
     let t = {
-        let _lock = state_lock();
+        let _lock = state_lock("new_turn_cli");
         let mut data = load_json(&agent_turn_path(), json!({}));
         if !truthy(&data) {
             data = json!({});
@@ -466,7 +466,7 @@ pub fn turn_end_cli() {
     }
     let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
     {
-        let _lock = state_lock();
+        let _lock = state_lock("turn_end_cli");
         let mut data = load_json(&agent_turn_path(), json!({}));
         if !truthy(&data) {
             data = json!({});
@@ -498,7 +498,7 @@ pub fn agent_quiet(rules: &[(String, String)], briefs: &HashMap<String, Vec<Stri
         now.insert(tag.clone(), json!(format!("{}|{}", rule_hash(body), why)));
     }
     let snap = {
-        let _lock = state_lock();
+        let _lock = state_lock("agent_quiet");
         let mut reg = load_json(&sessions_path(), json!({}));
         let Some(rec) = reg.get_mut(&me).filter(|r| !r.is_null()) else { return HashSet::new() };
         if rec.get("turn_seen") != Some(&json!(turn)) {
@@ -548,7 +548,7 @@ pub fn rules_seen_peek() -> Value {
 pub fn rules_seen(rules: &[(String, String)]) -> (Value, Option<Value>) {
     let Some(me) = current_session() else { return (json!({}), None) };
     let body = || -> (Value, Option<Value>) {
-        let _lock = state_lock();
+        let _lock = state_lock("rules_seen");
         let mut reg = load_json(&sessions_path(), json!({}));
         let Some(rec) = reg.get_mut(&me).filter(|r| !r.is_null()) else { return (json!({}), None) };
         // Comment (decision): the rule text differs by audience (an auto-shell session prints the agent variant, also when the user runs its script in their own terminal; every other session the manual one), so each audience keeps its own last-seen fingerprints; one shared record flagged [CHANGED] on every switch between them and forced a full reprint

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/enforce.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/enforce.rs
 // harness.py 15430-15730: holding a locked session until its wait is met (typed BREAK at the console), the brake, --release / --unbrake, the auto line's markers, and the check gate (content fingerprint, check_exempt, commit_check_problem, check_evidence, evidence_text).
 
 use super::stubs::*;
@@ -303,7 +303,7 @@ pub fn session_cli(flag: &str) -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || sess.is_empty() {
         println!("usage: harness.py --workspace <project folder> {flag} <session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());

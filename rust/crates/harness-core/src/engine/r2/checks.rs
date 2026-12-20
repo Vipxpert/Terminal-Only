@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/checks.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/checks.rs
 // harness.py 7290-7380: the user's project check commands (--check), running them after a change, and --link.
 
 use super::pyutil::*;
@@ -93,7 +93,7 @@ pub fn run_check_command(cmd: &str) -> (CheckRc, String) {
     (CheckRc::Code(status.code().unwrap_or(-1) as i64), out.trim().to_string())
 }
 
-fn rc_text(rc: &CheckRc) -> String {
+pub fn rc_text(rc: &CheckRc) -> String {
     match rc {
         CheckRc::Code(c) => c.to_string(),
         CheckRc::Timeout => "timeout".into(),
@@ -149,7 +149,7 @@ pub fn check_cli() -> Result<(), String> {
         rest.push(after[k].clone());
         k += 1;
     }
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <project folder> --check [<.ext> <command> | <.ext> --clear] | {err}");
         return Ok(());
@@ -196,7 +196,7 @@ pub fn link_cli() -> Result<(), String> {
     let i = args.iter().position(|a| a == "--link").unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();
     let link = args.get(i + 2).cloned().unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || sess.is_empty() || !valid_link(Some(&link)) {
         println!("usage: harness.py --workspace <project folder> --link <session> <chat address starting with http>{}", if !err.is_empty() { format!(" | {err}") } else { String::new() });
         return Ok(());

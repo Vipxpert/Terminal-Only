@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/knowledge.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/knowledge.rs
 //! harness.py L22632-22847: the @GIT_* card, @HELP LANGUAGES, and the knowledge library: where it lives, reading its files (cached per folder), linting and the format check after an edit.
 
 use super::layered::py_str;
@@ -50,9 +50,9 @@ pub fn print_languages() {
 
 pub const KB_FIELDS: &[&str] = &["tags", "symptom", "trap", "fix", "observed", "variables", "verified", "versions", "replaces", "obsolete"];
 
-/// The knowledge library: the 'knowledge' folder next to the running harness.py (LLM_HARNESS_KNOWLEDGE overrides it for tests).
+/// The knowledge library: the 'knowledge' folder next to the running harness.py, the folder workflow_commands.txt was found in (LLM_HARNESS_KNOWLEDGE overrides it for tests).
 pub fn knowledge_dir() -> String {
-    std::env::var("LLM_HARNESS_KNOWLEDGE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| os_path_join(&[&os_path_dirname(&os_path_abspath(&SELF_PATH)), "knowledge"]))
+    std::env::var("LLM_HARNESS_KNOWLEDGE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| os_path_join(&[&crate::engine::r1::consts::RULES_DIR, "knowledge"]))
 }
 
 type FolderSig = Vec<(String, u128, u64)>;

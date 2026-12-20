@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/merges.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/merges.rs
 // harness.py 25517-25643: the three-way merges of the project memory (notes.md, verdicts.json, tokens.json, tree_hashes.json), git's merge driver entry, and the drivers registered in this repository's git config.
 
 use super::stubs::*;
@@ -10,7 +10,6 @@ use crate::engine::r2::*;
 use crate::engine::r3::*;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 /// (notes, next_id) from the text of notes.md; unknown lines (git's conflict markers, say) are an error.
@@ -138,56 +137,8 @@ pub fn merge_verdicts_text(base: &str, ours: &str, theirs: &str) -> Result<Strin
     Ok(dumps(&out, Some(1), false))
 }
 
-/// Three-way merge of tokens.json: distinct buckets stay separate, same-bucket and same-session deltas since base merge additively.
-pub fn merge_tokens_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
-    let load = |text: &str| -> Result<Map<String, Value>, String> {
-        let data = load_object(text, "tokens.json")?;
-        Ok(vget(&_normalize_tokens_doc(&data), "buckets").as_object().cloned().unwrap_or_default())
-    };
-    let (bb, ob, tb) = (load(base)?, load(ours)?, load(theirs)?);
-    let keys: BTreeSet<&String> = bb.keys().chain(ob.keys()).chain(tb.keys()).collect();
-    let add = |o: &Value, t: &Value, b: &Value, k: &str| -> Value {
-        let (ov, tv, bv) = (py_int(vget(o, k)), py_int(vget(t, k)), py_int(vget(b, k)));
-        json!(ov.max(ov + 0.max(tv - bv)))
-    };
-    let mut merged = Map::new();
-    for bkey in keys {
-        let (o_ent, t_ent) = (ob.get(bkey), tb.get(bkey));
-        let (o_ent, t_ent) = match (o_ent, t_ent) {
-            (None, None) => continue,
-            (None, Some(t)) => { merged.insert(bkey.clone(), t.clone()); continue }
-            (Some(o), None) => { merged.insert(bkey.clone(), o.clone()); continue }
-            (Some(o), Some(t)) => (o, t),
-        };
-        let b_ent = bb.get(bkey).cloned().unwrap_or_else(|| json!({"tokens": 0, "pastes": 0, "chars": 0, "sessions": {}}));
-        let mut ent = o_ent.clone();
-        for k in ["tokens", "pastes", "chars"] {
-            ent[k] = add(o_ent, t_ent, &b_ent, k);
-        }
-        let ss = |e: &Value| vget(e, "sessions").as_object().cloned().unwrap_or_default();
-        let (bs, os_, ts) = (ss(&b_ent), ss(o_ent), ss(t_ent));
-        let skeys: BTreeSet<&String> = bs.keys().chain(os_.keys()).chain(ts.keys()).collect();
-        let mut ms = Map::new();
-        for skey in skeys {
-            match (os_.get(skey), ts.get(skey)) {
-                (None, None) => {}
-                (None, Some(t)) => { ms.insert(skey.clone(), t.clone()); }
-                (Some(o), None) => { ms.insert(skey.clone(), o.clone()); }
-                (Some(o), Some(t)) => {
-                    let mut s = o.clone();
-                    let bse = bs.get(skey).cloned().unwrap_or_else(|| json!({}));
-                    for k in ["tokens", "pastes", "chars"] {
-                        s[k] = add(o, t, &bse, k);
-                    }
-                    ms.insert(skey.clone(), s);
-                }
-            }
-        }
-        ent["sessions"] = Value::Object(ms);
-        merged.insert(bkey.clone(), ent);
-    }
-    Ok(dumps(&json!({"buckets": merged}), Some(1), true))
-}
+// Comment (decision): the integration keeps one tokens.json merge, crate::state's (the earlier, unit-tested port); r4b's own copy was dropped
+pub use crate::state::merge_tokens_text;
 
 /// Merge of tree_hashes.json by node: the newer 'time' wins.
 pub fn merge_tree_hashes_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {

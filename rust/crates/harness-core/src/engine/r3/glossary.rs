@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/glossary.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/glossary.rs
 // harness.py 15731-15997: @MILESTONE, the handshake's states line, the AUTO switch, the L1 anchor and compact turns, the footer glossary (explain once per rules window), the working set and restore line, @HELP TAG, and --compacted.
 
 use super::stubs::*;
@@ -364,7 +364,7 @@ pub fn compacted_cli() -> Result<(), String> {
         rest.push(args[j].clone());
         j += 1;
     }
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <project folder> --compacted [--host <host session id>] [<session>] [<reason>] | {err}");
         return Ok(());

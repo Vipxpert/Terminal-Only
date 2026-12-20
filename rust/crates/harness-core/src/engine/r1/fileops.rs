@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/fileops.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/fileops.rs
 //! harness.py L1338-1711 (Stage: Executing file operations, first part): the next-step texts, the tree reminders printed
 //! after a change, and the scorecard's reports on removed definitions and comments and on a file sent again whole.
 
@@ -184,9 +184,9 @@ pub fn _tree_can_touch(session: Option<&str>) -> bool {
     let Some(s) = session.filter(|s| !s.is_empty()) else { return true };
     let reg = or_empty(load_json(&sessions_path(), json!({})));
     let rec = reg.get(s).filter(|r| truthy(r)).cloned().unwrap_or(json!({}));
-    match session_write_limit(&rec, &reg, s) {
+    match session_write_limit(&rec, Some(&reg), Some(s)) {
         None => true,
-        Some(allowed) => outside_paths(&[TREE_MASTER.to_string()], &allowed).is_empty(),
+        Some(allowed) => outside_paths(&[TREE_MASTER.to_string()], Some(&allowed)).is_empty(),
     }
 }
 

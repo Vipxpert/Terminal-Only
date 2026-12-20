@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/footer_git.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/footer_git.rs
 //! harness.py L2602-2780: what the upstream has that this checkout lacks, the trust checkpoint's upstream, the footer
 //! rule registry (FOOTER_RULES, foot_memo, footer_rule, footer_rules_print) with the git footer rules, and messages the
 //! user types at the terminal for a chat (tell_chat, tell_cli).
@@ -101,8 +101,33 @@ pub enum FootText {
 
 pub type FooterRender = fn(&str) -> FootText;
 
+/// A rule's text as its range returns it: r1 returns FootText, the other ranges a JSON string ('' stays quiet) or list of strings.
+pub trait IntoFootText {
+    fn into_foot(self) -> FootText;
+}
+
+impl IntoFootText for FootText {
+    fn into_foot(self) -> FootText {
+        self
+    }
+}
+
+impl IntoFootText for serde_json::Value {
+    fn into_foot(self) -> FootText {
+        match self {
+            serde_json::Value::String(s) => FootText::One(s),
+            serde_json::Value::Array(a) => FootText::Many(a.into_iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect()),
+            serde_json::Value::Null => FootText::One(String::new()),
+            other => FootText::One(other.to_string()),
+        }
+    }
+}
+
+/// A registered rule's render, whichever range wrote it.
+pub type RuleFn = std::sync::Arc<dyn Fn(&str) -> FootText + Send + Sync>;
+
 /// FOOTER_RULES: rule id -> (signals, render). Python fills it with @footer_rule at import; here r1's rules are listed at first use and other ranges add theirs with footer_rule.
-pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, FooterRender)>>> = LazyLock::new(|| {
+pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, RuleFn)>>> = LazyLock::new(|| {
     let mut m: HashMap<String, (Vec<&'static str>, FooterRender)> = HashMap::new();
     m.insert("INSTALL STALE".into(), (vec!["install-stale"], _foot_install_stale as FooterRender));
     m.insert("GIT ACCOUNT".into(), (vec!["git-account"], _foot_git_account as FooterRender));
@@ -111,7 +136,7 @@ pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, Foot
     m.insert("SHARED PROJECT?".into(), (vec!["solo-others"], _foot_solo_others as FooterRender));
     m.insert("WORK MODE NOT SET".into(), (vec!["work-mode-unset"], _foot_work_mode_unset as FooterRender)); m.insert("CAMPAIGN".into(), (vec!["campaign-running"], super::tree::_foot_campaign as FooterRender));
     m.insert("UPSTREAM".into(), (vec!["upstream-ahead"], _foot_upstream as FooterRender)); m.insert("LINK".into(), (vec!["link-due"], super::verdicts::_foot_link as FooterRender)); m.insert("LISTEN".into(), (vec!["not-listening"], crate::engine::r4::_foot_listen as FooterRender)); m.insert("WOKE".into(), (vec!["listener-woke"], crate::engine::r4::_foot_woke as FooterRender)); m.insert("KNOWLEDGE NEW".into(), (vec!["knowledge-new"], crate::engine::r4::library::_foot_knowledge_new as FooterRender)); m.insert("KNOWLEDGE".into(), (vec!["knowledge-unseen"], crate::engine::r4::library::_foot_knowledge as FooterRender));
-    Mutex::new(m)
+    Mutex::new(m.into_iter().map(|(k, (s, f))| (k, (s, std::sync::Arc::new(f) as RuleFn))).collect())
 });
 static _FOOT_MEMO: LazyLock<Mutex<HashMap<String, Box<dyn Any + Send>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static _FOOT_MEMO_ON: AtomicBool = AtomicBool::new(false);
@@ -130,8 +155,9 @@ pub fn foot_memo<T: Clone + Send + 'static>(key: &str, f: impl FnOnce() -> T) ->
 }
 
 /// Register a footer line as a rule shown while one of its signals holds; the function gets the reason and returns the line's text ('' to stay quiet, such as a line that speaks only once per rules window).
-pub fn footer_rule(rid: &str, signals: Vec<&'static str>, render: FooterRender) {
-    FOOTER_RULES.lock().unwrap().insert(rid.to_string(), (signals, render));
+pub fn footer_rule<R: IntoFootText, F: Fn(&str) -> R + Send + Sync + 'static>(rid: &str, signals: &[&'static str], render: F) {
+    let f: RuleFn = std::sync::Arc::new(move |why: &str| render(why).into_foot());
+    FOOTER_RULES.lock().unwrap().insert(rid.to_string(), (signals.to_vec(), f));
 }
 
 /// Print these footer rules in order: each is stepped by the layered engine on its signals (layer_brief_reason, a waiting layer and a shown one) and printed only once it stands at shown.
@@ -160,8 +186,7 @@ pub fn footer_rules_print(rids: &[&str]) {
 
 /// This workspace holds its own harness.py (the harness project) and it differs from the running, installed one, so a pull or an edit has not been installed yet.
 pub fn _foot_install_stale(_why: &str) -> FootText {
-    let held = install_blocked(".");
-    if !held.is_empty() {
+    if let Some(held) = install_blocked(".").filter(|h| !h.is_empty()) {
         let g = if gloss_due("INSTALL STALE (held)") { format!(": {}", glossary("INSTALL STALE (held)")) } else { String::new() };
         return FootText::One(format!("INSTALL STALE: this workspace's harness.py differs from the installed one ({}), and it stays uninstalled while {}{}", *SELF_PATH, held, g));
     }
@@ -222,7 +247,7 @@ pub fn tell_chat(session: &str, text: &str) -> bool {
     if text.is_empty() || session.is_empty() {
         return false;
     }
-    let _lock = home_lock();
+    let _lock = home_lock("tell_chat");
     let mut data = load_json(&user_messages_path(), json!({}));
     if !data.is_object() || !truthy(&data) {
         data = json!({});

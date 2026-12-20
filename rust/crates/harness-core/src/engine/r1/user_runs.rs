@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/user_runs.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/user_runs.rs
 //! harness.py L2783-3000: the runs and messages the user makes at their own terminal, kept per project in the harness
 //! home and shown once in a chat's footer (record_user_run, user_runs_line, desk_deliver_done_runs, show_user_runs,
 //! USER_RUNS_ROOM, user_runs_fit).
@@ -80,7 +80,7 @@ pub fn run_label(argv: &[String]) -> String {
 pub fn record_user_run() {
     let text = stdout_text();
     // Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
-    let where_ = RUN_WORKSPACE.lock().unwrap().clone().filter(|w| !w.is_empty()).or_else(|| arg_value("--workspace"));
+    let where_ = Some(RUN_WORKSPACE.lock().unwrap().clone()).filter(|w| !w.is_empty()).or_else(|| arg_value("--workspace"));
     let argv: Vec<String> = std::env::args().collect();
     // Comment (decision): the push of a keep runs in a child harness (push_after_keep), whose output belongs to the review's record; recorded on its own it showed as a '--push-kept' run the user seemed to have typed (2026-12-09)
     if agent_mode() {
@@ -106,7 +106,7 @@ pub fn record_user_run() {
     }
     let what = env_set("LLM_HARNESS_RUN_LABEL").unwrap_or_else(|| Some(run_label(&argv)).filter(|l| !l.is_empty()).unwrap_or_else(|| "a script".to_string()));
     // Comment (invariant): user_runs.json is shared by every project and every chat on the machine, so it is re-read and saved under the home lock like trust.json (two test suites at once lost a run without it)
-    let _lock = home_lock();
+    let _lock = home_lock("record_user_run");
     let mut data = load_json(&user_runs_path(), json!({}));
     if !data.is_object() || !truthy(&data) {
         data = json!({});
@@ -139,7 +139,7 @@ pub fn user_runs_line(mark_seen: bool) {
     let mut seen_ids: HashSet<String> = HashSet::new();
     {
         // Comment (decision): the owner wanted to reach a chat while it works without waiting for it to stop (2026-12-07); a chat in auto-shell runs a harness script every few steps, so its next footer is the earliest point a terminal can reach it
-        let _lock = home_lock();
+        let _lock = home_lock("user_runs_line");
         let mut msgs = load_json(&user_messages_path(), json!({}));
         if !msgs.is_object() || !truthy(&msgs) {
             msgs = json!({});

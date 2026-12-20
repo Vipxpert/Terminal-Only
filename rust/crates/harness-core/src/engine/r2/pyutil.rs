@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/pyutil.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/pyutil.rs
 // Python-semantics helpers for range r2: str lengths and slices in characters, truthiness of JSON values, os.path pieces.
 #![allow(dead_code)]
 
@@ -370,9 +370,44 @@ pub fn has(v: &Value, k: &str) -> bool {
     v.as_object().map(|o| o.contains_key(k)).unwrap_or(false)
 }
 
-/// A global String behind a Mutex, read once.
-pub fn g(m: &std::sync::Mutex<String>) -> String {
-    m.lock().unwrap().clone()
+/// A string module global, whichever way its range keeps it (Mutex, RwLock, plain LazyLock).
+pub trait StrGlobal {
+    fn get_str(&self) -> String;
+}
+
+impl StrGlobal for std::sync::Mutex<String> {
+    fn get_str(&self) -> String {
+        self.lock().unwrap().clone()
+    }
+}
+
+impl StrGlobal for std::sync::RwLock<String> {
+    fn get_str(&self) -> String {
+        self.read().unwrap().clone()
+    }
+}
+
+impl StrGlobal for String {
+    fn get_str(&self) -> String {
+        self.clone()
+    }
+}
+
+impl<T: StrGlobal + ?Sized> StrGlobal for &T {
+    fn get_str(&self) -> String {
+        (**self).get_str()
+    }
+}
+
+impl<T: StrGlobal, F: FnOnce() -> T> StrGlobal for std::sync::LazyLock<T, F> {
+    fn get_str(&self) -> String {
+        (**self).get_str()
+    }
+}
+
+/// A global String, read once.
+pub fn g<T: StrGlobal + ?Sized>(m: &T) -> String {
+    m.get_str()
 }
 
 /// os.path.splitext(p)[1]: the extension of the last component, leading dots not counted.

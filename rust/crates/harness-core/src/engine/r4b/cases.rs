@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/cases.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/cases.rs
 // harness.py 24107-24303: cases (the L1 Case lines, their signals and index), the syntax card cut into entries, a case's or a rule's named syntax, auto-opened cases, and @HELP.
 
 use super::stubs::*;
@@ -188,7 +188,7 @@ pub fn cases_auto_open(state: &Value) {
         if opened.contains(&name) {
             continue;
         }
-        let why = brief_reason(&conds);
+        let why = brief_reason(&conds.iter().map(String::as_str).collect::<Vec<_>>());
         if why.is_empty() {
             continue;
         }

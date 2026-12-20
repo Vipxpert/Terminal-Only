@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/pick.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/pick.rs
 //! harness.py L3787-3920: @GIT_PICK, commits copied onto another branch in a temporary worktree, checked, then pushed.
 
 use super::ci::ci_wait;
@@ -8,6 +8,7 @@ use super::git_accounts::{announce_account, offer_account_pin};
 use super::git_ops::git_policy;
 use super::pyos::{getcwd, os_path_splitext, py_splitlines};
 use super::stubs::{agent_mode, arg_value, desk_send_cmd, enter_workspace, print, project_checks, run_check_command};
+use crate::engine::r2::checks::{rc_text, CheckRc};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -46,7 +47,7 @@ pub fn git_pick_directive(p: &Value, pk: &Value) -> bool {
         return false;
     }
     if agent_mode() || pick_protected(&branch) {
-        return desk_send_cmd(p, &format!("--pick {} {}", branch, commits.join(" ")));
+        return desk_send_cmd(&mut p.clone(), &format!("--pick {} {}", branch, commits.join(" ")));
     }
     pick_onto(&branch, &commits, true)
 }
@@ -149,7 +150,7 @@ fn pick_in(path: &str, branch: &str, todo: &[String], base: &str, local: &str, r
     let checks = project_checks();
     let mut cmds: Vec<String> = Vec::new();
     for rel in lines(&run_git(&["-C", path, "diff", "--name-only", base, &head]).1) {
-        if let Some(cmd) = checks.get(os_path_splitext(&rel).1.to_lowercase().as_str()).and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        if let Some(cmd) = checks.get(os_path_splitext(&rel).1.to_lowercase().as_str()).map(String::as_str).filter(|c| !c.is_empty()) {
             if !cmds.iter().any(|c| c == cmd) {
                 cmds.push(cmd.to_string());
             }
@@ -164,13 +165,13 @@ fn pick_in(path: &str, branch: &str, todo: &[String], base: &str, local: &str, r
         std::env::set_current_dir(path).unwrap_or_else(|e| panic!("OSError: {}", e));
         let (crc, cout) = run_check_command(cmd);
         std::env::set_current_dir(&here).unwrap_or_else(|e| panic!("OSError: {}", e));
-        let zero = crc.as_f64() == Some(0.0) || crc == Value::Bool(false);
-        if zero || crc.is_null() || crc.as_str() == Some("timeout") {
+        let zero = crc == CheckRc::Code(0);
+        if zero || crc == CheckRc::NoStart || crc == CheckRc::Timeout {
             print(&format!("  [CHECK {}] {} on {} with the pick", if zero { "PASSED" } else { "UNCHECKED" }, cmd, branch));
         } else {
             failed = true;
             let tail = lines(&cout);
-            print(&format!("\n=== PICKED RESULT FAILS THE CHECK: {} (exit {}) ===\n{}\n", cmd, crc.as_str().map_or_else(|| crc.to_string(), String::from), tail[tail.len().saturating_sub(40)..].join("\n")));
+            print(&format!("\n=== PICKED RESULT FAILS THE CHECK: {} (exit {}) ===\n{}\n", cmd, rc_text(&crc), tail[tail.len().saturating_sub(40)..].join("\n")));
         }
     }
     if failed {

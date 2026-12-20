@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/roledirs.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/roledirs.rs
 // harness.py 16749-16933: @ROLE and --session-role, @TAKEOVER, @STEWARD and --merge.
 
 use super::stubs::*;
@@ -141,7 +141,7 @@ pub fn session_role_cli() -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--session-role").unwrap_or(0);
     let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     let roles = roles_value();
     let raw_want = if rest.len() == 2 { rest[1].to_lowercase() } else { String::new() };
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
@@ -254,7 +254,7 @@ pub fn merge_session_cli() -> Result<(), String> {
     let i = args.iter().position(|a| a == "--merge").unwrap_or(0);
     let src = args.get(i + 1).map(|a| clean(a)).unwrap_or_default();
     let dst = args.get(i + 2).map(|a| clean(a)).unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || src.is_empty() || dst.is_empty() || src == dst {
         println!("usage: harness.py --workspace <project folder> --merge <from_session> <into_session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());

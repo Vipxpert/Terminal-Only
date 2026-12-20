@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/contracts.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/contracts.rs
 // harness.py 7792-7905: contract pins and binding, @CONTRACT / @CONTRACT_CLOSE / @CONTRACTS, --contract-close, and the session line text.
 
 use super::advisors::*;
@@ -171,7 +171,7 @@ pub fn contract_close_cli() -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--contract-close").unwrap_or(0);
     let cid = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default().to_uppercase();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || cid.is_empty() {
         println!("usage: harness.py --workspace <project folder> --contract-close <contract id>{}", if !err.is_empty() { format!(" | {err}") } else { String::new() });
         return Ok(());

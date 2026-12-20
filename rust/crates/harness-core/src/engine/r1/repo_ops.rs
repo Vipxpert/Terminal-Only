@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/repo_ops.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/repo_ops.rs
 //! harness.py run_repo_ops (L3345 on): @GIT_BRANCH, @GIT_WORKTREE, @GIT_TAG, @GIT_PUSH, @GIT_PULL, @GIT_MERGE and the
 //! other repository actions, each through repo_guard. Python's one long function is split into one function per
 //! action kind; each returns false where Python returns False (the script's later git steps do not run).
@@ -74,7 +74,7 @@ pub fn repo_op_branch(op: &Value, policy: &Value, here: &str) -> bool {
     // Comment (decision): the local token counts (never committed alone, changed by every paste) are set aside around a switch to an existing branch and merged back, exactly as for a pull; git refuses the switch when that branch commits a different tokens.json
     let parked = if exists { park_tokens(&lines(&run_git(&["diff", "--name-only", "HEAD", &name, "--"]).1)) } else { None };
     let (rc, out, err) = {
-        let _lock = state_lock();
+        let _lock = state_lock("repo_op_branch");
         let mut args = if exists { vec!["switch", name.as_str()] } else { vec!["switch", "-c", name.as_str()] };
         if !exists {
             if let Some(b) = &base {
@@ -373,9 +373,9 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
     }
     let (rc_up, up, _) = upstream_ref();
     // Comment (decision): the user's own pull on a trust checkpoint branch was refused with a bare "no upstream" (2026-12-07), since a checkpoint never has one; it now pulls the way a trusted chat's pull does (the user's branch's upstream, into an empty checkpoint) and otherwise says the review returns to the user's branch
-    let tr = if rc_up != 0 { load_json(&trust_path(), json!({})).get(trust_key().as_str()).filter(|t| truthy(t)).cloned().unwrap_or(json!({})) } else { json!({}) };
+    let mut tr = if rc_up != 0 { load_json(&trust_path(), json!({})).get(trust_key().as_str()).filter(|t| truthy(t)).cloned().unwrap_or(json!({})) } else { json!({}) };
     if tr.get("checkpoint").and_then(|c| c.get("branch")).and_then(Value::as_str) == Some(here) {
-        if trusted_pull(&tr, &mode) {
+        if trusted_pull(&mut tr, &mode) {
             return true;
         }
         let bb = tr["checkpoint"]["base_branch"].as_str().unwrap_or("");
@@ -483,7 +483,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
             return false;
         }
         // Comment (decision): a conflicting trial is left to the merge's own conflict report, so a hand-resolved merge is checked here, on the tree as it stands, before staging and committing (keeping unmerged files unmerged on retry so conflict markers and updated edits are re-checked)
-        if !merge_check("MERGE_HEAD", true) {
+        if !merge_check("MERGE_HEAD", None, true) {
             print("  [MERGE REFUSED] the resolved merge fails the project's check, so it is not committed and stays in progress: fix it with hunks and send '@GIT_MERGE --continue' again, or '@GIT_MERGE --abort'.");
             return false;
         }
@@ -515,7 +515,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         return false;
     }
     // Comment (decision): a script's stdin is the script itself, so there is no terminal to ask "merge anyway?"; a merge the user wants despite a failing check goes through once the check is cleared with --check .<ext> --clear
-    if run_git(&["merge-base", "--is-ancestor", &reference, "HEAD"]).0 != 0 && !merge_check(&reference, false) {
+    if run_git(&["merge-base", "--is-ancestor", &reference, "HEAD"]).0 != 0 && !merge_check(&reference, None, false) {
         print(&format!("  [MERGE REFUSED] the merged result fails the project's check, so {} stays as it was: fix it on one side and merge again. Nothing changed.", here));
         return false;
     }
@@ -635,7 +635,7 @@ pub fn repo_op_account(op: &Value) -> bool {
         let shown: Vec<String> = accounts.iter().take(9).cloned().collect();
         let lead = if shown.len() > 1 { format!("Press 1-{} to pin one for this project, ", shown.len()) } else if !shown.is_empty() { "Press 1 to pin it for this project, ".to_string() } else { "Press ".to_string() };
         let keys = (1..=shown.len()).map(|i| i.to_string()).collect::<String>() + "ax";
-        let pressed = ask_key(&format!("\n{}A to add {} account, X to skip: ", lead, if shown.is_empty() { "an" } else { "another" }), &keys);
+        let pressed = ask_key(&format!("\n{}A to add {} account, X to skip: ", lead, if shown.is_empty() { "an" } else { "another" }), &keys, &[]);
         if pressed.as_deref() == Some("a") {
             (accounts, source) = add_account(&info.host);
             continue;

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/stubs.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/stubs.rs
 // Stand-ins for functions outside what r3 has ported so far. r2's stand-ins are shared (the same worker holds both ranges), so their signatures stay one; lines marked "r3 pending" are this range's own functions, gone as their section is ported.
 #![allow(unused_variables, dead_code)]
 
@@ -8,58 +8,72 @@ use std::collections::HashMap;
 
 // r3 pending
 
-// r1
-pub fn git_init(ident: Option<&str>) { unimplemented!("PORT-STUB r1 git_init") }
-/// What park_tokens set aside (truthy when something was).
-pub fn park_tokens(incoming: &[String]) -> Value { unimplemented!("PORT-STUB r1 park_tokens") }
-pub fn unpark_tokens(parked: &Value, moved: bool) -> String { unimplemented!("PORT-STUB r1 unpark_tokens") }
-/// Why the repository cannot do `what` now, or ''.
-pub fn repo_guard(what: &str, clean: Option<bool>, alone: Option<bool>) -> String { unimplemented!("PORT-STUB r1 repo_guard") }
-/// (ahead, behind) for a 'a...b' range.
-pub fn count_pair(spec: &str) -> (i64, i64) { unimplemented!("PORT-STUB r1 count_pair") }
-pub fn run_git_network(args: &[&str], timeout: Option<f64>, quiet: Option<bool>) -> (i32, String, String) { unimplemented!("PORT-STUB r1 run_git_network") }
-pub fn glob_files(pattern: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 glob_files") }
-pub fn carry_state(src: &str, with_state: bool) { unimplemented!("PORT-STUB r1 carry_state") }
-pub static TXT_OLD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_OLD"));
-pub static TXT_NEW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_NEW"));
-pub static TXT_OLD_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_OLD_MS"));
-pub static TXT_NEW_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_NEW_MS"));
-pub static END_MS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 END_MS"));
-/// {"scheme", "host", ...} of the remote's login, or Null.
-pub fn remote_login_info() -> Value { unimplemented!("PORT-STUB r1 remote_login_info") }
-/// (signed-in account names, the rest of Python's tuple).
-pub fn known_accounts(host: &str) -> (Vec<String>, Value) { unimplemented!("PORT-STUB r1 known_accounts") }
-/// Python's sys.stdout.text(): everything this run printed so far (the OutputTee's buffer); '' when the output is not teed.
-pub fn stdout_text() -> String { unimplemented!("PORT-STUB r1 sys.stdout.text (OutputTee)") }
-pub fn drain_console(fi: Option<i64>) { unimplemented!("PORT-STUB r1 drain_console") }
-pub fn verdicts_path() -> String { unimplemented!("PORT-STUB r1 verdicts_path") }
-pub static RULES_PATH: std::sync::LazyLock<std::sync::Mutex<String>> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 RULES_PATH"));
-pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
-/// (rc, upstream ref, stderr), as Python's upstream_ref().
-pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
-
-// r4
-/// {rule id: (its signals, its text)} of the advisory rules.
-pub fn rule_catalog(rules_text: Option<&str>) -> std::collections::BTreeMap<String, (Value, String)> { unimplemented!("PORT-STUB r4 rule_catalog") }
-/// (rules discarded for this machine, rules discarded for this project): {rule id: {"why", "at"}} each.
-pub fn rule_wide() -> (Value, Value) { unimplemented!("PORT-STUB r4 rule_wide") }
 pub use crate::engine::r4b::conform::{conformance_host, conformance_path};
 /// The conformance record of one host: {"verdict", "version", ...}.
 pub use crate::engine::r4b::install::{install_after_keep, install_source, push_after_keep, PUSH_PENDING};
 /// Runs a user command function as if its flag and words were on the command line.
 pub use crate::engine::r4b::menus::run_cli_as;
-pub fn trust_record() -> Value { unimplemented!("PORT-STUB r4 trust_record") }
-/// (the note's text as shown, or None while its condition does not hold; why it fired, or '').
-pub fn note_view(note: &Value) -> (Option<String>, String) { unimplemented!("PORT-STUB r4 note_view") }
-pub fn note_for(note: &Value, session: Option<&str>) -> bool { unimplemented!("PORT-STUB r4 note_for") }
-pub fn machine_notes_path() -> String { unimplemented!("PORT-STUB r4 machine_notes_path") }
-pub fn machine_note_for(note: &Value, session: Option<&str>) -> bool { unimplemented!("PORT-STUB r4 machine_note_for") }
-/// (notes, next id).
-pub fn load_workspace_notes(path: Option<&str>) -> (Vec<Value>, i64) { unimplemented!("PORT-STUB r4 load_workspace_notes") }
-pub fn write_workspace_notes(notes: &[Value], next_id: i64, path: Option<&str>) { unimplemented!("PORT-STUB r4 write_workspace_notes") }
-/// The knowledge entries, each with "id" and "tech".
-pub fn kb_library() -> Vec<Value> { unimplemented!("PORT-STUB r4 kb_library") }
-pub fn inspect_registry_path() -> String { unimplemented!("PORT-STUB r4 inspect_registry_path") }
-pub fn host_context_trim(host: &str, root: Option<&str>) -> Result<(), String> { unimplemented!("PORT-STUB r4 host_context_trim") }
-/// (its git dir, the repository's common git dir), or None outside a worktree checkout.
-pub fn gitfile_dirs(root: &str) -> Option<(Option<String>, Option<String>)> { unimplemented!("PORT-STUB r4 gitfile_dirs") }
+
+// Re-exports of the real definitions (the ranges are merged)
+pub use crate::engine::r1::git::git_init;
+// Comment (decision): r3 was written against Python's shapes (a tuple or None, a dict or None, keyword defaults); these adapters call r1's and r4's real functions and hand back those shapes
+/// park_tokens: Python's (saved text, path) tuple as a JSON list, Null when nothing was set aside.
+pub fn park_tokens(incoming: &[String]) -> Value {
+    match crate::engine::r1::git::park_tokens(incoming) {
+        Some((a, b)) => serde_json::json!([a, b]),
+        None => Value::Null,
+    }
+}
+pub fn unpark_tokens(parked: &Value, moved: bool) -> String {
+    let t = (crate::engine::r2::pyutil::vtext(&parked[0]), crate::engine::r2::pyutil::vtext(&parked[1]));
+    crate::engine::r1::git::unpark_tokens(&t, moved)
+}
+/// repo_guard(what, clean=True, alone=True)
+pub fn repo_guard(what: &str, clean: Option<bool>, alone: Option<bool>) -> String {
+    crate::engine::r1::git_accounts::repo_guard(what, clean.unwrap_or(true), alone.unwrap_or(true))
+}
+pub use crate::engine::r1::footer_git::count_pair;
+/// run_git_network(args, timeout=120, quiet=False)
+pub fn run_git_network(args: &[&str], timeout: Option<f64>, quiet: Option<bool>) -> (i32, String, String) {
+    crate::engine::r1::footer_more::run_git_network(args, timeout.map(|t| t as u64).unwrap_or(120), quiet.unwrap_or(false))
+}
+pub use crate::engine::r1::search::glob_files;
+pub use crate::engine::r1::git::carry_state;
+pub use crate::engine::r1::consts::TXT_OLD;
+pub use crate::engine::r1::consts::TXT_NEW;
+pub use crate::engine::r1::consts::TXT_OLD_MS;
+pub use crate::engine::r1::consts::TXT_NEW_MS;
+pub use crate::engine::r1::consts::END_MS;
+/// {"url", "scheme", "host"} of the remote's login, or Null.
+pub fn remote_login_info() -> Value {
+    match crate::engine::r1::git_accounts::remote_login_info() {
+        Some(i) => serde_json::json!({"url": i.url, "scheme": i.scheme, "host": i.host}),
+        None => Value::Null,
+    }
+}
+pub use crate::engine::r1::git_accounts::known_accounts;
+/// Python's sys.stdout.text(): '' when the output is not teed.
+pub fn stdout_text() -> String {
+    crate::engine::r1::tee::stdout_text().unwrap_or_default()
+}
+pub use crate::engine::r1::journal::drain_console;
+pub use crate::engine::r1::search::verdicts_path;
+pub use crate::engine::r1::consts::RULES_PATH;
+pub use crate::engine::r1::execute::RUN_FAILED;
+pub use crate::engine::r1::git::upstream_ref;
+pub use crate::engine::r4::signals::rule_catalog;
+pub use crate::engine::r4::ctx_import::rule_wide;
+pub use crate::engine::r4::signals::trust_record;
+pub use crate::engine::r4::notes::note_view;
+pub use crate::engine::r4::notes::note_for;
+pub use crate::engine::r4::notes::machine_notes_path;
+pub use crate::engine::r4::notes::machine_note_for;
+/// (notes, next id); an unreadable notes file stops the run, as Python's exception does.
+pub fn load_workspace_notes(path: Option<&str>) -> (Vec<Value>, i64) {
+    crate::engine::r4::notes_store::load_workspace_notes(path).unwrap_or_else(|e| panic!("{}", e))
+}
+pub use crate::engine::r4::notes_store::write_workspace_notes;
+pub use crate::engine::r4::kb_facts::kb_library;
+pub use crate::engine::r4::mode::inspect_registry_path;
+pub use crate::engine::r4::host::host_context_trim;
+pub use crate::engine::r4::mode::gitfile_dirs;

@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/run.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/run.rs
 //! harness.py L4549-4830 (Stage: Running commands): the git-write guard, stopping a command's process tree, the run banner, the source-write guard and run_command.
 
 use super::consts::*;
@@ -236,7 +236,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     if sandbox.is_some() && desk_proxy_ready(cs.as_deref()) {
         // Comment (decision): inside Antigravity's Windows sandbox, docker cannot reach Docker Desktop (2026-12-16); proxy the sandbox_run strictly into the container via the live outside-sandbox desk tab
         let t0 = Instant::now();
-        let Some(res) = desk_proxy_call(cs.as_deref(), json!({"kind": "sandbox_run", "cmd": cmd, "timeout": timeout}), timeout.unwrap_or(0) + 60) else {
+        let Some(res) = desk_proxy_call(cs.as_deref(), &json!({"kind": "sandbox_run", "cmd": cmd, "timeout": timeout}), (timeout.unwrap_or(0) + 60) as f64) else {
             print("  [REFUSED] trusted desk proxy timed out waiting for the live desk tab to run this sandbox command.");
             return None;
         };
@@ -261,7 +261,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     }
     let mut cmd = cmd.to_string();
     let args: Vec<String> = if let Some(sb) = &sandbox {
-        let (a, why) = sandbox_args(sb, &cmd, timeout);
+        let (a, why) = sandbox_args(sb, &cmd, timeout.map(|t| t as f64));
         let Some(a) = a else {
             print(&format!("  [REFUSED] this trusted chat's @RUN runs only inside its sandbox, and {}, so nothing was run; it waits for the user (start Docker Desktop, or switch trust on again).", why));
             return None;
@@ -376,7 +376,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         let (left, why) = sandbox_network(sb, false);
         if !left {
             let container = sb.get("container").and_then(Value::as_str).unwrap_or("").to_string();
-            docker_run(&["rm", "-f", &container], 60);
+            docker_run(&["rm", "-f", &container], 60.0);
             print(&format!("  [SANDBOX REMOVED] the container could not leave the network after the install ({}), so it was removed; @RUN waits until the user switches trust on again", last_chars(&why, 200)));
         }
     }

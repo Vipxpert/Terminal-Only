@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/context.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/context.rs
 //! harness.py L20978-21110: Terminal-Only's adaptive context as layered skills (workflow_commands.txt as the core skill, the knowledge library and the project's skills) and the --context-export command.
 
 use super::layered::{layer_brief_rule, layer_skill_check, py_str, LAYER_AUDIENCES};
@@ -215,7 +215,7 @@ pub fn layer_skill_core(s: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::r4::cases::{case_index, case_signals};
+    use crate::engine::r4b::cases::{case_index, case_signals};
     use std::process::Command;
 
     #[test]

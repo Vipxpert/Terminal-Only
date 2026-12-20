@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/tree_check.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tree_check.rs
 //! harness.py L5498-5786: tree node hashes, the tree drift check (@PROBE ... | Check) and the unused-definition check (@PROBE ... | Unused).
 
 use super::graph::{cbm_clean, ensure_graph_index, find_cbm, print_coverage_note, run_cbm, CODE_EXTS};
@@ -53,7 +53,7 @@ fn now() -> f64 {
 }
 
 fn no_memory_writes() -> bool {
-    agent_mode() || !INSPECT_DIR.lock().unwrap().is_empty()
+    agent_mode() || !super::consts::gv(&INSPECT_DIR).is_empty()
 }
 
 /// Compare each node's code hash with the last confirmed one and list CHANGED (the code differs: review needed, not necessarily a wrong description) and UNCONFIRMED (never confirmed) nodes; 'Confirm all' or 'Confirm <part of a node>' records the current hashes as reviewed. A file node whose stages have their own nodes is left to them.

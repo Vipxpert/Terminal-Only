@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/sessions.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/sessions.rs
 // harness.py 6991-7290: the session registry, portable session manifests, touch_session and chat links.
 
 use super::pyutil::*;
@@ -372,8 +372,14 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     }
     {
         let mut gap = SESSION_GAP.lock().unwrap();
-        gap["prev"] = vget(&rec, "last_script").clone();
-        gap["now"] = vget(p, "id").clone();
+        // Comment: r4 keeps SESSION_GAP as strings; a missing number stays absent, as Python's None
+        for (k, v) in [("prev", vget(&rec, "last_script")), ("now", vget(p, "id"))] {
+            if v.is_null() {
+                gap.remove(k);
+            } else {
+                gap.insert(k.to_string(), py_str(v));
+            }
+        }
     }
     rec["last_active"] = json!(now());
     rec["last_script"] = vget(p, "id").clone();
@@ -385,7 +391,7 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     if !vget(p, "session_tags").is_null() {
         let tags_aim = vget(&rec, "tags_aim");
         let behind = truthy(vget(&rec, "tags")) && !(tags_aim.is_null() || tags_aim == vget(&rec, "aim"));
-        let lines = session_tags_set(&mut rec, &p["session_tags"]);
+        let lines = session_tags_set(&mut rec, p["session_tags"].as_str().unwrap_or(""));
         let mut tl = TAG_LINES.lock().unwrap();
         *tl = lines;
         if behind && tl.is_empty() {

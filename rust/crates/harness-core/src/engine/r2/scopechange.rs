@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/scopechange.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/scopechange.rs
 // harness.py 8759-8955: waking waiters, @SCOPE / @SCOPE_END / @SESSION_END (apply_scope_change) and note_waiting.
 
 use super::pyutil::*;
@@ -231,8 +231,8 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             for x in &paths {
                 let (pat, sym, _) = scope_item(x);
                 if !sym.is_empty() && isfile(&pat) {
-                    let lines: Vec<String> = decode_bytes(&read_bytes(&pat)).0.split('\n').map(String::from).collect();
-                    if let Some(note) = resolve_scope(&pat, &lines, &sym).2.filter(|n| !n.is_empty()) {
+                    let lines: Vec<String> = decode_bytes(&read_bytes(&pat).unwrap_or_default()).0.split('\n').map(String::from).collect();
+                    if let Some(note) = resolve_scope(&pat, &lines, Some(&sym)).2.filter(|n| !n.is_empty()) {
                         println!("  [REFUSED] scope entry '{x}': {note}. Scopes are unchanged.");
                         return Ok(());
                     }

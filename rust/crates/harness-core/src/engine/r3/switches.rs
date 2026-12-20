@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/switches.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/switches.rs
 // harness.py 16000-16256: the per-project switches on this machine: compaction-aware L1 and its host mode, proof-mode state, --compact, --auto (and the AUTO verdict and line), --steward, --step, and the work mode (solo / collab) with its foreign-commit check.
 
 use super::stubs::*;
@@ -98,7 +98,7 @@ fn switch_word(flag: &str, words: &[&str], usage: &str) -> Option<String> {
         ("--work-mode", "off") => "collab".to_string(),
         _ => word,
     };
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || !words.contains(&word.as_str()) {
         println!("{usage}{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return None;
@@ -143,7 +143,7 @@ pub fn auto_verdict(p: &Value, out: &str) -> Result<(), String> {
         "a @REPEATABLE script".into()
     } else if idle_script(p) {
         "the script did nothing".into()
-    } else if !read_only(p) || *RUN_FAILED.lock().unwrap() {
+    } else if !read_only(p) || RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
         "the script changed something, ran a command or touched git or sessions".into()
     } else if _AUTO_BAD.is_match(out) {
         "the run refused or flagged something".into()

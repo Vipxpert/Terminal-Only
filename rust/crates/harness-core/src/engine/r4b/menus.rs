@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/menus.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/menus.rs
 // harness.py 24904-25303: the run.cmd / run.sh menu (pages, projects, sessions, unfinished work, chat URLs, the handshake, status, the allowlist, settings, trust, a project's screen), run_cli_as, and the handshake itself; arg_value (harness.py 25804) is here too, beside run_cli_as, since both go through sys_argv.
 
 use super::stubs::*;
@@ -246,7 +246,7 @@ pub fn menu_unfinished() -> usize {
 
 /// User-only command: harness.py --workspace <folder> --unfinished.
 pub fn unfinished_cli() {
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <project folder> --unfinished | {err}");
         return;
@@ -419,7 +419,7 @@ pub fn menu_trust() {
 
 /// One project's screen. -> 'back' or 'quit'.
 pub fn menu_project(path: &str, shell: &str) -> &'static str {
-    let err = enter_workspace(Some(path.to_string()));
+    let err = enter_workspace(Some(path.to_string().as_str()));
     if !err.is_empty() {
         println!("  {}", paint(&err, "1;31"));
         return "back";
@@ -515,7 +515,7 @@ pub fn handshake(workspace: &str, shell: &str) {
         println!("-> run: {} --workspace \"<project folder>\"", harness_call(shell));
         return;
     }
-    let err = enter_workspace(Some(workspace.to_string()));
+    let err = enter_workspace(Some(workspace.to_string().as_str()));
     if !err.is_empty() {
         println!("{line} | NOT READY: {err}");
         return;

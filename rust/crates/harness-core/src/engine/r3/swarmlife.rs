@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/swarmlife.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/swarmlife.rs
 // harness.py 13264-13640: a swarm worker's life seen from its leader (launch, pause and resume, tidy and close), the resume command per host, and the session compactor (session surgery) that cuts old standing-rule prints out of a woken claude-code worker's history.
 
 use super::stubs::*;
@@ -57,7 +57,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
     let exe = host_cli_path(&template[0]).unwrap_or_else(|| template[0].clone());
     let mut cmd: Vec<String> = std::iter::once(exe.clone()).chain(template[1..].iter().map(|a| if a == "{prompt}" { prompt.clone() } else { a.clone() })).collect();
     let mut env = swarm_env(me, name);
-    let _ = host_context_trim(host, Some(&wt_path));
+    let _ = host_context_trim(host, Some(&wt_path), None);
     if host == "antigravity" && over.is_none() {
         if let Some(note) = agy_allow_harness(&swarm_agy_dirs(wt)).filter(|n| !n.is_empty()) {
             println!("  {note}");

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/swarmrun.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/swarmrun.rs
 // harness.py 13641-13955: a worker's run on its host: moving trust to a compacted copy, the detached start, the antigravity --swarm-run loop and its stream-json form, the worker's environment and log tail, and finding an antigravity conversation to resume.
 
 use super::stubs::*;
@@ -189,7 +189,7 @@ fn state_word(w: &Value) -> String {
 
 /// harness.py --workspace <leader's folder> --swarm-run <worker>: runs an antigravity worker's host command, and while a run ends with a harness script left in the background and the worker is still running, resumes its conversation; at most SWARM_CONTINUE_MAX times.
 pub fn swarm_run_cli() {
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     let name = arg_value("--swarm-run").unwrap_or_default();
     let mut spec = if err.is_empty() { obj(load_json(Path::new(&swarm_run_path(&name)), Value::Null)) } else { json!({}) };
     let mut cmd = strs(vget(&spec, "cmd"));
@@ -447,7 +447,7 @@ pub fn swarm_log_tail(w: &Value, n: Option<usize>) -> String {
 pub fn swarm_agy_dirs(wt: &Value) -> Vec<String> {
     // Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w4): with only the worktree's git folder allowed, agy's sandbox refused git's read of the shared .git/config and the harness's .git/llm_harness/state.lock, so the first harness run waited 30s for the lock and failed, which also made agy background it
     let gd = vtext(vget(wt, "git_dir"));
-    let common = gitfile_dirs(&vtext(vget(wt, "path"))).and_then(|d| d.1).filter(|c| !c.is_empty()).unwrap_or_else(|| dirname(&dirname(&gd)));
+    let common = gitfile_dirs(&vtext(vget(wt, "path"))).map(|d| d.1).filter(|c| !c.is_empty()).unwrap_or_else(|| dirname(&dirname(&gd)));
     vec![gd, common]
 }
 

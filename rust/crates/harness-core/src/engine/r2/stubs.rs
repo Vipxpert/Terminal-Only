@@ -1,32 +1,9 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/stubs.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/stubs.rs
 // Functions and globals of other ranges that r2 calls, until the leader merges the ranges (docs/port-engine.md rule 5).
 // Lines marked "r2 pending" are this range's own, not ported yet; they go as their section is ported.
 #![allow(dead_code, unused_variables)]
 
 use std::sync::{LazyLock, Mutex};
-
-// r1 constants and globals
-pub const OUTPUT_BUDGET: usize = 25000;
-pub const HOLD_MAX_S: f64 = 20.0;
-pub static HARNESS_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 HARNESS_DIR"));
-pub static SHARED_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 SHARED_DIR"));
-pub static STATE_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 STATE_PATH"));
-
-pub static MODE: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 MODE"));
-pub static WORKSPACE_NOTES_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 WORKSPACE_NOTES_DIR"));
-pub static SELF_PATH: LazyLock<String> = LazyLock::new(|| unimplemented!("PORT-STUB r1 SELF_PATH"));
-pub fn ask_console(prompt: &str, yes_no: bool) -> Option<String> { unimplemented!("PORT-STUB r1 ask_console") }
-pub fn run_git(args: &[&str]) -> (i32, String, String) { unimplemented!("PORT-STUB r1 run_git") }
-pub fn git_policy() -> serde_json::Value { unimplemented!("PORT-STUB r1 git_policy") }
-
-pub fn session_tree_pending_line(session: Option<&str>) -> String { unimplemented!("PORT-STUB r1 session_tree_pending_line") }
-pub fn footer_lean() -> bool { unimplemented!("PORT-STUB r1 footer_lean") }
-
-pub fn user_runs_path() -> String { unimplemented!("PORT-STUB r1 user_runs_path") }
-pub fn user_messages_path() -> String { unimplemented!("PORT-STUB r1 user_messages_path") }
-
-pub fn footer_rule(rid: &str, signals: &[&str], render: fn(&str) -> serde_json::Value) { unimplemented!("PORT-STUB r1 footer_rule") }
-pub fn ctx(kind: &str, item: &str, status: &str, reason: &str) { unimplemented!("PORT-STUB r1 ctx") }
 
 // r3
 pub use crate::engine::r3::_format_wait_requirements;
@@ -44,21 +21,67 @@ pub use crate::engine::r3::agent_mode;
 // r4
 pub use crate::engine::r4b::install::home_dir;
 pub use crate::engine::r3::host_session_id;
-pub static SESSION_GAP: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 SESSION_GAP"));
-pub static INSPECT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 INSPECT_DIR"));
-pub static CLONE_ROLE: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CLONE_ROLE"));
-pub static TAG_LINES: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TAG_LINES"));
-pub fn tags_text(tags: &serde_json::Value) -> String { unimplemented!("PORT-STUB r4 tags_text") }
-pub fn session_tags_set(rec: &mut serde_json::Value, words: &serde_json::Value) -> Vec<String> { unimplemented!("PORT-STUB r4 session_tags_set") }
 
-pub fn enter_workspace(path: Option<String>) -> String { unimplemented!("PORT-STUB r4 enter_workspace") }
+// Re-exports of the real definitions (the ranges are merged)
+pub use crate::engine::r1::tee::OUTPUT_BUDGET;
+pub use crate::engine::r1::tee::HOLD_MAX_S;
+pub use crate::engine::r1::consts::HARNESS_DIR;
+pub use crate::engine::r1::consts::SHARED_DIR;
+pub use crate::engine::r1::consts::STATE_PATH;
+pub use crate::engine::r1::consts::MODE;
+pub use crate::engine::r1::consts::WORKSPACE_NOTES_DIR;
+pub use crate::engine::r1::consts::SELF_PATH;
+pub use crate::engine::r1::journal::ask_console;
+pub use crate::engine::r1::git::run_git;
+pub use crate::engine::r1::git_ops::git_policy;
+pub use crate::engine::r1::fileops::session_tree_pending_line;
+pub use crate::engine::r1::footer_more::footer_lean;
+pub use crate::engine::r1::footer_git::user_runs_path;
+pub use crate::engine::r1::footer_git::user_messages_path;
+pub use crate::engine::r1::footer_git::footer_rule;
+pub use crate::engine::r1::refs::ctx;
+pub use crate::engine::r4::layer_print::SESSION_GAP;
+pub use crate::engine::r4::mode::CLONE_ROLE;
+pub use crate::engine::r4::tags::TAG_LINES;
+pub use crate::engine::r4::tag_match::tags_text;
+pub use crate::engine::r4::tag_match::session_tags_set;
+pub use crate::engine::r4::workspace::enter_workspace;
+pub use crate::engine::r1::git::ACTIVE_S;
+pub use crate::engine::r1::io::read_text;
+pub use crate::engine::r1::consts::GOAL_PATH;
+pub use crate::engine::r1::footer_git::footer_rules_print;
+pub use crate::engine::r1::footer_git::tell_chat;
+pub use crate::engine::r3::agentrun::CODEX_LEAN;
+pub use crate::engine::r4::host::codex_mcp_ids;
+pub use crate::engine::r1::consts::GIT_DIR;
+pub use crate::engine::r1::footer_git::upstream_status;
+pub use crate::engine::r1::footer_git::foot_memo;
+pub use crate::engine::r1::io::recent_harness_writes;
+pub use crate::engine::r1::io::sha_of;
+pub use crate::engine::r1::consts::HISTORY_DIR;
+pub use crate::engine::r4::notes_store::harness_call;
+pub use crate::engine::r1::refs::CURRENT_SCRIPT;
+pub use crate::engine::r1::execute::FAIL_KINDS;
+pub use crate::engine::r3::sandbox::sandbox_args;
+pub use crate::engine::r3::sandbox::dependency_command;
+pub use crate::engine::r3::sandbox::sandbox_network;
+pub use crate::engine::r1::git::MEMORY_FILES;
+pub use crate::engine::r1::io::safe_rel;
+pub use crate::engine::r1::io::decode_bytes;
+pub use crate::engine::r1::io::read_bytes;
+pub use crate::engine::r1::scope::resolve_scope;
+pub use crate::engine::r1::git::git_blockers;
+pub use crate::engine::r1::readonly::repo_files;
+pub use crate::engine::r1::search::within_depth;
+pub use crate::engine::r1::refs::print_context_ledger;
+pub use crate::engine::r1::git::_FOOTER_GIT;
+pub use crate::engine::r4::footer_body::print_footer_body;
+pub use crate::engine::r4b::cases::cases_auto_open;
+
+pub use crate::engine::r4::mode::INSPECT_DIR;
+
 pub use crate::engine::r4b::menus::arg_value;
 pub use crate::engine::r4b::menus::{continue_in, session_unfinished};
-
-// r1 (more)
-pub const ACTIVE_S: f64 = 15.0 * 60.0;
-pub fn read_text(path: &str) -> std::io::Result<String> { unimplemented!("PORT-STUB r1 read_text") }
-pub static GOAL_PATH: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GOAL_PATH"));
 
 // r3 (more)
 pub use crate::engine::r3::evidence_text;
@@ -67,10 +90,7 @@ pub use crate::engine::r3::session_role;
 
 // r2 pending (desk, harness.py 9841-12263)
 
-// r2 pending
-pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub use crate::engine::r3::agent_turn_path;
-pub fn tell_chat(session: &str, text: &str) -> bool { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
 pub use crate::engine::r3::copy_to_clipboard;
 pub use crate::engine::r3::pygments_ready;
 /// The error text, or "" when the install worked (Python returned a falsy value).
@@ -80,28 +100,15 @@ pub use crate::engine::r4b::home::ask_line;
 // r4 (swarm)
 pub use crate::engine::r3::trust_for;
 pub use crate::engine::r4b::conform::CONFORMANCE_HOSTS;
-pub static CODEX_LEAN: LazyLock<Vec<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CODEX_LEAN"));
-pub fn codex_mcp_ids() -> Vec<String> { unimplemented!("PORT-STUB r4 codex_mcp_ids") }
 
-// r1 / r4 (guard)
-pub static GIT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 GIT_DIR"));
-pub fn upstream_status() -> Option<serde_json::Value> { unimplemented!("PORT-STUB r1 upstream_status") }
-pub fn foot_memo(key: &str, f: fn() -> serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r1 foot_memo") }
-pub fn recent_harness_writes(since: f64) -> std::collections::HashMap<String, std::collections::HashSet<String>> { unimplemented!("PORT-STUB r1 recent_harness_writes") }
-pub fn sha_of(rel: &str) -> Option<String> { unimplemented!("PORT-STUB r1 sha_of") }
 pub use crate::engine::r3::trust_guarded;
-pub static HISTORY_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 HISTORY_DIR"));
 pub use crate::engine::r3::mark_messages_delivered;
 pub use crate::engine::r3::return_loan;
-pub fn harness_call(shell: &str) -> String { unimplemented!("PORT-STUB r4 harness_call") }
 pub use crate::engine::r3::peer_messages_path;
 pub use crate::engine::r3::peers_path;
 pub use crate::engine::r3::_norm_ws;
 pub use crate::engine::r3::{_peer_alias_for_ws, mark_peer_message_delivered};
 
-// r1 / r3 (scope change)
-pub static CURRENT_SCRIPT: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 CURRENT_SCRIPT"));
-pub static FAIL_KINDS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 FAIL_KINDS"));
 pub use crate::engine::r3::{release_unfinished, swarm_close};
 pub use crate::engine::r3::{outside_paths, session_write_limit};
 // Comment (decision): readme-intro PM-030/PM-056: the print layer lives in engine::common (one process-wide sink); re-exported here so the ranges' existing imports keep working
@@ -110,27 +117,10 @@ pub use crate::engine::r3::ask_key;
 pub use crate::engine::r3::{ancestors, process_parents};
 
 // r1 / r4 (desk proxy)
-pub static TRUSTED: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 TRUSTED (set through globals())"));
-pub fn sandbox_args(sb: &serde_json::Value, cmd: &str, timeout: i64) -> (Option<Vec<String>>, String) { unimplemented!("PORT-STUB r4 sandbox_args") }
-pub fn dependency_command(cmd: &str) -> bool { unimplemented!("PORT-STUB r4 dependency_command") }
-pub fn sandbox_network(sb: &serde_json::Value, on: bool) -> (bool, String) { unimplemented!("PORT-STUB r4 sandbox_network") }
-pub static MEMORY_FILES: LazyLock<std::collections::HashMap<String, String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 MEMORY_FILES"));
-pub fn safe_rel(p: &str, allow_root: bool) -> Option<String> { unimplemented!("PORT-STUB r1 safe_rel") }
-
-// r1 (scope helpers)
-pub fn decode_bytes(raw: &[u8]) -> (String, serde_json::Value) { unimplemented!("PORT-STUB r1 decode_bytes") }
-pub fn read_bytes(rel: &str) -> Vec<u8> { unimplemented!("PORT-STUB r1 read_bytes") }
-pub fn resolve_scope(rel: &str, lines: &[String], scope: &str) -> (usize, usize, Option<String>) { unimplemented!("PORT-STUB r1 resolve_scope") }
-pub fn git_blockers() -> Vec<String> { unimplemented!("PORT-STUB r1 git_blockers") }
-pub fn repo_files(base: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 repo_files") }
-pub fn within_depth(rel: &str, base: &str, depth: Option<i64>) -> bool { unimplemented!("PORT-STUB r1 within_depth") }
-pub fn print_context_ledger() { unimplemented!("PORT-STUB r1 print_context_ledger") }
-pub static _FOOTER_GIT: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 _FOOTER_GIT"));
+pub use crate::engine::r4b::mainrun::TRUSTED;
 
 // r3 / r4 (footer)
 pub use crate::engine::r3::print_wait_tail;
 pub use crate::engine::r3::print_auto_line;
 pub use crate::engine::r3::glossary_commit;
-pub fn print_footer_body(state: &serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r4 print_footer_body") }
-pub fn cases_auto_open(state: &serde_json::Value) { unimplemented!("PORT-STUB r4 cases_auto_open") }
 pub use crate::engine::r4b::home::ago_text;

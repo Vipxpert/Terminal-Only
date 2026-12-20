@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskproxy.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskproxy.rs
 // harness.py 9906-10164: waiting on the desk, tab liveness and its beat, the Antigravity proxy (requests a sandboxed trusted chat sends to its desk tab), claims, hidden Windows Terminal processes, and a queued command item.
 
 use super::desk::*;
@@ -195,7 +195,7 @@ fn serve_one(session: &str, busy_p: &str, res_p: &str) -> Result<(), String> {
             let cmd = if truthy(c) { py_str(c) } else { String::new() };
             let tv = vget(&req, "timeout");
             let timeout = if truthy(tv) { py_int(tv) } else { 300 };
-            let (args, why) = sandbox_args(sb, &cmd, timeout);
+            let (args, why) = sandbox_args(sb, &cmd, Some(timeout as f64));
             let Some(args) = args else {
                 return save(json!({"ok": false, "rc": 1, "out": "", "err": if why.is_empty() { "sandbox unavailable".to_string() } else { why }}));
             };
@@ -223,7 +223,7 @@ fn serve_one(session: &str, busy_p: &str, res_p: &str) -> Result<(), String> {
             }
             let paths: Vec<Option<String>> = vget(&req, "paths").as_array().cloned().unwrap_or_default().iter().map(|p| {
                 let k = py_str(p).trim().replace('\\', "/").trim_start_matches('/').to_string();
-                MEMORY_FILES.get(&k).cloned().or_else(|| safe_rel(&py_str(p), false))
+                MEMORY_FILES.contains(&k.as_str()).then(|| k.clone()).or_else(|| safe_rel(&py_str(p), false))
             }).collect();
             let m = vget(&req, "msg");
             let msg = if truthy(m) { py_str(m).trim().to_string() } else { String::new() };

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/messages.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/messages.rs
 // harness.py 14555-14857: local M-### messages: delivery receipts, @UNSEND and --unsend, recording a message, @MSG_ACK, the session's wait record, why a wait may be stuck, and telling the awaited sessions of a BREAK.
 
 use super::stubs::*;
@@ -254,7 +254,7 @@ pub fn unsend_cli() -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--unsend").unwrap_or(0);
     let rest: Vec<String> = args[i + 1..].iter().filter(|a| !a.starts_with("--")).take(2).cloned().collect();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || rest.len() < 2 {
         println!("usage: harness.py --workspace <project folder> --unsend <session> <message id>[,<id>...]{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());

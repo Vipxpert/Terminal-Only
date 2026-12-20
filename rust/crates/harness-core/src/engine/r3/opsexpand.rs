@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/opsexpand.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/opsexpand.rs
 // harness.py 17546-17798: pruning emptied folders, expanding folder @RENAME / @DELETE_FILE and @TEXT_REPLACE into per-file ops, @SIDE and read-only checks, @REDO, the saved runs, the state and goal, and the GOAL footer lines.
 
 use super::stubs::*;
@@ -227,7 +227,7 @@ pub fn expand_text_ops(p: &mut Value) {
         } else {
             let named: Vec<String> = if target.contains(['*', '?', '[']) { glob_files(&target) } else { repo_files(".").into_iter().filter(|f| path_in(f, if target.is_empty() { "**" } else { &target })).collect() };
             let depth = if vget(&op, "depth").is_null() { None } else { Some(py_int(&op["depth"])) };
-            named.into_iter().filter(|f| within_depth(f, &literal_base(&target), depth)).collect()
+            named.into_iter().filter(|f| within_depth(f, &literal_base(&target), depth.map(|d| d as usize))).collect()
         };
         let find = vtext(vget(&op, "find"));
         let (mut hits, mut per_file): (Vec<(String, usize, usize)>, Vec<(String, usize, usize, usize, Vec<String>)>) = (vec![], vec![]);
@@ -240,7 +240,7 @@ pub fn expand_text_ops(p: &mut Value) {
             let lines: Vec<String> = match sim.get(&src) {
                 Some(l) => l.clone(),
                 None => {
-                    let raw = read_bytes(&src);
+                    let raw = read_bytes(&src).unwrap_or_default();
                     if raw[..raw.len().min(4096)].contains(&0) {
                         continue;
                     }
@@ -249,7 +249,7 @@ pub fn expand_text_ops(p: &mut Value) {
             };
             let (mut lo, mut hi) = (0usize, lines.len());
             if !scope.is_empty() {
-                let (l, h, note) = resolve_scope(f, &lines, &scope);
+                let (l, h, note) = resolve_scope(f, &lines, Some(&scope));
                 if note.is_some() {
                     continue;
                 }
@@ -322,9 +322,9 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
     let mut j = i + 1;
     // Comment (decision): two chats guessed the closing marker (=== [END REDO] ===, === END ===) because the refusals that offer @REDO named only its first two markers (2026-12-19); any '=== [END <word>] ===' but the hunk's own closes a correction now, and the refusal shows the whole shape
     // Comment (constraint): the bare === OLD === / === NEW === / === END === are a hunk's own markers and appear inside the text a correction quotes, so only the bracketed forms mark a correction
-    let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != *TXT_OLD).cloned().collect();
-    let middle: Vec<String> = TXT_NEW_MS.iter().filter(|m| **m != *TXT_NEW).cloned().collect();
-    let closer = |s: &str| CLOSE.is_match(s) && !END_MS.iter().any(|m| m == s);
+    let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != TXT_OLD).map(|m| m.to_string()).collect();
+    let middle: Vec<String> = TXT_NEW_MS.iter().filter(|m| **m != TXT_NEW).map(|m| m.to_string()).collect();
+    let closer = |s: &str| CLOSE.is_match(s) && !END_MS.iter().any(|m| *m == s);
     while j < lines.len() && opener.iter().any(|o| o == lines[j].trim()) {
         let k = (j + 1..lines.len()).find(|x| middle.iter().any(|m| m == lines[*x].trim()));
         let e = k.and_then(|k| (k + 1..lines.len()).find(|x| closer(lines[*x].trim())));

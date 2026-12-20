@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/verdicts.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/verdicts.rs
 //! harness.py L6058-6403: verdicts (@VERDICT, @VERDICTS, --confirm-verdict) and project-shared links to contracts in other projects.
 
 use super::consts::{gv, MODE, WORKSPACE_NOTES_DIR};
@@ -185,7 +185,7 @@ pub fn record_verdicts(p: &Value) {
     let Some(args) = p.get("verdicts").and_then(Value::as_array).filter(|a| !a.is_empty()) else { return };
     let me = sess();
     {
-        let _lock = state_lock();
+        let _lock = state_lock("record_verdicts");
         let mut data = load_json(&verdicts_path(), json!({"verdicts": {}}));
         if !data["verdicts"].is_object() {
             data["verdicts"] = json!({});
@@ -286,7 +286,7 @@ pub fn verdict_provenance(v: &Value) -> String {
         let t = c.as_f64().or_else(|| c.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0.0);
         return format!(" [confirmed by the user {}]", utc_date(t));
     }
-    if v.get("by").and_then(Value::as_str) == Some("ai") { format!(" [AI's reading]{}", evidence_text(v.get("evidence"))) } else { String::new() }
+    if v.get("by").and_then(Value::as_str) == Some("ai") { format!(" [AI's reading]{}", evidence_text(v.get("evidence").unwrap_or(&Value::Null))) } else { String::new() }
 }
 
 /// User-only command: harness.py --workspace <folder> --confirm-verdict <path> [<session>]: marks that verdict as confirmed by the user, the one mark a script cannot set; a new @VERDICT on the path records a fresh reading without it.
@@ -306,7 +306,7 @@ pub fn confirm_verdict_cli() {
         return;
     }
     let (verdict, by) = {
-        let _lock = state_lock();
+        let _lock = state_lock("confirm_verdict_cli");
         let mut data = load_json(&verdicts_path(), json!({"verdicts": {}}));
         let hits: Vec<(String, Value)> = verdict_items(data.get("verdicts").unwrap_or(&json!({}))).into_iter().filter(|(_, p, v)| *p == target && (who.is_empty() || v.get("session").and_then(Value::as_str) == Some(who.as_str()))).map(|(k, _, v)| (k, v)).collect();
         if hits.is_empty() {
@@ -337,7 +337,7 @@ pub fn clear_verdicts(words: &str) {
     };
     let mut gone: Vec<String> = Vec::new();
     {
-        let _lock = state_lock();
+        let _lock = state_lock("clear_verdicts");
         let mut data = load_json(&verdicts_path(), json!({"verdicts": {}}));
         for (key, target, v) in verdict_items(&data["verdicts"]) {
             let text = aim_text(&v);

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/mainrun.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/mainrun.rs
 // harness.py 25845-26514: main (the command-line dispatch and one script's run), footer_profile_text, process_started, run_timing_log, and the __main__ block as entry().
 
 use super::stubs::*;
@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 use std::sync::Mutex;
+
+// Comment: harness.py sets TRUSTED through globals() in main (L26048) and reads it with globals().get, so it starts unset (Null)
+pub static TRUSTED: std::sync::LazyLock<Mutex<Value>> = std::sync::LazyLock::new(|| Mutex::new(Value::Null));
 
 /// RUN_WORKSPACE: the project folder this run entered (set through globals() in Python).
 pub static RUN_WORKSPACE: Mutex<String> = Mutex::new(String::new());
@@ -108,7 +111,7 @@ fn main_run() -> Result<i32, String> {
         return sys_exit(0);
     }
     if has(&argv, "--desk-follow") {
-        let err = enter_workspace(arg_value("--workspace"));
+        let err = enter_workspace(arg_value("--workspace").as_deref());
         if !err.is_empty() {
             println!("usage: harness.py --workspace <project folder> --desk-follow on|off|show | {err}");
             return Ok(0);
@@ -173,7 +176,7 @@ fn main_run() -> Result<i32, String> {
         return Ok(0);
     }
     start_tty_focus(false);
-    let mut p = parse_payload(&raw_txt);
+    let mut p = Value::Object(parse_payload(&raw_txt));
     if agent_mode() {
         // Comment (decision): @SESSIONS only lists, and the footer itself tells chats to use it, yet a read-only script holding it went to the desk for y or n (Gemini, 2026-12-12); N011 blocks managing sessions, not reading them
         let blocked = ["@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"];
@@ -243,7 +246,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             place = Some(d);
         }
     }
-    let err = enter_workspace(place);
+    let err = enter_workspace(place.as_deref());
     if !err.is_empty() {
         println!("  [REFUSED] {err} Nothing was run.");
         // Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual
@@ -349,7 +352,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
                 if isfile(&tf) && isfile(&src) {
                     let tl: Vec<String> = read_text(&tf).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
                     let cl: Vec<String> = read_text(&src).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
-                    let (_, _, _, unm, e) = tree_sync_branch(&tl, &src, &cl, true);
+                    let (_, _, _, unm, e) = tree_sync_branch(&tl, &src, &cl, true, None);
                     if e.is_none() && !unm.is_empty() {
                         prune_hits.extend(unm);
                     }
@@ -414,7 +417,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             return footer(&state);
         }
         raw_txt = txt;
-        p = parse_payload(&raw_txt);
+        p = Value::Object(parse_payload(&raw_txt));
         name_session(&p);
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
@@ -564,7 +567,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
     *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
-    *CONTEXT_WANTED.lock().unwrap() = t(&p, "context");
+    CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);
     let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));
     *PING_ONLY.lock().unwrap() = t(&p, "ping") && !busy;
     unsend_messages(&mut p)?;
@@ -668,11 +671,11 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         } else if t(&p, "ops") && !git_ok {
             println!("\n  [SKIPPED] file changes in this script, because the commit before them failed. -> fix the commit, then resend.");
         } else if t(&p, "ops") {
-            let (hunk_log, files_log) = execute_ops(&arr(&p, "ops"));
-            if truthy(&files_log) {
-                save_history(&p, &raw_txt, &hunk_log, &files_log);
+            let (hunk_log, files_log) = execute_ops(&mut arr(&p, "ops"));
+            if !files_log.is_empty() {
+                save_history(p.as_object().unwrap_or(&serde_json::Map::new()), &raw_txt, hunk_log.clone(), files_log.clone());
             }
-            if t(&p, "finish_git") && *RUN_FAILED.lock().unwrap() {
+            if t(&p, "finish_git") && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
                 println!("\n  [SKIPPED] the --continue in this script, because an edit before it did not apply, so the conflict may still be there -> fix the edit, then send it with the --continue again.");
                 git_ok = false;
             } else if t(&p, "finish_git") {
@@ -690,7 +693,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         execute_note_ops(&arr(&p, "notes"));
     }
     let run_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
-    let prior_failed = (t(&p, "git") && !git_ok) || (t(&p, "ops") && *RUN_FAILED.lock().unwrap());
+    let prior_failed = (t(&p, "git") && !git_ok) || (t(&p, "ops") && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst));
     let watched = if t(&p, "runs") { watch_other_scopes(sess_opt) } else { None };
     let mut runs_ok = true;
     // Comment (decision): a run that wrote its output into the project (suite_result.txt) left an untracked file that later stood in the way of the user's review; files a script's runs create and leave untracked are named right away, so the chat removes them or writes such output outside the project
@@ -706,7 +709,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             continue;
         }
         let explicit = vget(&r, "explicit").as_bool().unwrap_or(true);
-        runs_ok = run_command(&cmd, vget(&r, "timeout").as_f64(), &run_shell, explicit) == 0 && runs_ok;
+        runs_ok = matches!(run_command(&cmd, vget(&r, "timeout").as_f64().map(|t| t as u64), &run_shell, explicit), Some(crate::engine::r1::run::RunCode::Exit(0))) && runs_ok;
     }
     let touched: Vec<String> = arr(&p, "ops").iter().flat_map(|op| [vget(op, "file"), vget(op, "to")].into_iter().filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| s.trim_start_matches('/').to_string()))).collect();
     let left: Vec<String> = untracked().into_iter().filter(|x| !loose_before.contains(x) && !touched.contains(x)).collect();
@@ -715,7 +718,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         println!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them", named.join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
     }
     let late = arr(&p, "deferred_git");
-    let run_failed = *RUN_FAILED.lock().unwrap();
+    let run_failed = RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst);
     if !late.is_empty() && git_ok && runs_ok && !run_failed {
         if run_git_ops(&late) {
             state["committed_through"] = json!(py_int(vget(&p, "num")));
@@ -786,7 +789,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     // Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
     wait_for_messages(&p)?;
     for a in arr(&p, "kb_adds") {
-        kb_add(&py_str(vget(&a, "tech")), &py_str(vget(&a, "text")));
+        kb_add(Some(&py_str(vget(&a, "tech"))), &py_str(vget(&a, "text")));
     }
     if t(&p, "more") {
         print_more();

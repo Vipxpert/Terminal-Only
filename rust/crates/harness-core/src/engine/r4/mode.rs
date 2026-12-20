@@ -1,11 +1,14 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/mode.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/mode.rs
 //! harness.py L21995-22168: inspect mode, where harness state lives (set_mode, a worktree's .git file), and how a checkout of the harness's own repository is treated (clone role).
 
 use super::stubs::{home_dir, print};
 use super::workspace::{expanduser, user_home};
 use crate::engine::common::{normcase, sha1_hex};
 use crate::engine::r1::pyos::{os_path_abspath, os_path_basename, os_path_isabs, os_path_isfile, os_path_join, os_path_normpath, os_path_realpath};
-use crate::engine::r1::stubs::{home_lock, INSPECT_DIR};
+use crate::engine::r1::stubs::home_lock;
+
+// Comment: harness.py L21986 INSPECT_DIR = "", set by --inspect; '' when not inspecting
+pub static INSPECT_DIR: crate::engine::r1::consts::Global = std::sync::LazyLock::new(|| std::sync::RwLock::new(String::new()));
 use crate::engine::r1::{gset, gv, load_json, run_git, save_json, CONFIG_PATH, GIT_DIR, GOAL_PATH, GRAPH_PATH, HARNESS_DIR, HISTORY_DIR, MODE, SHARED_DIR, STATE_PATH, TREE_HASHES_PATH, WORKSPACE_NOTES_DIR, WORKSPACE_NOTES_PATH};
 use regex::Regex;
 use serde_json::{json, Value};
@@ -31,14 +34,14 @@ fn set_env(k: &str, v: &str) {
 
 /// In a folder the user put in inspect mode (--inspect on <folder>), every piece of harness state lives under ~/.llm_harness/inspect/<name>-<id>/ and nothing is written in the project.
 pub fn apply_inspect() {
-    INSPECT_DIR.lock().unwrap().clear();
+    crate::engine::r1::consts::gset(&INSPECT_DIR, "");
     let full = normcase(&os_path_abspath("."));
     if !load_json(&inspect_registry_path(), json!({})).get(&full).map_or(false, crate::engine::r1::truthy) {
         return;
     }
     let d = os_path_join(&[&user_home(), ".llm_harness", "inspect", &folder_key(&full)]);
     let _ = std::fs::create_dir_all(&d);
-    *INSPECT_DIR.lock().unwrap() = d.clone();
+    crate::engine::r1::consts::gset(&INSPECT_DIR, &d);
     for g in [&HARNESS_DIR, &SHARED_DIR, &WORKSPACE_NOTES_DIR] {
         gset(g, &d);
     }
@@ -183,7 +186,7 @@ pub fn apply_clone_role() {
         notes_in(".llm_harness");
     }
     CLONE_ROLE.lock().unwrap().clear();
-    if !INSPECT_DIR.lock().unwrap().is_empty() || gv(&MODE) != "git" || !is_harness_clone(".") {
+    if !crate::engine::r1::consts::gv(&INSPECT_DIR).is_empty() || gv(&MODE) != "git" || !is_harness_clone(".") {
         return;
     }
     // Comment (decision): a user's harness committed memory onto main in their clone of the harness, so the update's pull --ff-only failed and setup suggested git reset --hard (owner, 2026-12-09)
@@ -210,7 +213,7 @@ pub fn role_cli() -> i32 {
     }
     let (role, full) = (args[0].to_lowercase(), normcase(&os_path_realpath(&expanduser(&args[1]))));
     {
-        let _lock = home_lock();
+        let _lock = home_lock("role_cli");
         let mut reg = load_json(&roles_path(), json!({}));
         if !reg.is_object() {
             reg = json!({});

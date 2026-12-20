@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/layer_print.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/layer_print.rs
 //! harness.py L21534-21755: which word exits wait across the active layered skills, single-hop fan-out, the layered rules of the rules print, @RULE_GO, and the footer's NUMBERS SKIPPED line.
 
 use super::layered::{layer_move, layer_rule_applies, layer_step, layer_view, py_str, LAYER_ASPECTS, LAYER_TARGET_RE};
@@ -310,7 +310,7 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
         let texts = layer_view(r, Some(&new)).0;
         if let Some(last) = texts.last() {
             working_set_add("cases", &[if new["at"] == json!("open") { py_str(&r["id"]) } else { py_str(&new["at"]) }]);
-            print_named_syntax(&py_str(last), None);
+            print_named_syntax(&py_str(last), "");
         }
     }
 }

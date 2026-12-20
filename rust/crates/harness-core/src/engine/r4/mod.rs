@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/mod.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/mod.rs
 //! harness.py lines 19908-26514 (claude_plugin_ids ... main), ported by worker port-r1 (PM-044).
 //! Globals Python reassigns at run time (docs/port-engine.md rule 4): _LAYER_MOVED (rule_ops.rs); SESSION_GAP (layer_print.rs); CLONE_ROLE (mode.rs; INSPECT_DIR stays r1's stub static, which mode.rs sets); _KB_LIBRARY (kb_facts.rs).
 
@@ -47,11 +47,5 @@ pub mod skills_ui;
 pub use skills_ui::*;
 pub mod skills_cli;
 pub use skills_cli::*;
-pub mod cases;
-pub use cases::*;
-
-/// harness.py main(); the port-r4 worker replaces this placeholder with the real entry point.
-pub fn main() -> i32 {
-    eprintln!("llm_harness_engine: main() is not ported yet");
-    2
-}
+// Comment (decision): l1_cases, case_signals and case_index have one copy, r4b::cases; main() is r4b::mainrun::main
+pub use crate::engine::r4b::cases::{case_index, case_signals, l1_cases};

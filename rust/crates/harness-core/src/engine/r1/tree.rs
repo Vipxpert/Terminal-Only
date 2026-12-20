@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/tree.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tree.rs
 //! harness.py L4883-5060 and L5410-5497: the table of contents, scope_around, tree node paths and verdict marks, campaigns, the code-structure tree, the branch skeleton, tree probes and tree_file_name.
 
 use super::consts::*;
@@ -143,7 +143,7 @@ static CAMPAIGN_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-
 /// @CAMPAIGN <name> | <word> = <meaning>; ...  starts a sweep with its verdict legend; @CAMPAIGN_END <name> ends it and removes its verdicts.
 pub fn apply_campaigns(p: &Value) {
     let Some(items) = p.get("campaigns").and_then(Value::as_array).filter(|a| !a.is_empty()) else { return };
-    let _lock = state_lock();
+    let _lock = state_lock("apply_campaigns");
     let mut data = load_json(&verdicts_path(), json!({"verdicts": {}}));
     if data.get("campaigns").is_none() {
         data["campaigns"] = json!({});

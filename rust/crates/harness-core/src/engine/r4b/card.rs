@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/card.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/card.rs
 // harness.py 24304-24445: the syntax card, the rules file printed once by the handshake, and the rules print for the chat or agent mode.
 
 use super::stubs::*;
@@ -85,7 +85,7 @@ pub fn print_card(shell: &str, workspace: &str) {
     }
     println!("{}", card_text(g(&MODE) == "git"));
     println!("Notes are the user's: add, edit or remove them only when the user explicitly asks. They are stored in .llm_harness/notes.md, may ride along with any script, and are not reversed by @UNDO.");
-    println!("Inside a fence write {} for three consecutive backticks, {} for a line's leading quote-at (a PowerShell here-string's end, which would end the script's own) and https:// for a URL scheme; all are decoded before matching.", *SENT_BT3, *SENT_HSEND);
+    println!("Inside a fence write {} for three consecutive backticks, {} for a line's leading quote-at (a PowerShell here-string's end, which would end the script's own) and https:// for a URL scheme; all are decoded before matching.", SENT_BT3, SENT_HSEND);
     println!("Lines beginning with '->' in harness output are instructions for your next turn.");
 }
 

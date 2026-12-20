@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/refs.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/refs.rs
 //! harness.py L5787-6057: definitions and call sites across the workspace (@PROBE ... | Refs), the inspection log behind [REVISIT], [FRAGMENTED] and [STALE READ], and the @CONTEXT ledger.
 
 use super::consts::{gv, HARNESS_DIR};
@@ -302,7 +302,7 @@ pub fn note_fragments(rel: &str, lines: &[String], a: usize, b: usize) {
     let key = format!("#reads:{}:{}", sess, rel);
     let run = json!(*CURRENT_RUN.lock().unwrap());
     let (fire, nruns) = {
-        let _lock = state_lock();
+        let _lock = state_lock("note_fragments");
         let mut log = load_json(&inspections_path(), json!({}));
         let old = log.get(&key).filter(|v| truthy(Some(v))).cloned().unwrap_or(json!({}));
         let mut rec = old.clone();
@@ -350,7 +350,7 @@ pub fn note_inspection(rel: &str, lines: &[String], a: usize, b: usize) {
     let script = CURRENT_SCRIPT.lock().unwrap().clone();
     let mut again: Vec<(String, Value)> = Vec::new();
     {
-        let _lock = state_lock();
+        let _lock = state_lock("note_inspection");
         let mut log = load_json(&inspections_path(), json!({}));
         for (name, fp) in &seen {
             let key = format!("{}#{}", rel, name);
@@ -404,7 +404,7 @@ pub fn note_inspection(rel: &str, lines: &[String], a: usize, b: usize) {
     if !again.is_empty() && covered == 0 && _REVISIT_HINTED.lock().unwrap().is_empty() && !(has_sess && truthy(load_json(&inspections_path(), json!({})).get(&hint_key))) {
         _REVISIT_HINTED.lock().unwrap().push(rel.to_string());
         if has_sess {
-            let _lock = state_lock();
+            let _lock = state_lock("note_inspection");
             let mut log = load_json(&inspections_path(), json!({}));
             log[hint_key.as_str()] = json!({"fp": "", "time": now});
             save_json(&inspections_path(), &log);

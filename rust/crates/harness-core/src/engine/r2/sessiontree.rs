@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/sessiontree.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/sessiontree.rs
 // harness.py 7992-8178: the last footer session rules (LENT, BORROWING, MILESTONES, OTHER SESSIONS) and the session tree as data and text.
 
 use super::advisors::*;
@@ -79,7 +79,7 @@ pub fn _foot_others(_why: &str) -> Value {
         return Value::Array(out);
     }
     let t = now();
-    let active = others.iter().filter(|(_, r)| t - py_float(vget(r, "last_active")) < ACTIVE_S).count();
+    let active = others.iter().filter(|(_, r)| t - py_float(vget(r, "last_active")) < ACTIVE_S as f64).count();
     let names = others.iter().take(8).map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", ") + if others.len() > 8 { ", ..." } else { "" };
     ctx("session", &format!("{} other(s)", others.len()), "held back", "names only, since this chat waits on none of them; @SESSIONS lists aims, scopes and addresses");
     let my_unclaimed: Vec<String> = others.iter().filter(|(_, r)| truthy(vget(r, "unclaimed")) && session_owned_by_me(r, None)).map(|(n, _)| n.clone()).collect();

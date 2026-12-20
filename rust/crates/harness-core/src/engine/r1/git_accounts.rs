@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/git_accounts.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/git_accounts.rs
 //! harness.py L2416-2600 (Stage: Git, guards and accounts): repo_guard, branch bases and names, and the signed-in git
 //! accounts (Git Credential Manager, the Windows credential list, the GitHub CLI) for pinning one per project.
 
@@ -254,7 +254,7 @@ pub fn offer_account_pin() {
         let shown: Vec<String> = accounts.iter().take(9).cloned().collect();
         let listing = shown.iter().enumerate().map(|(i, a)| format!("    {}. {}", i + 1, a)).collect::<Vec<_>>().join("\n");
         let keys = (1..=shown.len()).map(|i| i.to_string()).collect::<String>() + "ax";
-        let pressed = ask_key(&format!("\nSeveral accounts are signed in for {}. Which one does this project use?\n{}\nPress 1-{} (asked once for this project on this machine), A to add another account, X to decide later: ", info.host, listing, shown.len()), &keys);
+        let pressed = ask_key(&format!("\nSeveral accounts are signed in for {}. Which one does this project use?\n{}\nPress 1-{} (asked once for this project on this machine), A to add another account, X to decide later: ", info.host, listing, shown.len()), &keys, &[]);
         if pressed.as_deref() == Some("a") {
             accounts = add_account(&info.host).0;
             continue;

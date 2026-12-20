@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/kb_ops.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/kb_ops.rs
 //! harness.py L22966-23088: @KB add, the knowledge hints when a script touches a file, and which library technologies a project or file uses.
 
 use super::kb_facts::{kb_can_contribute_global, kb_file_facts, kb_inbox_dir, kb_library, kb_project_dir, kb_project_facts, KbFacts, _KB_LIBRARY};
@@ -107,7 +107,7 @@ pub fn kb_touch(rels: &[String]) {
     }
     let mut out: Vec<String> = Vec::new();
     {
-        let _lock = state_lock();
+        let _lock = state_lock("kb_touch");
         let mut reg = load_json(&sessions_path(), json!({}));
         let Some(rec) = reg.get_mut(&me).filter(|r| r.is_object()) else { return };
         let mut ws = rec.get("working_set").filter(|w| truthy(w)).cloned().unwrap_or(json!({}));

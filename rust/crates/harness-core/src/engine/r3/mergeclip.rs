@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/mergeclip.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/mergeclip.rs
 // harness.py 16934-17203: merging a session into another (merge_sessions), --grant / --revoke, the system clipboard (Win32, OSC 52, pbcopy / wl-copy / xclip / xsel), and the process ancestry table.
 
 use super::stubs::*;
@@ -268,7 +268,7 @@ pub fn grant_cli() -> Result<(), String> {
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();
     let pattern = args.get(i + 2).map(|a| a.replace('\\', "/").trim_start_matches('/').to_string()).unwrap_or_default();
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || sess.is_empty() || pattern.is_empty() {
         println!("usage: harness.py --workspace <project folder> --grant <session> <path or glob>   (or --revoke){}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());

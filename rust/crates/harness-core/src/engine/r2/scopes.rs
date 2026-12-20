@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/scopes.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/scopes.rs
 // harness.py 8546-8760: the footer entry points, scope patterns and entries, the project-memory auto-commit, and who owns a change.
 
 use super::pyutil::*;
@@ -37,8 +37,8 @@ pub fn name_session(p: &Value) {
 pub fn print_footer(state: &Value) -> Result<Value, String> {
     // Comment (decision): every early exit ends with print_footer, while a normal run prints the session state before it; the flag set by print_sessions keeps a normal run from printing it twice
     show_state_if_missing()?;
-    *_FOOTER_GIT.lock().unwrap() = Some(json!({}));
-    let result = print_footer_body(state);
+    *_FOOTER_GIT.lock().unwrap() = Some(Default::default());
+    print_footer_body(Some(state));
     cases_auto_open(state);
     print_unfinished_report();
     print_wait_tail();
@@ -46,7 +46,7 @@ pub fn print_footer(state: &Value) -> Result<Value, String> {
     print_context_ledger();
     glossary_commit();
     *_FOOTER_GIT.lock().unwrap() = None;
-    Ok(result)
+    Ok(Value::Null)
 }
 
 pub fn events_path() -> String {
@@ -109,11 +109,11 @@ pub fn scope_item(item: &str) -> (String, String, Option<i64>) {
 /// True when a scope entry covers this file (a definition entry covers the file that holds it).
 pub fn scope_path_covers(path: &str, item: &str) -> bool {
     let (pat, _, depth) = scope_item(item);
-    path_in(path, &pat) && within_depth(path, &literal_base(&pat), depth)
+    path_in(path, &pat) && within_depth(path, &literal_base(&pat), depth.map(|d| d as usize))
 }
 
 fn file_lines(path: &str) -> Vec<String> {
-    decode_bytes(&read_bytes(path)).0.split('\n').map(String::from).collect()
+    decode_bytes(&read_bytes(path).unwrap_or_default()).0.split('\n').map(String::from).collect()
 }
 
 /// Whether a file change lands inside one definition of that file; unplaceable changes count as touching it.
@@ -124,7 +124,7 @@ pub fn touches_symbol(path: &str, sym: &str, op: Option<&Value>) -> bool {
         return true;
     }
     let lines = file_lines(path);
-    let (lo, hi, note) = resolve_scope(path, &lines, sym);
+    let (lo, hi, note) = resolve_scope(path, &lines, Some(sym));
     if note.is_some() {
         return false;
     }
@@ -158,7 +158,7 @@ pub fn sym_range(path: &str, sym: &str) -> Option<(usize, usize)> {
         return None;
     }
     let lines = file_lines(path);
-    let (lo, hi, note) = resolve_scope(path, &lines, sym);
+    let (lo, hi, note) = resolve_scope(path, &lines, Some(sym));
     if note.is_some() { None } else { Some((lo, hi)) }
 }
 
@@ -296,7 +296,7 @@ pub fn scope_overlap(paths_a: &[String], paths_b: &[String]) -> Vec<(String, Str
             }
             let (a, b) = (literal_base(&px), literal_base(&py));
             if a.is_empty() || b.is_empty() || a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/")) {
-                if (dy.is_some() && a.starts_with(&format!("{b}/")) && !within_depth(&a, &b, dy)) || (dx.is_some() && b.starts_with(&format!("{a}/")) && !within_depth(&b, &a, dx)) {
+                if (dy.is_some() && a.starts_with(&format!("{b}/")) && !within_depth(&a, &b, dy.map(|d| d as usize))) || (dx.is_some() && b.starts_with(&format!("{a}/")) && !within_depth(&b, &a, dx.map(|d| d as usize))) {
                     continue;
                 }
                 out.push((x.clone(), y.clone()));

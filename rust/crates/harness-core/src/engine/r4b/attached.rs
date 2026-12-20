@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/attached.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/attached.rs
 // harness.py 25305-25515: attached folders (reads, the edit context with its journal outside the folder, undo, routed edits and the guard that routes or refuses them) and timed.
 
 use super::stubs::*;
@@ -32,7 +32,7 @@ fn attached_state_dir(target: &str) -> String {
     d
 }
 
-type Glob = &'static LazyLock<Mutex<String>>;
+type Glob = &'static crate::engine::r1::consts::Global;
 
 /// Puts the saved globals and the working folder back when dropped (Python's finally).
 struct Restore {
@@ -45,7 +45,7 @@ impl Drop for Restore {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.cwd);
         for (gl, v) in &self.saved {
-            *gl.lock().unwrap() = v.clone();
+            crate::engine::r1::consts::gset(gl, v);
         }
         match &self.git_locks {
             Some(None) => std::env::remove_var("GIT_OPTIONAL_LOCKS"),
@@ -56,7 +56,7 @@ impl Drop for Restore {
 }
 
 fn set(gl: Glob, v: &str) {
-    *gl.lock().unwrap() = v.to_string();
+    crate::engine::r1::consts::gset(gl, v);
 }
 
 fn mode_here() -> &'static str {
@@ -165,9 +165,9 @@ pub fn run_attached_edits(p: &Value, raw_txt: &str) {
         }
         attached_context(&target, &mut |_| {
             println!("\n=== ATTACHED FOLDER EDITS: {key} -> {target} ===");
-            let (hunk_log, files_log) = execute_ops(&gops);
-            if truthy(&files_log) {
-                save_history(p, raw_txt, &hunk_log, &files_log);
+            let (hunk_log, files_log) = execute_ops(&mut gops.clone());
+            if !files_log.is_empty() {
+                save_history(p.as_object().unwrap_or(&serde_json::Map::new()), raw_txt, hunk_log.clone(), files_log.clone());
             }
         });
     }

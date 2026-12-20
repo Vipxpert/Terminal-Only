@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/state.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/state.rs
 // harness.py 6772-6990: saved runs, cross-process locks, script numbers, the state file, live processes and in-flight scripts.
 
 use super::pyutil::*;
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 pub const RUNS_KEEP: usize = 50;
 
 fn harness_dir() -> String {
-    HARNESS_DIR.lock().unwrap().clone()
+    crate::engine::r2::pyutil::g(&HARNESS_DIR)
 }
 
 fn state_path() -> String {
-    STATE_PATH.lock().unwrap().clone()
+    crate::engine::r2::pyutil::g(&STATE_PATH)
 }
 
 /// Python's atexit registry: functions run last-registered first by atexit_run, which main calls before it exits.
@@ -101,7 +101,7 @@ pub fn _os_unlock(f: &File) {
 /// Cross-process lock around shared state updates; held only for those updates, never while commands run.
 pub fn state_lock(by: &str) -> Result<FileLock, String> {
     makedirs(&harness_dir());
-    let shared = SHARED_DIR.lock().unwrap().clone();
+    let shared = crate::engine::r2::pyutil::g(&SHARED_DIR);
     makedirs(&shared);
     file_lock(&join(&[&shared, "state.lock"]), by)
 }

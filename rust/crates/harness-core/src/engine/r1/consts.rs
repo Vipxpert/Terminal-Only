@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/consts.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/consts.rs
 //! harness.py L1-50: version, workspace paths, caps and the hunk marker spellings.
 
 use super::pyos::{os_path_abspath, os_path_dirname, os_path_join};
@@ -40,7 +40,20 @@ pub static SELF_PATH: LazyLock<String> = LazyLock::new(|| {
 pub static SELF_DIR: LazyLock<String> = LazyLock::new(|| os_path_dirname(&SELF_PATH));
 // Comment (decision): installed, harness.py is the launcher (harness_launcher.py), which runs this code from harness_core.py in its own globals and names that file in HARNESS_CODE; SELF_PATH stays the file every caller runs, and CODE_PATH is the file holding this code, which install comparisons and the self-edit backup read
 pub static CODE_PATH: LazyLock<String> = LazyLock::new(|| SELF_PATH.clone());
-pub static RULES_PATH: LazyLock<String> = LazyLock::new(|| os_path_join(&[&SELF_DIR, "workflow_commands.txt"]));
+// Comment (decision): a development build runs from rust/target/<profile>/, where no workflow_commands.txt or knowledge folder sits beside it, so the run printed no standing rules and the test suites failed on that alone; up to three folders up, the first that holds workflow_commands.txt (the repository root) is taken, so a dev build reads the repository's rules as harness.py run from the repository does; an install keeps both beside the executable, which is checked first
+pub static RULES_DIR: LazyLock<String> = LazyLock::new(|| {
+    let mut d = std::path::PathBuf::from(&*SELF_DIR);
+    for _ in 0..4 {
+        if d.join("workflow_commands.txt").is_file() {
+            return d.to_string_lossy().into_owned();
+        }
+        if !d.pop() {
+            break;
+        }
+    }
+    SELF_DIR.clone()
+});
+pub static RULES_PATH: LazyLock<String> = LazyLock::new(|| os_path_join(&[&RULES_DIR, "workflow_commands.txt"]));
 pub const TREE_MASTER: &str = "docs/trees/tree_master.txt";
 pub const MAX_HISTORY: usize = 50;
 pub const PROBE_CAP: usize = 500;

@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/journal.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/journal.rs
 //! harness.py L1958-2213 (Stage: Journal and undo): the per-script journal under HISTORY_DIR, console questions, and
 //! @UNDO (exact restore of a pre-image, or reverse hunks when the file changed since).
 
@@ -110,7 +110,7 @@ pub fn record_run(cmd: &str, code: Option<i32>) {
     // Comment (decision): the session keeps its last 5 runs too, read-only scripts included, since a chat often tests in a script that changes nothing; a milestone reads them as evidence
     if let (Some(num), Some(s)) = (m, current_session()) {
         let fp = content_fingerprint();
-        let _lock = state_lock();
+        let _lock = state_lock("record_run");
         let mut reg = load_json(&sessions_path(), json!({}));
         let mut save = false;
         if let Some(rec) = reg.get_mut(&s).and_then(Value::as_object_mut) {
@@ -247,7 +247,7 @@ pub fn undo_from(start: i64, session: Option<&str>, state: &Value) {
 /// @UNDO <n> | /old -> /new: copy a file as it was before that script to another path; the original path is left as it is. A destination ending in / (or several matches) takes each file's own name.
 pub fn recover_to(rel: &str, fl: &Value, entry: &Value, dest: &str, matches: usize) {
     let target = if dest.ends_with('/') || matches > 1 { format!("{}/{}", dest.trim_end_matches('/'), os_path_basename(rel)) } else { dest.to_string() };
-    let holder = current_session().and_then(|me| scope_owner(&target, &me, None).0).filter(|h| !h.is_empty());
+    let holder = current_session().and_then(|me| scope_owner(&target, Some(&me), None).0).filter(|h| !h.is_empty());
     if safe_rel(&target, false).is_none() {
         print(&format!("  [RECOVER SKIPPED] /{} is outside the workspace or inside git or harness internals", target));
     } else if fl["pre"].is_null() {
@@ -368,7 +368,7 @@ pub fn run_undo(spec: &str, state: &Value) {
                     continue;
                 }
             }
-            if let Some(h) = me.as_deref().and_then(|m| scope_owner(rel, m, None).0).filter(|h| !h.is_empty()) {
+            if let Some(h) = me.as_deref().and_then(|m| scope_owner(rel, Some(m), None).0).filter(|h| !h.is_empty()) {
                 print(&format!("  [UNDO SKIPPED] /{} is inside session {}'s scope{}; ask them, or the user, before undoing it", rel, h, chat_link(&h)));
                 continue;
             }
@@ -426,7 +426,6 @@ mod tests {
     use super::super::io::pack;
 
     #[test]
-    #[ignore = "save_json calls the r2 stub session_tree_after_save; run once r2 is merged"]
     fn journal_round_trip() {
         let dir = std::env::temp_dir().join(format!("r1_journal_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

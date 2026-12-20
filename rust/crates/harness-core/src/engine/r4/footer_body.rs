@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/footer_body.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/footer_body.rs
 //! harness.py L21718-21928: the footer body every run ends with: the next script number, the goal and notes, the standing rules for this mode and role (compact L1, briefs, proof codes) and the library lines.
 
 use super::host::{agent_quiet, footer_repeat, rules_seen, rules_seen_peek};
@@ -95,7 +95,7 @@ pub fn print_footer_body(state: Option<&Value>) {
         if !gap.is_empty() {
             print(&gap);
         }
-        if PING_ONLY.load(Ordering::SeqCst) {
+        if *PING_ONLY.lock().unwrap() {
             return;
         }
         if let Some((a, b)) = current_part().filter(|(a, b)| a < b) {
@@ -106,7 +106,7 @@ pub fn print_footer_body(state: Option<&Value>) {
         let hooked = me.is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null));
         repeat = footer_repeat() && !hooked;
         if !repeat {
-            print_goal(Some(st));
+            print_goal(st);
             ctx("goal", "", "shown", "");
         } else {
             ctx("goal", "and notes", "held back", "unchanged since this prompt's first run (@L1_REFRESH prints them again)");
@@ -116,7 +116,7 @@ pub fn print_footer_body(state: Option<&Value>) {
         if me.is_some() && compact_on() && !experimental_context() {
             let s = my_rec();
             let (anc, turns, hook) = (s.get("l1_anchor").map_or(false, truthy), py_int(s.get("l1_compact_turns")), s.get("compacted_reason").map_or(false, truthy));
-            compact_hide_pinned = anc && s.get("rules_seen").map_or(false, truthy) && !truthy(&L1_REFRESH.lock().unwrap()) && !hook && (turns + 1) < compact_max_turns();
+            compact_hide_pinned = anc && s.get("rules_seen").map_or(false, truthy) && !*L1_REFRESH.lock().unwrap() && !hook && (turns + 1) < compact_max_turns();
         }
         print_footer_notes(compact_hide_pinned, repeat);
         footer_rules_print(&["CAMPAIGN"]);
@@ -191,7 +191,7 @@ pub fn print_footer_body(state: Option<&Value>) {
     }
     footer_rules_print(&["LOOP CHECK"]);
     let l1_refresh = L1_REFRESH.lock().unwrap().clone();
-    let refresh = truthy(&l1_refresh);
+    let refresh = l1_refresh;
     // Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks
     let mut quiet_turn = false;
     if !rules.is_empty() && repeat {
@@ -203,7 +203,7 @@ pub fn print_footer_body(state: Option<&Value>) {
         ctx("rule", &format!("(all {})", rules.len()), "held back", "unchanged since this prompt's first run");
     }
     if !rules.is_empty() && !quiet_turn {
-        print_rules(state, &rules, &briefs, &brief_conds, &l1_refresh, &mode);
+        print_rules(state, &rules, &briefs, &brief_conds, &Value::Bool(l1_refresh), &mode);
     }
     // Comment (decision): the library lines print on every run, an agent turn's quiet runs included: they carry the reply to this script's '| tags:' and say only what changed; the quiet return used to swallow them (seen live 2026-12-09)
     let mut tagged = true;
@@ -240,7 +240,7 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     let quiet: HashSet<String> = if compact_active { HashSet::new() } else { agent_quiet(rules, brief_conds) };
     let max_turns = compact_max_turns();
     let failed_run = !brief_reason(&["failed"]).is_empty();
-    let (cur_anchor, cur_turns, mut hook_reason) = if compact_active { session_l1_anchor(state, false, false, true) } else { (String::new(), 0, String::new()) };
+    let (cur_anchor, cur_turns, mut hook_reason) = if compact_active { session_l1_anchor(state, false, false, true).unwrap_or_else(|e| panic!("{}", e)) } else { (String::new(), 0, String::new()) };
     let (px_mode, proof_host, proof_known) = if compact_active { compact_mode_info() } else { ("anchor".to_string(), String::new(), true) };
     let px = px_mode == "proof";
     // Comment (decision): the anchor line alone can survive a summary while the rule texts are gone, so on a host whose compaction keeps recent turns (proof mode) the AI must quote a code that exists only at the end of a rule in the last full print; a missing or wrong code, or no codes yet, prints the full rules again
@@ -254,7 +254,7 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             if !title.to_lowercase().contains(&py_str(ask.get("token").unwrap_or(&json!(""))).to_lowercase()) {
                 hook_reason = format!("L1-PROOF FAILED: the code of {} was missing or wrong, so the rules were probably summarised away", py_str(ask.get("tag").unwrap_or(&Value::Null)));
             } else {
-                proof_store(&[("l1_proof_ask", Value::Null)]);
+                let _ = proof_store(&[("l1_proof_ask", None)]);
             }
         }
     }
@@ -328,14 +328,14 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     }
     if px && !ptokens.is_empty() {
         let keep: Map<String, Value> = now_shown_full.iter().filter_map(|t| ptokens.get(t).map(|k| (t.clone(), json!(k)))).collect();
-        proof_store(&[("l1_proof", Value::Object(keep)), ("l1_proof_ask", Value::Null)]);
+        let _ = proof_store(&[("l1_proof", Some(Value::Object(keep))), ("l1_proof_ask", None)]);
     }
     if compact_hidden > 0 {
-        let (anchor, turn_n, _) = session_l1_anchor(state, false, true, false);
+        let (anchor, turn_n, _) = session_l1_anchor(state, false, true, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&anchor));
         print(&format!("[L1-Compact] {} unchanged standing rule{} omitted (turn {}/{} since full L1 | anchor: {} \u{2014} AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: {})' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk; a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several)", compact_hidden, if compact_hidden == 1 { "" } else { "s" }, turn_n, max_turns, anchor, anchor));
     } else {
-        let (new_anchor, _, _) = session_l1_anchor(state, true, false, false);
+        let (new_anchor, _, _) = session_l1_anchor(state, true, false, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&new_anchor));
         restore_line(&new_anchor);
         let full_reason = if !hook_reason.is_empty() {
@@ -355,7 +355,7 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
         cand.sort();
         if !cand.is_empty() {
             let pick = cand[(rand_u64() % cand.len() as u64) as usize].clone();
-            proof_store(&[("l1_proof_ask", json!({"tag": pick, "token": tk[pick.as_str()]}))]);
+            let _ = proof_store(&[("l1_proof_ask", Some(json!({"tag": pick, "token": tk[pick.as_str()]})))]);
             print(&format!("[L1-Proof] put the code of {} (the {{code}} that ended that rule in the last full rules) in braces at the end of your next script title, like [P: title {{code}}]; never copy it from a footer", pick));
         }
     }

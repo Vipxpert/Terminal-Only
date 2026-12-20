@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskopen.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskopen.rs
 // harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
 
 use super::desk::*;
@@ -301,7 +301,7 @@ pub fn desk_run_cli(path: &str, choice: Option<&str>) {
     }
     // Comment (constraint): the desk's folder is found from the project, so the runner enters the item's project before it writes anything
     let ws = vget(&item, "ws");
-    if !enter_workspace(Some(if truthy(ws) { py_str(ws) } else { cwd() })).is_empty() {
+    if !enter_workspace(Some(if truthy(ws) { py_str(ws) } else { cwd() }.as_str())).is_empty() {
         return;
     }
     let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(desk_live_path(&item)) else { return };

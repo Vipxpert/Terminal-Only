@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/checks.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/checks.rs
 //! harness.py L815-901 (Stage: Syntax checks and rollback): restore a pre-image, run an external tool, and syntax-check
 //! the files a script changed.
 
@@ -149,7 +149,17 @@ pub fn check_files(changed: &[String], pre: &HashMap<String, PreImage>) -> (ODic
             _ => {}
         }
     }
-    run_project_checks(changed, &mut status, &mut rolled);
+    // Comment: r2's run_project_checks keeps the status as a JSON object; its entries come back into the ordered status
+    let mut sv = serde_json::Value::Object(status.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect());
+    let rl: Vec<String> = rolled.iter().cloned().collect();
+    run_project_checks(changed, &mut sv, &rl);
+    if let Some(o) = sv.as_object() {
+        for (k, v) in o {
+            if let Some(s) = v.as_str() {
+                status.insert(k, s.to_string());
+            }
+        }
+    }
     (status, rolled)
 }
 

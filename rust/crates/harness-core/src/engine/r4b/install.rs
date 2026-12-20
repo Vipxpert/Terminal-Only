@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/install.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/install.rs
 // harness.py 24446-24710: what an install ships and would change, the trust checkpoint check that blocks it, the update and the install after a keep, the push of a keep in the freshly installed harness, the launcher's entry, and home_dir.
 
 use super::stubs::*;
@@ -319,7 +319,7 @@ pub fn push_after_keep() -> bool {
 
 /// --push-kept: the push of a keep, run by the freshly installed harness. Exit 0 when it went through.
 pub fn push_kept_cli() -> i32 {
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("{err}");
         return 1;

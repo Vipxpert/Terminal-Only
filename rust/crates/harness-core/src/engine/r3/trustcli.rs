@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/trustcli.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/trustcli.rs
 // harness.py 19493-19714: the user's --trust (on with a checkpoint and maybe a sandbox, off, show, review), --rules and --agent-allow.
 
 use super::stubs::*;
@@ -45,7 +45,7 @@ pub fn trust_cli() {
         }
         image = Some(img);
     }
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <project folder> --trust <session> [hours] [--sandbox <docker image>] | off | show | review | {err}");
         return;
@@ -191,7 +191,7 @@ pub fn rules_cli() {
         println!("  [REFUSED] --rules is the user's own command, typed at their terminal; a chat discards a rule for its own session with @RULE_DISCARD. Nothing changed.");
         return;
     }
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() {
         println!("usage: harness.py --workspace <project folder> --rules [list] | discard <id> project|machine [reason] | restore <id> project|machine | {err}");
         return;
@@ -204,7 +204,7 @@ pub fn rules_cli() {
             println!("usage: --rules discard <id> project|machine [reason] | --rules restore <id> project|machine. Nothing changed.");
             return;
         }
-        let Some(rid) = cat.keys().find(|r| r.to_lowercase() == rest[1].to_lowercase()).cloned() else {
+        let Some(rid) = cat.iter().map(|(k, _)| k).find(|r| r.to_lowercase() == rest[1].to_lowercase()).cloned() else {
             println!("  [REFUSED] there is no advisory rule named {} (standing rules can never be discarded); --rules lists them. Nothing changed.", rest[1]);
             return;
         };
@@ -279,7 +279,7 @@ pub fn rules_cli() {
 /// User-only command: harness.py --workspace <folder> --agent-allow <program> [<argument pattern>] | list | clear.
 pub fn agent_allow_cli() {
     let rest = args_after("--agent-allow");
-    let err = enter_workspace(arg_value("--workspace"));
+    let err = enter_workspace(arg_value("--workspace").as_deref());
     if !err.is_empty() || rest.is_empty() {
         println!("usage: harness.py --workspace <project folder> --agent-allow <program> [<argument pattern>] | list | clear{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return;

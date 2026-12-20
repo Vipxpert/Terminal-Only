@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/treepage.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/treepage.rs
 // harness.py 8179-8545: the live session tree page (its fixed template, data file and logo), the registry save hook, @SESSIONS tree and print_sessions.
 
 use super::advisors::*;
@@ -26,8 +26,9 @@ fn body(s: &'static str) -> &'static str {
 }
 
 // Comment (decision): owner 2026-12-15 (contract C001): the page matches docs/prototypes/session_tree_live.html, the design the owner settled with proj-advisor; it holds no data, so it is the same for every registry, and reads session_tree_data.js beside it
-pub static SESSION_TREE_PAGE_HEAD: LazyLock<String> = LazyLock::new(|| format!("<!doctype html>\n{}", body(include_str!("session_tree_head.txt"))));
-pub static SESSION_TREE_PAGE_JS: LazyLock<String> = LazyLock::new(|| format!("<script>\n{}", body(include_str!("session_tree_js.txt"))));
+// Comment (workaround): a Windows checkout (core.autocrlf) gives the .txt templates CRLF line ends, which include_str! keeps; Python's raw strings are LF, so the page is built with LF either way
+pub static SESSION_TREE_PAGE_HEAD: LazyLock<String> = LazyLock::new(|| format!("<!doctype html>\n{}", body(include_str!("session_tree_head.txt")).replace("\r\n", "\n")));
+pub static SESSION_TREE_PAGE_JS: LazyLock<String> = LazyLock::new(|| format!("<script>\n{}", body(include_str!("session_tree_js.txt")).replace("\r\n", "\n")));
 
 /// The session tree page: a fixed template that holds no data, the same for every registry.
 pub fn session_tree_html(_reg: &Value) -> String {

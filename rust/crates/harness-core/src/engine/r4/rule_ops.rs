@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/rule_ops.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/rule_ops.rs
 //! harness.py L21294-21533: the INSTALL STALE check, the advisory rules a session keeps expanded and @RULE_EXPAND/@RULE_DISCARD/@RULES, why a signal holds, the layered engine's brief decision, the built-in 'case' skill, the active layered skills, and where a session left each layered rule.
 
 use super::context::add_case_layer;
@@ -19,7 +19,7 @@ fn cur() -> Option<String> {
 
 /// Whether this workspace holds its own harness.py and it differs from the installed one (what the footer's INSTALL STALE line reports).
 pub fn install_stale() -> bool {
-    if gv(&MODE) != "git" || !INSPECT_DIR.lock().unwrap().is_empty() {
+    if gv(&MODE) != "git" || !crate::engine::r1::consts::gv(&INSPECT_DIR).is_empty() {
         return false;
     }
     let ws = std::path::absolute("harness.py").map_or("harness.py".into(), |p| p.to_string_lossy().to_string());
@@ -264,7 +264,7 @@ pub fn layer_pos_for(r: &Value, stored: Option<&Value>) -> Value {
 /// This session's layered rule positions {skill/rule: position}, kept in its session record; with update, those are stored first.
 pub fn layer_positions(update: Option<&Map<String, Value>>) -> Map<String, Value> {
     let Some(me) = cur() else { return Map::new() };
-    let _lock = state_lock();
+    let _lock = state_lock("layer_positions");
     let mut reg = load_json(&sessions_path(), json!({}));
     let Some(rec) = reg.get_mut(&me).filter(|r| !r.is_null()) else { return Map::new() };
     if let Some(up) = update.filter(|u| !u.is_empty()) {
@@ -300,7 +300,7 @@ pub fn core_positions_save(rules: &[(String, String)], briefs: &HashMap<String, 
         }
         upd.insert(format!("core/{}", tag), p);
     }
-    let _lock = state_lock();
+    let _lock = state_lock("core_positions_save");
     let mut reg = load_json(&sessions_path(), json!({}));
     let Some(rec) = reg.get_mut(&me).filter(|r| !r.is_null()) else { return };
     let mut lp: Map<String, Value> = rec.get("layer_pos").and_then(Value::as_object).map(|o| o.iter().filter(|(k, _)| !k.starts_with("core/")).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();

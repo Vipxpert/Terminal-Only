@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/swarm.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/swarm.rs
 // harness.py 9439-9706: the swarm roster path, stopping a worker, the gate and worktree for a new worker, lean host flags, and opening tabs and watchers on Windows.
 
 use super::deskalert::no_real_tabs;
@@ -120,9 +120,9 @@ pub fn swarm_lean(template: &[String], host: &str) -> Vec<String> {
     if host == "codex" {
         // Comment (decision): Codex's -c overrides belong to its top-level command, so they go right after the program, where they cover exec and exec resume alike (ChatGPT's reading of the Codex docs, 2026-12-09, not yet run here); a worktree is a project Codex has not trusted, so its project config would not count
         let mut extra = vec![];
-        for kv in CODEX_LEAN.iter().cloned().chain(codex_mcp_ids().into_iter().map(|s| format!("mcp_servers.{s}.enabled=false"))) {
+        for kv in CODEX_LEAN.iter().map(|s| s.to_string()).chain(codex_mcp_ids().into_iter().map(|s| format!("mcp_servers.{s}.enabled=false"))) {
             extra.push("-c".to_string());
-            extra.push(kv);
+            extra.push(kv.to_string());
         }
         let k = template.len().min(1);
         return template[..k].iter().cloned().chain(extra).chain(template[k..].iter().cloned()).collect();

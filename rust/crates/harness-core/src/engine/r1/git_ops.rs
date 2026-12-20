@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/git_ops.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/git_ops.rs
 //! harness.py L3921 on: the project's git policy (git.json), conventional commit messages and run_git_ops (@GIT_COMMIT, @GIT_FOLD).
 
 use super::consts::*;
@@ -174,7 +174,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
         false
     };
 
-    let why = if ops.iter().any(|op| matches!(op["kind"].as_str(), Some("commit") | Some("fold"))) { checkpoint_commit_refusal(cs.as_deref()) } else { None };
+    let why = if ops.iter().any(|op| matches!(op["kind"].as_str(), Some("commit") | Some("fold"))) { checkpoint_commit_refusal(cs.as_deref().unwrap_or("")) } else { None };
     if let Some(w) = why.filter(|w| !w.is_empty()) {
         print(&format!("  [COMMIT REFUSED] {}", w));
         return false;
@@ -234,7 +234,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             py_splitlines(said.trim()).last().map(|l| l.to_string()).unwrap_or_else(|| "error".to_string())
         };
         let sha = if desk_proxy_ready(cs.as_deref()) {
-            let res = desk_proxy_call(cs.as_deref(), json!({"kind": "git_commit", "msg": msg, "paths": paths, "add_all": true}), 60);
+            let res = desk_proxy_call(cs.as_deref(), &json!({"kind": "git_commit", "msg": msg, "paths": paths, "add_all": true}), 60.0);
             if !res.as_ref().map_or(false, |r| r.get("ok").map_or(false, truthy)) {
                 let e = res.as_ref().and_then(|r| r.get("err")).and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or("desk tab did not answer").to_string();
                 return fail(&format!("git commit proxy: {}", e));
