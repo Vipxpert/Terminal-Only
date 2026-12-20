@@ -29,5 +29,8 @@ echo @LIST_DIR /
 ) > "%WS%\script.txt"
 "%ENGINE%" < "%WS%\script.txt"
 echo [smoke] engine exit code %errorlevel%
-if exist "%WS%\a.txt" (echo [smoke] a.txt was written:& type "%WS%\a.txt") else echo [smoke] FAIL: a.txt was not written
+set "SMOKE_OK="
+if exist "%WS%\a.txt" (echo [smoke] a.txt was written:& type "%WS%\a.txt" & set "SMOKE_OK=1") else echo [smoke] FAIL: a.txt was not written
 rmdir /s /q "%WS%"
+if not defined SMOKE_OK exit /b 1
+exit /b 0
