@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskact.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskact.rs
 // harness.py 11259-11540: running a queued item as the user (desk_act) and recording its output for the chat, the tab's exit log and console handles, the code stamp, run output lookups, the chat's own-runs feed and desk-tab following.
 
 use super::desk::*;
@@ -304,9 +304,16 @@ pub static ANSI_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)\x1b\
 /// The harness program's modification time and size: a desk tab records it, and a tab whose program has changed since is running older code.
 // Comment (workaround): Python stamps harness.py and the harness_core.py beside it; the Rust harness is one executable, so it stamps that
 pub fn desk_code_stamp() -> Value {
+    // Comment (decision): the stamp is harness.py's (its launcher's, when installed) and harness_core.py's beside it, as harness.py stamps them, so a desk tab harness.py runs and a script the Rust engine runs agree; stamping the engine's own executable made every desk request refused as 'an older harness' once scripts ran on Rust (2026-12-21)
+    let me = crate::engine::r1::SELF_PATH.clone();
+    let core = crate::engine::r1::pyos::os_path_join(&[&crate::engine::r1::pyos::os_path_dirname(&me), "harness_core.py"]);
+    let mut paths = vec![me];
+    if Path::new(&core).exists() {
+        paths.push(core);
+    }
     let mut out = vec![];
-    if let Ok(me) = std::env::current_exe() {
-        if let Ok(st) = std::fs::metadata(&me) {
+    for p in paths {
+        if let Ok(st) = std::fs::metadata(&p) {
             let mt = st.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
             out.push(format!("{}-{}", mt, st.len()));
         }

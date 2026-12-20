@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/focus.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/focus.rs
 // harness.py 17201-17473: whether this run's terminal is in front (xterm focus events on POSIX, the foreground window on Windows), one-key answers at the terminal (ask_key), and copying the run's output to the clipboard (offer_copy).
 
 use super::stubs::*;
@@ -243,7 +243,7 @@ pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<Str
     #[cfg(windows)]
     {
         let mut fo = std::fs::OpenOptions::new().write(true).open("CONOUT$").ok()?;
-        drain_console(None);
+        drain_console(&fo);
         let _ = fo.write_all(prompt.as_bytes());
         let _ = fo.flush();
         let key = loop {

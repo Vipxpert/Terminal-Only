@@ -39,7 +39,8 @@ pub static SELF_PATH: LazyLock<String> = LazyLock::new(|| {
 });
 pub static SELF_DIR: LazyLock<String> = LazyLock::new(|| os_path_dirname(&SELF_PATH));
 // Comment (decision): installed, harness.py is the launcher (harness_launcher.py), which runs this code from harness_core.py in its own globals and names that file in HARNESS_CODE; SELF_PATH stays the file every caller runs, and CODE_PATH is the file holding this code, which install comparisons and the self-edit backup read
-pub static CODE_PATH: LazyLock<String> = LazyLock::new(|| SELF_PATH.clone());
+// Comment (decision): the launcher that starts this engine sets LLM_HARNESS_CODE to the installed harness_core.py, as it hands Python HARNESS_CODE, so the install check compares the checkout's harness.py with that file and not with the launcher
+pub static CODE_PATH: LazyLock<String> = LazyLock::new(|| std::env::var("LLM_HARNESS_CODE").ok().filter(|s| !s.is_empty()).map(|s| os_path_abspath(&s)).unwrap_or_else(|| SELF_PATH.clone()));
 // Comment (decision): a development build runs from rust/target/<profile>/, where no workflow_commands.txt or knowledge folder sits beside it, so the run printed no standing rules and the test suites failed on that alone; up to three folders up, the first that holds workflow_commands.txt (the repository root) is taken, so a dev build reads the repository's rules as harness.py run from the repository does; an install keeps both beside the executable, which is checked first
 pub static RULES_DIR: LazyLock<String> = LazyLock::new(|| {
     let mut d = std::path::PathBuf::from(&*SELF_DIR);
