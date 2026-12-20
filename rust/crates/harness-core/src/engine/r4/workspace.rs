@@ -3,19 +3,19 @@
 
 use super::stubs::{home_dir, projects_path, record_project};
 use crate::engine::common::normcase;
-use crate::engine::r1::stubs::set_mode;
+use super::mode::set_mode;
 use crate::engine::r1::{load_json, pyos::{os_path_abspath, os_path_dirname, os_path_isfile, os_path_join}};
 use serde_json::{json, Value};
 use std::path::Path;
 
 /// os.path.expanduser("~"): HOME, or USERPROFILE on Windows.
-fn user_home() -> String {
+pub(crate) fn user_home() -> String {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var(var).unwrap_or_else(|_| "~".into())
 }
 
 /// os.path.expanduser for '~' and '~/...' (a '~user' path stays as it is).
-fn expanduser(p: &str) -> String {
+pub(crate) fn expanduser(p: &str) -> String {
     if p == "~" {
         return user_home();
     }

@@ -1,6 +1,6 @@
 // /port-r1/rust/crates/harness-core/src/engine/r4/mod.rs
 //! harness.py lines 19908-26514 (claude_plugin_ids ... main), ported by worker port-r1 (PM-044).
-//! Globals Python reassigns at run time (docs/port-engine.md rule 4): _LAYER_MOVED (rule_ops.rs); SESSION_GAP (layer_print.rs); _KB_LIBRARY (stubs.rs until its section is ported).
+//! Globals Python reassigns at run time (docs/port-engine.md rule 4): _LAYER_MOVED (rule_ops.rs); SESSION_GAP (layer_print.rs); CLONE_ROLE (mode.rs; INSPECT_DIR stays r1's stub static, which mode.rs sets); _KB_LIBRARY (stubs.rs until its section is ported).
 
 pub(crate) mod stubs;
 pub mod host;
@@ -21,6 +21,8 @@ pub mod footer_body;
 pub use footer_body::*;
 pub mod workspace;
 pub use workspace::*;
+pub mod mode;
+pub use mode::*;
 pub mod cases;
 pub use cases::*;
 

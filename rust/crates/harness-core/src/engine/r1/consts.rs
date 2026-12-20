@@ -89,3 +89,6 @@ mod tests {
         assert_eq!(T_END.chars().count(), 4);
     }
 }
+
+// Comment: harness.py L5498; reassigned by apply_clone_role (r4)
+pub static TREE_HASHES_PATH: Global = LazyLock::new(|| RwLock::new(os_path_join(&[".llm_harness", "tree_hashes.json"])));

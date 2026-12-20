@@ -154,7 +154,7 @@ pub fn arg_value(_name: &str) -> Option<String> {
 
 // Comment: harness.py L22055 (r4)
 pub fn set_mode(_mode: &str) {
-    unimplemented!("PORT-STUB r4 set_mode")
+    crate::engine::r4::mode::set_mode(_mode)
 }
 
 // Comment: harness.py L25535 (r4); Err stands for the OSError/ValueError/KeyError/TypeError its caller catches
