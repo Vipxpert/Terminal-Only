@@ -9248,6 +9248,125 @@
     "none": "no @RUN since its last edit (S-2530)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#merge_sessions\tport-r2": {
+   "path": "harness.py#merge_sessions",
+   "verdict": "partial",
+   "note": "engine/r3/mergeclip.rs; untested (stubs)",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.1031828,
+   "inventory": {
+    "harness.py#merge_sessions": "d4fbc9fb046ce7997d7e8a63ef4faffbcdb81fd6"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#grant_cli\tport-r2": {
+   "path": "harness.py#grant_cli",
+   "verdict": "partial",
+   "note": "engine/r3/mergeclip.rs; untested (r4 stubs)",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.152284,
+   "inventory": {
+    "harness.py#grant_cli": "018ba44def6d9d4fc723a02c019158b22e132fad"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#windows_clipboard_set\tport-r2": {
+   "path": "harness.py#windows_clipboard_set",
+   "verdict": "partial",
+   "note": "engine/r3/mergeclip.rs; Win32 FFI, never compiled in the Linux sandbox",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.2075965,
+   "inventory": {
+    "harness.py#windows_clipboard_set": "134392d1ef6b21253fe5f26af81fb2046b607eaa"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#osc52_copy\tport-r2": {
+   "path": "harness.py#osc52_copy",
+   "verdict": "ported",
+   "note": "engine/r3/mergeclip.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.253509,
+   "inventory": {
+    "harness.py#osc52_copy": "1e4d44d24c2c4c427059b35f5539aa5155000d16"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#copy_to_clipboard\tport-r2": {
+   "path": "harness.py#copy_to_clipboard",
+   "verdict": "partial",
+   "note": "engine/r3/mergeclip.rs; untested; tools run with no time limit",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.3105204,
+   "inventory": {
+    "harness.py#copy_to_clipboard": "bb807f1008c68805f67074568b19d13fcda1a604"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#ancestors\tport-r2": {
+   "path": "harness.py#ancestors",
+   "verdict": "ported",
+   "note": "engine/r3/mergeclip.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.3664598,
+   "inventory": {
+    "harness.py#ancestors": "7d8c09eb908e7ce69e6b29f011a2690b4ddbc3a5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#process_parents\tport-r2": {
+   "path": "harness.py#process_parents",
+   "verdict": "partial",
+   "note": "engine/r3/mergeclip.rs; toolhelp FFI, never compiled in the Linux sandbox",
+   "session": "port-r2",
+   "script": "S-2541",
+   "time": 1797737874.419292,
+   "inventory": {
+    "harness.py#process_parents": "f322a342191cc8d7468f73dbbbbb16d64f2a2473"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2541)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
