@@ -118,6 +118,26 @@ fn contract_purge_on_registry_save() {
     assert!(left.get("C001").is_none() && left.get("C002").is_some(), "{left}");
 }
 
+/// tests/run_block_banner_test.py (its banner text checks; the end-to-end run is in the suite)
+#[test]
+fn run_block_banner() {
+    use crate::engine::r1::run::_run_banner;
+    assert_eq!(_run_banner("python3 -m unittest"), "python3 -m unittest", "short single-line command stays intact");
+    let b_long = _run_banner(&format!("python3 -c {}", "x".repeat(150)));
+    assert!(b_long.chars().count() == 120 && b_long.ends_with("..."), "long single-line command truncates at 120 chars: {b_long}");
+    let b_multi = _run_banner("echo line_one\necho SECRET_SECOND_LINE\necho line_three\n");
+    assert_eq!(b_multi, "echo line_one (+2 lines)", "multi-line @RUN_BLOCK banner shows first line + (+2 lines) and omits body");
+}
+
+/// tests/manual_chat_host_switch_test.py (its MEMORY_FILES check)
+#[test]
+fn manual_chat_host_switch() {
+    use crate::engine::r1::git::MEMORY_FILES;
+    for f in ["tokens.json", "git.json", "contracts.json"] {
+        assert!(MEMORY_FILES.contains(&format!(".llm_harness/{f}").as_str()), "MEMORY_FILES includes {f}");
+    }
+}
+
 /// tests/redo_markers_test.py: the saved script is run 7 of a throwaway workspace.
 #[test]
 fn redo_markers() {
