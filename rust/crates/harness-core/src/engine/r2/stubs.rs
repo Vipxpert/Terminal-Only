@@ -104,34 +104,8 @@ pub static CURRENT_SCRIPT: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| un
 pub static FAIL_KINDS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 FAIL_KINDS"));
 pub use crate::engine::r3::{release_unfinished, swarm_close};
 pub use crate::engine::r3::{outside_paths, session_write_limit};
-// Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time (OutputTee, redirect_stdout), so ported code prints only through print / write_out and captures with push_capture / pop_capture; these stand-ins work (stdout, or the innermost capture) until engine::common's land at merge
-thread_local! {
-    static CAPTURES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-pub fn write_out(text: &str) {
-    let taken = CAPTURES.with(|c| match c.borrow_mut().last_mut() {
-        Some(top) => {
-            top.push_str(text);
-            true
-        }
-        None => false,
-    });
-    if !taken {
-        use std::io::Write;
-        let mut o = std::io::stdout();
-        let _ = o.write_all(text.as_bytes());
-        let _ = o.flush();
-    }
-}
-pub fn print(text: &str) {
-    write_out(&format!("{text}\n"));
-}
-pub fn push_capture() {
-    CAPTURES.with(|c| c.borrow_mut().push(String::new()));
-}
-pub fn pop_capture() -> String {
-    CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default())
-}
+// Comment (decision): readme-intro PM-030/PM-056: the print layer lives in engine::common (one process-wide sink); re-exported here so the ranges' existing imports keep working
+pub use crate::engine::common::{pop_capture, print, push_capture, write_out};
 pub use crate::engine::r3::ask_key;
 pub use crate::engine::r3::{ancestors, process_parents};
 

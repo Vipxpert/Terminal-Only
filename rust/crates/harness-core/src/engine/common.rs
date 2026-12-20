@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/harness-core/src/engine/common.rs
+// /port-r2/rust/crates/harness-core/src/engine/common.rs
 //! The Python standard library pieces harness.py uses, with Python's exact behaviour where output or files depend on it:
 //! json text (json.dumps / json.dump, ensure_ascii), load_json / save_json, hashlib sha1 and sha256, base64, zlib, time.localtime
 //! and strftime, shutil.which and fnmatch. Owned by the port's leader; workers ask for additions instead of copying these.
@@ -793,5 +793,88 @@ mod tests {
         assert_eq!(strftime("%Y-%m-%d %H:%M:%S %a %b %j", &tm), "2026-12-09 07:05:03 Wed Dec 343");
         let t = localtime(0.0);
         assert!(t.year == 1970 || t.year == 1969);
+    }
+}
+
+// Comment (decision): readme-intro PM-030/PM-056: harness.py swaps sys.stdout at run time (OutputTee for the whole run, redirect_stdout for a capture), so all ported code prints only through print / write_out; one process-wide sink stands for sys.stdout: the innermost capture takes the text first (redirect_stdout hides it from the tee, as in Python), else the tee set with set_tee, else the real stdout
+static CAPTURES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What sys.stdout is when no capture is open: a tee (r1's OutputTee) that decides itself what reaches the real stdout, through real_write.
+pub type Tee = Box<dyn FnMut(&str) + Send>;
+static TEE: std::sync::Mutex<Option<Tee>> = std::sync::Mutex::new(None);
+
+/// Writes text to the process's real stdout and flushes it.
+pub fn real_write(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
+}
+
+/// sys.stdout.write(text): to the innermost capture, else to the tee, else to the real stdout.
+pub fn write_out(text: &str) {
+    {
+        let mut caps = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(top) = caps.last_mut() {
+            top.push_str(text);
+            return;
+        }
+    }
+    // Comment (invariant): the tee is taken out of its slot while it runs, so a tee that prints (or calls real_write) never deadlocks; a set_tee made from inside it wins over putting it back
+    let tee = TEE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match tee {
+        Some(mut f) => {
+            f(text);
+            let mut slot = TEE.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(f);
+            }
+        }
+        None => real_write(text),
+    }
+}
+
+/// print(text): text and a newline through write_out.
+pub fn print(text: &str) {
+    write_out(&format!("{text}\n"));
+}
+
+/// Opens a capture (contextlib.redirect_stdout into a StringIO); captures nest.
+pub fn push_capture() {
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).push(String::new());
+}
+
+/// Closes the innermost capture and returns what was printed into it.
+pub fn pop_capture() -> String {
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
+}
+
+/// sys.stdout = tee (Some) or back to the real stdout (None); returns the tee it replaced.
+pub fn set_tee(tee: Option<Tee>) -> Option<Tee> {
+    std::mem::replace(&mut *TEE.lock().unwrap_or_else(|e| e.into_inner()), tee)
+}
+
+#[cfg(test)]
+mod print_layer_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn capture_and_tee() {
+        push_capture();
+        print("a");
+        push_capture();
+        write_out("b");
+        assert_eq!(pop_capture(), "b");
+        assert_eq!(pop_capture(), "a\n");
+        let seen = Arc::new(Mutex::new(String::new()));
+        let s2 = seen.clone();
+        let old = set_tee(Some(Box::new(move |t: &str| s2.lock().unwrap().push_str(t))));
+        push_capture();
+        print("hidden");
+        assert_eq!(pop_capture(), "hidden\n");
+        print("teed");
+        let _ = set_tee(old);
+        assert_eq!(seen.lock().unwrap().as_str(), "teed\n");
     }
 }

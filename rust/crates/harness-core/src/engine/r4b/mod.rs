@@ -6,16 +6,16 @@
 // Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time, so no ported code may write to the real stdout; these macros shadow std's println!/print! in every r4b module (macro_rules scope is textual, so they must stay above the mod lines) and route them to the print / write_out stand-ins
 macro_rules! println {
     () => {
-        $crate::engine::r2::stubs::print("")
+        $crate::engine::common::print("")
     };
     ($($t:tt)*) => {
-        $crate::engine::r2::stubs::print(&format!($($t)*))
+        $crate::engine::common::print(&format!($($t)*))
     };
 }
 #[allow(unused_macros)]
 macro_rules! print {
     ($($t:tt)*) => {
-        $crate::engine::r2::stubs::write_out(&format!($($t)*))
+        $crate::engine::common::write_out(&format!($($t)*))
     };
 }
 pub mod stubs;

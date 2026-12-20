@@ -29,15 +29,15 @@ pub static _FOOT_CTX: Mutex<FootCtx> = Mutex::new(FootCtx { session: None, reg: 
 // Comment (decision): readme-intro PM-030: harness.py swaps sys.stdout at run time, so no ported code may write to the real stdout; these macros shadow std's println!/print! in every r2 module (macro_rules scope is textual, so they must stay above the mod lines) and route them to print / write_out
 macro_rules! println {
     () => {
-        $crate::engine::r2::stubs::print("")
+        $crate::engine::common::print("")
     };
     ($($t:tt)*) => {
-        $crate::engine::r2::stubs::print(&format!($($t)*))
+        $crate::engine::common::print(&format!($($t)*))
     };
 }
 macro_rules! print {
     ($($t:tt)*) => {
-        $crate::engine::r2::stubs::write_out(&format!($($t)*))
+        $crate::engine::common::write_out(&format!($($t)*))
     };
 }
 pub mod pyutil;
