@@ -42,7 +42,7 @@ pub use crate::engine::r3::idle_script;
 pub use crate::engine::r3::agent_mode;
 
 // r4
-pub fn home_dir() -> String { unimplemented!("PORT-STUB r4 home_dir") }
+pub use crate::engine::r4b::install::home_dir;
 pub use crate::engine::r3::host_session_id;
 pub static SESSION_GAP: LazyLock<Mutex<serde_json::Value>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 SESSION_GAP"));
 pub static INSPECT_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 INSPECT_DIR"));

@@ -9,4 +9,5 @@ Merge note: the binary still calls engine::r4::main (a placeholder); point it at
 
 Done:
 - 24107-24303 l1_cases, case_signals (file-order Vec), case_index, SYNTAX_LINE_DIRECTIVES, working_set_get, card_entries (print_card captured; the command-part split's lookahead by hand), help_lines, print_named_syntax, print_case, cases_auto_open, print_help (cases.rs)
-- 24304-24445 print_card (its two long literals live verbatim in card_directives.txt / card_tail.txt, decoded at run time; a test checks the length), print_rules_file, rules_for_mode (card.rs); next: 24446 INSTALL_FOLDERS
+- 24304-24445 print_card (its two long literals live verbatim in card_directives.txt / card_tail.txt, decoded at run time; a test checks the length), print_rules_file, rules_for_mode (card.rs)
+- 24446-24710 INSTALL_FOLDERS, install_shipped, install_changes, checkpoint_unreviewed, install_blocked, install_refusal, install_source, install_run, update_install, install_after_keep, INSTALL_CMD (install_cmd()), _JUST_INSTALLED (JUST_INSTALLED), PUSH_PENDING, push_after_keep, push_kept_cli, _LAUNCH_WATCH (AtomicBool; no faulthandler, the watch thread only says the menu has not asked yet), launch_cli (returns the code), home_dir (install.rs); r3's install stubs and r2's home_dir stub now re-export these; next: 24711 projects_path

@@ -46,10 +46,7 @@ pub fn rule_wide() -> (Value, Value) { unimplemented!("PORT-STUB r4 rule_wide") 
 pub fn conformance_path() -> String { unimplemented!("PORT-STUB r4 conformance_path") }
 /// The conformance record of one host: {"verdict", "version", ...}.
 pub fn conformance_host(host: &str, template: &[String]) -> Value { unimplemented!("PORT-STUB r4 conformance_host") }
-pub fn install_source() -> String { unimplemented!("PORT-STUB r4 install_source") }
-pub static PUSH_PENDING: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
-pub fn push_after_keep() -> bool { unimplemented!("PORT-STUB r4 push_after_keep") }
-pub fn install_after_keep() { unimplemented!("PORT-STUB r4 install_after_keep") }
+pub use crate::engine::r4b::install::{install_after_keep, install_source, push_after_keep, PUSH_PENDING};
 /// Runs a user command function as if its flag and words were on the command line.
 pub fn run_cli_as(cli: fn(), flag: &str, words: &[String]) { unimplemented!("PORT-STUB r4 run_cli_as") }
 pub fn trust_record() -> Value { unimplemented!("PORT-STUB r4 trust_record") }

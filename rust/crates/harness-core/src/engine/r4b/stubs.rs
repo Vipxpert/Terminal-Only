@@ -6,8 +6,15 @@ pub use crate::engine::r3::stubs::*;
 use serde_json::Value;
 
 // r4b pending
+pub fn menu_cli() -> i32 { unimplemented!("PORT-STUB r4b menu_cli") }
 
 // r1
+pub static VERSION: &str = "3.21";
+pub fn run_repo_ops(ops: &[Value]) -> bool { unimplemented!("PORT-STUB r1 run_repo_ops") }
+/// OutputTee.parts.append(text) when sys.stdout is the tee (harness.py 6525)
+pub fn tee_parts_append(text: &str) { unimplemented!("PORT-STUB r1 OutputTee.parts") }
+/// OutputTee.text() when sys.stdout is the tee, else None
+pub fn tee_text() -> Option<String> { unimplemented!("PORT-STUB r1 OutputTee.text") }
 pub static GIT_CARD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 GIT_CARD"));
 pub static SENT_BT3: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 SENT_BT3"));
 pub static SENT_HSEND: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 SENT_HSEND"));

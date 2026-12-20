@@ -24,3 +24,5 @@ pub mod cases;
 pub use cases::*;
 pub mod card;
 pub use card::*;
+pub mod install;
+pub use install::*;

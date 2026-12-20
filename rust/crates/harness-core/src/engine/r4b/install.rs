@@ -1,0 +1,419 @@
+// /port-r2/rust/crates/harness-core/src/engine/r4b/install.rs
+// harness.py 24446-24710: what an install ships and would change, the trust checkpoint check that blocks it, the update and the install after a keep, the push of a keep in the freshly installed harness, the launcher's entry, and home_dir.
+
+use super::stubs::*;
+#[allow(unused_imports)]
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use crate::engine::r3::*;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+pub const INSTALL_FOLDERS: &[&str] = &["knowledge", "playbooks"];
+
+/// os.path.realpath: the path with links resolved, without Windows' \\?\ prefix.
+pub fn real_path(p: &str) -> String {
+    let r = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| abspath(p));
+    if let Some(u) = r.strip_prefix(r"\\?\UNC\") { format!(r"\\{u}") } else { r.strip_prefix(r"\\?\").map(|s| s.to_string()).unwrap_or(r) }
+}
+
+/// os.path.relpath(path, start) for a path under start, joined with the platform's separator.
+pub fn rel_path(path: &str, start: &str) -> String {
+    let a: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let b: Vec<&str> = start.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let n = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    let mut parts: Vec<&str> = vec![".."; b.len() - n];
+    parts.extend(&a[n..]);
+    if parts.is_empty() { ".".into() } else { parts.join(std::path::MAIN_SEPARATOR_STR) }
+}
+
+/// os.path.normpath for display: separators made the platform's, '.' parts and doubled separators dropped.
+pub fn norm_path(p: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR_STR;
+    let lead = if p.starts_with(['/', '\\']) { sep } else { "" };
+    let parts: Vec<&str> = p.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").collect();
+    let s = format!("{lead}{}", parts.join(sep));
+    if s.is_empty() { ".".into() } else { s }
+}
+
+/// os.walk(top) top-down: (folder, file names) per folder.
+// Comment (workaround): os.walk lists a folder's subfolders in the order the system gives; Rust's read_dir order is no better defined, so subfolders are walked sorted
+fn walk_files(top: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = vec![];
+    let mut stack = vec![top.to_string()];
+    while let Some(root) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let (mut dirs, mut files) = (vec![], vec![]);
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if e.path().is_dir() { dirs.push(name) } else { files.push(name) }
+        }
+        dirs.sort();
+        for d in dirs.iter().rev() {
+            let p = join(&[&root, d]);
+            if !std::fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                stack.push(p);
+            }
+        }
+        out.push((root, files));
+    }
+    out
+}
+
+fn sorted_files(d: &str, kinds: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    v.sort();
+    v.retain(|f| kinds.iter().any(|k| f.to_lowercase().ends_with(k)));
+    v
+}
+
+fn launcher_name() -> &'static str {
+    if cfg!(windows) { "run.cmd" } else { "run.sh" }
+}
+
+/// The files an install copies from the harness folder src, as (source path, path in the install folder).
+pub fn install_shipped(src: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = if isfile(&join(&[src, "harness_launcher.py"])) {
+        vec![(join(&[src, "harness.py"]), "harness_core.py".into()), (join(&[src, "harness_launcher.py"]), "harness.py".into())]
+    } else {
+        vec![(join(&[src, "harness.py"]), "harness.py".into())]
+    };
+    for n in ["workflow_commands.txt", launcher_name()] {
+        out.push((join(&[src, n]), n.to_string()));
+    }
+    for folder in INSTALL_FOLDERS {
+        for (d, mut files) in walk_files(&join(&[src, folder])) {
+            files.sort();
+            out.extend(files.iter().map(|f| (join(&[&d, f]), rel_path(&join(&[&d, f]), src))));
+        }
+    }
+    let ad = join(&[src, "adapters", "claude-code"]);
+    let kinds: &[&str] = if cfg!(windows) { &[".py", ".ps1", ".cmd"] } else { &[".py"] };
+    if isdir(&ad) {
+        out.extend(sorted_files(&ad, kinds).into_iter().map(|f| (join(&[&ad, &f]), f)));
+    }
+    // Comment (decision): owner 2026-12-16: a change to the Antigravity installer did not install, since setup said 'up to date' from this list, which run.cmd's copy of adapters\codex and adapters\antigravity (*.py) was missing from
+    if cfg!(windows) {
+        for host in ["codex", "antigravity"] {
+            let hd = join(&[src, "adapters", host]);
+            if isdir(&hd) {
+                out.extend(sorted_files(&hd, &[".py"]).into_iter().map(|f| (join(&[&hd, &f]), f)));
+            }
+        }
+    }
+    out
+}
+
+/// What an install from src would change in target: missing or different files, and knowledge or playbook files src no longer has.
+pub fn install_changes(src: &str, target: &str) -> Vec<String> {
+    let same = |a: &str, b: &str| match (std::fs::read(a), std::fs::read(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    };
+    let shipped = install_shipped(src);
+    let mut out: Vec<String> = shipped.iter().filter(|(p, rel)| isfile(p) && !same(p, &join(&[target, rel]))).map(|(_, rel)| rel.clone()).collect();
+    let have: HashSet<String> = shipped.iter().map(|(_, rel)| normcase(rel)).collect();
+    for folder in INSTALL_FOLDERS {
+        if isdir(&join(&[src, folder])) {
+            for (d, files) in walk_files(&join(&[target, folder])) {
+                out.extend(files.iter().map(|f| rel_path(&join(&[&d, f]), target)).filter(|r| !have.contains(&normcase(r))));
+            }
+        }
+    }
+    out
+}
+
+/// What the trust checkpoint cp in src holds that the user has not reviewed -> short reasons, [] when nothing, None when git cannot tell.
+pub fn checkpoint_unreviewed(src: &str, cp: &Value) -> Option<Vec<String>> {
+    let git = |args: &[&str]| -> Option<String> {
+        let mut c = Command::new("git");
+        c.arg("-C").arg(src).args(args).stdin(Stdio::null()).stderr(Stdio::null());
+        let (st, out) = run_timeout(&mut c, 30.0)?;
+        if st.success() { Some(String::from_utf8_lossy(&out).into_owned()) } else { None }
+    };
+    let s = |k: &str| vget(cp, k).as_str().unwrap_or("").to_string();
+    let status = git(&["status", "--porcelain", "-uall"]);
+    // Comment (decision): owner 2026-12-15: every install was refused as 'git could not say what it holds' while the checkpoint record named a branch git no longer has (rev-list on it fails); a gone branch has no commits left to review, so it counts as none and the changed files below are still checked
+    let count = if status.is_some() && git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", s("branch"))]).is_none() {
+        Some("0".to_string())
+    } else {
+        let base = [s("base_sha"), s("base_branch")].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| "HEAD".into());
+        git(&["rev-list", "--count", &format!("{base}..refs/heads/{}", s("branch"))])
+    };
+    let (count, status) = (count?, status?);
+    let mut work: Vec<String> = if !["", "0"].contains(&count.trim()) { vec![format!("{} commit(s) on {}", count.trim(), py_str(vget(cp, "branch")))] } else { vec![] };
+    let before = vget(cp, "dirty");
+    let mut changed: Vec<String> = vec![];
+    let notes_dir = g(&WORKSPACE_NOTES_DIR);
+    for l in splitlines(&status) {
+        let p = l.get(3..).unwrap_or("").trim().trim_matches('"');
+        let p = p.rsplit(" -> ").next().unwrap_or("").replace('\\', "/");
+        // Comment (constraint): in a user's own clone of the harness WORKSPACE_NOTES_DIR points to the memory kept outside it, so the folder's own .llm_harness (tokens.json) is named literally
+        if p.is_empty() || p.starts_with(".llm_harness/") || p.starts_with(&format!("{notes_dir}/")) {
+            continue;
+        }
+        let h = std::fs::read(join(&[src, &p])).map(|b| sha256_hex(&b)).unwrap_or_default();
+        if vget(before, &p).as_str() != Some(h.as_str()) {
+            changed.push(p);
+        }
+    }
+    if !changed.is_empty() {
+        work.push(format!("{} file(s) changed and not committed ({})", changed.len(), changed[..changed.len().min(3)].join(", ") + if changed.len() > 3 { ", ..." } else { "" }));
+    }
+    Some(work)
+}
+
+/// Why the harness folder src must not be installed now, or None.
+pub fn install_blocked(src: &str) -> Option<String> {
+    let all = load_json(Path::new(&trust_path()), json!({}));
+    let t = vget(&all, &normcase(&real_path(src))).clone();
+    // Comment (decision): every review that goes on trusting starts a fresh, empty checkpoint, so refusing on the record alone refused every update of the harness folder while a chat was trusted there, with nothing to review; an empty checkpoint installs exactly what its base holds
+    if truthy(vget(&t, "checkpoint")) {
+        return match checkpoint_unreviewed(src, vget(&t, "checkpoint")) {
+            None => Some(format!("trusted work in {} waits for review (git could not say what it holds)", norm_path(src))),
+            Some(w) if !w.is_empty() => Some(format!("trusted work in {} is not reviewed yet: {}", norm_path(src), w.join("; "))),
+            Some(_) => None,
+        };
+    }
+    if truthy(vget(&t, "session")) && (vget(&t, "until").is_null() || py_float(vget(&t, "until")) > now()) {
+        return Some(format!("a chat is trusted in {} right now", norm_path(src)));
+    }
+    let head = std::fs::read_to_string(join(&[src, ".git", "HEAD"])).map(|s| s.trim().to_string()).unwrap_or_default();
+    if head.starts_with("ref: refs/heads/trust/") {
+        return Some(format!("{} has the trust branch {} checked out", norm_path(src), &head["ref: refs/heads/".len()..]));
+    }
+    None
+}
+
+/// The launcher's refusal line when install_blocked(src) says no, else None.
+pub fn install_refusal(src: &str) -> Option<String> {
+    let why = install_blocked(src)?;
+    Some(format!("  [NOT UPDATED] {why}.\n  Installing it would run that work with your rights, so the installed harness stays as it is. Review it (keep or discard), then update again:\n    {} --workspace '{}' --trust review", harness_call(if cfg!(windows) { "powershell" } else { "sh" }), norm_path(src)))
+}
+
+/// The harness folder this install comes from: LLM_HARNESS_SOURCE, else source_dir.txt next to the installed harness, else ''.
+pub fn install_source() -> String {
+    let src = env_or("LLM_HARNESS_SOURCE").trim().to_string();
+    if !src.is_empty() {
+        return src;
+    }
+    std::fs::read_to_string(join(&[&dirname(&SELF_PATH), "source_dir.txt"])).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
+pub fn install_run(src: &str) -> i32 {
+    let script = join(&[src, launcher_name()]);
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("cmd.exe");
+        c.args(["/d", "/c", &script]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.arg(&script);
+        c
+    };
+    c.env("LLM_HARNESS_INSTALLING", "1").env("NO_PAUSE", "1").env_remove("LLM_SETUP_PULLED");
+    // Comment (workaround): subprocess.call raises when the program cannot start; here that is exit 1
+    c.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+}
+
+/// The command that runs this harness again with these arguments.
+// Comment (workaround): Python ran [sys.executable, __file__] + args; the Rust harness is its own executable
+fn self_command(args: &[&str]) -> Command {
+    let mut c = Command::new(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| SELF_PATH.clone()));
+    c.args(args);
+    c
+}
+
+/// Pull the harness folder this install came from and install from it, unless install_refusal says no. Returns 0 on success.
+pub fn update_install(ask: bool) -> i32 {
+    let src = install_source();
+    let script = if src.is_empty() { String::new() } else { join(&[&src, launcher_name()]) };
+    if !(!src.is_empty() && isfile(&join(&[&src, "harness.py"])) && isfile(&script)) {
+        println!("  [NOT UPDATED] no harness folder to update from ({}): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once", if src.is_empty() { "none recorded" } else { &src });
+        return 1;
+    }
+    let why = if ask { install_blocked(&src) } else { None };
+    if let Some(why) = why {
+        // Comment (decision): the menu used to print the review command and stop, so the user had to leave the menu, type it, and choose u again; the same review runs here at their own console
+        println!("{}", paint(&format!("  Not updated yet: {why}."), "33"));
+        let ans = ask_line("  Review it now (keep or discard it), then update? Enter = yes, n = no: ");
+        if let Some(a) = ans {
+            if ["", "y", "yes"].contains(&a.trim().to_lowercase().as_str()) {
+                let _ = self_command(&["--workspace", &src, "--trust", "review"]).status();
+            }
+        }
+    }
+    if let Some(r) = install_refusal(&src) {
+        println!("{r}");
+        return 1;
+    }
+    install_run(&src)
+}
+
+/// After the user keeps trusted work in the folder the installed harness comes from, install what they just kept.
+pub fn install_after_keep() {
+    let src = install_source();
+    let here = normcase(&real_path("."));
+    let inst = dirname(&SELF_PATH);
+    if src.is_empty() || normcase(&real_path(&src)) != here || here == normcase(&real_path(&inst)) {
+        return;
+    }
+    if !isfile(&join(&[&src, launcher_name()])) || install_changes(&src, &inst).is_empty() || install_blocked(&src).is_some() {
+        return;
+    }
+    // Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
+    println!("  installing the kept harness (this folder is where the installed harness comes from)...");
+    let rc = install_run(&src);
+    // Comment (decision): 2026-12-19: five keeps in a row printed INSTALLED while the installed harness stayed older than the kept code (one run.cmd --install-only at the user's console then installed it), and run.cmd's own output never reaches the keep's, so success is judged by the installed files themselves
+    let left = if rc == 0 { install_changes(&src, &inst) } else { vec![] };
+    if rc == 0 && left.is_empty() {
+        *JUST_INSTALLED.lock().unwrap() = vec![inst.clone()];
+        println!("INSTALLED: the next harness command runs the kept code{}", if PUSH_PENDING.lock().unwrap().is_empty() { "" } else { ", starting with this keep's push" });
+    } else if rc == 0 {
+        let cmd = install_cmd();
+        println!("  [NOT INSTALLED] the install exited 0, but {} installed file(s) still differ from this folder ({}{}), so the old harness keeps running: install at the console with {cmd} here (a chat sends it as '@DESK --run {cmd}')", left.len(), left[..left.len().min(3)].join(", "), if left.len() > 3 { ", ..." } else { "" });
+    } else {
+        println!("  [NOT INSTALLED] the install exited {rc}; run run.cmd here (run.sh on Linux and macOS) to retry");
+    }
+}
+
+pub fn install_cmd() -> &'static str {
+    if cfg!(windows) { "cmd.exe /c .\\run.cmd --install-only" } else { "sh run.sh --install-only" }
+}
+
+/// _JUST_INSTALLED: the install folder a keep just installed into ([] when none).
+pub static JUST_INSTALLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub static PUSH_PENDING: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// The push of review choice p, in a fresh process of the just-installed harness when there is one. -> True when the push went through.
+pub fn push_after_keep() -> bool {
+    // Comment (decision): the keep installs the kept code, but the push that followed ran on the code already loaded, so a CI wait fix showed only one push later (seen 2026-12-09: 'gh is not available' right after installing the fix)
+    let inst = JUST_INSTALLED.lock().unwrap().first().cloned();
+    if let Some(inst) = inst {
+        flush_out();
+        let side = std::env::temp_dir().join(format!("harness-push-{}-{}.txt", std::process::id(), (now() * 1e6) as u64)).to_string_lossy().into_owned();
+        let _ = std::fs::write(&side, "");
+        // Comment (workaround): Python started the installed harness.py with its own interpreter; this starts it with the Python on PATH
+        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
+        let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let rc = Command::new(py).arg(join(&[&inst, "harness.py"])).args(["--workspace", &cwd, "--push-kept"]).env("LLM_HARNESS_PUSH_KEPT_OUT", &side).status().ok().map(|s| s.code().unwrap_or(1));
+        let told = std::fs::read(&side).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let _ = std::fs::remove_file(&side);
+        // Comment (order): the child printed to the terminal itself, so its text joins this run's copy (the review's record) without being printed again
+        if !told.is_empty() {
+            tee_parts_append(&told);
+        }
+        if let Some(rc) = rc {
+            return rc == 0;
+        }
+    }
+    run_repo_ops(&[json!({"kind": "push", "what": ""})])
+}
+
+/// --push-kept: the push of a keep, run by the freshly installed harness. Exit 0 when it went through.
+pub fn push_kept_cli() -> i32 {
+    let err = enter_workspace(arg_value("--workspace"));
+    if !err.is_empty() {
+        println!("{err}");
+        return 1;
+    }
+    let ok = run_repo_ops(&[json!({"kind": "push", "what": ""})]);
+    if let (Some(side), Some(text)) = (env("LLM_HARNESS_PUSH_KEPT_OUT").filter(|s| !s.is_empty()), tee_text()) {
+        let _ = std::fs::write(side, text);
+    }
+    if ok { 0 } else { 1 }
+}
+
+/// _LAUNCH_WATCH: set while the launch watch runs; the menu clears it once it asks something.
+pub static LAUNCH_WATCH: AtomicBool = AtomicBool::new(false);
+
+/// The launcher's entry (run.cmd, run.sh): opens the menu, or with --install-only brings this install up to date. Returns the exit code.
+// Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
+pub fn launch_cli() -> i32 {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let only = argv.iter().any(|a| a == "--install-only");
+    let rest: Vec<String> = argv.iter().filter(|a| !["--launch", "--install-only"].contains(&a.as_str())).cloned().collect();
+    let target = dirname(&SELF_PATH);
+    if only {
+        return update_install(false);
+    }
+    // Comment (decision): the owner's launch sat on a black window for minutes with nothing to go on (2026-12-09); if the menu has not asked anything within LLM_HARNESS_LAUNCH_WATCH seconds (15), Python prints where every thread is, so a stuck launch says why instead of staying blank
+    // Comment (workaround): Rust has no faulthandler to dump every thread's stack; the watch thread says on stderr that the menu has not asked anything yet
+    let watch: f64 = env("LLM_HARNESS_LAUNCH_WATCH").filter(|s| !s.is_empty()).and_then(|s| s.trim().parse().ok()).unwrap_or(15.0);
+    if watch > 0.0 {
+        LAUNCH_WATCH.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(watch));
+            if LAUNCH_WATCH.load(Ordering::SeqCst) {
+                eprintln!("Timeout ({watch}s): the menu has not asked anything yet (launch watch, LLM_HARNESS_LAUNCH_WATCH)");
+            }
+        });
+    }
+    println!("  llm_harness v{VERSION}: opening the menu...");
+    flush_out();
+    // Comment (decision): the owner wants updates on request only: a first install from the harness folder installs by itself (run.cmd and run.sh do that before any harness is installed), --install-only (how chats install after a commit) installs, and a run by hand opens the menu, whose u pulls and installs; here it only says when the harness folder holds changes not installed yet (2026-12-06)
+    let src = install_source();
+    let waiting = !src.is_empty() && !install_changes(&src, &target).is_empty();
+    if waiting {
+        println!("  The harness folder {src} has changes that are not installed: press u in the menu to install them (u also pulls the latest from its repository).");
+    }
+    // Comment (decision): the owner saw the menu print its options very late on Windows (2026-12-09), where every Python start costs about a second; this process is the installed harness already (target is its own folder), so it opens the menu itself instead of starting Python again for the same file
+    let code = if normcase(&real_path(&join(&[&target, "harness.py"]))) == normcase(&real_path(&SELF_PATH)) {
+        menu_cli()
+    } else {
+        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
+        Command::new(py).arg(join(&[&target, "harness.py"])).arg("--menu").args(&rest).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+    };
+    if env("LLM_HARNESS_PAUSE").is_some_and(|s| !s.is_empty()) && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let _ = ask_line("Press Enter to close...");
+    }
+    code
+}
+
+/// The folder the harness keeps per-user data in; LLM_HARNESS_HOME moves it.
+pub fn home_dir() -> String {
+    env("LLM_HARNESS_HOME").filter(|s| !s.is_empty()).unwrap_or_else(|| join(&[&expand_home(), ".llm_harness"]))
+}
+
+fn expand_home() -> String {
+    env("USERPROFILE").filter(|s| !s.is_empty()).or_else(|| env("HOME").filter(|s| !s.is_empty())).unwrap_or_else(|| "~".into())
+}
+
+/// sys.stdout.flush()
+fn flush_out() {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_bits() {
+        let d = std::env::temp_dir().join(format!("r4b-inst-{}", std::process::id()));
+        let (src, tgt) = (d.join("src"), d.join("tgt"));
+        for p in [src.join("knowledge").join("a"), tgt.join("knowledge")] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let (s, t) = (src.to_string_lossy().into_owned(), tgt.to_string_lossy().into_owned());
+        std::fs::write(src.join("harness.py"), "x").unwrap();
+        std::fs::write(src.join("knowledge").join("a").join("k.md"), "k").unwrap();
+        std::fs::write(tgt.join("harness.py"), "x").unwrap();
+        std::fs::write(tgt.join("knowledge").join("old.md"), "o").unwrap();
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let rels: Vec<String> = install_shipped(&s).into_iter().map(|x| x.1).collect();
+        assert_eq!(&rels[..3], &["harness.py".to_string(), "workflow_commands.txt".into(), launcher_name().into()]);
+        assert_eq!(rels[3], format!("knowledge{sep}a{sep}k.md"));
+        assert_eq!(install_changes(&s, &t), vec![format!("knowledge{sep}a{sep}k.md"), format!("knowledge{sep}old.md")]);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(norm_path("a/./b//c"), format!("a{sep}b{sep}c"));
+    }
+}
