@@ -24,6 +24,8 @@ if __name__ != "__main__":
     # Comment (decision): a suite that loads this file as a module (spec_from_file_location + exec_module) calls harness.py's helpers to set up state files (skill approvals, sessions, tokens) before it runs the harness as a program; the binary has no Python API, so a module import gets the reference harness.py's namespace, while every run as a program still goes to the binary
     # Comment (workaround): suites copy this file into a temporary install, where ROOT is no longer the repository, so LLM_RUST_REF (set by whoever runs the suites; tests/run_all.py drops every LLM_HARNESS_* variable) names the reference harness.py
     _ref = os.environ.get("LLM_RUST_REF") or os.path.join(ROOT, "harness.py")
+    # Comment (invariant): the reference finds its shipped files (knowledge/tags.list, playbooks) next to __file__, which was this shim's folder, so the library tag lookups came back empty; it runs as if loaded from its own path
+    __file__ = os.path.abspath(_ref)
     with open(_ref, encoding="utf-8") as _f:
         exec(compile(_f.read(), _ref, "exec"), globals())
 else:
