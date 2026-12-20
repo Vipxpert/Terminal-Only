@@ -1,4 +1,4 @@
-# /llm_harness/tests/block_bounds_brace_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/block_bounds_brace_test.py
 """Brace-scope test for llm_harness: block_bounds keeps a brace-language definition together when a line at the definition's own indent continues its header (a C# where clause) or sits inside its body (a C label), instead of ending the block there."""
 import importlib.util, os, sys
 
@@ -16,7 +16,11 @@ def check(name, ok, out=""):
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec.loader.exec_module(hh)
+    except ImportError:
+        print("SKIP block_bounds_brace (in-process; the Rust test suite_ports::block_bounds_brace has these checks)")
+        sys.exit(0)
     cs = ["class A", "{", "    public void Foo<T>(int a)", "    where T : class", "    {", "        x();", "    }", "", "    public void Bar()", "    {", "    }", "}"]
     got = hh.block_bounds(cs, 2, False)
     check("a C# method with a where clause at its own indent ends at its closing brace", got[1] == 7, (got, cs[got[0]:got[1]]))

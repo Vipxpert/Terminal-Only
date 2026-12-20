@@ -156,6 +156,169 @@ fn gh_account() {
     assert!(parse_gh_accounts("not json", "github.com") == none && parse_gh_accounts("{}", "github.com") == none && parse_gh_accounts(&sample, "gitlab.com") == none, "garbage, an empty object and an unknown host give no accounts");
 }
 
+/// tests/code_only_test.py: strings and comments are stripped from a line
+#[test]
+fn code_only() {
+    use crate::engine::r1::scope::code_only as strip;
+    let a = strip(r#"a("say \"hi\" //x") + b"#, true);
+    assert!(!a.contains("hi") && a.contains("a(") && a.trim_end().ends_with('b'), "an escaped quote does not end the string early: {a}");
+    let b = strip("f(`http://example.com`) + g", true);
+    assert!(!b.contains("example") && b.trim_end().ends_with('g'), "a backtick string with // inside is stripped whole: {b}");
+    let c = strip("x = 1; /* note */ y = 2 // tail", true);
+    assert!(!c.contains("note") && !c.contains("tail") && c.contains("x = 1;") && c.contains("y = 2"), "block and line comments are stripped: {c}");
+}
+
+/// tests/run_ps_unwrap_test.py: a 'powershell -Command "<text>"' @RUN runs <text> directly
+#[test]
+fn run_ps_unwrap() {
+    use crate::engine::r3::agentrun::unwrap_powershell;
+    let cases: [(&str, Option<&str>); 7] = [
+        (r#"powershell -Command "1..3 | % { $_ * 2 }""#, Some("1..3 | % { $_ * 2 }")),
+        (r#"powershell -NoProfile -NonInteractive -Command "for ($i=0; $i -lt 2; $i++) { $i }""#, Some("for ($i=0; $i -lt 2; $i++) { $i }")),
+        (r#"pwsh.exe -ExecutionPolicy Bypass -c "Write-Output `"hi $env:USERNAME`"""#, Some(r#"Write-Output "hi $env:USERNAME""#)),
+        ("powershell -Command 'Get-Date'", None),
+        ("powershell -File run.ps1", None),
+        (r#"powershell -Command "a" "b""#, None),
+        (r#"python -c "print(1)""#, None),
+    ];
+    for (cmd, want) in cases {
+        assert_eq!(unwrap_powershell(cmd).as_deref(), want, "{cmd}");
+    }
+}
+
+/// tests/script_gap_test.py (its in-process half; the footer half runs the engine)
+#[test]
+fn script_gap() {
+    use crate::engine::r4::layer_print::script_gap_note as gap;
+    assert_eq!(gap(Some("5"), Some("6")), "", "no line for the next number in a row");
+    assert_eq!(gap(None, Some("9")), "", "no line for a session's first script");
+    assert!(gap(Some("5"), Some("7")).contains("NUMBERS SKIPPED: 6 went"), "one skipped number is named alone");
+    assert!(gap(Some("P-11"), Some("CR-14")).contains("NUMBERS SKIPPED: 12-13 went") && gap(Some("P-11"), Some("P-12")).is_empty(), "ids with action letters count by their number");
+    let run = gap(Some("5"), Some("9"));
+    assert!(run.contains("NUMBERS SKIPPED: 6-8 went") && run.contains("previous script was 5"), "a run as a range: {run}");
+}
+
+/// tests/sandbox_mount_test.py: a container that sees the project folder empty is caught
+#[test]
+fn sandbox_mount() {
+    use crate::engine::r3::sandbox::sandbox_mount_missing as missing;
+    let root = std::env::temp_dir().join(format!("mount-ws-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    for n in ["src", "Cargo.toml", ".git"] {
+        std::fs::write(root.join(n), b"").unwrap();
+    }
+    let r = root.to_str().unwrap();
+    let mut got = missing(r, "");
+    got.sort();
+    assert_eq!(got, vec!["Cargo.toml".to_string(), "src".to_string()], "an empty /work is caught, naming the files it lacks");
+    assert!(missing(r, ".git\nCargo.toml\nsrc\n").is_empty(), "a /work that sees the project passes");
+    assert!(missing(root.join("nope").to_str().unwrap(), "").is_empty(), "a folder that cannot be read is not blamed on the mount");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// tests/block_bounds_brace_test.py: a brace-language definition stays together
+#[test]
+fn block_bounds_brace() {
+    use crate::engine::r1::scope::block_bounds;
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let cs = v(&["class A", "{", "    public void Foo<T>(int a)", "    where T : class", "    {", "        x();", "    }", "", "    public void Bar()", "    {", "    }", "}"]);
+    assert_eq!(block_bounds(&cs, 2, false).1, 7, "a C# method with a where clause ends at its closing brace");
+    let c = v(&["int main()", "{", "    goto cleanup;", "cleanup:", "    return 0;", "}"]);
+    assert_eq!(block_bounds(&c, 0, false).1, 6, "a C function with a label at column 0 ends at its closing brace");
+}
+
+/// tests/git_write_re_test.py: history-changing git commands in @RUN are refused, listing forms pass
+#[test]
+fn git_write_re() {
+    use crate::engine::r1::run::git_write_search;
+    let refused = [
+        "git tag v1.0", "git tag -a v1.0 -m x", "git tag -d v1.0", "git commit -m x", "git push origin main", "git checkout main", "git worktree remove --force x", "git update-ref -d HEAD", "git symbolic-ref HEAD refs/heads/x", "git filter-branch -f",
+        "git -C . reset --hard", "git -c commit.gpgsign=false commit -m x", "git --git-dir=.git --work-tree=. checkout main", "git --no-pager -C sub push", r#"git -C "a b" stash"#, "/usr/bin/git push", r#""C:\Program Files\Git\bin\git.exe" commit -m x"#, r"C:\Git\cmd\git.exe -C . rebase main", "echo x && git -C . clean -fd",
+    ];
+    let allowed = [
+        "git tag", "git tag -l", "git tag --list", "git tag -n", "git tag -n1 --list", "git tag -n5", "git tag --contains abc123", "git status", "git log --oneline", "git worktree list", "git symbolic-ref HEAD",
+        "git -C . status", "git -c color.ui=never log --oneline", "git -C sub tag -l", "/usr/bin/git diff", "python3 legit.py commit",
+    ];
+    let wrongly_allowed: Vec<_> = refused.iter().filter(|c| !git_write_search(c)).collect();
+    let wrongly_refused: Vec<_> = allowed.iter().filter(|c| git_write_search(c)).collect();
+    assert!(wrongly_allowed.is_empty(), "writes are refused: {wrongly_allowed:?}");
+    assert!(wrongly_refused.is_empty(), "listing forms are allowed: {wrongly_refused:?}");
+}
+
+/// tests/git_account_test.py (its in-process half: the Windows credential list parser)
+#[test]
+fn git_account() {
+    use crate::engine::r1::git_accounts::parse_cmdkey_accounts as parse;
+    let sample = "\nCurrent credentials:\n\n    Target: LegacyGeneric:target=git:https://github.com\n    Type: Generic\n    User: alice\n    Local machine persistence\n\n    Target: LegacyGeneric:target=git:https://alice@github.com\n    Type: Generic\n    User: alice\n\n    Target: LegacyGeneric:target=git:https://bob@github.com\n    Type: Generic\n    User: bob\n\n    Target: LegacyGeneric:target=git:https://carol@gitlab.com\n    Type: Generic\n    User: carol\n";
+    assert_eq!(parse(sample, "github.com"), vec!["alice", "bob"]);
+    assert_eq!(parse(sample, "gitlab.com"), vec!["carol"]);
+    assert!(parse("", "github.com").is_empty());
+}
+
+/// tests/path_filter_list_test.py: a comma list of globs filters paths
+#[test]
+fn path_filter_list() {
+    use crate::engine::r1::search::path_filter;
+    let f = path_filter("*.py,*.sh");
+    assert!(f("a/b.py") && f("run.sh") && !f("README.md"), "a comma list of globs matches a file any of them matches");
+    let f = path_filter("*.py, /docs/*");
+    assert!(f("x/y.py") && f("docs/a.md") && !f("other/a.md"), "spaces after the comma and a rooted glob work");
+    assert!(path_filter("*.md")("docs/a.md") && path_filter("tests")("tests/a.py") && !path_filter("tests")("docs/a.md"), "a single glob and a substring work as before");
+}
+
+/// tests/sessions_read_test.py (its in-process half): the desk counts @SESSIONS as a read
+#[test]
+fn sessions_read() {
+    use crate::engine::r2::deskfeed::desk_script_cat;
+    assert_eq!(desk_script_cat("@SESSION a\n@SESSIONS\n"), "read", "@SESSIONS is a read");
+    assert_eq!(desk_script_cat("@SESSION a\n@BORROW b\n"), "change", "@BORROW is a change");
+}
+
+/// tests/project_case_test.py: the project list keeps one entry per folder whatever the case
+#[test]
+fn project_case() {
+    use crate::engine::r4b::home::merge_project_entries;
+    let lower = |s: &str| s.to_lowercase();
+    let got = merge_project_entries(
+        &serde_json::json!({
+            "x:\\vipxpert_minimal_os": {"last_used": 300},
+            "X:\\vipxpert_minimal_os": {"last_used": 100},
+            "d:\\Work\\Web\\project\\llm_harness": {"last_used": 50},
+            "D:\\Work\\Web\\project\\llm_harness": {"last_used": 400},
+            "D:\\Work\\Web\\project\\halagames-tools": {"last_used": 200},
+        }),
+        Some(&lower),
+    );
+    let mut keys: Vec<_> = got.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["D:\\Work\\Web\\project\\halagames-tools", "D:\\Work\\Web\\project\\llm_harness", "X:\\vipxpert_minimal_os"], "one entry per folder, whatever the case");
+    assert_eq!(got["X:\\vipxpert_minimal_os"]["last_used"], 300, "each keeps its latest use");
+    assert_eq!(got["D:\\Work\\Web\\project\\llm_harness"]["last_used"], 400, "each keeps its latest use");
+    let apart = merge_project_entries(&serde_json::json!({"/a/b": {}, "/a/c": {}}), None);
+    assert_eq!(apart.as_object().unwrap().len(), 2, "paths that differ beyond case stay apart");
+}
+
+/// tests/tree_hashes_test.py (its in-process half): nested stage hashes
+#[test]
+fn tree_hashes() {
+    use crate::engine::r1::tree_check::stage_hash;
+    let src = "# /demo/nested.py\ndef chunky():\n    # stage 1 looping fun\n    for i in range(3):\n        # stage 1 first step of fun\n        x = i + 1\n        # stage 1 second step of fun\n        y = x * 2\n    return 0\n";
+    let (o, i1, i2) = (stage_hash(src, "stage 1 looping fun"), stage_hash(src, "stage 1 first step of fun"), stage_hash(src, "stage 1 second step of fun"));
+    assert!(o.is_some() && i1.is_some() && i2.is_some(), "each stage has a hash");
+    let m = src.replace("x = i + 1", "x = i + 99");
+    assert_ne!(stage_hash(&m, "stage 1 looping fun"), o, "the outer stage changes");
+    assert_ne!(stage_hash(&m, "stage 1 first step of fun"), i1, "the changed inner stage changes");
+    assert_eq!(stage_hash(&m, "stage 1 second step of fun"), i2, "the sibling inner stage stays");
+}
+
+/// tests/tree_hashes_memory_test.py: tree_hashes.json is project memory a commit may name, and the memory commit lists it
+#[test]
+fn tree_hashes_memory() {
+    assert!(crate::engine::r1::git::MEMORY_FILES.contains(&".llm_harness/tree_hashes.json"), "a commit may name tree_hashes.json");
+    let src = include_str!("r2/scopes.rs");
+    assert!(src.contains(r#""git.json", "tree_hashes.json""#), "the harness's own memory commit lists tree_hashes.json");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
