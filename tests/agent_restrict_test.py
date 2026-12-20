@@ -1,4 +1,4 @@
-# /llm_harness/tests/agent_restrict_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/agent_restrict_test.py
 """Agent-restriction test for llm_harness: in agent mode a terminal question gets no answer at once, @RUN runs only an allowlisted program with matching arguments and no shell (shell operators refused), and git changes are refused; the chat-browser flow runs @RUN through the shell as before."""
 import importlib.util, os, shutil, subprocess, sys, tempfile, time
 
@@ -30,19 +30,24 @@ def run(ws, env, *lines):
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
-    import threading
-    real, os.environ["LLM_HARNESS_AGENT"] = os.isatty, "test-host"
-    os.isatty = lambda fd: True
-    box = []
-    worker = threading.Thread(target=lambda: box.append(hh.ask_console("(agent_restrict_test: if you can read this the agent-mode guard failed; press Enter) ")), daemon=True)
     try:
-        worker.start()
-        worker.join(5)
-    finally:
-        os.isatty = real
-        del os.environ["LLM_HARNESS_AGENT"]
-    check("in agent mode a terminal question gets no answer at once (nothing waits on a hidden console)", not worker.is_alive() and box == [None], box)
+        spec.loader.exec_module(hh)
+    except ImportError:
+        hh = None
+        print("SKIP agent_restrict in-process check (the Rust test suite_ports::agent_restrict_console has it)")
+    if hh is not None:
+        import threading
+        real, os.environ["LLM_HARNESS_AGENT"] = os.isatty, "test-host"
+        os.isatty = lambda fd: True
+        box = []
+        worker = threading.Thread(target=lambda: box.append(hh.ask_console("(agent_restrict_test: if you can read this the agent-mode guard failed; press Enter) ")), daemon=True)
+        try:
+            worker.start()
+            worker.join(5)
+        finally:
+            os.isatty = real
+            del os.environ["LLM_HARNESS_AGENT"]
+        check("in agent mode a terminal question gets no answer at once (nothing waits on a hidden console)", not worker.is_alive() and box == [None], box)
     ws = tempfile.mkdtemp(prefix="harness-agentr-")
     out = run(ws, AGENT, "@RUN " + PY + " -V")
     check("agent mode refuses @RUN when the command is not on the allowlist", "runs only commands on this project's allowlist" in out and "Python 3" not in out, out)

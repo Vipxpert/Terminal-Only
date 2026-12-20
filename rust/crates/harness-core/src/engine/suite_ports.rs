@@ -691,6 +691,157 @@ fn scope_hint_tree() {
     assert!(top.contains("the nodes there are:") && !top.split(';').next().unwrap_or("").contains("under"), "a missing top-level node lists the top-level names: {top}");
 }
 
+/// tests/kb_search_test.py (in-process half): technologies are detected from the project, a search keeps to them and counts the rest, and each says why it counts
+#[test]
+fn kb_search() {
+    use crate::engine::r4::kb_facts::kb_project_facts;
+    use crate::engine::r4::kb_ops::kb_active;
+    use crate::engine::r4::knowledge::kb_entries;
+    use crate::engine::r4::library::kb_rank;
+    use std::collections::BTreeSet;
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let dir = |tag: &str| {
+        let d = std::env::temp_dir().join(format!("harness-kbs-{tag}-{}-{}", std::process::id(), n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    };
+    let put = |d: &std::path::Path, name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
+    let entry = |id: &str, tags: &str, symptom: &str, trap: &str, fix: &str| format!("## {id}\ntags: {tags}\nsymptom: {symptom}\ntrap: {trap}\nfix: {fix}\nverified: tested 2026-11\n\n");
+    let (lib, proj) = (dir("lib"), dir("proj"));
+    put(&lib, "one.txt", &format!("# tech: one-lang\n# detect: one-lib\n\n{}{}{}", entry("one-a", "event loop, freeze, hang", "The window freezes.", "A call blocks.", "Do not block."), entry("one-b", "other", "Slow.", "It uses a lot of memory.", "Use less."), entry("one-c", "hang", "Stuck.", "A wait.", "Do not wait.")));
+    put(&lib, "two.txt", &format!("# tech: two-ext\n# detect: *.two\n\n{}", entry("two-a", "twotag", "S.", "T.", "F.")));
+    put(&lib, "three.txt", &format!("# tech: three-file\n# detect: three.config\n\n{}", entry("three-a", "threetag", "S.", "T.", "F.")));
+    put(&lib, "four.txt", &format!("# tech: four-import\n# detect: fourlib\n\n{}", entry("four-a", "fourtag", "S.", "T.", "F.")));
+    put(&lib, "five.txt", &format!("# tech: five-all\n# detect: *\n\n{}", entry("five-a", "fivetag", "S.", "T.", "F.")));
+    put(&lib, "six.txt", &format!("# tech: six-unused\n# detect: six-lib\n\n{}", entry("six-a", "freeze, hang", "The tool freezes.", "A trap.", "A fix.")));
+    put(&proj, "requirements.txt", "one-lib==1.0\n");
+    put(&proj, "data.two", "x\n");
+    put(&proj, "three.config", "x\n");
+    put(&proj, "main.py", "import os\nimport fourlib\n");
+    let p = |d: &std::path::Path| d.to_str().unwrap().to_string();
+    let e = kb_entries(Some(&p(&lib)));
+    let active = kb_active(&e, Some(&kb_project_facts(&p(&proj))));
+    let techs: BTreeSet<&str> = active.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(techs, ["one-lang", "two-ext", "three-file", "four-import", "five-all"].into_iter().collect(), "a technology is detected from a manifest word, a file extension, a file name, an import line, or always");
+    let id = |v: &serde_json::Value| v["id"].as_str().unwrap_or("").to_string();
+    let ids = |w: &str| kb_rank(w, &e, &active).0.iter().map(id).collect::<Vec<_>>();
+    let (hits, hidden) = kb_rank("freeze hang", &e, &active);
+    assert!(!hits.iter().any(|h| id(h) == "six-a") && hidden == 1, "a technology the project does not use stays out, and is counted: {:?} {hidden}", ids("freeze hang"));
+    assert!(ids("six-unused freeze").contains(&"six-a".to_string()), "naming the technology shows it");
+    assert!(ids("freeze hang all").contains(&"six-a".to_string()), "the word all includes technologies the project does not use");
+    assert!(ids("event loop").contains(&"one-a".to_string()) && ids("freezes").contains(&"one-a".to_string()), "the words of a tag phrase match it, and a plural matches its stem");
+    assert!(ids("memory").is_empty(), "one common word that is only in an entry's text pulls nothing in: {:?}", ids("memory"));
+    assert_eq!(ids("event loop freeze hang"), ["one-a"], "an entry that covers little of the question is left out next to one that covers it");
+    let why = |k: &str| active.iter().find(|a| a.0 == k).map(|a| a.1.clone()).unwrap_or_default();
+    assert!(why("one-lang") == "'one-lib' in requirements.txt" && why("two-ext") == "a .two file" && why("three-file") == "file three.config" && why("four-import") == "'fourlib' imported in main.py" && why("five-all") == "every project", "each technology says why it counts as used: {active:?}");
+    let real = kb_entries(Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../knowledge")));
+    let (py, go) = (dir("py"), dir("go"));
+    put(&py, "requirements.txt", "fastapi==0.115\n");
+    put(&py, "app.py", "import asyncio\n");
+    put(&go, "go.mod", "module example.com/x\n");
+    let top = kb_rank("asyncio to_thread blocks event loop", &real, &kb_active(&real, Some(&kb_project_facts(&p(&py))))).0;
+    assert!(top.first().map(id).as_deref() == Some("py-thread-handoff-eager"), "in a Python project a question about to_thread finds the matching entry first: {:?}", top.iter().map(id).collect::<Vec<_>>());
+    let (hits, hidden) = kb_rank("freeze thread memory", &real, &kb_active(&real, Some(&kb_project_facts(&p(&go)))));
+    assert!(hits.is_empty() && hidden >= 1, "in a Go project the same kind of question shows no Python, SQL or grid entries: {:?} {hidden}", hits.iter().map(id).collect::<Vec<_>>());
+    // Comment: kb_entries keeps a folder's entries for two seconds, which the Python suite's slow process runs outlast; a changed library is a fresh copy here
+    let grow = |name: &str, text: &str| {
+        let d = dir("lib");
+        for f in std::fs::read_dir(&lib).unwrap().flatten() {
+            std::fs::copy(f.path(), d.join(f.file_name())).unwrap();
+        }
+        put(&d, name, text);
+        d
+    };
+    let lib2 = grow("seven.txt", &format!("# tech: seven-nuget\n# detect: sevenlib\n\n{}", entry("seven-a", "seventag", "S.", "T.", "F.")));
+    let (nug_a, nug_b) = (dir("nuget"), dir("nuget"));
+    put(&nug_a, "app.csproj", "<Project><ItemGroup><Reference Include=\"sevenlib\" /></ItemGroup></Project>\n");
+    put(&nug_b, "app.csproj", "<Project><ItemGroup><PackageReference Include=\"sevenlib\" Version=\"1.0\" /></ItemGroup></Project>\n");
+    let e2 = kb_entries(Some(&p(&lib2)));
+    let before = kb_active(&e2, Some(&kb_project_facts(&p(&nug_a))));
+    let after = kb_active(&e2, Some(&kb_project_facts(&p(&nug_b))));
+    assert!(!before.iter().any(|a| a.0 == "seven-nuget") && after.iter().any(|a| a.0 == "seven-nuget" && a.1 == "'sevenlib' in app.csproj"), "in a .csproj only PackageReference lines count, and the reason names the file: {before:?} {after:?}");
+    let lib3 = grow("eight.txt", &format!("# tech: eight-python\n# detect: eightlib\n\n{}", entry("eight-a", "eighttag, freeze", "The tool freezes.", "T.", "F.")));
+    let e3 = kb_entries(Some(&p(&lib3)));
+    let act3 = kb_active(&e3, Some(&kb_project_facts(&p(&proj))));
+    let r3 = |w: &str| kb_rank(w, &e3, &act3).0.iter().map(id).collect::<Vec<_>>();
+    assert!(!r3("python freeze").contains(&"eight-a".to_string()) && r3("eight-python freeze").contains(&"eight-a".to_string()), "a common word such as python does not name a technology, but its full name does: {:?}", r3("python freeze"));
+    for d in [lib, lib2, lib3, proj, py, go, nug_a, nug_b] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// tests/trust_queued_host_test.py: --trust trusts the chat that queued it in the desk, else the session's recorded chat, and the desk passes the queuing chat to a harness command only
+#[test]
+fn trust_queued_host() {
+    use crate::engine::r3::trustui::trust_host_id;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let rec = serde_json::json!({"host": "claude-code", "host_session_id": "old-chat"});
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_DESK_HOST") };
+    assert_eq!(trust_host_id(&rec), "old-chat", "typed at the terminal, the session's recorded chat is trusted");
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_DESK_HOST", "new-chat") };
+    let (queued, empty) = (trust_host_id(&rec), trust_host_id(&serde_json::json!({})));
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_DESK_HOST") };
+    assert_eq!(queued, "new-chat", "queued from the desk, the chat that queued it is trusted");
+    assert_eq!(empty, "new-chat", "even when the record names no chat yet");
+    let src = include_str!("r2/deskact.rs");
+    assert!(src.contains("env.remove(\"LLM_HARNESS_DESK_HOST\")") && src.contains("env.insert(\"LLM_HARNESS_DESK_HOST\".into(), py_str(vget(item, \"host\")))"), "the desk passes the queuing chat for a harness command only");
+}
+
+/// tests/trust_home_race_test.py (in-process half): projects saving trust at once each keep their entry, and the review notice names trust held by an earlier chat
+#[test]
+fn trust_home_race() {
+    use crate::engine::r3::trustbits::{save_trust, trust_state};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = std::env::temp_dir().join(format!("harness-trust-race-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let old: Vec<(&str, Option<String>)> = ["LLM_HARNESS_HOME", "LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION"].iter().map(|k| (*k, std::env::var(k).ok())).collect();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_HOME", &home) };
+    let threads: Vec<_> = (0..6).map(|k| std::thread::spawn(move || (0..25).for_each(|i| save_trust(&format!("project{k}"), Some(serde_json::json!({"n": i})))))).collect();
+    threads.into_iter().for_each(|t| t.join().unwrap());
+    let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join("trust.json")).unwrap_or_default()).unwrap_or_default();
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("LLM_HARNESS_AGENT", "test-host");
+        std::env::set_var("LLM_HARNESS_HOST_SESSION", "h2");
+    }
+    let state = trust_state(&serde_json::json!({"session": "alpha", "host": "test-host", "host_session_id": "h1", "until": null}));
+    for (k, v) in old {
+        #[allow(unused_unsafe)]
+        unsafe {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    assert!((0..6).all(|k| data[format!("project{k}")]["n"] == 24), "six projects saving trust at once each keep their own entry: {data}");
+    assert!(state.contains("earlier test-host chat only"), "the review notice says trust is on for an earlier chat only: {state}");
+}
+
+/// tests/agent_restrict_test.py (in-process half): in agent mode a terminal question gets no answer at once
+#[test]
+fn agent_restrict_console() {
+    use crate::engine::r1::journal::ask_console;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let old = std::env::var("LLM_HARNESS_AGENT").ok();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_AGENT", "test-host") };
+    let got = ask_console("(agent_restrict test: if you can read this the agent-mode guard failed) ", false);
+    #[allow(unused_unsafe)]
+    unsafe {
+        match old {
+            Some(v) => std::env::set_var("LLM_HARNESS_AGENT", v),
+            None => std::env::remove_var("LLM_HARNESS_AGENT"),
+        }
+    }
+    assert_eq!(got, None, "in agent mode a terminal question gets no answer at once");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
