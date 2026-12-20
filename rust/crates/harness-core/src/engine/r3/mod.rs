@@ -67,3 +67,5 @@ pub mod trustgit;
 pub use trustgit::*;
 pub mod review;
 pub use review::*;
+pub mod keep;
+pub use keep::*;
