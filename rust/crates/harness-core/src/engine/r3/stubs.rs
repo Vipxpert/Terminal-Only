@@ -11,9 +11,7 @@ pub fn host_cli_path(name: &str) -> Option<String> { unimplemented!("PORT-STUB r
 pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PORT-STUB r3 agy_allow_harness") }
 pub fn sandbox_start(image: &str) -> Option<String> { unimplemented!("PORT-STUB r3 sandbox_start") }
 pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
-pub fn save_trust(key: &str, rec: Option<Value>) { unimplemented!("PORT-STUB r3 save_trust") }
-pub fn agent_allow_path() -> String { unimplemented!("PORT-STUB r3 agent_allow_path") }
-pub fn agent_audience() -> bool { unimplemented!("PORT-STUB r3 agent_audience") }
+pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
 
 // r1
 pub fn glob_files(pattern: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 glob_files") }
@@ -39,6 +37,12 @@ pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installe
 pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 
 // r4
+pub fn trust_record() -> Value { unimplemented!("PORT-STUB r4 trust_record") }
+/// (the note's text as shown, or None while its condition does not hold; why it fired, or '').
+pub fn note_view(note: &Value) -> (Option<String>, String) { unimplemented!("PORT-STUB r4 note_view") }
+pub fn note_for(note: &Value, session: Option<&str>) -> bool { unimplemented!("PORT-STUB r4 note_for") }
+pub fn machine_notes_path() -> String { unimplemented!("PORT-STUB r4 machine_notes_path") }
+pub fn machine_note_for(note: &Value, session: Option<&str>) -> bool { unimplemented!("PORT-STUB r4 machine_note_for") }
 /// (notes, next id).
 pub fn load_workspace_notes(path: Option<&str>) -> (Vec<Value>, i64) { unimplemented!("PORT-STUB r4 load_workspace_notes") }
 pub fn write_workspace_notes(notes: &[Value], next_id: i64, path: Option<&str>) { unimplemented!("PORT-STUB r4 write_workspace_notes") }

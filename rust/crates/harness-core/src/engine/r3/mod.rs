@@ -61,3 +61,5 @@ pub mod tokens;
 pub use tokens::*;
 pub mod opsexpand;
 pub use opsexpand::*;
+pub mod trustbits;
+pub use trustbits::*;

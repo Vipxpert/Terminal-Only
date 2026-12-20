@@ -37,10 +37,9 @@ pub use crate::engine::r3::session_owns_advisor_scope;
 pub use crate::engine::r3::messages_path;
 pub use crate::engine::r3::_new_replies_since;
 pub use crate::engine::r3::load_state;
-pub fn trust_path() -> String { unimplemented!("PORT-STUB r3 trust_path") }
-pub fn trust_key() -> String { unimplemented!("PORT-STUB r3 trust_key") }
+pub use crate::engine::r3::{trust_key, trust_path};
 pub use crate::engine::r3::idle_script;
-pub fn agent_mode() -> bool { unimplemented!("PORT-STUB r3 agent_mode") }
+pub use crate::engine::r3::agent_mode;
 
 // r4
 pub fn home_dir() -> String { unimplemented!("PORT-STUB r4 home_dir") }
@@ -91,7 +90,7 @@ pub fn upstream_status() -> Option<serde_json::Value> { unimplemented!("PORT-STU
 pub fn foot_memo(key: &str, f: fn() -> serde_json::Value) -> serde_json::Value { unimplemented!("PORT-STUB r1 foot_memo") }
 pub fn recent_harness_writes(since: f64) -> std::collections::HashMap<String, std::collections::HashSet<String>> { unimplemented!("PORT-STUB r1 recent_harness_writes") }
 pub fn sha_of(rel: &str) -> Option<String> { unimplemented!("PORT-STUB r1 sha_of") }
-pub fn trust_guarded(path: &str) -> bool { unimplemented!("PORT-STUB r4 trust_guarded") }
+pub use crate::engine::r3::trust_guarded;
 pub static HISTORY_DIR: LazyLock<Mutex<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r1 HISTORY_DIR"));
 pub use crate::engine::r3::mark_messages_delivered;
 pub use crate::engine::r3::return_loan;
