@@ -13,7 +13,8 @@ done
 rm -f "$T/tools"
 mkdir "$T/tools"
 for f in "$ROOT"/tools/*; do ln -s "$f" "$T/tools/$(basename "$f")"; done
-cp "$ROOT/tools/rust_harness_shim.py" "$T/rust_harness_shim.py"
+# Comment (decision): the copy is named rust_harness.py, since the engine knows a call of the harness by a path ending in harness.py (a script running --release inside @RUN is refused only then), while 'import harness' still finds nothing here
+cp "$ROOT/tools/rust_harness_shim.py" "$T/rust_harness.py"
 export LLM_RUST_REF="$ROOT/harness.py" LLM_RUST_BIN="${LLM_RUST_BIN:-$ROOT/rust/target/debug/llm_harness_engine}"
 cd "$ROOT"
-python3 tests/run_all.py "$T/rust_harness_shim.py" "$@"
+python3 tests/run_all.py "$T/rust_harness.py" "$@"
