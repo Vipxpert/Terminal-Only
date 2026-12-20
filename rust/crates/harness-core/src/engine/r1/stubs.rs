@@ -337,17 +337,11 @@ pub fn literal_base(_pattern: &str) -> String {
     unimplemented!("PORT-STUB r2 literal_base")
 }
 
-// Comment: harness.py L6097, later in r1 itself; (new, changed, deleted) files under a verdict since it was recorded
-pub fn verdict_changes(_v: &Value, _target: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
-    unimplemented!("PORT-STUB r1 verdict_changes")
-}
+pub use super::verdicts::verdict_changes;
 
 pub use super::refs::print_call_sites;
 
-// Comment: harness.py L6158, later in r1 itself; -> how many verdicts cover the code read
-pub fn show_verdicts_for(_rel: &str, _scoped: &[String]) -> usize {
-    unimplemented!("PORT-STUB r1 show_verdicts_for")
-}
+pub use super::verdicts::show_verdicts_for;
 
 // Comment: TRUSTED.get("sandbox"): the Docker sandbox a trusted chat's @RUN goes into (TRUSTED is a dict set at run time)
 pub fn trusted_sandbox() -> Option<Value> {
@@ -411,4 +405,49 @@ pub static INSPECT_DIR: std::sync::Mutex<String> = std::sync::Mutex::new(String:
 // Comment: harness.py L22278 (r4); -> (who, text, own)
 pub fn note_audience(_arg: &str) -> (serde_json::Value, String, bool) {
     unimplemented!("PORT-STUB r4 note_audience")
+}
+
+// Comment: harness.py L14321 (another range); the attached-folders file (@ATTACH)
+pub fn folders_path() -> String {
+    unimplemented!("PORT-STUB folders_path")
+}
+
+// Comment: harness.py L15703 (another range); the session's latest check as a dict ({cmd, exit, at, num, fp} or {none})
+pub fn check_evidence(_session: &str) -> Value {
+    unimplemented!("PORT-STUB check_evidence")
+}
+
+// Comment: harness.py L15716 (another range); '' when ev is missing
+pub fn evidence_text(_ev: Option<&Value>) -> String {
+    unimplemented!("PORT-STUB evidence_text")
+}
+
+// Comment: harness.py L6634 (r2); seconds a run's output is held
+pub fn hold_max_s() -> f64 {
+    unimplemented!("PORT-STUB r2 hold_max_s")
+}
+
+// Comment: harness.py L6674 (r2)
+pub fn spool_path() -> String {
+    unimplemented!("PORT-STUB r2 spool_path")
+}
+
+// Comment: harness.py L6679 (r2); -> (shown, rest of the spool)
+pub fn page_output(_text: &str, _spool: &str, _budget: usize, _force: bool, _part: bool) -> (String, String) {
+    unimplemented!("PORT-STUB r2 page_output")
+}
+
+// Comment: harness.py L6713 (r2); -> (shown, the cut results or None)
+pub fn cut_results(_text: &str, _budget: usize) -> (String, Option<String>) {
+    unimplemented!("PORT-STUB r2 cut_results")
+}
+
+// Comment: harness.py L6734 (r2); -> (shown, the late standing rules or '')
+pub fn split_footer_rules(_text: &str, _budget: usize) -> (String, String) {
+    unimplemented!("PORT-STUB r2 split_footer_rules")
+}
+
+// Comment: harness.py L9771 (another range); one output line coloured for the desk tab
+pub fn paint_line(_line: &str) -> String {
+    unimplemented!("PORT-STUB paint_line")
 }

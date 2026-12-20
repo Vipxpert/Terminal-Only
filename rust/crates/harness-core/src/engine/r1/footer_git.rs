@@ -110,7 +110,7 @@ pub static FOOTER_RULES: LazyLock<Mutex<HashMap<String, (Vec<&'static str>, Foot
     m.insert("PARKED".into(), (vec!["parked-work"], _foot_parked as FooterRender));
     m.insert("SHARED PROJECT?".into(), (vec!["solo-others"], _foot_solo_others as FooterRender));
     m.insert("WORK MODE NOT SET".into(), (vec!["work-mode-unset"], _foot_work_mode_unset as FooterRender)); m.insert("CAMPAIGN".into(), (vec!["campaign-running"], super::tree::_foot_campaign as FooterRender));
-    m.insert("UPSTREAM".into(), (vec!["upstream-ahead"], _foot_upstream as FooterRender));
+    m.insert("UPSTREAM".into(), (vec!["upstream-ahead"], _foot_upstream as FooterRender)); m.insert("LINK".into(), (vec!["link-due"], super::verdicts::_foot_link as FooterRender));
     Mutex::new(m)
 });
 static _FOOT_MEMO: LazyLock<Mutex<HashMap<String, Box<dyn Any + Send>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));

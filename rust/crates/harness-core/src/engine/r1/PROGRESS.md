@@ -30,6 +30,7 @@ Done:
 - L5071-5408 tree_fix_file, _tree_insert_new_file, tree_sync_branch -> tree_sync.rs, with difflib.get_close_matches (get_close_matches over r1's get_matching_blocks)
 - L5498-5786 TREE_HASHES_PATH (tree_hashes_path), stage_hash, load_tree_hashes, tree_hash_report, check_tree, UNUSED_* regexes, graph_definitions (+ parse_search_graph), text_definitions, check_unused (+ word_hits) -> tree_check.rs
 - L5787-6057 IDENT_RE, CONST_RE (const_name), NOT_CALLS, repo_code_lines, definition_index, enclosing_definition, call_sites (call_hit), print_call_sites, refs_in_scope (call_prefix), CURRENT_SCRIPT/RUN/PART, inspections_path, read_units, FRAGMENT_LINES, WHOLE_CAP, note_fragments, note_inspection, warn_stale_reads, ctx, CONTEXT_LEDGER, print_context_ledger -> refs.rs (stubs.rs re-exports ctx, warn_stale_reads, print_call_sites, CURRENT_SCRIPT)
+- L6058-6403 ATT_TARGET_RE, attached_inventory, verdict_inventory, verdict_changes, tree_description, record_verdicts, show_verdicts_for, verdict_provenance, confirm_verdict_cli, clear_verdicts, list_verdicts, norm_remote, folder_remotes, link_fingerprint, link_state, record_link, list_links, links_due, _foot_link (registered in FOOTER_RULES as LINK) -> verdicts.rs
 - ODict (odict.rs): insertion-ordered map for Python dicts whose order shows in output
 - os.path pieces r1 needs -> pyos.rs (pub(crate)-style helpers, not re-exported; candidates for engine::common)
 
@@ -79,6 +80,7 @@ Uncertain:
 - tree_node_paths returns [(line, path)] in line order (Python: a dict); campaigns' legends print in serde_json key order until preserve_order is on.
 - tree_sync_branch: collect_strays tells nodes apart by identity (Python's 'not in' compares dicts by value, so two identical unmatched nodes count as one there).
 - refs: CURRENT_PART is typed Option<String> (r4 sets it); warn_stale_reads takes text as &str (Python returns early on None); call_sites drops the unused limit argument; the inspection log's trim sorts ties in serde_json key order until preserve_order is on.
+- verdicts: verdict_provenance prints the UTC date (no time crate) where Python prints the local one; attached_inventory changes the process cwd as Python's os.chdir does; folder_remotes returns [(name, identity)] in git's order for Python's dict.
 - GIT_WRITE_RE and run_source_writes: Python's lookarounds are checked by hand after each match (git_write_follow, find_paths); a match Python would reach only by backtracking into another way through '-c <value>' is not found.
 - run_command: stdout and stderr share a temporary file (Python: one pipe); on timeout the output written so far is shown (Python: what a 5 s communicate gets); a spawn error's text is Rust's; console-run streams are waited for at most 2 s each, as Python's join(2); env keys keep their case on Windows (Python upper-cases them).
 - run_gh / add_account: a child killed by a signal reports -1 (Python: minus the signal number); add_account's error text for an OSError is Rust's.
