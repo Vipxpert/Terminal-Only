@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/common.rs
+// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/common.rs
 //! The Python standard library pieces harness.py uses, with Python's exact behaviour where output or files depend on it:
 //! json text (json.dumps / json.dump, ensure_ascii), load_json / save_json, hashlib sha1 and sha256, base64, zlib, time.localtime
 //! and strftime, shutil.which and fnmatch. Owned by the port's leader; workers ask for additions instead of copying these.
@@ -154,8 +154,17 @@ pub fn save_json(path: &Path, v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+pub static TEST_SAVE_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub static TEST_RENAME_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// save_json without the hook.
 pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
+    #[cfg(test)]
+    if TEST_SAVE_FAIL.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("sshfs said no".into());
+    }
     if let Some(d) = path.parent() {
         if !d.as_os_str().is_empty() {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -164,11 +173,17 @@ pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
     let text = dumps(v, Some(1), false);
     let tmp = std::path::PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
     fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
-    for _ in 0..60 {
-        if fs::rename(&tmp, path).is_ok() {
-            return Ok(());
+    #[cfg(test)]
+    let force_rename_fail = TEST_RENAME_FAIL.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(test))]
+    let force_rename_fail = false;
+    if !force_rename_fail {
+        for _ in 0..60 {
+            if fs::rename(&tmp, path).is_ok() {
+                return Ok(());
+            }
+            sleep(Duration::from_millis(50));
         }
-        sleep(Duration::from_millis(50));
     }
     let r = fs::write(path, text.as_bytes()).map_err(|e| e.to_string());
     let _ = fs::remove_file(&tmp);

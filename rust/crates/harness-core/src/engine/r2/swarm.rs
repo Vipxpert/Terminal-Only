@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/swarm.rs
+// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/swarm.rs
 // harness.py 9439-9706: the swarm roster path, stopping a worker, the gate and worktree for a new worker, lean host flags, and opening tabs and watchers on Windows.
 
 use super::deskalert::no_real_tabs;
@@ -143,8 +143,16 @@ fn base_env(env: Option<&HashMap<String, String>>) -> HashMap<String, String> {
     env.cloned().unwrap_or_else(|| std::env::vars().collect())
 }
 
+#[cfg(test)]
+pub static TEST_WT_LAUNCH: std::sync::Mutex<Option<Vec<Vec<String>>>> = std::sync::Mutex::new(None);
+
 /// Start a program through explorer.exe's desktop shell window, so it runs in the user's interactive session outside the calling process's tree and job. -> True when the shell took it.
 pub fn desktop_shell_launch(exe: &str, args: &[String], cwd: &str, show: i64, env: Option<&HashMap<String, String>>) -> bool {
+    #[cfg(test)]
+    if let Some(seen) = TEST_WT_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        seen.push(args.to_vec());
+        return true;
+    }
     // Comment (decision): Antigravity's Windows job object forbids CREATE_BREAKAWAY_FROM_JOB and kills direct children on command exit, and wt launched inside that job exited 0 without starting the tab (2026-12-11); delegating ShellExecute to explorer.exe's desktop shell window (SWC_DESKTOP=8) spawns the tab in the user's interactive session completely outside any parent job object
     if !cfg!(windows) || std::env::var("LLM_HARNESS_HOME").map(|v| !v.is_empty()).unwrap_or(false) {
         return false;
@@ -202,9 +210,13 @@ fn popen(args: &[String], flags: u32, env: &HashMap<String, String>, quiet: bool
 pub fn win_launch_tab(group: &str, title: &str, cmd: &[String], ws: &str, env: Option<HashMap<String, String>>, allow_wt: bool, wait_fn: Option<WaitFn>, log_fn: Option<&dyn Fn(&str)>, split: bool) -> Option<Launch> {
     let envm = base_env(env.as_ref());
     let mut group = group.to_string();
-    let wt = if allow_wt { which("wt") } else { None };
+    #[cfg(test)]
+    let test_wt = TEST_WT_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    #[cfg(not(test))]
+    let test_wt = false;
+    let wt = if !allow_wt { None } else if test_wt { Some("wt.exe".to_string()) } else { which("wt") };
     if let Some(wt) = wt {
-        let hidden = wt_hidden_pids(None);
+        let hidden = if test_wt { vec![] } else { wt_hidden_pids(None) };
         if !hidden.is_empty() {
             // Comment (decision): "new" opened a fresh window for every desk tab while the windowless process stayed (the owner saw windows pop up, 2026-12-11); a second name keeps the project's tabs together in one visible window
             group += "-shown";

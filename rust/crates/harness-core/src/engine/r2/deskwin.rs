@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskwin.rs
+// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/deskwin.rs
 // harness.py 11758-12033: where the desk view stands across redraws, the shared desk preferences (guide, layout, zoom, window places), Windows Terminal text-size keys and console fonts, finding this tab's window, and remembering or restoring its place.
 
 use super::deskfeed::*;
@@ -307,8 +307,17 @@ unsafe extern "system" fn find_enum(h: isize, lp: isize) -> i32 {
     1
 }
 
+#[cfg(test)]
+pub static TEST_FIND_WIN: std::sync::Mutex<Option<(i64, bool)>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub static TEST_WIN_RECT: std::sync::Mutex<Option<Option<Value>>> = std::sync::Mutex::new(None);
+
 /// The window this desk tab shows in: with Windows Terminal the visible window whose title names the session, else this console's own window. -> (hwnd, titled); (0, false) off Windows.
 pub fn desk_find_window(session: &str) -> (i64, bool) {
+    #[cfg(test)]
+    if let Some(found) = *TEST_FIND_WIN.lock().unwrap_or_else(|e| e.into_inner()) {
+        return found;
+    }
     #[cfg(windows)]
     unsafe {
         if std::env::var("WT_SESSION").map(|v| v.is_empty()).unwrap_or(true) {
@@ -336,6 +345,10 @@ pub fn desk_find_window(session: &str) -> (i64, bool) {
 
 /// -> {"max": true} for a maximised window, {"max": false, "rect": [x, y, w, h]} for a normal one, or None when it is minimised or cannot be read.
 pub fn desk_window_rect(hwnd: i64) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(rect) = TEST_WIN_RECT.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return rect;
+    }
     #[cfg(windows)]
     unsafe {
         let h = hwnd as isize;

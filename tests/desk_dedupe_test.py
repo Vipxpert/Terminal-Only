@@ -1,4 +1,4 @@
-# /llm_harness/tests/desk_dedupe_test.py
+# /llm_harness.swarm-readme-intro-desk-suites/tests/desk_dedupe_test.py
 """Desk dedupe test: a chat that sends the same desk command or script again while the first copy still waits gets no second copy; its run waits on the first one, and a different one still queues."""
 import contextlib
 import importlib.util
@@ -13,9 +13,13 @@ os.environ["LLM_HARNESS_NO_PROMPT"] = "1"
 for k in ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"):
     os.environ.pop(k, None)
 ws = os.path.realpath(tempfile.mkdtemp(prefix="dedupe-ws-"))
-spec = importlib.util.spec_from_file_location("hh_dd", HARNESS)
-h = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(h)
+try:
+    spec = importlib.util.spec_from_file_location("hh_dd", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+except (ImportError, FileNotFoundError):
+    print("SKIP desk dedupe (in-process; the Rust test suite_ports_desk::desk_dedupe has these checks)")
+    sys.exit(0)
 os.chdir(ws)
 RESULTS = []
 

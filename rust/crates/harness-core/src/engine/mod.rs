@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/mod.rs
+// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/mod.rs
 //! The faithful Rust port of harness.py (docs/port-engine.md): the same functions, under the same names, with the same output,
 //! files and exit codes, so the test suites written for harness.py pass against it. Each range module holds one slice of
 //! harness.py's lines and is ported by one worker; `common` is the shared Python-stdlib layer.
@@ -11,6 +11,8 @@ pub mod r4;
 pub mod r4b;
 #[cfg(test)]
 mod suite_ports;
+#[cfg(test)]
+mod suite_ports_desk;
 
 pub use r1::*;
 pub use r2::*;
