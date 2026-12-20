@@ -17,6 +17,75 @@ fn rules_text() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).expect("workflow_commands.txt beside the repository root")
 }
 
+/// tests/token_label_test.py
+#[test]
+fn token_label() {
+    use crate::engine::r3::tokens::usable_accounts;
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    assert!(usable_accounts(&s(&["Personal Access Token"])).is_empty(), "the placeholder alone leaves no usable account");
+    assert_eq!(usable_accounts(&s(&["Personal Access Token", "bob"])), s(&["bob"]), "real accounts pass through next to the placeholder");
+    assert_eq!(usable_accounts(&s(&["alice", "bob"])), s(&["alice", "bob"]), "real accounts pass through alone");
+}
+
+/// tests/payload_sentinel_test.py (the tokens are built in pieces so this file's own payload is not decoded on its way in)
+#[test]
+fn payload_sentinel() {
+    let at2 = "@@";
+    let raw = format!("@NEW_FILE /a.ps1\n$s = @'\nhi\n{at2}HSEND{at2}\n@END_NEW_FILE\n");
+    let txt = decode_payload(raw.as_bytes());
+    assert!(txt.contains("\nhi\n'@\n@END_NEW_FILE"), "a here-string's closing token becomes quote-at at the line's start: {txt}");
+    let raw2 = format!("x {at2}BT3{at2} https{at2}://e.com");
+    let txt2 = decode_payload(raw2.as_bytes());
+    assert_eq!(txt2, format!("x {} https://e.com", "`".repeat(3)), "the backtick and URL tokens still decode");
+}
+
+/// tests/wait_default_test.py
+#[test]
+fn wait_default() {
+    use crate::engine::r3::waits::default_wait_secs;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let keys = ["LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
+    let saved: Vec<(&str, Option<String>)> = keys.iter().map(|k| (*k, std::env::var(k).ok())).collect();
+    for k in keys {
+        unsafe { std::env::remove_var(k) };
+    }
+    let chat = default_wait_secs();
+    unsafe { std::env::set_var("LLM_HARNESS_AGENT", "1") };
+    let auto = default_wait_secs();
+    for (k, v) in saved {
+        match v {
+            Some(v) => unsafe { std::env::set_var(k, v) },
+            None => unsafe { std::env::remove_var(k) },
+        }
+    }
+    assert!(chat.is_infinite(), "the chat flow default wait has no time limit: {chat}");
+    assert_eq!(auto, 600.0, "the auto-shell default wait is 600 seconds");
+}
+
+/// tests/redo_hint_test.py (the refusal's own hint is covered by the program half of that suite)
+#[test]
+fn redo_hint() {
+    use crate::engine::r1::fileops::NEXT_STEPS;
+    let hint = |k: &str| NEXT_STEPS.iter().find(|(key, _)| *key == k).map(|(_, t)| t.clone()).unwrap_or_default();
+    assert!(hint("MALFORMED").contains("@REDO") && hint("REFUSED").contains("@REDO"), "the MALFORMED and REFUSED hints name @REDO");
+}
+
+/// tests/reply_default_test.py
+#[test]
+fn reply_default() {
+    use crate::engine::r3::waits::_queue_auto_wait;
+    use serde_json::{json, Value};
+    let q = |mid: &str, text: &str, rule: Option<(&str, Option<&str>)>| {
+        let mut p = json!({});
+        _queue_auto_wait(&mut p, mid, text, rule);
+        p.get("auto_waits").cloned().unwrap_or(Value::Null)
+    };
+    assert_eq!(q("M-1", "is the schema ready?", None), json!([["M-1", "reply", null]]), "a message ending in ? waits for a reply");
+    assert_eq!(q("M-2", "schema is ready", None), json!([["M-2", "reply", null]]), "a plain message waits for a reply too");
+    assert_eq!(q("M-4", "fyi, docs done", Some(("ack", None))), json!([["M-4", "ack", null]]), "an explicit wait ack keeps the ack wait");
+    assert!(q("M-3", "re M-1 yes, it is ready?", None).is_null(), "a reply queues no wait");
+}
+
 /// tests/ps_inline_program_test.py
 #[test]
 fn ps_inline_program() {
