@@ -1212,6 +1212,76 @@ fn steward_prompt() {
     }
 }
 
+/// tests/layered_rules_test.py: the layered rule engine (README "Layered rules"): checks, word and signal exits, retained layers, back, first, discard, one move per change
+#[test]
+fn layered_rules() {
+    use crate::engine::r4::layered::{layer_pos_new, layer_rule_check, layer_step, layer_view};
+    use serde_json::{json, Value};
+    let w = |words: &str, go: &str| json!({"when": {"words": words}, "go": go});
+    let s = |k: &str, sigs: &[&str], go: &str| json!({"when": {k: sigs}, "go": go});
+    let sv = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let texts = |rule: &Value, pos: &Value| layer_view(rule, Some(pos)).0;
+    let words = |rule: &Value, pos: &Value| layer_view(rule, Some(pos)).1.iter().map(|x| x["when"]["words"].clone()).collect::<Vec<Value>>();
+    let debug = json!({"id": "debug", "layers": [
+        {"id": "brief", "text": "fix directly", "exits": [w("same bug survives 2 fixes", "next")]},
+        {"id": "ledger", "text": "keep a ledger", "retain": true, "exits": [w("test passes but the system fails", "next")]},
+        {"id": "clash", "text": "bring features in", "exits": [w("the test was wrong", "back")]}],
+        "exits": [w("the fix works", "first")]});
+    assert!(layer_rule_check(&debug, "").is_empty(), "the README's debugging rule passes the checks: {:?}", layer_rule_check(&debug, ""));
+    let pos = layer_pos_new(&debug);
+    assert!(texts(&debug, &pos) == vec![json!("fix directly")] && words(&debug, &pos) == vec![json!("same bug survives 2 fixes"), json!("the fix works")], "at the start the AI sees the brief and two exits it can report");
+    let (pos, f) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "ledger" && texts(&debug, &pos) == vec![json!("keep a ledger")] && f.as_ref().is_some_and(|f| f["go"] == "next"), "a reported exit moves it to the next layer, which replaces the brief: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "clash" && texts(&debug, &pos) == vec![json!("keep a ledger"), json!("bring features in")] && words(&debug, &pos) == vec![json!("the test was wrong"), json!("the fix works")], "a retained layer stays visible below the deeper one, and the exit already taken drops out: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "ledger" && pos["path"] == json!(["brief", "ledger"]), "back returns to the layer last visited: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(2)));
+    assert!(pos["at"] == "brief" && pos["path"] == json!(["brief"]) && texts(&debug, &pos) == vec![json!("fix directly")], "first is a full reset: {pos}");
+    let (p2, f) = layer_step(&debug, Some(&pos), &[], Some(&json!(9)));
+    assert!(p2["at"] == "brief" && f.is_none(), "a report that names no visible exit moves nothing: {p2}");
+    let col = json!({"id": "c", "layers": [{"id": "brief", "text": "short", "exits": [s("any", &["failed-code", "ledger"], "next")]}, {"id": "full", "text": "long", "exits": [s("none", &["failed-code", "ledger"], "first")]}]});
+    let (mut pos, mut seq) = (layer_pos_new(&col), Vec::new());
+    for now in [&[][..], &["failed-code"], &["failed-code"], &["ledger"], &[], &[]] {
+        pos = layer_step(&col, Some(&pos), &sv(now), None).0;
+        seq.push(pos["at"].as_str().unwrap_or("").to_string());
+    }
+    assert_eq!(seq, ["brief", "full", "full", "full", "brief", "brief"], "a brief opens while one of its signals holds and closes once none does");
+    let mut stuck = layer_pos_new(&col);
+    stuck["at"] = json!("full");
+    stuck["path"] = json!(["brief", "full"]);
+    assert_eq!(layer_step(&col, Some(&stuck), &[], None).0["at"], "brief", "a rule found open with no signal record closes when none of its signals holds");
+    let lp = json!({"id": "l", "layers": [{"id": "a", "text": "A", "exits": [s("any", &["dirty"], "next")]}, {"id": "b", "text": "B", "exits": [s("any", &["dirty"], "first")]}]});
+    let (mut pos, mut seq) = (layer_pos_new(&lp), Vec::new());
+    for now in [&["dirty"][..], &["dirty"], &["dirty"], &[], &["dirty"]] {
+        pos = layer_step(&lp, Some(&pos), &sv(now), None).0;
+        seq.push(pos["at"].as_str().unwrap_or("").to_string());
+    }
+    assert_eq!(seq, ["b", "b", "b", "b", "a"], "an exit fires once each time its condition becomes true, so two exits on one signal never loop");
+    let two = json!({"id": "t", "layers": [{"id": "a", "text": "", "exits": [s("any", &["failed"], "x"), s("any", &["dirty"], "y")]}, {"id": "x", "text": "X", "exits": [s("none", &["failed"], "first")]}, {"id": "y", "text": "Y", "exits": [s("none", &["dirty"], "first")]}]});
+    let (pos, _) = layer_step(&two, None, &sv(&["failed", "dirty"]), None);
+    assert!(layer_rule_check(&two, "").is_empty() && pos["at"] == "x", "when two exits become true together, the first listed wins and the rule moves once: {pos}");
+    let dis = json!({"id": "d", "layers": [{"id": "intro", "text": "hello", "exits": [w("the project is set up", "discard")]}]});
+    let (pos, _) = layer_step(&dis, None, &[], Some(&json!(1)));
+    let (pos2, _) = layer_step(&dis, Some(&pos), &sv(&["failed"]), None);
+    let view = layer_view(&dis, Some(&pos2));
+    assert!(pos["off"].as_bool() == Some(true) && view.0.is_empty() && view.1.is_empty(), "discard takes the rule out for the session: it shows nothing and moves no more: {pos2}");
+    let p1 = layer_rule_check(&json!({"id": "b1", "layers": [{"id": "a", "text": "", "exits": [s("any", &["level_is_hard"], "first"), w("x", "nowhere")]}]}), "");
+    assert!(p1.iter().any(|p| p.contains("level_is_hard")) && p1.iter().any(|p| p.contains("nowhere")), "checks: a signal the code never sends and a destination that is no layer: {p1:?}");
+    let p2 = layer_rule_check(&json!({"id": "b2", "layers": [{"id": "a", "text": "A", "exits": [w("go", "next")]}]}), "");
+    let p3 = layer_rule_check(&json!({"id": "b3", "layers": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]}), "");
+    let p4 = layer_rule_check(&json!({"id": "b4", "layers": [{"id": "a", "text": "A", "exits": [w("go", "next")]}, {"id": "b", "text": "B"}]}), "");
+    assert!(p2.iter().any(|p| p.contains("goes nowhere")) && p3.iter().any(|p| p.contains("cannot be reached")) && p4.iter().any(|p| p.contains("no way back out")), "checks: next from the last layer, a layer nothing reaches, a deep layer with no way out: {p2:?} {p3:?} {p4:?}");
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let kdir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../knowledge");
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_KNOWLEDGE", &kdir) };
+    let pt = layer_rule_check(&json!({"id": "g", "layers": [{"id": "a", "text": "", "exits": [s("any", &["tag:python"], "next")]}, {"id": "b", "text": "B", "exits": [s("none", &["tag:python"], "first")]}]}), "");
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_KNOWLEDGE") };
+    assert!(pt.is_empty(), "a tag of the official list is a signal a rule may wait for: {pt:?}");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
