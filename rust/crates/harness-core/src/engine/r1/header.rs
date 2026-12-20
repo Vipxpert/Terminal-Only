@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/header.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/header.rs
 //! harness.py L206-260 (Stage: Line-1 header and tree glyphs): the '/<project>/<path>' first-line comment.
 
 use super::consts::*;
@@ -34,9 +34,25 @@ pub fn project_name() -> String {
     if p.is_empty() {
         let cfg = load_json(&gv(&CONFIG_PATH), json!({}));
         let name = cfg.get("project").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
-        p.push(name.unwrap_or_else(|| os_path_basename(&os_path_abspath("."))));
+        p.push(name.unwrap_or_else(|| {
+            let (rc, common, _) = crate::engine::r1::git::run_git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+            name_from_common_dir(if rc == 0 { common.trim() } else { "" }, &os_path_abspath("."))
+        }));
     }
     p[0].clone()
+}
+
+// Comment (decision): owner 2026-12-21: a worktree folder (llm_harness.swarm-<team>-<branch>) wrote its own folder name into every line-1 header it touched, so branches from different worktrees conflicted on line 1 of shared files when merged; the project is named after the main checkout, the folder holding git's common .git, and a folder with no git keeps its own name
+/// The project name for line-1 headers: the folder of git's common .git dir (the main checkout, also from a worktree), else the current folder.
+pub fn name_from_common_dir(common: &str, cwd: &str) -> String {
+    let c = common.trim_end_matches(['/', '\\']);
+    if !c.is_empty() && os_path_basename(c) == ".git" {
+        let n = os_path_basename(&os_path_dirname(c));
+        if !n.is_empty() {
+            return n;
+        }
+    }
+    os_path_basename(cwd)
 }
 
 /// Keep the '/<project>/<path>' comment as the first line, below a shebang or coding cookie when present.
@@ -114,6 +130,10 @@ mod tests {
         assert_eq!(ensure_line1_header("i.html", "<!DOCTYPE html>\n<p>"), ("<!DOCTYPE html>\n<!-- /p/i.html -->\n<p>".into(), "Auto-Repaired"));
         assert_eq!(ensure_line1_header("x.php", "plain"), ("plain".into(), "N/A"));
         assert_eq!(ensure_line1_header("x.md", "t"), ("t".into(), "N/A"));
+        assert_eq!(name_from_common_dir("/w/llm_harness/.git", "/w/llm_harness.swarm-a-b"), "llm_harness", "a worktree is named after its main checkout");
+        assert_eq!(name_from_common_dir("/w/proj/.git/", "/w/proj"), "proj");
+        assert_eq!(name_from_common_dir("", "/w/plain"), "plain", "no git: the folder's own name");
+        assert_eq!(name_from_common_dir("/w/repo.git", "/w/x"), "x", "a bare common dir is not a checkout name");
         assert!(is_tree_file("docs/trees/tree_master.txt") && !is_tree_file("docs/tree.txt"));
         let t = sanitize_tree("docs/trees/t.txt", "/p\n    |-- a.py\n    \\-- b.py\n\u{2502}   x");
         assert_eq!(t, format!("/p\n    {}a.py\n    {}b.py\n    x", T_MID, T_END));

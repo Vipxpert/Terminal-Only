@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(header): a git worktree writes the main checkout's name into line-1 headers, not its own folder name, so branches from different worktrees no longer conflict on line 1 of shared files.
+
 - feat(trust): a trusted chat runs '@GIT_MERGE <branch>' itself when the branch merges with no conflict (the merged commits show in the next --trust review); a conflicting merge still waits for the user.
 
 - fix(context): a sub-case that opens on signals (coordination-advisor) is reachable in --context-export, which reported the shipped rules as broken.
