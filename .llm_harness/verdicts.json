@@ -7685,6 +7685,111 @@
     "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#print_footer_body\tport-r1": {
+   "path": "harness.py#print_footer_body",
+   "verdict": "partial",
+   "note": "r4/footer_body.rs; rule/brief line parsing matched with Python; the rest untested (r3 compact and role callees are stubs); CURRENT_PART read from r1's text form; panics stand for caught exceptions",
+   "session": "port-r1",
+   "script": "CNDRG-2608",
+   "time": 1797739148.8169754,
+   "inventory": {
+    "harness.py#print_footer_body": "e64298fda03c7df2a70b7456a589fbc34d64fecb"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 101,
+    "at": "NDR-2602",
+    "num": 2602,
+    "fp": "7f71075f763aff4aab0617c53bfbb9b13b0fc1be"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#is_install_home\tport-r1": {
+   "path": "harness.py#is_install_home",
+   "verdict": "partial",
+   "note": "r4/workspace.rs; untested (home_dir is an r1 stub)",
+   "session": "port-r1",
+   "script": "CNDRG-2608",
+   "time": 1797739148.8809125,
+   "inventory": {
+    "harness.py#is_install_home": "84168e748c273cd616a811b6e3cfb09eaa8b8262"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 101,
+    "at": "NDR-2602",
+    "num": 2602,
+    "fp": "7f71075f763aff4aab0617c53bfbb9b13b0fc1be"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#registered_project\tport-r1": {
+   "path": "harness.py#registered_project",
+   "verdict": "partial",
+   "note": "r4/workspace.rs; untested (home_dir stub)",
+   "session": "port-r1",
+   "script": "CNDRG-2608",
+   "time": 1797739148.9438667,
+   "inventory": {
+    "harness.py#registered_project": "3fd2e94c9fefb49a8ab0448053eef6261229d657"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 101,
+    "at": "NDR-2602",
+    "num": 2602,
+    "fp": "7f71075f763aff4aab0617c53bfbb9b13b0fc1be"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#registered_anywhere\tport-r1": {
+   "path": "harness.py#registered_anywhere",
+   "verdict": "partial",
+   "note": "r4/workspace.rs; untested (projects_path stub)",
+   "session": "port-r1",
+   "script": "CNDRG-2608",
+   "time": 1797739149.0027273,
+   "inventory": {
+    "harness.py#registered_anywhere": "fa488f18fa4957ecf4af9c594f81b28766b2373a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 101,
+    "at": "NDR-2602",
+    "num": 2602,
+    "fp": "7f71075f763aff4aab0617c53bfbb9b13b0fc1be"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#enter_workspace\tport-r1": {
+   "path": "harness.py#enter_workspace",
+   "verdict": "partial",
+   "note": "r4/workspace.rs; error messages tested; returns '' for None; set_mode and record_project are stubs",
+   "session": "port-r1",
+   "script": "CNDRG-2608",
+   "time": 1797739149.0590281,
+   "inventory": {
+    "harness.py#enter_workspace": "688e8521d821316e9e5563ccef652092fbb5f90c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "exit": 101,
+    "at": "NDR-2602",
+    "num": 2602,
+    "fp": "7f71075f763aff4aab0617c53bfbb9b13b0fc1be"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
   }
  },
  "campaigns": {
