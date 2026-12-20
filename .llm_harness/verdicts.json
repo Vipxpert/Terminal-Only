@@ -5123,6 +5123,48 @@
     "fp": "8a73f3620b120fce8d74d755db9bdbb7459ad41f"
    },
    "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#run_probe\tport-r1": {
+   "path": "harness.py#run_probe",
+   "verdict": "partial",
+   "note": "engine r1/probe.rs; builds on ported r1 pieces; untested end to end (print stand-in)",
+   "session": "port-r1",
+   "script": "GC-2485",
+   "time": 1797736846.847893,
+   "inventory": {
+    "harness.py#run_probe": "cf314619b2a8a5fcd6c49d9025ca412845e0bca8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tee",
+    "exit": 0,
+    "at": "GC-2485",
+    "num": 2485,
+    "fp": "82c2acd131a6ccbbef19933732a3337b2116afc6"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
+  },
+  "harness.py#OutputTee\tport-r1": {
+   "path": "harness.py#OutputTee",
+   "verdict": "partial",
+   "note": "engine r1/tee.rs; hold/release/write tested on a sink; paging waits on r2 page_output, cut_results, split_footer_rules, spool_path",
+   "session": "port-r1",
+   "script": "GC-2485",
+   "time": 1797736846.8849626,
+   "inventory": {
+    "harness.py#OutputTee": "5cf1e72c73c1647560307f4de702ba337390829d"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r1::tee",
+    "exit": 0,
+    "at": "GC-2485",
+    "num": 2485,
+    "fp": "82c2acd131a6ccbbef19933732a3337b2116afc6"
+   },
+   "aim": "port harness.py lines 1-6633 to Rust (engine range r1)"
   }
  },
  "campaigns": {
