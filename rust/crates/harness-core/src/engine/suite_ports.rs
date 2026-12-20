@@ -1134,6 +1134,32 @@ fn install_guard() {
     assert_eq!(branch_gone, None, "a checkpoint whose branch is gone with no uncommitted changes does not block");
 }
 
+/// tests/rules_mode_test.py: each host mode keeps only its own [L1-Harness] rule; roles and expandable rules still parse; a swarm watcher waits only within its grace
+#[test]
+fn rules_mode() {
+    use crate::engine::r2::swarm::{swarm_watch_waits, SWARM_WATCH_GRACE_S};
+    use crate::engine::r3::roles::l1_roles;
+    use crate::engine::r4::signals::rule_catalog;
+    use crate::engine::r4b::card::rules_for_mode;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let text = std::fs::read_to_string(root.join("workflow_commands.txt")).unwrap().replace("\r\n", "\n");
+    let (a, c) = (rules_for_mode(&text, true), rules_for_mode(&text, false));
+    assert!(!a.contains("`[L1-Harness]` (chat)") && a.contains("`[L1-Harness]` (agent)"), "agent mode drops the chat rule and keeps the agent one");
+    assert!(!c.contains("`[L1-Harness]` (agent)") && c.contains("`[L1-Harness]` (chat)"), "chat mode drops the agent rule and keeps the chat one");
+    assert!(text.split('\n').count() - a.split('\n').count() == 1 && a.contains("[L1-Sessions]") && a.contains("[R-handshake]"), "nothing else is dropped");
+    assert_eq!((l1_roles(Some(&text)).len(), rule_catalog(Some(&text)).len()), (3, 6), "the roles and expandable rules are still read from it");
+    let tmp = std::env::temp_dir().join(format!("rules-mode-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let gone = tmp.join("none.history.txt").to_string_lossy().into_owned();
+    assert!(swarm_watch_waits(&gone, false, 100.0, Some(105.0)), "a watcher keeps looking for a worker not on the roster yet");
+    assert!(!swarm_watch_waits(&gone, false, 100.0, Some(100.0 + SWARM_WATCH_GRACE_S + 1.0)), "it gives up after the grace");
+    assert!(!swarm_watch_waits(&gone, true, 100.0, Some(101.0)), "--once never waits");
+    let kept = tmp.join("w.history.txt");
+    std::fs::write(&kept, "x").unwrap();
+    assert!(!swarm_watch_waits(&kept.to_string_lossy(), false, 100.0, Some(101.0)), "a closed worker's kept history shows at once");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
