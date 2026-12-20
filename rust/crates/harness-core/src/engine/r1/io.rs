@@ -1,10 +1,10 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/io.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/io.rs
 //! harness.py L79-205 (Stage: IO helpers): json files, byte-exact text round trips, the harness's own write log, safe paths
 //! and the payload decoder.
 
 use super::consts::*;
 use super::pyos::*;
-use super::stubs::{session_tree_after_save, sessions_path, CURRENT_SESSION};
+use super::stubs::{sessions_path, CURRENT_SESSION};
 use crate::engine::common;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -32,7 +32,6 @@ pub fn save_json(path: &str, obj: &Value) {
     if let Err(e) = common::save_json(Path::new(path), obj) {
         panic!("OSError: {}", e);
     }
-    session_tree_after_save(path, obj);
 }
 
 /// What decode_bytes keeps about a file so untouched lines round-trip byte-exact.

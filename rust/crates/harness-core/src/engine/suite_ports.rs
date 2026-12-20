@@ -102,6 +102,22 @@ fn contract() {
     assert!(contract_pin_outside(&v(&["src/api/**"]), &[]).is_empty(), "an advisor of the whole project may pin anywhere");
 }
 
+/// tests/contract_test.py: a delivery contract closes for good once the registry is saved without the session that opened its work.
+#[test]
+fn contract_purge_on_registry_save() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let ws = std::env::temp_dir().join(format!("contract-purge-{}", std::process::id()));
+    std::fs::create_dir_all(&ws).unwrap();
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let sp = crate::engine::r2::sessions::sessions_path();
+    let (d, _) = crate::engine::r2::advisors::contract_files();
+    crate::engine::common::save_json_raw(std::path::Path::new(&d), &serde_json::json!({"C001": {"kind": "delivery", "opener": "root"}, "C002": {"kind": "standing", "opener": "root"}})).unwrap();
+    crate::engine::common::save_json(std::path::Path::new(&sp), &serde_json::json!({"other": {}})).unwrap();
+    let left = crate::engine::common::load_json(std::path::Path::new(&d), serde_json::json!({}));
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(left.get("C001").is_none() && left.get("C002").is_some(), "{left}");
+}
+
 /// tests/redo_markers_test.py: the saved script is run 7 of a throwaway workspace.
 #[test]
 fn redo_markers() {

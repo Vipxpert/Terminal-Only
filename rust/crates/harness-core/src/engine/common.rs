@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/common.rs
+// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/common.rs
 //! The Python standard library pieces harness.py uses, with Python's exact behaviour where output or files depend on it:
 //! json text (json.dumps / json.dump, ensure_ascii), load_json / save_json, hashlib sha1 and sha256, base64, zlib, time.localtime
 //! and strftime, shutil.which and fnmatch. Owned by the port's leader; workers ask for additions instead of copying these.
@@ -146,8 +146,16 @@ pub fn load_json(path: &Path, default: Value) -> Value {
     default
 }
 
-/// harness.py save_json (without its session-tree hook, which the caller adds): indent=1, ensure_ascii, written to a temp file and moved into place.
+/// harness.py save_json: indent=1, ensure_ascii, written to a temp file and moved into place, then the session tree hook (which also drops the delivery contracts of a session that left the registry).
+// Comment (invariant): most of the engine saves the registry through this function, not r1's wrapper, so with the hook only in the wrapper an ended session's delivery contracts stayed open and the tree page went stale
 pub fn save_json(path: &Path, v: &Value) -> Result<(), String> {
+    save_json_raw(path, v)?;
+    crate::engine::r2::treepage::session_tree_after_save(&path.to_string_lossy(), v);
+    Ok(())
+}
+
+/// save_json without the hook.
+pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
     if let Some(d) = path.parent() {
         if !d.as_os_str().is_empty() {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
