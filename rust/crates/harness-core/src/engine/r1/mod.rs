@@ -6,7 +6,7 @@
 //! read with gv, set with gset); RUN_MARKS (consts.rs); PAYLOAD_WARNINGS (io.rs); _PROJECT (header.rs).
 //! Stand-ins for other ranges live in stubs.rs, which is private so its names never clash with the real ones on merge.
 
-mod stubs;
+pub(crate) mod stubs;
 pub mod pyos;
 pub mod consts;
 pub use consts::*;

@@ -1,5 +1,9 @@
-// /llm_harness/rust/crates/harness-core/src/engine/r4/mod.rs
-//! harness.py lines 19908-26514 (claude_plugin_ids ... main), ported by worker port-r4.
+// /port-r1/rust/crates/harness-core/src/engine/r4/mod.rs
+//! harness.py lines 19908-26514 (claude_plugin_ids ... main), ported by worker port-r1 (PM-044).
+
+pub(crate) mod stubs;
+pub mod host;
+pub use host::*;
 
 /// harness.py main(); the port-r4 worker replaces this placeholder with the real entry point.
 pub fn main() -> i32 {

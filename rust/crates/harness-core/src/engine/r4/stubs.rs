@@ -1,0 +1,112 @@
+// /port-r1/rust/crates/harness-core/src/engine/r4/stubs.rs
+//! Functions, constants and globals of other ranges that r4 calls before they are ported (docs/port-engine.md rule 5); r1's
+//! stand-ins are reused so a global such as CURRENT_SESSION stays one object. The leader removes these when the ranges merge.
+
+pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, enter_workspace, host_session_id, layer_brief_reason, print, sessions_path, state_lock, CURRENT_SESSION};
+use serde_json::{json, Value};
+use std::sync::LazyLock;
+
+// Comment: harness.py L19883 (r3)
+pub fn agent_turn_path() -> String {
+    unimplemented!("PORT-STUB r3 agent_turn_path")
+}
+
+// Comment: harness.py L9841 (r2)
+pub fn desk_available() -> bool {
+    unimplemented!("PORT-STUB r2 desk_available")
+}
+
+// Comment: harness.py L11531 (r2)
+pub fn desk_follow_on(_ws: Option<&str>) -> bool {
+    unimplemented!("PORT-STUB r2 desk_follow_on")
+}
+
+// Comment: harness.py L9829 (r2)
+pub fn desk_tab_path(_session: &str) -> String {
+    unimplemented!("PORT-STUB r2 desk_tab_path")
+}
+
+// Comment: harness.py L9928 (r2)
+pub fn desk_tab_alive(_rec: &Value) -> bool {
+    unimplemented!("PORT-STUB r2 desk_tab_alive")
+}
+
+// Comment: harness.py L10225 (r2); its result is not used by r4
+pub fn desk_open(_session: &str, _ws: &str) {
+    unimplemented!("PORT-STUB r2 desk_open")
+}
+
+// Comment: harness.py L13564 (r2)
+pub fn session_surgery_chat(_hid: &str, _name: Option<&str>, _now: Option<f64>) {
+    unimplemented!("PORT-STUB r2 session_surgery_chat")
+}
+
+// Comment: harness.py L16045 (r3)
+pub fn compact_on() -> bool {
+    unimplemented!("PORT-STUB r3 compact_on")
+}
+
+// Comment: harness.py L6647 (r2)
+pub fn experimental_context() -> bool {
+    unimplemented!("PORT-STUB r2 experimental_context")
+}
+
+// Comment: harness.py L7130 (r2); the session registry as a dict
+pub fn load_sessions_synced() -> Value {
+    unimplemented!("PORT-STUB r2 load_sessions_synced")
+}
+
+// Comment: harness.py L7003 (r2)
+pub fn session_owned_by_me(_rec: &Value, _me_owner: Option<&str>) -> bool {
+    unimplemented!("PORT-STUB r2 session_owned_by_me")
+}
+
+// Comment: harness.py L18206 (r3)
+pub fn checkpoint_highlight() {
+    unimplemented!("PORT-STUB r3 checkpoint_highlight")
+}
+
+// Comment: harness.py L17900 (r3)
+pub fn rule_hash(_body: &str) -> String {
+    unimplemented!("PORT-STUB r3 rule_hash")
+}
+
+// Comment: harness.py L17908 (r3)
+pub fn agent_audience() -> bool {
+    unimplemented!("PORT-STUB r3 agent_audience")
+}
+
+// Comment: copied from harness.py L19887 (r3), so r4's host trim can run and be tested before the merge
+pub static CLAUDE_TOOLS_DENY: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let mut v = vec!["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "Skill", "ToolSearch", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "SendMessage", "ListAgents", "Workflow", "Artifact"];
+    if cfg!(windows) {
+        v.push("Bash");
+    }
+    v
+});
+
+fn sep_join(a: &str, b: &str) -> String {
+    format!("{}{}{}", a, std::path::MAIN_SEPARATOR, b)
+}
+
+// Comment: copied from harness.py L19889-19901 (r3)
+pub static HOST_TRIM: LazyLock<Value> = LazyLock::new(|| {
+    let mut deny = vec![json!("mcp__*")];
+    deny.extend(CLAUDE_TOOLS_DENY.iter().map(|s| json!(s)));
+    json!({
+        "claude-code": {"file": sep_join(".claude", "settings.local.json"),
+                        "keys": {"env.ENABLE_TOOL_SEARCH": "true", "disableClaudeAiConnectors": true, "disableBundledSkills": true, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false},
+                        "lists": {"permissions.deny": deny},
+                        "says": "MCP tools and every built-in tool but the shell denied, so their definitions stay out of the context; claude.ai connectors and bundled or synced skills off; the emergency exit (unblock_auto_shell) takes the denies back"},
+        "opencode": {"file": sep_join(".opencode", "opencode.json"), "keys": {"websearch": false},
+                     "lists": {"policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}, {"action": "skill.use", "resource": "*", "effect": "deny"}, {"action": "browser", "resource": "*", "effect": "deny"}]},
+                     "says": "web search and the browser catalog removed, MCP servers and skills denied by policy; plugins stay, since the Terminal-Only guard is one, and OpenCode's other built-in tools have no documented way out of the context"},
+        "codex": {"file": sep_join(".codex", "config.toml"), "toml": true,
+                  "says": "web search, view_image, multi-agent, update_plan and request_user_input tools off, and apps, plugins, bundled skills, skill instructions and the MCP servers of your Codex config; apply_patch has no documented switch, so it stays; Codex reads this file only in a project you trusted"}
+    })
+});
+
+// Comment: copied from harness.py L19902-19905 (r3)
+pub const HOST_TRIM_MARK: (&str, &str) = ("# >>> llm_harness host trim: LLM_HARNESS_HOST_TRIM=0 removes this block", "# <<< llm_harness host trim");
+pub const CODEX_TOP: &[&str] = &["web_search = \"disabled\""];
+pub const CODEX_LEAN: &[&str] = &["apps._default.enabled=false", "plugins._default.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false", "features.view_image=false", "features.multi_agent=false", "tools.update_plan.enabled=false", "tools.experimental_request_user_input.enabled=false"];
