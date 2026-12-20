@@ -134,7 +134,7 @@ pub fn push_capture() {
 pub fn pop_capture() -> String {
     CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default())
 }
-pub fn ask_key(prompt: &str, keys: &str, aliases: &[(&str, &str)]) -> Option<String> { unimplemented!("PORT-STUB r4 ask_key") }
+pub use crate::engine::r3::ask_key;
 pub use crate::engine::r3::{ancestors, process_parents};
 
 // r1 / r4 (desk proxy)
