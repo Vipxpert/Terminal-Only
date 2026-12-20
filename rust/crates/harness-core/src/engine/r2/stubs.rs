@@ -79,7 +79,7 @@ pub use crate::engine::r4b::home::ask_line;
 
 // r4 (swarm)
 pub use crate::engine::r3::trust_for;
-pub static CONFORMANCE_HOSTS: LazyLock<std::collections::BTreeMap<String, Vec<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CONFORMANCE_HOSTS"));
+pub use crate::engine::r4b::conform::CONFORMANCE_HOSTS;
 pub static CODEX_LEAN: LazyLock<Vec<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CODEX_LEAN"));
 pub fn codex_mcp_ids() -> Vec<String> { unimplemented!("PORT-STUB r4 codex_mcp_ids") }
 

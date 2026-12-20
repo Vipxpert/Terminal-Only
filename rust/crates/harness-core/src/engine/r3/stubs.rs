@@ -43,9 +43,8 @@ pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 up
 pub fn rule_catalog(rules_text: Option<&str>) -> std::collections::BTreeMap<String, (Value, String)> { unimplemented!("PORT-STUB r4 rule_catalog") }
 /// (rules discarded for this machine, rules discarded for this project): {rule id: {"why", "at"}} each.
 pub fn rule_wide() -> (Value, Value) { unimplemented!("PORT-STUB r4 rule_wide") }
-pub fn conformance_path() -> String { unimplemented!("PORT-STUB r4 conformance_path") }
+pub use crate::engine::r4b::conform::{conformance_host, conformance_path};
 /// The conformance record of one host: {"verdict", "version", ...}.
-pub fn conformance_host(host: &str, template: &[String]) -> Value { unimplemented!("PORT-STUB r4 conformance_host") }
 pub use crate::engine::r4b::install::{install_after_keep, install_source, push_after_keep, PUSH_PENDING};
 /// Runs a user command function as if its flag and words were on the command line.
 pub use crate::engine::r4b::menus::run_cli_as;

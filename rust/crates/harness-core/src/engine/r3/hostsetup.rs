@@ -249,7 +249,7 @@ pub fn swarm_hosts_setup(hosts: Option<&[String]>, recheck: bool) -> Map<String,
         results = json!({});
     }
     let mut out = Map::new();
-    // Comment (workaround): Python walked CONFORMANCE_HOSTS in its written order; the r4 stand-in is a BTreeMap, so the default order here is by name
+    // Comment (order): CONFORMANCE_HOSTS (r4b HostTable) keeps Python's written order
     let all: Vec<String> = match hosts { Some(h) => h.to_vec(), None => CONFORMANCE_HOSTS.keys().cloned().collect() };
     for host in all {
         let template = CONFORMANCE_HOSTS.get(&host).cloned().unwrap_or_default();
