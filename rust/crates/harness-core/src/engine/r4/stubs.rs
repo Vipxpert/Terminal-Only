@@ -246,10 +246,21 @@ pub fn kb_entries(_folder: Option<&str>) -> Vec<Value> {
     unimplemented!("PORT-STUB r4 kb_entries")
 }
 
-// Comment: harness.py L21111 (r4, next section)
-pub fn layer_skill_read(_folder: &str) -> (Option<Value>, Vec<String>) {
-    unimplemented!("PORT-STUB r4 layer_skill_read")
+pub(crate) use super::ctx_import::layer_skill_read;
+pub(crate) use crate::engine::r1::stubs::home_dir;
+
+// Comment: harness.py L22795 (r4, not ported yet)
+pub fn kb_format_problems(_text: &str, _ids: Option<&[String]>, _strict: bool) -> Vec<String> {
+    unimplemented!("PORT-STUB r4 kb_format_problems")
 }
+
+// Comment: harness.py L22963 (r4, not ported yet)
+pub fn kb_inbox_dir() -> String {
+    unimplemented!("PORT-STUB r4 kb_inbox_dir")
+}
+
+// Comment: harness.py L22921 (r4, not ported yet): the knowledge library read once per run; move this global there when that section is ported
+pub static _KB_LIBRARY: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
 
 // Comment: harness.py L23658 (r4, not ported yet); [0] is the approval
 pub fn skill_state(_r: &Value) -> (Value, Value) {
