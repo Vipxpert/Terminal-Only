@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): @PART 1/2 in the Rust engine holds the standing rules back for the last part, as harness.py does, instead of printing them with every part.
+
 - fix(engine): the Rust engine keeps one record of the running script, so [REVISIT], [STALE READ] and the whole-read and verdict hints fire again on repeated reads.
 
 - fix(engine): @L1_REFRESH in the Rust engine prints the chat's reason and certainty in its COMPACTION DETECTED line, as harness.py does, instead of 'no reason/certainty specified'.

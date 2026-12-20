@@ -31,7 +31,7 @@ pub fn show_state_if_missing() -> Result<(), String> {
 /// Name the script's session (and part) for the footer before anything can end the run.
 pub fn name_session(p: &Value) {
     *CURRENT_SESSION.lock().unwrap() = vget(p, "session").as_str().map(String::from);
-    *CURRENT_PART.lock().unwrap() = vget(p, "part").as_str().map(String::from);
+    *CURRENT_PART.lock().unwrap() = crate::engine::r1::refs::part_text(vget(p, "part"));
 }
 
 pub fn print_footer(state: &Value) -> Result<Value, String> {

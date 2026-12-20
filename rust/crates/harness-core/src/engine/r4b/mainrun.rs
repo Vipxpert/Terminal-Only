@@ -451,7 +451,7 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
     }
     // Comment (decision): the session is named before any replay, undo or refusal can end the run, so the footer of every such run describes this chat as it is now; the registration (touch_session) and the one-time deliveries stay below and happen only for a run that executes
     *CURRENT_SESSION.lock().unwrap() = sess_opt.map(|s| s.to_string());
-    *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
+    *CURRENT_PART.lock().unwrap() = crate::engine::r1::refs::part_text(vget(&p, "part"));
     if t(&p, "repeatable") {
         println!("  [REPEATABLE] runs on every paste, also an identical one; edit its values and paste it again as often as needed");
     }
@@ -572,7 +572,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let id = py_str(vget(&p, "id"));
     *CURRENT_SCRIPT.lock().unwrap() = Some(id.clone());
     *CURRENT_RUN.lock().unwrap() = Some(format!("{id}@{}", fmt_f(now(), 6)));
-    *CURRENT_PART.lock().unwrap() = opt_str(&p, "part");
+    *CURRENT_PART.lock().unwrap() = crate::engine::r1::refs::part_text(vget(&p, "part"));
     *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
     *crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap() = vget(&p, "l1_refresh").as_str().unwrap_or("").to_string();
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));

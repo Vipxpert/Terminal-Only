@@ -212,6 +212,16 @@ pub static CURRENT_SCRIPT: Mutex<Option<String>> = Mutex::new(None);
 pub static CURRENT_RUN: Mutex<Option<String>> = Mutex::new(None);
 pub static CURRENT_PART: Mutex<Option<String>> = Mutex::new(None);
 
+/// CURRENT_PART's text ("1/2") from the payload's part, which the parser keeps as [part, total] as Python's tuple; None when the script is not split.
+// Comment (invariant): the setters read P["part"] as a string, which it never is, so every part ran as a whole script and part 1 of 2 printed the full standing rules
+pub fn part_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Array(a) if a.len() == 2 => Some(format!("{}/{}", a[0], a[1])),
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    }
+}
+
 pub fn inspections_path() -> String {
     os_path_join(&[&gv(&HARNESS_DIR), "inspections.json"])
 }
