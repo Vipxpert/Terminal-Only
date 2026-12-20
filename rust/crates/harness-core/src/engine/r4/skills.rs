@@ -386,6 +386,8 @@ mod tests {
 
     #[test]
     fn skills_match_python() {
+        // Comment (constraint): the knowledge folder env and the cached tag list are process-wide (see suite_ports::library_tags)
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join("r4_skills");
         let _ = std::fs::remove_dir_all(&base);
         let w = |p: &str, t: &str| {

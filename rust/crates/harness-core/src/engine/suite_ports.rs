@@ -1134,6 +1134,203 @@ fn install_guard() {
     assert_eq!(branch_gone, None, "a checkpoint whose branch is gone with no uncommitted changes does not block");
 }
 
+/// tests/rules_mode_test.py: each host mode keeps only its own [L1-Harness] rule; roles and expandable rules still parse; a swarm watcher waits only within its grace
+#[test]
+fn rules_mode() {
+    use crate::engine::r2::swarm::{swarm_watch_waits, SWARM_WATCH_GRACE_S};
+    use crate::engine::r3::roles::l1_roles;
+    use crate::engine::r4::signals::rule_catalog;
+    use crate::engine::r4b::card::rules_for_mode;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let text = std::fs::read_to_string(root.join("workflow_commands.txt")).unwrap().replace("\r\n", "\n");
+    let (a, c) = (rules_for_mode(&text, true), rules_for_mode(&text, false));
+    assert!(!a.contains("`[L1-Harness]` (chat)") && a.contains("`[L1-Harness]` (agent)"), "agent mode drops the chat rule and keeps the agent one");
+    assert!(!c.contains("`[L1-Harness]` (agent)") && c.contains("`[L1-Harness]` (chat)"), "chat mode drops the agent rule and keeps the chat one");
+    assert!(text.split('\n').count() - a.split('\n').count() == 1 && a.contains("[L1-Sessions]") && a.contains("[R-handshake]"), "nothing else is dropped");
+    assert_eq!((l1_roles(Some(&text)).len(), rule_catalog(Some(&text)).len()), (3, 6), "the roles and expandable rules are still read from it");
+    let tmp = std::env::temp_dir().join(format!("rules-mode-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let gone = tmp.join("none.history.txt").to_string_lossy().into_owned();
+    assert!(swarm_watch_waits(&gone, false, 100.0, Some(105.0)), "a watcher keeps looking for a worker not on the roster yet");
+    assert!(!swarm_watch_waits(&gone, false, 100.0, Some(100.0 + SWARM_WATCH_GRACE_S + 1.0)), "it gives up after the grace");
+    assert!(!swarm_watch_waits(&gone, true, 100.0, Some(101.0)), "--once never waits");
+    let kept = tmp.join("w.history.txt");
+    std::fs::write(&kept, "x").unwrap();
+    assert!(!swarm_watch_waits(&kept.to_string_lossy(), false, 100.0, Some(101.0)), "a closed worker's kept history shows at once");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// tests/steward_prompt_test.py: @STEWARD on/off changes only on the user's own answer at the terminal; no terminal, a side script or an unknown word change nothing
+#[test]
+fn steward_prompt() {
+    use crate::engine::common::{pop_capture, push_capture};
+    use crate::engine::r1::journal::TEST_ASK_CONSOLE;
+    use crate::engine::r3::roledirs::steward_directive;
+    use crate::engine::r3::switches::steward_on;
+    use crate::engine::r4::workspace::enter_workspace;
+    use std::sync::{Arc, Mutex};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let ws = std::env::temp_dir().join(format!("harness-steward-prompt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let err = enter_workspace(Some(&ws.to_string_lossy()));
+    let asked = Arc::new(Mutex::new(0usize));
+    let answer = |v: Option<&'static str>| {
+        let a = asked.clone();
+        *TEST_ASK_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_p: &str| {
+            *a.lock().unwrap() += 1;
+            v.map(String::from)
+        }));
+    };
+    let ask = |word: &str, side: bool| -> (bool, usize, String) {
+        *asked.lock().unwrap() = 0;
+        push_capture();
+        steward_directive(&serde_json::json!({"steward": word, "side": side}));
+        let out = pop_capture();
+        (steward_on(), *asked.lock().unwrap(), out)
+    };
+    let mut seen = Vec::new();
+    answer(Some(""));
+    seen.push(("Enter at the terminal switches it on, after one question", ask("on", false), true, Some(1), ""));
+    seen.push(("asking for what already is so asks nothing", ask("on", false), true, Some(0), ""));
+    answer(Some("n"));
+    seen.push(("answering n leaves it on", ask("off", false), true, Some(1), ""));
+    answer(None);
+    seen.push(("with no terminal nothing changes", ask("off", false), true, None, "NOT CHANGED"));
+    answer(Some(""));
+    seen.push(("a side script cannot ask, so it stays on", ask("off", true), true, Some(0), "REFUSED"));
+    seen.push(("an unknown word is refused and asks nothing", ask("maybe", false), true, Some(0), "REFUSED"));
+    answer(Some("yes"));
+    seen.push(("yes at the terminal switches it off", ask("off", false), false, Some(1), ""));
+    *TEST_ASK_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    std::env::set_current_dir(&back).unwrap();
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(err.is_empty(), "the workspace opens: {err}");
+    for (name, (on, n, out), want_on, want_n, want_text) in seen {
+        assert!(on == want_on && want_n.is_none_or(|w| w == n) && out.contains(want_text), "{name}: on={on} asked={n} out={out}");
+    }
+}
+
+/// tests/layered_rules_test.py: the layered rule engine (README "Layered rules"): checks, word and signal exits, retained layers, back, first, discard, one move per change
+#[test]
+fn layered_rules() {
+    use crate::engine::r4::layered::{layer_pos_new, layer_rule_check, layer_step, layer_view};
+    use serde_json::{json, Value};
+    let w = |words: &str, go: &str| json!({"when": {"words": words}, "go": go});
+    let s = |k: &str, sigs: &[&str], go: &str| json!({"when": {k: sigs}, "go": go});
+    let sv = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let texts = |rule: &Value, pos: &Value| layer_view(rule, Some(pos)).0;
+    let words = |rule: &Value, pos: &Value| layer_view(rule, Some(pos)).1.iter().map(|x| x["when"]["words"].clone()).collect::<Vec<Value>>();
+    let debug = json!({"id": "debug", "layers": [
+        {"id": "brief", "text": "fix directly", "exits": [w("same bug survives 2 fixes", "next")]},
+        {"id": "ledger", "text": "keep a ledger", "retain": true, "exits": [w("test passes but the system fails", "next")]},
+        {"id": "clash", "text": "bring features in", "exits": [w("the test was wrong", "back")]}],
+        "exits": [w("the fix works", "first")]});
+    assert!(layer_rule_check(&debug, "").is_empty(), "the README's debugging rule passes the checks: {:?}", layer_rule_check(&debug, ""));
+    let pos = layer_pos_new(&debug);
+    assert!(texts(&debug, &pos) == vec![json!("fix directly")] && words(&debug, &pos) == vec![json!("same bug survives 2 fixes"), json!("the fix works")], "at the start the AI sees the brief and two exits it can report");
+    let (pos, f) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "ledger" && texts(&debug, &pos) == vec![json!("keep a ledger")] && f.as_ref().is_some_and(|f| f["go"] == "next"), "a reported exit moves it to the next layer, which replaces the brief: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "clash" && texts(&debug, &pos) == vec![json!("keep a ledger"), json!("bring features in")] && words(&debug, &pos) == vec![json!("the test was wrong"), json!("the fix works")], "a retained layer stays visible below the deeper one, and the exit already taken drops out: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(1)));
+    assert!(pos["at"] == "ledger" && pos["path"] == json!(["brief", "ledger"]), "back returns to the layer last visited: {pos}");
+    let (pos, _) = layer_step(&debug, Some(&pos), &[], Some(&json!(2)));
+    assert!(pos["at"] == "brief" && pos["path"] == json!(["brief"]) && texts(&debug, &pos) == vec![json!("fix directly")], "first is a full reset: {pos}");
+    let (p2, f) = layer_step(&debug, Some(&pos), &[], Some(&json!(9)));
+    assert!(p2["at"] == "brief" && f.is_none(), "a report that names no visible exit moves nothing: {p2}");
+    let col = json!({"id": "c", "layers": [{"id": "brief", "text": "short", "exits": [s("any", &["failed-code", "ledger"], "next")]}, {"id": "full", "text": "long", "exits": [s("none", &["failed-code", "ledger"], "first")]}]});
+    let (mut pos, mut seq) = (layer_pos_new(&col), Vec::new());
+    for now in [&[][..], &["failed-code"], &["failed-code"], &["ledger"], &[], &[]] {
+        pos = layer_step(&col, Some(&pos), &sv(now), None).0;
+        seq.push(pos["at"].as_str().unwrap_or("").to_string());
+    }
+    assert_eq!(seq, ["brief", "full", "full", "full", "brief", "brief"], "a brief opens while one of its signals holds and closes once none does");
+    let mut stuck = layer_pos_new(&col);
+    stuck["at"] = json!("full");
+    stuck["path"] = json!(["brief", "full"]);
+    assert_eq!(layer_step(&col, Some(&stuck), &[], None).0["at"], "brief", "a rule found open with no signal record closes when none of its signals holds");
+    let lp = json!({"id": "l", "layers": [{"id": "a", "text": "A", "exits": [s("any", &["dirty"], "next")]}, {"id": "b", "text": "B", "exits": [s("any", &["dirty"], "first")]}]});
+    let (mut pos, mut seq) = (layer_pos_new(&lp), Vec::new());
+    for now in [&["dirty"][..], &["dirty"], &["dirty"], &[], &["dirty"]] {
+        pos = layer_step(&lp, Some(&pos), &sv(now), None).0;
+        seq.push(pos["at"].as_str().unwrap_or("").to_string());
+    }
+    assert_eq!(seq, ["b", "b", "b", "b", "a"], "an exit fires once each time its condition becomes true, so two exits on one signal never loop");
+    let two = json!({"id": "t", "layers": [{"id": "a", "text": "", "exits": [s("any", &["failed"], "x"), s("any", &["dirty"], "y")]}, {"id": "x", "text": "X", "exits": [s("none", &["failed"], "first")]}, {"id": "y", "text": "Y", "exits": [s("none", &["dirty"], "first")]}]});
+    let (pos, _) = layer_step(&two, None, &sv(&["failed", "dirty"]), None);
+    assert!(layer_rule_check(&two, "").is_empty() && pos["at"] == "x", "when two exits become true together, the first listed wins and the rule moves once: {pos}");
+    let dis = json!({"id": "d", "layers": [{"id": "intro", "text": "hello", "exits": [w("the project is set up", "discard")]}]});
+    let (pos, _) = layer_step(&dis, None, &[], Some(&json!(1)));
+    let (pos2, _) = layer_step(&dis, Some(&pos), &sv(&["failed"]), None);
+    let view = layer_view(&dis, Some(&pos2));
+    assert!(pos["off"].as_bool() == Some(true) && view.0.is_empty() && view.1.is_empty(), "discard takes the rule out for the session: it shows nothing and moves no more: {pos2}");
+    let p1 = layer_rule_check(&json!({"id": "b1", "layers": [{"id": "a", "text": "", "exits": [s("any", &["level_is_hard"], "first"), w("x", "nowhere")]}]}), "");
+    assert!(p1.iter().any(|p| p.contains("level_is_hard")) && p1.iter().any(|p| p.contains("nowhere")), "checks: a signal the code never sends and a destination that is no layer: {p1:?}");
+    let p2 = layer_rule_check(&json!({"id": "b2", "layers": [{"id": "a", "text": "A", "exits": [w("go", "next")]}]}), "");
+    let p3 = layer_rule_check(&json!({"id": "b3", "layers": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]}), "");
+    let p4 = layer_rule_check(&json!({"id": "b4", "layers": [{"id": "a", "text": "A", "exits": [w("go", "next")]}, {"id": "b", "text": "B"}]}), "");
+    assert!(p2.iter().any(|p| p.contains("goes nowhere")) && p3.iter().any(|p| p.contains("cannot be reached")) && p4.iter().any(|p| p.contains("no way back out")), "checks: next from the last layer, a layer nothing reaches, a deep layer with no way out: {p2:?} {p3:?} {p4:?}");
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let kdir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../knowledge");
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_KNOWLEDGE", &kdir) };
+    let pt = layer_rule_check(&json!({"id": "g", "layers": [{"id": "a", "text": "", "exits": [s("any", &["tag:python"], "next")]}, {"id": "b", "text": "B", "exits": [s("none", &["tag:python"], "first")]}]}), "");
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_KNOWLEDGE") };
+    assert!(pt.is_empty(), "a tag of the official list is a signal a rule may wait for: {pt:?}");
+}
+
+/// tests/library_tags_test.py (in-process part): the official tag list resolves spellings, kinds and file patterns; entries get their tags; a session gets a stack's entries only on a shared stack, area or workflow
+#[test]
+fn library_tags() {
+    use crate::engine::r4::tag_match::{file_stacks, item_tags, library_match, tag_files, tag_resolve, ItemTags};
+    use crate::engine::r4::tags::{tag_registry, _TAG_REGISTRY};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let load = |dir: &std::path::Path| {
+        #[allow(unused_unsafe)]
+        unsafe { std::env::set_var("LLM_HARNESS_KNOWLEDGE", dir) };
+        _TAG_REGISTRY.lock().unwrap().clear();
+    };
+    let set = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<BTreeSet<String>>();
+    let hit = |w: &str| tag_resolve(w, false).0;
+    let base = std::env::temp_dir().join(format!("harness-library-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (empty, kdir) = (base.join("empty"), base.join("knowledge"));
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(&kdir).unwrap();
+    std::fs::write(kdir.join("tags.list"), "stack unity = unity3d\nstack csharp = c#, c-sharp | *.cs\nstack vue = vuejs | *.vue\nstack python = py | *.py\nstack godot | *.gd\narea gamedev\narea frontend = front-end\nworkflow debugging = debug\n").unwrap();
+    load(&empty);
+    let (k, o) = tag_registry();
+    let none = tag_resolve("unity", false);
+    load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../knowledge"));
+    let real = [hit("C#"), hit("PostgreSQL"), hit("node.js"), hit("psql"), hit("ui"), hit("area:frontend"), hit("area:python")];
+    let stacks = [file_stacks(".github/workflows/ci.yml"), file_stacks("src/App.vue"), file_stacks("README.md"), file_stacks("lib/x.h"), file_stacks("deploy/Dockerfile")];
+    let gen = item_tags(&json!({"tech": "google-oauth", "cls": {"area": ["auth"]}, "tags": "python, docker, debugging"}));
+    let stk = item_tags(&json!({"tech": "vue", "cls": {}, "tags": "router, python"}));
+    load(&kdir);
+    let fixture = (hit("godot"), hit("vuejs"), tag_files().get("vue").cloned(), file_stacks("src/Main.CS"));
+    _TAG_REGISTRY.lock().unwrap().clear();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_KNOWLEDGE") };
+    let _ = std::fs::remove_dir_all(&base);
+    let s = |x: &str| Some(x.to_string());
+    assert!(k.is_empty() && o.is_empty() && none.0.is_none() && none.1.is_none() && none.2 == json!([]), "a missing tag list resolves nothing and does not fail");
+    assert_eq!(real[..3], [s("csharp"), s("postgres"), s("nodejs")], "the shipped list maps spellings to one official name");
+    assert_eq!(real[3..5], [None, None], "related ideas are not other names");
+    assert_eq!(real[5..], [s("frontend"), None], "a kind qualifier keeps a word to that kind");
+    assert_eq!(stacks, [set(&["github-actions"]), set(&["vue"]), set(&[]), set(&[]), set(&["docker"])], "the shipped patterns map files to stacks, and ambiguous files to none");
+    assert!(fixture.0 == s("godot") && fixture.1 == s("vue") && fixture.2 == Some(json!(["*.vue"])) && fixture.3 == set(&["csharp"]), "a tag line with file patterns and no other names loads, and patterns stay out of the other names: {fixture:?}");
+    let want_gen: ItemTags = [("stack", set(&[])), ("area", set(&["auth"])), ("workflow", set(&["debugging"]))].into_iter().map(|(a, b)| (a.to_string(), b)).collect();
+    assert!(gen == want_gen && stk["stack"] == set(&["vue", "python"]), "a file naming only areas or workflows stays general; a stack file keeps its technology and stack words: {gen:?} {stk:?}");
+    let ops = json!({"area": ["devops"], "workflow": ["review"]});
+    let tags = |st: &[&str], ar: &[&str]| -> ItemTags { [("stack", set(st)), ("area", set(ar)), ("workflow", set(&[]))].into_iter().map(|(a, b)| (a.to_string(), b)).collect() };
+    assert!(library_match(&ops, &tags(&["ag-grid"], &[])).is_none() && library_match(&ops, &tags(&["docker"], &["devops"])) == Some(2) && library_match(&json!({"stack": ["python"]}), &stk) == Some(1), "a session naming no stack gets a stack's entries only when they share an area or workflow");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {

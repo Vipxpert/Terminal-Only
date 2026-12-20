@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/common.rs
+// /llm_harness/rust/crates/harness-core/src/engine/common.rs
 //! The Python standard library pieces harness.py uses, with Python's exact behaviour where output or files depend on it:
 //! json text (json.dumps / json.dump, ensure_ascii), load_json / save_json, hashlib sha1 and sha256, base64, zlib, time.localtime
 //! and strftime, shutil.which and fnmatch. Owned by the port's leader; workers ask for additions instead of copying these.
@@ -821,6 +821,11 @@ mod tests {
 
 // Comment (decision): readme-intro PM-030/PM-056: harness.py swaps sys.stdout at run time (OutputTee for the whole run, redirect_stdout for a capture), so all ported code prints only through print / write_out; one process-wide sink stands for sys.stdout: the innermost capture takes the text first (redirect_stdout hides it from the tee, as in Python), else the tee set with set_tee, else the real stdout
 static CAPTURES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+// Comment (constraint): cargo runs tests on parallel threads, and one process-wide capture stack let one test's text land in another's capture (glossary_bits failed that way, 2026-12-21); in tests a capture belongs to the thread that opened it
+#[cfg(test)]
+thread_local! {
+    static TEST_CAPTURES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// What sys.stdout is when no capture is open: a tee (r1's OutputTee) that decides itself what reaches the real stdout, through real_write.
 pub type Tee = Box<dyn FnMut(&str) + Send>;
@@ -836,6 +841,10 @@ pub fn real_write(text: &str) {
 
 /// sys.stdout.write(text): to the innermost capture, else to the tee, else to the real stdout.
 pub fn write_out(text: &str) {
+    #[cfg(test)]
+    if TEST_CAPTURES.with(|c| c.borrow_mut().last_mut().map(|top| top.push_str(text)).is_some()) {
+        return;
+    }
     {
         let mut caps = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(top) = caps.last_mut() {
@@ -864,11 +873,17 @@ pub fn print(text: &str) {
 
 /// Opens a capture (contextlib.redirect_stdout into a StringIO); captures nest.
 pub fn push_capture() {
+    #[cfg(test)]
+    return TEST_CAPTURES.with(|c| c.borrow_mut().push(String::new()));
+    #[allow(unreachable_code)]
     CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).push(String::new());
 }
 
 /// Closes the innermost capture and returns what was printed into it.
 pub fn pop_capture() -> String {
+    #[cfg(test)]
+    return TEST_CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default());
+    #[allow(unreachable_code)]
     CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
 }
 

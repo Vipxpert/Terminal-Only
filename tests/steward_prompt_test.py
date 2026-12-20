@@ -16,7 +16,11 @@ def check(name, ok, out=""):
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        print("SKIP steward_prompt (in-process; the Rust test suite_ports::steward_prompt has these checks)")
+        sys.exit(0)
     err = hh.enter_workspace(tempfile.mkdtemp(prefix="harness-steward-prompt-"))
     asked, said = [], io.StringIO()
 

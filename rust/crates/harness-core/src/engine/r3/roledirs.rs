@@ -218,33 +218,33 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
 pub fn steward_directive(p: &Value) {
     let word = vtext(vget(p, "steward")).to_lowercase();
     if !["on", "off", "status"].contains(&word.as_str()) {
-        println!("  [STEWARD REFUSED] expected @STEWARD on, @STEWARD off or @STEWARD alone. Nothing changed.");
+        print("  [STEWARD REFUSED] expected @STEWARD on, @STEWARD off or @STEWARD alone. Nothing changed.");
         return;
     }
     if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) {
-        println!("  [STEWARD REFUSED] a @SIDE or @REPEATABLE script cannot change it. Nothing changed.");
+        print("  [STEWARD REFUSED] a @SIDE or @REPEATABLE script cannot change it. Nothing changed.");
         return;
     }
     let cur = steward_on();
     if word == "status" {
-        println!("  [STEWARD] project stewardship is {} for this project on this machine", if cur { "ON" } else { "OFF" });
+        print(&format!("  [STEWARD] project stewardship is {} for this project on this machine", if cur { "ON" } else { "OFF" }));
         return;
     }
     if (word == "on") == cur {
-        println!("  [STEWARD] it is already {} here; nothing to ask", word.to_uppercase());
+        print(&format!("  [STEWARD] it is already {} here; nothing to ask", word.to_uppercase()));
         return;
     }
     // Comment (decision): a script can ask but never decide: the switch changes only on the user's own answer at the terminal, so no terminal means no change
     let Some(ans) = ask_console(&format!("\nThe AI asks to switch project stewardship {} for this project on this machine ({}).\n  What this is: stewardship adds a rule that makes the AI keep a backlog file and review the work before calling it done.\n  If you agree: the setting is saved for this project on this machine only, and you can switch it back.\nPress Enter to agree, or type n to leave it as it is: ", word.to_uppercase(), if word == "on" { "it keeps docs/backlog.md and reviews before calling work done" } else { "the backlog and review rule leaves the footer" }), true) else {
-        println!("  [STEWARD NOT CHANGED] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
+        print("  [STEWARD NOT CHANGED] it needs you at a terminal to answer. Nothing changed; ask the user in Talk instead.");
         return;
     };
     if yes(&ans) {
         makedirs(&g(&HARNESS_DIR));
         let _ = save_json(Path::new(&steward_path()), &json!({"on": word == "on"}));
-        println!("  [STEWARD {}] project stewardship is now {} for this project on this machine (your answer at the terminal)", word.to_uppercase(), word.to_uppercase());
+        print(&format!("  [STEWARD {}] project stewardship is now {} for this project on this machine (your answer at the terminal)", word.to_uppercase(), word.to_uppercase()));
     } else {
-        println!("  [STEWARD NOT CHANGED] you answered no; it stays {}", if cur { "ON" } else { "OFF" });
+        print(&format!("  [STEWARD NOT CHANGED] you answered no; it stays {}", if cur { "ON" } else { "OFF" }));
     }
 }
 
