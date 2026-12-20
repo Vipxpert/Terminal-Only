@@ -98,6 +98,64 @@ fn note_when() {
     assert!(problems.is_empty(), "its rule passes the layered rule checks: {problems:?}");
 }
 
+/// tests/event_log_test.py: the event log stays bounded, but an unread message to a live session survives the trim
+#[test]
+fn event_log() {
+    use crate::engine::common::{load_json, save_json_raw};
+    use crate::engine::r2::events::log_event;
+    use crate::engine::r2::scopes::events_path;
+    use crate::engine::r2::sessions::sessions_path;
+    use crate::engine::r2::state::state_lock;
+    use serde_json::{json, Value};
+    use std::path::Path;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    fresh_home("events");
+    let ws = std::env::temp_dir().join(format!("harness-events-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let sessions = |seen: i64| save_json_raw(Path::new(&sessions_path()), &json!({"alpha": {"seen_seq": seen, "last_active": now}})).unwrap();
+    let log = || load_json(Path::new(&events_path()), json!({}));
+    let texts = |l: &Value| l["events"].as_array().cloned().unwrap_or_default().iter().map(|e| e["text"].as_str().unwrap_or("").to_string()).collect::<Vec<String>>();
+    {
+        let _lock = state_lock("event_log test").expect("the state lock");
+        sessions(0);
+        log_event(json!({"session": "beta", "kind": "message", "to": "alpha", "text": "keep me"}));
+        log_event(json!({"session": "beta", "kind": "message", "to": "nobody", "text": "to nobody"}));
+        for i in 0..250 {
+            log_event(json!({"session": "beta", "kind": "scope", "text": format!("noise {i}")}));
+        }
+    }
+    let t = texts(&log());
+    assert!(t.iter().any(|x| x == "keep me"), "an unread message survives 250 newer events ({} kept)", t.len());
+    assert!(!t.iter().any(|x| x == "to nobody"), "a message to a session that does not exist is trimmed like the rest");
+    assert_eq!(t.len(), 201, "the log stays bounded: the newest 200 plus the one unread message");
+    {
+        let _lock = state_lock("event_log test").expect("the state lock");
+        sessions(log()["seq"].as_i64().unwrap_or(0));
+        log_event(json!({"session": "beta", "kind": "scope", "text": "one more"}));
+    }
+    let t = texts(&log());
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(!t.iter().any(|x| x == "keep me") && t.len() == 200, "once the chat has read it, it is trimmed like the rest ({} kept)", t.len());
+}
+
+/// tests/gh_account_test.py (its parser checks; the fake-gh runs are in the suite)
+#[test]
+fn gh_account() {
+    use crate::engine::r1::git_accounts::parse_gh_accounts;
+    let sample = serde_json::json!({"hosts": {"github.com": [
+        {"state": "success", "active": false, "host": "github.com", "login": "alice"},
+        {"state": "success", "active": true, "host": "github.com", "login": "bob"},
+        {"state": "error", "active": false, "host": "github.com", "login": "carol"}],
+        "other.example": [{"state": "success", "active": true, "host": "other.example", "login": "dave"}]}})
+    .to_string();
+    assert_eq!(parse_gh_accounts(&sample, "github.com"), (vec!["alice".to_string(), "bob".to_string()], Some("bob".to_string())), "the parser keeps healthy accounts of the asked host and finds the active one");
+    let none = (Vec::<String>::new(), None);
+    assert!(parse_gh_accounts("not json", "github.com") == none && parse_gh_accounts("{}", "github.com") == none && parse_gh_accounts(&sample, "gitlab.com") == none, "garbage, an empty object and an unknown host give no accounts");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
