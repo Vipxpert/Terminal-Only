@@ -33,11 +33,19 @@ fn write_retry() {
     assert!(transient_write_error(&std::io::Error::from_raw_os_error(22)), "EINVAL from a file held for a moment is retried");
     assert!(transient_write_error(&std::io::Error::from_raw_os_error(13)), "EACCES the same");
     assert!(!transient_write_error(&std::io::Error::from_raw_os_error(28)), "ENOSPC fails at once");
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
     let dir = std::env::temp_dir().join(format!("harness-retry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Comment (constraint): every harness write is logged to the workspace's writes.log, found from the cwd; run from the crate folder, a test would leave .llm_harness/writes.log in the source tree
+    std::env::set_current_dir(&dir).unwrap();
     let target = dir.join("f.txt");
-    write_bytes(target.to_str().unwrap(), b"done\n").expect("a plain write succeeds");
-    assert_eq!(std::fs::read(&target).unwrap(), b"done\n");
+    let wrote = write_bytes(target.to_str().unwrap(), b"done\n");
+    let read = std::fs::read(&target);
+    std::env::set_current_dir(&back).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrote.is_ok(), "a plain write succeeds");
+    assert_eq!(read.unwrap(), b"done\n");
 }
 
 /// tests/json_atomic_test.py: a reader never sees a state file empty or half-written, and no temp file is left

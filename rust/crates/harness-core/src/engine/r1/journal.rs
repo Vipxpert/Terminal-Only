@@ -436,9 +436,13 @@ mod tests {
 
     #[test]
     fn journal_round_trip() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
         let dir = std::env::temp_dir().join(format!("r1_journal_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // Comment (constraint): the write log goes under the cwd's .llm_harness; from the crate folder this test left writes.log in the source tree
+        std::env::set_current_dir(&dir).unwrap();
         gset(&HISTORY_DIR, &dir.to_string_lossy());
         let f = dir.join("work.txt");
         let rel = f.to_string_lossy().into_owned();
@@ -451,9 +455,11 @@ mod tests {
         assert_eq!(journal_entries(0, None).len(), 1);
         assert_eq!(journal_entries(8, None).len(), 0);
         run_undo("7", &json!({}));
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "old\n");
+        let restored = std::fs::read_to_string(&f).unwrap();
         let e = load_json(&history_path(7).unwrap(), Value::Null);
-        assert_eq!(e["files"][rel.as_str()]["undone"], json!(true));
+        std::env::set_current_dir(&back).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(restored, "old\n");
+        assert_eq!(e["files"][rel.as_str()]["undone"], json!(true));
     }
 }

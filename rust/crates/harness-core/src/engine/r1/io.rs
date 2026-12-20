@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/io.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/io.rs
 //! harness.py L79-205 (Stage: IO helpers): json files, byte-exact text round trips, the harness's own write log, safe paths
 //! and the payload decoder.
 

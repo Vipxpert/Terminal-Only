@@ -288,6 +288,8 @@ fn solo_mode_suite() {
     let prev_cwd = std::env::current_dir().unwrap();
     let _hg_env = EnvGuard::set("LLM_HARNESS_HOME", &home.to_string_lossy());
     let _wm_env = EnvGuard::remove("LLM_HARNESS_WORK_MODE");
+    // Comment (constraint): the sandbox (and some other tests) set GIT_AUTHOR_NAME and friends, which beat each clone's user.name, so both clones would commit as one person and the foreign commit's author would not be "Owner"
+    let _id_env: Vec<EnvGuard> = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"].iter().map(|k| EnvGuard::remove(k)).collect();
     let bare = base.join("bare.git");
     let ws = base.join("ws");
     let other = base.join("other");
