@@ -2,8 +2,8 @@
 """Transcript surgery for the context edit experiment (experiments/context_edit_probe.py), offline: cutting an exchange takes its prompt, the AI's turns and tool results up to the next typed prompt, joins the parent chain over the gap, rewrites the session id, and leaves other exchanges and entries without a uuid alone."""
 import importlib.util, json, os, sys
 
-HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
-spec = importlib.util.spec_from_file_location("probe", os.path.join(os.path.dirname(HARNESS), "experiments", "context_edit_probe.py"))
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location("probe", os.path.join(REPO, "experiments", "context_edit_probe.py"))
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 RESULTS = []

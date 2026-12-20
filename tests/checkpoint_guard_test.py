@@ -8,9 +8,13 @@ import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="cpguard-home-")
-spec = importlib.util.spec_from_file_location("hh_cpg", HARNESS)
-h = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(h)
+try:
+    spec = importlib.util.spec_from_file_location("hh_cpg", HARNESS)
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+except (ImportError, FileNotFoundError):
+    print("SKIP checkpoint guard (in-process; the Rust test suite_ports_skills::checkpoint_guard_suite has these checks)")
+    sys.exit(0)
 RESULTS = []
 
 

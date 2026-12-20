@@ -153,19 +153,24 @@ def main():
     os.makedirs(inst)
     open(os.path.join(inst, "harness.py"), "w").write("import os, sys\nopen(sys.argv[0] + '.args', 'w').write(' '.join(sys.argv[1:]))\nopen(os.environ['LLM_HARNESS_PUSH_KEPT_OUT'], 'w').write('  [PUSHED] child line\\n')\nsys.exit(0)\n")
     import importlib.util
-    spec = importlib.util.spec_from_file_location("harness_push_kept", HARNESS)
-    hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
-    hh._JUST_INSTALLED[:] = [inst]
-    real, sys.stdout = sys.stdout, hh.OutputTee(sys.stdout)
     try:
-        ok = hh.push_after_keep()
-        review = sys.stdout.text()
-    finally:
-        sys.stdout = real
-    check("the child's push lines join the review's own output", "[PUSHED] child line" in review, review)
-    asked = open(os.path.join(inst, "harness.py.args")).read() if os.path.exists(os.path.join(inst, "harness.py.args")) else ""
-    check("after a keep that installed new code, the push runs in the installed harness", ok and asked.endswith("--push-kept") and "--workspace" in asked, asked)
+        spec = importlib.util.spec_from_file_location("harness_push_kept", HARNESS)
+        hh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        hh = None
+        print("SKIP ci wait in-process push_after_keep checks (the Rust test suite_ports_skills::ci_wait_suite has these checks)")
+    if hh is not None:
+        hh._JUST_INSTALLED[:] = [inst]
+        real, sys.stdout = sys.stdout, hh.OutputTee(sys.stdout)
+        try:
+            ok = hh.push_after_keep()
+            review = sys.stdout.text()
+        finally:
+            sys.stdout = real
+        check("the child's push lines join the review's own output", "[PUSHED] child line" in review, review)
+        asked = open(os.path.join(inst, "harness.py.args")).read() if os.path.exists(os.path.join(inst, "harness.py.args")) else ""
+        check("after a keep that installed new code, the push runs in the installed harness", ok and asked.endswith("--push-kept") and "--workspace" in asked, asked)
     if shutil.which("gh", path=os.environ.get("PATH", "")):
         print("SKIP the checks without gh: a real gh is on PATH")
     else:

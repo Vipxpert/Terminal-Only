@@ -175,8 +175,17 @@ pub fn skill_state(r: &Value) -> (Value, Value) {
     (json!("changed"), json!(ch))
 }
 
+#[cfg(test)]
+pub type SkillAnswerHook = Box<dyn FnMut(&[String]) -> String + Send>;
+#[cfg(test)]
+pub static TEST_SKILL_ANSWER: std::sync::Mutex<Option<SkillAnswerHook>> = std::sync::Mutex::new(None);
+
 /// The owner's y or n to approving these skills, typed at a terminal; '' with no one there.
 pub fn skill_answer(names: &[String]) -> String {
+    #[cfg(test)]
+    if let Some(f) = TEST_SKILL_ANSWER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(names);
+    }
     // Comment (decision): approval is typed at the owner's terminal only, never taken from the environment or a pipe, since a chat's @RUN could set either (decision 9: chat approval cannot be enforced); the tests call skills_approve with this function replaced
     if !std::io::stdin().is_terminal() {
         print("  (no one at a terminal to answer, so nothing is approved)");
