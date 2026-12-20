@@ -10863,6 +10863,176 @@
     "none": "no @RUN since its last edit (S-2604)"
    },
    "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agy_allow_harness\tport-r2": {
+   "path": "harness.py#agy_allow_harness",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; carries the adapter's allow_in (unit tested as agy_allow_in)",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.252061,
+   "inventory": {
+    "harness.py#agy_allow_harness": "eb50968a33bc934f8ff15e0ad87466c0f78ef2cc"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#agy_conformance_rules_drop\tport-r2": {
+   "path": "harness.py#agy_conformance_rules_drop",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.2991798,
+   "inventory": {
+    "harness.py#agy_conformance_rules_drop": "6aae4fc3cb207360c900f16ed1330a995fed5962"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#offer_swarm_hosts\tport-r2": {
+   "path": "harness.py#offer_swarm_hosts",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.350928,
+   "inventory": {
+    "harness.py#offer_swarm_hosts": "b41b63532fbb0db0ffda8db3b88222ee54770a91"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#setup_tools_menu\tport-r2": {
+   "path": "harness.py#setup_tools_menu",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.397326,
+   "inventory": {
+    "harness.py#setup_tools_menu": "8119acbe3173899b9e3aca4fcffc42771b8407d7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#setup_profile\tport-r2": {
+   "path": "harness.py#setup_profile",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.4449503,
+   "inventory": {
+    "harness.py#setup_profile": "e36c5808b2608f0b5c90414651a4e01e8b89da5e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#setup_extras\tport-r2": {
+   "path": "harness.py#setup_extras",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.4929326,
+   "inventory": {
+    "harness.py#setup_extras": "0774dd5c0b69e76a015b830c8a273701f1394030"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#pygments_ready\tport-r2": {
+   "path": "harness.py#pygments_ready",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; checks the Python on PATH",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.5420234,
+   "inventory": {
+    "harness.py#pygments_ready": "3055a4921f7cf48234799be1f11db9cbd94a721c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#pygments_install\tport-r2": {
+   "path": "harness.py#pygments_install",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; pip of the Python on PATH; venv seen by VIRTUAL_ENV",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.5962691,
+   "inventory": {
+    "harness.py#pygments_install": "76466a2a4a7b7dad44d27ca77491fb36b6cc0fc9"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#docker_disk_free\tport-r2": {
+   "path": "harness.py#docker_disk_free",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; FFI, Linux path smoke-tested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.6889234,
+   "inventory": {
+    "harness.py#docker_disk_free": "75c04008b58d29bf70f9a3b7d63d90298753b552"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
+  },
+  "harness.py#ensure_docker\tport-r2": {
+   "path": "harness.py#ensure_docker",
+   "verdict": "partial",
+   "note": "engine/r3/extras.rs; untested",
+   "session": "port-r2",
+   "script": "S-2627",
+   "time": 1797739339.7575462,
+   "inventory": {
+    "harness.py#ensure_docker": "fd25da4b6bb0dc359284e4e693998ebc696365a5"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2627)"
+   },
+   "aim": "port harness.py lines 13264-19907 to Rust (engine range r3)"
   }
  },
  "campaigns": {
