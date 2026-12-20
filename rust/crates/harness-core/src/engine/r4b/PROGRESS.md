@@ -8,4 +8,5 @@ Range note: port-r1 keeps r4 to L24106 and PM-048 gave this range from L24132; l
 Merge note: the binary still calls engine::r4::main (a placeholder); point it at engine::r4b::main once main is ported here.
 
 Done:
-- 24107-24303 l1_cases, case_signals (file-order Vec), case_index, SYNTAX_LINE_DIRECTIVES, working_set_get, card_entries (print_card captured; the command-part split's lookahead by hand), help_lines, print_named_syntax, print_case, cases_auto_open, print_help (cases.rs); next: 24304 print_card
+- 24107-24303 l1_cases, case_signals (file-order Vec), case_index, SYNTAX_LINE_DIRECTIVES, working_set_get, card_entries (print_card captured; the command-part split's lookahead by hand), help_lines, print_named_syntax, print_case, cases_auto_open, print_help (cases.rs)
+- 24304-24445 print_card (its two long literals live verbatim in card_directives.txt / card_tail.txt, decoded at run time; a test checks the length), print_rules_file, rules_for_mode (card.rs); next: 24446 INSTALL_FOLDERS

@@ -1,0 +1,7 @@
+# /port-r2/rust/crates/harness-core/src/engine/r4b/card_tail.txt
+""" + (GIT_CARD if MODE == "git" else "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n") + """Scopes: TOP | EOF (append; OLD CODE empty) | Name | Class.method | Parent > # Stage anchor | tree node path (a > b)
+A hunk applies only where OLD CODE matches exactly one place, searched in the scope first, then in the whole file.
+@UNDO needs its own script. Commits may open a script that then changes files: the commit runs first and the file changes are skipped if it fails.
+Every script runs in this order: commit, file changes or undo, notes, @RUN, then @GIT_STATUS, listings, searches and probes (so they show the result).
+A script with no directives is valid: it just prints the footer (next number, goal, standing rules).
+Tree files: write |-- and \\-- connectors; they are stored as box glyphs. Every file gets a '/<project>/<path>' comment as its first line automatically.""")

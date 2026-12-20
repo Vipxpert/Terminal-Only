@@ -6,9 +6,11 @@ pub use crate::engine::r3::stubs::*;
 use serde_json::Value;
 
 // r4b pending
-pub fn print_card(shell: &str, workspace: &str) { unimplemented!("PORT-STUB r4b print_card") }
 
 // r1
+pub static GIT_CARD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 GIT_CARD"));
+pub static SENT_BT3: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 SENT_BT3"));
+pub static SENT_HSEND: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 SENT_HSEND"));
 pub static DIRECTIVES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 DIRECTIVES"));
 
 // r4 (harness.py 19908-24106)

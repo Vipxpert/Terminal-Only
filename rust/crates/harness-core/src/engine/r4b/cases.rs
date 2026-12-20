@@ -2,6 +2,7 @@
 // harness.py 24107-24303: cases (the L1 Case lines, their signals and index), the syntax card cut into entries, a case's or a rule's named syntax, auto-opened cases, and @HELP.
 
 use super::stubs::*;
+use super::*;
 use crate::engine::common::*;
 use crate::engine::r2::pyutil::*;
 use crate::engine::r2::*;
