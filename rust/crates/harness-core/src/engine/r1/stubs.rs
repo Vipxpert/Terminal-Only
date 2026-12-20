@@ -174,7 +174,7 @@ pub fn report_pruned(_result: &Value) {
 
 // Comment: harness.py L22833 (r4)
 pub fn report_kb_format(_changed: &[String], _pre: &std::collections::HashMap<String, super::checks::PreImage>, _rolled: &std::collections::HashSet<String>) {
-    unimplemented!("PORT-STUB r4 report_kb_format")
+    crate::engine::r4::knowledge::report_kb_format(_changed, _pre, _rolled)
 }
 
 // Comment: harness.py L23005 (r4)

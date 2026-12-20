@@ -29,6 +29,8 @@ pub mod notes;
 pub use notes::*;
 pub mod notes_store;
 pub use notes_store::*;
+pub mod knowledge;
+pub use knowledge::*;
 pub mod cases;
 pub use cases::*;
 

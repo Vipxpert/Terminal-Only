@@ -269,21 +269,16 @@ pub fn tag_registry() -> (serde_json::Map<String, Value>, serde_json::Map<String
 
 pub(crate) use super::cases::l1_cases;
 
-// Comment: copied from harness.py L22662 (r4, not ported yet)
-pub const KB_FIELDS: &[&str] = &["tags", "symptom", "trap", "fix", "observed", "variables", "verified", "versions", "replaces", "obsolete"];
+pub(crate) use super::knowledge::{kb_entries, kb_format_problems, KB_FIELDS};
 
-// Comment: harness.py L22671 (r4, not ported yet)
-pub fn kb_entries(_folder: Option<&str>) -> Vec<Value> {
-    unimplemented!("PORT-STUB r4 kb_entries")
+// Comment: harness.py L22931 (r4, not ported yet)
+pub fn kb_project_dir() -> String {
+    unimplemented!("PORT-STUB r4 kb_project_dir")
 }
 
 pub(crate) use super::ctx_import::layer_skill_read;
 pub(crate) use crate::engine::r1::stubs::home_dir;
 
-// Comment: harness.py L22795 (r4, not ported yet)
-pub fn kb_format_problems(_text: &str, _ids: Option<&[String]>, _strict: bool) -> Vec<String> {
-    unimplemented!("PORT-STUB r4 kb_format_problems")
-}
 
 // Comment: harness.py L22963 (r4, not ported yet)
 pub fn kb_inbox_dir() -> String {
