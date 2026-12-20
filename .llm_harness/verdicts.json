@@ -6891,21 +6891,21 @@
   "harness.py#layer_rule_applies\tport-r1": {
    "path": "harness.py#layer_rule_applies",
    "verdict": "partial",
-   "note": "r4/layered.rs; untested (r3 session_roles stub); GIT_MODE is undefined in Python, kept as a NameError panic",
+   "note": "r4/layered.rs; GIT_MODE (undefined in Python) answered from the workspace git mode per PM-046; untested (r3 session_roles stub)",
    "session": "port-r1",
-   "script": "CRGP-2546",
-   "time": 1797738045.7027996,
+   "script": "CRG-2585",
+   "time": 1797738762.5683262,
    "inventory": {
     "harness.py#layer_rule_applies": "510269fca899fe9717554035792d802e6b084d0e"
    },
    "campaign": "rust-port",
    "by": "ai",
    "evidence": {
-    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r4",
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
     "exit": 0,
-    "at": "CRGP-2546",
-    "num": 2546,
-    "fp": "253304665fd1dd1fffcc8fdc318e1703c90e8fb1"
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
   },
@@ -7557,6 +7557,132 @@
     "at": "CRGP-2575",
     "num": 2575,
     "fp": "7a0d31e0ec3cd6d4c6ef9edf017b7cca60af3bd5"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_waiting_snapshot\tport-r1": {
+   "path": "harness.py#layer_waiting_snapshot",
+   "verdict": "ported",
+   "note": "r4/layer_print.rs, matched with Python (aspect groups, grouped exits, waiting rules, word exits)",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.6001608,
+   "inventory": {
+    "harness.py#layer_waiting_snapshot": "bcc2e439a7d608c95cc03d01f05330584989b8a7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#script_gap_note\tport-r1": {
+   "path": "harness.py#script_gap_note",
+   "verdict": "ported",
+   "note": "r4/layer_print.rs, matched with Python",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.6316593,
+   "inventory": {
+    "harness.py#script_gap_note": "10fe108df2dfc1001ded9e24cf100bd9efa882f2"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_fan_out\tport-r1": {
+   "path": "harness.py#layer_fan_out",
+   "verdict": "partial",
+   "note": "r4/layer_print.rs; untested (print_case and skills later r4)",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.664065,
+   "inventory": {
+    "harness.py#layer_fan_out": "6967589f4374813b5d93559f71fe1cc6154e639a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layered_skill_rules\tport-r1": {
+   "path": "harness.py#layered_skill_rules",
+   "verdict": "partial",
+   "note": "r4/layer_print.rs; untested (layer_skills_active waits on skills_all)",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.6950436,
+   "inventory": {
+    "harness.py#layered_skill_rules": "0cb64d08d52dbc5b022b9df642126e308599ad95"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#execute_rule_go\tport-r1": {
+   "path": "harness.py#execute_rule_go",
+   "verdict": "partial",
+   "note": "r4/layer_print.rs; snap is a WaitingSnapshot struct; untested",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.7263026,
+   "inventory": {
+    "harness.py#execute_rule_go": "8455f216639a03cb18b1489b67263b715fec7b6c"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
+   },
+   "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
+  },
+  "harness.py#layer_rule_go\tport-r1": {
+   "path": "harness.py#layer_rule_go",
+   "verdict": "partial",
+   "note": "r4/layer_print.rs; untested",
+   "session": "port-r1",
+   "script": "CRG-2585",
+   "time": 1797738762.7588391,
+   "inventory": {
+    "harness.py#layer_rule_go": "794487ff340fd50b03bf745488a5dce1568ec1d7"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine",
+    "exit": 0,
+    "at": "CRG-2585",
+    "num": 2585,
+    "fp": "a676471bfc2f799981eb4b9adf7b6144afb320b0"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-26514) to Rust"
   }
