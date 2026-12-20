@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/library.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/library.rs
 //! harness.py L23272-23540: the [TAGS CHECK] line, the footer's library lines, @KB tags, the knowledge footer rules and @KB search.
 
 use super::kb_facts::kb_library;
@@ -419,6 +419,9 @@ mod tests {
 
     #[test]
     fn kb_rank_and_tags_check_match_python() {
+        // Comment (constraint): the knowledge folder env and the cached tag list are process-wide (see suite_ports::library_tags)
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::engine::r4::tags::_TAG_REGISTRY.lock().unwrap().clear();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let kdir = format!("{}/knowledge", root);
         #[allow(unused_unsafe)]

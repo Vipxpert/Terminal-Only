@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/skills.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/skills.rs
 //! harness.py L23542-23806: playbooks, the skill layers and switches, SKILL.md frontmatter, skill hashes, the owner's approvals, the quality check and the list of skills a project sees.
 
 use super::layered::py_str;
@@ -377,6 +377,8 @@ mod tests {
 
     #[test]
     fn skills_match_python() {
+        // Comment (constraint): the knowledge folder env and the cached tag list are process-wide (see suite_ports::library_tags)
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join("r4_skills");
         let _ = std::fs::remove_dir_all(&base);
         let w = |p: &str, t: &str| {

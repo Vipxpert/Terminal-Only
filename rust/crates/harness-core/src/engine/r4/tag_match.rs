@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/tag_match.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/tag_match.rs
 //! harness.py L23122-23270: tag file patterns, a word to its official tag, a session's tags, an entry's tags, the library matcher and the tags proposed for a session.
 
 use super::kb_facts::kb_library;
@@ -296,6 +296,9 @@ mod tests {
 
     #[test]
     fn tag_matching_matches_python() {
+        // Comment (constraint): LLM_HARNESS_KNOWLEDGE and the cached tag list are process-wide; suite_ports::library_tags points them at other folders, so every test that reads them holds the shared lock and rereads the list
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::engine::r4::tags::_TAG_REGISTRY.lock().unwrap().clear();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let kdir = format!("{}/knowledge", root);
         #[allow(unused_unsafe)]
