@@ -14,6 +14,15 @@ pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
 
 // r1
+pub fn git_init(ident: Option<&str>) { unimplemented!("PORT-STUB r1 git_init") }
+/// What park_tokens set aside (truthy when something was).
+pub fn park_tokens(incoming: &[String]) -> Value { unimplemented!("PORT-STUB r1 park_tokens") }
+pub fn unpark_tokens(parked: &Value, moved: bool) -> String { unimplemented!("PORT-STUB r1 unpark_tokens") }
+/// Why the repository cannot do `what` now, or ''.
+pub fn repo_guard(what: &str, clean: Option<bool>, alone: Option<bool>) -> String { unimplemented!("PORT-STUB r1 repo_guard") }
+/// (ahead, behind) for a 'a...b' range.
+pub fn count_pair(spec: &str) -> (i64, i64) { unimplemented!("PORT-STUB r1 count_pair") }
+pub fn run_git_network(args: &[&str], timeout: Option<f64>, quiet: Option<bool>) -> (i32, String, String) { unimplemented!("PORT-STUB r1 run_git_network") }
 pub fn glob_files(pattern: &str) -> Vec<String> { unimplemented!("PORT-STUB r1 glob_files") }
 pub fn carry_state(src: &str, with_state: bool) { unimplemented!("PORT-STUB r1 carry_state") }
 pub static TXT_OLD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 TXT_OLD"));

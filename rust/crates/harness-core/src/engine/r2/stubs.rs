@@ -79,7 +79,7 @@ pub fn pygments_install() -> String { unimplemented!("PORT-STUB pygments_install
 pub fn ask_line(prompt: &str) -> Option<String> { unimplemented!("PORT-STUB ask_line (harness.py 24750)") }
 
 // r4 (swarm)
-pub fn trust_for(session: &str) -> serde_json::Value { unimplemented!("PORT-STUB r4 trust_for") }
+pub use crate::engine::r3::trust_for;
 pub static CONFORMANCE_HOSTS: LazyLock<std::collections::BTreeMap<String, Vec<String>>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CONFORMANCE_HOSTS"));
 pub static CODEX_LEAN: LazyLock<Vec<String>> = LazyLock::new(|| unimplemented!("PORT-STUB r4 CODEX_LEAN"));
 pub fn codex_mcp_ids() -> Vec<String> { unimplemented!("PORT-STUB r4 codex_mcp_ids") }

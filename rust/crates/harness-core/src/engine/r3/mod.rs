@@ -63,3 +63,5 @@ pub mod opsexpand;
 pub use opsexpand::*;
 pub mod trustbits;
 pub use trustbits::*;
+pub mod trustgit;
+pub use trustgit::*;
