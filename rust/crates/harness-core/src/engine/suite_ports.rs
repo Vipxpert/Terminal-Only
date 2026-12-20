@@ -1064,6 +1064,68 @@ fn unfinished_tail() {
     assert_eq!(nogit, "", "outside git mode it gets nothing");
 }
 
+/// tests/install_guard_test.py: an update of the harness folder waits only for trusted work that is really unreviewed (changed files or commits since trust began), and says so in three short lines
+#[test]
+fn install_guard() {
+    use crate::engine::r4b::install::{install_blocked, install_refusal};
+    use crate::engine::common::{normcase, sha256_hex};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let base = std::env::temp_dir().join(format!("harness-install-guard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (home, src) = (base.join("home"), base.join("src"));
+    std::fs::create_dir_all(&home).unwrap();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::set_var("LLM_HARNESS_HOME", &home) };
+    let git = |a: &[&str]| String::from_utf8_lossy(&std::process::Command::new("git").arg("-C").arg(&src).args(a).output().unwrap().stdout).trim().to_string();
+    std::process::Command::new("git").args(["init", "-q", "-b", "main"]).arg(&src).output().unwrap();
+    git(&["config", "user.email", "t@x"]);
+    git(&["config", "user.name", "t"]);
+    std::fs::write(src.join("harness.py"), "# v1\n").unwrap();
+    std::fs::write(src.join("mine.txt"), "mine\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "v1"]);
+    std::fs::write(src.join("mine.txt"), "mine, changed before trust\n").unwrap();
+    std::fs::create_dir_all(src.join(".llm_harness")).unwrap();
+    std::fs::write(src.join(".llm_harness").join("tokens.json"), "{}\n").unwrap();
+    let base_sha = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "-qc", "trust/s-1"]);
+    let digest = sha256_hex(&std::fs::read(src.join("mine.txt")).unwrap());
+    let cp = serde_json::json!({"branch": "trust/s-1", "base_branch": "main", "base_sha": base_sha, "dirty": {"mine.txt": digest}});
+    let srcs = src.to_string_lossy().into_owned();
+    let key = normcase(&std::fs::canonicalize(&src).unwrap().to_string_lossy());
+    let put = |rec: serde_json::Value| std::fs::write(home.join("trust.json"), serde_json::json!({ key.clone(): rec }).to_string()).unwrap();
+    std::env::set_current_dir(&src).unwrap();
+    put(serde_json::json!({"checkpoint": cp}));
+    let empty = install_blocked(&srcs);
+    let notes_before = crate::engine::r1::consts::WORKSPACE_NOTES_DIR.read().unwrap().clone();
+    *crate::engine::r1::consts::WORKSPACE_NOTES_DIR.write().unwrap() = base.join("memory-elsewhere").to_string_lossy().into_owned();
+    let elsewhere = install_blocked(&srcs);
+    put(serde_json::json!({"session": "s", "until": null, "checkpoint": cp}));
+    let trusted_idle = install_blocked(&srcs);
+    std::fs::write(src.join("harness.py"), "# v1\n# chat edit\n").unwrap();
+    let edited = install_blocked(&srcs);
+    git(&["commit", "-qam", "chat work"]);
+    let committed = install_blocked(&srcs);
+    let refusal = install_refusal(&srcs).unwrap_or_default();
+    let mut gone = cp.clone();
+    gone["branch"] = serde_json::json!("trust/gone");
+    put(serde_json::json!({"checkpoint": gone}));
+    let branch_gone = install_blocked(&srcs);
+    *crate::engine::r1::consts::WORKSPACE_NOTES_DIR.write().unwrap() = notes_before;
+    std::env::set_current_dir(&back).unwrap();
+    #[allow(unused_unsafe)]
+    unsafe { std::env::remove_var("LLM_HARNESS_HOME") };
+    assert_eq!(empty, None, "an empty checkpoint, with only the user's own earlier change and the memory files, does not block");
+    assert_eq!(elsewhere, None, "the folder's .llm_harness files still do not count when the memory is kept elsewhere");
+    assert_eq!(trusted_idle, None, "a chat trusted right now that has done nothing yet does not block");
+    assert!(edited.as_deref().is_some_and(|w| w.contains("harness.py") && !w.contains("mine.txt")), "a file changed since trust began blocks, named: {edited:?}");
+    assert!(committed.as_deref().is_some_and(|w| w.contains("1 commit(s) on trust/s-1")), "a commit on the checkpoint branch blocks: {committed:?}");
+    let lines: Vec<&str> = refusal.split('\n').collect();
+    assert!(refusal.contains("[NOT UPDATED]") && lines.last().is_some_and(|l| l.contains("--trust review")) && lines.len() == 3 && lines.iter().all(|l| l.len() < 220), "the refusal is a few short lines that hand the review command: {refusal}");
+    assert_eq!(branch_gone, None, "a checkpoint whose branch is gone with no uncommitted changes does not block");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
