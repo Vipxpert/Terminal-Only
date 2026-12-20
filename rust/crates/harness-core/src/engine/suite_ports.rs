@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/suite_ports.rs
+// /llm_harness/rust/crates/harness-core/src/engine/suite_ports.rs
 //! The checks of the Python suites that import harness.py in-process (tests/<name>_test.py), ported to the Rust functions they test, so they keep guarding the engine once harness.py is gone; each test names its suite.
 
 use crate::engine::r1::io::{decode_payload, PAYLOAD_WARNINGS};
@@ -11,7 +11,7 @@ use crate::engine::r4b::cases::{case_index, case_signals, l1_cases};
 use std::sync::Mutex;
 
 /// The suites share the engine's globals (the workspace, the warnings list), so they run one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
+pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
 
 fn rules_text() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).expect("workflow_commands.txt beside the repository root")

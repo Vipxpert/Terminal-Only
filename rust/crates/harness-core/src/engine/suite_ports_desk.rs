@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/suite_ports_desk.rs
+// /llm_harness/rust/crates/harness-core/src/engine/suite_ports_desk.rs
 //! In-process checks of the desk Python suites (`tests/desk_*_test.py`) ported to Rust unit tests so they continue
 //! guarding the engine once `harness.py` is absent (`sh tools/rust_suite.sh --strict desk_`).
 
@@ -54,7 +54,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
-static SERIAL: Mutex<()> = Mutex::new(());
+// Comment (constraint): tests in suite_ports and here both change process-wide env vars (LLM_HARNESS_HOME and the like) and cargo runs the modules' tests in parallel, so each module having its own lock let them clobber each other's home (event_log and desk_dedupe failed together); every suite port module takes the one lock in suite_ports
+use super::suite_ports::SERIAL;
 
 fn fresh_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("harness-desk-{tag}-{}", std::process::id()));
