@@ -7,7 +7,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 // r3 pending
-pub fn host_cli_path(name: &str) -> Option<String> { unimplemented!("PORT-STUB r3 host_cli_path") }
+/// Free bytes on the system drive, or None when unknown.
+pub fn docker_disk_free() -> Option<f64> { unimplemented!("PORT-STUB r3 docker_disk_free") }
 pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PORT-STUB r3 agy_allow_harness") }
 pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
 pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
@@ -43,6 +44,10 @@ pub static RUN_FAILED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 pub fn upstream_ref() -> (i32, String, String) { unimplemented!("PORT-STUB r1 upstream_ref") }
 
 // r4
+pub fn conformance_path() -> String { unimplemented!("PORT-STUB r4 conformance_path") }
+/// The conformance record of one host: {"verdict", "version", ...}.
+pub fn conformance_host(host: &str, template: &[String]) -> Value { unimplemented!("PORT-STUB r4 conformance_host") }
+pub fn install_source() -> String { unimplemented!("PORT-STUB r4 install_source") }
 pub static PUSH_PENDING: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
 pub fn push_after_keep() -> bool { unimplemented!("PORT-STUB r4 push_after_keep") }
 pub fn install_after_keep() { unimplemented!("PORT-STUB r4 install_after_keep") }
