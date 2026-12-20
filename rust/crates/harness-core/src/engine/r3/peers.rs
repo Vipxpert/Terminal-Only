@@ -79,7 +79,7 @@ fn peers_doc() -> Value {
 
 /// User terminal command: harness.py --peer <alias> <workspace_path> | list | remove <alias>.
 pub fn peer_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--peer").unwrap_or(0);
     let rest: Vec<&String> = args[i + 1..].iter().filter(|a| !a.starts_with("--")).collect();
     if rest.is_empty() || rest[0].to_lowercase() == "list" {

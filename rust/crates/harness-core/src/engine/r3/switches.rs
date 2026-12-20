@@ -90,7 +90,7 @@ pub fn compact_on() -> bool {
 
 /// The word after a user switch flag ('' when none), and the workspace error; prints the usage and returns None when either is wrong.
 fn switch_word(flag: &str, words: &[&str], usage: &str) -> Option<String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let word = args.get(i + 1).filter(|a| !a.starts_with("--")).map(|a| a.to_lowercase()).unwrap_or_default();
     let word = match (flag, word.as_str()) {

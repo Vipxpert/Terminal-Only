@@ -42,7 +42,7 @@ pub fn desk_cli() {
     for k in DESK_AGENT_ENV {
         std::env::remove_var(k);
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--desk").unwrap_or(0);
     let session = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
     let err = enter_workspace(arg_value("--workspace"));
@@ -340,7 +340,7 @@ impl WatchTrack {
 
 /// harness.py --workspace <leader's project> --swarm-watch [<worker>] [--once]: shows each harness script the worker starts, the harness's answer when it ends and its host's own output, under a pinned label and above a pinned status row; with no worker named it follows every worker of the project in one window. Read-only.
 pub fn swarm_watch_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--swarm-watch").unwrap_or(0);
     let name = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
     let err = enter_workspace(arg_value("--workspace"));

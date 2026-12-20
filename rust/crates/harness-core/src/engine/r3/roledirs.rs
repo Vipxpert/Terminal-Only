@@ -138,7 +138,7 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
 
 /// User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>.
 pub fn session_role_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--session-role").unwrap_or(0);
     let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
     let err = enter_workspace(arg_value("--workspace"));
@@ -250,7 +250,7 @@ pub fn steward_directive(p: &Value) {
 
 /// User-only command: --merge <from_session> <into_session>.
 pub fn merge_session_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--merge").unwrap_or(0);
     let src = args.get(i + 1).map(|a| clean(a)).unwrap_or_default();
     let dst = args.get(i + 2).map(|a| clean(a)).unwrap_or_default();

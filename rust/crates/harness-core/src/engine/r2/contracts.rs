@@ -168,7 +168,7 @@ pub fn contract_directive(p: &Value) -> Result<(), String> {
 
 /// User-only command: harness.py --workspace <folder> --contract-close <id> closes any contract, whoever set it; a script can never run it.
 pub fn contract_close_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--contract-close").unwrap_or(0);
     let cid = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default().to_uppercase();
     let err = enter_workspace(arg_value("--workspace"));

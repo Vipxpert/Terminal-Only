@@ -28,3 +28,5 @@ pub mod install;
 pub use install::*;
 pub mod home;
 pub use home::*;
+pub mod menus;
+pub use menus::*;

@@ -263,7 +263,7 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
 
 /// User-only command: harness.py --workspace <folder> --grant|--revoke <session> <path or glob>.
 pub fn grant_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let flag = if args.iter().any(|a| a == "--revoke") { "--revoke" } else { "--grant" };
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();

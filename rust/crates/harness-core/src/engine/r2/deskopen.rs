@@ -138,7 +138,7 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
         return None;
     }
     // Comment (decision): inside Antigravity's Windows sandbox, Explorer COM and wt fail and CREATE_BREAKAWAY_FROM_JOB is denied, so spawning a console here flashes and dies when harness.py exits (2026-12-16); the outside-sandbox PreInvocation hook (--new-turn) opens the desk tab instead
-    if env_is("LLM_HARNESS_AGENT", "antigravity") && !std::env::args().skip(1).any(|a| a == "--new-turn") {
+    if env_is("LLM_HARNESS_AGENT", "antigravity") && !crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).any(|a| a == "--new-turn") {
         return None;
     }
     // Comment (workaround): Python runs [sys.executable, harness.py, ...]; the Rust harness is its own executable

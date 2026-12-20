@@ -572,3 +572,15 @@ pub fn py_repr(s: &str) -> String {
     out.push(q);
     out
 }
+
+/// sys.argv while run_cli_as has put a command's arguments in place for a call (None: the process's own).
+pub static SYS_ARGV: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// sys.argv: the arguments run_cli_as put in place, else the process's own.
+// Comment (workaround): Python's menu reassigns sys.argv around a CLI call (run_cli_as); a Rust process cannot change its own arguments, so every CLI reads them through this
+pub fn sys_argv() -> Vec<String> {
+    if let Some(v) = SYS_ARGV.lock().unwrap().clone() {
+        return v;
+    }
+    std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect()
+}

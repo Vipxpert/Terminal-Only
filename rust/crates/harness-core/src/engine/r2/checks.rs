@@ -137,7 +137,7 @@ pub fn run_project_checks(changed: &[String], status: &mut Value, rolled: &[Stri
 
 /// User-only command: harness.py --workspace <folder> --check [<.ext> <command...> | <.ext> --clear].
 pub fn check_cli() -> Result<(), String> {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let after: Vec<String> = argv.iter().skip(argv.iter().position(|a| a == "--check").map(|i| i + 1).unwrap_or(argv.len())).cloned().collect();
     let mut rest: Vec<String> = vec![];
     let mut k = 0;
@@ -192,7 +192,7 @@ pub fn check_cli() -> Result<(), String> {
 
 /// User-only command: harness.py --workspace <folder> --link <session> <chat address>.
 pub fn link_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--link").unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();
     let link = args.get(i + 2).cloned().unwrap_or_default();

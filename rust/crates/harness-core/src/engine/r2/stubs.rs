@@ -52,9 +52,8 @@ pub fn tags_text(tags: &serde_json::Value) -> String { unimplemented!("PORT-STUB
 pub fn session_tags_set(rec: &mut serde_json::Value, words: &serde_json::Value) -> Vec<String> { unimplemented!("PORT-STUB r4 session_tags_set") }
 
 pub fn enter_workspace(path: Option<String>) -> String { unimplemented!("PORT-STUB r4 enter_workspace") }
-pub fn arg_value(name: &str) -> Option<String> { unimplemented!("PORT-STUB r4 arg_value") }
-pub fn session_unfinished(n: &str, r: &serde_json::Value, t: &serde_json::Value, changes: bool) -> (Vec<String>, Vec<String>) { unimplemented!("PORT-STUB r4 session_unfinished") }
-pub fn continue_in(r: &serde_json::Value) -> String { unimplemented!("PORT-STUB r4 continue_in") }
+pub use crate::engine::r4b::menus::arg_value;
+pub use crate::engine::r4b::menus::{continue_in, session_unfinished};
 
 // r1 (more)
 pub const ACTIVE_S: f64 = 15.0 * 60.0;
@@ -71,7 +70,7 @@ pub use crate::engine::r3::session_role;
 // r2 pending
 pub fn footer_rules_print(rids: &[&str]) { unimplemented!("PORT-STUB r1 footer_rules_print") }
 pub use crate::engine::r3::agent_turn_path;
-pub fn tell_chat(session: &str, text: &str) { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
+pub fn tell_chat(session: &str, text: &str) -> bool { unimplemented!("PORT-STUB r1 tell_chat (harness.py 2750)") }
 pub use crate::engine::r3::copy_to_clipboard;
 pub use crate::engine::r3::pygments_ready;
 /// The error text, or "" when the install worked (Python returned a falsy value).

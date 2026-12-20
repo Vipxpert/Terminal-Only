@@ -348,7 +348,7 @@ pub fn print_tag(name: &str) {
 
 /// Host-hook / user command: harness.py --workspace <folder> --compacted [<session>] [<reason>].
 pub fn compacted_cli() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--compacted").unwrap_or(0);
     let mut rest: Vec<String> = vec![];
     let mut j = i + 1;

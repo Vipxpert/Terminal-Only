@@ -341,7 +341,7 @@ pub fn swarm_hosts_setup(hosts: Option<&[String]>, recheck: bool) -> Map<String,
 
 /// User-only command: harness.py --swarm-hosts [<host> ...] [--recheck].
 pub fn swarm_hosts_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--swarm-hosts").unwrap_or(0);
     let hosts: Vec<String> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect();
     if hosts.iter().any(|h| !CONFORMANCE_HOSTS.contains_key(h)) {

@@ -337,7 +337,7 @@ pub static LAUNCH_WATCH: AtomicBool = AtomicBool::new(false);
 /// The launcher's entry (run.cmd, run.sh): opens the menu, or with --install-only brings this install up to date. Returns the exit code.
 // Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
 pub fn launch_cli() -> i32 {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let only = argv.iter().any(|a| a == "--install-only");
     let rest: Vec<String> = argv.iter().filter(|a| !["--launch", "--install-only"].contains(&a.as_str())).cloned().collect();
     let target = dirname(&SELF_PATH);

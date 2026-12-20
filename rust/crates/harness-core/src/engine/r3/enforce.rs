@@ -300,7 +300,7 @@ pub fn enforce_brake(p: &mut Value) -> Result<(), String> {
 
 /// User-only commands: --release <session> ends a session and frees its scope; --unbrake <session> lifts a brake on it.
 pub fn session_cli(flag: &str) -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let sess = args.get(i + 1).cloned().unwrap_or_default();
     let err = enter_workspace(arg_value("--workspace"));

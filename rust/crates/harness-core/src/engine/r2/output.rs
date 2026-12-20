@@ -37,7 +37,7 @@ pub fn experimental_context() -> bool {
 
 /// User-only command: harness.py --experimental-context [on | off].
 pub fn experimental_context_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--experimental-context").unwrap_or(0);
     let word = if args.len() > i + 1 && !args[i + 1].starts_with("--") { args[i + 1].to_lowercase() } else { String::new() };
     if !matches!(word.as_str(), "" | "on" | "off") {

@@ -6,9 +6,11 @@ pub use crate::engine::r3::stubs::*;
 use serde_json::Value;
 
 // r4b pending
-pub fn menu_cli() -> i32 { unimplemented!("PORT-STUB r4b menu_cli") }
 
 // r1
+pub fn git_status_report() { unimplemented!("PORT-STUB r1 git_status_report") }
+/// sys.stdout = OutputTee(real) around f, restored after (harness.py 6525)
+pub fn with_output_tee(f: &dyn Fn()) { unimplemented!("PORT-STUB r1 OutputTee") }
 pub static VERSION: &str = "3.21";
 pub fn run_repo_ops(ops: &[Value]) -> bool { unimplemented!("PORT-STUB r1 run_repo_ops") }
 /// OutputTee.parts.append(text) when sys.stdout is the tee (harness.py 6525)
@@ -21,6 +23,8 @@ pub static SENT_HSEND: std::sync::LazyLock<String> = std::sync::LazyLock::new(||
 pub static DIRECTIVES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| unimplemented!("PORT-STUB r1 DIRECTIVES"));
 
 // r4 (harness.py 19908-24106)
+pub fn mode_label() -> String { unimplemented!("PORT-STUB r4 mode_label") }
+pub fn print_workspace_notes(query: Option<&str>) { unimplemented!("PORT-STUB r4 print_workspace_notes") }
 pub fn brief_reason(conds: &[String]) -> String { unimplemented!("PORT-STUB r4 brief_reason") }
 pub fn print_kb(words: &str) { unimplemented!("PORT-STUB r4 print_kb") }
 pub fn print_playbook(name: &str) { unimplemented!("PORT-STUB r4 print_playbook") }

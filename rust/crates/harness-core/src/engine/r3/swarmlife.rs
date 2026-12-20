@@ -479,7 +479,7 @@ pub fn session_surgery_chat(hid: &str, name: Option<&str>, now_t: Option<f64>) -
 
 /// User-only command: harness.py --session-surgery [off | shadow | on | report].
 pub fn session_surgery_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--session-surgery").unwrap_or(0);
     let word = args.get(i + 1).filter(|a| !a.starts_with("--")).map(|a| a.to_lowercase()).unwrap_or_default();
     if word == "report" {

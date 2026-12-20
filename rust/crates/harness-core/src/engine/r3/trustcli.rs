@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 fn args_after(flag: &str) -> Vec<String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == flag).unwrap_or(0);
     let (mut rest, mut j) = (vec![], i + 1);
     while j < args.len() {
@@ -342,6 +342,6 @@ mod tests {
     #[test]
     fn trustcli_bits() {
         let a = args_after("--never-given-r3");
-        assert!(a.len() <= std::env::args().count());
+        assert!(a.len() <= crate::engine::r2::pyutil::sys_argv().into_iter().count());
     }
 }

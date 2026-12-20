@@ -48,7 +48,7 @@ pub fn conformance_path() -> String { unimplemented!("PORT-STUB r4 conformance_p
 pub fn conformance_host(host: &str, template: &[String]) -> Value { unimplemented!("PORT-STUB r4 conformance_host") }
 pub use crate::engine::r4b::install::{install_after_keep, install_source, push_after_keep, PUSH_PENDING};
 /// Runs a user command function as if its flag and words were on the command line.
-pub fn run_cli_as(cli: fn(), flag: &str, words: &[String]) { unimplemented!("PORT-STUB r4 run_cli_as") }
+pub use crate::engine::r4b::menus::run_cli_as;
 pub fn trust_record() -> Value { unimplemented!("PORT-STUB r4 trust_record") }
 /// (the note's text as shown, or None while its condition does not hold; why it fired, or '').
 pub fn note_view(note: &Value) -> (Option<String>, String) { unimplemented!("PORT-STUB r4 note_view") }

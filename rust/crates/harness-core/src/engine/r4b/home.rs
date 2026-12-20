@@ -229,7 +229,7 @@ pub fn pipeline_adapter_cli() {
         reply = String::from_utf8_lossy(&b).into_owned();
     }
     let chat = arg_value("--chat").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
-    let approve = std::env::args().skip(1).any(|a| a == "--approve") || arg_value("--changes").unwrap_or_else(|| "ask".into()).trim().to_lowercase() == "run";
+    let approve = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).any(|a| a == "--approve") || arg_value("--changes").unwrap_or_else(|| "ask".into()).trim().to_lowercase() == "run";
     let answer = |d: Value| println!("{}", dumps(&d, None, false));
     let scripts = pipeline_adapter_scripts(&reply);
     if scripts.is_empty() {

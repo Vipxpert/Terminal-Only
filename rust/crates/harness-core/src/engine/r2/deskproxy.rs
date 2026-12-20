@@ -63,7 +63,7 @@ pub fn desk_tab_alive(rec: &Value) -> bool {
     let fresh_beat = has(rec, "beat") && now() - py_float(vget(rec, "beat")) < 20.0;
     // Comment (decision): inside Antigravity's Windows sandbox, tasklist cannot see host PIDs outside the sandbox, so pid_alive returns False even for a live desk tab (2026-12-16); a fresh <20s heartbeat proves the outside-sandbox tab is alive
     if !pid_alive(py_int(vget(rec, "pid"))) {
-        return fresh_beat && std::env::var("LLM_HARNESS_AGENT").map(|v| v == "antigravity").unwrap_or(false) && !std::env::args().skip(1).any(|a| a == "--new-turn");
+        return fresh_beat && std::env::var("LLM_HARNESS_AGENT").map(|v| v == "antigravity").unwrap_or(false) && !crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).any(|a| a == "--new-turn");
     }
     !has(rec, "beat") || fresh_beat
 }
