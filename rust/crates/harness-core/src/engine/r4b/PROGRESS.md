@@ -1,0 +1,11 @@
+# r4b progress (harness.py 24107-26514), worker port-r2 (readme-intro PM-048)
+
+Read this first after a restart. Test: `cargo test --manifest-path rust/Cargo.toml -p harness-core --offline -j 2 engine::r`.
+
+Layout: r4b/stubs.rs re-exports r3's stand-ins (and through them r2's) and adds r4b-pending and r1 / r4 ones; modules import `super::stubs::*`, `crate::engine::r3::*`, `crate::engine::r2::*` and pyutil. When an r4b function that r2 or r3 stubs gets ported, that stub becomes `pub use crate::engine::r4b::<name>;`. engine/mod.rs has `pub mod r4b; pub use r4b::*;`.
+
+Range note: port-r1 keeps r4 to L24106 and PM-048 gave this range from L24132; l1_cases, case_signals and case_index (L24107-24131) sat in that gap, so they are ported here; drop them at merge if port-r1 ported them too.
+Merge note: the binary still calls engine::r4::main (a placeholder); point it at engine::r4b::main once main is ported here.
+
+Done:
+- 24107-24303 l1_cases, case_signals (file-order Vec), case_index, SYNTAX_LINE_DIRECTIVES, working_set_get, card_entries (print_card captured; the command-part split's lookahead by hand), help_lines, print_named_syntax, print_case, cases_auto_open, print_help (cases.rs); next: 24304 print_card
