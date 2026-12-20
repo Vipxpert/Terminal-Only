@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 // r3 pending
-pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
 pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
 
 // r1

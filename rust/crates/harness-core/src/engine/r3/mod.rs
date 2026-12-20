@@ -75,3 +75,5 @@ pub mod hostsetup;
 pub use hostsetup::*;
 pub mod extras;
 pub use extras::*;
+pub mod trustui;
+pub use trustui::*;
