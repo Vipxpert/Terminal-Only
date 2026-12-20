@@ -144,7 +144,7 @@ pub fn home_lock() -> Box<dyn std::any::Any> {
 
 // Comment: harness.py L21973 (r4); -> the error text, '' on success
 pub fn enter_workspace(_path: Option<&str>) -> String {
-    unimplemented!("PORT-STUB r4 enter_workspace")
+    crate::engine::r4::workspace::enter_workspace(_path)
 }
 
 // Comment: harness.py L25804 (r4)

@@ -2,8 +2,8 @@
 //! Functions, constants and globals of other ranges that r4 calls before they are ported (docs/port-engine.md rule 5); r1's
 //! stand-ins are reused so a global such as CURRENT_SESSION stays one object. The leader removes these when the ranges merge.
 
-pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, enter_workspace, host_session_id, print, scope_path_covers, sessions_path, state_lock, CURRENT_SESSION, INSPECT_DIR};
-pub(crate) use super::rule_ops::{install_stale, layer_brief_reason, layer_signal_reason};
+pub(crate) use crate::engine::r1::stubs::{agent_mode, arg_value, host_session_id, print, scope_path_covers, sessions_path, state_lock, CURRENT_SESSION, INSPECT_DIR};
+pub(crate) use super::rule_ops::{install_stale, layer_brief_reason, layer_signal_reason}; pub(crate) use super::workspace::enter_workspace;
 
 // Comment: harness.py L15888 (r3)
 pub fn working_set_add(_kind: &str, _names: &[String]) {
@@ -297,4 +297,92 @@ pub fn skills_all() -> (Vec<Value>, Value) {
 // Comment: harness.py L23796 (r4, not ported yet); where a tag came from -> its tags
 pub fn skill_tags(_r: &Value) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
     unimplemented!("PORT-STUB r4 skill_tags")
+}
+
+// Comment: harness.py L15785-L16000 (r3) globals the footer reads: L1_REFRESH is False, True or the reason string; PROOF_TITLE None or the script title
+pub static L1_REFRESH: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Bool(false));
+pub static PING_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static PROOF_TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+// Comment: harness.py L19466 (r3), copied so the footer compiles; drop at merge
+pub const TRUST_FOOTER: &[&str] = &["TRUST NOT CARRIED OVER", "NOT TRUSTED", "CHECKPOINT", "TRUSTED BY THE USER"];
+
+// Comment: harness.py L15790 (r3)
+pub fn compact_max_turns() -> i64 {
+    unimplemented!("PORT-STUB r3 compact_max_turns")
+}
+
+// Comment: harness.py L15798 (r3); (anchor, compact turns, host-hook compaction reason)
+pub fn session_l1_anchor(_state: Option<&Value>, _rotate: bool, _bump_turn: bool, _pop_compacted: bool) -> (String, i64, String) {
+    unimplemented!("PORT-STUB r3 session_l1_anchor")
+}
+
+// Comment: harness.py L15910 (r3)
+pub fn restore_line(_anchor: &str) {
+    unimplemented!("PORT-STUB r3 restore_line")
+}
+
+// Comment: harness.py L16003 (r3); (mode, host, known)
+pub fn compact_mode_info() -> (String, String, bool) {
+    unimplemented!("PORT-STUB r3 compact_mode_info")
+}
+
+// Comment: harness.py L16026 (r3); keyword arguments as (key, value), a Null value drops the key
+pub fn proof_store(_kw: &[(&str, Value)]) {
+    unimplemented!("PORT-STUB r3 proof_store")
+}
+
+// Comment: harness.py L16123 (r3)
+pub fn steward_on() -> bool {
+    unimplemented!("PORT-STUB r3 steward_on")
+}
+
+// Comment: harness.py L16151 (r3)
+pub fn step_on() -> bool {
+    unimplemented!("PORT-STUB r3 step_on")
+}
+
+// Comment: harness.py L16447 (r3); [(name, limits, definition)]
+pub fn l1_roles(_rules_text: Option<&str>) -> Vec<(String, String, String)> {
+    unimplemented!("PORT-STUB r3 l1_roles")
+}
+
+// Comment: harness.py L16664 (r3); lower-case tags like [l1-debug]
+pub fn role_without(_role: &str, _roles: &[(String, String, String)]) -> std::collections::BTreeSet<String> {
+    unimplemented!("PORT-STUB r3 role_without")
+}
+
+// Comment: harness.py L16705 (r3)
+pub fn role_rule(_rec: &Value, _roles: &[(String, String, String)], _reg: Option<&Value>, _name: Option<&str>) -> String {
+    unimplemented!("PORT-STUB r3 role_rule")
+}
+
+// Comment: harness.py L17803 (r3)
+pub fn print_goal(_state: Option<&Value>) {
+    unimplemented!("PORT-STUB r3 print_goal")
+}
+
+// Comment: harness.py L17848 (r3)
+pub fn print_footer_notes(_hide_pinned: bool, _only_fired: bool) {
+    unimplemented!("PORT-STUB r3 print_footer_notes")
+}
+
+// Comment: harness.py L23306 (r4, not ported yet); true when the session has tags
+pub fn library_hint() -> bool {
+    unimplemented!("PORT-STUB r4 library_hint")
+}
+
+// Comment: harness.py L23443 (r4, not ported yet)
+pub fn kb_hint() {
+    unimplemented!("PORT-STUB r4 kb_hint")
+}
+
+// Comment: harness.py L24712 (r4, not ported yet)
+pub fn projects_path() -> String {
+    unimplemented!("PORT-STUB r4 projects_path")
+}
+
+// Comment: harness.py L24728 (r4, not ported yet)
+pub fn record_project(_path: &str) {
+    unimplemented!("PORT-STUB r4 record_project")
 }

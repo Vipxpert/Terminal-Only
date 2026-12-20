@@ -17,6 +17,10 @@ pub mod rule_ops;
 pub use rule_ops::*;
 pub mod layer_print;
 pub use layer_print::*;
+pub mod footer_body;
+pub use footer_body::*;
+pub mod workspace;
+pub use workspace::*;
 pub mod cases;
 pub use cases::*;
 
