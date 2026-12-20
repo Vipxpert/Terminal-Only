@@ -944,6 +944,88 @@ fn checkpoint_return_switch() {
     assert!(mode_net && net_at == "trust/a" && fm == "false", "on a network drive a mode-only change stops mode tracking and switches: {net_at} {fm}");
 }
 
+/// tests/runs_prune_test.py: only the newest RUNS_KEEP numbered runs stay, and a flood of side runs never pushes them out
+#[test]
+fn runs_prune() {
+    use crate::engine::r2::state::{runs_dir, RUNS_KEEP};
+    use crate::engine::r3::opsexpand::save_run;
+    use crate::engine::r4::workspace::enter_workspace;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let ws = std::env::temp_dir().join(format!("harness-runs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let err = enter_workspace(Some(&ws.to_string_lossy()));
+    let names = || {
+        let mut v: Vec<String> = std::fs::read_dir(runs_dir()).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    };
+    let numbered = |v: &[String]| v.iter().filter(|f| f.len() > 6 && f[..6].chars().all(|c| c.is_ascii_digit())).cloned().collect::<Vec<_>>();
+    let last = RUNS_KEEP + 2;
+    for n in 1..=last {
+        save_run(&serde_json::json!({"side": false, "num": n, "id": format!("C-{n}")}), &format!("script {n}"), "out");
+    }
+    let first = numbered(&names());
+    for i in 0..RUNS_KEEP + 10 {
+        save_run(&serde_json::json!({"side": true, "id": format!("S-{i}")}), &format!("side script {i}"), "out");
+    }
+    save_run(&serde_json::json!({"side": false, "num": last + 1, "id": format!("C-{}", last + 1)}), &format!("script {}", last + 1), "out");
+    let all = names();
+    let after = numbered(&all);
+    let side = all.len() - after.len();
+    std::env::set_current_dir(&back).unwrap();
+    assert!(err.is_empty() && first.len() == RUNS_KEEP && first[0].starts_with("000003"), "only the newest RUNS_KEEP numbered runs are kept: {err} {:?}", first.first());
+    assert!(after.len() == RUNS_KEEP && after.last().is_some_and(|l| l.starts_with(&format!("{:06}", last + 1))), "a flood of side runs never pushes the numbered runs out: {:?}", after.last());
+    assert!(side <= RUNS_KEEP, "side runs are bounded too: {side}");
+}
+
+/// tests/verdict_clear_test.py: '@VERDICTS clear <words>' drops only this chat's matching verdicts; bare clear drops the rest of this chat's; no session clears nothing
+#[test]
+fn verdict_clear() {
+    use crate::engine::r1::search::verdicts_path;
+    use crate::engine::r1::verdicts::list_verdicts;
+    use crate::engine::r2::CURRENT_SESSION;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    let ws = std::env::temp_dir().join(format!("vclr-ws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(ws.join(".llm_harness")).unwrap();
+    std::env::set_current_dir(&ws).unwrap();
+    *crate::engine::r1::consts::WORKSPACE_NOTES_DIR.write().unwrap() = ".llm_harness".into();
+    let v = serde_json::json!({"verdicts": {
+        "a.py\ta": {"path": "a.py", "verdict": "ok", "note": "", "session": "a", "aim": "Desk resize fix"},
+        "b.py\ta": {"path": "b.py", "verdict": "ok", "note": "desk", "session": "a", "aim": "Other work"},
+        "c.py\ta": {"path": "c.py", "verdict": "ok", "note": "", "session": "a", "aim": "Verdict labels"},
+        "a.py\tb": {"path": "a.py", "verdict": "ok", "note": "", "session": "b", "aim": "Desk resize fix"},
+    }});
+    std::fs::write(verdicts_path(), v.to_string()).unwrap();
+    let left = || {
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(verdicts_path()).unwrap()).unwrap();
+        let mut k: Vec<String> = j["verdicts"].as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    *CURRENT_SESSION.lock().unwrap() = Some("a".into());
+    list_verdicts("find desk");
+    let found = left().len();
+    list_verdicts("clear desk");
+    let after_words = left();
+    list_verdicts("clear nothing-like-this");
+    let after_none = left();
+    list_verdicts("clear");
+    let after_bare = left();
+    *CURRENT_SESSION.lock().unwrap() = None;
+    list_verdicts("clear");
+    let after_nosession = left();
+    std::env::set_current_dir(&back).unwrap();
+    assert_eq!(found, 4, "find changes nothing");
+    assert_eq!(after_words, vec!["a.py\tb", "c.py\ta"], "clear <words> drops this chat's verdicts whose aim or note holds them");
+    assert_eq!(after_none, after_words, "words that match nothing change nothing");
+    assert_eq!(after_bare, vec!["a.py\tb"], "bare clear drops the rest of this chat's, never another chat's");
+    assert_eq!(after_nosession, vec!["a.py\tb"], "with no session nothing is cleared");
+}
+
 /// tests/token_label_test.py
 #[test]
 fn token_label() {
