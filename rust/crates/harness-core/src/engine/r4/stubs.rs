@@ -280,19 +280,11 @@ pub(crate) use crate::engine::r1::stubs::home_dir;
 // Comment: harness.py L22921 (r4, not ported yet): the knowledge library read once per run; move this global there when that section is ported
 pub(crate) use super::kb_facts::_KB_LIBRARY;
 
-// Comment: harness.py L23658 (r4, not ported yet); [0] is the approval
-pub fn skill_state(_r: &Value) -> (Value, Value) {
-    unimplemented!("PORT-STUB r4 skill_state")
-}
+pub(crate) use super::skills::{skill_state, skill_tags, skills_all};
 
-// Comment: harness.py L23748 (r4, not ported yet); [0] is the list of skills found
-pub fn skills_all() -> (Vec<Value>, Value) {
-    unimplemented!("PORT-STUB r4 skills_all")
-}
-
-// Comment: harness.py L23796 (r4, not ported yet); where a tag came from -> its tags
-pub fn skill_tags(_r: &Value) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-    unimplemented!("PORT-STUB r4 skill_tags")
+// Comment: harness.py L8524 (r2)
+pub fn print_sessions(_current: Option<&str>, _full: bool) {
+    unimplemented!("PORT-STUB r2 print_sessions")
 }
 
 // Comment: harness.py L15785-L16000 (r3) globals the footer reads: L1_REFRESH is False, True or the reason string; PROOF_TITLE None or the script title

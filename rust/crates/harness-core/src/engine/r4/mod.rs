@@ -41,6 +41,12 @@ pub mod tag_match;
 pub use tag_match::*;
 pub mod library;
 pub use library::*;
+pub mod skills;
+pub use skills::*;
+pub mod skills_ui;
+pub use skills_ui::*;
+pub mod skills_cli;
+pub use skills_cli::*;
 pub mod cases;
 pub use cases::*;
 
