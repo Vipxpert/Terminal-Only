@@ -70,12 +70,20 @@ pub fn record_project(path: &str) {
 
 #[cfg(test)]
 pub static TEST_ASK_LINE_INPUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub type AskLineFnHook = Box<dyn FnMut(&str) -> Option<String> + Send>;
+#[cfg(test)]
+pub static TEST_ASK_LINE_FN: std::sync::Mutex<Option<AskLineFnHook>> = std::sync::Mutex::new(None);
 
 /// One line typed at the menu, or None at the end of the input, so a scripted run ends cleanly.
 // Comment (workaround): Ctrl+C is not caught as KeyboardInterrupt here; it ends the process as Rust's default does
 pub fn ask_line(prompt: &str) -> Option<String> {
     write_out(prompt);
     let _ = std::io::stdout().flush();
+    #[cfg(test)]
+    if let Some(f) = TEST_ASK_LINE_FN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(prompt);
+    }
     #[cfg(test)]
     if let Some(ans) = TEST_ASK_LINE_INPUT.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let ans = ans.trim_end_matches(['\n', '\r']).to_string();
@@ -278,6 +286,10 @@ pub fn pipeline_adapter_cli() {
 }
 
 pub static UNREACHABLE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+#[cfg(test)]
+pub type IsDirHook = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+#[cfg(test)]
+pub static TEST_IS_DIR: std::sync::Mutex<Option<IsDirHook>> = std::sync::Mutex::new(None);
 
 /// [(path, Some(true/false), or None when the check gave no answer within `wait` seconds)], each folder checked on its own thread.
 pub fn dirs_reachable(paths: &[String], wait: Option<f64>) -> Vec<(String, Option<bool>)> {
@@ -285,12 +297,19 @@ pub fn dirs_reachable(paths: &[String], wait: Option<f64>) -> Vec<(String, Optio
     let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
     let end = now() + wait;
     let mut pending = 0;
+    #[cfg(test)]
+    let dir_hook = TEST_IS_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for p in paths {
         if UNREACHABLE.lock().unwrap().contains(p) {
             continue;
         }
         let (tx, p) = (tx.clone(), p.clone());
+        #[cfg(test)]
+        let h = dir_hook.clone();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            let r = match h { Some(f) => f(&p), None => Path::new(&p).is_dir() };
+            #[cfg(not(test))]
             let r = Path::new(&p).is_dir();
             let _ = tx.send((p, r));
         });

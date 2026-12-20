@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/menus.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/menus.rs
 // harness.py 24904-25303: the run.cmd / run.sh menu (pages, projects, sessions, unfinished work, chat URLs, the handshake, status, the allowlist, settings, trust, a project's screen), run_cli_as, and the handshake itself; arg_value (harness.py 25804) is here too, beside run_cli_as, since both go through sys_argv.
 
 use super::stubs::*;
@@ -71,17 +71,17 @@ pub fn menu_projects() -> Option<String> {
         known.sort_by(|a, b| py_float(vget(&b.1, "last_used")).partial_cmp(&py_float(vget(&a.1, "last_used"))).unwrap_or(std::cmp::Ordering::Equal));
         menu_page(&format!("v{VERSION} | projects"), &if known.is_empty() { "no projects yet".to_string() } else { format!("{} project(s)", known.len()) }, "");
         if !notice.is_empty() {
-            println!("  {notice}\n");
+            crate::engine::common::print(&format!("  {notice}\n"));
             notice.clear();
         }
-        println!("{}", paint("  PROJECTS", "1;36"));
+        crate::engine::common::print(&paint("  PROJECTS", "1;36"));
         if !known.is_empty() {
             for (i, (p, r)) in known.iter().enumerate() {
                 let warn = if reach_of(p) == Some(true) { String::new() } else { format!("   {}", paint("[not reachable right now: a network, sleeping or removed drive?]", "33")) };
-                println!("  {} {}  {}{}", paint(&format!("{:2})", i + 1), "1;36"), p, paint(&format!("(last used {})", ago_text(py_float(vget(r, "last_used")))), "2"), warn);
+                crate::engine::common::print(&format!("  {} {}  {}{}", paint(&format!("{:2})", i + 1), "1;36"), p, paint(&format!("(last used {})", ago_text(py_float(vget(r, "last_used")))), "2"), warn));
             }
         } else {
-            println!("{}", paint("  no project used yet: paste a project folder path to start", "2"));
+            crate::engine::common::print(&paint("  no project used yet: paste a project folder path to start", "2"));
         }
         println!("\n{}", paint("  ACTIONS", "1;35"));
         println!("  {} paste a project folder path", paint(" p)", "1;33"));
@@ -117,7 +117,7 @@ pub fn menu_projects() -> Option<String> {
             let pick = known[ans.parse::<usize>().unwrap() - 1].0.clone();
             if dirs_reachable(&[pick.clone()], None)[0].1 != Some(true) {
                 let msg = format!("{pick} does not answer right now (its drive may be disconnected or asleep); connect it and choose it again");
-                println!("  {}", paint(&msg, "33"));
+                crate::engine::common::print(&format!("  {}", paint(&msg, "33")));
                 notice = paint(&msg, "33");
                 continue;
             }
