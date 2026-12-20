@@ -11672,6 +11672,227 @@
     "none": "no @RUN since its last edit (S-2704)"
    },
    "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_shipped\tport-r2": {
+   "path": "harness.py#install_shipped",
+   "verdict": "ported",
+   "note": "engine/r4b/install.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759214.860737,
+   "inventory": {
+    "harness.py#install_shipped": "59a514a30633debd5a5fc5f00fdb02014e9a9670"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_changes\tport-r2": {
+   "path": "harness.py#install_changes",
+   "verdict": "ported",
+   "note": "engine/r4b/install.rs, unit tested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759214.8981795,
+   "inventory": {
+    "harness.py#install_changes": "4060390387bd4aea67ac6003642b7e71105a428e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#checkpoint_unreviewed\tport-r2": {
+   "path": "harness.py#checkpoint_unreviewed",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759214.9371357,
+   "inventory": {
+    "harness.py#checkpoint_unreviewed": "b53cc287b41d1a39bebd60a7c1d77d2c63ba9420"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_blocked\tport-r2": {
+   "path": "harness.py#install_blocked",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759214.9778006,
+   "inventory": {
+    "harness.py#install_blocked": "345fad4de42b400f6ee96209b0015e745d6c26cf"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_refusal\tport-r2": {
+   "path": "harness.py#install_refusal",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.016043,
+   "inventory": {
+    "harness.py#install_refusal": "8a277dfb8454c6ebccfe14bdf7eccac825f30699"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_source\tport-r2": {
+   "path": "harness.py#install_source",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested (SELF_PATH stub)",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.052782,
+   "inventory": {
+    "harness.py#install_source": "9c268ce04aa56e4cd07c495c1f0d44c5270352d1"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_run\tport-r2": {
+   "path": "harness.py#install_run",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.088912,
+   "inventory": {
+    "harness.py#install_run": "eda49282810cc55f371a9912cc2147d24483139a"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#update_install\tport-r2": {
+   "path": "harness.py#update_install",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested; --trust review runs the Rust binary itself",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.124788,
+   "inventory": {
+    "harness.py#update_install": "3766e95041975d3feb64805d7c7f482e8fb1144e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#install_after_keep\tport-r2": {
+   "path": "harness.py#install_after_keep",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.1630845,
+   "inventory": {
+    "harness.py#install_after_keep": "eab71242b3740ec76d9f449b47d541cc4d8da125"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#push_after_keep\tport-r2": {
+   "path": "harness.py#push_after_keep",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested; installed harness.py started with python on PATH",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.1995275,
+   "inventory": {
+    "harness.py#push_after_keep": "0b504457fcc2b22536e41c0a15840b39f69053ce"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#push_kept_cli\tport-r2": {
+   "path": "harness.py#push_kept_cli",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; untested (OutputTee stubs)",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.2357857,
+   "inventory": {
+    "harness.py#push_kept_cli": "bf82728d22ba8f6e76c56bfc35e6b4db14830110"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#launch_cli\tport-r2": {
+   "path": "harness.py#launch_cli",
+   "verdict": "partial",
+   "note": "engine/r4b/install.rs; no faulthandler stack dump",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.2752826,
+   "inventory": {
+    "harness.py#launch_cli": "e475948d8bcd4c85f323d2b32d636921085ea22f"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
+  },
+  "harness.py#home_dir\tport-r2": {
+   "path": "harness.py#home_dir",
+   "verdict": "ported",
+   "note": "engine/r4b/install.rs",
+   "session": "port-r2",
+   "script": "S-2711",
+   "time": 1797759215.3113554,
+   "inventory": {
+    "harness.py#home_dir": "19a061721165784c035f464c09f3e4599a967ff4"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "none": "no @RUN since its last edit (S-2711)"
+   },
+   "aim": "port harness.py lines 13264-19907 (r3) and 24132-26514 (r4b) to Rust"
   }
  },
  "campaigns": {
