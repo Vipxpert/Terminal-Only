@@ -12,6 +12,8 @@ pub fn agy_allow_harness(dirs: &[String]) -> Option<String> { unimplemented!("PO
 pub fn sandbox_start(image: &str) -> Option<String> { unimplemented!("PORT-STUB r3 sandbox_start") }
 pub fn sandbox_name() -> String { unimplemented!("PORT-STUB r3 sandbox_name") }
 pub fn ready_command(args: &str) -> String { unimplemented!("PORT-STUB r3 ready_command") }
+pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) { unimplemented!("PORT-STUB r3 checkpoint_act") }
+pub fn trust_cli() { unimplemented!("PORT-STUB r3 trust_cli") }
 
 // r1
 pub fn git_init(ident: Option<&str>) { unimplemented!("PORT-STUB r1 git_init") }
@@ -46,6 +48,10 @@ pub fn docker_installed() -> bool { unimplemented!("PORT-STUB r3 docker_installe
 pub fn docker_run(args: &[&str], timeout: f64) -> (i32, String) { unimplemented!("PORT-STUB r3 docker_run") }
 
 // r4
+pub static PUSH_PENDING: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+pub fn push_after_keep() -> bool { unimplemented!("PORT-STUB r4 push_after_keep") }
+/// Runs a user command function as if its flag and words were on the command line.
+pub fn run_cli_as(cli: fn(), flag: &str, words: &[String]) { unimplemented!("PORT-STUB r4 run_cli_as") }
 pub fn trust_record() -> Value { unimplemented!("PORT-STUB r4 trust_record") }
 /// (the note's text as shown, or None while its condition does not hold; why it fired, or '').
 pub fn note_view(note: &Value) -> (Option<String>, String) { unimplemented!("PORT-STUB r4 note_view") }

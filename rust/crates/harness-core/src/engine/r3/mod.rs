@@ -65,3 +65,5 @@ pub mod trustbits;
 pub use trustbits::*;
 pub mod trustgit;
 pub use trustgit::*;
+pub mod review;
+pub use review::*;
