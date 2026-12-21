@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(install): rebuild stale Rust binaries (`bin/llm_harness` and `bin/llm_harness_engine`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.sh --install-only` even when Python files are unchanged.
+
 - fix(install): rebuild stale Rust binaries (`llm_harness.exe` and `llm_harness_engine.exe`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.cmd --install-only` even when Python files are unchanged.
 
 - fix(cli): route `--merge-tokens` through `engine::r4b::merges::merge_tokens_text` so `account`, `machine`, `last_tok`, `last_chars`, and `last_session` fields are preserved (matching `harness.py`), and align `card_bits` / `git_cache_and_constants` tests with the Rust-only `work_mode` and `@GIT_COMPARE` additions.
