@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/git.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/git.rs
 //! harness.py L2211-2405 (Stage: Git, first part): run_git with the footer's read cache, @GIT_INIT, @GIT_STATUS, and
 //! setting tokens.json aside around a fast-forward.
 
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
-pub const GIT_READS: &[&str] = &["rev-parse", "rev-list", "status", "for-each-ref", "remote", "config", "symbolic-ref", "worktree", "log", "diff", "ls-files", "check-ignore", "merge-base", "show-ref"];
+pub const GIT_READS: &[&str] = &["rev-parse", "rev-list", "status", "for-each-ref", "remote", "config", "symbolic-ref", "worktree", "log", "diff", "ls-files", "check-ignore", "merge-base", "merge-tree", "show-ref"];
 
 pub const UPSTREAM: &str = "@{u}";
 
@@ -191,6 +191,174 @@ fn mtime(p: &str) -> Option<f64> {
     std::fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
 }
 
+/// @GIT_COMPARE [<refA> [<refB>]]: read-only comparison of two refs (merge base, ahead/behind, overlapping files, --stat, and merge-tree trial).
+pub fn git_compare_report(arg: &str) {
+    print("\n=== GIT COMPARE ===");
+    if gv(&MODE) != "git" {
+        print("  no-git workspace: there is no repository to compare.");
+        return;
+    }
+    let toks: Vec<&str> = arg.split_whitespace().collect();
+    let (left, right) = match toks.as_slice() {
+        [] => {
+            let (rc, up, _) = upstream_ref();
+            if rc != 0 {
+                print("  [COMPARE REFUSED] no refs given and this branch has no upstream.");
+                return;
+            }
+            ("HEAD".to_string(), up.trim().to_string())
+        }
+        [r] => ("HEAD".to_string(), (*r).to_string()),
+        [a, b] => ((*a).to_string(), (*b).to_string()),
+        _ => {
+            print("  [COMPARE REFUSED] expected '@GIT_COMPARE [<refA> [<refB>]]'.");
+            return;
+        }
+    };
+    for r in [&left, &right] {
+        if run_git(&["rev-parse", "--verify", "-q", &format!("{r}^{{commit}}")]).0 != 0 {
+            print(&format!("  [COMPARE REFUSED] unknown commit or ref: {r}"));
+            return;
+        }
+    }
+    print(&format!("  Refs: {left} vs {right}"));
+    let (cnt_rc, cnt_out, _) = run_git(&["rev-list", "--left-right", "--count", &format!("{left}...{right}")]);
+    let parts: Vec<&str> = cnt_out.split_whitespace().collect();
+    if cnt_rc == 0 && parts.len() == 2 {
+        print(&format!("  Commits: {left} ahead {}, {right} ahead {}", parts[0], parts[1]));
+    }
+    let (mb_rc, mb_out, _) = run_git(&["merge-base", &left, &right]);
+    let mb = mb_out.trim().to_string();
+    if mb_rc == 0 && !mb.is_empty() {
+        let mb_short = run_git(&["rev-parse", "--short", &mb]).1.trim().to_string();
+        print(&format!("  Merge base: {}", if mb_short.is_empty() { &mb } else { &mb_short }));
+        let l_files: std::collections::BTreeSet<String> = py_splitlines(&run_git(&["diff", "--name-only", &mb, &left]).1)
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+            .collect();
+        let r_files: std::collections::BTreeSet<String> = py_splitlines(&run_git(&["diff", "--name-only", &mb, &right]).1)
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+            .collect();
+        let overlap: Vec<String> = l_files.intersection(&r_files).cloned().collect();
+        print(&format!("  Changed files: {left} = {}, {right} = {}, overlap = {}", l_files.len(), r_files.len(), overlap.len()));
+        if !overlap.is_empty() {
+            let shown: Vec<&str> = overlap.iter().take(40).map(String::as_str).collect();
+            let more = if overlap.len() > 40 { format!(" (+{} more)", overlap.len() - 40) } else { String::new() };
+            print(&format!("  Overlapping: {}{more}", shown.join(", ")));
+            for side in [left.as_str(), right.as_str()] {
+                let mut cmd: Vec<&str> = vec!["diff", "--stat", &mb, side, "--"];
+                cmd.extend(shown.iter().copied());
+                let (_, stat, _) = run_git(&cmd);
+                let slines = py_splitlines(&stat);
+                if !slines.is_empty() {
+                    print(&format!("  --- diff --stat {mb_short}..{side} (overlap) ---"));
+                    for l in slines.iter().take(45) {
+                        print(&format!("    {l}"));
+                    }
+                }
+            }
+        }
+    } else {
+        print("  Merge base: none (unrelated histories)");
+    }
+    let (mt_rc, mt_out, mt_err) = run_git(&["merge-tree", "--write-tree", "--name-only", &left, &right]);
+    if mt_rc == 0 {
+        print("  Trial merge: clean (0 conflicts)");
+    } else {
+        let mlines = py_splitlines(&mt_out);
+        let first_is_oid = mlines.first().map_or(false, |s| s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit()));
+        if first_is_oid {
+            let conflicts: Vec<&str> = mlines.iter().skip(1).take_while(|l| !l.trim().is_empty()).map(String::as_str).collect();
+            if conflicts.is_empty() {
+                print("  Trial merge: conflicts reported (check merge-tree output)");
+            } else {
+                print(&format!("  Trial merge: CONFLICTS in {} file(s): {}", conflicts.len(), conflicts.join(", ")));
+            }
+        } else {
+            let msg = if mt_err.trim().is_empty() { mt_out.trim() } else { mt_err.trim() };
+            let last = msg.lines().last().unwrap_or("merge-tree failed");
+            print(&format!("  Trial merge: unavailable ({last})"));
+        }
+    }
+}
+
+/// @GIT_CONFLICTS: read-only printout of unmerged files and conflict blocks with 2 lines of context.
+pub fn git_conflicts_report() {
+    print("\n=== GIT CONFLICTS ===");
+    if gv(&MODE) != "git" {
+        print("  no-git workspace: there is no repository to inspect.");
+        return;
+    }
+    let unmerged: Vec<String> = py_splitlines(&run_git(&["diff", "--name-only", "--diff-filter=U"]).1)
+        .into_iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+        .collect();
+    if unmerged.is_empty() {
+        print("  No unmerged files.");
+        return;
+    }
+    print(&format!("  Unmerged files ({}): {}", unmerged.len(), unmerged.join(", ")));
+    for path in unmerged {
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                print(&format!("  --- {path}: unreadable ({e}) ---"));
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<String> = py_splitlines(&text);
+        let mut ranges: Vec<(usize, usize)> = vec![];
+        let mut open: Option<usize> = None;
+        for (idx, ln) in lines.iter().enumerate() {
+            if ln.starts_with("<<<<<<<") {
+                open = Some(idx);
+            } else if ln.starts_with(">>>>>>>") {
+                if let Some(s) = open.take() {
+                    ranges.push((s.saturating_sub(2), (idx + 2).min(lines.len().saturating_sub(1))));
+                }
+            }
+        }
+        if let Some(s) = open {
+            ranges.push((s.saturating_sub(2), lines.len().saturating_sub(1)));
+        }
+        let mut merged: Vec<(usize, usize)> = vec![];
+        for (s, e) in ranges {
+            if let Some(last) = merged.last_mut().filter(|(_, pe)| s <= *pe + 1) {
+                if e > last.1 {
+                    last.1 = e;
+                }
+            } else {
+                merged.push((s, e));
+            }
+        }
+        print(&format!("\n  --- {path} ({} conflict block(s)) ---", merged.len()));
+        if merged.is_empty() {
+            print("    (no conflict markers found; file may be a delete/modify or binary conflict)");
+            continue;
+        }
+        let mut printed = 0usize;
+        for (s, e) in merged {
+            for (idx, ln) in lines.iter().enumerate().take(e + 1).skip(s) {
+                if printed >= 240 {
+                    print(&format!("    ... (truncated at 240 lines; @PROBE /{path})"));
+                    break;
+                }
+                print(&format!("    {:>5}: {}", idx + 1, ln));
+                printed += 1;
+            }
+            if printed >= 240 {
+                break;
+            }
+            print("    ---");
+        }
+    }
+}
+
 pub fn git_status_report() {
     print("\n=== GIT STATUS ===");
     if gv(&MODE) != "git" {
@@ -333,7 +501,28 @@ mod tests {
             let out = child.wait_with_output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let want: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(json!([GITIGNORE_DEFAULT, GITATTRIBUTES_DEFAULT, MEMORY_FILES, GIT_READS, COMMIT_TYPES, REPO_KINDS, ACTIVE_S, UPSTREAM]), want);
+            let want_arr = want.as_array().unwrap();
+            // Comment (decision): harness.py is frozen (N035); assert Rust-only !.llm_harness/git.json (single-state work_mode) and merge-tree (GIT_COMPARE) explicitly, then normalize them before comparing against Python.
+            assert!(GITIGNORE_DEFAULT.contains("!.llm_harness/git.json\n"));
+            assert!(GIT_READS.contains(&"merge-tree"));
+            let want_gi = want_arr[0].as_str().unwrap_or("");
+            let got_gi = if want_gi.contains("!.llm_harness/git.json") {
+                GITIGNORE_DEFAULT.to_string()
+            } else {
+                GITIGNORE_DEFAULT.replace("!.llm_harness/git.json\n", "")
+            };
+            let want_has_mt = want_arr[3].as_array().map_or(false, |a| a.iter().any(|x| x.as_str() == Some("merge-tree")));
+            let got_reads: Vec<&str> = if want_has_mt {
+                GIT_READS.to_vec()
+            } else {
+                GIT_READS.iter().copied().filter(|x| *x != "merge-tree").collect()
+            };
+            let got = json!([got_gi, GITATTRIBUTES_DEFAULT, MEMORY_FILES, got_reads, COMMIT_TYPES, REPO_KINDS, ACTIVE_S, UPSTREAM]);
+            let got_arr = got.as_array().unwrap();
+            assert_eq!(got_arr.len(), want_arr.len());
+            for i in 0..want_arr.len() {
+                assert_eq!(got_arr[i], want_arr[i], "constant slot {i} mismatch:\n  got:  {}\n  want: {}", got_arr[i], want_arr[i]);
+            }
         }
         let v = run_git(&["--version"]);
         if v.0 == 127 {

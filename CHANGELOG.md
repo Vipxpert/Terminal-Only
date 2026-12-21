@@ -4,6 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(install): rebuild stale Rust binaries (`llm_harness.exe` and `llm_harness_engine.exe`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.cmd --install-only` even when Python files are unchanged.
+
+- fix(cli): route `--merge-tokens` through `engine::r4b::merges::merge_tokens_text` so `account`, `machine`, `last_tok`, `last_chars`, and `last_session` fields are preserved (matching `harness.py`), and align `card_bits` / `git_cache_and_constants` tests with the Rust-only `work_mode` and `@GIT_COMPARE` additions.
+
+- feat(git): add read-only `@GIT_COMPARE [<refA> [<refB>]]` (merge base, ahead/behind counts, overlapping files, `--stat` diff, and `merge-tree` conflict preview) and `@GIT_CONFLICTS` (full unmerged conflict hunks with context), and add a section-aware `docs/backlog.md` merge driver (`llm-harness-backlog`).
+
 - fix(git): allow read-only `git merge-base` and `git merge-tree` in `@RUN`, order `@GIT_PULL` / `@GIT_MERGE` after preceding edits and deferred commits (before `@GIT_PUSH`), and add a `CHANGELOG.md` `## Unreleased` merge driver (`llm-harness-changelog`).
 
 - fix(policy): keep `work_mode` as single state in git-tracked `.llm_harness/git.json` (`!.llm_harness/git.json`, preserving `"version": 1` and extra policy keys across CLI, Web UI, and engine writes), drop `solo.json`/`LocalOverrides` dual state for `work_mode`, and keep only ephemeral `seen_commits` in local `solo.json`.

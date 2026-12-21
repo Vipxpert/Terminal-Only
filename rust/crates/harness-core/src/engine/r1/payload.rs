@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
-    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
+    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
 );
@@ -94,7 +94,7 @@ fn py_int(s: &str) -> i64 {
 pub fn parse_payload(txt: &str) -> Map<String, Value> {
     let mut p: Map<String, Value> = json!({"id": null, "num": null, "title": "", "workspace": null, "goal": null, "ops": [], "notes": [], "probes": [], "xrefs": [], "helps": [],
         "runs": [], "finds": [], "greps": [],
-        "list_dir": [], "list_rec": [], "undo": [], "git": [], "git_status": false, "git_init": false, "side": false, "session": null,
+        "list_dir": [], "list_rec": [], "undo": [], "git": [], "git_status": false, "git_compare": [], "git_conflicts": false, "git_init": false, "side": false, "session": null,
         "scope": null, "scope_end": false, "session_end": false, "session_aim": null, "msgs": [], "msg_acks": [], "wait_msgs": [], "ping": false, "brake_ack": false, "repeatable": false,
         "verdicts": [], "verdict_lists": [], "campaigns": [], "part": null, "warnings": []})
     .as_object()
@@ -612,6 +612,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 let nf = if !arg.is_empty() && arg.chars().all(|c| c.is_ascii_digit()) { py_int(&arg) } else { 0 };
                 push(&mut p, "git", json!({"kind": "fold", "n": nf}));
             }
+            "GIT_COMPARE" => push(&mut p, "git_compare", json!(arg)),
+            "GIT_CONFLICTS" => {
+                p.insert("git_conflicts".into(), json!(true));
+            }
             "GIT_BRANCH" => {
                 let m = GIT_BRANCH_RE.captures(&arg);
                 let name = m.as_ref().map_or(String::new(), |c| c[1].to_string());
@@ -776,6 +780,20 @@ mod tests {
         let mut got = Value::Object(parse_payload(&sample()));
         if let Some(Value::Array(a)) = got.get_mut("seen") {
             a.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
+        }
+        // Comment (decision): harness.py is frozen (N035); @GIT_COMPARE and @GIT_CONFLICTS exist in Rust only, so verify those additions explicitly and normalize them before checking parity against Python.
+        assert_eq!(got.get("git_compare"), Some(&json!([])));
+        assert_eq!(got.get("git_conflicts"), Some(&json!(false)));
+        if let Some(m) = got.as_object_mut() {
+            m.remove("git_compare");
+            m.remove("git_conflicts");
+            if let Some(Value::Array(ws)) = m.get_mut("warnings") {
+                for w in ws.iter_mut() {
+                    if let Value::String(s) = w {
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "");
+                    }
+                }
+            }
         }
         for (k, v) in want.as_object().unwrap() {
             assert_eq!(got.get(k), Some(v), "key {}", k);

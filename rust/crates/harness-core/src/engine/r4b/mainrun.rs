@@ -375,7 +375,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         for cmd in strs(vget(&p, "desk_runs")) {
             desk_run_cmd(&mut p, &cmd);
         }
-        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_init", "scope_end", "session_end", "msgs", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
+        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "git_init", "scope_end", "session_end", "msgs", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
         if !busy {
             return footer(&state);
         }
@@ -612,7 +612,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     *crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap() = vget(&p, "l1_refresh").as_str().unwrap_or("").to_string();
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
     CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);
-    let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));
+    let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));
     *PING_ONLY.lock().unwrap() = t(&p, "ping") && !busy;
     unsend_messages(&mut p)?;
     enforce_session_wait(&mut p)?;
@@ -825,6 +825,12 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     }
     if t(&p, "git_status") {
         git_status_report();
+    }
+    for cmp_arg in strs(vget(&p, "git_compare")) {
+        crate::engine::r1::git::git_compare_report(&cmp_arg);
+    }
+    if t(&p, "git_conflicts") {
+        crate::engine::r1::git::git_conflicts_report();
     }
     script_reads(p, raw_txt, shell, state, t_start, start)
 }

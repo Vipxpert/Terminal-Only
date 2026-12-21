@@ -325,7 +325,81 @@ pub fn merge_changelog_text(base: &str, ours: &str, theirs: &str) -> Result<Stri
     Ok(parts.join("\n\n") + "\n")
 }
 
-/// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes|changelog> <base> <ours> <theirs>. Returns the exit code.
+fn split_backlog(text: &str) -> Result<(String, Vec<(String, Vec<String>)>), String> {
+    let lines: Vec<&str> = splitlines(text);
+    if lines.iter().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+        return Err("conflict markers present in docs/backlog.md".to_string());
+    }
+    let first_sec = lines.iter().position(|l| l.starts_with("## ")).unwrap_or(lines.len());
+    let head = lines[..first_sec].join("\n").trim_end_matches('\n').to_string();
+    let mut sections: Vec<(String, Vec<String>)> = vec![];
+    let mut i = first_sec;
+    while i < lines.len() {
+        let heading = lines[i].trim_end().to_string();
+        if sections.iter().any(|(h, _)| h == &heading) {
+            return Err(format!("duplicate section heading in docs/backlog.md: {heading}"));
+        }
+        let mut j = i + 1;
+        while j < lines.len() && !lines[j].starts_with("## ") {
+            j += 1;
+        }
+        let entries = parse_bullet_entries(&lines[i + 1..j])
+            .ok_or_else(|| format!("unrecognized non-bullet line under '{heading}'"))?;
+        sections.push((heading, entries));
+        i = j;
+    }
+    Ok((head, sections))
+}
+
+/// Three-way section-aware merge of docs/backlog.md bullets; falls back to Err on conflict markers, duplicate headings, non-bullet lines, or dual header edits.
+pub fn merge_backlog_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let (b_head, b_secs) = if base.trim().is_empty() {
+        (String::new(), vec![])
+    } else {
+        split_backlog(base)?
+    };
+    let (o_head, o_secs) = split_backlog(ours)?;
+    let (t_head, t_secs) = split_backlog(theirs)?;
+    let head = if o_head == t_head || t_head == b_head {
+        o_head
+    } else if o_head == b_head {
+        t_head
+    } else {
+        return Err("both sides modified docs/backlog.md header above first section".to_string());
+    };
+    let b_map: std::collections::HashMap<&str, &[String]> = b_secs.iter().map(|(h, e)| (h.as_str(), e.as_slice())).collect();
+    let o_map: std::collections::HashMap<&str, &[String]> = o_secs.iter().map(|(h, e)| (h.as_str(), e.as_slice())).collect();
+    let t_map: std::collections::HashMap<&str, &[String]> = t_secs.iter().map(|(h, e)| (h.as_str(), e.as_slice())).collect();
+    let mut order: Vec<&str> = o_secs.iter().map(|(h, _)| h.as_str()).collect();
+    for (h, _) in &t_secs {
+        if !o_map.contains_key(h.as_str()) {
+            order.push(h.as_str());
+        }
+    }
+    let mut parts: Vec<String> = vec![];
+    if !head.is_empty() {
+        parts.push(head);
+    }
+    for h in order {
+        let b_e = b_map.get(h).copied().unwrap_or(&[]);
+        let o_e = o_map.get(h).copied().unwrap_or(&[]);
+        let t_e = t_map.get(h).copied().unwrap_or(&[]);
+        if (!o_map.contains_key(h) && b_map.contains_key(h) && t_e == b_e)
+            || (!t_map.contains_key(h) && b_map.contains_key(h) && o_e == b_e)
+        {
+            continue;
+        }
+        let merged = merge_bullet_lists(b_e, o_e, t_e);
+        if merged.is_empty() {
+            parts.push(h.to_string());
+        } else {
+            parts.push(format!("{h}\n\n{}", merged.join("\n")));
+        }
+    }
+    Ok(parts.join("\n\n") + "\n")
+}
+
+/// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes|changelog|backlog> <base> <ours> <theirs>. Returns the exit code.
 // Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
 pub fn merge_memory_cli(args: &[String]) -> i32 {
     let run = || -> Result<(), String> {
@@ -347,6 +421,7 @@ pub fn merge_memory_cli(args: &[String]) -> i32 {
             "tokens" => merge_tokens_text,
             "treehashes" => merge_tree_hashes_text,
             "changelog" => merge_changelog_text,
+            "backlog" => merge_backlog_text,
             _ => return Err(format!("'{kind}'")),
         };
         let merged = f(&texts[0], &texts[1], &texts[2])?;
@@ -361,7 +436,7 @@ pub fn merge_memory_cli(args: &[String]) -> i32 {
     }
 }
 
-pub const MERGE_DRIVERS: &[(&str, &str)] = &[("llm-harness-notes", "notes"), ("llm-harness-verdicts", "verdicts"), ("llm-harness-tokens", "tokens"), ("llm-harness-treehashes", "treehashes"), ("llm-harness-changelog", "changelog")];
+pub const MERGE_DRIVERS: &[(&str, &str)] = &[("llm-harness-notes", "notes"), ("llm-harness-verdicts", "verdicts"), ("llm-harness-tokens", "tokens"), ("llm-harness-treehashes", "treehashes"), ("llm-harness-changelog", "changelog"), ("llm-harness-backlog", "backlog")];
 
 /// True when .gitattributes names the harness's merge drivers.
 pub fn has_merge_rules() -> bool {
@@ -421,6 +496,48 @@ mod tests {
         assert_eq!(cl_m, "# Changelog\n\n## Unreleased\n\n- feat(o): ours\n\n- fix(t): theirs\n\n- fix(a): old\n\n## 1.0\n\n- init\n");
         assert!(merge_changelog_text(cl_b, &cl_o.replace("## 1.0", "## 1.1"), &cl_t.replace("## 1.0", "## 1.2")).is_err());
         assert!(merge_changelog_text(cl_b, "<<<<<<< HEAD\n## Unreleased\n", cl_t).is_err());
+        let bl_b = "# Backlog\n\nIntro line.\n\n## Unverified\n\n- shared\n\n## Gaps\n\n- g1\n\n## Old\n\n- gone\n";
+        let bl_o = "# Backlog\n\nIntro line.\n\n## Unverified\n\n- ours\n- shared\n\n## Gaps\n\n- g1\n\n## Old\n\n- gone\n";
+        let bl_t = "# Backlog\n\nIntro line.\n\n## Unverified\n\n- theirs\n- shared\n\n## Gaps\n\n- g1\n\n## Ideas\n\n- i1\n";
+        let bl_m = merge_backlog_text(bl_b, bl_o, bl_t).unwrap();
+        assert!(bl_m.contains("- ours\n- theirs\n- shared"), "got: {bl_m}");
+        assert!(bl_m.contains("## Ideas\n\n- i1"), "got: {bl_m}");
+        assert!(bl_m.contains("## Gaps\n\n- g1"), "got: {bl_m}");
+        assert!(!bl_m.contains("## Old"), "unchanged section deleted by theirs must be dropped: {bl_m}");
+        assert!(merge_backlog_text(bl_b, &bl_o.replace("Intro line.", "Intro A."), &bl_t.replace("Intro line.", "Intro B.")).is_err());
+        assert!(merge_backlog_text(bl_b, "## Unverified\n- a\n## Unverified\n- b\n", bl_t).is_err());
+        assert!(merge_backlog_text(bl_b, "<<<<<<< HEAD\n## Unverified\n", bl_t).is_err());
+        // Verify merge_memory_cli handles changelog and backlog end-to-end on temp files.
+        let tmp = std::env::temp_dir().join(format!("lh-merge-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let (fb, fo, ft) = (tmp.join("b.txt"), tmp.join("o.txt"), tmp.join("t.txt"));
+        std::fs::write(&fb, cl_b).unwrap();
+        std::fs::write(&fo, cl_o).unwrap();
+        std::fs::write(&ft, cl_t).unwrap();
+        assert_eq!(merge_memory_cli(&["changelog".into(), fb.display().to_string(), fo.display().to_string(), ft.display().to_string()]), 0);
+        assert_eq!(std::fs::read_to_string(&fo).unwrap(), cl_m);
+        std::fs::write(&fb, bl_b).unwrap();
+        std::fs::write(&fo, bl_o).unwrap();
+        std::fs::write(&ft, bl_t).unwrap();
+        assert_eq!(merge_memory_cli(&["backlog".into(), fb.display().to_string(), fo.display().to_string(), ft.display().to_string()]), 0);
+        let bl_cli = std::fs::read_to_string(&fo).unwrap();
+        assert!(bl_cli.contains("- ours\n- theirs\n- shared") && bl_cli.contains("## Ideas\n\n- i1") && !bl_cli.contains("## Old"), "got: {bl_cli}");
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(MERGE_DRIVERS.iter().any(|(n, k)| *n == "llm-harness-changelog" && *k == "changelog"));
+        assert!(MERGE_DRIVERS.iter().any(|(n, k)| *n == "llm-harness-backlog" && *k == "backlog"));
+        // Verify payload parsing and ordering metadata for Slice 2a/2b git directives.
+        let pp = crate::engine::r1::payload::parse_payload("@FILE /a.rs\n@HUNK TOP | x\n=== OLD ===\na\n=== NEW ===\nb\n=== END ===\n@RUN echo ok\n@GIT_COMMIT feat(a): b\n/a.rs\n@END_GIT_COMMIT\n@GIT_MERGE other\n@GIT_COMPARE origin/main HEAD\n@GIT_CONFLICTS\n");
+        let gits = pp.get("git").and_then(Value::as_array).unwrap();
+        assert_eq!(gits.len(), 2);
+        assert_eq!(gits[0]["kind"], json!("commit"));
+        assert_eq!(gits[0]["after_run"], json!(true));
+        assert_eq!(gits[1]["kind"], json!("merge"));
+        assert_eq!(gits[1]["after_commit"], json!(true));
+        assert_eq!(gits[1]["after_edit"], json!(true));
+        assert_eq!(gits[1]["after_run"], json!(true));
+        assert_eq!(pp.get("git_compare"), Some(&json!(["origin/main HEAD"])));
+        assert_eq!(pp.get("git_conflicts"), Some(&json!(true)));
         assert_eq!(merge_memory_cli(&["notes".to_string()]), 1);
     }
 }
