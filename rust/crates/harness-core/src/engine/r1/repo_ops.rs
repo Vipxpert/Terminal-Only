@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/repo_ops.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/repo_ops.rs
 //! harness.py run_repo_ops (L3345 on): @GIT_BRANCH, @GIT_WORKTREE, @GIT_TAG, @GIT_PUSH, @GIT_PULL, @GIT_MERGE and the
 //! other repository actions, each through repo_guard. Python's one long function is split into one function per
 //! action kind; each returns false where Python returns False (the script's later git steps do not run).
@@ -225,29 +225,100 @@ pub fn repo_op_tag(op: &Value, policy: &Value) -> bool {
 
 static PUSH_REJECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"rejected|non-fast-forward|fetch first").unwrap());
 
-/// @GIT_PUSH (the current branch) or @GIT_PUSH tag <name>: never forced, never a protected branch.
+/// The base branch recorded by this project's active trust checkpoint (e.g. a swarm integration branch), or empty.
+pub fn checkpoint_base_branch() -> String {
+    load_json(&trust_path(), json!({}))
+        .get(trust_key().as_str())
+        .and_then(|t| t.get("checkpoint"))
+        .and_then(|c| c.get("base_branch"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn valid_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(':')
+        && !name.contains("..")
+        && !name.chars().any(char::is_whitespace)
+}
+
+/// True when `what` names this project's checkpoint base branch (used to route trusted `@GIT_PUSH <branch>` to the desk).
+pub fn is_checkpoint_base_push(what: &str) -> bool {
+    let w = what.trim();
+    let base = checkpoint_base_branch();
+    !base.is_empty() && valid_branch_name(w) && w == base
+}
+
+/// Parsed target of `@GIT_PUSH [tag <name> | <branch>]`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PushTarget {
+    CurrentBranch,
+    NamedBranch(String),
+    Tag(String),
+}
+
+/// Parse `@GIT_PUSH` argument: empty for current branch, `tag <name>`, or the checkpoint's `base_branch`.
+pub fn parse_push_target(what: &str, current: &str, base_branch: &str) -> Result<PushTarget, String> {
+    let w = what.trim();
+    if w.is_empty() {
+        return Ok(PushTarget::CurrentBranch);
+    }
+    if w.to_lowercase().starts_with("tag ") {
+        let tag = w.chars().skip(4).collect::<String>().trim().to_string();
+        if !tag.is_empty() {
+            return Ok(PushTarget::Tag(tag));
+        }
+    }
+    if valid_branch_name(w) && (w == current || (!base_branch.is_empty() && w == base_branch)) {
+        return Ok(if w == current { PushTarget::CurrentBranch } else { PushTarget::NamedBranch(w.to_string()) });
+    }
+    Err("use '@GIT_PUSH' for the current branch, '@GIT_PUSH <branch>' for this chat's checkpoint base branch, or '@GIT_PUSH tag <name>' for one tag".into())
+}
+
+/// @GIT_PUSH (the current branch), @GIT_PUSH <checkpoint base_branch>, or @GIT_PUSH tag <name>: never forced, never a protected branch.
 pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     let what = op_str(op, "what").trim().to_string();
     let branch = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
-    let (rc_up, up, _) = upstream_ref();
+    let base_branch = checkpoint_base_branch();
+    let parsed = parse_push_target(&what, &branch, &base_branch);
+    let (tag, target_branch, is_named) = match &parsed {
+        Ok(PushTarget::Tag(t)) => (t.clone(), String::new(), false),
+        Ok(PushTarget::NamedBranch(b)) => (String::new(), b.clone(), true),
+        Ok(PushTarget::CurrentBranch) => (String::new(), branch.clone(), false),
+        Err(_) => (String::new(), String::new(), false),
+    };
+    let (rc_up, up, _) = if is_named {
+        let r = run_git(&["rev-parse", "--abbrev-ref", &format!("{}@{{u}}", target_branch)]);
+        (r.0, r.1.trim().to_string(), r.2)
+    } else {
+        upstream_ref()
+    };
     let remotes: Vec<String> = run_git(&["remote"]).1.split_whitespace().map(String::from).collect();
     let remote = if rc_up == 0 { up.split('/').next().unwrap_or("").to_string() } else if remotes.iter().any(|r| r == "origin") { "origin".to_string() } else if remotes.len() == 1 { remotes[0].clone() } else { String::new() };
-    let tag = if what.to_lowercase().starts_with("tag ") { what.chars().skip(4).collect::<String>().trim().to_string() } else { String::new() };
     let mut why = String::new();
-    if !what.is_empty() && tag.is_empty() {
-        why = "use '@GIT_PUSH' for the current branch, or '@GIT_PUSH tag <name>' for one tag".into();
+    if let Err(msg) = parsed {
+        why = msg;
     } else if remote.is_empty() {
         why = "there is no remote to push to (git remote add origin <url>)".into();
     } else if !tag.is_empty() {
         if !exists_ref(&format!("refs/tags/{}", tag)) {
             why = format!("there is no tag {} here; create it with @GIT_TAG first", tag);
         }
+    } else if is_named {
+        if !exists_ref(&format!("refs/heads/{}", target_branch)) {
+            why = format!("there is no local branch {} here", target_branch);
+        } else if policy.get("protected").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(target_branch.as_str()))) {
+            why = format!("{} is a protected branch (git.json): push a feature branch and merge it by pull request", target_branch);
+        }
     } else if branch == "HEAD" {
         why = "HEAD is detached; switch to a branch first".into();
     } else if policy.get("protected").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(branch.as_str()))) {
         why = format!("{} is a protected branch (git.json): push a feature branch and merge it by pull request", branch);
     }
-    if tag.is_empty() && why.is_empty() {
+    if tag.is_empty() && !is_named && why.is_empty() {
         let bm = session_branch_mismatch(&branch);
         if !bm.is_empty() {
             print(&format!("  [BRANCH MISMATCH] {}. Nothing was pushed -> switch back, use @GIT_WORKTREE add <branch>, or re-claim @SCOPE on '{}' if intentional.", bm, branch));
@@ -266,18 +337,21 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
         (vec!["push".into(), remote.clone(), format!("refs/tags/{}", tag)], format!("tag {} -> {}", tag, remote))
     } else {
         if rc_up == 0 {
-            ahead = lines(&run_git(&["log", "--oneline", "@{u}..HEAD"]).1);
+            let range = if is_named { format!("{}..{}", up, target_branch) } else { "@{u}..HEAD".to_string() };
+            ahead = lines(&run_git(&["log", "--oneline", &range]).1);
         }
         if rc_up == 0 && ahead.is_empty() {
-            print(&format!("  [PUSH] nothing to push: {} is level with {}", branch, up));
+            print(&format!("  [PUSH] nothing to push: {} is level with {}", target_branch, up));
             return true;
         }
         let mut a = vec!["push".to_string()];
         if rc_up != 0 {
             a.push("-u".into());
         }
-        a.extend([remote.clone(), branch.clone()]);
-        (a, format!("{} -> {}/{}", branch, remote, branch))
+        // Comment (invariant): for a named checkpoint base branch checked out nowhere, push the explicit head ref to avoid ambiguity with tags
+        let spec = if is_named { format!("refs/heads/{}:refs/heads/{}", target_branch, target_branch) } else { target_branch.clone() };
+        a.extend([remote.clone(), spec]);
+        (a, format!("{} -> {}/{}", target_branch, remote, target_branch))
     };
     offer_account_pin();
     announce_account();
@@ -288,7 +362,7 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     if rc == 0 {
         print(&format!("  [PUSHED] {}{}", shown, if ahead.is_empty() { String::new() } else { format!(" ({} commit(s): {})", ahead.len(), ahead.iter().take(6).map(|c| c.split_whitespace().next().unwrap_or("")).collect::<Vec<_>>().join(", ")) }));
         print("  -> published; take it back with a revert commit, never a forced push");
-        let what_ref = if tag.is_empty() { "HEAD".to_string() } else { format!("refs/tags/{}^{{commit}}", tag) };
+        let what_ref = if !tag.is_empty() { format!("refs/tags/{}^{{commit}}", tag) } else if is_named { format!("refs/heads/{}", target_branch) } else { "HEAD".to_string() };
         ci_wait(&remote, run_git(&["rev-parse", &what_ref]).1.trim());
         return true;
     }
@@ -695,5 +769,21 @@ mod tests {
         assert_eq!(last_or_code("", "", 3), "exit code 3");
         assert_eq!(last_or_code("a\nb", "x", 1), "b");
         assert!(MARKERS.is_match("x\n<<<<<<< HEAD\ny") && !MARKERS.is_match("<<<<<<<<"));
+    }
+
+    #[test]
+    fn parse_push_target_allows_only_current_tag_or_checkpoint_base() {
+        assert_eq!(parse_push_target("", "trust/s1", "swarm/lead/integrate"), Ok(PushTarget::CurrentBranch));
+        assert_eq!(parse_push_target("tag v1.2.3", "trust/s1", "swarm/lead/integrate"), Ok(PushTarget::Tag("v1.2.3".into())));
+        assert_eq!(parse_push_target("trust/s1", "trust/s1", "swarm/lead/integrate"), Ok(PushTarget::CurrentBranch));
+        assert_eq!(
+            parse_push_target("swarm/lead/integrate", "trust/s1", "swarm/lead/integrate"),
+            Ok(PushTarget::NamedBranch("swarm/lead/integrate".into()))
+        );
+        for bad in ["--force", "other-branch", "swarm/lead/integrate:main", "a..b", "a b", "tag "] {
+            let err = parse_push_target(bad, "trust/s1", "swarm/lead/integrate").unwrap_err();
+            assert!(err.starts_with("use '@GIT_PUSH'"), "{bad}: {err}");
+        }
+        assert!(parse_push_target("swarm/lead/integrate", "trust/s1", "").is_err());
     }
 }

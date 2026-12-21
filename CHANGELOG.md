@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(git): support `@GIT_PUSH <branch>` for this project's active trust checkpoint `base_branch` (such as a swarm integration branch checked out nowhere) in `r1/repo_ops.rs` (`parse_push_target()`, `is_checkpoint_base_push()`) and route it from trusted auto-shell to the desk tab in `r4b/mainrun.rs` for user confirmation; never forced, never protected.
+
 - feat(coord): allow auto-shell `@MESSAGE <sibling> | <text> | wait none` non-blocking check-ins to claimed sibling sessions in `r3/msgsend.rs` (with `autoshell_message_allowed()` unit tests) and add a proactive pre-edit sibling check-in rule in `workflow_commands.txt` (`[L1-Sessions]` / `[L1-Harness]`).
 
 - fix(engine): enforce `@TREE sync | prune` confirmation after `@REDO` expands and resolves `auto_tree` in `r4b/mainrun.rs` (extracting `collect_tree_prune_hits_with` and `confirm_tree_prune`) so `@REDO` cannot bypass prune confirmation.

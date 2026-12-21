@@ -384,7 +384,13 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         return footer(&state);
     }
     // Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
-    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
+    // Comment (decision): a trusted chat's integration branch (checkpoint base_branch) may be checked out nowhere, so '@GIT_PUSH <base_branch>' routes to the desk for user confirmation instead of being refused
+    let trusted_base_push = truthy(&trusted)
+        && arr(&p, "git").iter().any(|op| {
+            vget(op, "kind").as_str() == Some("push")
+                && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
+        });
+    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
         return footer(&state);
     }
     if agent_mode() && t(&p, "desk") {

@@ -4,7 +4,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
-- 2026-12-21: friction: a trusted chat's integration branch (swarm/readme-intro/integrate) is checked out nowhere, so @GIT_PUSH cannot reach it and '@DESK --run git push' is refused; it goes out only through a --trust review answered with p, which needs a new commit first. Fix: '@GIT_PUSH <branch>' for a branch this chat's checkpoints merge into, sent to the desk.
 - 2026-12-21: friction: a desk tab running an older harness did not restart by itself, and @DESK --run was refused twice in a row ('the next script opens a new one' did not hold). Fix: restart a stale tab before sending, or say why it could not.
 - 2026-12-21: friction: a --trust review answered during a run kills the sandbox mid-command (exit 137). (The `@GIT_MERGE` after `@GIT_COMMIT` ordering half was fixed in `8771b29`.)
 
