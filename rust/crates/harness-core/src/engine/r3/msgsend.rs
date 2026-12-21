@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/msgsend.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/msgsend.rs
 // harness.py 15104-15429: @WAIT_MSG (wait_for_messages), @PING, sending @MESSAGE / @SCOPE_REQUEST / @BRAKE (send_messages), and the replay's wait note and rerun hint.
 
 use super::stubs::*;
@@ -310,6 +310,18 @@ pub fn print_ping(p: &Value) {
     }
 }
 
+/// True when auto-shell permits sending a `@MESSAGE` to the target session.
+pub fn autoshell_message_allowed(
+    messages_only: bool,
+    has_swarm_ws: bool,
+    is_reply: bool,
+    tree_linked: bool,
+    is_wait_none: bool,
+    is_claimed_sibling: bool,
+) -> bool {
+    !messages_only || has_swarm_ws || is_reply || tree_linked || (is_wait_none && is_claimed_sibling)
+}
+
 /// @MESSAGE, @SCOPE_REQUEST and @BRAKE: notes this session writes for another one, delivered once on that session's next run.
 pub fn send_messages(p: &mut Value) -> Result<(), String> {
     let items = vget(p, "msgs").as_array().cloned().unwrap_or_default();
@@ -362,10 +374,15 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 continue;
             }
         }
-        // Comment (decision): the owner never wanted auto-shell chats kept from answering: a manual chat off the session tree could message one and leave it waiting on a reply it was refused to send (proj-advisor and readme-intro, 2026-12-21), so a reply ('re M-###', the form the WAITING ON YOU line asks for) goes to any session
+        // Comment (decision): the owner never wanted auto-shell chats kept from answering or coordinating proactively:
+        // replies ('re M-###', 2026-12-21) go to any session, and non-blocking check-ins ('| wait none') go to any
+        // claimed sibling session so auto-shell chats can coordinate before editing without stalling or asking the user to relay.
         static REPLY_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^re\s+M-\d+\b").unwrap());
-        if kind == "message" && messages_only && swarm_ws.is_none() && !REPLY_RX.is_match(&text) && tree_link(&reg, &me, &to_clean).is_empty() {
-            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree (to the session that split this one off, one it split off, or between an advisor and the sessions whose files it advises) and between a swarm leader and its own workers; other chats get it from the user, at their terminal");
+        let is_wait_none = wr.map(|(r, _)| r == "none").unwrap_or(false);
+        let is_claimed_sibling = reg.get(&to_clean).map(|r| !truthy(vget(r, "unclaimed"))).unwrap_or(false);
+        let tree_linked = !tree_link(&reg, &me, &to_clean).is_empty();
+        if kind == "message" && !autoshell_message_allowed(messages_only, swarm_ws.is_some(), REPLY_RX.is_match(&text), tree_linked, is_wait_none, is_claimed_sibling) {
+            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
             continue;
         }
         if let Some(ws) = &swarm_ws {
@@ -539,6 +556,17 @@ mod tests {
         assert!(out.contains("=== PING: no session ===") && out.contains("@PING needs an @SESSION line."));
         assert_eq!(clean(" a b!"), "a-b");
         assert!(WAIT_FORM.is_match("wait reply 30s") && !WAIT_FORM.is_match("wait maybe"));
+    }
+
+    #[test]
+    fn autoshell_allows_wait_none_checkins_to_claimed_siblings_only() {
+        assert!(autoshell_message_allowed(false, false, false, false, false, false));
+        assert!(autoshell_message_allowed(true, true, false, false, false, false));
+        assert!(autoshell_message_allowed(true, false, true, false, false, false));
+        assert!(autoshell_message_allowed(true, false, false, true, false, false));
+        assert!(autoshell_message_allowed(true, false, false, false, true, true));
+        assert!(!autoshell_message_allowed(true, false, false, false, false, true));
+        assert!(!autoshell_message_allowed(true, false, false, false, true, false));
     }
 
     static WAIT_FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^wait\s+(ack|reply|both|none)(?:\s+(\d+(?:\.\d+)?)s?)?$").unwrap());

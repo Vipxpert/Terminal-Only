@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(coord): allow auto-shell `@MESSAGE <sibling> | <text> | wait none` non-blocking check-ins to claimed sibling sessions in `r3/msgsend.rs` (with `autoshell_message_allowed()` unit tests) and add a proactive pre-edit sibling check-in rule in `workflow_commands.txt` (`[L1-Sessions]` / `[L1-Harness]`).
+
 - fix(engine): enforce `@TREE sync | prune` confirmation after `@REDO` expands and resolves `auto_tree` in `r4b/mainrun.rs` (extracting `collect_tree_prune_hits_with` and `confirm_tree_prune`) so `@REDO` cannot bypass prune confirmation.
 
 - fix(engine): re-run `auto_tree` target-file resolution after `@REDO` re-parses the saved script in `r4b/mainrun.rs` (and fall back on empty lookup results) so bare `@TREE sync /<file>` inside `@REDO` resolves to its tree file or `docs/trees/tree_master.txt` instead of failing as `/`.

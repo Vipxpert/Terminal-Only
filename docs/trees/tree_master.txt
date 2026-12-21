@@ -246,7 +246,7 @@
                             ├── role_grant_problem() (L386-L401)
                             └── tests() (L404-L444)
                                 └── role_bits() (L408-L443)
-                        └── swarmlife.rs
+                        ├── swarmlife.rs
                             ├── launch_json() (L18-L25)
                             ├── obj() (L27-L29)
                             ├── seed_worktree_work_mode() (L32-L38)
@@ -272,6 +272,23 @@
                             ├── swarm_compact() (L517-L556)
                             └── tests() (L559-L583)
                                 └── compactor_pieces() (L563-L582)
+                        └── msgsend.rs
+                            ├── get_or() (L21-L26)
+                            ├── cwd() (L28-L30)
+                            ├── store_at() (L32-L35)
+                            ├── msgs() (L37-L39)
+                            ├── clean() (L41-L44)
+                            ├── nap() (L46-L48)
+                            ├── note_paren() (L50-L52)
+                            ├── wait_for_messages() (L56-L265)
+                            ├── print_ping() (L267-L311)
+                            ├── autoshell_message_allowed() (L314-L323)
+                            ├── send_messages() (L326-L503)
+                            ├── replay_wait_note() (L506-L528)
+                            ├── reply_rerun_hint() (L531-L541)
+                            └── tests() (L544-L573)
+                                ├── send_forms() (L548-L559)
+                                └── autoshell_allows_wait_none_checkins_to_claimed_siblings_only() (L562-L570)
                     └── /r2
                         └── deskact.rs
                             ├── desk_exit_log() (L23-L29)
