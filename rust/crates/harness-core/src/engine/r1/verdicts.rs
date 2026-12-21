@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/verdicts.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/verdicts.rs
 //! harness.py L6058-6403: verdicts (@VERDICT, @VERDICTS, --confirm-verdict) and project-shared links to contracts in other projects.
 
 use super::consts::{gv, MODE, WORKSPACE_NOTES_DIR};
@@ -13,7 +13,7 @@ use super::scope::{resolve_scope, tree_key, tree_nodes};
 use super::search::{verdict_items, verdicts_path};
 use super::stubs::{agent_mode, arg_value, check_evidence, enter_workspace, evidence_text, folders_path, path_in, print, sessions_path, state_lock, CURRENT_SESSION};
 use super::tree::legend_words;
-use crate::engine::common::sha1_hex;
+use crate::engine::common::{localtime, sha1_hex, strftime};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -284,7 +284,7 @@ pub fn show_verdicts_for(rel: &str, scoped: &[String]) -> usize {
 pub fn verdict_provenance(v: &Value) -> String {
     if let Some(c) = v.get("confirmed").filter(|c| truthy(c)) {
         let t = c.as_f64().or_else(|| c.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0.0);
-        return format!(" [confirmed by the user {}]", utc_date(t));
+        return format!(" [confirmed by the user {}]", strftime("%Y-%m-%d", &localtime(t)));
     }
     if v.get("by").and_then(Value::as_str) == Some("ai") { format!(" [AI's reading]{}", evidence_text(v.get("evidence").unwrap_or(&Value::Null))) } else { String::new() }
 }

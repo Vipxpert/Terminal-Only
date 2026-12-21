@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(checks): prefer `python` over `python3` on Windows, skip Microsoft Store `WindowsApps` alias stubs (`is_win_store_python_stub()`, `find_syntax_python()`), treat exit `9009` as `UNCHECKED`, and fall back to `stderr` in `r1/checks.rs::check_files()` so valid `.py` edits are not falsely rolled back with `SYNTAX ERROR -> restored ()`.
+
+- fix(verdicts): format confirmed verdict dates in local time (`engine::common::localtime` + `strftime`) instead of UTC in `r1/verdicts.rs::verdict_provenance()`.
+
 - fix(sandbox): add `("CARGO_HOME", "/cache/cargo")` to `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo downloads persist across container restarts in the shared `llm-harness-cache` volume, and wait for active sandbox `@RUN` commands (`SandboxBusyGuard` in `r1/run.rs`, `wait_for_sandbox_idle()` in `r3/keep.rs`) before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
 
 - fix(engine): expand `@REDO` before `WORK MODE`, `@TREE sync | prune`, `desk_send`, and untrusted-edit guards in `r4b/mainrun.rs::script_body()` so a `@REDO` targeting an edit, `tree_sync`, or `desk_ops` script cannot bypass permission gates.
