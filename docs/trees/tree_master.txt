@@ -124,6 +124,8 @@
                             ├── run_timing_log() (L961-L990)
                             ├── entry() (L993-L1007)
                             ├── resolve_auto_tree_ops_with() (L1010-L1018)
+                            ├── collect_tree_prune_hits_with() (L991-L1015)
+                            ├── confirm_tree_prune() (L1018-L1048)
                             ├── sys_exit() (L1023-L1026)
                             └── tests() (L1029-L1060)
                                 └── main_bits() (L1033-L1059)
