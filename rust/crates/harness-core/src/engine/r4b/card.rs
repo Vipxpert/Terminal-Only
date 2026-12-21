@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/card.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/card.rs
 // harness.py 24304-24445: the syntax card, the rules file printed once by the handshake, and the rules print for the chat or agent mode.
 
 use super::stubs::*;
@@ -117,7 +117,9 @@ mod tests {
         assert!(t.contains("  @GIT_INIT [Name <email>]") && t.contains("even in the same script\nScopes: TOP | EOF"));
         assert!(t.contains("write |-- and \\-- connectors"));
         assert!(t.ends_with("comment as its first line automatically."));
-        assert_eq!(t.chars().count(), 781 + 21562 + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
+        // Comment (decision): card_directives.txt grew by +9 chars replacing "on this machine" with "in .llm_harness/git.json" for single-state work_mode (frozen harness.py reference, N035).
+        assert!(t.contains("in .llm_harness/git.json"));
+        assert_eq!(t.chars().count(), 781 + 21571 + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
         assert_eq!(py_unescape(r"a\nb\\c\x"), "a\nb\\c\\x");
         assert_eq!(rules_for_mode("x\n`[L1-Harness]` (chat) y\nz", true), "x\nz");
     }

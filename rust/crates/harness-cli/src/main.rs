@@ -8,8 +8,8 @@
 mod menu;
 mod native;
 
+use harness_core::engine::r4b::merges::merge_tokens_text;
 use harness_core::script::parse_script;
-use harness_core::state::merge_tokens_text;
 use harness_core::VERSION;
 use std::env;
 use std::fs;
@@ -885,7 +885,11 @@ fn main() -> ExitCode {
         let read_opt = |p: &str| fs::read_to_string(p).unwrap_or_default();
         match merge_tokens_text(&read_opt(&args[1]), &read_opt(&args[2]), &read_opt(&args[3])) {
             Ok(merged) => {
-                println!("{merged}");
+                if merged.ends_with('\n') {
+                    print!("{merged}");
+                } else {
+                    println!("{merged}");
+                }
                 return ExitCode::SUCCESS;
             }
             Err(e) => {
