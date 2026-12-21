@@ -1,0 +1,525 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r2/team.rs
+//! Team evaluation, reusable-chat discovery, proposal preview, and single team record (docs/plan.md decision 3).
+//! Shared by leader directives and user CLI alike; works in both auto-shell (@DESK) and manual terminal flows (N031).
+
+use super::pyutil::*;
+use crate::engine::common::*;
+use crate::engine::HARNESS_DIR;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// Idle threshold before an existing session counts as reusable for a team proposal (30 minutes).
+pub const TEAM_IDLE_SECS: f64 = 1800.0;
+
+/// Path of the single project team record (`team.json`), shared by leader proposals and user CLI adjustments.
+pub fn team_path() -> String {
+    join(&[&g(&HARNESS_DIR), "team.json"])
+}
+
+pub fn load_team_record_at(path: &Path) -> Value {
+    let v = load_json(path, json!({"proposals": {}}));
+    if v.is_object() && v.get("proposals").map_or(false, Value::is_object) {
+        v
+    } else {
+        json!({"proposals": {}})
+    }
+}
+
+pub fn save_team_record_at(path: &Path, data: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    save_json(path, data).map_err(|e| e.to_string())
+}
+
+pub fn load_team_record() -> Value {
+    load_team_record_at(Path::new(&team_path()))
+}
+
+pub fn save_team_record(data: &Value) -> Result<(), String> {
+    save_team_record_at(Path::new(&team_path()), data)
+}
+
+/// Top-level area key for a path (e.g. `rust/crates/a.rs` -> `rust`, `README.md` -> `README.md`).
+fn area_key(path: &str) -> String {
+    let norm = path.trim().replace('\\', "/").trim_start_matches('/').to_string();
+    norm.split('/').next().unwrap_or("").to_lowercase()
+}
+
+/// Count distinct role/track cues mentioned in a requirement text.
+fn role_cues(request: &str) -> Vec<&'static str> {
+    let low = request.to_lowercase();
+    let pairs: &[(&str, &[&str])] = &[
+        ("frontend", &["frontend", "ui", "web", "css", "html", "vue", "react"]),
+        ("backend", &["backend", "api", "server", "db", "database", "sql"]),
+        ("docs", &["docs", "documentation", "readme", "spec", "prototype"]),
+        ("tests", &["qa", "test suite", "integration test", "e2e"]),
+        ("infra", &["ci", "docker", "deploy", "workflow", "release"]),
+    ];
+    let mut hits = Vec::new();
+    for (label, words) in pairs {
+        if words.iter().any(|w| low.contains(w)) {
+            hits.push(*label);
+        }
+    }
+    hits
+}
+
+/// Evaluate upfront whether a requirement should be handled solo or with a team proposal.
+/// Returns `("solo" | "team", reason)`.
+pub fn evaluate_requirement(request: &str, paths: &[String], reusable_chats: &[String]) -> (&'static str, String) {
+    let req = request.trim();
+    if req.is_empty() {
+        return ("solo", "no requirement text given; handle normally in this session".into());
+    }
+    let areas: BTreeSet<String> = paths.iter().map(|p| area_key(p)).filter(|a| !a.is_empty()).collect();
+    let cues = role_cues(req);
+    let low = req.to_lowercase();
+    let asks_team = ["team", "swarm", "parallel", "multiple agents", "workers"].iter().any(|w| low.contains(w));
+    if asks_team {
+        return ("team", "request explicitly asks for parallel/team execution; propose topology for one approval".into());
+    }
+    if areas.len() >= 2 && cues.len() >= 2 {
+        let reuse_note = if reusable_chats.is_empty() { String::new() } else { format!(" ({} reusable chat(s) available)", reusable_chats.len()) };
+        return ("team", format!("spans {} distinct areas ({}) and {} tracks ({}){reuse_note}", areas.len(), areas.into_iter().collect::<Vec<_>>().join(", "), cues.len(), cues.join(", ")));
+    }
+    if cues.len() >= 3 {
+        return ("team", format!("spans {} distinct tracks ({}); parallel specialists may fit after approval", cues.len(), cues.join(", ")));
+    }
+    ("solo", "focused single-track requirement; handle normally in this session without spawning extra workers".into())
+}
+
+/// Discover existing chats eligible for reuse in a team proposal (decision 3: no scope/uncommitted handoff, no wait, no pending review, idle).
+pub fn find_reusable_chats(reg: &Value, me: &str, review_pending_sessions: &BTreeSet<String>, now_ts: f64) -> Vec<String> {
+    let Some(obj) = reg.as_object() else { return Vec::new() };
+    let mut out = Vec::new();
+    for (name, rec) in obj {
+        if name == me || !rec.is_object() {
+            continue;
+        }
+        if review_pending_sessions.contains(name) {
+            continue;
+        }
+        if truthy(vget(rec, "scope")) {
+            continue;
+        }
+        if vget(rec, "handed_over").as_array().map_or(false, |a| !a.is_empty()) {
+            continue;
+        }
+        if truthy(vget(rec, "waiting")) || truthy(vget(rec, "waiting_msg")) {
+            continue;
+        }
+        let unclaimed = truthy(vget(rec, "unclaimed"));
+        let last = py_float(vget(rec, "last_active"));
+        let idle = unclaimed || last <= 0.0 || (now_ts - last) >= TEAM_IDLE_SECS;
+        if idle {
+            out.push(name.clone());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Build a new team evaluation/proposal JSON record (not yet saved).
+pub fn build_team_proposal(id: &str, leader: &str, request: &str, paths: &[String], members: Vec<Value>, reusable_chats: Vec<String>, ts: f64) -> Value {
+    let (mode, reason) = evaluate_requirement(request, paths, &reusable_chats);
+    let final_mode = if !members.is_empty() { "team" } else { mode };
+    json!({
+        "id": id,
+        "leader": leader,
+        "request": request.trim(),
+        "mode": final_mode,
+        "reason": reason,
+        "status": if final_mode == "team" { "proposed" } else { "solo" },
+        "members": members,
+        "reusable_chats": reusable_chats,
+        "created_at": ts,
+        "updated_at": ts,
+    })
+}
+
+/// Remove a member by name from a proposal before or during adjustment.
+pub fn drop_team_member(proposal: &mut Value, name: &str) -> Result<(), String> {
+    let Some(members) = proposal.get_mut("members").and_then(Value::as_array_mut) else {
+        return Err("proposal has no members list".into());
+    };
+    let before = members.len();
+    members.retain(|m| vtext(vget(m, "name")) != name);
+    if members.len() == before {
+        return Err(format!("member '{name}' not found in team proposal"));
+    }
+    proposal["updated_at"] = json!(now());
+    Ok(())
+}
+
+/// Swap a member between `"new"` (headless worker) and `"reuse"` (existing manual chat member).
+pub fn swap_team_member_mode(proposal: &mut Value, name: &str, new_mode: &str) -> Result<(), String> {
+    if new_mode != "new" && new_mode != "reuse" {
+        return Err(format!("invalid member mode '{new_mode}' (expected 'new' or 'reuse')"));
+    }
+    let Some(members) = proposal.get_mut("members").and_then(Value::as_array_mut) else {
+        return Err("proposal has no members list".into());
+    };
+    let Some(m) = members.iter_mut().find(|m| vtext(vget(m, "name")) == name) else {
+        return Err(format!("member '{name}' not found in team proposal"));
+    };
+    m["mode"] = json!(new_mode);
+    proposal["updated_at"] = json!(now());
+    Ok(())
+}
+
+/// Mark a team proposal approved; returns the approved member count.
+pub fn approve_team_proposal(proposal: &mut Value) -> Result<usize, String> {
+    let count = proposal.get("members").and_then(Value::as_array).map_or(0, |a| a.len());
+    proposal["status"] = json!("approved");
+    proposal["updated_at"] = json!(now());
+    Ok(count)
+}
+
+/// Return the approved team size limit for `leader` from `team.json` (None when no approved proposal exists, replacing hardcoded SWARM_CAP=2).
+pub fn team_approved_limit(leader: &str) -> Option<usize> {
+    let rec = load_team_record();
+    let props = rec.get("proposals").and_then(Value::as_object)?;
+    let mut best: Option<(f64, usize)> = None;
+    for p in props.values() {
+        if vtext(vget(p, "leader")) == leader && vtext(vget(p, "status")) == "approved" {
+            let ts = py_float(vget(p, "updated_at"));
+            let n = p.get("members").and_then(Value::as_array).map_or(0, |a| a.len());
+            if best.map_or(true, |(bts, _)| ts >= bts) {
+                best = Some((ts, n));
+            }
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
+/// Render a human-readable preview of a team evaluation or proposal (shared by desk UI and manual terminal).
+pub fn format_team_preview(proposal: &Value) -> String {
+    let mode = vtext(vget(proposal, "mode"));
+    let req = vtext(vget(proposal, "request"));
+    let reason = vtext(vget(proposal, "reason"));
+    if mode != "team" {
+        return format!(
+            "=== TEAM EVALUATION (mode: solo) ===\n  Request: {req}\n  Why: {reason}\n  -> handle normally in this session (no extra workers needed)."
+        );
+    }
+    let id = vtext(vget(proposal, "id"));
+    let status = vtext(vget(proposal, "status"));
+    let members = proposal.get("members").and_then(Value::as_array).cloned().unwrap_or_default();
+    let reusable = strs(vget(proposal, "reusable_chats"));
+    let mut out = vec![
+        format!("=== TEAM PROPOSAL [{id}] (mode: team | status: {status}) ==="),
+        format!("  Request: {req}"),
+        format!("  Why: {reason}"),
+        format!("  Members ({}):", members.len()),
+    ];
+    for (i, m) in members.iter().enumerate() {
+        let name = vtext(vget(m, "name"));
+        let mmode = match vtext(vget(m, "mode")).as_str() {
+            "reuse" => "reuse (manual)",
+            _ => "new",
+        };
+        let role = vtext(vget(m, "role"));
+        let host = vtext(vget(m, "host"));
+        let aim = vtext(vget(m, "aim"));
+        let paths = strs(vget(m, "paths"));
+        out.push(format!("    {}) {name} [{mmode}] role: {role}{}", i + 1, if host.is_empty() { String::new() } else { format!(" host: {host}") }));
+        if !aim.is_empty() {
+            out.push(format!("       aim: {aim}"));
+        }
+        if !paths.is_empty() {
+            out.push(format!("       scope: {}", paths.join(", ")));
+        }
+    }
+    out.push(format!(
+        "  Reusable existing chats: {}",
+        if reusable.is_empty() { "none".to_string() } else { reusable.join(", ") }
+    ));
+    out.join("\n")
+}
+
+/// True when any `@TEAM` entry requests `approve` (routed to the desk tab in auto-shell).
+pub fn team_has_approve(p: &Value) -> bool {
+    vget(p, "team")
+        .as_array()
+        .map_or(false, |arr| arr.iter().any(|v| v.as_str().map_or(false, |s| s.trim().to_lowercase().starts_with("approve"))))
+}
+
+/// Parsed `@TEAM` subcommand.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TeamCmd {
+    List,
+    Show(String),
+    Eval { request: String, paths: Vec<String> },
+    Propose { id: String, request: String, paths: Vec<String> },
+    Drop { id: String, member: String },
+    Swap { id: String, member: String, mode: String },
+    Approve(String),
+}
+
+fn split_paths(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().replace('\\', "/").trim_start_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Parse the argument text of `@TEAM <subcmd> ...`.
+pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
+        return Ok(TeamCmd::List);
+    }
+    let (verb, rest) = trimmed.split_once(char::is_whitespace).map(|(a, b)| (a.to_lowercase(), b.trim())).unwrap_or_else(|| (trimmed.to_lowercase(), ""));
+    let parts: Vec<&str> = rest.split('|').map(|s| s.trim()).collect();
+    match verb.as_str() {
+        "show" if !rest.is_empty() => Ok(TeamCmd::Show(rest.to_string())),
+        "approve" if !rest.is_empty() => Ok(TeamCmd::Approve(rest.to_string())),
+        "eval" if !parts[0].is_empty() => Ok(TeamCmd::Eval {
+            request: parts[0].to_string(),
+            paths: parts.get(1).map_or_else(Vec::new, |s| split_paths(s)),
+        }),
+        "propose" if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() => Ok(TeamCmd::Propose {
+            id: parts[0].to_string(),
+            request: parts[1].to_string(),
+            paths: parts.get(2).map_or_else(Vec::new, |s| split_paths(s)),
+        }),
+        "drop" if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() => Ok(TeamCmd::Drop {
+            id: parts[0].to_string(),
+            member: parts[1].to_string(),
+        }),
+        "swap" if parts.len() >= 3 && !parts[0].is_empty() && !parts[1].is_empty() && !parts[2].is_empty() => Ok(TeamCmd::Swap {
+            id: parts[0].to_string(),
+            member: parts[1].to_string(),
+            mode: parts[2].to_lowercase(),
+        }),
+        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id>]".into()),
+    }
+}
+
+fn current_reusable(me: &str) -> Vec<String> {
+    let reg = load_json(Path::new(&super::sessions::sessions_path()), json!({}));
+    find_reusable_chats(&reg, me, &BTreeSet::new(), now())
+}
+
+/// Execute all `@TEAM` lines in script payload `p` (shared by desk tab and manual terminal, N031).
+pub fn team_directive(p: &Value) -> Result<(), String> {
+    use std::io::IsTerminal;
+    let me = vtext(vget(p, "session"));
+    let entries = vget(p, "team").as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    println!("\n=== TEAM ===");
+    for raw_v in entries {
+        let raw = vtext(&raw_v);
+        let cmd = match parse_team_cmd(&raw) {
+            Ok(c) => c,
+            Err(e) => {
+                println!("  [TEAM REFUSED] {e}");
+                continue;
+            }
+        };
+        match cmd {
+            TeamCmd::List => {
+                let rec = load_team_record();
+                let props = rec.get("proposals").and_then(Value::as_object).cloned().unwrap_or_default();
+                if props.is_empty() {
+                    println!("  (no team proposals recorded; evaluate a requirement with '@TEAM eval <request> | <paths>')");
+                } else {
+                    for (id, prop) in props {
+                        let mode = vtext(vget(&prop, "mode"));
+                        let status = vtext(vget(&prop, "status"));
+                        let n = prop.get("members").and_then(Value::as_array).map_or(0, |a| a.len());
+                        println!("  [{id}] mode={mode} status={status} members={n} | {}", cprefix(&vtext(vget(&prop, "request")), 80));
+                    }
+                }
+            }
+            TeamCmd::Show(id) => {
+                let rec = load_team_record();
+                match rec.get("proposals").and_then(|o| o.get(&id)) {
+                    Some(prop) => println!("{}", format_team_preview(prop)),
+                    None => println!("  [TEAM REFUSED] no proposal '{id}' found"),
+                }
+            }
+            TeamCmd::Eval { request, paths } => {
+                let reusable = current_reusable(&me);
+                let prop = build_team_proposal("EVAL", &me, &request, &paths, Vec::new(), reusable, now());
+                println!("{}", format_team_preview(&prop));
+            }
+            TeamCmd::Propose { id, request, paths } => {
+                let _lock = crate::engine::state_lock("team_propose")?;
+                let mut rec = load_team_record();
+                let reusable = current_reusable(&me);
+                let prop = build_team_proposal(&id, &me, &request, &paths, Vec::new(), reusable, now());
+                println!("{}", format_team_preview(&prop));
+                if let Some(o) = rec.get_mut("proposals").and_then(Value::as_object_mut) {
+                    o.insert(id.clone(), prop);
+                }
+                save_team_record(&rec)?;
+                println!("  [TEAM SAVED] proposal '{id}' recorded in team.json");
+            }
+            TeamCmd::Drop { id, member } => {
+                let _lock = crate::engine::state_lock("team_drop")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                match drop_team_member(prop, &member) {
+                    Ok(()) => {
+                        let preview = format_team_preview(prop);
+                        save_team_record(&rec)?;
+                        println!("{preview}");
+                    }
+                    Err(e) => println!("  [TEAM REFUSED] {e}"),
+                }
+            }
+            TeamCmd::Swap { id, member, mode } => {
+                let _lock = crate::engine::state_lock("team_swap")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                match swap_team_member_mode(prop, &member, &mode) {
+                    Ok(()) => {
+                        let preview = format_team_preview(prop);
+                        save_team_record(&rec)?;
+                        println!("{preview}");
+                    }
+                    Err(e) => println!("  [TEAM REFUSED] {e}"),
+                }
+            }
+            TeamCmd::Approve(id) => {
+                if super::stubs::agent_mode() {
+                    println!("  [TEAM REFUSED] '@TEAM approve {id}' requires user confirmation at the desk tab (@DESK) or manual terminal. Nothing changed.");
+                    continue;
+                }
+                let _lock = crate::engine::state_lock("team_approve")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                println!("{}", format_team_preview(prop));
+                if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+                    let ans = super::stubs::ask_line(&format!("Approve team proposal '{id}'? [y/N]: ")).unwrap_or_default();
+                    if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
+                        println!("  [CANCELLED] team proposal '{id}' not approved");
+                        continue;
+                    }
+                }
+                let n = approve_team_proposal(prop)?;
+                save_team_record(&rec)?;
+                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s))");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_distinguishes_solo_and_team() {
+        let (mode, _) = evaluate_requirement("fix typo in login button", &["src/login.rs".into()], &[]);
+        assert_eq!(mode, "solo");
+
+        let (mode, reason) = evaluate_requirement(
+            "build new web ui and backend api with docs",
+            &["web/app.ts".into(), "server/api.rs".into(), "docs/spec.md".into()],
+            &["old-ui".into()],
+        );
+        assert_eq!(mode, "team");
+        assert!(reason.contains("reusable chat"));
+
+        let (mode, _) = evaluate_requirement("split this into a team running in parallel", &[], &[]);
+        assert_eq!(mode, "team");
+    }
+
+    #[test]
+    fn reusable_chats_filters_busy_waiting_and_pending_review() {
+        let now_ts = 10_000.0;
+        let reg = json!({
+            "lead": {"last_active": now_ts},
+            "held": {"scope": {"paths": ["a.rs"]}, "last_active": 100.0},
+            "handoff": {"handed_over": ["b.rs"], "last_active": 100.0},
+            "waiter": {"waiting": [{"path": "c.rs"}], "last_active": 100.0},
+            "msgwait": {"waiting_msg": {"mids": ["M-1"]}, "last_active": 100.0},
+            "reviewing": {"last_active": 100.0},
+            "recent": {"last_active": now_ts - 60.0},
+            "idle-ok": {"last_active": now_ts - TEAM_IDLE_SECS - 1.0},
+            "unclaimed-ok": {"unclaimed": true, "last_active": now_ts},
+        });
+        let pending = BTreeSet::from(["reviewing".to_string()]);
+        assert_eq!(find_reusable_chats(&reg, "lead", &pending, now_ts), vec!["idle-ok", "unclaimed-ok"]);
+    }
+
+    #[test]
+    fn proposal_drop_swap_approve_and_preview() {
+        let members = vec![
+            json!({"name": "w-ui", "role": "worker", "mode": "new", "host": "claude", "aim": "build UI", "paths": ["web/"]}),
+            json!({"name": "w-docs", "role": "advisor", "mode": "reuse", "aim": "update spec", "paths": ["docs/"]}),
+        ];
+        let mut p = build_team_proposal(
+            "T-1",
+            "lead",
+            "build web ui and update docs",
+            &["web/a.ts".into(), "docs/spec.md".into()],
+            members,
+            vec!["old-docs".into()],
+            100.0,
+        );
+        swap_team_member_mode(&mut p, "w-ui", "reuse").unwrap();
+        assert_eq!(p["members"][0]["mode"], "reuse");
+        assert!(swap_team_member_mode(&mut p, "w-ui", "bad").is_err());
+        drop_team_member(&mut p, "w-docs").unwrap();
+        assert_eq!(approve_team_proposal(&mut p).unwrap(), 1);
+        assert_eq!(p["status"], "approved");
+
+        let txt = format_team_preview(&p);
+        assert!(txt.contains("TEAM PROPOSAL [T-1]") && txt.contains("w-ui [reuse (manual)]") && txt.contains("old-docs"));
+
+        let solo = build_team_proposal("T-2", "lead", "fix typo", &["a.rs".into()], vec![], vec![], 100.0);
+        assert!(format_team_preview(&solo).contains("mode: solo"));
+    }
+
+    #[test]
+    fn team_record_round_trips() {
+        let dir = std::env::temp_dir().join(format!("lh_team_test_{}", std::process::id()));
+        let path = dir.join("team.json");
+        let rec = json!({"proposals": {"T-1": {"leader": "lead", "status": "approved", "members": [{}]}}});
+        save_team_record_at(&path, &rec).unwrap();
+        let loaded = load_team_record_at(&path);
+        assert_eq!(loaded["proposals"]["T-1"]["status"], "approved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_team_cmd_variants_and_approve_detection() {
+        assert_eq!(parse_team_cmd(""), Ok(TeamCmd::List));
+        assert_eq!(parse_team_cmd("list"), Ok(TeamCmd::List));
+        assert_eq!(parse_team_cmd("show T-1"), Ok(TeamCmd::Show("T-1".into())));
+        assert_eq!(parse_team_cmd("approve T-1"), Ok(TeamCmd::Approve("T-1".into())));
+        assert_eq!(
+            parse_team_cmd("eval build web ui and api | web/, api/"),
+            Ok(TeamCmd::Eval { request: "build web ui and api".into(), paths: vec!["web/".into(), "api/".into()] })
+        );
+        assert_eq!(
+            parse_team_cmd("propose T-2 | add docs and tests | docs/, tests/"),
+            Ok(TeamCmd::Propose { id: "T-2".into(), request: "add docs and tests".into(), paths: vec!["docs/".into(), "tests/".into()] })
+        );
+        assert_eq!(parse_team_cmd("drop T-2 | w-ui"), Ok(TeamCmd::Drop { id: "T-2".into(), member: "w-ui".into() }));
+        assert_eq!(
+            parse_team_cmd("swap T-2 | w-ui | reuse"),
+            Ok(TeamCmd::Swap { id: "T-2".into(), member: "w-ui".into(), mode: "reuse".into() })
+        );
+        assert!(parse_team_cmd("bogus").is_err());
+        assert!(team_has_approve(&json!({"team": ["approve T-1"]})));
+        assert!(!team_has_approve(&json!({"team": ["eval fix typo"]})));
+    }
+}

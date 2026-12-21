@@ -1,0 +1,323 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r1/footer_more.rs
+//! harness.py L2795-3060: the footer rules for work elsewhere (PARKED, SHARED PROJECT?, WORK MODE NOT SET, UPSTREAM),
+//! git over the network with a time limit that holds for a whole process tree (run_git_network, run_capped), the
+//! hang note at a terminal (start_hang_watch) and GitHub's timestamps (_iso_time).
+
+use super::consts::*;
+use super::footer_git::{foot_memo, upstream_status, FootText};
+use super::git::run_git;
+use super::io::{load_json, save_json};
+use super::payload::truthy;
+use super::pyos::py_splitlines;
+use super::run::kill_tree;
+use super::stubs::{foot_session, has_merge_rules, scope_path_covers, sessions_path, solo_foreign_commits, solo_path, solo_state};
+use crate::engine::common::now;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashSet};
+use std::io::{IsTerminal, Read, Seek, SeekFrom, Write};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
+fn env_set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn few(items: &[String], n: usize) -> String {
+    items[..items.len().min(n)].join(", ") + &if items.len() > n { format!(" +{} more", items.len() - n) } else { String::new() }
+}
+
+/// True in a swarm worker's run: its footer leaves out what only its leader and the user act on (parked branches from another machine, other workers' branches), since inside agy's sandbox on an SSHFS drive every git call cost 1-4 s (swarm_smoke_w16, 2026-12-14).
+pub fn footer_lean() -> bool {
+    env_set("LLM_HARNESS_SWARM_WORKER").is_some()
+}
+
+/// Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls.
+pub fn parked_rows() -> Vec<String> {
+    if gv(&MODE) != "git" || footer_lean() {
+        return Vec::new();
+    }
+    // Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
+    let tracked: HashSet<String> = py_splitlines(&run_git(&["for-each-ref", "--format=%(upstream:short)", "refs/heads"]).1).iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let mut rows = Vec::new();
+    let listing = run_git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(authorname)", "refs/remotes"]).1;
+    for line in py_splitlines(&listing).iter().take(20) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() != 3 || tracked.contains(parts[0]) || parts[0].ends_with("/HEAD") || !parts[0].contains('/') {
+            continue;
+        }
+        let n = run_git(&["rev-list", "--count", parts[0], "--not", "--branches"]).1.trim().to_string();
+        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && n.parse::<u64>().unwrap_or(0) != 0 {
+            let hours = ((now() - parts[1].parse::<i64>().unwrap_or(0) as f64) / 3600.0).max(0.0);
+            let age = if hours >= 48.0 { format!("{} day(s)", (hours / 24.0).floor() as i64) } else if hours >= 1.0 { format!("{} hour(s)", hours as i64) } else { "under an hour".to_string() };
+            rows.push(format!("{} ({} commit(s), last {} ago by {})", parts[0], n, age, parts[2]));
+        }
+    }
+    rows
+}
+
+// Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
+pub fn _foot_parked(_why: &str) -> FootText {
+    let rows = foot_memo("parked", parked_rows);
+    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }))
+}
+
+/// Said on the run that finds new commits by someone else; they are then marked seen, so the line hides again until the next ones arrive.
+pub fn _foot_solo_others(_why: &str) -> FootText {
+    let new = foot_memo("solo-others", solo_foreign_commits);
+    if new.is_empty() {
+        return FootText::One(String::new());
+    }
+    let mut st = solo_state();
+    if let Some(m) = st.as_object_mut() {
+        m.remove("on");
+        m.remove("at");
+    }
+    let mut seen: Vec<Value> = st.get("seen_commits").filter(|s| truthy(s)).and_then(Value::as_array).cloned().unwrap_or_default();
+    seen.extend(new.iter().map(|c| c["sha"].clone()));
+    st["seen_commits"] = Value::Array(seen[seen.len().saturating_sub(1000)..].to_vec());
+    save_json(&solo_path(), &st);
+    let whos: Vec<String> = new.iter().map(|c| c["who"].as_str().map_or_else(|| c["who"].to_string(), String::from)).collect::<BTreeSet<_>>().into_iter().collect();
+    let mut named: Vec<String> = whos.iter().take(4).cloned().collect();
+    if whos.len() > 4 {
+        named.push(format!("+{} more", whos.len() - 4));
+    }
+    FootText::One(format!("SHARED PROJECT?: solo mode is on, but while this machine held unpushed commits the upstream got {} commit(s) made elsewhere (committed as {}) | work happened in two places at once: ask the user whether someone else works on this project -> offer '@WORK_MODE collab' (collaboration mode); if it was the user on another machine, nothing changes; the choice is theirs, and this line hides until the next such commits", new.len(), named.join(", ")))
+}
+
+pub fn _foot_work_mode_unset(_why: &str) -> FootText {
+    FootText::One("WORK MODE NOT SET: no solo or collaboration choice in .llm_harness/git.json, so edits and git changes are refused | ask the user whether they work on it alone (one machine at a time) or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too".to_string())
+}
+
+/// The incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled.
+pub fn _foot_upstream(_why: &str) -> FootText {
+    let st = foot_memo("upstream", upstream_status);
+    let me = foot_session();
+    let Some(st) = st else { return FootText::One(String::new()) };
+    let mine: Vec<String> = match me.as_deref().filter(|m| !m.is_empty()) {
+        Some(m) => load_json(&sessions_path(), json!({})).get(m).and_then(|r| r.get("scope")).and_then(|s| s.get("paths")).and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
+        None => Vec::new(),
+    };
+    let files: Vec<String> = st["files"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+    let inside: Vec<String> = files.iter().filter(|f| mine.iter().any(|e| scope_path_covers(f, e))).cloned().collect();
+    let notes = format!("{}/", gv(&WORKSPACE_NOTES_DIR));
+    let memory: Vec<String> = files.iter().filter(|f| f.starts_with(&notes) && !inside.contains(f)).cloned().collect();
+    let other: Vec<String> = files.iter().filter(|f| !inside.contains(f) && !memory.contains(f)).cloned().collect();
+    let mut parts: Vec<String> = Vec::new();
+    if !inside.is_empty() {
+        parts.push(format!("INSIDE YOUR SCOPE: {}", few(&inside, 6)));
+    }
+    if !memory.is_empty() {
+        parts.push(format!("project memory: {}", few(&memory, 6)));
+    }
+    if !other.is_empty() {
+        parts.push(format!("other files: {}", few(&other, 6)));
+    }
+    if !memory.is_empty() && !has_merge_rules() {
+        parts.push("the harness's merge rules for notes and verdicts are not in .gitattributes yet (README: Several chats), so merging that memory may leave conflict markers".to_string());
+    }
+    let incoming = if parts.is_empty() { "none in files".to_string() } else { parts.join("; ") };
+    let up = st["up"].as_str().unwrap_or("").to_string();
+    let behind = st["behind"].as_i64().unwrap_or(0);
+    let ahead = st["ahead"].as_i64().unwrap_or(0);
+    if let Some(cp) = st.get("checkpoint").filter(|c| truthy(c)) {
+        let own = match cp.get("base_sha").filter(|b| truthy(b)).and_then(Value::as_str) {
+            Some(b) => run_git(&["log", "--format=%h", &format!("{}..HEAD", b)]).1.split_whitespace().count(),
+            None => 0,
+        };
+        let base_branch = cp["base_branch"].as_str().unwrap_or("");
+        let todo = if own == 0 { format!("@GIT_PULL fast-forwards this empty checkpoint and {} together (in a chat that is not trusted it goes to the user's desk tab for one y); never switch branches or run raw git for it", base_branch) } else { format!("it holds {} commit(s) of its own, so the user keeps it in --trust review first (p keeps and pushes), then @GIT_PULL", own) };
+        return FootText::One(format!("UPSTREAM: {} has {} commit(s) this checkout lacks; this folder is on the trust checkpoint {}, started from {} | incoming changes: {} | nothing was pulled; {}", up, behind, cp["branch"].as_str().unwrap_or(""), base_branch, incoming, todo));
+    }
+    FootText::One(format!("UPSTREAM: {} has {} commit(s) this checkout lacks{} | incoming changes: {} | nothing was pulled; {}", up, behind, if ahead != 0 { format!(" and this checkout has {} the upstream lacks (diverged)", ahead) } else { String::new() }, incoming, if ahead == 0 { "if INSIDE YOUR SCOPE is listed stop changing those files and tell the user, otherwise bring them in with @GIT_PULL once your work is committed (fast-forward only)" } else { "a fast-forward is impossible: tell the user, and @GIT_PULL will name any conflict" }))
+}
+
+/// git commands that reach the network: no terminal prompt (a missing credential fails at once instead of hanging the run), a time limit, and never a forced update. quiet=True is for work nobody asked for (the automatic fetch): it also asks Git Credential Manager not to open its sign-in or account window (GCM_INTERACTIVE=never), so a background fetch is skipped instead of interrupting the user. -> (returncode, stdout, stderr)
+pub fn run_git_network(args: &[&str], timeout: u64, quiet: bool) -> (i32, String, String) {
+    let mut argv = vec!["git".to_string()];
+    argv.extend(args.iter().map(|s| s.to_string()));
+    let mut env = vec![("GIT_TERMINAL_PROMPT", "0")];
+    if quiet {
+        env.push(("GCM_INTERACTIVE", "never"));
+    }
+    match run_capped(&argv, timeout, Some(&env)) {
+        Err(_) => (127, String::new(), "git not found".to_string()),
+        Ok((None, _, _)) => (124, String::new(), format!("timed out after {} s (a credential prompt, or a slow connection)", timeout)),
+        Ok((Some(rc), out, err)) => (rc, out.trim_matches('\n').to_string(), err.trim().to_string()),
+    }
+}
+
+/// A process's exit code as Python's returncode: minus the signal number when a signal ended it.
+pub fn exit_code(st: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(s) = st.signal() {
+            return -s;
+        }
+    }
+    st.code().unwrap_or(-1)
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// tempfile.TemporaryFile(): a new file in the temp folder, removed once read.
+fn temp_file() -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!("llmh-{}-{}-{}.tmp", std::process::id(), nanos, TEMP_SEQ.fetch_add(1, Ordering::SeqCst)));
+    let f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+    Ok((f, path))
+}
+
+fn read_back(mut f: std::fs::File, path: &std::path::Path) -> String {
+    let mut b = Vec::new();
+    let _ = f.seek(SeekFrom::Start(0)).and_then(|_| f.read_to_end(&mut b));
+    drop(f);
+    let _ = std::fs::remove_file(path);
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+/// (returncode, stdout, stderr) of a command whose time limit holds even when it starts children; returncode None when it was stopped at the limit. env holds the variables set on top of this process's own.
+pub fn run_capped(args: &[String], timeout: u64, env: Option<&[(&str, &str)]>) -> std::io::Result<(Option<i32>, String, String)> {
+    // Comment (workaround): subprocess.run(capture_output, timeout) on Windows kills only the command at the limit and then waits for its pipes, which a child it started (git's https helper, Git Credential Manager) keeps open, so the run never ends; a terminal run in another project stood still for good after its footer's CAMPAIGN line (2026-12-18, a likely cause, not reproduced): output goes to files, and the whole tree is stopped
+    let (fo, po) = temp_file()?;
+    let (fe, pe) = temp_file()?;
+    let mut cmd = Command::new(&args[0]);
+    cmd.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::from(fo.try_clone()?)).stderr(Stdio::from(fe.try_clone()?));
+    for (k, v) in env.unwrap_or(&[]) {
+        cmd.env(k, v);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut proc = match cmd.spawn() {
+        Ok(p) => p,
+        Err(e) => {
+            read_back(fo, &po);
+            read_back(fe, &pe);
+            return Err(e);
+        }
+    };
+    let start = Instant::now();
+    let mut rc: Option<i32> = None;
+    loop {
+        if let Some(st) = proc.try_wait()? {
+            rc = Some(exit_code(st));
+            break;
+        }
+        if start.elapsed() >= Duration::from_secs(timeout) {
+            kill_tree(&mut proc);
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(5) && proc.try_wait().ok().flatten().is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok((rc, read_back(fo, &po), read_back(fe, &pe)))
+}
+
+/// start_hang_watch's timer: cancel() keeps the note from showing.
+pub struct HangWatch {
+    stop: Arc<AtomicBool>,
+}
+
+impl HangWatch {
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// At a terminal, a run still going after LLM_HARNESS_HANG_NOTE seconds (default 60, 0 off) says once on the console where it is waiting, so a stuck run can be told from a slow one and reported; None elsewhere.
+pub fn start_hang_watch(after: Option<i64>) -> Option<HangWatch> {
+    // Comment (decision): the owner asked whether a run that stood still after its footer was a harness bug (2026-12-19); nothing on screen said where it waited, so neither the user nor the chat could tell
+    if env_set("LLM_HARNESS_NO_PROMPT").is_some() || !std::io::stdout().is_terminal() {
+        return None;
+    }
+    let setting = std::env::var("LLM_HARNESS_HANG_NOTE").unwrap_or_else(|_| "60".into()).trim().to_string();
+    let secs = after.unwrap_or_else(|| if !setting.is_empty() && setting.chars().all(|c| c.is_ascii_digit()) { setting.parse().unwrap_or(60) } else { 60 });
+    if secs <= 0 {
+        return None;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(secs as u64);
+        while Instant::now() < end {
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::park_timeout((end - Instant::now()).min(Duration::from_millis(200)));
+        }
+        if flag.load(Ordering::SeqCst) {
+            return;
+        }
+        // Comment (workaround): Rust cannot read another thread's stack, so the place is always Python's own fallback, 'an unknown place'
+        let mut e = std::io::stderr();
+        let _ = write!(e, "\n[STILL RUNNING after {}s] the harness is waiting in an unknown place; if it never ends, press Ctrl+C and give the chat this line, which names where the run stopped\n", secs);
+        let _ = e.flush();
+    });
+    Some(HangWatch { stop })
+}
+
+// Comment (workaround): time.strptime's own patterns for %Y-%m-%dT%H:%M:%S (matched without regard to case, like strptime)
+static ISO_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(\d\d\d\d)-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12]\d|0[1-9]|[1-9]| [1-9])t(2[0-3]|[0-1]\d|\d):([0-5]\d|\d):(6[0-1]|[0-5]\d|\d)$").unwrap());
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Seconds since the epoch for GitHub's '2026-12-09T10:00:00Z', 0 when missing or unreadable.
+pub fn _iso_time(s: Option<&str>) -> i64 {
+    let head: String = s.unwrap_or("").chars().take(19).collect();
+    let Some(c) = ISO_RE.captures(&head) else { return 0 };
+    let n = |i: usize| c[i].trim().parse::<i64>().unwrap_or(0);
+    let (y, mo, d) = (n(1), n(2), n(3));
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let last = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(mo - 1) as usize];
+    if y < 1 || d > last {
+        return 0;
+    }
+    days_from_civil(y, mo, d) * 86400 + n(4) * 3600 + n(5) * 60 + n(6)
+}
+
+pub const CI_PENDING: [&str; 5] = ["queued", "in_progress", "waiting", "requested", "pending"];
+pub const CI_BAD: [&str; 6] = ["failure", "cancelled", "timed_out", "action_required", "startup_failure", "error"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+
+    #[test]
+    fn iso_time_and_capped_runs() {
+        let samples = json!(["2026-12-09T10:00:00Z", "", null, "garbage", "2026-02-31T00:00:00", "2024-02-29T23:59:60Z", "1969-12-31t23:59:59", "2026-1-5T1:2:3", "0000-01-01T00:00:00"]);
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h._iso_time(s) for s in json.load(sys.stdin)]))", root);
+        if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+            child.stdin.take().unwrap().write_all(samples.to_string().as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let want: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let got: Vec<i64> = samples.as_array().unwrap().iter().map(|s| _iso_time(s.as_str())).collect();
+            assert_eq!(json!(got), want);
+        }
+        if cfg!(unix) {
+            let argv: Vec<String> = ["sh", "-c", "echo out; echo err 1>&2; exit 3"].iter().map(|s| s.to_string()).collect();
+            let (rc, out, err) = run_capped(&argv, 10, Some(&[("X_TEST", "1")])).unwrap();
+            assert_eq!((rc, out.as_str(), err.as_str()), (Some(3), "out\n", "err\n"));
+            assert!(run_capped(&["no-such-program-xyz".to_string()], 5, None).is_err());
+        }
+        assert_eq!(few(&["a".into(), "b".into(), "c".into()], 2), "a, b +1 more");
+    }
+}

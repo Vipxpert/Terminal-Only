@@ -12,7 +12,111 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 - fix(rust-backlog): execute `@RUN_BLOCK` and long/multi-line `@RUN` commands from a RAII-cleaned temporary script file (`run_block_capture_with_timeout` in `harness-desk::runner`, wired into `harness-cli::native`) to avoid Windows `WinError 206` command-line limits; add `harness-rules::footer::render_role_rule()` stripping contradictory leader/advisor no-write clauses when `worker` is also held; fix drifted `tree_hashes.json` tuple check in `tests/tree_hashes_memory_test.py`.
 
+- feat(messages): tag every incoming message in `=== MESSAGES FOR THIS SESSION ===` (`r2/events.rs::format_incoming_message_req()`) with its sender's wait requirement (`[BLOCKING -- reply with @MESSAGE ... | re M-xxx <answer>]`, `[REPLY REQUESTED ...]`, `[ACK REQUIRED ...]`, `[ACK REQUESTED ...]`, or `[FYI -- @MSG_ACK only]`) so receivers know on the first turn whether to reply or ack.
+
+- fix(tree): scope `TREE SYNC PENDING` symbol and anchor checks strictly to the edited file's own branch(es) and strip parenthesized descriptions from def heads in `r1/fileops.rs` (clearing prose/sibling false positives such as `-Reset` and `-Loop`), and route bare `@TREE sync` `auto_tree` lookups in `r4b/mainrun.rs` via `r1/tree.rs::tree_find_sync_target()` (exact match first, then deepest matching parent folder across split trees, handling unstripped root prefixes).
+
+- feat(team): wire `@TEAM [list | show | eval | propose | drop | swap | approve]` in `r1/payload.rs`, `r2/team.rs`, and `r4b/mainrun.rs` (routing `approve` through the desk tab in auto-shell and `[y/N]` in manual terminal, N031) and add upfront solo-vs-team evaluation guidance to `[leader]` in `workflow_commands.txt`.
+
+- feat(team): add `r2/team.rs` with upfront solo-vs-team requirement evaluation (`evaluate_requirement()`), reusable idle-chat discovery (`find_reusable_chats()`), single `team.json` proposal record (`drop_team_member()`, `swap_team_member_mode()`, `approve_team_proposal()`), and text preview (`format_team_preview()`); drop the hardcoded `SWARM_CAP = 2` in `r2/swarm.rs::swarm_gate()` in favor of `team_approved_limit()` (docs/plan.md decision 3).
+
+- feat(scopes): auto-commit cleanly edited shared project-wide files (`git.json` `shared_files`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) and release their bare scope claims right after in `r2/scopes.rs::auto_commit_shared()`.
+
+- fix(engine): record the checkout branch after `review_wait()` and emit `[CHECKPOINT UPDATED]` in `r4b/mainrun.rs` when a concurrent `--trust review` moves the branch during a run.
+
+- fix(checks): prefer `python` over `python3` on Windows, skip Microsoft Store `WindowsApps` alias stubs (`is_win_store_python_stub()`, `find_syntax_python()`), treat exit `9009` as `UNCHECKED`, and fall back to `stderr` in `r1/checks.rs::check_files()` so valid `.py` edits are not falsely rolled back with `SYNTAX ERROR -> restored ()`.
+
+- fix(verdicts): format confirmed verdict dates in local time (`engine::common::localtime` + `strftime`) instead of UTC in `r1/verdicts.rs::verdict_provenance()`.
+
+- fix(sandbox): add `("CARGO_HOME", "/cache/cargo")` to `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo downloads persist across container restarts in the shared `llm-harness-cache` volume, and wait for active sandbox `@RUN` commands (`SandboxBusyGuard` in `r1/run.rs`, `wait_for_sandbox_idle()` in `r3/keep.rs`) before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
+
+- fix(engine): expand `@REDO` before `WORK MODE`, `@TREE sync | prune`, `desk_send`, and untrusted-edit guards in `r4b/mainrun.rs::script_body()` so a `@REDO` targeting an edit, `tree_sync`, or `desk_ops` script cannot bypass permission gates.
+
+- fix(run): execute multiline or long (`> 4000` chars) PowerShell `@RUN` / `@RUN_BLOCK` commands from a temporary UTF-8-BOM `.ps1` file (`r1/run.rs`: `should_use_ps_script_file()`, `build_ps_script_bytes()`) instead of `-Command`, avoiding Windows `WinError 206` command-line limits, and clean up the temp file afterward.
+
+- fix(desk): use `desk_tab_alive()` instead of `pid_alive()` during `desk_open()` restart/open waits (`r2/deskopen.rs`) so Antigravity's Windows sandbox recognizes restarted host tabs via their heartbeat, and report whether a still-stale tab is busy with a running item or stuck on a specific stamp mismatch (`desk_running_label()`, `stale_desk_message()`).
+
+- feat(git): support `@GIT_PUSH <branch>` for this project's active trust checkpoint `base_branch` (such as a swarm integration branch checked out nowhere) in `r1/repo_ops.rs` (`parse_push_target()`, `is_checkpoint_base_push()`) and route it from trusted auto-shell to the desk tab in `r4b/mainrun.rs` for user confirmation; never forced, never protected.
+
+- feat(coord): allow auto-shell `@MESSAGE <sibling> | <text> | wait none` non-blocking check-ins to claimed sibling sessions in `r3/msgsend.rs` (with `autoshell_message_allowed()` unit tests) and add a proactive pre-edit sibling check-in rule in `workflow_commands.txt` (`[L1-Sessions]` / `[L1-Harness]`).
+
+- fix(engine): enforce `@TREE sync | prune` confirmation after `@REDO` expands and resolves `auto_tree` in `r4b/mainrun.rs` (extracting `collect_tree_prune_hits_with` and `confirm_tree_prune`) so `@REDO` cannot bypass prune confirmation.
+
+- fix(engine): re-run `auto_tree` target-file resolution after `@REDO` re-parses the saved script in `r4b/mainrun.rs` (and fall back on empty lookup results) so bare `@TREE sync /<file>` inside `@REDO` resolves to its tree file or `docs/trees/tree_master.txt` instead of failing as `/`.
+
+- fix(run): support top-level `&&` and `||` command chains in Windows PowerShell `@RUN` and `@DESK --run` (`r1/run.rs`), preferring `pwsh` when available and rewriting unquoted chains into PowerShell 5.1 exit-status checks when running on `powershell.exe`.
+
+- fix(tree): sort `TREE SYNC PENDING` items alphabetically by path in `r1/fileops.rs::format_tree_pending_line()` so `serde_json`'s `preserve_order` (`IndexMap`) matches `harness.py`'s `sorted(kept.items())`.
+
+- fix(engine): silence `git add -A` and `git write-tree` stderr in `r3/enforce.rs::content_fingerprint()` so Windows CRLF warnings do not leak ahead of the harness header in host output.
+
+- fix(engine): include `bin/llm_harness_engine(.exe)` in `desk_code_stamp()` (unless `LLM_HARNESS_ENGINE_ARGS=0`) so running Rust desk tabs auto-restart after engine-only rebuilds, and copy uncommitted `work_mode` into newly created swarm worker worktrees in `swarm_launch()`.
+
+- fix(engine): drop contradictory `"orchestration-only role (no file reads or writes)"` prefix when `leader` is combined with `worker` or `advisor` in `[L1-Role]`, and restore the trailing `'s'` unit in `r4b/attached.rs::timed()` (`(0.1s)` matching `harness.py`).
+
+- fix(engine): align Windows `GetForegroundWindow`, `GetWindowThreadProcessId`, and `GetConsoleWindow` extern signatures in `r3/focus.rs` from `*mut c_void` to `isize` (clearing `clashing_extern_declarations` warnings).
+
+- fix(tree): match `added`/`removed` `TREE SYNC PENDING` items against exact normalized tree node paths (`tree_node_paths()`, stripping unstripped depth-0 roots in renamed clones or Docker mounts when not a real top-level dir) instead of bare basenames, and omit `before @SCOPE_END` when the session holds no write scope.
+
+- fix(install): rebuild stale Rust binaries (`bin/llm_harness` and `bin/llm_harness_engine`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.sh --install-only` even when Python files are unchanged.
+
+- fix(install): rebuild stale Rust binaries (`llm_harness.exe` and `llm_harness_engine.exe`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.cmd --install-only` even when Python files are unchanged.
+
+- fix(cli): route `--merge-tokens` through `engine::r4b::merges::merge_tokens_text` so `account`, `machine`, `last_tok`, `last_chars`, and `last_session` fields are preserved (matching `harness.py`), and align `card_bits` / `git_cache_and_constants` tests with the Rust-only `work_mode` and `@GIT_COMPARE` additions.
+
+- feat(git): add read-only `@GIT_COMPARE [<refA> [<refB>]]` (merge base, ahead/behind counts, overlapping files, `--stat` diff, and `merge-tree` conflict preview) and `@GIT_CONFLICTS` (full unmerged conflict hunks with context), and add a section-aware `docs/backlog.md` merge driver (`llm-harness-backlog`).
+
+- fix(git): allow read-only `git merge-base` and `git merge-tree` in `@RUN`, order `@GIT_PULL` / `@GIT_MERGE` after preceding edits and deferred commits (before `@GIT_PUSH`), and add a `CHANGELOG.md` `## Unreleased` merge driver (`llm-harness-changelog`).
+
+- fix(policy): keep `work_mode` as single state in git-tracked `.llm_harness/git.json` (`!.llm_harness/git.json`, preserving `"version": 1` and extra policy keys across CLI, Web UI, and engine writes), drop `solo.json`/`LocalOverrides` dual state for `work_mode`, and keep only ephemeral `seen_commits` in local `solo.json`.
+
 - feat(rust-ui): cut `harness-cli`, `harness-desk`, `run.cmd`, and `run.sh` over to native Rust execution (removing `harness.py` subprocess delegation, legacy Python menu fallback, and Python desk script execution); unify `web.rs` and `native.rs` on canonical lock-safe `.git/llm_harness/sessions.json` (`shared_state::with_state_lock`), support native `@HANDSHAKE`, `@NOTE_EDIT`, `@NOTE_LIST`, and `@CONTRACTS` in `llm_harness`, pipe Web UI `Copy @HANDSHAKE` and desk `@SCRIPT` approvals through `llm_harness`, add one-click `POST /api/hooks/switch-rust` in Settings, add inline Session Tree Team Proposal / Team Review preview nodes (`team.json`, `reusable_sessions`, `/api/team/save|approve|reject`), and share live `.git/llm_harness` + `~/.llm_harness` stores, Rust view-model layout/contract matching, and Modern-CLI session/contract/note/settings controls end-to-end.
+
+- fix(engine): the Rust engine's tokens.json merge (git's merge driver) keeps account, machine, last_tok, last_chars and last_session and writes harness.py's layout; it had dropped those fields.
+
+- feat(engine): 'llm_harness_engine --install-step refusal|changes|merge-tokens|setup-extras|ensure-git' does what run.cmd and run.sh load harness.py for, so an install can run on the engine alone.
+
+- feat(engine): with the Rust engine switched on, the launcher sends runs with arguments (the desk, the menu, hooks, --trust and the other terminal commands) to it as well; LLM_HARNESS_ENGINE_ARGS=0 keeps them on harness.py while that copy is still installed.
+
+- fix(header): a git worktree writes the main checkout's name into line-1 headers, not its own folder name, so branches from different worktrees no longer conflict on line 1 of shared files.
+
+- feat(trust): a trusted chat runs '@GIT_MERGE <branch>' itself when the branch merges with no conflict (the merged commits show in the next --trust review); a conflicting merge still waits for the user.
+
+- fix(context): a sub-case that opens on signals (coordination-advisor) is reachable in --context-export, which reported the shipped rules as broken.
+
+- fix(scope): a full tree path such as '/llm_harness > /tests' now picks the nearest of several nodes with the same name, instead of calling it ambiguous and asking for the very path given.
+
+- fix(messages): an auto-shell chat can answer any session that messaged it ('@MESSAGE <sender> | re M-### ...'), so a chat off its session tree is no longer left waiting on a reply the harness refused to send.
+
+- fix(build): rust\build.cmd's Docker build uses a build folder per checkout, so a placeholder engine built from another checkout is never installed, and tools\engine_install.cmd switches to Rust only after the installed engine passes tools\engine_smoke.cmd.
+
+- feat(launcher): 'python harness.py --engine rust' runs scripts on the Rust engine (bin/llm_harness_engine, built by rust\build.cmd --engine-only and put in by tools\engine_install.cmd), '--engine python' switches back; runs with arguments (desk, menu, hooks) stay on harness.py for now.
+
+- fix(engine): on Windows the engine builds (ask_key's console drain), compares the install with harness_core.py rather than the launcher, and stamps desk code as harness.py does, so its desk requests are no longer refused as from an older harness.
+
+- fix(engine): every save of the session registry in the Rust engine now runs the save hook, so a delivery contract closes when the session that opened its work ends and the session tree page stays current. Before, most of the engine saved past the hook.
+
+- fix(repo): .gitattributes keeps shell scripts LF on Windows checkouts, so run.sh and tools/*.sh run in Linux and Git Bash.
+
+- fix(engine): @PART 1/2 in the Rust engine holds the standing rules back for the last part, as harness.py does, instead of printing them with every part.
+
+- fix(engine): the Rust engine keeps one record of the running script, so [REVISIT], [STALE READ] and the whole-read and verdict hints fire again on repeated reads.
+
+- fix(engine): @L1_REFRESH in the Rust engine prints the chat's reason and certainty in its COMPACTION DETECTED line, as harness.py does, instead of 'no reason/certainty specified'.
+
+- fix(engine): the Rust engine reads the compactor knowledge from the harness's own folder, so a claude.ai chat gets proof mode as with harness.py instead of anchor mode.
+
+- fix(engine): the Rust engine's CI wait asks GitHub's API through curl when gh is missing, instead of stopping with an unported request; the sign-in goes to curl on stdin, never on its command line.
+
+- fix(engine): a trusted chat's '@DESK --recommend' is saved before its commit queues the --trust review, so the review opens in the desk tab with the recommendation already under its keys instead of filling it in later.
+
+- fix(engine): the Rust engine keeps the replay guard for manual chat only: in auto-shell a script sent again runs again, instead of answering with the saved output of the first run.
+
+- fix(engine): a script with no @SESSION line no longer registers a session named None in the Rust engine, which made the next chat's @GIT_PULL, @GIT_MERGE and branch work refuse with 'other chats are active (None)'.
+
+- feat(engine): the four ported ranges of harness.py build as one Rust engine: every range's stand-ins are re-exports of the owning range's real function (thin adapters where a range was written against Python's shapes), one copy each of the case index and the tokens merge, and the output tee (r1 OutputTee) is wired to the shared print layer, so a run's output is copied, held and paged as in Python; all 143 engine unit tests pass.
+
+- fix(engine): the session tree page is built with LF line ends on a Windows checkout too, as Python's template is; a development build of the Rust engine finds workflow_commands.txt and the knowledge library in the repository root, so it prints the standing rules.
 
 - fix(install): the install a keep in `--trust review` runs is judged by the installed files, not the installer's exit code, so a keep that leaves the old harness in place says NOT INSTALLED and names the console command instead of INSTALLED; the install rule and the INSTALL STALE footer name `@DESK --run` for trusted and auto-shell chats, whose `@RUN` runs in the sandbox where `cmd.exe` is not.
 
@@ -21,7 +125,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - fix(tree): when a name has several nodes in the tree, `@TREE sync` matches the one with a written description, so `| prune` removes the bare line-range copies instead of the description, also for a `# Stage` line whose name holds parentheses.
 
 - fix(tree): `@TREE sync` no longer grows a branch on every run: same-named nested helpers (emit, walk, load) each match their own existing node, preferring the one under the same parent, and a `# Stage` comment node with parentheses in its name matches again.
+
 - fix(git): a `@GIT_COMMIT` of code verified in earlier scripts, placed after this script's changelog or doc edit, runs after it instead of being refused as "placed after code edits ()".
+
 - test: suites that write `@RUN python ...` get a `python` link where only `python3` exists, and the rule-tag suite checks the `[L1-Compaction]` rule that replaced the old clause.
 
 - fix(run): on Windows, a `@RUN` with an inline `python -c` / `node -e` program holding an escaped double quote is refused before PowerShell cuts it, and names the file route; [L1-Script] says a program longer than a few lines goes in a project file run by `@RUN`, never an inline `-c` body.
@@ -33,13 +139,17 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - fix(rules): the campaign and verdict rule and the plan playbook name an in-place sweep across many files (localization, theming, an auth migration, a type or lint sweep) beside ports, so such work is tracked with verdicts too.
 
 - fix(run): a `@RUN` or `@RUN_BLOCK` that writes source files itself (a redirect, an inline `open(..., 'w')` or `write_text`, `Set-Content`, `Out-File`, `sed -i`, `tee`) is refused and names `@FILE`/`@NEW_FILE`, its own `@WORKSPACE` or a normal `@ATTACH` instead; temp-folder output still runs.
+
 - fix(attach): registering a folder says what its mode allows, and `@HELP ATTACH` no longer calls every attached folder read-only: a normal one takes `@FILE <name>::/path` and `@NEW_FILE <name>::/path` edits after `@SCOPE`.
+
 - feat(script): `<<U+...>>` codes left undecoded and bytes that are not UTF-8 are named at the top of the run.
 
 - fix(edit): an `@FILE` hunk followed by `@RENAME` of the same file in one script kept the original bytes and dropped the edit whenever the rename did not rewrite the line-1 header (Markdown, for one), and a file made by `@NEW_FILE` and renamed in the same script was not written; both now land.
 
 - fix(run): git's network calls (the footer's automatic fetch, pull, push) stop at their time limit together with the helpers git started; on Windows the old call killed git and then waited forever on pipes its credential helper kept open, a likely cause of a terminal run that stood still after its footer's CAMPAIGN line. A terminal run still going after 60 seconds (`LLM_HARNESS_HANG_NOTE`, 0 off) now says once where it waits.
+
 - fix(verdicts): `@CAMPAIGN <name> | <description> | <word> = <meaning>; ...` keeps the description out of the legend, and a campaign saved the old way reads its first word correctly, so its verdicts are no longer refused as outside the legend.
+
 - feat(run): a sandbox `@RUN` that fails because the Cargo cache lacks the project's crates says to send `@RUN cargo fetch` alone first.
 
 - fix(rust): the native runner hands sessions between machines like harness.py: `@SPLIT` and `@UNCLAIM` write `.llm_harness/sessions/<name>.json`, the first `@SESSION` naming an unclaimed one takes it over (MOVED MACHINE, the files left uncommitted there, the commits since), `@SESSIONS` lists sessions known only from another machine, and `@SESSION_END` removes the file; until now it wrote and read none, so a session handed off under Rust never reached the other machine.

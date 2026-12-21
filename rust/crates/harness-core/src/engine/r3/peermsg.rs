@@ -1,0 +1,232 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/peermsg.rs
+// harness.py 14472-14554: recording a cross-workspace PM-### message (with its same-message guard), marking peer messages delivered, and the peer's replies since a time.
+
+use super::peers::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::LazyLock;
+
+fn store_of() -> Value {
+    let s = load_json(Path::new(&peer_messages_path()), json!({"seq": 0, "msgs": []}));
+    if truthy(&s) { s } else { json!({"seq": 0, "msgs": []}) }
+}
+
+fn msgs(store: &Value) -> Vec<Value> {
+    vget(store, "msgs").as_array().cloned().unwrap_or_default()
+}
+
+/// Records a message on the peer bus. -> (its id, whether it was already there). Err when the peer-bus lock could not be had (Python raised).
+pub fn record_peer_message(from_ws: &str, from_session: &str, to_ws: &str, to_alias: &str, to_session: &str, text: &str, script_id: Option<&str>) -> Result<(String, bool), String> {
+    let _lock = peer_bus_lock()?;
+    let peers_doc = {
+        let d = load_json(Path::new(&peers_path()), json!({"peers": {}}));
+        if truthy(&d) { d } else { json!({"peers": {}}) }
+    };
+    let from_alias = _peer_alias_for_ws(&peers_doc, &_norm_ws(from_ws), "");
+    let mut store = store_of();
+    let sid = script_id.unwrap_or("");
+    let key = format!("{sid}|{}|{from_session}|{}|{}|{text}", _norm_ws(from_ws), _norm_ws(to_ws), to_session.to_lowercase());
+    let all = msgs(&store);
+    if !sid.is_empty() {
+        if let Some(m) = all.iter().find(|m| m["key"] == key.as_str()) {
+            return Ok((vtext(&m["id"]), true));
+        }
+    }
+    // Comment (workaround): antigravity trials 2026-12-13 (swarm_smoke_w10, w12): a worker whose @MESSAGE command ran for about 50 s over SSHFS sent its report again under a new script, so the leader got the same report twice; a message nearly the same as one still unread by the same receiver, from the same sender within SAME_MESSAGE_S, is that message
+    let now_t = now();
+    for m in all.iter().rev() {
+        if _norm_ws(&vtext(vget(m, "from_ws"))) == _norm_ws(from_ws)
+            && m["from_session"] == from_session
+            && _norm_ws(&vtext(vget(m, "to_ws"))) == _norm_ws(to_ws)
+            && vtext(vget(m, "to_session")).to_lowercase() == to_session.to_lowercase()
+            && vget(vget(m, "receipt"), "state") == "queued"
+            && now_t - py_float(vget(m, "time")) < SAME_MESSAGE_S
+            && same_message(&vtext(vget(m, "text")), text)
+        {
+            return Ok((vtext(&m["id"]), true));
+        }
+    }
+    let seq = py_int(vget(&store, "seq")) + 1;
+    store["seq"] = json!(seq);
+    let mid = format!("PM-{seq:03}");
+    let rec = json!({
+        "id": mid,
+        "from_ws": abspath(from_ws),
+        "from_alias": from_alias,
+        "from_session": from_session,
+        "to_ws": abspath(to_ws),
+        "to_alias": to_alias,
+        "to_session": to_session,
+        "text": text,
+        "key": key,
+        "time": now_t,
+        "receipt": {"state": "queued", "note": "", "time": now_t},
+    });
+    let mut all = all;
+    all.push(rec);
+    let start = all.len().saturating_sub(500);
+    store["msgs"] = json!(all[start..].to_vec());
+    let _ = save_json(Path::new(&peer_messages_path()), &store);
+    Ok((mid, false))
+}
+
+pub const SAME_MESSAGE_S: f64 = 1800.0;
+
+/// difflib.SequenceMatcher(None, a, b).ratio(), over characters, with its autojunk rule (a b of 200 or more drops characters seen in over 1% of it from the index).
+// Comment (workaround): no difflib in Rust; this follows CPython's find_longest_match and get_matching_blocks
+pub fn seq_ratio(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (la, lb) = (a.len(), b.len());
+    if la + lb == 0 {
+        return 1.0;
+    }
+    let mut b2j: HashMap<char, Vec<usize>> = HashMap::new();
+    for (i, c) in b.iter().enumerate() {
+        b2j.entry(*c).or_default().push(i);
+    }
+    if lb >= 200 {
+        let ntest = lb / 100 + 1;
+        b2j.retain(|_, v| v.len() <= ntest);
+    }
+    let find = |alo: usize, ahi: usize, blo: usize, bhi: usize| -> (usize, usize, usize) {
+        let (mut besti, mut bestj, mut bestsize) = (alo, blo, 0usize);
+        let mut j2len: HashMap<usize, usize> = HashMap::new();
+        for i in alo..ahi {
+            let mut newj2len: HashMap<usize, usize> = HashMap::new();
+            if let Some(js) = b2j.get(&a[i]) {
+                for &j in js {
+                    if j < blo {
+                        continue;
+                    }
+                    if j >= bhi {
+                        break;
+                    }
+                    let k = if j == 0 { 0 } else { j2len.get(&(j - 1)).copied().unwrap_or(0) } + 1;
+                    newj2len.insert(j, k);
+                    if k > bestsize {
+                        besti = i + 1 - k;
+                        bestj = j + 1 - k;
+                        bestsize = k;
+                    }
+                }
+            }
+            j2len = newj2len;
+        }
+        while besti > alo && bestj > blo && a[besti - 1] == b[bestj - 1] {
+            besti -= 1;
+            bestj -= 1;
+            bestsize += 1;
+        }
+        while besti + bestsize < ahi && bestj + bestsize < bhi && a[besti + bestsize] == b[bestj + bestsize] {
+            bestsize += 1;
+        }
+        (besti, bestj, bestsize)
+    };
+    let mut queue = vec![(0, la, 0, lb)];
+    let mut matched = 0usize;
+    while let Some((alo, ahi, blo, bhi)) = queue.pop() {
+        let (i, j, k) = find(alo, ahi, blo, bhi);
+        if k > 0 {
+            matched += k;
+            if alo < i && blo < j {
+                queue.push((alo, i, blo, j));
+            }
+            if i + k < ahi && j + k < bhi {
+                queue.push((i + k, ahi, j + k, bhi));
+            }
+        }
+    }
+    2.0 * matched as f64 / (la + lb) as f64
+}
+
+/// Two message texts that say the same thing: equal once case, punctuation and spacing are set aside, or at least 85% alike.
+pub fn same_message(a: &str, b: &str) -> bool {
+    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w]+").unwrap());
+    let norm = |t: &str| RX.replace_all(&t.to_lowercase(), " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let (na, nb) = (norm(a), norm(b));
+    na == nb || seq_ratio(&na, &nb) >= 0.85
+}
+
+pub fn mark_peer_message_delivered(ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let want: HashSet<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_uppercase()).collect();
+    // Comment (workaround): Python's file_lock raised here; a lock that cannot be had leaves the receipts as they are
+    let Ok(_lock) = peer_bus_lock() else { return };
+    let mut store = store_of();
+    let mut changed = false;
+    let now_t = now();
+    if let Some(arr) = store.get_mut("msgs").and_then(|m| m.as_array_mut()) {
+        for m in arr.iter_mut() {
+            if want.contains(&vtext(vget(m, "id")).to_uppercase()) {
+                if !m["receipt"].is_object() {
+                    m["receipt"] = json!({"state": "queued", "note": "", "time": now_t});
+                }
+                let r = &mut m["receipt"];
+                if r["state"] == "queued" {
+                    r["state"] = json!("delivered");
+                    r["time"] = json!(now_t);
+                    changed = true;
+                }
+            }
+        }
+    }
+    if changed {
+        let _ = save_json(Path::new(&peer_messages_path()), &store);
+    }
+}
+
+pub fn _new_peer_replies_since(me: &str, peer_ws: &str, peer_sessions: &[String], since_ts: f64) -> Vec<Value> {
+    if !isfile(&peer_messages_path()) {
+        return vec![];
+    }
+    let store = store_of();
+    let here_norm = _norm_ws(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let peer_norm = _norm_ws(peer_ws);
+    let sender_set: HashSet<String> = peer_sessions.iter().filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
+    msgs(&store)
+        .into_iter()
+        .filter(|m| {
+            py_float(vget(m, "time")) >= since_ts
+                && _norm_ws(&vtext(vget(m, "from_ws"))) == peer_norm
+                && _norm_ws(&vtext(vget(m, "to_ws"))) == here_norm
+                && sender_set.contains(&vtext(vget(m, "from_session")).to_lowercase())
+                && vtext(vget(m, "to_session")).to_lowercase() == me.to_lowercase()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_messages() {
+        assert_eq!(seq_ratio("abcd", "bcde"), 0.75);
+        assert!((seq_ratio("abxcd", "abcd") - 8.0 / 9.0).abs() < 1e-12);
+        assert_eq!(seq_ratio("abc", "xyz"), 0.0);
+        assert_eq!(seq_ratio("", ""), 1.0);
+        assert!(same_message("Done: r3 ported!", "done r3   ported"));
+        assert!(same_message("the range r3 is finished now", "the range r3 is finished now."));
+        assert!(!same_message("r3 done", "blocked on r4"));
+        let d = std::env::temp_dir().join(format!("r3pm-{}", super::super::util::uuid4_hex()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::env::set_var("LLM_HARNESS_PEER_DIR", &d);
+        let here = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let doc = json!({"seq": 2, "msgs": [
+            {"id": "PM-001", "from_ws": "/tmp/lead", "to_ws": here, "from_session": "Lead", "to_session": "w1", "time": 10.0},
+            {"id": "PM-002", "from_ws": "/tmp/lead", "to_ws": here, "from_session": "lead", "to_session": "W1", "time": 5.0}]});
+        std::fs::write(d.join("peer_messages.json"), doc.to_string()).unwrap();
+        let got: Vec<String> = _new_peer_replies_since("w1", "/tmp/lead", &["lead".into()], 6.0).iter().map(|m| vtext(&m["id"])).collect();
+        assert_eq!(got, vec!["PM-001"]);
+        std::env::remove_var("LLM_HARNESS_PEER_DIR");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

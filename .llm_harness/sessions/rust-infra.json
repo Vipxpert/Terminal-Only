@@ -1,0 +1,17 @@
+{
+ "name": "rust-infra",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "active",
+ "aim": "wrap up friction-fix and team-design session",
+ "brief": "Decisions: N035 kept (harness.py frozen); dropped SWARM_CAP=2 for team.json approved size (docs/plan.md decision 3); default shared_files is CHANGELOG.md, docs/backlog.md, docs/trees/tree_*.txt, rust/Cargo.lock (git.json override); Rust-only @TEAM directive normalized in payload parity test; all 10 commits through 02074e3 merged and pushed to origin/main (279/279 harness-core unit tests passed across slices). Left: close stale desk tab once and run run.cmd --install-only to activate ee0a050-02074e3; apply pending python3 fix in tests/verdict_provenance_test.py once 99e755c is installed; build rich @TEAM desk-UI panel and gate pause/close/role-change through team.json; optional shared-file anchor auto-narrowing; Windows live verification of Rust engine (7eeaef2), run_capped, install_after_keep, and Web UI SPA.",
+ "created_by": "rust-infra",
+ "role": "",
+ "roles": [],
+ "lens": "",
+ "link": "",
+ "head": "a27f02946392342359868bb92a8c1b12fc48686a",
+ "branch": "trust/rust-infra-20261221-175351",
+ "dirty_files": 0,
+ "updated_at": 1797851651.076332
+}

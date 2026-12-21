@@ -8,8 +8,8 @@
 mod menu;
 mod native;
 
+use harness_core::engine::r4b::merges::merge_tokens_text;
 use harness_core::script::parse_script;
-use harness_core::state::merge_tokens_text;
 use harness_core::VERSION;
 use std::env;
 use std::fs;
@@ -39,7 +39,7 @@ fn main() -> ExitCode {
         println!("  --tell <session> \"<message>\"       Send a user message to <session>");
         println!("  --contract-close <id>              Close standing contract <id>");
         println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trust checkpoint branch");
-        println!("  --work-mode [solo|collab] [--local]        Show or set work-mode policy");
+        println!("  --work-mode [solo|collab]                  Show or set work-mode in .llm_harness/git.json");
         println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions policy");
         println!("  --switch-rust                      Switch host hooks (Claude Code & Antigravity) to Rust");
         println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
@@ -112,7 +112,7 @@ fn main() -> ExitCode {
                 i += 1;
             }
         }
-        let proj_path = ws.join(".llm_harness").join("git.json");
+        let proj_path = harness_core::session::git_policy_path(&ws);
         let loc_path = ws.join(".git").join("llm_harness").join("state.json");
         let mut proj: harness_core::session::ProjectPolicy = fs::read_to_string(&proj_path)
             .ok()
@@ -124,6 +124,10 @@ fn main() -> ExitCode {
             .unwrap_or_default();
         if let Some(ref v) = val {
             if flag == "work-mode" {
+                if local_only {
+                    eprintln!("work-mode is project-wide in .llm_harness/git.json; drop --local");
+                    return ExitCode::from(1);
+                }
                 let wm = match v.to_ascii_lowercase().as_str() {
                     "solo" => harness_core::session::WorkMode::Solo,
                     "collab" => harness_core::session::WorkMode::Collab,
@@ -132,7 +136,11 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 };
-                if local_only { loc.work_mode = Some(wm); } else { proj.work_mode = Some(wm); }
+                if let Err(e) = harness_core::session::write_work_mode(&ws, wm) {
+                    eprintln!("POLICY SAVE ERROR: {e}");
+                    return ExitCode::from(1);
+                }
+                proj.work_mode = Some(wm);
             } else {
                 let pm = match v.to_ascii_lowercase().as_str() {
                     "on" => harness_core::session::PortableSessionMode::On,
@@ -143,21 +151,32 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 };
-                if local_only { loc.portable_sessions = Some(pm); } else { proj.portable_sessions = Some(pm); }
-            }
-            let (target, json) = if local_only {
-                (&loc_path, serde_json::to_string_pretty(&loc).unwrap_or_default())
-            } else {
-                (&proj_path, serde_json::to_string_pretty(&proj).unwrap_or_default())
-            };
-            if let Err(e) = harness_core::hunk::write_atomic(target, json.as_bytes()) {
-                eprintln!("POLICY SAVE ERROR: {e}");
-                return ExitCode::from(1);
+                if local_only {
+                    loc.portable_sessions = Some(pm);
+                    let json = serde_json::to_string_pretty(&loc).unwrap_or_default();
+                    if let Err(e) = harness_core::hunk::write_atomic(&loc_path, json.as_bytes()) {
+                        eprintln!("POLICY SAVE ERROR: {e}");
+                        return ExitCode::from(1);
+                    }
+                } else {
+                    let pm_str = match pm {
+                        harness_core::session::PortableSessionMode::On => "on",
+                        harness_core::session::PortableSessionMode::Redact => "redact",
+                        harness_core::session::PortableSessionMode::Off => "off",
+                    };
+                    if let Err(e) = harness_core::session::update_git_policy_json(&ws, |map| {
+                        map.insert("portable_sessions".to_string(), serde_json::json!(pm_str));
+                    }) {
+                        eprintln!("POLICY SAVE ERROR: {e}");
+                        return ExitCode::from(1);
+                    }
+                    proj.portable_sessions = Some(pm);
+                }
             }
         }
         if flag == "work-mode" {
             let eff = harness_core::session::resolve_work_mode(&proj, &loc);
-            println!("work-mode: {:?} (project={:?}, local={:?})", eff, proj.work_mode, loc.work_mode);
+            println!("work-mode: {:?} (.llm_harness/git.json)", eff);
         } else {
             let eff = harness_core::session::resolve_portable_mode(&proj, &loc);
             println!("portable-sessions: {:?} (project={:?}, local={:?})", eff, proj.portable_sessions, loc.portable_sessions);
@@ -956,7 +975,11 @@ fn main() -> ExitCode {
         let read_opt = |p: &str| fs::read_to_string(p).unwrap_or_default();
         match merge_tokens_text(&read_opt(&args[1]), &read_opt(&args[2]), &read_opt(&args[3])) {
             Ok(merged) => {
-                println!("{merged}");
+                if merged.ends_with('\n') {
+                    print!("{merged}");
+                } else {
+                    println!("{merged}");
+                }
                 return ExitCode::SUCCESS;
             }
             Err(e) => {

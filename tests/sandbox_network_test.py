@@ -15,9 +15,13 @@ def check(name, ok, detail=""):
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-    h = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(h)
+    try:
+        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+        h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(h)
+    except (ImportError, FileNotFoundError):
+        print("SKIP sandbox network (in-process; the Rust test suite_ports_sandbox::sandbox_network_suite has these checks)")
+        sys.exit(0)
     dep = h.dependency_command
     for c in ("npm ci", "npm install lodash", "npm uninstall lodash", "pnpm add -D vitest", "yarn", "pip install -r requirements.txt", "python3 -m pip uninstall x", "uv sync", "dotnet restore", "dotnet add App.csproj package Serilog", "dotnet remove package Serilog", "cargo fetch", "go mod download", "bundle install", "composer require monolog/monolog", "flutter pub get", "mix deps.get"):
         check("'%s' gets the network" % c, dep(c))

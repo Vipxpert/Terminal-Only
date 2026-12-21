@@ -22,9 +22,13 @@ def run(ws, session, *lines):
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-    hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+        hh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        print("SKIP milestone (in-process; the Rust test suite_ports_sessions::milestone_suite has these checks)")
+        sys.exit(0)
     ws = tempfile.mkdtemp(prefix="harness-milestone-")
     with open(os.path.join(ws, "a.txt"), "w", newline="\n") as f:
         f.write("x\n")

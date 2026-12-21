@@ -1,4 +1,4 @@
-# /llm_harness/tests/tree_hashes_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/tree_hashes_test.py
 """Tree-hashes test: the tree check has no baseline until a node is confirmed, '| Check | Confirm' records a # Stage node's current hash, a changed stage is listed as CHANGED while an untouched one is not, and confirming it again clears the list. Temp workspace, against the given harness."""
 import os, subprocess, sys, tempfile
 
@@ -76,17 +76,22 @@ def chunky():
     import importlib.util as _iu
     _sp = _iu.spec_from_file_location("hh_th", HARNESS)
     _hh = _iu.module_from_spec(_sp)
-    _sp.loader.exec_module(_hh)
-    h_outer1 = _hh.stage_hash(nested_src, "stage 1 looping fun")
-    h_inner1 = _hh.stage_hash(nested_src, "stage 1 first step of fun")
-    h_inner2 = _hh.stage_hash(nested_src, "stage 1 second step of fun")
-    nested_mod = nested_src.replace("x = i + 1", "x = i + 99")
-    check("nested stage_hash updates outer and modified inner stage while leaving sibling inner stage unchanged",
-          h_outer1 and h_inner1 and h_inner2
-          and _hh.stage_hash(nested_mod, "stage 1 looping fun") != h_outer1
-          and _hh.stage_hash(nested_mod, "stage 1 first step of fun") != h_inner1
-          and _hh.stage_hash(nested_mod, "stage 1 second step of fun") == h_inner2,
-          (h_outer1, h_inner1, h_inner2))
+    try:
+        _sp.loader.exec_module(_hh)
+    except ImportError:
+        print("SKIP the nested stage_hash check (in-process; the Rust test suite_ports::tree_hashes has it)")
+        _hh = None
+    if _hh is not None:
+        h_outer1 = _hh.stage_hash(nested_src, "stage 1 looping fun")
+        h_inner1 = _hh.stage_hash(nested_src, "stage 1 first step of fun")
+        h_inner2 = _hh.stage_hash(nested_src, "stage 1 second step of fun")
+        nested_mod = nested_src.replace("x = i + 1", "x = i + 99")
+        check("nested stage_hash updates outer and modified inner stage while leaving sibling inner stage unchanged",
+              h_outer1 and h_inner1 and h_inner2
+              and _hh.stage_hash(nested_mod, "stage 1 looping fun") != h_outer1
+              and _hh.stage_hash(nested_mod, "stage 1 first step of fun") != h_inner1
+              and _hh.stage_hash(nested_mod, "stage 1 second step of fun") == h_inner2,
+              (h_outer1, h_inner1, h_inner2))
     put("docs/trees/tree_master.txt", "\n".join([
         "# /%s/docs/trees/tree_master.txt" % proj,
         "/%s (Root)" % proj,

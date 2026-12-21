@@ -16,7 +16,11 @@ def check(name, ok, detail=""):
 def main():
     spec = importlib.util.spec_from_file_location("hh_layers", HARNESS)
     hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        print("SKIP layered_rules (in-process; the Rust test suite_ports::layered_rules has these checks)")
+        sys.exit(0)
     W = lambda w, go: {"when": {"words": w}, "go": go}
     S = lambda k, sigs, go: {"when": {k: sigs}, "go": go}
     debug = {"id": "debug", "layers": [

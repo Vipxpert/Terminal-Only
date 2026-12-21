@@ -1,9 +1,16 @@
-:: # /llm_harness/rust/build.cmd
+:: # /llm_harness.swarm-readme-intro-integrate/rust/build.cmd
 @echo off
 setlocal
 set "ROOT=%~dp0.."
 set "NO_PAUSE="
 if /I "%~1"=="--no-pause" set "NO_PAUSE=1"
+if /I "%~2"=="--no-pause" set "NO_PAUSE=1"
+:: Comment (decision): --engine-only builds and installs llm_harness_engine.exe alone, so trying the Rust engine never replaces the llm_harness.exe that run.cmd --ui uses
+set "ENGINE_ONLY="
+if /I "%~1"=="--engine-only" set "ENGINE_ONLY=1"
+if /I "%~2"=="--engine-only" set "ENGINE_ONLY=1"
+set "CARGO_PKG="
+if defined ENGINE_ONLY set "CARGO_PKG=-p harness-core --bin llm_harness_engine"
 
 set "DEST=%USERPROFILE%\.llm_harness\bin"
 if not exist "%DEST%" mkdir "%DEST%"
@@ -11,13 +18,16 @@ if not exist "%DEST%" mkdir "%DEST%"
 where cargo >nul 2>&1
 if not errorlevel 1 (
     echo Building llm_harness ^(release, native Windows cargo^)...
-    cargo build --release --manifest-path "%ROOT%\rust\Cargo.toml"
+    cargo build --release --manifest-path "%ROOT%\rust\Cargo.toml" %CARGO_PKG%
     if errorlevel 1 (
         echo [ERROR] cargo build failed with exit code %errorlevel%.
         if not defined NO_PAUSE pause
         exit /b %errorlevel%
     )
-    copy /Y "%ROOT%\rust\target\release\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+    if not defined ENGINE_ONLY copy /Y "%ROOT%\rust\target\release\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+    if errorlevel 1 goto :done
+    call :engine_aside
+    copy /Y "%ROOT%\rust\target\release\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
     goto :done
 )
 
@@ -30,6 +40,7 @@ if errorlevel 1 (
 )
 
 echo cargo not found on Windows PATH -- falling back to cached Docker cross-compile ^(x86_64-pc-windows-gnu^)...
+:: Comment (decision): every checkout is mounted at /work, so a build folder shared between checkouts (the old llm-harness-cargo-target volume) let cargo take another checkout's newer binary as up to date; a main-branch placeholder engine was installed that way on 2026-12-21 and stopped every chat, so each checkout builds in its own rust\target\docker-windows
 docker image inspect llm-harness-rust-dev >nul 2>&1
 if errorlevel 1 (
     docker build -t llm-harness-rust-dev -f "%ROOT%\rust\Dockerfile.dev" "%ROOT%\rust"
@@ -39,13 +50,16 @@ if errorlevel 1 (
         exit /b 1
     )
 )
-docker run --rm -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry -v llm-harness-cargo-target:/tmp/cargo-target llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /tmp/cargo-target && mkdir -p rust/dist/windows-x86_64 && cp /tmp/cargo-target/x86_64-pc-windows-gnu/release/llm_harness.exe rust/dist/windows-x86_64/llm_harness.exe && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/llm_harness.exe"
+docker run --rm -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir rust/target/docker-windows %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f ]; then cp rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
 if errorlevel 1 (
     echo [ERROR] Docker cross-compile failed with exit code %errorlevel%.
     if not defined NO_PAUSE pause
     exit /b 1
 )
-copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+if not defined ENGINE_ONLY copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+if errorlevel 1 goto :done
+call :engine_aside
+copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
 
 :done
 if errorlevel 1 (
@@ -55,6 +69,13 @@ if errorlevel 1 (
 )
 
 echo.
-echo Installed native Rust binary: %DEST%\llm_harness.exe
+if defined ENGINE_ONLY (echo Installed the Rust engine: %DEST%\llm_harness_engine.exe) else echo Installed native Rust binary: %DEST%\llm_harness.exe
 echo Launch Web UI with: "%DEST%\llm_harness.exe" --ui
 if not defined NO_PAUSE pause
+exit /b 0
+
+:: Comment (workaround): Windows refuses to overwrite a running .exe but lets it be renamed, and the harness script that asked for this build is itself running the engine; so the old engine moves aside, and copies left from earlier builds are removed once nothing runs them
+:engine_aside
+del /q "%DEST%\llm_harness_engine.*.old.exe" >nul 2>&1
+if exist "%DEST%\llm_harness_engine.exe" move /Y "%DEST%\llm_harness_engine.exe" "%DEST%\llm_harness_engine.%RANDOM%.old.exe" >nul
+exit /b 0

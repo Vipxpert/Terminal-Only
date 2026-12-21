@@ -1,4 +1,4 @@
-# /llm_harness/tests/redo_markers_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/redo_markers_test.py
 """2026-12-19: two chats guessed @REDO's closing marker, since the refusals offering @REDO named only its first two. The documented markers still work, a guessed '=== [END REDO] ===' closes a correction too, the hunk's own '=== END ===' inside corrected text never does, and a broken correction shows the whole shape. Imports the given harness."""
 import os
 import sys
@@ -7,7 +7,11 @@ import tempfile
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="redo-markers-home-")
 sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+try:
+    import harness as hh  # noqa: E402
+except ImportError:
+    print("SKIP redo markers (in-process; the Rust test suite_ports::redo_markers has these checks)")
+    sys.exit(0)
 
 g = hh.run_git.__globals__
 SAVED = "@FILE /a.py\n@HUNK f | x\n=== OLD ===\n    a = 1\n=== NEW ===\n    a = 2\n=== END ===\n@RUN python3 a.py"

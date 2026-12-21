@@ -140,10 +140,13 @@ for %%F in (harness.py workflow_commands.txt harness_launcher.py) do (
 call :getver "%SOURCE_DIR%harness.py" AVAILABLE
 if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_BEFORE) else call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
 echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%
-if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && (
+set "PYTHON_UP_TO_DATE="
+if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && set "PYTHON_UP_TO_DATE=1"
+if defined PYTHON_UP_TO_DATE (
     echo The installed harness is up to date with %SOURCE_DIR%
     rem Comment (decision): a run by hand with nothing to install still gets the Docker step and the optional Claude Code step, or they ran only in installs, and those are --install-only runs that skip them (seen 2026-12-06); the same call follows the git check below
     python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
+    call :sync_rust_bin
     goto :end
 )
 for /f %%I in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%I"
@@ -273,16 +276,7 @@ for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul'
 :: Comment (decision): a temporary folder stays behind when CBM outlives its four-minute wait or setup failed; keep the two newest (this run's, and one a CBM check may still be writing to) and remove the rest
 for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>nul') do rd /s /q "%TARGET_DIR%\%%B"
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
-:: Comment (decision): keep the installed native Rust binary in sync automatically on p / --install-only whenever rust/ sources are newer than bin\llm_harness.exe (skips in ~50ms when unchanged)
-if exist "%SOURCE_DIR%rust\build.cmd" (
-    :: Comment (workaround): SOURCE_DIR ends in a backslash, and "...\" makes Windows read \" as a quote inside the argument, so the binary's path merged into it and the check died with IndexError on every install (2026-12-19); the trailing . keeps the quote closing
-    python -c "import os,sys; s,b=sys.argv[1],sys.argv[2]; bm=os.path.getmtime(b) if os.path.isfile(b) else 0; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml'))]+[os.path.getmtime(os.path.join(s,'rust','Cargo.toml'))],default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%." "%TARGET_DIR%\bin\llm_harness.exe"
-    if not errorlevel 1 (
-        echo Updating native Rust binary ^(rust/ sources changed^)...
-        taskkill /F /IM llm_harness.exe >nul 2>&1
-        call "%SOURCE_DIR%rust\build.cmd" --no-pause || echo WARNING: native Rust binary rebuild failed ^(run rust\build.cmd by hand to retry^).
-    )
-)
+call :sync_rust_bin
 
 echo.
 if defined PULL_FAILED (
@@ -356,4 +350,16 @@ ping -n 2 127.0.0.1 >nul
 goto :waitcbm_loop
 :waitcbm_show
 type "%TEMP_DIR%\cbm.log" 2>nul
+exit /b 0
+
+:: Comment (decision): harness.py is frozen (N035), so Rust-only commits leave Python files unchanged and hit the up-to-date shortcut; check both llm_harness.exe and llm_harness_engine.exe (plus embedded .txt/.html assets) from both paths so --install-only never leaves stale Rust binaries
+:sync_rust_bin
+if not exist "%SOURCE_DIR%rust\build.cmd" exit /b 0
+:: Comment (workaround): SOURCE_DIR ends in a backslash, and "...\" makes Windows read \" as a quote inside the argument, so the binary's path merged into it and the check died with IndexError on every install (2026-12-19); the trailing . keeps the quote closing
+python -c "import os,sys; s,b1,b2=sys.argv[1:4]; bm=min(os.path.getmtime(b) if os.path.isfile(b) else 0 for b in (b1,b2)); extra=[os.path.getmtime(p) for p in (os.path.join(s,'rust','Cargo.toml'),os.path.join(s,'rust','Cargo.lock')) if os.path.isfile(p)]; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml','.txt','.html'))]+extra,default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%." "%TARGET_DIR%\bin\llm_harness.exe" "%TARGET_DIR%\bin\llm_harness_engine.exe"
+if not errorlevel 1 (
+    echo Updating native Rust binaries ^(rust/ sources changed^)...
+    taskkill /F /IM llm_harness.exe >nul 2>&1
+    call "%SOURCE_DIR%rust\build.cmd" --no-pause || echo WARNING: native Rust binary rebuild failed ^(run rust\build.cmd by hand to retry^).
+)
 exit /b 0

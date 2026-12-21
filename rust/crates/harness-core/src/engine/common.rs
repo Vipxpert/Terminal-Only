@@ -146,8 +146,25 @@ pub fn load_json(path: &Path, default: Value) -> Value {
     default
 }
 
-/// harness.py save_json (without its session-tree hook, which the caller adds): indent=1, ensure_ascii, written to a temp file and moved into place.
+/// harness.py save_json: indent=1, ensure_ascii, written to a temp file and moved into place, then the session tree hook (which also drops the delivery contracts of a session that left the registry).
+// Comment (invariant): most of the engine saves the registry through this function, not r1's wrapper, so with the hook only in the wrapper an ended session's delivery contracts stayed open and the tree page went stale
 pub fn save_json(path: &Path, v: &Value) -> Result<(), String> {
+    save_json_raw(path, v)?;
+    crate::engine::r2::treepage::session_tree_after_save(&path.to_string_lossy(), v);
+    Ok(())
+}
+
+#[cfg(test)]
+pub static TEST_SAVE_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub static TEST_RENAME_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// save_json without the hook.
+pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
+    #[cfg(test)]
+    if TEST_SAVE_FAIL.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("sshfs said no".into());
+    }
     if let Some(d) = path.parent() {
         if !d.as_os_str().is_empty() {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -156,11 +173,17 @@ pub fn save_json(path: &Path, v: &Value) -> Result<(), String> {
     let text = dumps(v, Some(1), false);
     let tmp = std::path::PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
     fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
-    for _ in 0..60 {
-        if fs::rename(&tmp, path).is_ok() {
-            return Ok(());
+    #[cfg(test)]
+    let force_rename_fail = TEST_RENAME_FAIL.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(test))]
+    let force_rename_fail = false;
+    if !force_rename_fail {
+        for _ in 0..60 {
+            if fs::rename(&tmp, path).is_ok() {
+                return Ok(());
+            }
+            sleep(Duration::from_millis(50));
         }
-        sleep(Duration::from_millis(50));
     }
     let r = fs::write(path, text.as_bytes()).map_err(|e| e.to_string());
     let _ = fs::remove_file(&tmp);
@@ -793,5 +816,103 @@ mod tests {
         assert_eq!(strftime("%Y-%m-%d %H:%M:%S %a %b %j", &tm), "2026-12-09 07:05:03 Wed Dec 343");
         let t = localtime(0.0);
         assert!(t.year == 1970 || t.year == 1969);
+    }
+}
+
+// Comment (decision): readme-intro PM-030/PM-056: harness.py swaps sys.stdout at run time (OutputTee for the whole run, redirect_stdout for a capture), so all ported code prints only through print / write_out; one process-wide sink stands for sys.stdout: the innermost capture takes the text first (redirect_stdout hides it from the tee, as in Python), else the tee set with set_tee, else the real stdout
+static CAPTURES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+// Comment (constraint): cargo runs tests on parallel threads, and one process-wide capture stack let one test's text land in another's capture (glossary_bits failed that way, 2026-12-21); in tests a capture belongs to the thread that opened it
+#[cfg(test)]
+thread_local! {
+    static TEST_CAPTURES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What sys.stdout is when no capture is open: a tee (r1's OutputTee) that decides itself what reaches the real stdout, through real_write.
+pub type Tee = Box<dyn FnMut(&str) + Send>;
+static TEE: std::sync::Mutex<Option<Tee>> = std::sync::Mutex::new(None);
+
+/// Writes text to the process's real stdout and flushes it.
+pub fn real_write(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
+}
+
+/// sys.stdout.write(text): to the innermost capture, else to the tee, else to the real stdout.
+pub fn write_out(text: &str) {
+    #[cfg(test)]
+    if TEST_CAPTURES.with(|c| c.borrow_mut().last_mut().map(|top| top.push_str(text)).is_some()) {
+        return;
+    }
+    {
+        let mut caps = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(top) = caps.last_mut() {
+            top.push_str(text);
+            return;
+        }
+    }
+    // Comment (invariant): the tee is taken out of its slot while it runs, so a tee that prints (or calls real_write) never deadlocks; a set_tee made from inside it wins over putting it back
+    let tee = TEE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match tee {
+        Some(mut f) => {
+            f(text);
+            let mut slot = TEE.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(f);
+            }
+        }
+        None => real_write(text),
+    }
+}
+
+/// print(text): text and a newline through write_out.
+pub fn print(text: &str) {
+    write_out(&format!("{text}\n"));
+}
+
+/// Opens a capture (contextlib.redirect_stdout into a StringIO); captures nest.
+pub fn push_capture() {
+    #[cfg(test)]
+    return TEST_CAPTURES.with(|c| c.borrow_mut().push(String::new()));
+    #[allow(unreachable_code)]
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).push(String::new());
+}
+
+/// Closes the innermost capture and returns what was printed into it.
+pub fn pop_capture() -> String {
+    #[cfg(test)]
+    return TEST_CAPTURES.with(|c| c.borrow_mut().pop().unwrap_or_default());
+    #[allow(unreachable_code)]
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
+}
+
+/// sys.stdout = tee (Some) or back to the real stdout (None); returns the tee it replaced.
+pub fn set_tee(tee: Option<Tee>) -> Option<Tee> {
+    std::mem::replace(&mut *TEE.lock().unwrap_or_else(|e| e.into_inner()), tee)
+}
+
+#[cfg(test)]
+mod print_layer_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn capture_and_tee() {
+        push_capture();
+        print("a");
+        push_capture();
+        write_out("b");
+        assert_eq!(pop_capture(), "b");
+        assert_eq!(pop_capture(), "a\n");
+        let seen = Arc::new(Mutex::new(String::new()));
+        let s2 = seen.clone();
+        let old = set_tee(Some(Box::new(move |t: &str| s2.lock().unwrap().push_str(t))));
+        push_capture();
+        print("hidden");
+        assert_eq!(pop_capture(), "hidden\n");
+        print("teed");
+        let _ = set_tee(old);
+        assert_eq!(seen.lock().unwrap().as_str(), "teed\n");
     }
 }

@@ -1,4 +1,4 @@
-# /llm_harness/tests/review_recommend_stale_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/review_recommend_stale_test.py
 """2026-12-14: the owner answered a --trust review before the chat's '@DESK --recommend' arrived; the recommendation was saved on the new, empty checkpoint and the next review showed it under different work. A recommendation now belongs to the commit it was given for, and one sent while the checkpoint has nothing to review is refused."""
 import json
 import os
@@ -15,7 +15,11 @@ subprocess.run(GIT + ["commit", "-q", "--allow-empty", "-m", "init"], cwd=WS, ch
 base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=WS, capture_output=True, text=True).stdout.strip()
 subprocess.run(["git", "checkout", "-q", "-b", "trust/x-1"], cwd=WS, check=True)
 sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+try:
+    import harness as hh  # noqa: E402
+except ImportError:
+    print("SKIP review recommend stale (in-process; the Rust test suite_ports::review_recommend_stale has these checks)")
+    sys.exit(0)
 
 g = hh.run_git.__globals__
 g["enter_workspace"](WS)

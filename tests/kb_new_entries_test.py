@@ -1,9 +1,9 @@
-# /llm_harness/tests/kb_new_entries_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/kb_new_entries_test.py
 """The knowledge footer: a chat's first run names the technologies on file, a run with nothing new prints nothing, an entry added to the library is announced once as [KNOWLEDGE NEW] with its technology and tags (confidence tags left out), and the starter set answers @KB starter."""
 import os, subprocess, sys, tempfile, uuid
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.join(REPO, "harness.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
 RESULTS = []
 ENTRY = "\n## %s\ntags: %s, high-confidence\nsymptom: s\ntrap: t\nfix: f\nverified: test\n"
 

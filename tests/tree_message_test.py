@@ -1,6 +1,7 @@
-# /llm_harness/tests/tree_message_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/tree_message_test.py
 """In auto-shell @MESSAGE travels the session tree: a split session to its parent, a parent to its split, an advisor and the sessions whose files it advises; a message to any other session is not sent. '@WAIT_MSG inbox' ends as soon as a message to the session is waiting, and that run's footer delivers it."""
-import os, subprocess, sys, tempfile, threading, time
+import os, re, subprocess, sys, tempfile, threading, time
+from harness_source import is_rust
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.py")
 BASE = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
@@ -41,6 +42,11 @@ def main():
     check("a session messages one it split off", "[NOT SENT]" not in out, out[:2000])
     out = run("ui-dev", AGENT, "@MESSAGE api-dev | hello")
     check("a message off the tree is not sent", "[NOT SENT] message to 'api-dev': in auto-shell @MESSAGE goes along the session tree" in out, out[:2000])
+    sent = run("ui-dev", BASE, "@MESSAGE api-dev | which route first?")
+    mid = re.search(r"\[(M-\d+)\]", sent)
+    out = run("api-dev", AGENT, "@MESSAGE ui-dev | re %s the login route" % (mid.group(1) if mid else "M-0"))
+    if is_rust(HARNESS):
+        check("a reply goes back to a session off the tree that asked", mid is not None and "[NOT SENT]" not in out and "the login route" in run("ui-dev", AGENT, "@LIST_DIR /"), (sent[:800], out[:1500]))
     out = run("api-dev", AGENT, "@MESSAGE ui-ba | hello")
     check("an advisor is no channel for sessions outside its territory", "[NOT SENT] message to 'ui-ba'" in out, out[:2000])
     got = {}

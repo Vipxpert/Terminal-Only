@@ -27,9 +27,47 @@ def install(ws, env, args, answer="y"):
     """The owner's install as the terminal gives it, with the typed answer replaced."""
     old, saved = os.getcwd(), dict(os.environ)
     os.environ.update(dict((k, v) for k, v in env.items() if k.startswith("LLM_HARNESS_")))
-    spec = importlib.util.spec_from_file_location("hh_install_%d" % len(RESULTS), HARNESS)
-    hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec = importlib.util.spec_from_file_location("hh_install_%d" % len(RESULTS), HARNESS)
+        hh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        os.chdir(old)
+        os.environ.clear()
+        os.environ.update(saved)
+        if os.name == "nt":
+            print("SKIP skill install (no POSIX pseudo-terminal on Windows; the Rust test suite_ports_skills::skill_install_suite has these checks)")
+            sys.exit(0 if all(RESULTS) else 1)
+        # Comment (constraint): the Rust engine has no Python module to call, and install confirmation is only ever typed at the owner's terminal, so '--skills <folder> install ...' runs in a pseudo-terminal and answers at the (y/N) prompt
+        import pty, select, time
+        cli = [sys.executable, HARNESS, "--skills", ws, "install", args[0]]
+        if len(args) > 1 and args[1]:
+            cli.append(args[1])
+        if len(args) > 2 and args[2]:
+            cli.extend(["--to", args[2]])
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(ws)
+            os.execve(sys.executable, cli, env)
+        out, sent, end = b"", False, time.time() + 60
+        try:
+            while time.time() < end:
+                if not select.select([fd], [], [], 0.5)[0]:
+                    continue
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+                if not sent and b"(y/N)" in out:
+                    os.write(fd, (answer + "\n").encode("utf-8"))
+                    sent = True
+        finally:
+            os.close(fd)
+        _, status = os.waitpid(pid, 0)
+        return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace").replace("\r", "")
     hh.skill_answer = lambda names: answer
     buf = io.StringIO()
     try:
@@ -88,11 +126,16 @@ def main():
 
     p = subprocess.run([sys.executable, HARNESS, "--skills", ws], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
     check("the listing names where each installed skill came from", "installed from %s at %s, by Ann, license Apache-2.0" % (src, second[:10]) in p, p)
-    spec = importlib.util.spec_from_file_location("hh_parse", HARNESS)
-    hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
-    got = [hh.skill_source_parse(s) for s in ("https://github.com/o/r", "https://github.com/o/r.git#v1", "https://github.com/o/r/tree/main/skills/x", "https://github.com/o/r/tree/main/skills/x#abc123", "D:/x/y#dev")]
-    check("GitHub links give the repository, the ref and the path inside it", got == [("https://github.com/o/r.git", "", ""), ("https://github.com/o/r.git", "v1", ""), ("https://github.com/o/r.git", "main", "skills/x"), ("https://github.com/o/r.git", "abc123", "skills/x"), ("D:/x/y", "dev", "")], got)
+    try:
+        spec = importlib.util.spec_from_file_location("hh_parse", HARNESS)
+        hh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        hh = None
+        print("SKIP skill_source_parse (in-process; the Rust test suite_ports_skills::skill_install_suite has these checks)")
+    if hh is not None:
+        got = [hh.skill_source_parse(s) for s in ("https://github.com/o/r", "https://github.com/o/r.git#v1", "https://github.com/o/r/tree/main/skills/x", "https://github.com/o/r/tree/main/skills/x#abc123", "D:/x/y#dev")]
+        check("GitHub links give the repository, the ref and the path inside it", got == [("https://github.com/o/r.git", "", ""), ("https://github.com/o/r.git", "v1", ""), ("https://github.com/o/r.git", "main", "skills/x"), ("https://github.com/o/r.git", "abc123", "skills/x"), ("D:/x/y", "dev", "")], got)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

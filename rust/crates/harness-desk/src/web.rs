@@ -1012,17 +1012,7 @@ fn load_ui_settings(workspace: &Path) -> UiSettings {
     let work_mode = match resolve_work_mode(&proj, &loc) {
         Some(WorkMode::Solo) => "solo".to_string(),
         Some(WorkMode::Collab) => "collab".to_string(),
-        None => {
-            let solo_flag = fs::read_to_string(workspace.join(".git").join("llm_harness").join("solo.json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .and_then(|v| v.get("on").and_then(|b| b.as_bool()));
-            match solo_flag {
-                Some(true) => "solo".to_string(),
-                Some(false) => "collab".to_string(),
-                None => "unset".to_string(),
-            }
-        }
+        None => "unset".to_string(),
     };
     let portable_sessions = match resolve_portable_mode(&proj, &loc) {
         PortableSessionMode::On => "on".to_string(),
@@ -3106,46 +3096,36 @@ fn update_ui_settings(
     }
 
     if req.work_mode.is_some() || req.portable_sessions.is_some() {
-        let proj_path = workspace.join(".llm_harness").join("git.json");
-        if let Some(p) = proj_path.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
-        }
-        let mut proj: ProjectPolicy = fs::read_to_string(&proj_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        if let Some(wm) = req.work_mode {
-            let parsed = match wm.trim().to_ascii_lowercase().as_str() {
-                "solo" => WorkMode::Solo,
-                "collab" => WorkMode::Collab,
+        let next_wm = match req.work_mode {
+            Some(wm) => Some(match wm.trim().to_ascii_lowercase().as_str() {
+                "solo" => "solo",
+                "collab" => "collab",
                 other => return Err(format!("invalid work_mode '{other}' (expected solo|collab)")),
-            };
-            proj.work_mode = Some(parsed);
-            let solo_path = workspace.join(".git").join("llm_harness").join("solo.json");
-            if let Some(sp) = solo_path.parent() {
-                let _ = fs::create_dir_all(sp);
-            }
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
-            let solo_doc = serde_json::json!({ "on": parsed == WorkMode::Solo, "at": now });
-            let _ = write_atomic(&solo_path, solo_doc.to_string().as_bytes());
-        }
-        if let Some(pm) = req.portable_sessions {
-            proj.portable_sessions = Some(match pm.trim().to_ascii_lowercase().as_str() {
-                "on" => PortableSessionMode::On,
-                "redact" => PortableSessionMode::Redact,
-                "off" => PortableSessionMode::Off,
+            }),
+            None => None,
+        };
+        let next_pm = match req.portable_sessions {
+            Some(pm) => Some(match pm.trim().to_ascii_lowercase().as_str() {
+                "on" => "on",
+                "redact" => "redact",
+                "off" => "off",
                 other => {
                     return Err(format!(
                         "invalid portable_sessions '{other}' (expected on|redact|off)"
                     ))
                 }
-            });
-        }
-        let json = serde_json::to_string_pretty(&proj).map_err(|e| e.to_string())?;
-        write_atomic(&proj_path, json.as_bytes())?;
+            }),
+            None => None,
+        };
+        harness_core::session::update_git_policy_json(workspace, |map| {
+            if let Some(w) = next_wm {
+                map.insert("work_mode".to_string(), serde_json::json!(w));
+            }
+            if let Some(p) = next_pm {
+                map.insert("portable_sessions".to_string(), serde_json::json!(p));
+            }
+        })
+        .map_err(|e| e.to_string())?;
     }
 
     if let Some(on) = req.steward {
@@ -4853,7 +4833,10 @@ mod tests {
             &format!("POST /api/settings HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_set}", b_set.len()),
         );
         assert!(r_set.starts_with("HTTP/1.1 200") && r_set.contains("\"steward\":true"), "got: {r_set}");
-        assert!(dir.join(".git/llm_harness/solo.json").is_file(), "expected solo.json mirror");
+        let gp_doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(".llm_harness/git.json")).unwrap()).unwrap();
+        assert_eq!(gp_doc["version"], serde_json::json!(1));
+        assert_eq!(gp_doc["work_mode"], serde_json::json!("solo"));
+        assert!(!dir.join(".git/llm_harness/solo.json").exists(), "solo.json mirror must not be written");
 
         // 3. Add standing contract -> C001
         let b_ca = r#"{"advisor":"proj-advisor","paths":"rust/crates/**, docs/specs/web-ui.md","body":"Keep SPA DRY"}"#;

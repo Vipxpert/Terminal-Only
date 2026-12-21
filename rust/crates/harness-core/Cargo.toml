@@ -1,4 +1,4 @@
-# /llm_harness/rust/crates/harness-core/Cargo.toml
+# /port-r2/rust/crates/harness-core/Cargo.toml
 [package]
 name = "harness-core"
 version.workspace = true
@@ -7,4 +7,5 @@ edition.workspace = true
 [dependencies]
 regex.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Comment (decision): readme-intro PM-056: JSON objects keep insertion order, as Python dicts do, so saved state and printed JSON come out in the order harness.py wrote them
+serde_json = { workspace = true, features = ["preserve_order"] }

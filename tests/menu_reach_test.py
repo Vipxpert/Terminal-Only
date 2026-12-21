@@ -21,9 +21,13 @@ def main():
     slow, gone = os.path.join(base, "slow-share"), os.path.join(base, "gone")
     json.dump({"projects": {real: {"last_used": time.time()}, slow: {"last_used": time.time() - 60}, gone: {"last_used": time.time() - 120}}}, open(os.path.join(home, "projects.json"), "w"))
     os.environ["LLM_HARNESS_HOME"] = home
-    spec = importlib.util.spec_from_file_location("hh_reach", HARNESS)
-    hh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hh)
+    try:
+        spec = importlib.util.spec_from_file_location("hh_reach", HARNESS)
+        hh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hh)
+    except (ImportError, FileNotFoundError):
+        print("SKIP menu reach (in-process; the Rust test suite_ports_skills::menu_reach_suite has these checks)")
+        sys.exit(0)
     isdir = os.path.isdir
 
     def hanging(p):

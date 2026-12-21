@@ -12,7 +12,11 @@ HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="vclr-home-")
 spec = importlib.util.spec_from_file_location("hh_vclr", HARNESS)
 h = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(h)
+try:
+    spec.loader.exec_module(h)
+except ImportError:
+    print("SKIP verdict_clear (in-process; the Rust test suite_ports::verdict_clear has these checks)")
+    sys.exit(0)
 RESULTS = []
 
 

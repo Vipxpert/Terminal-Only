@@ -1,0 +1,302 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/split.rs
+// harness.py 13977-14150: waking a worker whose run ended, routing leader/worker messages, @SPLIT (create_session), the handoff facts and giving back unfinished delegated work.
+
+use super::stubs::*;
+use super::swarmlife::*;
+use super::swarmrun::*;
+use super::peers::*;
+use super::enforce::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::LazyLock;
+
+fn obj(v: Value) -> Value {
+    if v.is_object() { v } else { json!({}) }
+}
+
+/// After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session. -> True when a run was started.
+pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>) -> bool {
+    // Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
+    let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+    let mut w = obj(vget(&roster, name).clone());
+    if w["state"] == "paused" {
+        println!("  [WORKER PAUSED] {name} reads this once you resume it with @BRAKE {name} | resume");
+        return false;
+    }
+    if w["state"] != "running" || pid_alive(py_int(vget(&w, "pid"))) {
+        return false;
+    }
+    let key = norm_real_path(&vtext(vget(&w, "worktree")));
+    let mut sid = vtext(vget(vget(&load_json(Path::new(&trust_path()), json!({})), &key), "host_session_id"));
+    let mut unclaimed = false;
+    if sid.is_empty() {
+        sid = swarm_host_conversation(&w).unwrap_or_default();
+        unclaimed = !sid.is_empty();
+    }
+    if sid.is_empty() {
+        println!("  [WORKER NOT RESUMED] {name}: {}", swarm_unclaimed_dead(name).unwrap_or_else(|| "it has no host session to resume".into()));
+        return false;
+    }
+    let host = vtext(vget(&w, "host"));
+    let over = std::env::var("LLM_HARNESS_SWARM_RESUME_CMD").ok().filter(|v| !v.is_empty());
+    let template: Vec<String> = match &over {
+        Some(o) => shlex_split(o, true).unwrap_or_default(),
+        None => SWARM_RESUME.get(host.as_str()).map(|t| t.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
+    };
+    if template.is_empty() {
+        println!("  [WORKER NOT RESUMED] {name}: no resume command is known for {}", py_str(vget(&w, "host")));
+        return false;
+    }
+    let template = swarm_lean(&template, &host);
+    let (new_sid, note) = swarm_compact(&mut w, &sid, None, Some(name));
+    if new_sid != sid {
+        swarm_compact_move(name, &w, &sid, &new_sid);
+        sid = new_sid;
+    }
+    if let Some(note) = note.filter(|n| !n.is_empty()) {
+        println!("  [WORKER {}] {name}: {note}", if note.starts_with("shadow") { "COMPACTION MEASURED" } else if note.starts_with("compacted") { "COMPACTED" } else { "NOT COMPACTED" });
+    }
+    let why = if unclaimed { "to send its first harness script again" } else if prompt.is_none() { "to read the message" } else { "to go on with its task" };
+    let tpl = if unclaimed { SWARM_UNCLAIMED_PROMPT } else { prompt.filter(|p| !p.is_empty()).unwrap_or(SWARM_RESUME_PROMPT) };
+    let prompt = super::util::py_format(tpl, &[("leader", me), ("name", name)]);
+    let mut cmd: Vec<String> = std::iter::once(host_cli_path(&template[0]).unwrap_or_else(|| template[0].clone()))
+        .chain(template[1..].iter().map(|a| if a == "{prompt}" { prompt.clone() } else if a == "{session}" { sid.clone() } else { a.clone() }))
+        .collect();
+    if host == "antigravity" && over.is_none() && truthy(vget(&w, "host_log")) {
+        cmd.splice(1..1, ["--log-file".to_string(), vtext(&w["host_log"])]);
+    }
+    let (pid, err) = swarm_spawn_host(name, if over.is_some() { "" } else { &host }, &cmd, &vtext(&w["worktree"]), &swarm_env(me, name), &vtext(&w["log"]));
+    let Some(pid) = pid else {
+        println!("  [WORKER NOT RESUMED] {name}: {err}");
+        return false;
+    };
+    w["pid"] = json!(pid);
+    w["resumed"] = json!(now());
+    w["watch_pid"] = launch_json(swarm_watch_open(Some(name), &w));
+    roster[name] = w;
+    let _ = save_json(Path::new(&swarm_path()), &roster);
+    println!("  [WORKER RESUMED] {name} (process {pid}) on its host session, {why}");
+    true
+}
+
+/// The folder a message from me to `to` goes to when they are a swarm leader and one of its running workers (either way), or None.
+pub fn swarm_route(me: &str, to: &str) -> Option<String> {
+    let roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+    let w = vget(&roster, to);
+    if truthy(w) && w["leader"] == me && (w["state"] == "running" || w["state"] == "paused") {
+        return w.get("worktree").filter(|v| !v.is_null()).map(vtext);
+    }
+    let w = vget(&roster, me);
+    let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if truthy(w) && w["leader"] == to && w["state"] == "running" && _norm_ws(&cwd) == _norm_ws(&vtext(vget(w, "worktree"))) {
+        return w.get("leader_ws").filter(|v| !v.is_null()).map(vtext);
+    }
+    None
+}
+
+static RUN_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^run\s+\S+$").unwrap());
+static ROLE_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^(.+?)\s+as\s+([\w+-]+)(?:\s+on\s+(.+))?$").unwrap());
+static NAME_BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
+
+fn path_list(s: &str) -> Vec<String> {
+    s.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| x.replace('\\', "/").trim_start_matches('/').to_string()).collect()
+}
+
+/// @SPLIT <name> | <aim> | <paths, or nothing> | <brief>: set up a session no chat holds yet (UNCLAIMED). Call inside state_lock.
+pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
+    let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+    // Comment (decision): '| run <host>' as the last part opens the session as a swarm worker that host runs (decision 8 of docs/plan.md); it is taken off before the brief is joined, so it never reaches the worker's brief
+    let mut run_host: Option<String> = None;
+    if parts.len() > 4 && RUN_PART.is_match(parts.last().unwrap()) {
+        run_host = parts.pop().unwrap().split_whitespace().nth(1).map(|h| h.to_lowercase());
+    }
+    // Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
+    let (mut role, mut role_set, mut worker_limit, mut territory, mut raw_role, mut lens_info, mut watch_only, mut adv_domain): (Option<String>, Value, Option<Vec<String>>, Vec<String>, Option<String>, Option<(String, String, String, String)>, bool, String) = (None, Value::Null, None, vec![], None, None, false, String::new());
+    if let Some(m) = parts.first().and_then(|p| ROLE_PART.captures(p)).map(|c| (c[1].to_string(), c[2].to_lowercase(), c.get(3).map(|x| x.as_str().to_string()))) {
+        parts[0] = m.0;
+        territory = path_list(&m.2.unwrap_or_default());
+        (role, role_set, worker_limit, lens_info) = parse_role_spec(&m.1, None);
+        (watch_only, adv_domain) = role_spec_flags(&m.1);
+        raw_role = Some(m.1);
+    }
+    let name = NAME_BAD.replace_all(parts.first().map(|s| s.as_str()).unwrap_or(""), "-").trim_matches('-').to_string();
+    let need = 4;
+    let form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>";
+    if parts.len() < need || name.is_empty() || parts[1].is_empty() || parts[3..].join(" | ").trim().is_empty() {
+        println!("  [SESSION REFUSED] the form is {form}");
+        return;
+    }
+    if reg.get(&name).is_some() || name == me {
+        println!("  [SESSION REFUSED] a session named {name} already exists; pick another name");
+        return;
+    }
+    let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
+    let paths = path_list(&parts[2]);
+    if let Some(raw) = &raw_role {
+        let roles: serde_json::Map<String, Value> = l1_roles(None).into_iter().map(|(n, lim, b)| (n, json!([lim, b]))).collect();
+        let mut cand = json!({"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set, "advisor_watch": watch_only, "advisor_domain": adv_domain});
+        if let Some(l) = &worker_limit {
+            cand["worker_limit"] = json!(l);
+        }
+        let problem = match &role {
+            None => Some(format!("no role named {raw} (roles: {})", roles.keys().cloned().collect::<Vec<_>>().join(", "))),
+            Some(r) => role_grant_problem(reg, me, r, false, &role_set).or_else(|| role_problem(reg, &name, &cand, r, &Value::Object(roles.clone()), &role_set, worker_limit.as_deref(), watch_only, &adv_domain)),
+        };
+        if let Some(p) = problem {
+            println!("  [SESSION REFUSED] {name} was not created: {p}");
+            return;
+        }
+    }
+    let mut wt: Option<Value> = None;
+    if let Some(h) = &run_host {
+        let problem = swarm_gate(reg, me, h, &paths);
+        let made = if problem.is_none() { Some(swarm_worktree(me, &name)) } else { None };
+        match (problem, made) {
+            (Some(p), _) | (None, Some(Err(p))) => {
+                println!("  [WORKER REFUSED] {name} was not opened: {p}. Nothing changed.");
+                return;
+            }
+            (None, Some(Ok(v))) => wt = Some(v),
+            _ => {}
+        }
+    }
+    let cur = CURRENT_SCRIPT.lock().unwrap().clone();
+    reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur});
+    if let Some(r) = &role {
+        let rec = &mut reg[&name];
+        rec["role"] = json!(r);
+        rec["roles"] = role_set.clone();
+        if !territory.is_empty() {
+            rec["territory"] = json!(territory);
+        }
+        if let Some(l) = &worker_limit {
+            rec["worker_limit"] = json!(l);
+        }
+        if watch_only {
+            rec["advisor_watch"] = json!(true);
+        }
+        if !adv_domain.is_empty() {
+            rec["advisor_domain"] = json!(adv_domain);
+        }
+        if let Some(l) = &lens_info {
+            rec["lens"] = json!(l.0);
+        }
+    }
+    if !paths.is_empty() {
+        hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
+        if !truthy(vget(&reg[&name], "inherited")) {
+            reg.as_object_mut().unwrap().remove(&name);
+            if let Some(w) = &wt {
+                swarm_worktree_remove(w);
+            }
+            println!("  [SPLIT REFUSED] {name} was not created, since the files could not move (see the line above)");
+            return;
+        }
+        // Comment (decision): only the waits on the moved files follow the split; waits that belong to the tasks this chat keeps stay here
+        if let Some(mine) = reg.get_mut(me).filter(|m| m.is_object()) {
+            let waits = vget(mine, "waiting").as_array().cloned().unwrap_or_default();
+            let (moving, keep): (Vec<Value>, Vec<Value>) = waits.into_iter().partition(|w| {
+                let wp = vtext(vget(w, "path"));
+                paths.iter().any(|p| path_in(&wp, p) || path_in(p, &wp))
+            });
+            if !moving.is_empty() {
+                mine["waiting"] = json!(keep);
+                reg[&name]["waiting"] = json!(moving);
+            }
+        }
+    }
+    let facts = handoff_facts(&reg[&name], me, &paths);
+    reg[&name]["handoff"] = facts;
+    reg[&name]["owner"] = json!(session_owner_id());
+    reg[&name]["last_machine"] = json!(session_machine_id());
+    if let Some(w) = &wt {
+        swarm_launch(reg, me, &name, &aim, &brief, run_host.as_deref().unwrap_or(""), w);
+        return;
+    }
+    write_portable_session(&name, &reg[&name], "unclaimed", _session_dirty_count(&paths) as i64);
+    // Comment (decision): the user pasted a split's output into a new chat that had no handshake (2026-12-08), and that chat, knowing no script form, sent a bare two-line script; the split now carries the new chat's first script, wrapped for this machine's shell (unindented, so its closing line still ends it), whose @HANDSHAKE prints the card and the rules, so that output alone starts the chat; it speaks to each of the two chats it is pasted into by role, since a bare 'this chat' read in the new chat named the wrong one (user, 2026-12-08)
+    NEW_UNCLAIMED.lock().unwrap().push(json!(name));
+    let with = if paths.is_empty() { String::new() } else { format!(" with {}", paths.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")) };
+    println!("  [SESSION CREATED] {name} (UNCLAIMED): {aim}{with}. The user pastes this output into two chats, and each does only its own part:");
+    println!("  -> IF YOU ARE THE CHAT THAT SENT THE @SPLIT: go on with your own session and never send the script below");
+    println!("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session {name}; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake");
+    println!("  --- FIRST SCRIPT FOR THE NEW CHAT (session {name}) ---");
+    let state = load_json(Path::new(&g(&STATE_PATH)), json!({}));
+    let shell = machine_shell(vget(&state, "shell").as_str());
+    println!("{}", first_script(Some(&shell), &name, &aim, &abspath(".")));
+    println!("  --- END OF FIRST SCRIPT ---");
+    // Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
+    let gaps = if paths.is_empty() { vec![] } else { brief_gaps(&brief) };
+    if !gaps.is_empty() {
+        println!("  [BRIEF THIN] the brief names no {}; the new chat sees nothing else: send @MESSAGE {name} | Decisions: ... Left: ... | wait none", gaps.join(" and no "));
+    }
+    let _ = kind;
+}
+
+/// What the harness itself can see at a handoff (@UNCLAIM, @SPLIT): the branch and commit, uncommitted files in the handed-over paths, the waits and the last check.
+pub fn handoff_facts(rec: &Value, src: &str, paths: &[String]) -> Value {
+    let mut facts: Vec<String> = vec![];
+    let mut out = json!({"by": src});
+    let (rc, branch, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    if rc == 0 {
+        out["branch"] = json!(branch);
+        out["head"] = json!(run_git(&["rev-parse", "HEAD"]).1);
+        facts.push(format!("branch {branch} at {}", run_git(&["log", "-1", "--format=%h %s"]).1));
+        let st = run_git(&["status", "--porcelain", "--untracked-files=all"]).1;
+        let dirty: Vec<String> = st
+            .split('\n')
+            .filter(|l| l.chars().count() > 3)
+            .map(|l| l.chars().skip(3).collect::<String>().split(" -> ").last().unwrap_or("").trim_matches('"').to_string())
+            .filter(|p| !p.starts_with(".llm_harness/") && (paths.is_empty() || paths.iter().any(|x| p == x || p.starts_with(&format!("{}/", x.trim_end_matches('/'))) || scope_path_covers(p, x))))
+            .collect();
+        let more = if dirty.len() > 10 { format!(" and {} more", dirty.len() - 10) } else { String::new() };
+        facts.push(format!("uncommitted{}: {}", if paths.is_empty() { "" } else { " in its paths" }, if dirty.is_empty() { "none".to_string() } else { dirty[..dirty.len().min(10)].join(", ") + &more }));
+    }
+    facts.push(format!("paths: {}", if paths.is_empty() { "none".to_string() } else { paths.join(", ") }));
+    let waits: Vec<String> = vget(rec, "waiting").as_array().map(|a| a.iter().map(|w| format!("{} held by {}", py_str(&w["path"]), py_str(&w["owner"]))).collect()).unwrap_or_default();
+    facts.push(format!("waiting on: {}", if waits.is_empty() { "nothing".to_string() } else { waits[..waits.len().min(6)].join(", ") }));
+    let ev = evidence_text(&check_evidence(src)).trim().to_string();
+    let shown = if ev.starts_with('[') { let c: Vec<char> = ev.chars().collect(); c[1..c.len().saturating_sub(1).max(1)].iter().collect() } else if ev.is_empty() { "none".to_string() } else { ev };
+    facts.push(format!("last check by {src}: {shown}"));
+    out["text"] = json!(facts.join(" | "));
+    out
+}
+
+/// A session that ends with delegated work still in hand gives it back unfinished: the delegating chats are told, and the files are free. Call inside state_lock.
+pub fn release_unfinished(reg: &mut Value, me: &str) {
+    let inherited = vget(vget(reg, me), "inherited").as_array().cloned().unwrap_or_default();
+    for i in inherited {
+        let src = vtext(vget(&i, "from"));
+        if let Some(s) = reg.get_mut(&src).filter(|s| s.is_object()) {
+            let kept: Vec<Value> = vget(s, "delegated").as_array().cloned().unwrap_or_default().into_iter().filter(|d| d["to"] != me).collect();
+            s["delegated"] = json!(kept);
+            let ps = strs(&i["paths"]);
+            log_event(json!({"session": me, "kind": "delegation dropped", "to": src, "paths": i["paths"], "text": format!("ended without finishing {} ({}); the files are free, claim them again with @SCOPE to continue", ps.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", "), py_str(&i["task"]))}));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_form() {
+        let mut reg = json!({"me": {}});
+        push_capture();
+        create_session(&mut reg, "me", "split", "x | aim");
+        create_session(&mut reg, "me", "split", "me | aim | | brief");
+        let out = pop_capture();
+        assert!(out.contains("[SESSION REFUSED] the form is @SPLIT <name> [as <role>]"));
+        assert!(out.contains("a session named me already exists"));
+        let c = ROLE_PART.captures("w1 as qa on src, docs").unwrap();
+        assert_eq!((&c[1], &c[2], &c[3]), ("w1", "qa", "src, docs"));
+        assert!(RUN_PART.is_match("Run codex") && !RUN_PART.is_match("run"));
+        assert_eq!(path_list(" \\a\\b, /c ,"), vec!["a/b", "c"]);
+    }
+}
