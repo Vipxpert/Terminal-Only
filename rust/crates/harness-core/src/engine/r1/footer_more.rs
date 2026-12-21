@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/footer_more.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/footer_more.rs
 //! harness.py L2795-3060: the footer rules for work elsewhere (PARKED, SHARED PROJECT?, WORK MODE NOT SET, UPSTREAM),
 //! git over the network with a time limit that holds for a whole process tree (run_git_network, run_capped), the
 //! hang note at a terminal (start_hang_watch) and GitHub's timestamps (_iso_time).
@@ -71,6 +71,10 @@ pub fn _foot_solo_others(_why: &str) -> FootText {
         return FootText::One(String::new());
     }
     let mut st = solo_state();
+    if let Some(m) = st.as_object_mut() {
+        m.remove("on");
+        m.remove("at");
+    }
     let mut seen: Vec<Value> = st.get("seen_commits").filter(|s| truthy(s)).and_then(Value::as_array).cloned().unwrap_or_default();
     seen.extend(new.iter().map(|c| c["sha"].clone()));
     st["seen_commits"] = Value::Array(seen[seen.len().saturating_sub(1000)..].to_vec());
@@ -84,7 +88,7 @@ pub fn _foot_solo_others(_why: &str) -> FootText {
 }
 
 pub fn _foot_work_mode_unset(_why: &str) -> FootText {
-    FootText::One("WORK MODE NOT SET: no solo or collaboration choice for this project on this machine, so edits and git changes are refused | ask the user whether they work on it alone (one machine at a time) or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too".to_string())
+    FootText::One("WORK MODE NOT SET: no solo or collaboration choice in .llm_harness/git.json, so edits and git changes are refused | ask the user whether they work on it alone (one machine at a time) or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too".to_string())
 }
 
 /// The incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled.

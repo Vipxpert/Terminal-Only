@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/switches.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/switches.rs
 // harness.py 16000-16256: the per-project switches on this machine: compaction-aware L1 and its host mode, proof-mode state, --compact, --auto (and the AUTO verdict and line), --steward, --step, and the work mode (solo / collab) with its foreign-commit check.
 
 use super::stubs::*;
@@ -241,7 +241,7 @@ pub fn solo_path() -> String {
     join(&[&hdir(), "solo.json"])
 }
 
-/// The project's solo.json on this machine; with no choice saved, LLM_HARNESS_WORK_MODE (solo or collab) stands in for one.
+/// Single-state work_mode from `.llm_harness/git.json` (plus local `seen_commits` from solo.json); with no choice saved, LLM_HARNESS_WORK_MODE (solo or collab) stands in for one.
 pub fn solo_state() -> Value {
     if hdir().is_empty() {
         return json!({});
@@ -250,9 +250,18 @@ pub fn solo_state() -> Value {
     if !st.is_object() {
         st = json!({});
     }
-    let e = env("LLM_HARNESS_WORK_MODE").unwrap_or_default().trim().to_lowercase();
-    if st.get("on").is_none() && (e == "solo" || e == "collab") {
-        st["on"] = json!(e == "solo");
+    // Comment (decision): work_mode is single-state in git-tracked .llm_harness/git.json so it travels across machines and worktrees; solo.json holds only ephemeral local seen_commits.
+    if let Some(m) = st.as_object_mut() {
+        m.remove("on");
+        m.remove("at");
+    }
+    if let Some(wm) = crate::session::read_work_mode(Path::new(".")) {
+        st["on"] = json!(wm == crate::session::WorkMode::Solo);
+    } else {
+        let e = env("LLM_HARNESS_WORK_MODE").unwrap_or_default().trim().to_lowercase();
+        if e == "solo" || e == "collab" {
+            st["on"] = json!(e == "solo");
+        }
     }
     st
 }
@@ -267,19 +276,16 @@ pub fn solo_on() -> bool {
 pub fn solo_cli() {
     // Comment (decision): owner 2026-12-14: one command with one vocabulary, not --solo on/off beside @WORK_MODE solo/collab; on and off are still taken because the settings menu flips every switch with them
     let Some(word) = switch_word("--work-mode", &["", "solo", "collab"], "usage: harness.py --workspace <project folder> --work-mode [solo | collab]") else { return };
-    let mut st = solo_state();
     if !word.is_empty() {
-        st["on"] = json!(word == "solo");
-        st["at"] = json!(now());
-        makedirs(&hdir());
-        let _ = save_json(Path::new(&solo_path()), &st);
+        let wm = if word == "solo" || word == "on" { crate::session::WorkMode::Solo } else { crate::session::WorkMode::Collab };
+        let _ = crate::session::write_work_mode(Path::new("."), wm);
     }
     if solo_state().get("on").is_none() {
-        println!("WORK MODE IS NOT SET for {} on this machine: solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)", abspath("."));
+        println!("WORK MODE IS NOT SET for {} (.llm_harness/git.json): solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)", abspath("."));
         return;
     }
     let on = solo_on();
-    println!("WORK MODE IS {} for {} on this machine: {}. The switch is kept outside the project, so other machines and other projects are not affected, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", if on { "SOLO" } else { "COLLABORATION" }, abspath("."), if on { format!("the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60) } else { "collaboration mode: the upstream is checked every minute".to_string() });
+    println!("WORK MODE IS {} for {} (.llm_harness/git.json): {}. The switch is kept in the project's git-tracked .llm_harness/git.json so other machines and worktrees inherit it, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", if on { "SOLO" } else { "COLLABORATION" }, abspath("."), if on { format!("the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60) } else { "collaboration mode: the upstream is checked every minute".to_string() });
 }
 
 /// In solo mode: commits the upstream gained from elsewhere while this machine held unpushed work, not shown yet. -> [{"sha", "who"}, ...].

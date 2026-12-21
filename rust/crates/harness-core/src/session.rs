@@ -65,10 +65,64 @@ pub fn resolve_portable_mode(project: &ProjectPolicy, local: &LocalOverrides) ->
         .unwrap_or(PortableSessionMode::On)
 }
 
+/// Path to the git-tracked project policy file (`.llm_harness/git.json`).
+pub fn git_policy_path(workspace: &Path) -> PathBuf {
+    workspace.join(".llm_harness").join("git.json")
+}
+
+/// Read-modify-write `.llm_harness/git.json`, keeping `"version": 1` and all
+/// unrelated policy keys (protected branches, commit rules, require_check, etc.).
+pub fn update_git_policy_json<F>(workspace: &Path, mutate: F) -> io::Result<serde_json::Value>
+where
+    F: FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+{
+    let path = git_policy_path(workspace);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut doc = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = doc.as_object_mut() {
+        if !map.contains_key("version") {
+            map.insert("version".to_string(), serde_json::json!(1));
+        }
+        mutate(map);
+    }
+    let mut text = serde_json::to_string_pretty(&doc)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    text.push('\n');
+    write_atomic_bytes(&path, text.as_bytes())?;
+    Ok(doc)
+}
+
+/// Read `work_mode` from `.llm_harness/git.json` (single project-wide source of truth).
+pub fn read_work_mode(workspace: &Path) -> Option<WorkMode> {
+    let proj: ProjectPolicy = fs::read_to_string(git_policy_path(workspace))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    proj.work_mode
+}
+
+/// Persist `work_mode` to `.llm_harness/git.json`, preserving `"version": 1` and all other keys.
+pub fn write_work_mode(workspace: &Path, mode: WorkMode) -> io::Result<()> {
+    let val = match mode {
+        WorkMode::Solo => "solo",
+        WorkMode::Collab => "collab",
+    };
+    update_git_policy_json(workspace, |map| {
+        map.insert("work_mode".to_string(), serde_json::json!(val));
+    })?;
+    Ok(())
+}
+
 /// Resolve effective work-mode (`solo` | `collab`):
-/// per-machine override > project policy > `None` (unset).
-pub fn resolve_work_mode(project: &ProjectPolicy, local: &LocalOverrides) -> Option<WorkMode> {
-    local.work_mode.or(project.work_mode)
+/// single-state project policy in `.llm_harness/git.json` (local override ignored).
+pub fn resolve_work_mode(project: &ProjectPolicy, _local: &LocalOverrides) -> Option<WorkMode> {
+    project.work_mode
 }
 
 /// True when a session belongs to the current user (case-insensitive),
@@ -253,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn work_mode_inherits_project_default_with_local_override() {
+    fn work_mode_is_single_state_project_policy() {
         let proj = ProjectPolicy {
             work_mode: Some(WorkMode::Solo),
             ..Default::default()
@@ -263,7 +317,23 @@ mod tests {
             work_mode: Some(WorkMode::Collab),
             ..Default::default()
         };
-        assert_eq!(resolve_work_mode(&proj, &loc), Some(WorkMode::Collab));
+        assert_eq!(resolve_work_mode(&proj, &loc), Some(WorkMode::Solo));
+
+        let tmp = std::env::temp_dir().join(format!("harness-wm-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".llm_harness")).unwrap();
+        let gp = git_policy_path(&tmp);
+        fs::write(&gp, r#"{"version":1,"protected":["main"],"header_max":72}"#).unwrap();
+        write_work_mode(&tmp, WorkMode::Solo).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(&gp).unwrap()).unwrap();
+        assert_eq!(doc["version"], serde_json::json!(1));
+        assert_eq!(doc["protected"], serde_json::json!(["main"]));
+        assert_eq!(doc["header_max"], serde_json::json!(72));
+        assert_eq!(doc["work_mode"], serde_json::json!("solo"));
+        assert_eq!(read_work_mode(&tmp), Some(WorkMode::Solo));
+        write_work_mode(&tmp, WorkMode::Collab).unwrap();
+        assert_eq!(read_work_mode(&tmp), Some(WorkMode::Collab));
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

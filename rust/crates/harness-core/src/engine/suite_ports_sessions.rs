@@ -316,10 +316,8 @@ fn solo_mode_suite() {
     assert_eq!(git_run(&ws, &["fetch", "-q"], None).0, 0);
 
     enter_workspace(Some(&ws.to_string_lossy()));
-    // Switch solo on directly via solo_path()
     let sp = crate::engine::r3::switches::solo_path();
-    std::fs::create_dir_all(Path::new(&sp).parent().unwrap()).unwrap();
-    save_json(Path::new(&sp), &json!({"on": true, "at": now()})).unwrap();
+    crate::session::write_work_mode(&ws, crate::session::WorkMode::Solo).unwrap();
     assert!(solo_on());
     assert!(solo_foreign_commits().is_empty(), "upstream commits with nothing unpushed never count");
 
@@ -333,6 +331,8 @@ fn solo_mode_suite() {
     let line = foot_one(_foot_solo_others("why"));
     assert!(line.contains("two places") && line.contains("@WORK_MODE collab"), "solo footer line: {line}");
     assert!(solo_foreign_commits().is_empty(), "seen commit hides until next one");
+    let sp_txt = std::fs::read_to_string(&sp).unwrap_or_default();
+    assert!(!sp_txt.contains("\"on\""), "solo.json must not duplicate work_mode: {sp_txt}");
 
     commit(&other, "again.txt", t - 1000);
     assert_eq!(git_run(&other, &["push", "-q", "origin", "HEAD"], None).0, 0);

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(policy): keep `work_mode` as single state in git-tracked `.llm_harness/git.json` (`!.llm_harness/git.json`, preserving `"version": 1` and extra policy keys across CLI, Web UI, and engine writes), drop `solo.json`/`LocalOverrides` dual state for `work_mode`, and keep only ephemeral `seen_commits` in local `solo.json`.
+
 - feat(rust-ui): cut `harness-cli`, `harness-desk`, `run.cmd`, and `run.sh` over to native Rust execution (removing `harness.py` subprocess delegation, legacy Python menu fallback, and Python desk script execution); unify `web.rs` and `native.rs` on canonical lock-safe `.git/llm_harness/sessions.json` (`shared_state::with_state_lock`), support native `@HANDSHAKE`, `@NOTE_EDIT`, `@NOTE_LIST`, and `@CONTRACTS` in `llm_harness`, pipe Web UI `Copy @HANDSHAKE` and desk `@SCRIPT` approvals through `llm_harness`, add one-click `POST /api/hooks/switch-rust` in Settings, add inline Session Tree Team Proposal / Team Review preview nodes (`team.json`, `reusable_sessions`, `/api/team/save|approve|reject`), and share live `.git/llm_harness` + `~/.llm_harness` stores, Rust view-model layout/contract matching, and Modern-CLI session/contract/note/settings controls end-to-end.
 
 - fix(engine): the Rust engine's tokens.json merge (git's merge driver) keeps account, machine, last_tok, last_chars and last_session and writes harness.py's layout; it had dropped those fields.

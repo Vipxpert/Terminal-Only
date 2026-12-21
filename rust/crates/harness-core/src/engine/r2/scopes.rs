@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/scopes.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/scopes.rs
 // harness.py 8546-8760: the footer entry points, scope patterns and entries, the project-memory auto-commit, and who owns a change.
 
 use super::pyutil::*;
@@ -188,7 +188,7 @@ pub fn auto_commit_memory(p: &Value) {
     let (_, out, _) = run_git(&args);
     let changed: Vec<String> = splitlines(&out).into_iter().filter(|l| !l.trim().is_empty()).map(|l| l.get(3..).unwrap_or("").trim().trim_matches('"').to_string()).collect();
     let t = |k: &str| truthy(vget(p, k));
-    let touched = t("notes") || t("goal") || t("verdicts") || t("campaigns") || t("contracts") || t("unclaimed_now") || t("session_end") || t("portable_session_changed") || t("splits");
+    let touched = t("notes") || t("goal") || t("verdicts") || t("campaigns") || t("contracts") || t("unclaimed_now") || t("session_end") || t("portable_session_changed") || t("splits") || t("work_mode");
     // Comment (decision): the token counts change on every paste, so they are committed only along with other memory changes or when a session ends; a commit after every script buried the history in chore commits
     if !changed.is_empty() && changed.iter().all(|c| basename(c) == "tokens.json") && !t("session_end") {
         return;
