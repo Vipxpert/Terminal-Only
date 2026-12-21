@@ -930,7 +930,7 @@
    "note": "engine/r2/unfinished.rs; untested",
    "session": "port-r2",
    "script": "S-2164",
-   "time": 1797701021.5131767,
+   "time": 1797701021.513177,
    "inventory": {
     "harness.py#find_deadlocks": "2a1101b4bfbf0d2cf0ab8bb99b8ab6dc7ac3ec35"
    },
@@ -1049,7 +1049,7 @@
    "note": "engine/r2/unfinished.rs; untested",
    "session": "port-r2",
    "script": "S-2164",
-   "time": 1797701021.7542033,
+   "time": 1797701021.754203,
    "inventory": {
     "harness.py#foot_mine": "be11146bd287234ec59b3248c56f796fa77aca24"
    },
@@ -1134,7 +1134,7 @@
    "note": "engine/r2/advisors.rs; untested",
    "session": "port-r2",
    "script": "S-2174",
-   "time": 1797701144.3873687,
+   "time": 1797701144.387369,
    "inventory": {
     "harness.py#territory_overlap": "7f729326957cf12572c0ac0bc917cd61991dae90"
    },
@@ -1236,7 +1236,7 @@
    "note": "engine/r2/advisors.rs; untested",
    "session": "port-r2",
    "script": "S-2174",
-   "time": 1797701144.5632865,
+   "time": 1797701144.5632863,
    "inventory": {
     "harness.py#inbox_woke_take": "88f3b5aab548dc72029d9f3d6661f83d91ad27e9"
    },
@@ -1253,7 +1253,7 @@
    "note": "engine/r2/advisors.rs; untested",
    "session": "port-r2",
    "script": "S-2174",
-   "time": 1797701144.5998945,
+   "time": 1797701144.5998943,
    "inventory": {
     "harness.py#advisor_for": "d5424bcfce7f568e8206b6b858708985b3bdd490"
    },
@@ -1304,7 +1304,7 @@
    "note": "engine/r2/advisors.rs; untested",
    "session": "port-r2",
    "script": "S-2174",
-   "time": 1797701144.7011337,
+   "time": 1797701144.7011335,
    "inventory": {
     "harness.py#save_contracts": "e898be86ac41fb8d444b4dbd74309958cc9893fa"
    },
@@ -1321,7 +1321,7 @@
    "note": "engine/r2/advisors.rs; untested",
    "session": "port-r2",
    "script": "S-2174",
-   "time": 1797701144.7383943,
+   "time": 1797701144.7383945,
    "inventory": {
     "harness.py#next_contract_id": "3229b79ac6d0b9f429c4fd7f5523e0e6b2e1ed02"
    },
@@ -1338,7 +1338,7 @@
    "note": "engine/r2/contracts.rs, unit tested",
    "session": "port-r2",
    "script": "S-2185",
-   "time": 1797701312.9539943,
+   "time": 1797701312.9539945,
    "inventory": {
     "harness.py#contract_line": "1d32060ad429cb3f7181101fa73cf18172499d9b"
    },
@@ -1644,7 +1644,7 @@
    "note": "engine/r2/footlines.rs; untested",
    "session": "port-r2",
    "script": "S-2185",
-   "time": 1797701313.4545515,
+   "time": 1797701313.4545517,
    "inventory": {
     "harness.py#_foot_advised": "464b768d310270d1cb8131794be034523e3c5a25"
    },
@@ -1779,7 +1779,7 @@
    "note": "engine/r2/sessiontree.rs (engine port); untested, no try/except around contracts/goal/desk",
    "session": "port-r2",
    "script": "S-2192",
-   "time": 1797701453.0846593,
+   "time": 1797701453.084659,
    "inventory": {
     "harness.py#session_tree_data": "cfe6c90b7480b331f7ab647852249d50ca2ad637"
    },
@@ -2372,7 +2372,7 @@
    "note": "engine/r2/scopes.rs; untested",
    "session": "port-r2",
    "script": "S-2206",
-   "time": 1797701754.5692859,
+   "time": 1797701754.569286,
    "inventory": {
     "harness.py#scope_lapsed": "7b46de48b381d7ab9c0ea7a8acd249283e8a2abb"
    },
@@ -2532,7 +2532,7 @@
    "note": "engine/r2/guard.rs, unit tested",
    "session": "port-r2",
    "script": "S-2231",
-   "time": 1797702241.5910861,
+   "time": 1797702241.591086,
    "inventory": {
     "harness.py#_is_doc_commit_path": "de569c1040b671f6061525c413c9d9cabf3f2b3e"
    },
@@ -2616,7 +2616,7 @@
    "note": "engine/r2/guard.rs; only the refused-scope path tested",
    "session": "port-r2",
    "script": "S-2231",
-   "time": 1797702241.7280715,
+   "time": 1797702241.7280717,
    "inventory": {
     "harness.py#guard_ops": "817746623c60f1008191802b5402365bfad3fcea"
    },
@@ -2868,7 +2868,7 @@
    "note": "engine/r2/delegate.rs; untested",
    "session": "port-r2",
    "script": "S-2241",
-   "time": 1797702494.8000355,
+   "time": 1797702494.8000357,
    "inventory": {
     "harness.py#take_back_work": "342ac6fcca6b457d32b014d7573bdbd61b814c94"
    },
@@ -2910,7 +2910,7 @@
    "note": "engine/r2/delegate.rs; bare form tested, others need harness_call",
    "session": "port-r2",
    "script": "S-2241",
-   "time": 1797702494.9252675,
+   "time": 1797702494.9252677,
    "inventory": {
     "harness.py#first_script": "788a73d2bda0b69bb12f112daa346f6b3fa6616e"
    },
@@ -3099,7 +3099,7 @@
    "note": "engine/r2/swarm.rs; untested, no STARTUPINFO show flag",
    "session": "port-r2",
    "script": "S-2248",
-   "time": 1797702734.2592797,
+   "time": 1797702734.2592795,
    "inventory": {
     "harness.py#win_launch_tab": "1e182ffaf399a9bd7b0642e5643f4866d0efcfa9"
    },
@@ -3141,7 +3141,7 @@
    "note": "engine/r2/swarm.rs; runs current_exe",
    "session": "port-r2",
    "script": "S-2248",
-   "time": 1797702734.3297033,
+   "time": 1797702734.329703,
    "inventory": {
     "harness.py#_watch_spawn": "096c99398cf01f43caa19ac74254c2871deaea07"
    },
@@ -3183,7 +3183,7 @@
    "note": "engine/r2/swarm.rs, unit tested",
    "session": "port-r2",
    "script": "S-2248",
-   "time": 1797702734.3872957,
+   "time": 1797702734.3872955,
    "inventory": {
     "harness.py#_watch_pad": "97430c7c78c2fcc285a0cc989c55f2b11f66ba7f"
    },
@@ -3477,7 +3477,7 @@
    "note": "engine/r2/desk.rs; untested",
    "session": "port-r2",
    "script": "S-2253",
-   "time": 1797702906.1801705,
+   "time": 1797702906.1801703,
    "inventory": {
     "harness.py#desk_available": "801311555d53415e30fe370883e70067c878b46c"
    },
@@ -3798,7 +3798,7 @@
    "note": "engine/r2/deskproxy.rs; returns bool, std has no STARTUPINFO",
    "session": "port-r2",
    "script": "S-2259",
-   "time": 1797703091.6001093,
+   "time": 1797703091.600109,
    "inventory": {
     "harness.py#desk_show_window": "9d80dbd85edb6ae2a8ee98f2eb84607c04c8dbbe"
    },
@@ -3954,7 +3954,7 @@
    "note": "engine/r2/deskopen.rs; untested, runs current_exe",
    "session": "port-r2",
    "script": "S-2262",
-   "time": 1797703245.3308625,
+   "time": 1797703245.3308623,
    "inventory": {
     "harness.py#desk_open": "6fe85520d9985c038d7e909cda2570a1a9f5a088"
    },
@@ -4227,7 +4227,7 @@
    "note": "engine/r2/deskreview.rs; desk_script_rows stub",
    "session": "port-r2",
    "script": "S-2303",
-   "time": 1797712715.5841305,
+   "time": 1797712715.5841303,
    "inventory": {
     "harness.py#desk_feed_rows": "8944b62c3bfd6cd113171c3e07ffcf983fb2e49d"
    },
@@ -4311,7 +4311,7 @@
    "note": "engine/r2/deskreview.rs; untested",
    "session": "port-r2",
    "script": "S-2303",
-   "time": 1797712715.7122521,
+   "time": 1797712715.712252,
    "inventory": {
     "harness.py#recommend_path": "ae98a8afc4328891fc796453ede593c3d4b8ae38"
    },
@@ -4815,7 +4815,7 @@
    "note": "engine/r2/deskguard.rs; untested, io error text differs",
    "session": "port-r2",
    "script": "S-2312",
-   "time": 1797712918.4018385,
+   "time": 1797712918.4018383,
    "inventory": {
     "harness.py#desk_take_back": "74cae0bffe9a4ea3f79f22db919da62ece762773"
    },
@@ -4878,7 +4878,7 @@
    "note": "engine/r2/deskguard.rs; untested, returns Result for home_lock",
    "session": "port-r2",
    "script": "S-2312",
-   "time": 1797712918.5068917,
+   "time": 1797712918.5068915,
    "inventory": {
     "harness.py#desk_note_cancel": "e31a1cc7d365a657db04c2626c33a179da712507"
    },
@@ -5004,7 +5004,7 @@
    "note": "engine/r2/deskview.rs, unit tested",
    "session": "port-r2",
    "script": "S-2322",
-   "time": 1797713189.5801275,
+   "time": 1797713189.5801277,
    "inventory": {
     "harness.py#diff_row": "43d44f1e29a9c4880e2296d2361f133d51e79856"
    },
@@ -5088,7 +5088,7 @@
    "note": "engine/r2/deskact.rs; untested",
    "session": "port-r2",
    "script": "S-2328",
-   "time": 1797713342.6309915,
+   "time": 1797713342.6309917,
    "inventory": {
     "harness.py#desk_exit_log": "8154619a25978b005ea93297a63d9fc6f4428823"
    },
@@ -5130,7 +5130,7 @@
    "note": "engine/r2/deskact.rs; untested",
    "session": "port-r2",
    "script": "S-2328",
-   "time": 1797713342.7004595,
+   "time": 1797713342.7004597,
    "inventory": {
     "harness.py#run_console_output": "0015644790f75be2921338a7259cdbbef62d1698"
    },
@@ -5550,7 +5550,7 @@
    "note": "engine/r2/deskfeed.rs; untested",
    "session": "port-r2",
    "script": "S-2333",
-   "time": 1797713514.3936787,
+   "time": 1797713514.393679,
    "inventory": {
     "harness.py#desk_in_view": "42fde2c8c2622bde39545f2d9dbdbb4c7f81a05a"
    },
@@ -5634,7 +5634,7 @@
    "note": "engine/r2/deskwin.rs; untested",
    "session": "port-r2",
    "script": "S-2341",
-   "time": 1797713686.3205395,
+   "time": 1797713686.3205397,
    "inventory": {
     "harness.py#desk_prefs_path": "226aafe0bc09a8dcb7ce65787e98c127ca910bfe"
    },
@@ -5760,7 +5760,7 @@
    "note": "engine/r2/deskwin.rs, unit tested",
    "session": "port-r2",
    "script": "S-2341",
-   "time": 1797713686.5167127,
+   "time": 1797713686.516713,
    "inventory": {
     "harness.py#desk_window_prefs": "c1f0817cc6adf24e86c1dab22ab5bda73acbf289"
    },
@@ -5970,7 +5970,7 @@
    "note": "engine/r2/deskwin.rs; untested",
    "session": "port-r2",
    "script": "S-2341",
-   "time": 1797713686.8270059,
+   "time": 1797713686.827006,
    "inventory": {
     "harness.py#desk_window_remember": "8fab8e89a0b13c16c018f138b545626d8b319c81"
    },
@@ -6411,7 +6411,7 @@
    "note": "engine/r2/desktui.rs; untested (r4 stubs)",
    "session": "port-r2",
    "script": "S-2378",
-   "time": 1797714380.9559155,
+   "time": 1797714380.9559157,
    "inventory": {
     "harness.py#desk_offer_pygments": "d6f612b071a523fb9e8aa43c27738552791a794e"
    },
@@ -6726,7 +6726,7 @@
    "note": "engine/r3/swarmlife.rs, unit tested (rx as a span function)",
    "session": "port-r2",
    "script": "S-2417",
-   "time": 1797715097.9231899,
+   "time": 1797715097.92319,
    "inventory": {
     "harness.py#compact_strip": "509ac8c881ab2863b3cda3416578fea18b2d5b2e"
    },
@@ -6768,7 +6768,7 @@
    "note": "engine/r3/swarmlife.rs, unit tested",
    "session": "port-r2",
    "script": "S-2417",
-   "time": 1797715097.9833617,
+   "time": 1797715097.9833615,
    "inventory": {
     "harness.py#session_context_tokens": "f7419fef76bb0ce8bc199aad55dce50fba1558d5"
    },
@@ -6873,7 +6873,7 @@
    "note": "engine/r3/swarmlife.rs; untested",
    "session": "port-r2",
    "script": "S-2417",
-   "time": 1797715098.1409125,
+   "time": 1797715098.1409123,
    "inventory": {
     "harness.py#swarm_compact": "2818aee59fb77ae7dd2c06d57a2574c5265b11b7"
    },
@@ -7422,7 +7422,7 @@
    "note": "engine/r3/directives.rs",
    "session": "port-r2",
    "script": "S-2452",
-   "time": 1797715900.7503579,
+   "time": 1797715900.750358,
    "inventory": {
     "harness.py#folders_path": "c3c7f8a80dba883194f6543f252eb837d4fbe9ad"
    },
@@ -8034,7 +8034,7 @@
    "note": "engine/r3/enforce.rs; untested",
    "session": "port-r2",
    "script": "S-2484",
-   "time": 1797736830.4126441,
+   "time": 1797736830.412644,
    "inventory": {
     "harness.py#_poll_session_wait": "c37427802c5ea41690423ac1f13e7094e46fbc9e"
    },
@@ -8119,7 +8119,7 @@
    "note": "engine/r3/enforce.rs; untested (run_git stub)",
    "session": "port-r2",
    "script": "S-2484",
-   "time": 1797736830.5735633,
+   "time": 1797736830.573563,
    "inventory": {
     "harness.py#content_fingerprint": "b6413efa7d6af8b3bb7f5d91b97794847b08c2d5"
    },
@@ -8170,7 +8170,7 @@
    "note": "engine/r3/enforce.rs; untested (HISTORY_DIR stub)",
    "session": "port-r2",
    "script": "S-2484",
-   "time": 1797736830.6774743,
+   "time": 1797736830.6774745,
    "inventory": {
     "harness.py#check_evidence": "c61b2014850674941f055f86afa46c4a0a1763d0"
    },
@@ -8372,7 +8372,7 @@
    "note": "engine/r3/glossary.rs; untested",
    "session": "port-r2",
    "script": "S-2499",
-   "time": 1797736995.1961257,
+   "time": 1797736995.1961255,
    "inventory": {
     "harness.py#working_set_add": "4efc3156e6d1074a0c2ba80fbc8c1c7f2daead8d"
    },
@@ -8435,7 +8435,7 @@
    "note": "engine/r3/glossary.rs; untested (r4 stubs)",
    "session": "port-r2",
    "script": "S-2499",
-   "time": 1797736995.3219237,
+   "time": 1797736995.3219235,
    "inventory": {
     "harness.py#compacted_cli": "2c9d0640511ac925c2fa7b28c1ca535b5ed10aac"
    },
@@ -8473,7 +8473,7 @@
    "note": "engine/r3/switches.rs; untested",
    "session": "port-r2",
    "script": "S-2508",
-   "time": 1797737250.6278315,
+   "time": 1797737250.6278317,
    "inventory": {
     "harness.py#proof_store": "79c900bebc33eaf0ab23ddc008b6b073250d253a"
    },
@@ -8507,7 +8507,7 @@
    "note": "engine/r3/switches.rs; untested (r4 stubs)",
    "session": "port-r2",
    "script": "S-2508",
-   "time": 1797737250.6934555,
+   "time": 1797737250.6934557,
    "inventory": {
     "harness.py#compact_cli": "37d44a1ad01cc3e3d89f79470881419fb4cff3e5"
    },
@@ -8643,7 +8643,7 @@
    "note": "engine/r3/switches.rs; untested",
    "session": "port-r2",
    "script": "S-2508",
-   "time": 1797737250.9408817,
+   "time": 1797737250.9408815,
    "inventory": {
     "harness.py#solo_state": "24b1cfdd4bbc5d3f705588bf570797d1b2999367"
    },
@@ -8881,7 +8881,7 @@
    "note": "engine/r3/roles.rs; untested",
    "session": "port-r2",
    "script": "S-2525",
-   "time": 1797737587.3921077,
+   "time": 1797737587.3921075,
    "inventory": {
     "harness.py#explicit_advisor_covers": "67dff9cd16ce6ee2a7bf6fd47e8e90f37ab09eea"
    },
@@ -8966,7 +8966,7 @@
    "note": "engine/r3/roles.rs, unit tested",
    "session": "port-r2",
    "script": "S-2525",
-   "time": 1797737587.5425081,
+   "time": 1797737587.542508,
    "inventory": {
     "harness.py#limit_paths": "2edd93ebadb8c3cac2f5eec2d17debc2bba118b8"
    },
@@ -9170,7 +9170,7 @@
    "note": "engine/r3/roledirs.rs; untested (RULES_PATH stub)",
    "session": "port-r2",
    "script": "S-2530",
-   "time": 1797737682.5725687,
+   "time": 1797737682.572569,
    "inventory": {
     "harness.py#role_directive": "0b6825b31a035cb143dd94b6bf9493e72de0ae2d"
    },
@@ -9238,7 +9238,7 @@
    "note": "engine/r3/roledirs.rs; untested",
    "session": "port-r2",
    "script": "S-2530",
-   "time": 1797737682.7352273,
+   "time": 1797737682.735227,
    "inventory": {
     "harness.py#merge_session_cli": "49081d9465067be21057633ea0059a94d216d9b2"
    },
@@ -9289,7 +9289,7 @@
    "note": "engine/r3/mergeclip.rs; Win32 FFI, never compiled in the Linux sandbox",
    "session": "port-r2",
    "script": "S-2541",
-   "time": 1797737874.2075965,
+   "time": 1797737874.2075963,
    "inventory": {
     "harness.py#windows_clipboard_set": "134392d1ef6b21253fe5f26af81fb2046b607eaa"
    },
@@ -9425,7 +9425,7 @@
    "note": "engine/r3/focus.rs; untested",
    "session": "port-r2",
    "script": "S-2545",
-   "time": 1797738042.5295215,
+   "time": 1797738042.5295217,
    "inventory": {
     "harness.py#stop_tty_focus": "df7e254c16569ccdd809a0941cb0e92f5942a29d"
    },
@@ -9527,7 +9527,7 @@
    "note": "engine/r3/tokens.rs; untested (r1 stubs)",
    "session": "port-r2",
    "script": "S-2549",
-   "time": 1797738121.9416525,
+   "time": 1797738121.9416523,
    "inventory": {
     "harness.py#token_bucket_key": "847a56785c5403ba535a78d3a9a3992355224c3d"
    },
@@ -9561,7 +9561,7 @@
    "note": "engine/r3/tokens.rs; untested",
    "session": "port-r2",
    "script": "S-2549",
-   "time": 1797738122.0012681,
+   "time": 1797738122.001268,
    "inventory": {
     "harness.py#record_copied_tokens": "f6828286ae60b164406fa80b470457232af4b240"
    },
@@ -9629,7 +9629,7 @@
    "note": "engine/r3/opsexpand.rs; untested (safe_rel stub)",
    "session": "port-r2",
    "script": "S-2559",
-   "time": 1797738296.3296773,
+   "time": 1797738296.329677,
    "inventory": {
     "harness.py#expand_rename_ops": "5f54f60e8c4555aae822116685af1d061c224b33"
    },
@@ -9952,7 +9952,7 @@
    "note": "engine/r3/trustbits.rs",
    "session": "port-r2",
    "script": "S-2567",
-   "time": 1797738437.7098823,
+   "time": 1797738437.7098825,
    "inventory": {
     "harness.py#agent_mode": "e6e7d7d94727fdd8c31537ed777e0abf824533f8"
    },
@@ -10513,7 +10513,7 @@
    "note": "engine/r3/sandbox.rs; reads the real env (no test injection)",
    "session": "port-r2",
    "script": "S-2598",
-   "time": 1797738965.7937617,
+   "time": 1797738965.7937615,
    "inventory": {
     "harness.py#docker_bin_dir": "faafdfc66d00864225b5b7403a922fa73b6e43d4"
    },
@@ -10530,7 +10530,7 @@
    "note": "engine/r3/sandbox.rs; untested",
    "session": "port-r2",
    "script": "S-2598",
-   "time": 1797738965.8257465,
+   "time": 1797738965.8257463,
    "inventory": {
     "harness.py#docker_installed": "cea30cc2eec0d77570a439c80524385e73402d58"
    },
@@ -10547,7 +10547,7 @@
    "note": "engine/r3/sandbox.rs, unit tested",
    "session": "port-r2",
    "script": "S-2598",
-   "time": 1797738965.8584301,
+   "time": 1797738965.85843,
    "inventory": {
     "harness.py#sandbox_mount_missing": "a5721a6199da61dd507da9255b1f128aa7d0b6ad"
    },
@@ -10802,7 +10802,7 @@
    "note": "engine/r3/hostsetup.rs; untested",
    "session": "port-r2",
    "script": "S-2604",
-   "time": 1797739118.1173759,
+   "time": 1797739118.117376,
    "inventory": {
     "harness.py#offer_claude_cli": "46d54ae5a042f2d7e7bb6a055979ad66aba0d46b"
    },
@@ -10836,7 +10836,7 @@
    "note": "engine/r3/hostsetup.rs; missing-program case tested",
    "session": "port-r2",
    "script": "S-2604",
-   "time": 1797739118.2148921,
+   "time": 1797739118.214892,
    "inventory": {
     "harness.py#host_cli_broken": "dcba37dd53ee6373bce65f98922ee10331321441"
    },
@@ -11353,7 +11353,7 @@
    "note": "engine/r3/agentrun.rs; untested",
    "session": "port-r2",
    "script": "S-2642",
-   "time": 1797739844.5567079,
+   "time": 1797739844.556708,
    "inventory": {
     "harness.py#record_host": "b026c3e7365d22b5b5f260a852a19d60fdb635b0"
    },
@@ -11543,7 +11543,7 @@
    "note": "engine/r4b/cases.rs; untested",
    "session": "port-r2",
    "script": "S-2697",
-   "time": 1797758772.0157437,
+   "time": 1797758772.0157435,
    "inventory": {
     "harness.py#help_lines": "6d0e55a4517b1784522e37e88824b820083a09af"
    },
@@ -11645,7 +11645,7 @@
    "note": "engine/r4b/card.rs; untested (RULES_PATH stub)",
    "session": "port-r2",
    "script": "S-2704",
-   "time": 1797758952.5232317,
+   "time": 1797758952.5232315,
    "inventory": {
     "harness.py#print_rules_file": "477d98729b47c10caaadcde6bcb641bb94cc9a82"
    },
@@ -11849,7 +11849,7 @@
    "note": "engine/r4b/install.rs; untested (OutputTee stubs)",
    "session": "port-r2",
    "script": "S-2711",
-   "time": 1797759215.2357857,
+   "time": 1797759215.2357855,
    "inventory": {
     "harness.py#push_kept_cli": "bf82728d22ba8f6e76c56bfc35e6b4db14830110"
    },
@@ -11900,7 +11900,7 @@
    "note": "engine/r4b/home.rs",
    "session": "port-r2",
    "script": "S-2716",
-   "time": 1797759371.9136233,
+   "time": 1797759371.913623,
    "inventory": {
     "harness.py#projects_path": "3850f224a0bea33670c1d21ba3d17e480bf64bad"
    },
@@ -12036,7 +12036,7 @@
    "note": "engine/r4b/home.rs, unit tested",
    "session": "port-r2",
    "script": "S-2716",
-   "time": 1797759372.1972647,
+   "time": 1797759372.197265,
    "inventory": {
     "harness.py#pipeline_adapter_scripts": "77c1cd5b5d49d39889cefe5b02836690f6d74030"
    },
@@ -12138,7 +12138,7 @@
    "note": "engine/r4b/menus.rs; untested",
    "session": "port-r2",
    "script": "S-2726",
-   "time": 1797759686.4608297,
+   "time": 1797759686.4608295,
    "inventory": {
     "harness.py#menu_projects": "a61d62a2447cf85371615e0821c4719d878ea5e9"
    },
@@ -12206,7 +12206,7 @@
    "note": "engine/r4b/menus.rs; untested",
    "session": "port-r2",
    "script": "S-2726",
-   "time": 1797759686.5929205,
+   "time": 1797759686.5929203,
    "inventory": {
     "harness.py#menu_unfinished": "5fa9739b671c7dae44a14ceda669ebd3354e123b"
    },
@@ -12393,7 +12393,7 @@
    "note": "engine/r4b/menus.rs; python version from the Python on PATH",
    "session": "port-r2",
    "script": "S-2726",
-   "time": 1797759687.0208023,
+   "time": 1797759687.0208025,
    "inventory": {
     "harness.py#handshake": "34ec412299e97fd29e2faa78a11b066b968bf9e9"
    },
@@ -12529,7 +12529,7 @@
    "note": "engine/r4b/merges.rs, unit tested",
    "session": "port-r2",
    "script": "S-2733",
-   "time": 1797759930.7804117,
+   "time": 1797759930.7804115,
    "inventory": {
     "harness.py#parse_notes_text": "04cf7a1c18b987ec87937768ea0c4f34744778d7"
    },
@@ -12750,7 +12750,7 @@
    "note": "engine/r4b/conform.rs",
    "session": "port-r2",
    "script": "S-2736",
-   "time": 1797760073.1953943,
+   "time": 1797760073.1953945,
    "inventory": {
     "harness.py#not_a_script_help": "9b5e870f1f237a639571744beb7a72845f0ac8a6"
    },
@@ -12784,7 +12784,7 @@
    "note": "r4b/mainrun.rs: formats (cumtime, label, calls) rows; Rust has no cProfile, so the rows come from the caller",
    "session": "port-r2",
    "script": "S-2752",
-   "time": 1797760593.8994079,
+   "time": 1797760593.899408,
    "inventory": {
     "harness.py#footer_profile_text": "98fd8db35c6589bef358280a9f5f44d7673ce90b"
    },
@@ -13608,7 +13608,7 @@
    "note": "engine r1/scope.rs, unit tested",
    "session": "port-r1",
    "script": "GP-2178",
-   "time": 1797701191.9211035,
+   "time": 1797701191.9211037,
    "inventory": {
     "harness.py#resolve_tree_scope": "163527e3777a866e82336eab8a872697ea16035c"
    },
@@ -13734,7 +13734,7 @@
    "note": "engine r1/matching.rs",
    "session": "port-r1",
    "script": "P-2191",
-   "time": 1797701439.6952863,
+   "time": 1797701439.6952865,
    "inventory": {
     "harness.py#find_loose": "887fa81e0bbe533fef78ec6d50dc41d0fa906627"
    },
@@ -13902,7 +13902,7 @@
    "note": "engine r1/matching.rs; prints through the stand-in print until common has a redirectable sink",
    "session": "port-r1",
    "script": "P-2191",
-   "time": 1797701439.8964593,
+   "time": 1797701439.896459,
    "inventory": {
     "harness.py#print_diagnostics": "43dfe3d96fb9102332f85c5f179342ae724c220a"
    },
@@ -14190,7 +14190,7 @@
    "note": "engine r1/fileops.rs; r2 stubs, untested",
    "session": "port-r1",
    "script": "GCP-2234",
-   "time": 1797702326.5409865,
+   "time": 1797702326.5409863,
    "inventory": {
     "harness.py#session_tree_pending_line": "63edbf2a9fd720f28f446bd47842317120570ae0"
    },
@@ -14413,7 +14413,7 @@
    "note": "engine r1/journal.rs; r2 stubs, untested",
    "session": "port-r1",
    "script": "GCRP-2252",
-   "time": 1797702900.3704243,
+   "time": 1797702900.3704245,
    "inventory": {
     "harness.py#recover_to": "9dc6883c1fc5a144277949a79b4616f366496a1c"
    },
@@ -14527,7 +14527,7 @@
    "note": "engine r1/git.rs; r4 set_mode stub, untested",
    "session": "port-r1",
    "script": "GCP-2258",
-   "time": 1797703090.5646923,
+   "time": 1797703090.5646925,
    "inventory": {
     "harness.py#git_init": "1ea594102e9bdcdcf2e34b8993c43fccaff4f681"
    },
@@ -14629,7 +14629,7 @@
    "note": "engine r1/git_accounts.rs; untested",
    "session": "port-r1",
    "script": "GCP-2266",
-   "time": 1797703276.3880587,
+   "time": 1797703276.388059,
    "inventory": {
     "harness.py#remember_base": "309d6887736e0b0a497829f92cf89e808aa32e6c"
    },
@@ -14663,7 +14663,7 @@
    "note": "engine r1/git_accounts.rs; compared with harness.py",
    "session": "port-r1",
    "script": "GCP-2266",
-   "time": 1797703276.4510987,
+   "time": 1797703276.451099,
    "inventory": {
     "harness.py#parse_cmdkey_accounts": "6dacbec4409db610fc3957ec1b2fb8c8d74850d0"
    },
@@ -14799,7 +14799,7 @@
    "note": "engine r1/git_accounts.rs; untested",
    "session": "port-r1",
    "script": "GCP-2266",
-   "time": 1797703276.7038481,
+   "time": 1797703276.703848,
    "inventory": {
     "harness.py#announce_account": "5f5aaef8bee69ffadfb25036f7521a22ba170e70"
    },
@@ -14833,7 +14833,7 @@
    "note": "engine r1/footer_git.rs; tested",
    "session": "port-r1",
    "script": "CRG-2297",
-   "time": 1797712549.8835301,
+   "time": 1797712549.88353,
    "inventory": {
     "harness.py#count_pair": "5b3bcb024b21b2d50ff16b9651d0cd6378e4d618"
    },
@@ -14896,7 +14896,7 @@
    "note": "engine r1/footer_git.rs; tested",
    "session": "port-r1",
    "script": "CRG-2297",
-   "time": 1797712549.9959161,
+   "time": 1797712549.995916,
    "inventory": {
     "harness.py#foot_memo": "a7bd389a91fe385146699920d8b45afe176f0e53"
    },
@@ -14938,7 +14938,7 @@
    "note": "engine r1/footer_git.rs; r4 layer_brief_reason and ctx stubs, untested",
    "session": "port-r1",
    "script": "CRG-2297",
-   "time": 1797712550.0797563,
+   "time": 1797712550.0797565,
    "inventory": {
     "harness.py#footer_rules_print": "9e1649d210dfd2e28d0e70eeaecc5eac8cbaa202"
    },
@@ -15161,7 +15161,7 @@
    "note": "engine r1/user_runs.rs; r2 desk_dir/desk_name stubs, untested",
    "session": "port-r1",
    "script": "GCP-2308",
-   "time": 1797712789.0551593,
+   "time": 1797712789.055159,
    "inventory": {
     "harness.py#desk_deliver_done_runs": "ea06a8da23407cab8715869dc505bb73f3ea9148"
    },
@@ -15178,7 +15178,7 @@
    "note": "engine r1/user_runs.rs; untested",
    "session": "port-r1",
    "script": "GCP-2308",
-   "time": 1797712789.0857093,
+   "time": 1797712789.085709,
    "inventory": {
     "harness.py#show_user_runs": "4817dea26f3279d8c9cc016b23da3fd4f655b1b6"
    },
@@ -15416,7 +15416,7 @@
    "note": "engine r1/ci.rs; headers and the token guard ported, the HTTPS request is unimplemented (no HTTP client among the allowed crates)",
    "session": "port-r1",
    "script": "GCP-2326",
-   "time": 1797713317.0159621,
+   "time": 1797713317.015962,
    "inventory": {
     "harness.py#github_get": "56517f2ebd31acf36b9dd1e91df9645be1eba1d7"
    },
@@ -16300,7 +16300,7 @@
    "note": "engine r1/search.rs; path_in r2 stub",
    "session": "port-r1",
    "script": "GCP-2377",
-   "time": 1797714367.6402485,
+   "time": 1797714367.6402483,
    "inventory": {
     "harness.py#glob_files": "82735a9563940cf548b8dd2e9a6b0acf68aed693"
    },
@@ -16552,7 +16552,7 @@
    "note": "engine r1/run.rs; agent_mode and r2/r3 sandbox, desk and allowlist stubs; output through a temp file; untested",
    "session": "port-r1",
    "script": "CGRP-2396",
-   "time": 1797714731.6424363,
+   "time": 1797714731.6424365,
    "inventory": {
     "harness.py#run_command": "3def73cec8c4a97c23c9e588ab107c9b06b30cc6"
    },
@@ -16615,7 +16615,7 @@
    "note": "engine r1/tree.rs; compared with harness.py",
    "session": "port-r1",
    "script": "CRGP-2413",
-   "time": 1797714992.4594893,
+   "time": 1797714992.459489,
    "inventory": {
     "harness.py#scope_around": "9dc93f9f0c67082e2388ca2a91afd5cd8ee3bdbc"
    },
@@ -16930,7 +16930,7 @@
    "note": "engine r1/tree_sync.rs; compared with harness.py",
    "session": "port-r1",
    "script": "GCP-2423",
-   "time": 1797715261.4881139,
+   "time": 1797715261.488114,
    "inventory": {
     "harness.py#tree_fix_file": "bdf582434b71909cd9c811a61921f4cbcbc316c2"
    },
@@ -17014,7 +17014,7 @@
    "note": "engine r1/tree_check.rs; compared with harness.py",
    "session": "port-r1",
    "script": "GCP-2430",
-   "time": 1797715432.4238935,
+   "time": 1797715432.4238937,
    "inventory": {
     "harness.py#text_definitions": "8bccbe55704980ff4d0cd99ccf965cf4173ee28e"
    },
@@ -17140,7 +17140,7 @@
    "note": "engine r1/refs.rs; compared with harness.py",
    "session": "port-r1",
    "script": "GCP-2456",
-   "time": 1797715965.9737005,
+   "time": 1797715965.9737003,
    "inventory": {
     "harness.py#enclosing_definition": "04234ff4002f056e639e793451ac165edb5ecbb9"
    },
@@ -17224,7 +17224,7 @@
    "note": "engine r1/refs.rs; CONST_RE compared with harness.py, the index untested",
    "session": "port-r1",
    "script": "GCP-2456",
-   "time": 1797715966.0991077,
+   "time": 1797715966.0991075,
    "inventory": {
     "harness.py#definition_index": "5efa8f982901aa86a97e319bab6513b40e122728"
    },
@@ -17287,7 +17287,7 @@
    "note": "engine r1/refs.rs; the external-call prefix compared with harness.py, the report untested",
    "session": "port-r1",
    "script": "GCP-2456",
-   "time": 1797715966.1927633,
+   "time": 1797715966.192763,
    "inventory": {
     "harness.py#refs_in_scope": "2dceea63a060bcba66c2852933e9f04d33333d25"
    },
@@ -17413,7 +17413,7 @@
    "note": "engine r1/verdicts.rs; compared with harness.py",
    "session": "port-r1",
    "script": "GC-2475",
-   "time": 1797736650.5165517,
+   "time": 1797736650.5165515,
    "inventory": {
     "harness.py#norm_remote": "8ed2b9003a57b1539f7164e25ccf98ebad6d5e5d"
    },
@@ -17476,7 +17476,7 @@
    "note": "engine r1/verdicts.rs; untested",
    "session": "port-r1",
    "script": "GC-2475",
-   "time": 1797736650.6123781,
+   "time": 1797736650.612378,
    "inventory": {
     "harness.py#verdict_changes": "8dc49c5219a7fcff3e214d243395d97d0cf3d986"
    },
@@ -17917,7 +17917,7 @@
    "note": "r4/host.rs; ids read from [mcp_servers.X] headers and [mcp_servers] keys by hand instead of tomllib",
    "session": "port-r1",
    "script": "RGP-2518",
-   "time": 1797737426.7338793,
+   "time": 1797737426.733879,
    "inventory": {
     "harness.py#codex_mcp_ids": "0e0c55d8704419be1b6630d67ec0ea5315c03e19"
    },
@@ -18379,7 +18379,7 @@
    "note": "r4/signals.rs; untested",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737742.2143779,
+   "time": 1797737742.214378,
    "inventory": {
     "harness.py#_sig_ledger": "fa46cfa1d1dcfc83e2fcc89151458084be02ad25"
    },
@@ -18421,7 +18421,7 @@
    "note": "r4/signals.rs; untested (r2 stubs)",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737742.3015761,
+   "time": 1797737742.301576,
    "inventory": {
     "harness.py#_sig_has_session": "635485ed77a272a9202bf24173012a040711bb19"
    },
@@ -18442,7 +18442,7 @@
    "note": "r4/signals.rs; untested (r2 stubs)",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737742.3464215,
+   "time": 1797737742.3464217,
    "inventory": {
     "harness.py#_sig_waits_for_message": "dd9ea083e6f8f8d4445c0d87961ab10918bc35c7"
    },
@@ -18610,7 +18610,7 @@
    "note": "r4/signals.rs; untested (r2 stubs)",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737742.7080781,
+   "time": 1797737742.708078,
    "inventory": {
     "harness.py#_sig_work_delegated": "923777e7d1812b151d40ad26e0d048c2af360171"
    },
@@ -18757,7 +18757,7 @@
    "note": "r4/signals.rs; untested (r2 stubs)",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737742.9683785,
+   "time": 1797737742.9683783,
    "inventory": {
     "harness.py#_sig_braked": "5a31608f23e902d87d57b1bdfc1009212393e467"
    },
@@ -19324,7 +19324,7 @@
    "note": "r4/signals.rs; untested (kb_hint_state later in r4)",
    "session": "port-r1",
    "script": "CRGP-2534",
-   "time": 1797737744.1388633,
+   "time": 1797737744.138863,
    "inventory": {
     "harness.py#_sig_knowledge_new": "48ab9c8e9a6ab956248bb52e36a6991138039b67"
    },
@@ -19408,7 +19408,7 @@
    "note": "r4/layered.rs, matched with Python",
    "session": "port-r1",
    "script": "CRGP-2546",
-   "time": 1797738045.4671373,
+   "time": 1797738045.467137,
    "inventory": {
     "harness.py#layer_rest_problem": "21e6e3fb29bcf3f6aa687245a0bd5c82370b2c5e"
    },
@@ -19597,7 +19597,7 @@
    "note": "r4/cases.rs, matched with Python",
    "session": "port-r1",
    "script": "CRGP-2556",
-   "time": 1797738239.0154827,
+   "time": 1797738239.015483,
    "inventory": {
     "harness.py#l1_cases": "42fd886c21330e4d0d4c398ff7dff8028ac1527e"
    },
@@ -19639,7 +19639,7 @@
    "note": "r4/cases.rs, matched with Python",
    "session": "port-r1",
    "script": "CRGP-2556",
-   "time": 1797738239.0880883,
+   "time": 1797738239.0880885,
    "inventory": {
     "harness.py#case_index": "d9da4fa325a11754d7df03ec2300a72f42ca35d3"
    },
@@ -19744,7 +19744,7 @@
    "note": "r4/context.rs; untested",
    "session": "port-r1",
    "script": "CRGP-2556",
-   "time": 1797738239.2655063,
+   "time": 1797738239.2655065,
    "inventory": {
     "harness.py#cli_workspace_dir": "a70a7349e21f26f7b741e0fe2a8e2fcd8fc428ea"
    },
@@ -19870,7 +19870,7 @@
    "note": "r4/ctx_import.rs; untested (r1 home_dir stub)",
    "session": "port-r1",
    "script": "CRGP-2563",
-   "time": 1797738374.7998679,
+   "time": 1797738374.799868,
    "inventory": {
     "harness.py#rule_wide": "a7845e3d14f626509f8e21b77b8e9f94552c2a76"
    },
@@ -20374,7 +20374,7 @@
    "note": "r4/workspace.rs; untested (home_dir is an r1 stub)",
    "session": "port-r1",
    "script": "CNDRG-2608",
-   "time": 1797739148.8809125,
+   "time": 1797739148.8809123,
    "inventory": {
     "harness.py#is_install_home": "84168e748c273cd616a811b6e3cfb09eaa8b8262"
    },
@@ -20437,7 +20437,7 @@
    "note": "r4/workspace.rs; error messages tested; returns '' for None; set_mode and record_project are stubs",
    "session": "port-r1",
    "script": "CNDRG-2608",
-   "time": 1797739149.0590281,
+   "time": 1797739149.059028,
    "inventory": {
     "harness.py#enter_workspace": "688e8521d821316e9e5563ccef652092fbb5f90c"
    },
@@ -20458,7 +20458,7 @@
    "note": "r4/mode.rs, matched with Python (worktree file with commondir, .git folder, none)",
    "session": "port-r1",
    "script": "CRGP-2633",
-   "time": 1797739459.4276679,
+   "time": 1797739459.427668,
    "inventory": {
     "harness.py#gitfile_dirs": "7da814c63a961b6fcda03e605fcd569332b58d49"
    },
@@ -20584,7 +20584,7 @@
    "note": "r4/mode.rs; home_dir is an r1 stub",
    "session": "port-r1",
    "script": "CRGP-2633",
-   "time": 1797739459.6518037,
+   "time": 1797739459.6518035,
    "inventory": {
     "harness.py#roles_path": "4d36aefd6be7d19ab849343b1161fd3e29305a9b"
    },
@@ -20836,7 +20836,7 @@
    "note": "r4/notes.rs; untested (layer positions need a session)",
    "session": "port-r1",
    "script": "CRGP-2641",
-   "time": 1797739838.4990199,
+   "time": 1797739838.49902,
    "inventory": {
     "harness.py#note_view": "076449fe246d7788700810b1fec519dece261b0c"
    },
@@ -20878,7 +20878,7 @@
    "note": "r4/notes.rs; home_dir is an r1 stub",
    "session": "port-r1",
    "script": "CRGP-2641",
-   "time": 1797739838.5890887,
+   "time": 1797739838.589089,
    "inventory": {
     "harness.py#machine_notes_path": "8352ac010530d453428f0b6c8e3dbe94175cca7a"
    },
@@ -21109,7 +21109,7 @@
    "note": "r4/knowledge.rs, matched with Python (strict, non-strict, ids filter)",
    "session": "port-r1",
    "script": "CRGP-2658",
-   "time": 1797740379.0693445,
+   "time": 1797740379.0693443,
    "inventory": {
     "harness.py#kb_format_problems": "9b259c876ce372dd00c8ce5bfdcf7295763aa5e1"
    },
@@ -21319,7 +21319,7 @@
    "note": "r4/kb_facts.rs; untested (install_source stub)",
    "session": "port-r1",
    "script": "CRGP-2661",
-   "time": 1797740503.6097481,
+   "time": 1797740503.609748,
    "inventory": {
     "harness.py#kb_can_contribute_global": "848f8b522c7cb8a7fe686b307ae7f804f5358d33"
    },
@@ -21340,7 +21340,7 @@
    "note": "r4/kb_facts.rs; home_dir is an r1 stub",
    "session": "port-r1",
    "script": "CRGP-2661",
-   "time": 1797740503.6613703,
+   "time": 1797740503.6613705,
    "inventory": {
     "harness.py#kb_inbox_dir": "f6ab680ab56d47516a9fb479c7101783cbeaf2f3"
    },
@@ -21802,7 +21802,7 @@
    "note": "r4/library.rs; untested",
    "session": "port-r1",
    "script": "CRGP-2792",
-   "time": 1797773769.3491473,
+   "time": 1797773769.349147,
    "inventory": {
     "harness.py#_foot_knowledge_new": "ef6d00fa700a7991e5305ea1a08199c101167789"
    },
@@ -22425,6 +22425,27 @@
     "fp": "56934fbb6f6524c5de7eb97f3fea5f77d06f5358"
    },
    "aim": "port harness.py ranges r1 (done) and r4 (lines 19908-24131) to Rust"
+  },
+  "harness.py#desk_code_stamp\tproj-advisor": {
+   "path": "harness.py#desk_code_stamp",
+   "verdict": "ported",
+   "note": "r2/deskact.rs stamps SELF_PATH, harness_core.py, and bin/llm_harness_engine(.exe) unless LLM_HARNESS_ENGINE_ARGS=0",
+   "session": "proj-advisor",
+   "script": "CDGRP-5378",
+   "time": 1797838938.7249548,
+   "inventory": {
+    "harness.py#desk_code_stamp": "c2cb9709f7518afe76f298bbd8de074e4f6a5c2e"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "set -e",
+    "exit": 0,
+    "at": "CDGRP-5378",
+    "num": 5378,
+    "fp": "88a185aee014e669a392c8956f374a4cc80f28f8"
+   },
+   "aim": "Clean up Rust FFI warnings, stale tree nodes & small backlog bugs"
   }
  },
  "campaigns": {
