@@ -1337,9 +1337,13 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
             }
             Directive::Prefetch { session, lines } => {
-                let target = session.trim();
-                if target.is_empty() {
-                    return Err("@PREFETCH requires a target session name".to_string());
+                let target = if session.trim().is_empty() {
+                    current_session.as_str()
+                } else {
+                    session.trim()
+                };
+                if target.is_empty() || target == "default" {
+                    return Err("@PREFETCH requires a target session name (or an active @SESSION for @UNCLAIM)".to_string());
                 }
                 let pf_dir = ws.join(".git").join("llm_harness").join("prefetch");
                 fs::create_dir_all(&pf_dir)
@@ -1678,6 +1682,23 @@ mod tests {
         // Subsequent run under child-1 must not re-run prefetch
         let second_out = execute_native("@SCRIPT [P: next]\n@SESSION child-1 | Continue\n", &dir).unwrap();
         assert!(!second_out.contains("PREFETCH RESULTS"), "prefetch should run only once: {second_out}");
+
+        // Bare @PREFETCH right before @UNCLAIM defaults to the current session and warms the next chat on claim
+        let unclaim_script = concat!(
+            "@SCRIPT [P: unclaim with prefetch]\n",
+            "@SESSION child-1 | Continue\n",
+            "@PREFETCH\n",
+            "@PROBE /hello.txt | Lines | 2-2\n",
+            "@END_PREFETCH\n",
+            "@UNCLAIM Decisions: keep hello.txt. Left: finish work.\n",
+        );
+        let unclaim_out = execute_native(unclaim_script, &dir).unwrap();
+        assert!(unclaim_out.contains("[PREFETCH QUEUED] child-1: 1 read-only op(s)"), "{unclaim_out}");
+        assert!(!unclaim_out.contains("PREFETCH_MARKER_42"), "{unclaim_out}");
+
+        let resume_out = execute_native("@SCRIPT [P: resume]\n@SESSION child-1 | Resume work\n", &dir).unwrap();
+        assert!(resume_out.contains("=== PREFETCH RESULTS (1 read-only op(s) for child-1) ==="), "{resume_out}");
+        assert!(resume_out.contains("PREFETCH_MARKER_42"), "{resume_out}");
 
         let _ = fs::remove_dir_all(&dir);
     }

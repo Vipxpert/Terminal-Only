@@ -129,3 +129,10 @@ Living log of every skipped conversion, behavioral nuance, and environment gap e
 ## 2026-12-18 — M6e Conflict Auto-Notify, Auto-Unblock, Pre-Edit Dirty-File Guard & Stale-Lock Auto-Clear (`rust-infra`)
 - Added `dirty_files` attribution and deduplicated `ConflictNotice` tracking to `harness_git::scope::SessionRegistry` (`mark_dirty`, `prune_stale_dirty`, `conflict_holder`, `register_conflict`, `clear_dirty_and_unblock`, `resolve_conflicts_for`).
 - Wired pre-edit/pre-commit dirty-file guards in `harness-cli::native`: `@SCOPE` and `@GIT_COMMIT` block interleaved edits on files with another session's live uncommitted changes (auto-clearing only stale attribution when `git status` shows the file is clean), auto-queue deduplicated `[CONFLICT NOTICE]` to the holder, and auto-emit `[UNBLOCKED]` to waiting requesters on `@GIT_COMMIT`, `@SCOPE_END [handover]`, `@SESSION_END [handover]`, or stale-lock clear.
+
+## 2026-12-21 — Live `--switch-rust` Trial Frictions (`worker`)
+Discovered during live Antigravity execution after switching host hooks to `llm_harness.exe` (reverted to Python `harness.py` via `run.cmd --install-only` until fixed):
+1. **Unchecked writes without `--trust`:** `llm_harness.exe` applied `@FILE` edits directly on `main` instead of enforcing `--trust` or queueing the script to the desk tab.
+2. **No Docker sandbox routing for `@RUN`:** `llm_harness.exe` executed `@RUN cargo test` directly on Windows host PowerShell (where `cargo` is not installed) instead of routing into the `rust:1` Docker sandbox.
+3. **`@DESK --run` did not launch/trigger Windows Terminal desk tab:** Writing the queue JSON left the request pending with no visible `y` prompt until re-queued via Python `harness.py`.
+4. **Hook workspace detection & compact L1 footer:** PreInvocation hook reported `C:\Users\Vipxpert\.gemini\config` as the Terminal-Only project root instead of `E:\Work\Me\llm_harness`, and `llm_harness.exe` printed `[L1-Compact] 0 unchanged standing rules omitted` without expanding standing rules.

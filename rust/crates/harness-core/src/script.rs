@@ -461,11 +461,8 @@ pub fn parse_script(input: &str) -> Result<Script, String> {
                 action,
                 lines: block_lines,
             });
-        } else if let Some(rest) = trimmed.strip_prefix("@PREFETCH ") {
-            let session = rest.trim().to_string();
-            if session.is_empty() {
-                return Err("@PREFETCH requires a target session name".to_string());
-            }
+        } else if trimmed == "@PREFETCH" || trimmed.starts_with("@PREFETCH ") {
+            let session = trimmed.strip_prefix("@PREFETCH").unwrap_or("").trim().to_string();
             i += 1;
             let mut block_lines = Vec::new();
             let mut closed = false;
