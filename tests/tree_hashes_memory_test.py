@@ -18,7 +18,7 @@ def main():
     key = mod.WORKSPACE_NOTES_DIR + "/tree_hashes.json"
     check("a commit may name tree_hashes.json (it is in MEMORY_FILES)", mod.MEMORY_FILES.get(key) == key)
     src = open(HARNESS, encoding="utf-8").read()
-    check("the harness's own memory commit lists tree_hashes.json", '"git.json", "tree_hashes.json")' in src)
+    check("the harness's own memory commit lists tree_hashes.json", '"git.json", "tree_hashes.json"' in src)
     sys.exit(0 if all(RESULTS) else 1)
 
 

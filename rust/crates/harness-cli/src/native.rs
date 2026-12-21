@@ -19,7 +19,9 @@ use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
 use harness_desk::queue::{enqueue_item, wait_for_inbox};
-use harness_desk::runner::{run_shell_capture_with_timeout, RunOutcome};
+use harness_desk::runner::{
+    run_block_capture_with_timeout, run_shell_capture_with_timeout, RunOutcome,
+};
 use harness_desk::terminal::{drain_console_input, run_post_script_copy};
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
@@ -531,11 +533,11 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     .ok()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(120);
-                let cap = run_shell_capture_with_timeout(
-                    cmd,
-                    &ws,
-                    Duration::from_secs(timeout_secs),
-                )?;
+                let cap = if matches!(d, Directive::RunBlock(_)) {
+                    run_block_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
+                } else {
+                    run_shell_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
+                };
                 out.push_str(&format!("\n=== RUN: {cmd} ===\n"));
                 let lines: Vec<&str> = cap.output.lines().collect();
                 if lines.len() > 160 {

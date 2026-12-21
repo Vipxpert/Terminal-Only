@@ -85,6 +85,52 @@ pub fn render_footer(
     out
 }
 
+/// Compose the `[L1-Role]` body for an explicit role set (e.g. `["leader", "worker"]`).
+///
+/// Comment (decision): when `worker` is combined with `leader` or `advisor`, the standalone
+/// leader/advisor no-write prefixes ("orchestration-only role (no file reads or writes):" and
+/// "read-only epistemic role (zero file writes):") contradict the worker capability and caused
+/// hybrid chats to refuse edits (backlog 2026-12-20); strip those prefixes when `worker` is held.
+pub fn render_role_rule(roles: &[&str], role_defs: &[(&str, &str)]) -> String {
+    let has_worker = roles.iter().any(|r| *r == "worker");
+    let parts: Vec<String> = roles
+        .iter()
+        .filter_map(|role| {
+            let body = role_defs.iter().find(|(k, _)| k == role).map(|(_, v)| *v)?;
+            let mut text = body.trim().to_string();
+            if has_worker && *role == "leader" {
+                for prefix in [
+                    "orchestration-only role (no file reads or writes): ",
+                    "orchestration-only role (no file reads or writes):",
+                ] {
+                    if let Some(stripped) = text.strip_prefix(prefix) {
+                        text = stripped.trim_start().to_string();
+                        break;
+                    }
+                }
+            } else if has_worker && *role == "advisor" {
+                for prefix in [
+                    "read-only epistemic role (zero file writes): ",
+                    "read-only epistemic role (zero file writes):",
+                ] {
+                    if let Some(stripped) = text.strip_prefix(prefix) {
+                        text = stripped.trim_start().to_string();
+                        break;
+                    }
+                }
+            }
+            Some(text)
+        })
+        .collect();
+    let label = roles.join("+");
+    let body = if parts.is_empty() {
+        "role not defined in workflow_commands.txt".to_string()
+    } else {
+        parts.join(" | ")
+    };
+    format!("you hold [{label}]: {body}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +146,25 @@ mod tests {
         assert!(full.contains("[L1-Harness] Always use scripts."));
         let compact = render_footer("s1", "build rust", false, &rules, &[], &[]);
         assert!(compact.contains("[L1-Compact] 2 unchanged standing rules omitted"));
+    }
+
+    #[test]
+    fn hybrid_leader_worker_drops_no_write_clause() {
+        let defs = [
+            ("leader", "orchestration-only role (no file reads or writes): watch session states and spawn workers"),
+            ("advisor", "read-only epistemic role (zero file writes): settle interfaces and @CONTRACT"),
+            ("worker", "mutate and verify files inside your write scope (@SCOPE)"),
+        ];
+        let pure_leader = render_role_rule(&["leader"], &defs);
+        assert!(pure_leader.contains("orchestration-only role (no file reads or writes):"));
+
+        let hybrid_lw = render_role_rule(&["leader", "worker"], &defs);
+        assert!(!hybrid_lw.contains("no file reads or writes"), "got: {hybrid_lw}");
+        assert!(hybrid_lw.contains("watch session states and spawn workers"));
+        assert!(hybrid_lw.contains("mutate and verify files inside your write scope"));
+
+        let hybrid_aw = render_role_rule(&["advisor", "worker"], &defs);
+        assert!(!hybrid_aw.contains("zero file writes"), "got: {hybrid_aw}");
+        assert!(hybrid_aw.contains("settle interfaces and @CONTRACT"));
     }
 }
