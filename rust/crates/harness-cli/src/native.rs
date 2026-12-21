@@ -18,10 +18,12 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
-use harness_desk::queue::{enqueue_item, wait_for_inbox};
+use harness_desk::queue::{enqueue_item, try_launch_desk_tab, wait_for_inbox};
 use harness_desk::runner::{
-    run_block_capture_with_timeout, run_shell_capture_with_timeout, RunOutcome,
+    run_block_capture_with_timeout, run_in_docker_sandbox, run_shell_capture_with_timeout,
+    RunOutcome,
 };
+use harness_desk::trust::TrustStore;
 use harness_desk::terminal::{drain_console_input, run_post_script_copy};
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
@@ -316,6 +318,47 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
         let _ = write_atomic(&history_dir.join(format!("{script_num}.script")), payload.as_bytes());
     }
 
+    // Comment (invariant): untrusted auto-shell chats (LLM_HARNESS_AGENT set) must NEVER apply
+    // file mutations directly on main; queue the script to the desk tab and trigger the watcher.
+    let declared_session = script
+        .directives
+        .iter()
+        .find_map(|d| match d {
+            Directive::Session { name, .. } if !name.trim().is_empty() => Some(name.trim().to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| current_session.clone());
+    let is_auto_shell = std::env::var("LLM_HARNESS_AGENT")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let active_trust = TrustStore::load(&ws).active;
+    let session_is_trusted = active_trust
+        .as_ref()
+        .map(|t| t.session == declared_session)
+        .unwrap_or(false);
+    let has_mutations = script.directives.iter().any(|d| {
+        matches!(
+            d,
+            Directive::File(_)
+                | Directive::Hunk { .. }
+                | Directive::TextReplace { .. }
+                | Directive::NewFile { .. }
+                | Directive::NewFileFrom { .. }
+                | Directive::DeleteFile(_)
+                | Directive::Rename { .. }
+                | Directive::GitCommit { .. }
+        )
+    });
+    if is_auto_shell && has_mutations && !session_is_trusted {
+        let item = enqueue_item(&ws, &declared_session, payload, true)?;
+        let _ = try_launch_desk_tab(&ws, &declared_session);
+        out.push_str(&format!(
+            "  [DESK] untrusted auto-shell cannot apply edits directly; queued {} for session {declared_session} in desk tab (approve with y, or grant --trust {declared_session})\n",
+            item.id
+        ));
+        return Ok(out);
+    }
+
     for d in &script.directives {
         match d {
             Directive::Workspace(_) => {}
@@ -572,7 +615,16 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     .ok()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(120);
-                let cap = if matches!(d, Directive::RunBlock(_)) {
+                let sandbox_img = if session_is_trusted
+                    && std::env::var("LLM_HARNESS_NO_SANDBOX").ok().as_deref() != Some("1")
+                {
+                    active_trust.as_ref().and_then(|t| t.sandbox.clone())
+                } else {
+                    None
+                };
+                let cap = if let Some(ref img) = sandbox_img {
+                    run_in_docker_sandbox(img, cmd, &ws, Duration::from_secs(timeout_secs))?
+                } else if matches!(d, Directive::RunBlock(_)) {
                     run_block_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
                 } else {
                     run_shell_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
@@ -861,11 +913,35 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
             }
             Directive::Desk(cmd) => {
-                let item = enqueue_item(&ws, &current_session, cmd, false)?;
-                out.push_str(&format!(
-                    "  [DESK] queued {} for session {current_session}: {}\n",
-                    item.id, item.command
-                ));
+                let trimmed = cmd.trim();
+                if trimmed == "--wait" || trimmed.starts_with("--wait ") {
+                    let secs: u64 = trimmed
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(60);
+                    match wait_for_inbox(&ws, &current_session, Duration::from_secs(secs)) {
+                        Some(label) => out.push_str(&format!("  [DESK DONE] {label}\n")),
+                        None => out.push_str(&format!("  [DESK WAIT TIMEOUT] ({secs}s)\n")),
+                    }
+                } else {
+                    let want_wait = trimmed.contains(" --wait");
+                    let clean_cmd = trimmed.replace(" --wait", "").trim().to_string();
+                    let item = enqueue_item(&ws, &current_session, &clean_cmd, false)?;
+                    let launched = try_launch_desk_tab(&ws, &current_session);
+                    out.push_str(&format!(
+                        "  [DESK] queued {} for session {current_session}: {}{}\n",
+                        item.id,
+                        item.command,
+                        if launched { " (desk tab opened)" } else { "" }
+                    ));
+                    if want_wait {
+                        match wait_for_inbox(&ws, &current_session, Duration::from_secs(120)) {
+                            Some(label) => out.push_str(&format!("  [DESK DONE] {label}\n")),
+                            None => out.push_str("  [DESK WAIT TIMEOUT] (120s)\n"),
+                        }
+                    }
+                }
             }
             Directive::Other { name, rest } => match name.as_str() {
                 "@HANDSHAKE" => {

@@ -138,6 +138,15 @@ Terminal Only now ships a standalone, zero-Python **Rust workspace** under `rust
   - Native `--hook-pretool <agent>` and silent-by-default `--hook-turn <agent>` (with automatic `agent_turn_rs.json` turn advancement) replace Python host hook scripts.
   - `@RUN` runs with `LLM_HARNESS_RUN_TIMEOUT` process-tree termination (`taskkill /T /F` on Windows, direct POSIX `kill(-pid)` syscall on Unix) and head-40/tail-120 output clipping; scripts are saved pre-execution so failed `@HUNK` runs can always be replayed via `@REDO` (with `@TREE sync` defaulting empty/`/`/`prune` targets to `/docs/trees/tree_master.txt`), and `@RULE_GO` persists cursors in `layered_rs.json`.
   - `--update [--repo O/R] [--dest P] [--dry-run]` downloads and atomically installs the platform binary from GitHub Releases (`--release-asset` prints the current OS/arch asset name).
+- **Team Preview & Approve (`@TEAM` / `--team` / Web UI)**:
+  - Upfront solo-vs-team evaluation (`@TEAM eval|propose|show|approve|launch|reject`, CLI `--team`, menu **`m`**) with plain-text terminal and interactive Web UI preview, one-click approval that creates isolated `swarm/<leader>/<member>` worktrees inheriting `work_mode`, and automatic leader inbox wakeup (`[TEAM APPROVED]` / `[TEAM REJECTED]`).
+- **Read-only `@PREFETCH` warm-up on `@SPLIT` and `@UNCLAIM`**:
+  - Attach a strictly read-only `@PREFETCH [<session>] ... @END_PREFETCH` block (`@PROBE`, `@GREP`, `@FIND`, `@LIST_DIR`, `@XREF`, `@GIT_STATUS`, `@KB`) to any `@SPLIT` or `@UNCLAIM`; mutating directives are refused, output is suppressed in the handover chat, and the queued probes execute once automatically when the next chat claims the session (works in both auto-shell and manual chat).
+- **Unattended / `"I'm going off"` routine & Web UI / HTML CLI polish**:
+  - Built-in `[unattended]` layered case (`"I'm going off"` / `"I'm going to sleep"`) front-loads `--trust` and blocking preference decisions before you step away, holds commits/`--trust review` until the end, and logs all gaps/nuances.
+  - Web UI / HTML CLI adds single-line right-fade horizontal scroll (replacing `...` truncation), a collapsible Session Tree header bar, an **Initialize project** modal with native OS folder picker (`/api/workspace/pick`, `/api/workspace/init`), and **Copy `@HANDSHAKE`** inside the `"You"` root node sidebar.
+- **Safe fingerprinted `.llm_harness` -> `.terminal-only` migration**:
+  - `harness_core::storage` validates Terminal-Only marker files (`git.json`, `tokens.json`, `verdicts.json`, `goal.txt`, `notes.md`, `sessions/*.json`) before migrating legacy `.llm_harness/` directories to `.terminal-only/`, skipping foreign or empty `.llm_harness/` directories untouched.
 - **Cached local dev loop & CI releases**:
   - `rust/dev.cmd` / `rust/dev.sh` run fast incremental builds via persistent named Docker volumes (`llm-harness-cargo-registry` + `llm-harness-cargo-target`), `rust/build.cmd` automatically falls back to Docker `x86_64-pc-windows-gnu` cross-compilation when `cargo` is not on Windows `PATH`, and `.github/workflows/rust-release.yml` runs Windows + Linux `cargo test` and publishes tagged `v*` binaries.
 

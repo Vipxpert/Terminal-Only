@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rust-runner): fix all 4 live `--switch-rust` frictions and `--trust review` wakeup — gate untrusted auto-shell writes to the desk tab in `harness-cli::native`, route trusted `@RUN`/`@RUN_BLOCK` into Docker (`run_in_docker_sandbox`), launch Windows Terminal desk tab on `@DESK` (`try_launch_desk_tab`) with `@DESK --wait` + `desk_done.jsonl` emission from `apply_review_action()`, resolve real hook workspaces in `resolve_hook_workspace()`, parse markdown `- **L1 Rule**` lines in `parse_standing_rules()`, and update `README.md` with v3.21 features.
+
 - feat(ui,storage,rules): add `[unattended]` (`"I'm going off"` / `"I'm going to sleep"`) layered case in `workflow_commands.txt`; add safe fingerprinted `.llm_harness` -> `.terminal-only` migration & resolution (`harness_core::storage`) that skips foreign/empty `.llm_harness` folders untouched; update Web UI/HTML CLI (`harness-desk::web`, `ui.html`) with single-line right-fade horizontal scroll (replacing `...`), collapsible Session Tree header bar, **Initialize project** modal with native OS folder picker (`/api/workspace/pick`, `/api/workspace/init`), and **Copy `@HANDSHAKE`** inside the `"You"` root node sidebar.
 
 - feat(prefetch): allow bare `@PREFETCH ... @END_PREFETCH` (defaulting to the current session) so `@UNCLAIM` inherits the exact same read-only prefetch warm-up as `@SPLIT`, and updated `[handover]` in `workflow_commands.txt` to encourage generous relevant prefetch blocks on both `@SPLIT` and `@UNCLAIM`.

@@ -39,6 +39,23 @@ pub fn parse_standing_rules(text: &str) -> Vec<StandingRule> {
                 continue;
             }
         }
+        // Comment (compat): workflow_commands.txt formats standing rules as markdown bullets:
+        // `- **L1 Rule — `[L1-Scope]`:** `body...``
+        if line.starts_with("- **L1 Rule") {
+            if let Some(start) = line.find("[L1-") {
+                if let Some(rel_end) = line[start..].find(']') {
+                    flush(&mut rules, &mut cur_id, &mut cur_lines);
+                    let id = line[start..=start + rel_end].to_string();
+                    let after = &line[start + rel_end + 1..];
+                    let body = after
+                        .find(":**")
+                        .map(|i| after[i + 3..].trim().trim_matches('`').to_string())
+                        .unwrap_or_else(|| after.trim().to_string());
+                    rules.push(StandingRule { id, body });
+                    continue;
+                }
+            }
+        }
         if cur_id.is_some() {
             if line.starts_with("## ") {
                 flush(&mut rules, &mut cur_id, &mut cur_lines);
@@ -76,7 +93,7 @@ pub fn render_footer(
         for r in rules {
             out.push_str(&format!("{} {}\n", r.id, r.body));
         }
-    } else {
+    } else if !rules.is_empty() {
         out.push_str(&format!(
             "[L1-Compact] {} unchanged standing rules omitted\n",
             rules.len()

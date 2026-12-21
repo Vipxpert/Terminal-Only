@@ -34,6 +34,47 @@ pub struct RunCaptured {
     pub output: String,
 }
 
+/// True when `cmd` is a dependency fetch/install command that requires network access inside the sandbox.
+pub fn is_dependency_fetch_cmd(cmd: &str) -> bool {
+    let t = cmd.trim().to_ascii_lowercase();
+    [
+        "cargo fetch",
+        "npm ci",
+        "npm install",
+        "pnpm install",
+        "pip install",
+        "go mod download",
+        "dotnet restore",
+        "bundle install",
+        "composer install",
+        "flutter pub get",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
+}
+
+/// Execute `cmd` inside the configured Docker sandbox image (workspace mounted at `/work`,
+/// `.git` read-only, no network except dependency fetch commands) with hard timeout cleanup.
+pub fn run_in_docker_sandbox(
+    image: &str,
+    cmd: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<RunCaptured, String> {
+    let mut c = Command::new("docker");
+    c.args(["run", "--rm", "-w", "/work"]);
+    if !is_dependency_fetch_cmd(cmd) {
+        c.args(["--network", "none"]);
+    }
+    c.arg("-v").arg(format!("{}:/work", cwd.display()));
+    let git_dir = cwd.join(".git");
+    if git_dir.is_dir() {
+        c.arg("-v").arg(format!("{}:/work/.git:ro", git_dir.display()));
+    }
+    c.arg(image).args(["sh", "-lc", cmd]);
+    run_command_capture_with_timeout(c, cwd, timeout)
+}
+
 // Comment (constraint): passing a long or multi-line @RUN_BLOCK directly on PowerShell's -Command line hits Windows WinError 206 and mangles quotes; writing it to a temp script file lifts the limit and removes it on exit/timeout via TempScriptGuard
 /// Execute a multi-line or long shell block from a temporary script file (`.ps1` on Windows,
 /// `.sh` on Unix) with hard timeout and process-tree cleanup.

@@ -510,7 +510,11 @@ fn main() -> ExitCode {
             .as_str()
             .or_else(|| v["session_id"].as_str())
             .unwrap_or("local");
-        let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd_path = harness_desk::hooks::resolve_hook_workspace(&v, &fallback_cwd);
+        if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+            return ExitCode::SUCCESS;
+        }
         let cwd = cwd_path.display().to_string();
         let computed_turn: String;
         let turn_out = match v["turnOutput"].as_str() {

@@ -288,15 +288,47 @@ pub fn evaluate_new_turn_hook(
     }
 }
 
-/// True when `dir` (or any ancestor) is a Terminal-Only project (contains `.llm_harness/`).
+/// True when `dir` (or any ancestor) is a Terminal-Only project (contains `.terminal-only/` or `.llm_harness/`).
 /// Non-Terminal-Only projects must always pass through untouched when user-level hooks are installed.
 pub fn is_terminal_only_project(dir: &Path) -> bool {
+    find_terminal_only_root(dir).is_some()
+}
+
+/// Walk `dir` and its ancestors to find the nearest Terminal-Only project root.
+pub fn find_terminal_only_root(dir: &Path) -> Option<PathBuf> {
     for anc in dir.ancestors() {
-        if anc.join(".llm_harness").is_dir() {
-            return true;
+        if anc.join(".terminal-only").is_dir() || anc.join(".llm_harness").is_dir() {
+            return Some(anc.to_path_buf());
         }
     }
-    false
+    None
+}
+
+/// Resolve the real workspace path for host hook invocations (`--hook-turn`, `--hook-pretool`):
+/// Antigravity often spawns user-level hooks with cwd=`~/.gemini/config`, passing the real
+/// workspace in JSON fields (`workspace`, `cwd`, `workspaceRoots[0]`, `projectDir`).
+pub fn resolve_hook_workspace(payload: &Value, fallback_cwd: &Path) -> PathBuf {
+    let candidates = [
+        payload.get("workspace").and_then(|v| v.as_str()),
+        payload.get("cwd").and_then(|v| v.as_str()),
+        payload.get("projectDir").and_then(|v| v.as_str()),
+        payload
+            .get("workspaceRoots")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str()),
+    ];
+    for c in candidates.into_iter().flatten() {
+        let trimmed = c.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if let Some(root) = find_terminal_only_root(&p) {
+                return root;
+            }
+            return p;
+        }
+    }
+    find_terminal_only_root(fallback_cwd).unwrap_or_else(|| fallback_cwd.to_path_buf())
 }
 
 /// Write zero-Python native Rust hook configuration (`--hook-pretool` + `--hook-turn`)

@@ -4,8 +4,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
-- 2026-12-21: gap (observed on trusted `@GIT_COMMIT` -> `--trust review` before `@GIT_PULL`): `@GIT_COMMIT` under `--trust` queues `--trust review` non-blockingly, and Python `harness.py` has no `desk_done.jsonl` wakeup for `@WAIT_MSG inbox` or `@DESK --wait` flag, forcing the user to ping the chat after pressing `c`/`k`/`p` in the desk tab. In `rust/` (N035), add a blocking wait option (e.g. `@DESK --recommend <k> --wait` or `@DESK --wait`) and ensure `--trust review` completions emit to `desk_done.jsonl` so `@WAIT_MSG inbox` wakes the agent automatically.
-
 
 - 2026-12-21: deferred (owner: archive harness.py for reference, not delete it): moving it to archive/harness.py breaks the reference copy itself, since it reads workflow_commands.txt (RULES_PATH), knowledge/ and playbooks/ beside its own file; it also breaks about 30 tests that build REPO/harness.py, the CI line 'run_all.py harness.py', the launcher's run-from-repo fallback and every '$SOURCE_DIR/harness.py' and '%SOURCE_DIR%harness.py' in run.sh and run.cmd. Plan: a tools script that stages archive/harness.py with those companions into a temp folder for run_all.py and CI; run.sh/run.cmd copy archive/harness.py to harness_core.py and call 'llm_harness_engine --install-step' when the engine is built; then update the tests' REPO paths. run.cmd needs one install on Windows before it is kept.
 - 2026-12-21: unverified: the desk, the menu and the hooks on the Rust engine (7eeaef2 sends runs with arguments to it) have not been tried on Windows; LLM_HARNESS_ENGINE_ARGS=0 sends them back to harness.py.
