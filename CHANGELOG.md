@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): align Windows `GetForegroundWindow`, `GetWindowThreadProcessId`, and `GetConsoleWindow` extern signatures in `r3/focus.rs` from `*mut c_void` to `isize` (clearing `clashing_extern_declarations` warnings).
+
 - fix(tree): match `added`/`removed` `TREE SYNC PENDING` items against exact normalized tree node paths (`tree_node_paths()`, stripping unstripped depth-0 roots in renamed clones or Docker mounts when not a real top-level dir) instead of bare basenames, and omit `before @SCOPE_END` when the session holds no write scope.
 
 - fix(install): rebuild stale Rust binaries (`bin/llm_harness` and `bin/llm_harness_engine`, including embedded `.txt`/`.html` assets and `Cargo.lock`) in `run.sh --install-only` even when Python files are unchanged.

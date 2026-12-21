@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/focus.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/focus.rs
 // harness.py 17201-17473: whether this run's terminal is in front (xterm focus events on POSIX, the foreground window on Windows), one-key answers at the terminal (ask_key), and copying the run's output to the clipboard (offer_copy).
 
 use super::stubs::*;
@@ -49,15 +49,15 @@ pub mod tio {
 
 #[cfg(windows)]
 mod win {
-    use std::ffi::c_void;
+    // Comment (invariant): match the isize HWND signature used in deskalert.rs, deskguard.rs, and deskwin.rs so harness-core has no clashing extern declarations on Windows.
     #[link(name = "user32")]
     extern "system" {
-        pub fn GetForegroundWindow() -> *mut c_void;
-        pub fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        pub fn GetForegroundWindow() -> isize;
+        pub fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
     }
     #[link(name = "kernel32")]
     extern "system" {
-        pub fn GetConsoleWindow() -> *mut c_void;
+        pub fn GetConsoleWindow() -> isize;
     }
     extern "C" {
         pub fn _getwch() -> u16;
@@ -213,7 +213,7 @@ pub fn terminal_has_focus() -> (bool, String) {
     #[cfg(windows)]
     unsafe {
         let front = win::GetForegroundWindow();
-        if front.is_null() {
+        if front == 0 {
             return (false, String::new());
         }
         if front == win::GetConsoleWindow() {
