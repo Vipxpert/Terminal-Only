@@ -4,7 +4,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
-- 2026-12-21: friction: a desk tab running an older harness did not restart by itself, and @DESK --run was refused twice in a row ('the next script opens a new one' did not hold). Fix: restart a stale tab before sending, or say why it could not.
 - 2026-12-21: friction: a --trust review answered during a run kills the sandbox mid-command (exit 137). (The `@GIT_MERGE` after `@GIT_COMMIT` ordering half was fixed in `8771b29`.)
 
 - 2026-12-21: deferred (owner: archive harness.py for reference, not delete it): moving it to archive/harness.py breaks the reference copy itself, since it reads workflow_commands.txt (RULES_PATH), knowledge/ and playbooks/ beside its own file; it also breaks about 30 tests that build REPO/harness.py, the CI line 'run_all.py harness.py', the launcher's run-from-repo fallback and every '$SOURCE_DIR/harness.py' and '%SOURCE_DIR%harness.py' in run.sh and run.cmd. Plan: a tools script that stages archive/harness.py with those companions into a temp folder for run_all.py and CI; run.sh/run.cmd copy archive/harness.py to harness_core.py and call 'llm_harness_engine --install-step' when the engine is built; then update the tests' REPO paths. run.cmd needs one install on Windows before it is kept.

@@ -317,7 +317,7 @@
                                 ├── send_forms() (L548-L559)
                                 └── autoshell_allows_wait_none_checkins_to_claimed_siblings_only() (L562-L570)
                     └── /r2
-                        └── deskact.rs
+                        ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
                             ├── _kbhit() (L33-L33)
                             ├── _getwch() (L34-L34)
@@ -344,6 +344,33 @@
                             ├── desk_follow_cli() (L419-L440)
                             └── tests() (L443-L459)
                                 └── merged_runner_and_patterns() (L447-L458)
+                        └── deskopen.rs
+                            ├── setsid() (L27-L27)
+                            ├── obj() (L30-L32)
+                            ├── cwd() (L34-L36)
+                            ├── env_is() (L38-L40)
+                            ├── self_exe() (L42-L44)
+                            ├── desk_queue_review() (L47-L64)
+                            ├── desk_crash_path() (L66-L68)
+                            ├── desk_crash_show() (L71-L84)
+                            ├── desk_crash_since() (L86-L88)
+                            ├── desk_crash_note() (L91-L99)
+                            ├── launch_value() (L101-L107)
+                            ├── desk_running_label() (L110-L119)
+                            ├── stale_desk_message() (L122-L127)
+                            ├── desk_open() (L133-L203)
+                            ├── desk_send() (L206-L246)
+                            ├── desk_widens() (L249-L251)
+                            ├── desk_cmd_rows() (L254-L264)
+                            ├── desk_live_path() (L267-L269)
+                            ├── desk_stop_run() (L272-L288)
+                            ├── desk_record_halt() (L291-L302)
+                            ├── desk_spawn_run() (L305-L327)
+                            ├── desk_run_cli() (L330-L346)
+                            ├── desk_runs_in_view() (L352-L355)
+                            └── tests() (L358-L384)
+                                ├── rows_and_flags() (L362-L375)
+                                └── stale_desk_message_distinguishes_busy_and_stamp_mismatch() (L378-L383)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/deskopen.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskopen.rs
 // harness.py 10167-10385: the queued --trust review, a desk tab's crash file, opening a chat's desk tab, sending a script there, a harness command's rows, and stopping, recording and spawning a desk run.
 
 use super::desk::*;
@@ -106,6 +106,26 @@ fn launch_value(l: Launch) -> Value {
     }
 }
 
+/// Describe the item currently running in this chat's desk tab, if any.
+pub fn desk_running_label(session: &str) -> Option<String> {
+    for item in super::desk::desk_pending(session) {
+        if Path::new(&desk_live_path(&item)).exists() && super::deskproxy::desk_claim_live(&item, None) {
+            let id = vtext(vget(&item, "id"));
+            let summary = super::deskreview::desk_item_summary(&item);
+            return Some(if id.is_empty() { summary } else { format!("{id} ({summary})") });
+        }
+    }
+    None
+}
+
+/// Clear diagnostic when a live desk tab stays on an older harness stamp after waiting.
+pub fn stale_desk_message(session: &str, old_code: &str, new_code: &str, busy_label: Option<&str>) -> String {
+    if let Some(label) = busy_label {
+        return format!("  [DESK] the desk tab of chat {session} runs an older harness and is busy with {label}, so it will restart when that ends (close it only if stuck)");
+    }
+    format!("  [DESK] the desk tab of chat {session} runs an older harness (stamp {old_code} != {new_code}) and did not restart by itself: ask the user to close it; the next script opens a new one")
+}
+
 #[cfg(test)]
 pub static TEST_DESK_OPEN: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
 
@@ -122,20 +142,25 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
     let tab = desk_tab_path(session);
     let rec = obj(load_json(Path::new(&tab), json!({})));
     if desk_tab_alive(&rec) {
-        if vget(&rec, "code") == &desk_code_stamp() || env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
+        let want = desk_code_stamp();
+        if vget(&rec, "code") == &want || env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
             return Some(rec["pid"].clone());
         }
         // Comment (decision): a tab opened before the user's keep installed new code ran the old desk, which took a '@DESK --trust' it did not know as an empty script and reported it run (seen 2026-12-10); an idle tab now restarts itself when the harness changes, and a tab that does not (older, or busy with a run) is never handed a script
         let wait = std::env::var("LLM_HARNESS_DESK_RESTART_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(10.0);
         let end = now() + wait;
+        let mut last_code = vtext(vget(&rec, "code"));
         while now() < end {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let rec = obj(load_json(Path::new(&tab), json!({})));
-            if truthy(vget(&rec, "pid")) && pid_alive(py_int(vget(&rec, "pid"))) && vget(&rec, "code") == &desk_code_stamp() {
+            last_code = vtext(vget(&rec, "code"));
+            // Comment (decision): use desk_tab_alive instead of pid_alive so Antigravity's Windows sandbox recognizes a restarted host tab by its fresh heartbeat (deskproxy.rs)
+            if desk_tab_alive(&rec) && vget(&rec, "code") == &want {
                 return Some(rec["pid"].clone());
             }
         }
-        println!("  [DESK] the desk tab of chat {session} runs an older harness and did not restart by itself (a tab from before restarts, or one busy with a run): ask the user to close it; the next script opens a new one");
+        let busy = desk_running_label(session);
+        println!("{}", stale_desk_message(session, &last_code, &vtext(&want), busy.as_deref()));
         return None;
     }
     if env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
@@ -158,7 +183,7 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
         let mut proc = proc;
         while now() < end {
             let rec = obj(load_json(Path::new(&tab), json!({})));
-            if truthy(vget(&rec, "pid")) && pid_alive(py_int(vget(&rec, "pid"))) {
+            if desk_tab_alive(&rec) {
                 return Some(py_int(vget(&rec, "pid")) as u32);
             }
             if let Some(p) = proc.as_mut() {
@@ -347,5 +372,13 @@ mod tests {
         assert!(!DESK_NOT_APPLIED_RE.is_match("  [REFUSED] the sandbox did not start"));
         assert!(!desk_runs_in_view(&json!({"console": true})));
         assert!(desk_runs_in_view(&json!({})));
+    }
+
+    #[test]
+    fn stale_desk_message_distinguishes_busy_and_stamp_mismatch() {
+        let busy = stale_desk_message("s1", "old", "new", Some("item-1 (run)"));
+        assert!(busy.contains("older harness") && busy.contains("busy with item-1 (run)"));
+        let stuck = stale_desk_message("s1", "old-stamp", "new-stamp", None);
+        assert!(stuck.contains("older harness") && stuck.contains("old-stamp != new-stamp"));
     }
 }
