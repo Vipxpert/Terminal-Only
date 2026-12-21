@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(run): support top-level `&&` and `||` command chains in Windows PowerShell `@RUN` and `@DESK --run` (`r1/run.rs`), preferring `pwsh` when available and rewriting unquoted chains into PowerShell 5.1 exit-status checks when running on `powershell.exe`.
+
 - fix(tree): sort `TREE SYNC PENDING` items alphabetically by path in `r1/fileops.rs::format_tree_pending_line()` so `serde_json`'s `preserve_order` (`IndexMap`) matches `harness.py`'s `sorted(kept.items())`.
 
 - fix(engine): silence `git add -A` and `git write-tree` stderr in `r3/enforce.rs::content_fingerprint()` so Windows CRLF warnings do not leak ahead of the harness header in host output.

@@ -303,8 +303,18 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
             print("  (ran the -Command text directly: this @RUN already runs in PowerShell, whose double quotes would have emptied its $ words)");
             cmd = inner;
         }
-        let ps = which("powershell").or_else(|| which("pwsh")).unwrap_or_else(|| "powershell".into());
-        vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, cmd)]
+        // Comment (workaround): Windows PowerShell 5.1 rejects top-level && and || (seen on @DESK --run, 2026-12-21); prefer pwsh when present for chained commands, and otherwise rewrite top-level unquoted && / || into PowerShell 5.1 status checks.
+        let chained = has_unquoted_chain_op(&cmd);
+        let ps = if chained {
+            which("pwsh").or_else(|| which("powershell")).unwrap_or_else(|| "powershell".into())
+        } else {
+            which("powershell").or_else(|| which("pwsh")).unwrap_or_else(|| "powershell".into())
+        };
+        let is_pwsh = std::path::Path::new(&ps)
+            .file_stem()
+            .map_or(false, |s| s.to_string_lossy().eq_ignore_ascii_case("pwsh"));
+        let body = if chained && !is_pwsh { ps5_chain_rewrite(&cmd) } else { cmd.clone() };
+        vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, body)]
     };
     let start = Instant::now();
     // Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
@@ -479,6 +489,104 @@ pub fn bash_run_args(cmd: &str) -> (Vec<String>, Vec<(String, String)>) {
     (vec![run_bash().unwrap_or_default(), "-c".into(), "eval \"$LLM_HARNESS_RUN_CMD\"".into()], vec![("LLM_HARNESS_RUN_CMD".into(), format!("{}{}", RUN_PATH_PREFIX, body))])
 }
 
+/// Split cmd on top-level unquoted, unnested `&&` and `||` operators (only on single-line commands without newlines).
+fn split_top_chain_ops(cmd: &str) -> Option<(Vec<String>, Vec<&'static str>)> {
+    if cmd.contains('\n') {
+        return None;
+    }
+    let bytes = cmd.as_bytes();
+    let (mut segs, mut ops): (Vec<String>, Vec<&'static str>) = (Vec::new(), Vec::new());
+    let (mut in_sq, mut in_dq) = (false, false);
+    let mut depth: usize = 0;
+    let (mut last, mut i) = (0usize, 0usize);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_sq {
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_sq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_dq {
+            if b == b'`' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_dq = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' => in_sq = true,
+            b'"' => in_dq = true,
+            b'`' if i + 1 < bytes.len() => {
+                i += 2;
+                continue;
+            }
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth = depth.saturating_sub(1),
+            b'&' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b'&' => {
+                let seg = cmd[last..i].trim();
+                if seg.is_empty() {
+                    return None;
+                }
+                segs.push(seg.to_string());
+                ops.push("&&");
+                i += 2;
+                last = i;
+                continue;
+            }
+            b'|' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b'|' => {
+                let seg = cmd[last..i].trim();
+                if seg.is_empty() {
+                    return None;
+                }
+                segs.push(seg.to_string());
+                ops.push("||");
+                i += 2;
+                last = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if ops.is_empty() || in_sq || in_dq || depth != 0 {
+        return None;
+    }
+    let tail = cmd[last..].trim();
+    if tail.is_empty() {
+        return None;
+    }
+    segs.push(tail.to_string());
+    Some((segs, ops))
+}
+
+pub fn has_unquoted_chain_op(cmd: &str) -> bool {
+    split_top_chain_ops(cmd).is_some()
+}
+
+/// Rewrite top-level `a && b` / `a || b` into Windows PowerShell 5.1-compatible sequential checks preserving both `$?` and `$LASTEXITCODE`.
+pub fn ps5_chain_rewrite(cmd: &str) -> String {
+    let Some((segs, ops)) = split_top_chain_ops(cmd) else {
+        return cmd.to_string();
+    };
+    let mut out = format!("$global:LASTEXITCODE = 0; {}", segs[0]);
+    for (op, seg) in ops.into_iter().zip(segs.into_iter().skip(1)) {
+        let ok_expr = "($? -and ($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0))";
+        let cond = if op == "&&" { ok_expr.to_string() } else { format!("-not {ok_expr}") };
+        out = format!("{out}; if ({cond}) {{ $global:LASTEXITCODE = 0; {seg} }}");
+    }
+    out
+}
+
 fn dirname(p: &str) -> String {
     std::path::Path::new(p).parent().map_or(String::new(), |d| d.to_string_lossy().into_owned())
 }
@@ -545,5 +653,21 @@ print(json.dumps({"git": [bool(h.GIT_WRITE_RE.search(c)) for c in d["git"]], "wr
         let (a, extra) = bash_run_args("ls");
         assert_eq!((a[1].as_str(), extra[0].1.as_str()), ("-c", "PATH=\"$HOME/.cargo/bin:$PATH\"; ls"));
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn ps5_chain_rewrite_handles_and_or_and_quotes() {
+        assert!(has_unquoted_chain_op("cargo check && cargo test"));
+        assert!(has_unquoted_chain_op("cmd1 || cmd2"));
+        assert!(!has_unquoted_chain_op(r#"ssh pi@h "make && echo done""#));
+        assert!(!has_unquoted_chain_op("ssh pi@h 'make && echo done'"));
+        assert!(!has_unquoted_chain_op("echo ok\ncmd1 && cmd2"));
+
+        let rw = ps5_chain_rewrite("echo a && echo b || echo c");
+        assert!(rw.contains("echo a; if (($? -and ($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0)))"), "got: {rw}");
+        assert!(rw.contains("echo b }; if (-not ($? -and ($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0))) { $global:LASTEXITCODE = 0; echo c }"), "got: {rw}");
+
+        let quoted = r#"cmd.exe /c "echo a && echo b""#;
+        assert_eq!(ps5_chain_rewrite(quoted), quoted);
     }
 }
