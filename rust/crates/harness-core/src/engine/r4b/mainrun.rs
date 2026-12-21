@@ -374,6 +374,20 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             return footer(&state);
         }
     }
+    // Comment (invariant): expand @REDO before WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting an edit, tree_sync, or desk_ops script cannot bypass them
+    name_session(&p);
+    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
+        let (txt, redo_err) = expand_redo(&raw_txt);
+        if let Some(e) = redo_err {
+            println!("  [REFUSED] {e}. Nothing was run.");
+            return footer(&state);
+        }
+        raw_txt = txt;
+        p = Value::Object(parse_payload(&raw_txt));
+        resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
+        name_session(&p);
+        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
+    }
     // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
     let solo_has_on = solo_state().get("on").is_some();
     if g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() && !solo_has_on && (t(&p, "ops") || t(&p, "git")) {
@@ -418,22 +432,6 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             println!("  -> hand the user this script to paste in their terminal, with '@WORKSPACE {cwd}' as its second line; or, so this chat applies its own edits and commits on a checkpoint branch they review later, use {}", trust_offer(&session));
         }
         return footer(&state);
-    }
-    name_session(&p);
-    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
-        let (txt, redo_err) = expand_redo(&raw_txt);
-        if let Some(e) = redo_err {
-            println!("  [REFUSED] {e}. Nothing was run.");
-            return footer(&state);
-        }
-        raw_txt = txt;
-        p = Value::Object(parse_payload(&raw_txt));
-        resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
-        name_session(&p);
-        if !confirm_tree_prune(&mut p, &raw_txt) {
-            return footer(&state);
-        }
-        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
     script_number(p, raw_txt, shell, state, trusted, t_start)
 }

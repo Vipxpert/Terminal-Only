@@ -206,6 +206,8 @@
                             ├── drain_stream() (L182-L204)
                             ├── run_command() (L207-L434)
                             ├── run_env() (L443-L452)
+                            ├── should_use_ps_script_file() (L478-L480)
+                            ├── build_ps_script_bytes() (L483-L490)
                             ├── wsl_launcher() (L455-L458)
                             ├── bash_keep_win_paths() (L464-L483)
                             ├── bash_run_args() (L486-L490)
@@ -216,7 +218,8 @@
                             ├── run_bash() (L595-L614)
                             └── tests() (L617-L673)
                                 ├── guards_match_python() (L626-L656)
-                                └── ps5_chain_rewrite_handles_and_or_and_quotes() (L659-L672)
+                                ├── ps5_chain_rewrite_handles_and_or_and_quotes() (L659-L672)
+                                └── ps_script_file_threshold_and_bom() (L713-L720)
                         └── repo_ops.rs
                             ├── lines() (L23-L25)
                             ├── op_str() (L27-L29)

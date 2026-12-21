@@ -263,6 +263,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         return Some(RunCode::Exit(rc));
     }
     let mut cmd = cmd.to_string();
+    let mut ps_tmp: Option<std::path::PathBuf> = None;
     let args: Vec<String> = if let Some(sb) = &sandbox {
         let (a, why) = sandbox_args(sb, &cmd, timeout.map(|t| t as f64));
         let Some(a) = a else {
@@ -314,7 +315,20 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
             .file_stem()
             .map_or(false, |s| s.to_string_lossy().eq_ignore_ascii_case("pwsh"));
         let body = if chained && !is_pwsh { ps5_chain_rewrite(&cmd) } else { cmd.clone() };
-        vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, body)]
+        // Comment (constraint): long or multiline @RUN_BLOCK commands passed via PowerShell -Command can exceed Windows' command-line limit (WinError 206, backlog 2026-12-19); run them from a temp UTF-8-BOM .ps1 file instead
+        if should_use_ps_script_file(&body, prefix.len()) {
+            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let ps_path = std::env::temp_dir().join(format!("llm_harness_run_{}_{}.ps1", std::process::id(), nonce));
+            match std::fs::write(&ps_path, build_ps_script_bytes(prefix, &body)) {
+                Ok(()) => {
+                    ps_tmp = Some(ps_path.clone());
+                    vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), ps_path.to_string_lossy().into_owned()]
+                }
+                Err(_) => vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, body)],
+            }
+        } else {
+            vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, body)]
+        }
     };
     let start = Instant::now();
     // Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
@@ -331,7 +345,12 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    let failed = |e: std::io::Error| print(&format!("  [FAILED] could not start the shell: {}", e));
+    let failed = |e: std::io::Error| {
+        if let Some(p) = ps_tmp.as_ref() {
+            let _ = std::fs::remove_file(p);
+        }
+        print(&format!("  [FAILED] could not start the shell: {}", e));
+    };
     let (code, raw): (RunCode, Vec<u8>) = if console {
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut proc = match c.spawn() {
@@ -384,6 +403,9 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         let _ = std::fs::remove_file(&tmp);
         (code, raw)
     };
+    if let Some(p) = ps_tmp.take() {
+        let _ = std::fs::remove_file(p);
+    }
     if online {
         let sb = sandbox.as_ref().unwrap();
         let (left, why) = sandbox_network(sb, false);
@@ -449,6 +471,23 @@ pub fn run_env() -> Vec<(String, String)> {
         env.insert("MSYS2_ARG_CONV_EXCL".into(), "*".into());
     }
     env.into_iter().collect()
+}
+
+const PS_SCRIPT_FILE_LIMIT: usize = 4000;
+
+/// True when a PowerShell command is multiline or long enough to risk Windows' command-line limit (WinError 206).
+pub fn should_use_ps_script_file(body: &str, prefix_len: usize) -> bool {
+    body.contains('\n') || prefix_len + body.len() > PS_SCRIPT_FILE_LIMIT
+}
+
+/// Build UTF-8-with-BOM bytes for a temporary PowerShell `.ps1` file (PS 5.1 defaults to ANSI without a BOM).
+pub fn build_ps_script_bytes(prefix: &str, body: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(3 + prefix.len() + body.len() + 1);
+    out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(body.as_bytes());
+    out.push(b'\n');
+    out
 }
 
 /// True for WSL's bash launchers on Windows (in System32, or the WindowsApps alias).
@@ -669,5 +708,15 @@ print(json.dumps({"git": [bool(h.GIT_WRITE_RE.search(c)) for c in d["git"]], "wr
 
         let quoted = r#"cmd.exe /c "echo a && echo b""#;
         assert_eq!(ps5_chain_rewrite(quoted), quoted);
+    }
+
+    #[test]
+    fn ps_script_file_threshold_and_bom() {
+        assert!(!should_use_ps_script_file("echo hi", 80));
+        assert!(should_use_ps_script_file("echo a\necho b", 80));
+        assert!(should_use_ps_script_file(&"x".repeat(4000), 80));
+        let bytes = build_ps_script_bytes("PREFIX; ", "Write-Host ok");
+        assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+        assert_eq!(&bytes[3..], b"PREFIX; Write-Host ok\n");
     }
 }
