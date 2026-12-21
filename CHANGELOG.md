@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): drop contradictory `"orchestration-only role (no file reads or writes)"` prefix when `leader` is combined with `worker` or `advisor` in `[L1-Role]`, and restore the trailing `'s'` unit in `r4b/attached.rs::timed()` (`(0.1s)` matching `harness.py`).
+
 - fix(engine): align Windows `GetForegroundWindow`, `GetWindowThreadProcessId`, and `GetConsoleWindow` extern signatures in `r3/focus.rs` from `*mut c_void` to `isize` (clearing `clashing_extern_declarations` warnings).
 
 - fix(tree): match `added`/`removed` `TREE SYNC PENDING` items against exact normalized tree node paths (`tree_node_paths()`, stripping unstripped depth-0 roots in renamed clones or Docker mounts when not a real top-level dir) instead of bare basenames, and omit `before @SCOPE_END` when the session holds no write scope.

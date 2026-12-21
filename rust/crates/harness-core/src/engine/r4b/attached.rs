@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/attached.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/attached.rs
 // harness.py 25305-25515: attached folders (reads, the edit context with its journal outside the folder, undo, routed edits and the guard that routes or refuses them) and timed.
 
 use super::stubs::*;
@@ -226,7 +226,7 @@ pub fn guard_attached_ops(p: &mut Value) {
 pub fn timed(f: &dyn Fn()) {
     let t = now();
     f();
-    println!("  ({})", fmt_f(now() - t, 1));
+    println!("  ({}s)", fmt_f(now() - t, 1));
 }
 
 #[cfg(test)]

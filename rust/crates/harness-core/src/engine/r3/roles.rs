@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/roles.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/roles.rs
 // harness.py 16444-16748: roles and lenses: reading them from workflow_commands.txt, a session's role set, write limit and advisor authority, parsing a role spec, and why a role cannot be taken or given.
 
 use super::stubs::*;
@@ -351,10 +351,35 @@ pub fn role_rule(rec: &Value, roles: &[(String, String, String)], reg: Option<&V
         let r = session_role(rec);
         let lens_name = if truthy(vget(rec, "lens")) { py_str(&rec["lens"]) } else if r == "qa" { "qa".into() } else { String::new() };
         let lens_body = if lens_name.is_empty() { String::new() } else { l1_lenses_full(None).into_iter().find(|x| x.0 == lens_name).map(|x| x.4).unwrap_or_default() };
-        let body = if !lens_body.is_empty() { lens_body } else if rs.len() == 1 { defs(&r).unwrap_or_default() } else { rs.iter().filter_map(|x| defs(x)).collect::<Vec<_>>().join(" | ") };
+        let can_write = !matches!(&wlim, Some(w) if w.is_empty());
+        let can_read = rdesc.is_empty();
+        let body = if !lens_body.is_empty() { lens_body } else { join_role_bodies(&rs, can_read, can_write, &defs) };
         return format!("you hold [{rlabel}] ({wdesc}; {adesc}{rdesc}; changing it is the user's): {}", if body.is_empty() { "role not defined in workflow_commands.txt".to_string() } else { body });
     }
     format!("default role set [{rlabel}] ({wdesc}; {adesc}): one session wears both worker and advisor on its project by default (no split needed); narrow with @ROLE <worker|advisor|leader|leader+advisor|ba|architect|qa|pm> only when friction calls for it (@ROLE list describes them)")
+}
+
+// Comment (decision): hybrid leader+worker or leader+advisor roles inherit reads/writes from their companion role, so drop leader's standalone "orchestration-only role (no file reads or writes): " lead-in to avoid contradicting the header permissions.
+fn join_role_bodies(rs: &[String], can_read: bool, can_write: bool, defs: &dyn Fn(&str) -> Option<String>) -> String {
+    if rs.len() == 1 {
+        return defs(&rs[0]).unwrap_or_default();
+    }
+    rs.iter()
+        .filter_map(|x| {
+            let mut d = defs(x)?;
+            if x == "leader" && (can_read || can_write) {
+                if let Some(rest) = d.strip_prefix("orchestration-only role (no file reads or writes): ") {
+                    d = if can_write {
+                        format!("orchestration: {rest}")
+                    } else {
+                        format!("orchestration (no file writes): {rest}")
+                    };
+                }
+            }
+            Some(d)
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// Why this chat may not give role on its own (None when it may).
@@ -393,6 +418,20 @@ mod tests {
         assert_eq!(session_roles(&json!({"role": "qa"}), None, None), vec!["advisor", "worker"]);
         assert_eq!(session_roles(&json!({"roles": ["Guide", "qa"]}), None, None), vec!["advisor", "worker"]);
         assert_eq!(session_role(&json!({"roles": ["worker", "leader"]})), "leader");
+        let fake_def = |r: &str| match r {
+            "leader" => Some("orchestration-only role (no file reads or writes): watch session states".to_string()),
+            "worker" => Some("mutate and verify files".to_string()),
+            "advisor" => Some("read-only epistemic role (zero file writes): probe codebase".to_string()),
+            _ => None,
+        };
+        let lw = join_role_bodies(&["leader".into(), "worker".into()], true, true, &fake_def);
+        assert!(!lw.contains("no file reads or writes"), "hybrid leader+worker must not claim no reads/writes: {lw}");
+        assert!(lw.starts_with("orchestration: watch session states | mutate and verify files"), "got: {lw}");
+        let la = join_role_bodies(&["leader".into(), "advisor".into()], true, false, &fake_def);
+        assert!(!la.contains("no file reads or writes"), "hybrid leader+advisor must not claim no reads: {la}");
+        assert!(la.starts_with("orchestration (no file writes): watch session states | read-only epistemic role"), "got: {la}");
+        let pure_l = join_role_bodies(&["leader".into()], false, false, &fake_def);
+        assert!(pure_l.starts_with("orchestration-only role (no file reads or writes):"), "pure leader keeps full warning: {pure_l}");
         assert_eq!(session_write_limit(&json!({"role": "leader"}), None, None), Some(vec![]));
         assert_eq!(session_write_limit(&json!({"role": "qa"}), None, None), Some(vec!["tests/".to_string(), "docs/debug/".into()]));
         assert!(session_is_watch_advisor(&json!({"lens": "pm"})) && !session_is_watch_advisor(&json!({})));
