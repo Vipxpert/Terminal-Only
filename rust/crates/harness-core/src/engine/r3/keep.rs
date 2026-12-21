@@ -19,6 +19,44 @@ fn ppath(l: &str) -> String {
     l.chars().skip(3).collect::<String>()
 }
 
+fn norm_wt_path(p: &str) -> String {
+    let s = p.trim().replace('\\', "/");
+    let s = s.trim_end_matches('/');
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Parse `git worktree list --porcelain` and return the path of another worktree holding `branch`, if any.
+pub fn worktree_holding_branch(porcelain: &str, branch: &str, self_dir: &str) -> Option<String> {
+    let want = format!("refs/heads/{branch}");
+    let me = norm_wt_path(self_dir);
+    if me.is_empty() {
+        return None;
+    }
+    let mut cur_path: Option<&str> = None;
+    for raw in porcelain.lines() {
+        let line = raw.trim_end();
+        if let Some(p) = line.strip_prefix("worktree ") {
+            cur_path = Some(p.trim());
+        } else if let Some(b) = line.strip_prefix("branch ") {
+            if b.trim() == want {
+                if let Some(p) = cur_path {
+                    if norm_wt_path(p) != me {
+                        return Some(p.to_string());
+                    }
+                }
+            }
+        } else if line.is_empty() {
+            cur_path = None;
+        }
+    }
+    None
+}
+
 /// The project is on cur, not on the checkpoint branch br: switch to br when no uncommitted change would come along. -> True when the project is now on br.
 pub fn checkpoint_return(cur: &str, br: &str) -> bool {
     // Comment (decision): in the owner's pwm project the folder was on another chat's checkpoint, so '--trust review' only said 'switch back to it first' and the chat handed the owner raw git to type (2026-12-14); the answer at the review is the user's own, so it switches here when that carries nothing along
@@ -195,6 +233,20 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
         println!("{}", if code == 0 { format!("ROLLED BACK {br} to {}; the dropped commits stay on branch {backup}", cprefix(&sha, 7)) } else { format!("  [FAILED] {}", tail300(&err, &out)) });
         return;
     }
+    // Comment (order): both discard and keep switch to base after trust_off; refuse while another worktree holds base so trust stays on and nothing is committed or stopped
+    let (wt_code, wt_out, _) = run_git(&["worktree", "list", "--porcelain"]);
+    if wt_code == 0 {
+        let (tl_code, tl_out, _) = run_git(&["rev-parse", "--show-toplevel"]);
+        let self_dir = if tl_code == 0 {
+            tl_out.trim().to_string()
+        } else {
+            std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+        };
+        if let Some(other) = worktree_holding_branch(&wt_out, &base, &self_dir) {
+            println!("  [REFUSED] {base} is already checked out in worktree '{other}': switch that worktree off {base} (or remove it), then answer again. Nothing changed.");
+            return;
+        }
+    }
     let excl = format!(":(exclude){wnd}");
     if word == "discard" {
         trust_off(data, key, &t, &cp, word);
@@ -300,5 +352,52 @@ mod tests {
         checkpoint_act(&mut d, "k", "keep", &[]);
         let out = pop_capture();
         assert!(out.contains("no checkpoint in this project"));
+    }
+
+    #[test]
+    fn worktree_holding_branch_cases() {
+        let porcelain = "\
+worktree D:/Work/Web/project/llm_harness
+HEAD 90adc19
+branch refs/heads/trust/rust-infra
+
+worktree D:/Work/Web/project/llm_harness.tree-sync-fixes
+HEAD 807af03
+branch refs/heads/main
+
+worktree D:/Work/Web/project/llm_harness.detached
+HEAD abcdef0
+detached
+
+worktree D:/Work/Web/project/llm_harness.prefix
+HEAD 1234567
+branch refs/heads/main-wip
+";
+        assert_eq!(
+            worktree_holding_branch(porcelain, "main", r"d:\Work\Web\project\llm_harness\"),
+            Some("D:/Work/Web/project/llm_harness.tree-sync-fixes".to_string())
+        );
+        assert_eq!(
+            worktree_holding_branch(porcelain, "main", "D:/Work/Web/project/llm_harness.tree-sync-fixes"),
+            None
+        );
+        assert_eq!(
+            worktree_holding_branch(porcelain, "other", "D:/Work/Web/project/llm_harness"),
+            None
+        );
+        assert_eq!(
+            worktree_holding_branch(porcelain, "main", ""),
+            None
+        );
+        let prefix_only = "\
+worktree /repo
+HEAD 1
+branch refs/heads/trust
+
+worktree /repo.wip
+HEAD 2
+branch refs/heads/main-wip
+";
+        assert_eq!(worktree_holding_branch(prefix_only, "main", "/repo"), None);
     }
 }
