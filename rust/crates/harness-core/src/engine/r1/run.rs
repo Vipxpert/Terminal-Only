@@ -330,6 +330,9 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
             vec![ps, "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), format!("{}{}", prefix, body)]
         }
     };
+    let _sb_busy = sandbox.as_ref().map(|sb| {
+        crate::engine::r3::sandbox::SandboxBusyGuard::enter(sb.get("container").and_then(Value::as_str).unwrap_or(""), &cmd)
+    });
     let start = Instant::now();
     // Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
     // Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10), and redirecting stderr directly to CONOUT$ lost all ssh/remote stderr output from the chat's footer (2026-12-11): console runs read CONIN$ and tee stderr live to CONOUT$ (so password prompts show immediately) while capturing both stdout and stderr for the chat

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(sandbox): add `("CARGO_HOME", "/cache/cargo")` to `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo downloads persist across container restarts in the shared `llm-harness-cache` volume, and wait for active sandbox `@RUN` commands (`SandboxBusyGuard` in `r1/run.rs`, `wait_for_sandbox_idle()` in `r3/keep.rs`) before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
+
 - fix(engine): expand `@REDO` before `WORK MODE`, `@TREE sync | prune`, `desk_send`, and untrusted-edit guards in `r4b/mainrun.rs::script_body()` so a `@REDO` targeting an edit, `tree_sync`, or `desk_ops` script cannot bypass permission gates.
 
 - fix(run): execute multiline or long (`> 4000` chars) PowerShell `@RUN` / `@RUN_BLOCK` commands from a temporary UTF-8-BOM `.ps1` file (`r1/run.rs`: `should_use_ps_script_file()`, `build_ps_script_bytes()`) instead of `-Command`, avoiding Windows `WinError 206` command-line limits, and clean up the temp file afterward.
