@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(ui,storage,rules): add `[unattended]` (`"I'm going off"` / `"I'm going to sleep"`) layered case in `workflow_commands.txt`; add safe fingerprinted `.llm_harness` -> `.terminal-only` migration & resolution (`harness_core::storage`) that skips foreign/empty `.llm_harness` folders untouched; update Web UI/HTML CLI (`harness-desk::web`, `ui.html`) with single-line right-fade horizontal scroll (replacing `...`), collapsible Session Tree header bar, **Initialize project** modal with native OS folder picker (`/api/workspace/pick`, `/api/workspace/init`), and **Copy `@HANDSHAKE`** inside the `"You"` root node sidebar.
+
 - feat(prefetch): allow bare `@PREFETCH ... @END_PREFETCH` (defaulting to the current session) so `@UNCLAIM` inherits the exact same read-only prefetch warm-up as `@SPLIT`, and updated `[handover]` in `workflow_commands.txt` to encourage generous relevant prefetch blocks on both `@SPLIT` and `@UNCLAIM`.
 
 - feat(team-prefetch): wire leader inbox wakeup (`[TEAM APPROVED]` / `[TEAM REJECTED]`) and optional `{ "launch": true }` on `POST /api/team/approve` in `harness-desk::web`; add strictly read-only `@PREFETCH <session> ... @END_PREFETCH` in `harness-core::script` and `harness-cli::native` (refusing any mutating directive, suppressing raw probe output in the splitting chat, and auto-executing once when the new chat claims the session via `@SESSION <name>`, working in both auto-shell and manual chat per `N031`).

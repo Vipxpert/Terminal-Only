@@ -136,3 +136,10 @@ Discovered during live Antigravity execution after switching host hooks to `llm_
 2. **No Docker sandbox routing for `@RUN`:** `llm_harness.exe` executed `@RUN cargo test` directly on Windows host PowerShell (where `cargo` is not installed) instead of routing into the `rust:1` Docker sandbox.
 3. **`@DESK --run` did not launch/trigger Windows Terminal desk tab:** Writing the queue JSON left the request pending with no visible `y` prompt until re-queued via Python `harness.py`.
 4. **Hook workspace detection & compact L1 footer:** PreInvocation hook reported `C:\Users\Vipxpert\.gemini\config` as the Terminal-Only project root instead of `E:\Work\Me\llm_harness`, and `llm_harness.exe` printed `[L1-Compact] 0 unchanged standing rules omitted` without expanding standing rules.
+
+## 2026-12-21 — `.llm_harness` -> `.terminal-only` Safe Migration & Web UI/CLI Cutover Nuances (`worker`)
+- **Implemented:** `harness_core::storage::{is_terminal_only_fingerprint, resolve_project_dir, migrate_legacy_project_dir}` validates Terminal-Only marker files (`git.json`, `tokens.json`, `verdicts.json`, `team.json`, `contracts.json`, `goal.txt`, `notes.md`, `sessions/*.json`) before migrating `.llm_harness/` -> `.terminal-only/`. Foreign or empty `.llm_harness/` directories return `ForeignSkipped` / `EmptySkipped` and are never mutated. Wired into `harness_desk::web::{discover_projects, init_workspace_project}`.
+- **Deferred (left intact so active Python `harness.py` hooks do not break mid-session):**
+  1. Engine-wide path constants across `rust/crates/harness-core/src/engine/**` (~100 refs to `.llm_harness`) and `.git/llm_harness` -> `.git/terminal-only` / `~/.llm_harness` -> `~/.terminal-only` cutover.
+  2. Installer scripts (`run.cmd`, `run.sh`) and host hook paths (`~/.gemini/config/hooks.json`, `~/.claude/settings.json`) migration from `~/.llm_harness` -> `~/.terminal-only`.
+  3. Native OS folder picker (`POST /api/workspace/pick`) uses PowerShell `FolderBrowserDialog` on Windows, `osascript` on macOS, and `zenity`/`kdialog` on Linux; the Windows dialog path is compile-checked on Linux sandbox and untested interactively on Windows host.

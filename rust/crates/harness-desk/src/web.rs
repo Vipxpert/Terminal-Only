@@ -2155,7 +2155,10 @@ pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
         if !seen.insert(key) {
             continue;
         }
-        if !p.join(".git").exists() && !p.join(".llm_harness").exists() {
+        if !p.join(".git").exists()
+            && !p.join(".llm_harness").exists()
+            && !p.join(".terminal-only").exists()
+        {
             continue;
         }
         let last_used = meta
@@ -4187,12 +4190,140 @@ pub fn handle_connection_with_mode(
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
+                ("POST", "/api/workspace/pick") => {
+                    match pick_workspace_folder() {
+                        Ok(Some(path)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "path": path, "cancelled": false})),
+                        Ok(None) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "path": "", "cancelled": true})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("POST", "/api/workspace/init") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    let raw_path = val.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                    let goal = val.get("goal").and_then(|v| v.as_str());
+                    match init_workspace_project(raw_path, goal, true) {
+                        Ok(proj) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "project": proj})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 _ => {
                     send_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
                 }
             }
         }
     }
+}
+
+/// Open a native OS folder-picker dialog so the user can choose a workspace path in the Web UI.
+pub fn pick_workspace_folder() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select project folder to initialize'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }";
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Sta", "-Command", script])
+            .output()
+            .map_err(|e| format!("folder picker failed: {e}"))?;
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("osascript")
+            .args(["-e", "POSIX path of (choose folder with prompt \"Select project folder to initialize\")"])
+            .output()
+            .map_err(|e| format!("folder picker failed: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(out) = Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=Select project folder to initialize"])
+            .output()
+        {
+            if out.status.success() {
+                let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+            }
+            return Ok(None);
+        }
+        if let Ok(out) = Command::new("kdialog")
+            .args(["--getexistingdirectory", "."])
+            .output()
+        {
+            if out.status.success() {
+                let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+            }
+            return Ok(None);
+        }
+        Err("no native folder picker available (enter path manually)".into())
+    }
+}
+
+/// Initialize a project workspace for Terminal-Only using safe fingerprinted storage resolution
+/// (creates `.terminal-only` for new folders without hijacking any foreign `.llm_harness`).
+pub fn init_workspace_project(
+    raw_path: &str,
+    goal: Option<&str>,
+    register_home: bool,
+) -> Result<UiState, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("project path is required".into());
+    }
+    let ws = PathBuf::from(trimmed);
+    if !ws.is_dir() {
+        return Err(format!("directory does not exist: {}", ws.display()));
+    }
+    let store_dir = harness_core::storage::resolve_project_dir(&ws);
+    fs::create_dir_all(&store_dir)
+        .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
+    let git_json = store_dir.join("git.json");
+    if !git_json.exists() {
+        write_atomic(&git_json, br#"{"version": 1, "work_mode": "solo"}"#)?;
+    }
+    if let Some(g) = goal.map(str::trim).filter(|s| !s.is_empty()) {
+        write_atomic(&store_dir.join("goal.txt"), format!("{g}\n").as_bytes())?;
+    }
+    if register_home {
+        if let Some(home) = home_harness_dir() {
+            let _ = fs::create_dir_all(&home);
+            let reg_path = home.join("projects.json");
+            let mut root = fs::read_to_string(&reg_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .unwrap_or_else(|| serde_json::json!({"projects": {}}));
+            if !root.get("projects").and_then(|v| v.as_object()).is_some() {
+                root["projects"] = serde_json::json!({});
+            }
+            let now_s = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let key = ws.to_string_lossy().to_string();
+            if let Some(map) = root.get_mut("projects").and_then(|v| v.as_object_mut()) {
+                map.insert(key, serde_json::json!({"last_used": now_s}));
+            }
+            if let Ok(text) = serde_json::to_string_pretty(&root) {
+                let _ = write_atomic(&reg_path, text.as_bytes());
+            }
+        }
+    }
+    Ok(build_ui_state_with_flag(&ws, false))
 }
 
 pub fn open_browser(url: &str) {
@@ -4891,6 +5022,26 @@ mod tests {
         assert!(r_se.starts_with("HTTP/1.1 200"), "got: {r_se}");
 
         handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_init_creates_terminal_only_and_skips_foreign_legacy() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("web_init_ws_{nanos}"));
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(dir.join(".llm_harness").join("foreign.yaml"), "tool: other\n").unwrap();
+
+        let st = init_workspace_project(&dir.to_string_lossy(), Some("Build cleanly"), false)
+            .expect("init workspace");
+        assert!(dir.join(".terminal-only").join("git.json").is_file());
+        assert!(dir.join(".terminal-only").join("goal.txt").is_file());
+        assert!(dir.join(".llm_harness").join("foreign.yaml").is_file());
+        assert_eq!(st.workspace, dir.to_string_lossy().to_string());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
