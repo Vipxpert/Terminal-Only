@@ -20,9 +20,13 @@ def git(cwd, *args):
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-    h = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(h)
+    try:
+        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+        h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(h)
+    except (ImportError, FileNotFoundError):
+        print("SKIP sandbox worktree git (in-process; the Rust test suite_ports_sandbox::sandbox_worktree_git has these checks)")
+        sys.exit(0)
     base = os.path.realpath(tempfile.mkdtemp(prefix="harness-wtgit-"))
     proj = os.path.join(base, "proj")
     os.makedirs(proj)

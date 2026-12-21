@@ -1,0 +1,378 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r3/review.rs
+// harness.py 18177-18414: starting a trust checkpoint, the UNREVIEWED TRUSTED WORK notice, earlier trust branches, --trust review, and keeping with c / p (review_busy.json and review_wait).
+
+use super::stubs::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::LazyLock;
+
+fn tail300(err: &str, out: &str) -> String {
+    let s = if !err.is_empty() { err } else { out };
+    let c: Vec<char> = s.chars().collect();
+    c[c.len().saturating_sub(300)..].iter().collect()
+}
+
+fn sha7(s: &str) -> String {
+    cprefix(s, 7).to_string()
+}
+
+/// Move the project onto a branch of its own for a trusted chat, carrying uncommitted changes along. -> (checkpoint or None, error or None).
+pub fn checkpoint_start(session: &str, old: Option<&Value>) -> (Option<Value>, Option<String>) {
+    if g(&MODE) != "git" {
+        return (None, None);
+    }
+    let (code, br, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    if code != 0 || br == "HEAD" {
+        return (None, Some("the project is not on a branch (detached HEAD or no commit yet), so no checkpoint branch can start: switch to a branch first".into()));
+    }
+    if let Some(o) = old.filter(|o| truthy(o)) {
+        if o["branch"] == br.as_str() {
+            return (Some(o.clone()), None);
+        }
+        // Comment (invariant): a checkpoint is the user's only record of what a trusted chat did, so a new one never replaces an earlier one that still holds unreviewed commits
+        let ob = vtext(vget(o, "branch"));
+        if run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{ob}")]).0 == 0 {
+            let n = run_git(&["log", "--format=%h", &format!("{}..{ob}", vtext(vget(o, "base_sha")))]).1.split_whitespace().count();
+            if n > 0 {
+                return (None, Some(format!("an earlier checkpoint, branch {ob}, still has {n} unreviewed commit(s): the user keeps or discards it in --trust review first, or switch to that branch to continue it")));
+            }
+        }
+    }
+    let sha = run_git(&["rev-parse", "HEAD"]).1;
+    static NONWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]+").unwrap());
+    let base = format!("trust/{}-{}", NONWORD.replace_all(session, "-"), strftime("%Y%m%d-%H%M%S", &localtime(now())));
+    let (mut name, mut n) = (base.clone(), 2);
+    while run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).0 == 0 {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    // Comment (invariant): what was already uncommitted when trust began is the user's, and a discard leaves it in place instead of parking it on the discarded branch
+    let dirty = dirty_snapshot();
+    let (code, out, err) = run_git(&["switch", "-c", &name]);
+    if code != 0 {
+        return (None, Some(format!("the checkpoint branch could not start: {}", tail300(&err, &out))));
+    }
+    (Some(json!({"branch": name, "base_branch": br, "base_sha": sha, "since": now(), "dirty": dirty})), None)
+}
+
+/// At the start of each prompt: this project's trusted commits nobody has kept or discarded yet, those made since the last prompt marked NEW.
+pub fn checkpoint_highlight() {
+    let mut t = vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()).clone();
+    let cp = vget(&t, "checkpoint").clone();
+    if !truthy(&cp) {
+        return;
+    }
+    let br = vtext(&cp["branch"]);
+    let (code, head, _) = run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{br}")]);
+    if code != 0 {
+        return;
+    }
+    let base_sha = vtext(vget(&cp, "base_sha"));
+    let log: Vec<String> = run_git(&["log", "--format=%h %s", &format!("{base_sha}..{br}")]).1.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
+    let seen = vtext(vget(&cp, "seen_head"));
+    let first = |l: &String| l.split_whitespace().next().unwrap_or("").to_string();
+    let new: HashSet<String> = if !seen.is_empty() { run_git(&["log", "--format=%h", &format!("{seen}..{br}")]).1.split_whitespace().map(String::from).collect() } else { log.iter().map(first).collect() };
+    let state = trust_state(&t);
+    println!("=== UNREVIEWED TRUSTED WORK: {} commit(s) on branch {br} since {} at {} ({state}); tell the user in your reply and point out the NEW ones; only they review it, at their terminal: {}, which shows it and asks keep, discard or roll back (menu 8, then r, opens the same) ===", log.len(), vtext(vget(&cp, "base_branch")), sha7(&base_sha), ready_command("--trust review"));
+    for l in log.iter().take(10) {
+        println!("  {} {l}", if new.contains(&first(l)) { "NEW" } else { "   " });
+    }
+    if log.len() > 10 {
+        println!("  ... {} more: --trust review lists them all", log.len() - 10);
+    }
+    if head != seen {
+        t["checkpoint"]["seen_head"] = json!(head);
+        save_trust(&trust_key(), Some(t));
+    }
+}
+
+/// Earlier trusted work the project's current branch does not have. -> [(branch, commits, last commit line)].
+pub fn trust_old_branches(skip: Option<&str>) -> Vec<(String, i64, String)> {
+    let mut found = vec![];
+    for b in run_git(&["for-each-ref", "--format=%(refname:short)", "refs/heads/trust/"]).1.lines() {
+        let b = b.trim();
+        if b.is_empty() || Some(b) == skip {
+            continue;
+        }
+        let n = run_git(&["rev-list", "--count", &format!("HEAD..{b}")]).1.trim().to_string();
+        if let Ok(k) = n.parse::<i64>() {
+            if k > 0 {
+                found.push((b.to_string(), k, run_git(&["log", "-1", "--format=%ad %s", "--date=format:%m-%d %H:%M", b]).1.trim().to_string()));
+            }
+        }
+    }
+    found
+}
+
+/// Merge an earlier discarded trust branch into the current branch (m), or delete it for good after a y (x).
+pub fn trust_old_act(word: &str, branch: &str, count: i64, cp: &Value) {
+    if word == "x" {
+        let ans = ask_line(&format!("  delete {branch} and its {count} commit(s) for good? y/n: ")).unwrap_or_default().to_lowercase();
+        if ans != "y" && ans != "yes" {
+            println!("  Nothing changed.");
+            return;
+        }
+        let (code, out, err) = run_git(&["branch", "-D", branch]);
+        println!("{}", if code == 0 { format!("DELETED: branch {branch}") } else { format!("  [FAILED] {}", tail300(&err, &out)) });
+        return;
+    }
+    if truthy(cp) {
+        println!("  [REFUSED] keep or discard the current checkpoint first (k or d), so the earlier work merges into {} itself. Nothing changed.", vtext(vget(cp, "base_branch")));
+        return;
+    }
+    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+    if cur.starts_with("trust/") || cur == "HEAD" {
+        println!("  [REFUSED] the project is on {cur}: switch to your own branch first. Nothing changed.");
+        return;
+    }
+    if !git_dirty().is_empty() {
+        println!("  [REFUSED] there are uncommitted changes on {cur}: commit or remove them first. Nothing changed.");
+        return;
+    }
+    let (code, out, err) = run_git(&["merge", "--no-edit", branch]);
+    if code != 0 {
+        println!("  [MERGE CONFLICT] {branch} did not merge cleanly into {cur}: resolve it, or run git merge --abort; the branch {branch} is untouched. {}", tail300(&err, &out));
+        return;
+    }
+    run_git(&["branch", "-d", branch]);
+    println!("KEPT: {branch} merged into {cur}, and its branch deleted");
+}
+
+fn trust_live(t: &Value) -> bool {
+    truthy(vget(t, "session")) && (vget(t, "until").is_null() || py_float(&t["until"]) > now())
+}
+
+/// --trust review, the user's one screen for trusted work: it lists the checkpoint and earlier discarded trust branches, then asks keep, discard, roll back, merge or delete earlier work, or quit.
+pub fn checkpoint_review(data: Value, key: &str) {
+    // Comment (decision): the desk tab answers a review with one key, passed in LLM_HARNESS_REVIEW_CHOICE: it is the first answer, and the review ends after acting on it instead of asking again
+    let mut pre = env("LLM_HARNESS_REVIEW_CHOICE");
+    std::env::remove_var("LLM_HARNESS_REVIEW_CHOICE");
+    let once = pre.is_some();
+    let mut data = data;
+    loop {
+        let mut cp = vget(vget(&data, key), "checkpoint").clone();
+        let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+        let (mut commits, mut choices, mut live): (Vec<(String, String)>, Vec<(String, String)>, bool) = (vec![], vec![], false);
+        // Comment (decision): owner 2026-12-15: the record named trust/msg-visibility-20261215-170617, a branch git no longer had, so every keep tried to switch to it and was refused, and the install was blocked with it; a gone branch holds nothing to review, so its record is cleared
+        if truthy(&cp) && run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", vtext(vget(&cp, "branch")))]).0 != 0 {
+            println!("CHECKPOINT {}: git no longer has this branch (kept or deleted earlier), so there is nothing of it to review; its record is cleared", py_str(vget(&cp, "branch")));
+            let mut whole = load_json(Path::new(&trust_path()), json!({}));
+            if let Some(o) = whole.get_mut(key).and_then(|v| v.as_object_mut()) {
+                o.remove("checkpoint");
+            }
+            let _ = save_json(Path::new(&trust_path()), &whole);
+            if let Some(o) = data.get_mut(key).and_then(|v| v.as_object_mut()) {
+                o.remove("checkpoint");
+            }
+            cp = Value::Null;
+        }
+        if truthy(&cp) {
+            let (br, base, base_sha) = (vtext(&cp["branch"]), vtext(&cp["base_branch"]), vtext(&cp["base_sha"]));
+            println!("CHECKPOINT {br}, started from {base} at {} on {} (the project is on {cur}):", sha7(&base_sha), strftime("%Y-%m-%d %H:%M", &localtime(py_float(vget(&cp, "since")))));
+            for row in run_git(&["log", "--format=%H %h %ad %s", "--date=format:%m-%d %H:%M", &format!("{base_sha}..{br}")]).1.lines() {
+                if !row.trim().is_empty() {
+                    let (a, b) = row.split_once(' ').unwrap_or((row, ""));
+                    commits.push((a.to_string(), b.to_string()));
+                }
+            }
+            for (i, (_, rest)) in commits.iter().enumerate() {
+                println!("  {}) {rest}", commits.len() - i);
+            }
+            println!("{}", if !commits.is_empty() { format!("  0) the start, {} on {base}", sha7(&base_sha)) } else { "  (no commits yet)".to_string() });
+            let stat = run_git(&["diff", "--stat", &base_sha, &br]).1;
+            if !stat.is_empty() {
+                println!("{stat}");
+            }
+            let dirty = if cur == br { git_dirty() } else { vec![] };
+            if !dirty.is_empty() {
+                println!("  uncommitted, in no commit yet:\n{}", dirty.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n"));
+            }
+            choices.push(("k".into(), format!("keep it (merge into {base})")));
+            choices.push(("d".into(), format!("discard it (back to {base}; the work stays on {br})")));
+            let t = vget(&data, key).clone();
+            live = trust_live(&t);
+            if live {
+                choices.insert(1, ("c".into(), format!("keep it and go on trusting {} (a new checkpoint from {base})", py_str(&t["session"]))));
+            }
+            choices.insert(if live { 2 } else { 1 }, ("p".into(), format!("keep it and push {base}{}", if live { format!(", then go on trusting {}", py_str(&t["session"])) } else { String::new() })));
+            if !commits.is_empty() {
+                choices.push(("r <n>".into(), "roll back to commit n (later ones go to a backup branch)".into()));
+            }
+        } else {
+            println!("  no checkpoint in this project now: one starts when you switch trust on in a git project");
+        }
+        let skip = if truthy(&cp) { Some(vtext(&cp["branch"])) } else { None };
+        let old = trust_old_branches(skip.as_deref());
+        if !old.is_empty() {
+            println!("EARLIER TRUSTED WORK that {cur} does not have (discarded checkpoints, rollback backups):");
+            for (i, (b, n, last)) in old.iter().enumerate() {
+                println!("  b{}) {b}: {n} commit(s), last {last}", i + 1);
+            }
+            choices.push(("m b<n>".into(), format!("merge that work into {}", if truthy(&cp) { format!("{} (after k or d)", vtext(&cp["base_branch"])) } else { cur.clone() })));
+            choices.push(("x b<n>".into(), "delete that branch".into()));
+        }
+        if choices.is_empty() {
+            return;
+        }
+        if let Some(rec) = if truthy(&cp) { review_recommendation(key, &vtext(&cp["branch"])) } else { None } {
+            println!("  RECOMMENDED by chat {}: {} | {}", if truthy(vget(&rec, "session")) { py_str(&rec["session"]) } else { "-".into() }, py_str(vget(&rec, "key")), vtext(vget(&rec, "why")));
+        }
+        // Comment (decision): the review asks instead of handing the user more flags; a run with prompts off (LLM_HARNESS_NO_PROMPT) only lists
+        if env("LLM_HARNESS_NO_PROMPT").map(|v| !v.is_empty()).unwrap_or(false) {
+            println!("  -> run --trust review at your terminal to choose: {}", choices.iter().map(|(k, w)| format!("{k} {w}")).collect::<Vec<_>>().join("; "));
+            return;
+        }
+        println!("  choose one:");
+        for (k, w) in choices.iter().chain(std::iter::once(&("q".to_string(), "quit".to_string()))) {
+            println!("    {k:<6} {w}");
+        }
+        let ans = match pre.take() {
+            Some(a) => {
+                println!("choose: {a}");
+                Some(a)
+            }
+            None => ask_line("choose: "),
+        };
+        let Some(ans) = ans.filter(|a| !["", "q", "quit"].contains(&a.to_lowercase().as_str())) else { return };
+        let low = ans.to_lowercase();
+        let parts: Vec<&str> = low.split_whitespace().collect();
+        let (verb, arg) = (parts.first().copied().unwrap_or(""), parts.get(1).copied().unwrap_or(""));
+        let has_cp = truthy(&cp);
+        if has_cp && live && verb == "c" {
+            // Comment (decision): c leaves a fresh, empty checkpoint with trust on, so there is nothing left to judge; asking again made one c look like a loop
+            keep_and_trust(&data, key, false, true);
+            return;
+        }
+        if has_cp && verb == "p" {
+            // Comment (decision): the push is the user's own act at the terminal; p saves them a keep, a separate push script and a fresh --trust in a row
+            keep_and_trust(&data, key, true, live);
+            return;
+        } else if has_cp && ["k", "keep", "d", "discard"].contains(&verb) {
+            checkpoint_act(&mut data, key, if verb.starts_with('k') { "keep" } else { "discard" }, &[]);
+        } else if has_cp && !commits.is_empty() && (verb == "r" || verb == "rollback") && arg.parse::<usize>().map(|n| n <= commits.len()).unwrap_or(false) {
+            let n: usize = arg.parse().unwrap();
+            let target = if n > 0 { commits[commits.len() - n].0.clone() } else { vtext(&cp["base_sha"]) };
+            checkpoint_act(&mut data, key, "rollback", &[target]);
+        } else if !old.is_empty() && (verb == "m" || verb == "x") && arg.trim_start_matches('b').parse::<usize>().map(|i| i >= 1 && i <= old.len()).unwrap_or(false) {
+            let (b, n, _) = &old[arg.trim_start_matches('b').parse::<usize>().unwrap() - 1];
+            trust_old_act(verb, b, *n, &cp);
+        } else {
+            println!("  [NOT UNDERSTOOD] {ans}: type one of the choices above");
+        }
+        data = load_json(Path::new(&trust_path()), json!({}));
+        println!();
+        if once {
+            return;
+        }
+    }
+}
+
+pub fn review_busy_path() -> String {
+    join(&[&home_dir(), "review_busy.json"])
+}
+
+#[cfg(test)]
+pub type KeepAndTrustHook = Box<dyn FnMut(&Value, &str, bool, bool) + Send>;
+#[cfg(test)]
+pub static TEST_KEEP_AND_TRUST_NOW: std::sync::Mutex<Option<KeepAndTrustHook>> = std::sync::Mutex::new(None);
+
+/// Review choices c and p: keep_and_trust_now, marked in review_busy.json while it runs, so a chat's script that arrives in that moment waits for it.
+pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
+    // Comment (decision): a chat's run landed while the owner's p was merging, pushing and installing with trust switched off, saw NOT TRUSTED and an unpushed commit, and told the owner they had pressed k and switched trust off (2026-12-12); the mark lets that run wait for the keep to end
+    struct ClearMark(String);
+    impl Drop for ClearMark {
+        fn drop(&mut self) {
+            let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
+            if let Some(o) = marks.as_object_mut() {
+                o.remove(&self.0);
+            }
+            let _ = save_json(Path::new(&review_busy_path()), &marks);
+        }
+    }
+    let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
+    if !marks.is_object() {
+        marks = json!({});
+    }
+    marks[key] = json!({"since": now(), "pid": std::process::id()});
+    let _ = save_json(Path::new(&review_busy_path()), &marks);
+    let _clear = ClearMark(key.to_string());
+    keep_and_trust_now(data, key, push, trust_again);
+}
+
+/// Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project, wait for it, up to two minutes.
+pub fn review_wait() {
+    if !agent_mode() {
+        return;
+    }
+    let key = norm_real_path(".");
+    let start = now();
+    loop {
+        let rec = vget(&load_json(Path::new(&review_busy_path()), json!({})), &key).clone();
+        if !truthy(&rec) || now() - py_float(vget(&rec, "since")) > 600.0 || !pid_alive(py_int(vget(&rec, "pid"))) {
+            break;
+        }
+        if now() - start > 120.0 {
+            crate::engine::common::print("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends: if this run says NOT TRUSTED, that is why; tell the user you wait for it, and send the script again after it");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if now() - start >= 0.5 {
+        crate::engine::common::print(&format!("  [WAITED {}s] the user was keeping this chat's work in --trust review (c or p switch trust off for the merge, push and install, then on again); it has ended, so this script runs with trust as it stands now", (now() - start) as i64));
+    }
+}
+
+/// Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint.
+pub fn keep_and_trust_now(data: &Value, key: &str, push: bool, trust_again: bool) {
+    #[cfg(test)]
+    if let Some(f) = TEST_KEEP_AND_TRUST_NOW.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        f(data, key, push, trust_again);
+        return;
+    }
+    let t = vget(data, key).clone();
+    *PUSH_PENDING.lock().unwrap() = if push { vec![true] } else { vec![] };
+    let mut d = data.clone();
+    checkpoint_act(&mut d, key, "keep", &[]);
+    if truthy(vget(vget(&load_json(Path::new(&trust_path()), json!({})), key), "checkpoint")) {
+        return;
+    }
+    let sess = py_str(vget(&t, "session"));
+    // Comment (decision): p trusted the chat again on a new checkpoint after GitHub rejected the push, so the user's pull then ran on the checkpoint branch, which has no upstream, and failed (2026-12-07); a push that did not go through leaves trust off on the user's branch, where the pull belongs
+    if push && !push_after_keep() {
+        if trust_again {
+            println!("  [TRUST LEFT OFF] the push did not go through, so {sess} stays untrusted and the project stays on {} with the kept work: bring in what the remote has with a script holding @GIT_PULL (@GIT_PULL rebase or @GIT_PULL merge when it says the branch diverged) and @GIT_PUSH, then switch trust on again with --trust {sess}", run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim());
+        }
+        return;
+    }
+    if !trust_again {
+        return;
+    }
+    let mut args = vec![sess];
+    if !vget(&t, "until").is_null() {
+        args.push(format!("{:.4}", ((py_float(&t["until"]) - now()) / 3600.0).max(0.001)));
+    }
+    let img = vtext(vget(vget(&t, "sandbox"), "image"));
+    if !img.is_empty() {
+        args.push("--sandbox".into());
+        args.push(img);
+    }
+    run_cli_as(trust_cli, "--trust", &args);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_bits() {
+        assert_eq!(sha7("abcdef0123"), "abcdef0");
+        assert_eq!(tail300("", "out"), "out");
+        assert!(trust_live(&json!({"session": "s"})) && !trust_live(&json!({"session": "s", "until": 1.0})) && !trust_live(&json!({})));
+    }
+}

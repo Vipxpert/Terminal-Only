@@ -3,3 +3,5 @@
 .llm_harness/verdicts.json merge=llm-harness-verdicts
 .llm_harness/tokens.json merge=llm-harness-tokens
 .llm_harness/tree_hashes.json merge=llm-harness-treehashes
+# Comment (constraint): a Windows checkout with core.autocrlf=true wrote run.sh and tools/*.sh with CRLF, and sh then stops at 'set: Illegal option -'; shell scripts run on Linux and macOS (and in the Linux sandbox), so they are always checked out with LF
+*.sh text eol=lf

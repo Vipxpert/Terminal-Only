@@ -1,0 +1,300 @@
+// /port-r2/rust/crates/harness-core/src/engine/r3/keep.rs
+// harness.py 18422-18618: returning to the checkpoint branch, the review's actions (keep with its merge check, discard, rollback).
+
+use super::stubs::*;
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+fn tail300(err: &str, out: &str) -> String {
+    let s = if !err.is_empty() { err } else { out };
+    let c: Vec<char> = s.chars().collect();
+    c[c.len().saturating_sub(300)..].iter().collect()
+}
+
+fn ppath(l: &str) -> String {
+    l.chars().skip(3).collect::<String>()
+}
+
+/// The project is on cur, not on the checkpoint branch br: switch to br when no uncommitted change would come along. -> True when the project is now on br.
+pub fn checkpoint_return(cur: &str, br: &str) -> bool {
+    // Comment (decision): in the owner's pwm project the folder was on another chat's checkpoint, so '--trust review' only said 'switch back to it first' and the chat handed the owner raw git to type (2026-12-14); the answer at the review is the user's own, so it switches here when that carries nothing along
+    let excl = format!(":(exclude){}", g(&WORKSPACE_NOTES_DIR));
+    let loose = |modes: bool| -> Vec<String> {
+        let mut a: Vec<&str> = if modes { vec![] } else { vec!["-c", "core.fileMode=false"] };
+        a.extend(["status", "--porcelain", "--", ".", excl.as_str()]);
+        run_git(&a).1.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()
+    };
+    let mut left = loose(true);
+    // Comment (workaround): an sshfs drive reports every file 100644, so with core.fileMode on, git saw scripts/catch_zeros.py as changed, 'git checkout --' could not clear it and the merge aborted (pwm, 2026-12-14); on a network drive whose only changes are file modes, the modes are not tracked from then on
+    let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if !left.is_empty() && loose(false).is_empty() && path_on_network(&cwd) {
+        run_git(&["config", "core.fileMode", "false"]);
+        println!("  [FILE MODES] this project is on a network drive that does not keep file modes, and its only uncommitted changes were modes, so git no longer tracks them here (core.fileMode false)");
+        left = loose(true);
+    }
+    if !left.is_empty() {
+        println!("  [REFUSED] the project is on {cur}, not on the checkpoint branch {br}, and its uncommitted changes would come along: {}{}. Commit or remove them, then answer again. Nothing changed.", left.iter().take(5).map(|l| ppath(l)).collect::<Vec<_>>().join(", "), if left.len() > 5 { format!(" and {} more", left.len() - 5) } else { String::new() });
+        return false;
+    }
+    let parked = park_tokens(&run_git(&["diff", "--name-only", "HEAD", br]).1.lines().map(String::from).collect::<Vec<_>>());
+    let (code, out, err) = run_git(&["checkout", br]);
+    if truthy(&parked) {
+        unpark_tokens(&parked, code == 0);
+    }
+    if code != 0 {
+        println!("  [REFUSED] could not switch from {cur} to {br}: {}. Nothing changed.", tail300(&err, &out));
+        return false;
+    }
+    println!("  [SWITCHED] the project was on {cur}; it is now on the checkpoint branch {br}, and {cur} stays as it was");
+    true
+}
+
+/// --trust review opens checkpoint_review; keep, discard and rollback <commit> are its actions.
+pub fn checkpoint_cli(data: &mut Value, key: &str, word: &str, args: &[String]) {
+    if word == "review" {
+        return checkpoint_review(data.clone(), key);
+    }
+    checkpoint_act(data, key, word, args)
+}
+
+/// Integration proof for a keep, run while the project is still on the checkpoint branch. -> True when the keep may go on.
+pub fn keep_check(br: &str, base: &str) -> bool {
+    if merge_check(base, Some("  the merged result fails the check: keep it anyway? (y/N): "), false) {
+        return true;
+    }
+    println!("  [REFUSED] the merged result fails the project's check, so {base} stays as it was and trust stays on: have the chat fix it on {br}, then keep again. Nothing changed.");
+    false
+}
+
+/// Run the user's check commands for the file types either side changed on what the current branch would hold after merging other, and leave the branch as it was. -> True when the merge may go on.
+pub fn merge_check(other: &str, ask: Option<&str>, as_is: bool) -> bool {
+    let checks = project_checks();
+    let mut cmds: Vec<String> = vec![];
+    let mut changed: Vec<String> = run_git(&["diff", "--name-only", &format!("{other}...HEAD")]).1.lines().map(String::from).collect();
+    changed.extend(run_git(&["diff", "--name-only", &format!("HEAD...{other}")]).1.lines().map(String::from));
+    for rel in &changed {
+        if let Some(cmd) = checks.get(&splitext_ext(rel).to_lowercase()) {
+            if !cmds.contains(cmd) {
+                cmds.push(cmd.clone());
+            }
+        }
+    }
+    if cmds.is_empty() {
+        println!("  (no check command is set for the file types this merge changes, so the merged result was not tested: --check .<ext> <command> sets one)");
+        return true;
+    }
+    let here = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+    // Comment (decision): each side can pass its checks alone while the merge breaks (one side renamed what the other calls), so when other has commits this branch lacks the checks run on a trial merge, which is undone afterwards; a trial that conflicts is undone too and left to the merge's own conflict report
+    let trial = !as_is && run_git(&["merge-base", "--is-ancestor", other, "HEAD"]).0 != 0;
+    let mut parked = Value::Null;
+    if trial {
+        parked = park_tokens(&run_git(&["diff", "--name-only", "HEAD", other]).1.lines().map(String::from).collect::<Vec<_>>());
+        if run_git(&["merge", "--no-commit", "--no-ff", other]).0 != 0 {
+            run_git(&["merge", "--abort"]);
+            if truthy(&parked) {
+                unpark_tokens(&parked, false);
+            }
+            return true;
+        }
+    }
+    let results: Vec<(String, CheckRc, String)> = cmds.iter().map(|c| { let (rc, out) = run_check_command(c); (c.clone(), rc, out) }).collect();
+    if trial {
+        run_git(&["merge", "--abort"]);
+        if truthy(&parked) {
+            unpark_tokens(&parked, false);
+        }
+    }
+    let what = if trial { format!("{here} merged with {other}") } else { here.clone() };
+    let mut failed = false;
+    for (cmd, rc, out) in &results {
+        match rc {
+            CheckRc::Code(0) => println!("  [CHECK PASSED] {cmd} on {what}"),
+            CheckRc::Timeout => println!("  [CHECK TIMED OUT] {cmd} ran past 300 s on {what}; it does not hold up the keep"),
+            CheckRc::NoStart => println!("  [CHECK UNCHECKED] {cmd} could not start ({}); it does not hold up the keep", cprefix(out, 100)),
+            CheckRc::Code(c) => {
+                failed = true;
+                let lines: Vec<&str> = out.lines().collect();
+                println!("\n=== MERGED RESULT FAILS THE CHECK: {cmd} (exit {c}) on {what} ===\n{}\n", lines[lines.len().saturating_sub(40)..].join("\n"));
+            }
+        }
+    }
+    if !failed {
+        return true;
+    }
+    if let Some(q) = ask {
+        if !env("LLM_HARNESS_NO_PROMPT").map(|v| !v.is_empty()).unwrap_or(false) {
+            if let Some(a) = ask_line(q) {
+                if ["y", "yes"].contains(&a.to_lowercase().as_str()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// keep, discard and rollback switch trust off themselves, once nothing refuses the action.
+fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) {
+    if truthy(vget(t, "session")) && (vget(t, "until").is_null() || py_float(&t["until"]) > now()) {
+        if truthy(vget(t, "sandbox")) {
+            sandbox_stop();
+        }
+        data[key] = json!({"checkpoint": cp});
+        save_trust(key, Some(data[key].clone()));
+        println!("  [TRUST OFF] {word} switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)");
+    }
+}
+
+fn remove_key(data: &mut Value, key: &str) {
+    if let Some(o) = data.as_object_mut() {
+        o.remove(key);
+    }
+    save_trust(key, None);
+}
+
+/// The user's verdict on a trusted chat's work: keep merges it into the branch it started from, discard goes back there and leaves the work on its branch, rollback <commit> drops the commits after one onto a backup branch.
+pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) {
+    let t = vget(data, key).clone();
+    let cp = vget(&t, "checkpoint").clone();
+    if !truthy(&cp) {
+        println!("  no checkpoint in this project: one starts when you switch trust on in a git project");
+        return;
+    }
+    let (br, base, base_sha) = (vtext(&cp["branch"]), vtext(&cp["base_branch"]), vtext(&cp["base_sha"]));
+    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    // Comment (decision): keep, discard and rollback are the user's verdict and change the branch the trusted chat commits to, so they switch trust off themselves instead of refusing and sending the user to --trust off; they do it only once nothing refuses the action, since a refused keep that had already switched trust off left the chat stopped for nothing
+    if cur != br && !checkpoint_return(&cur, &br) {
+        return;
+    }
+    let dirty = git_dirty();
+    let wnd = g(&WORKSPACE_NOTES_DIR);
+    if word == "rollback" {
+        let target = args.first().map(|a| a.trim().to_string()).unwrap_or_default();
+        let (code, sha, _) = if target.is_empty() { (1, String::new(), String::new()) } else { run_git(&["rev-parse", "--verify", "--quiet", &format!("{target}^{{commit}}")]) };
+        let inside = code == 0 && run_git(&["merge-base", "--is-ancestor", &base_sha, &sha]).0 == 0 && run_git(&["merge-base", "--is-ancestor", &sha, &br]).0 == 0;
+        if !inside {
+            println!("  [REFUSED] give a commit that --trust review lists, or the checkpoint {} itself. Nothing changed.", cprefix(&base_sha, 7));
+            return;
+        }
+        if !dirty.is_empty() {
+            println!("  [REFUSED] there are uncommitted changes (--trust review lists them): commit or remove them first. Nothing changed.");
+            return;
+        }
+        trust_off(data, key, &t, &cp, word);
+        let backup = format!("{br}-before-rollback-{}", strftime("%H%M%S", &localtime(now())));
+        run_git(&["branch", &backup, &br]);
+        let (code, out, err) = run_git(&["reset", "--hard", &sha]);
+        println!("{}", if code == 0 { format!("ROLLED BACK {br} to {}; the dropped commits stay on branch {backup}", cprefix(&sha, 7)) } else { format!("  [FAILED] {}", tail300(&err, &out)) });
+        return;
+    }
+    let excl = format!(":(exclude){wnd}");
+    if word == "discard" {
+        trust_off(data, key, &t, &cp, word);
+        let left = if dirty.is_empty() { vec![] } else { checkpoint_leftovers(&cp) };
+        if !dirty.is_empty() {
+            let mut a: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into(), excl.clone()];
+            a.extend(left.iter().map(|p| format!(":(top,exclude){p}")));
+            run_git(&a.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+            if run_git(&["diff", "--cached", "--quiet"]).0 != 0 {
+                run_git(&["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"]);
+            }
+        }
+        if !left.is_empty() {
+            println!("  (left in place, the user's own and not part of the discarded work: {}{})", left.iter().take(8).cloned().collect::<Vec<_>>().join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
+        }
+        auto_commit_memory(&json!({"notes": true, "goal": false, "verdicts": false, "campaigns": false}));
+        let mut files: Vec<String> = run_git(&["diff", "--name-only", &br, &base]).1.lines().map(String::from).collect();
+        files.push(format!("{wnd}/tokens.json"));
+        let parked = park_tokens(&files);
+        let (code, out, err) = run_git(&["switch", &base]);
+        if code != 0 {
+            if truthy(&parked) {
+                unpark_tokens(&parked, false);
+            }
+            println!("  [FAILED] could not switch back to {base}: {}", tail300(&err, &out));
+            return;
+        }
+        if truthy(&parked) {
+            println!("  (this checkout's token counts were set aside for the switch and {})", unpark_tokens(&parked, true));
+        }
+        remove_key(data, key);
+        println!("DISCARDED: back on {base} as it was; the trusted work stays on branch {br} (delete that branch with git once you are sure)");
+        return;
+    }
+    // Comment (decision): a leftover untracked file (a run's output) refused the keep although git merges past it; only changes to tracked files, which would ride into the merge unreviewed, and untracked files the merge would overwrite refuse it, and the rest stay in place
+    let loose: Vec<String> = dirty.iter().filter(|l| l.starts_with("??")).map(|l| ppath(l).trim().trim_matches('"').to_string()).collect();
+    // Comment (decision): another project's keep was refused for two files the owner had changed by hand before the chat began (2026-12-11); a change to a file the checkpoint's commits do not touch stays as it is through the switch and the merge, and only a change to a file they touch refuses
+    let touched: BTreeSet<String> = run_git(&["diff", "--name-only", &format!("{base}...{br}")]).1.lines().map(String::from).collect();
+    let tracked: Vec<&String> = dirty.iter().filter(|l| !l.starts_with("??") && touched.contains(ppath(l).trim().trim_matches('"').split(" -> ").last().unwrap_or(""))).collect();
+    let aside: Vec<String> = dirty.iter().filter(|l| !l.starts_with("??") && !tracked.contains(l)).map(|l| ppath(l).trim().to_string()).collect();
+    if !aside.is_empty() {
+        println!("  (left as they are, not part of the keep: uncommitted changes to {}, which the checkpoint does not touch)", aside.join(", "));
+    }
+    if !tracked.is_empty() {
+        println!("  [REFUSED] there are uncommitted changes to tracked files on {br} (--trust review lists them): commit them in the chat or remove them first, so only reviewed commits are merged. Nothing changed.");
+        return;
+    }
+    let base_files: BTreeSet<String> = run_git(&["ls-tree", "-r", "--name-only", &base]).1.lines().map(String::from).collect();
+    let hit: Vec<String> = loose.iter().filter(|l| base_files.contains(*l)).cloned().collect::<BTreeSet<_>>().into_iter().collect();
+    if !hit.is_empty() {
+        println!("  [REFUSED] these untracked files would be overwritten by files of the same name on {base}: {}; move or delete them first. Nothing changed.", hit.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
+        return;
+    }
+    if !loose.is_empty() {
+        println!("  (left in place, untracked and not part of the keep: {})", loose.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
+    }
+    // Comment (order): the check runs while still on the checkpoint branch and before trust_off, so a failing merged result leaves the base branch where it was and the chat still trusted to fix it
+    if !keep_check(&br, &base) {
+        return;
+    }
+    trust_off(data, key, &t, &cp, word);
+    // Comment (decision): a sandboxed Antigravity chat cannot lock .git/index.lock, leaving .llm_harness/notes.md dirty on the trust branch so git switch back to base failed (2026-12-16); commit dirty project memory here at the user's terminal before switching branches
+    auto_commit_memory(&json!({"notes": true, "goal": false, "verdicts": false, "campaigns": false}));
+    // Comment (decision): the harness's memory commits change .llm_harness/tokens.json on the trust branch while this checkout's own copy keeps counting, so git refused the switch back ('local changes would be overwritten', 2026-12-06); the local counts are set aside for the switch and merged back by the tokens rule, as a pull does
+    let parked = park_tokens(&run_git(&["diff", "--name-only", &br, &base]).1.lines().map(String::from).collect::<Vec<_>>());
+    let (code, out, err) = run_git(&["switch", &base]);
+    if code != 0 {
+        if truthy(&parked) {
+            unpark_tokens(&parked, false);
+        }
+        println!("  [FAILED] could not switch back to {base}: {}", tail300(&err, &out));
+        return;
+    }
+    let (code, out, err) = run_git(&["merge", "--no-edit", &br]);
+    if code != 0 {
+        if truthy(&parked) {
+            let side = format!("{wnd}/tokens.local.json");
+            let _ = std::fs::write(&side, vtext(&parked[0]));
+            println!("  (this checkout's token counts are saved in {side}; put them back once the merge is settled)");
+        }
+        println!("  [MERGE CONFLICT] {br} did not merge cleanly into {base}: resolve it, or run git merge --abort; the branch {br} is untouched. {}", tail300(&err, &out));
+        return;
+    }
+    if truthy(&parked) {
+        println!("  (this checkout's token counts were set aside for the switch and {})", unpark_tokens(&parked, true));
+    }
+    run_git(&["branch", "-d", &br]);
+    remove_key(data, key);
+    println!("KEPT: {br} merged into {base}, and its branch deleted");
+    install_after_keep();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_bits() {
+        assert_eq!(ppath("?? a.txt"), "a.txt");
+        assert_eq!(tail300("", ""), "");
+        let mut d = json!({});
+        push_capture();
+        checkpoint_act(&mut d, "k", "keep", &[]);
+        let out = pop_capture();
+        assert!(out.contains("no checkpoint in this project"));
+    }
+}

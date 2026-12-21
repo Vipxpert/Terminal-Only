@@ -1,0 +1,310 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/merges.rs
+// harness.py 25517-25643: the three-way merges of the project memory (notes.md, verdicts.json, tokens.json, tree_hashes.json), git's merge driver entry, and the drivers registered in this repository's git config.
+
+use super::stubs::*;
+#[allow(unused_imports)]
+use super::*;
+use crate::engine::common::*;
+use crate::engine::r2::pyutil::*;
+use crate::engine::r2::*;
+use crate::engine::r3::*;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::sync::LazyLock;
+
+/// (notes, next_id) from the text of notes.md; unknown lines (git's conflict markers, say) are an error.
+pub fn parse_notes_text(text: &str) -> Result<(Vec<Value>, i64), String> {
+    static FM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[(pin|for|own): ([^\]]+)\] (.+)$").unwrap());
+    let (mut next_id, mut notes) = (1i64, vec![]);
+    for line in splitlines(text) {
+        if let Some(h) = NOTE_HEADER_RE.captures(line) {
+            next_id = next_id.max(h[1].parse().unwrap_or(0));
+        } else if !line.trim().is_empty() {
+            let Some(e) = NOTE_ENTRY_RE.captures(line) else {
+                return Err(format!("unrecognized line in notes.md: {}", cprefix(line, 80)));
+            };
+            let (nid, body) = (e[1].to_uppercase(), e[2].to_string());
+            let note = match FM.captures(&body) {
+                Some(f) => json!({"id": nid, "text": &f[3], "for": f[2].split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect::<Vec<_>>(), "own": &f[1] == "own"}),
+                None => json!({"id": nid, "text": body, "for": null, "own": false}),
+            };
+            notes.push(note);
+            next_id = next_id.max(nid[1..].parse::<i64>().unwrap_or(0) + 1);
+        }
+    }
+    Ok((notes, next_id))
+}
+
+fn note_num(id: &str) -> i64 {
+    id.get(1..).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// Three-way merge of notes.md by note id. Returns the merged file text.
+pub fn merge_notes_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let ((b, _), (o, next_o), (t, next_t)) = (parse_notes_text(base)?, parse_notes_text(ours)?, parse_notes_text(theirs)?);
+    let by_id = |side: &[Value]| -> Map<String, Value> { side.iter().map(|n| (py_str(vget(n, "id")), n.clone())).collect() };
+    let (bm, om, tm) = (by_id(&b), by_id(&o), by_id(&t));
+    let fors = |x: &Value| -> Value { if truthy(vget(x, "for")) { vget(x, "for").clone() } else { json!([]) } };
+    let same = |x: &Value, y: &Value| vget(x, "text") == vget(y, "text") && fors(x) == fors(y);
+    let mut merged = om.clone();
+    let mut extra: Vec<Value> = vec![];
+    for (nid, note) in &tm {
+        if let Some(bn) = bm.get(nid) {
+            if !om.contains_key(nid) || same(note, bn) {
+                continue;
+            }
+            if same(&om[nid], bn) {
+                merged.insert(nid.clone(), note.clone());
+            } else if !same(&om[nid], note) {
+                let mut n = note.clone();
+                n["text"] = json!(format!("(the other side's edit of {nid}) {}", py_str(vget(note, "text"))));
+                extra.push(n);
+            }
+        } else if !om.contains_key(nid) {
+            merged.insert(nid.clone(), note.clone());
+        } else if !same(&om[nid], note) {
+            extra.push(note.clone());
+        }
+    }
+    for nid in bm.keys() {
+        if !tm.contains_key(nid) && om.contains_key(nid) && same(&om[nid], &bm[nid]) {
+            merged.remove(nid);
+        }
+    }
+    let mut next_id = merged.keys().map(|k| note_num(k) + 1).chain([next_o, next_t]).max().unwrap_or(1);
+    for note in extra {
+        let mut n = note;
+        let id = format!("N{next_id:03}");
+        n["id"] = json!(id);
+        merged.insert(id, n);
+        next_id += 1;
+    }
+    let mut notes: Vec<&Value> = merged.values().collect();
+    notes.sort_by_key(|n| note_num(vget(n, "id").as_str().unwrap_or("")));
+    let mut lines = vec![format!("<!-- llm_harness_notes_next_id: {next_id} -->")];
+    for n in notes {
+        lines.push(format!("- [{}] {}{}", py_str(vget(n, "id")), note_mark(n), py_str(vget(n, "text"))));
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+fn load_object(text: &str, what: &str) -> Result<Value, String> {
+    let data: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|e| e.to_string())? };
+    if !data.is_object() {
+        return Err(format!("{what} is not a JSON object"));
+    }
+    Ok(data)
+}
+
+fn time_of(v: &Value) -> f64 {
+    py_float(vget(v, "time"))
+}
+
+/// Three-way merge of verdicts.json, entry by entry in 'verdicts', 'campaigns' and 'links'.
+pub fn merge_verdicts_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let (b, o, t) = (load_object(base, "verdicts.json")?, load_object(ours, "verdicts.json")?, load_object(theirs, "verdicts.json")?);
+    let mut out = o.clone();
+    let newer = |x: &Value, y: &Value| if time_of(y) > time_of(x) { y.clone() } else { x.clone() };
+    let sect = |side: &Value, s: &str| -> Map<String, Value> { vget(side, s).as_object().cloned().unwrap_or_default() };
+    for section in ["verdicts", "campaigns", "links"] {
+        let (bs, os_, ts) = (sect(&b, section), sect(&o, section), sect(&t, section));
+        let mut merged = os_.clone();
+        for (key, tv) in &ts {
+            if let Some(bv) = bs.get(key) {
+                if !os_.contains_key(key) || tv == bv {
+                    continue;
+                }
+                if os_[key] == *bv {
+                    merged.insert(key.clone(), tv.clone());
+                } else if os_[key] != *tv {
+                    merged.insert(key.clone(), newer(&os_[key], tv));
+                }
+            } else if !os_.contains_key(key) {
+                merged.insert(key.clone(), tv.clone());
+            } else if os_[key] != *tv {
+                merged.insert(key.clone(), newer(&os_[key], tv));
+            }
+        }
+        for key in bs.keys() {
+            if !ts.contains_key(key) && os_.get(key) == bs.get(key) && os_.contains_key(key) {
+                merged.remove(key);
+            }
+        }
+        if !merged.is_empty() || o.get(section).is_some() || t.get(section).is_some() {
+            out[section] = Value::Object(merged);
+        }
+    }
+    Ok(dumps(&out, Some(1), false))
+}
+
+/// Three-way merge of tokens.json: distinct <account>@<machine> buckets stay separate, while same-bucket and same-session deltas since base add up.
+// Comment (decision): this replaces the re-export of crate::state's typed merge, which kept only tokens, pastes, chars and sessions, so every merged tokens.json lost account, machine, last_tok, last_chars and last_session, and its two-space layout differed from harness.py's one space
+pub fn merge_tokens_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let load = |text: &str| -> Result<Map<String, Value>, String> {
+        let data: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|e| e.to_string())? };
+        if !data.is_object() {
+            return Err("tokens.json is not a JSON object".into());
+        }
+        Ok(tokens::_normalize_tokens_doc(&data)["buckets"].as_object().cloned().unwrap_or_default())
+    };
+    let (bb, ob, tb) = (load(base)?, load(ours)?, load(theirs)?);
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
+    // Comment (invariant): ours keeps its own count and gains only what theirs added since base, never less than ours
+    let bump = |o: &Value, t: &Value, b: &Value, k: &str| json!(n(o, k).max(n(o, k) + (n(t, k) - n(b, k)).max(0)));
+    let empty = json!({});
+    let keys: std::collections::BTreeSet<&String> = bb.keys().chain(ob.keys()).chain(tb.keys()).collect();
+    let mut merged = Map::new();
+    for bkey in keys {
+        let (o_ent, t_ent) = match (ob.get(bkey), tb.get(bkey)) {
+            (None, None) => continue,
+            (None, Some(t)) => {
+                merged.insert(bkey.clone(), t.clone());
+                continue;
+            }
+            (Some(o), None) => {
+                merged.insert(bkey.clone(), o.clone());
+                continue;
+            }
+            (Some(o), Some(t)) => (o, t),
+        };
+        let b_ent = bb.get(bkey).unwrap_or(&empty);
+        let mut ent = o_ent.clone();
+        for k in ["tokens", "pastes", "chars"] {
+            ent[k] = bump(o_ent, t_ent, b_ent, k);
+        }
+        let sess = |v: &Value| v.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
+        let (bs, os, ts) = (sess(b_ent), sess(o_ent), sess(t_ent));
+        let skeys: std::collections::BTreeSet<&String> = bs.keys().chain(os.keys()).chain(ts.keys()).collect();
+        let mut ms = Map::new();
+        for skey in skeys {
+            match (os.get(skey), ts.get(skey)) {
+                (None, None) => {}
+                (None, Some(t)) => {
+                    ms.insert(skey.clone(), t.clone());
+                }
+                (Some(o), None) => {
+                    ms.insert(skey.clone(), o.clone());
+                }
+                (Some(o), Some(t)) => {
+                    let mut s = o.clone();
+                    for k in ["tokens", "pastes", "chars"] {
+                        s[k] = bump(o, t, bs.get(skey).unwrap_or(&empty), k);
+                    }
+                    ms.insert(skey.clone(), s);
+                }
+            }
+        }
+        ent["sessions"] = Value::Object(ms);
+        merged.insert(bkey.clone(), ent);
+    }
+    Ok(dumps(&json!({"buckets": merged}), Some(1), true))
+}
+
+/// Merge of tree_hashes.json by node: the newer 'time' wins.
+pub fn merge_tree_hashes_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let (o, t) = (load_object(ours, "tree_hashes.json")?, load_object(theirs, "tree_hashes.json")?);
+    load_object(base, "tree_hashes.json")?;
+    let mut merged = vget(&o, "nodes").as_object().cloned().unwrap_or_default();
+    for (key, tv) in vget(&t, "nodes").as_object().cloned().unwrap_or_default() {
+        let replace = match merged.get(&key) {
+            None => true,
+            Some(ov) => ov.is_null() || time_of(&tv) > time_of(ov),
+        };
+        if replace {
+            merged.insert(key, tv);
+        }
+    }
+    Ok(dumps(&json!({"nodes": merged}), Some(1), true))
+}
+
+/// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes> <base> <ours> <theirs>. Returns the exit code.
+// Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
+pub fn merge_memory_cli(args: &[String]) -> i32 {
+    let run = || -> Result<(), String> {
+        if args.len() < 4 {
+            return Err(format!("not enough values to unpack (expected 4, got {})", args.len()));
+        }
+        let (kind, ours_p) = (&args[0], &args[2]);
+        let mut texts = vec![];
+        for path in &args[1..4] {
+            match std::fs::read(path) {
+                Ok(b) => texts.push(String::from_utf8(b).map_err(|e| e.to_string())?.replace("\r\n", "\n")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => texts.push(String::new()),
+                Err(e) => return Err(py_oserror(&e, path)),
+            }
+        }
+        let f: fn(&str, &str, &str) -> Result<String, String> = match kind.as_str() {
+            "notes" => merge_notes_text,
+            "verdicts" => merge_verdicts_text,
+            "tokens" => merge_tokens_text,
+            "treehashes" => merge_tree_hashes_text,
+            _ => return Err(format!("'{kind}'")),
+        };
+        let merged = f(&texts[0], &texts[1], &texts[2])?;
+        std::fs::write(ours_p, merged).map_err(|e| py_oserror(&e, ours_p))
+    };
+    match run() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("llm_harness merge driver: {e}");
+            1
+        }
+    }
+}
+
+pub const MERGE_DRIVERS: &[(&str, &str)] = &[("llm-harness-notes", "notes"), ("llm-harness-verdicts", "verdicts"), ("llm-harness-tokens", "tokens"), ("llm-harness-treehashes", "treehashes")];
+
+/// True when .gitattributes names the harness's merge drivers.
+pub fn has_merge_rules() -> bool {
+    read_text(".gitattributes").map(|t| t.contains("llm-harness-notes")).unwrap_or(false)
+}
+
+/// Register the merge driver command in this repository's own git config (and keep it pointing at this harness).
+pub fn ensure_merge_drivers() {
+    if g(&MODE) != "git" {
+        return;
+    }
+    let Ok(attrs) = read_text(".gitattributes") else { return };
+    // Comment (workaround): Python registered "<python>" "<harness.py>" --merge-memory; the Rust harness is its own executable, so the driver names it alone
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| SELF_PATH.replace('\\', "/"));
+    // Comment (decision): one --get-regexp read gives every driver's current value, where one --get per driver started a git process each on every script (slow on Windows); the writes below stay per driver
+    let mut have: Vec<(String, String)> = vec![];
+    for ln in run_git(&["config", "--local", "--get-regexp", r"^merge\..*\.driver$"]).1.lines() {
+        let (k, v) = ln.split_once(' ').unwrap_or((ln, ""));
+        have.push((k.to_string(), v.trim().to_string()));
+    }
+    let get = |k: &str| have.iter().find(|(x, _)| x == k).map(|x| x.1.clone());
+    for (name, kind) in MERGE_DRIVERS {
+        if !attrs.contains(name) {
+            continue;
+        }
+        let want = format!("\"{exe}\" --merge-memory {kind} %O %A %B");
+        let cur = get(&format!("merge.{}.driver", name.to_lowercase())).or_else(|| get(&format!("merge.{name}.driver"))).unwrap_or_default();
+        if cur != want {
+            run_git(&["config", "--local", &format!("merge.{name}.driver"), &want]);
+            run_git(&["config", "--local", &format!("merge.{name}.name"), &format!("llm_harness {kind} merge")]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges() {
+        let (n, next) = parse_notes_text("<!-- llm_harness_notes_next_id: 4 -->\n- [N001] a\n- [N002] [pin: x, y] b\n").unwrap();
+        assert_eq!(next, 4);
+        assert_eq!(n[1], json!({"id": "N002", "text": "b", "for": ["x", "y"], "own": false}));
+        assert!(parse_notes_text("<<<<<<< HEAD\n").is_err());
+        let base = r#"{"verdicts": {"a": {"v": 1, "time": 1}, "gone": {"v": 1}}}"#;
+        let ours = r#"{"verdicts": {"a": {"v": 2, "time": 5}, "gone": {"v": 1}}}"#;
+        let theirs = r#"{"verdicts": {"a": {"v": 3, "time": 9}, "new": {"v": 1}}}"#;
+        let m: Value = serde_json::from_str(&merge_verdicts_text(base, ours, theirs).unwrap()).unwrap();
+        assert_eq!(m["verdicts"], json!({"a": {"v": 3, "time": 9}, "new": {"v": 1}}));
+        assert!(merge_verdicts_text("", "[]", "").is_err());
+        let th: Value = serde_json::from_str(&merge_tree_hashes_text("", r#"{"nodes": {"x": {"time": 2}, "y": {"time": 1}}}"#, r#"{"nodes": {"x": {"time": 1}, "y": {"time": 3}, "z": {}}}"#).unwrap()).unwrap();
+        assert_eq!(th, json!({"nodes": {"x": {"time": 2}, "y": {"time": 3}, "z": {}}}));
+        assert_eq!(merge_memory_cli(&["notes".to_string()]), 1);
+    }
+}

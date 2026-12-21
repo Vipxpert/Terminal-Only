@@ -6,6 +6,50 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 - feat(rust-ui): cut `harness-cli`, `harness-desk`, `run.cmd`, and `run.sh` over to native Rust execution (removing `harness.py` subprocess delegation, legacy Python menu fallback, and Python desk script execution); unify `web.rs` and `native.rs` on canonical lock-safe `.git/llm_harness/sessions.json` (`shared_state::with_state_lock`), support native `@HANDSHAKE`, `@NOTE_EDIT`, `@NOTE_LIST`, and `@CONTRACTS` in `llm_harness`, pipe Web UI `Copy @HANDSHAKE` and desk `@SCRIPT` approvals through `llm_harness`, add one-click `POST /api/hooks/switch-rust` in Settings, add inline Session Tree Team Proposal / Team Review preview nodes (`team.json`, `reusable_sessions`, `/api/team/save|approve|reject`), and share live `.git/llm_harness` + `~/.llm_harness` stores, Rust view-model layout/contract matching, and Modern-CLI session/contract/note/settings controls end-to-end.
 
+- fix(engine): the Rust engine's tokens.json merge (git's merge driver) keeps account, machine, last_tok, last_chars and last_session and writes harness.py's layout; it had dropped those fields.
+
+- feat(engine): 'llm_harness_engine --install-step refusal|changes|merge-tokens|setup-extras|ensure-git' does what run.cmd and run.sh load harness.py for, so an install can run on the engine alone.
+
+- feat(engine): with the Rust engine switched on, the launcher sends runs with arguments (the desk, the menu, hooks, --trust and the other terminal commands) to it as well; LLM_HARNESS_ENGINE_ARGS=0 keeps them on harness.py while that copy is still installed.
+
+- fix(header): a git worktree writes the main checkout's name into line-1 headers, not its own folder name, so branches from different worktrees no longer conflict on line 1 of shared files.
+
+- feat(trust): a trusted chat runs '@GIT_MERGE <branch>' itself when the branch merges with no conflict (the merged commits show in the next --trust review); a conflicting merge still waits for the user.
+
+- fix(context): a sub-case that opens on signals (coordination-advisor) is reachable in --context-export, which reported the shipped rules as broken.
+
+- fix(scope): a full tree path such as '/llm_harness > /tests' now picks the nearest of several nodes with the same name, instead of calling it ambiguous and asking for the very path given.
+
+- fix(messages): an auto-shell chat can answer any session that messaged it ('@MESSAGE <sender> | re M-### ...'), so a chat off its session tree is no longer left waiting on a reply the harness refused to send.
+
+- fix(build): rust\build.cmd's Docker build uses a build folder per checkout, so a placeholder engine built from another checkout is never installed, and tools\engine_install.cmd switches to Rust only after the installed engine passes tools\engine_smoke.cmd.
+
+- feat(launcher): 'python harness.py --engine rust' runs scripts on the Rust engine (bin/llm_harness_engine, built by rust\build.cmd --engine-only and put in by tools\engine_install.cmd), '--engine python' switches back; runs with arguments (desk, menu, hooks) stay on harness.py for now.
+- fix(engine): on Windows the engine builds (ask_key's console drain), compares the install with harness_core.py rather than the launcher, and stamps desk code as harness.py does, so its desk requests are no longer refused as from an older harness.
+
+- fix(engine): every save of the session registry in the Rust engine now runs the save hook, so a delivery contract closes when the session that opened its work ends and the session tree page stays current. Before, most of the engine saved past the hook.
+- fix(repo): .gitattributes keeps shell scripts LF on Windows checkouts, so run.sh and tools/*.sh run in Linux and Git Bash.
+
+- fix(engine): @PART 1/2 in the Rust engine holds the standing rules back for the last part, as harness.py does, instead of printing them with every part.
+
+- fix(engine): the Rust engine keeps one record of the running script, so [REVISIT], [STALE READ] and the whole-read and verdict hints fire again on repeated reads.
+
+- fix(engine): @L1_REFRESH in the Rust engine prints the chat's reason and certainty in its COMPACTION DETECTED line, as harness.py does, instead of 'no reason/certainty specified'.
+
+- fix(engine): the Rust engine reads the compactor knowledge from the harness's own folder, so a claude.ai chat gets proof mode as with harness.py instead of anchor mode.
+
+- fix(engine): the Rust engine's CI wait asks GitHub's API through curl when gh is missing, instead of stopping with an unported request; the sign-in goes to curl on stdin, never on its command line.
+
+- fix(engine): a trusted chat's '@DESK --recommend' is saved before its commit queues the --trust review, so the review opens in the desk tab with the recommendation already under its keys instead of filling it in later.
+
+- fix(engine): the Rust engine keeps the replay guard for manual chat only: in auto-shell a script sent again runs again, instead of answering with the saved output of the first run.
+
+- fix(engine): a script with no @SESSION line no longer registers a session named None in the Rust engine, which made the next chat's @GIT_PULL, @GIT_MERGE and branch work refuse with 'other chats are active (None)'.
+
+- feat(engine): the four ported ranges of harness.py build as one Rust engine: every range's stand-ins are re-exports of the owning range's real function (thin adapters where a range was written against Python's shapes), one copy each of the case index and the tokens merge, and the output tee (r1 OutputTee) is wired to the shared print layer, so a run's output is copied, held and paged as in Python; all 143 engine unit tests pass.
+
+- fix(engine): the session tree page is built with LF line ends on a Windows checkout too, as Python's template is; a development build of the Rust engine finds workflow_commands.txt and the knowledge library in the repository root, so it prints the standing rules.
+
 - fix(install): the install a keep in `--trust review` runs is judged by the installed files, not the installer's exit code, so a keep that leaves the old harness in place says NOT INSTALLED and names the console command instead of INSTALLED; the install rule and the INSTALL STALE footer name `@DESK --run` for trusted and auto-shell chats, whose `@RUN` runs in the sandbox where `cmd.exe` is not.
 
 - fix(messages): `@UNSEND` of a message its reader already read ends the sender's own wait on it at once, so the chat is no longer held until BREAK; in a manual chat the terminal asks the user right there whether to take the message back too, instead of printing a command to type.

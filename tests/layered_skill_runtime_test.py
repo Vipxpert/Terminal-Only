@@ -39,7 +39,32 @@ def approve(name):
             "p = hh.skill_approvals_path(); d = hh.load_json(p, {}) or {}\n"
             "d.setdefault(hh.skill_project_key(), {})[sys.argv[2]] = {'hash': r['hash'], 'dir': r['dir'], 'files': r['files']}\n"
             "hh.save_json(p, d)\n")
-    subprocess.run([sys.executable, "-c", code, os.path.join(INSTALL, "harness.py"), name], cwd=WS, env=ENV, check=True, timeout=60)
+    p = subprocess.run([sys.executable, "-c", code, os.path.join(INSTALL, "harness.py"), name], cwd=WS, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    if p.returncode == 0:
+        return
+    # Comment (constraint): the Rust engine has no Python module to call, and approval is only ever typed at the owner's terminal, so the owner's own '--skills <folder> approve <name>' runs in a pseudo-terminal and answers y
+    import pty, select, time
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(WS)
+        os.execve(sys.executable, [sys.executable, os.path.join(INSTALL, "harness.py"), "--skills", WS, "approve", name], ENV)
+    out, sent, end = b"", False, time.time() + 60
+    while time.time() < end:
+        if not select.select([fd], [], [], 0.5)[0]:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if not sent and b"(y/N)" in out:
+            os.write(fd, b"y\n")
+            sent = True
+    _, status = os.waitpid(pid, 0)
+    if not sent or status != 0:
+        raise RuntimeError("approving %s at a terminal failed: %r" % (name, out.decode("utf-8", "replace")[-800:]))
 
 
 def check(name, ok, out=""):

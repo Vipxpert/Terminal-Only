@@ -63,6 +63,56 @@ def _load():
     return core, code
 
 
+def _engine_switch(here):
+    """The engine this install runs: LLM_HARNESS_ENGINE, else engine.txt beside the launcher, else python."""
+    want = os.environ.get("LLM_HARNESS_ENGINE", "").strip().lower()
+    if not want:
+        try:
+            with open(os.path.join(here, "engine.txt"), encoding="utf-8") as f:
+                want = f.read().strip().lower()
+        except OSError:
+            want = ""
+    return want or "python"
+
+
+def _engine_exe(here):
+    return os.path.join(here, "bin", "llm_harness_engine" + (".exe" if os.name == "nt" else ""))
+
+
+def _run_engine():
+    here = os.path.dirname(os.path.abspath(__file__))
+    exe = _engine_exe(here)
+    # Comment (decision): owner 2026-12-21: run the Rust engine as soon as it builds on Windows, keeping harness.py as the fallback until every suite is ported; '--engine rust|python' is handled here, before either engine loads, so a broken engine can always be switched off
+    if sys.argv[1:2] == ["--engine"]:
+        want = (sys.argv[2] if len(sys.argv) > 2 else "").strip().lower()
+        if want not in ("rust", "python"):
+            print("llm_harness engine: %s (Rust engine %s at %s); switch with --engine rust or --engine python" % (_engine_switch(here), "installed" if os.path.isfile(exe) else "not installed", exe))
+            sys.exit(0)
+        if want == "rust" and not os.path.isfile(exe):
+            print("llm_harness: the Rust engine is not installed at %s; build it first with rust\\build.cmd (rust/build.sh on Linux and macOS) in the harness folder" % exe)
+            sys.exit(1)
+        with open(os.path.join(here, "engine.txt"), "w", encoding="utf-8") as f:
+            f.write(want + "\n")
+        print("llm_harness engine: now %s for every chat and hook on this machine (--engine %s switches back)" % (want, "python" if want == "rust" else "rust"))
+        sys.exit(0)
+    if _engine_switch(here) != "rust" or not os.path.isfile(exe):
+        return
+    # Comment (decision): owner 2026-12-21: every suite passes on the engine, so the terminal parts (the desk, the menu, hooks and other switches) run on it too, on the way to archiving harness.py; LLM_HARNESS_ENGINE_ARGS=0 keeps a run with arguments on harness.py while that copy is still installed
+    if sys.argv[1:] and os.environ.get("LLM_HARNESS_ENGINE_ARGS") == "0":
+        return
+    # Comment (invariant): LLM_HARNESS_SELF names this launcher, so the engine finds workflow_commands.txt, playbooks and knowledge beside it and its guards see a path ending in harness.py, as with Python
+    core = os.path.join(here, "harness_core.py")
+    env = dict(os.environ, LLM_HARNESS_SELF=os.path.abspath(__file__), LLM_HARNESS_CODE=core if os.path.isfile(core) else os.path.abspath(__file__))
+    try:
+        if os.name == "nt":
+            import subprocess
+            sys.exit(subprocess.call([exe] + sys.argv[1:], env=env))
+        os.execve(exe, [exe] + sys.argv[1:], env)
+    except OSError as e:
+        sys.stderr.write("llm_harness: the Rust engine (%s) did not start (%s); running harness.py instead\n" % (exe, e))
+
+
+_run_engine()
 HARNESS_CODE, _code = _load()
 del _load
 exec(_code, globals())

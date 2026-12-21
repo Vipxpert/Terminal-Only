@@ -1,4 +1,4 @@
-# /llm_harness/tests/desk_notify_test.py
+# /llm_harness.swarm-readme-intro-desk-suites/tests/desk_notify_test.py
 """The desk's native notification: its texts reach PowerShell through the environment, never inside the script; it is on by default, off with "notify": false in desk_prefs.json and under the test runner; off Windows nothing is sent."""
 import importlib.util, os, sys, tempfile
 
@@ -17,9 +17,14 @@ def main():
     os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="harness-dn-home-")
     os.environ.pop("LLM_HARNESS_NO_REAL_TABS", None)
     suite = os.environ.pop("LLM_SUITE_RUN", None)
-    spec = importlib.util.spec_from_file_location("lh_desk_notify", os.path.join(REPO, "harness.py"))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
+    harness = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
+    try:
+        spec = importlib.util.spec_from_file_location("lh_desk_notify", harness)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    except (ImportError, FileNotFoundError):
+        print("SKIP desk notify (in-process; the Rust test suite_ports_desk::desk_notify_suite has these checks)")
+        sys.exit(0)
     evil = "x'); Remove-Item C:\\ -Recurse; ('"
     args, env = m.desk_notify_cmd("chat a waits", evil)
     check("the texts go through the environment, never into the script", evil not in " ".join(args) and env["_LH_BODY"] == evil and env["_LH_TITLE"] == "chat a waits", args)

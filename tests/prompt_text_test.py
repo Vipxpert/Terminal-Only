@@ -1,4 +1,4 @@
-# /llm_harness/tests/prompt_text_test.py
+# /llm_harness.swarm-readme-intro-integrate/tests/prompt_text_test.py
 """Prompt-text test: the harness source explains what each of the four terminal questions does before it asks (inspect, attach, peer, agent allow). The Enter path cannot be tested without a terminal, so this checks the text is in the source."""
 import os, sys
 
@@ -7,7 +7,9 @@ MARKS = ["inspect mode makes the harness treat that folder as read-only", "an at
 
 
 def main():
-    src = open(HARNESS, encoding="utf-8").read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import harness_source
+    src = harness_source.source_text(HARNESS)
     missing = [m for m in MARKS if m not in src]
     print("%s every one of the four questions explains what it does" % ("FAIL" if missing else "PASS"))
     if missing:

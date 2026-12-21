@@ -1,0 +1,90 @@
+# /port-r2/rust/crates/harness-core/src/engine/r2/session_tree_js.txt
+// The live session tree: the harness writes session_tree_data.js beside this page (one treeData() call) from its registry; the page reads it every 2 seconds and redraws only when it changed, keeping its scroll, filters, folds and open panel
+var GOAL='',PROJ='',COL={leader:'#d97706',advisor:'#8b5cf6',worker:'#3b82f6',qa:'#10b981'};
+var TREE=[],IDX={},ALL=[],FOLD={},SEL='',PREV={},LAST='',SKEW=0,GOT=0,CHG=0,BUILT=0;
+function norm(n){n.kids=n.kids||[];n.marks=n.marks||[];n.files=n.files||[];n.contracts=n.contracts||[];n.roles=(n.roles&&n.roles.length)?n.roles:['worker'];n.now=n.now||'';n.aim=n.aim||'';n.brief=n.brief||'';n.chat=n.chat||'';IDX[n.name]=n;ALL.push(n);n.kids.forEach(norm);}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function age(n){return n.at?Math.max(0,Math.floor(Date.now()/1000-SKEW-n.at)):1e9;}var STALE_S=86400;function stale(n){return n.status=='idle'&&age(n)>STALE_S;}
+function ago(s){return s>=1e9?'never':s<5?'just now':s<60?s+'s ago':s<3600?Math.floor(s/60)+'m ago':s<172800?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';}
+function chips(n){return n.roles.map(function(r){return '<span class="chip" style="--c:'+(COL[r]||'#a1a1aa')+'"><i></i>'+esc(r)+'</span>';}).join('');}
+function stat(n){return '<span class="t-'+n.status+'">'+n.status+'</span>';}
+function badge(n){return n.contracts.length?'<span class="c-badge">'+esc(n.contracts[0].id)+(n.contracts.length>1?' +'+(n.contracts.length-1):'')+'</span>':'';}
+// A session that misses the filters is dimmed; with "Hide non-matching" it is dropped unless a session under it matches, so a hit always keeps its path to the root
+function li(n){if(HIDE&&active()&&!vis(n))return '';var q="'"+n.name+"'",un=n.marks.indexOf('unclaimed')>=0;
+ var cls='node'+(SEL==n.name?' sel':'')+(un?' unclaimed':'')+(active()&&!match(n)?' dim':'')+(stale(n)?' stale':'');
+ var sub=n.kids.length&&!FOLD[n.name]?n.kids.map(li).join(''):'';
+ return '<li><div class="'+cls+'" data-n="'+esc(n.name)+'" onclick="pick('+q+')">'
+  +'<div class="n-top"><i class="dot '+n.status+'"></i><span class="n-name">'+hl(n.name)+'</span>'+badge(n)+'</div>'
+  +'<div class="chips">'+chips(n)+'</div>'
+  +'<div class="n-now'+(n.now?'':' idle')+'" title="'+esc(n.now)+'">'+hl(n.now||(un?'unclaimed, waiting for a chat':'idle'))+'</div>'
+  +'<div class="n-meta">'+stat(n)+' &middot; <span data-age="'+esc(n.name)+'">'+ago(age(n))+'</span>'+(stale(n)?'<span class="st-chip">stale</span>':'')+'</div>'
+  +(n.kids.length?'<span class="fold" onclick="event.stopPropagation();fold('+q+')">'+(FOLD[n.name]?'+'+n.kids.length:'&minus;')+'</span>':'')
+  +'</div>'+(sub?'<ul>'+sub+'</ul>':'')+'</li>';}
+function render(){var k=TREE.map(li).join('');
+ document.getElementById('tree').innerHTML='<ul><li><div class="node root"><div class="goal"><b>Goal</b>'+esc(GOAL||'not set')+'</div></div>'+(k?'<ul>'+k+'</ul>':'<div class="empty">'+(ALL.length?'No session matches these filters.':'No sessions yet in this project.')+'</div>')+'</li></ul>';counts();drawer();}
+var F,HIDE=false;
+function resetF(){F={q:{v:'',x:false},status:{v:[],x:false},role:{v:[],x:false},file:{v:'',x:false},flag:{v:[],x:false},act:{v:'',x:false}};HIDE=false;}
+resetF();
+var FLAGS={contract:['a contract',function(n){return n.contracts.length>0;}],unclaimed:['unclaimed',function(n){return n.marks.indexOf('unclaimed')>=0;}],splits:['splits',function(n){return n.kids.length>0;}],nofiles:['no files',function(n){return !n.files.length;}],stale:['stale (idle 1d+)',function(n){return stale(n);}]};
+function terms(){return F.q.v.toLowerCase().split(/\s+/).filter(Boolean);}
+function glob(p){return new RegExp(p.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*\*/g,'\u0000').replace(/\*/g,'[^/]*').replace(/\u0000/g,'.*').replace(/\?/g,'.'),'i');}
+// Search: every word must appear in the name, now, session aim or brief. Files: a path piece or a glob (* within a folder, ** across folders), checked against the files and the advised territory
+var PRED={q:function(n){var h=(n.name+' '+n.now+' '+n.aim+' '+n.brief).toLowerCase();return terms().every(function(t){return h.indexOf(t)>=0;});},
+ status:function(n){return F.status.v.indexOf(n.status)>=0;},
+ role:function(n){return n.roles.some(function(r){return F.role.v.indexOf(r)>=0;});},
+ file:function(n){var re=glob(F.file.v);return n.files.concat(n.marks).some(function(f){return re.test(f);});},
+ flag:function(n){return F.flag.v.some(function(k){return FLAGS[k][1](n);});},
+ act:function(n){return age(n)<=+F.act.v;}};
+function on(k){var v=F[k].v;return Array.isArray(v)?v.length>0:v!=='';}
+function active(){return Object.keys(F).some(on);}
+function match(n){return Object.keys(F).every(function(k){if(!on(k))return true;var r=PRED[k](n);return F[k].x?!r:r;});}
+function vis(n){return match(n)||n.kids.some(vis);}
+function hl(s){var e=esc(s),t=terms();if(!t.length||F.q.x)return e;t.forEach(function(w){e=e.replace(new RegExp('('+esc(w).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<mark class="hl">$1</mark>');});return e;}
+function grp(k,label,body){return '<div class="ft'+(F[k].x?' excl':'')+'" id="ft-'+k+'"><label class="exw" data-tip="Exclude"><input type="checkbox" class="ex" aria-label="Exclude"'+(F[k].x?' checked':'')+' onchange="exq(\''+k+'\',this.checked)"></label><span class="ft-l">'+label+'</span>'+body+'</div>';}
+function fchips(k,opts){return opts.map(function(o){return '<button class="fc'+(F[k].v.indexOf(o[0])>=0?' on':'')+'" onclick="tog(this,\''+k+'\',\''+o[0]+'\')">'+(o[2]?'<i style="background:'+o[2]+'"></i>':'')+esc(o[1])+'<span class="cnt" data-cnt="'+k+':'+o[0]+'"></span></button>';}).join('');}
+function buildFilters(){document.getElementById('filters').innerHTML=
+  grp('q','Search','<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="text" id="fq" placeholder="name, now, aim, brief" oninput="setv(\'q\',this.value)">')
+ +grp('status','Status',fchips('status',[['running','running','#10b981'],['waiting','waiting','#f59e0b'],['idle','idle','#a1a1aa']]))
+ +grp('role','Role',fchips('role',Object.keys(COL).map(function(r){return [r,r,COL[r]];})))
+ +grp('file','Files','<input type="text" class="mono" placeholder="src/ui/** or routes" oninput="setv(\'file\',this.value)">')
+ +grp('flag','Has',fchips('flag',Object.keys(FLAGS).map(function(k){return [k,FLAGS[k][0]];})))
+ +grp('act','Active','<select onchange="setv(\'act\',this.value)"><option value="">any time</option><option value="60">last minute</option><option value="300">last 5 min</option><option value="3600">last hour</option></select>')
+ +'<div class="ftools"><button class="fc" onclick="HIDE=!HIDE;this.classList.toggle(\'on\',HIDE);render()">Hide non-matching</button><button class="clr" onclick="resetF();buildFilters();render()">Clear</button><span id="shown"></span></div>';}
+function setv(k,v){F[k].v=v;render();}
+function tog(b,k,v){var a=F[k].v,i=a.indexOf(v);if(i>=0)a.splice(i,1);else a.push(v);b.classList.toggle('on',i<0);render();}
+function exq(k,c){F[k].x=c;document.getElementById('ft-'+k).classList.toggle('excl',c);render();}
+function counts(){Array.prototype.forEach.call(document.querySelectorAll('[data-cnt]'),function(s){var p=s.getAttribute('data-cnt').split(':');
+  s.textContent=ALL.filter(function(n){return p[0]=='status'?n.status==p[1]:p[0]=='role'?n.roles.indexOf(p[1])>=0:FLAGS[p[1]][1](n);}).length;});
+ var sh=document.getElementById('shown');if(sh)sh.innerHTML=active()?'<b>'+ALL.filter(match).length+'</b> of '+ALL.length+' match':ALL.length+' sessions';}
+document.addEventListener('keydown',function(e){var a=document.activeElement,fq=document.getElementById('fq');if(e.key=='/'&&fq&&a.tagName!='INPUT'&&a.tagName!='SELECT'){e.preventDefault();fq.focus();}else if(e.key=='Escape'&&a.id=='fq'){a.blur();}});
+function drawer(){var a=document.getElementById('drawer'),d=document.getElementById('dIn'),n=IDX[SEL];a.classList.toggle('open',!!n);if(!n)return;
+ d.innerHTML='<div class="d-head"><span class="n-name">'+esc(n.name)+'</span>'+badge(n)+'<button class="x" onclick="pick(\'\')">&#10005;</button></div>'
+  +'<div class="chips" style="margin-top:8px">'+chips(n)+'</div>'
+  +'<div class="d-status"><i class="dot '+n.status+'"></i>'+stat(n)+'<span style="color:var(--ink-faint)">&middot; last '+esc(n.last)+', <span data-age="'+esc(n.name)+'">'+ago(age(n))+'</span></span></div>'
+  +'<div class="sec">Now</div><div class="val'+(n.now?'':' idle')+'">'+esc(n.now||'no current aim')+'</div>'
+  +'<div class="sec">Session aim</div><div class="val">'+esc(n.aim||'not set')+'</div>'
+  +'<div class="sec">Brief</div><div class="val">'+esc(n.brief||'none')+'</div>'
+  +'<div class="sec">Files</div>'+(n.files.length?'<div class="files">'+n.files.map(function(f){return '<code>'+esc(f)+'</code>';}).join('')+'</div>':'<div class="val idle">none</div>')
+  +(n.contracts.length?'<div class="sec">Contracts</div>'+n.contracts.map(function(c){return '<div class="contract"><b>'+esc(c.id)+'</b> '+(c.sets?'set here':'set by '+esc(c.by))+' on '+esc(c.on)+': '+esc(c.text)+'</div>';}).join(''):'')
+  +'<div class="sec">Session</div><div class="kv">'+(n.marks.length?'<span>marks</span><span>'+esc(n.marks.join(', '))+'</span>':'')+'<span>chat</span><span>'+(n.chat.indexOf('http')==0?'<a href="'+esc(n.chat)+'" target="_blank">open the chat</a>':esc(n.chat||'no chat address'))+'</span></div>';}
+function pick(n){SEL=SEL==n?'':n;render();
+ if(SEL)setTimeout(function(){var el=document.querySelector('.node[data-n="'+SEL+'"]');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});},360);}
+function fold(n){FOLD[n]=!FOLD[n];render();}
+// Each data file calls this: a redraw only when the tree changed; a session whose status or current aim changed flashes and its line slides in
+function treeData(d){GOT=Date.now();SKEW=Date.now()/1000-(d.now||Date.now()/1000);
+ var key=JSON.stringify([d.goal,d.project,d.tree]);if(key===LAST&&BUILT)return;LAST=key;CHG=Date.now();
+ GOAL=d.goal||'';PROJ=d.project||'';document.getElementById('goalTop').textContent=GOAL||'not set: a chat pins it with @GOAL';document.getElementById('proj').textContent=PROJ;document.title=(PROJ||'Terminal Only')+' - Session tree';
+ IDX={};ALL=[];TREE=d.tree||[];TREE.forEach(norm);
+ var ch=[];ALL.forEach(function(n){var k=n.status+'|'+n.now,p=PREV[n.name];if(p!==undefined&&p!==k)ch.push(n.name);PREV[n.name]=k;});
+ if(SEL&&!IDX[SEL])SEL='';
+ if(!BUILT){buildFilters();BUILT=1;}
+ render();
+ ch.forEach(function(nm){var el=document.querySelector('.node[data-n="'+nm+'"]');if(el){el.classList.add('flash');var nw=el.querySelector('.n-now');if(nw)nw.classList.add('swap');}});}
+function poll(){var s=document.createElement('script');s.src='session_tree_data.js?t='+Date.now();s.onload=s.onerror=function(){if(s.parentNode)s.parentNode.removeChild(s);};document.head.appendChild(s);}
+function tick(){if(BUILT&&on('act'))render();
+ Array.prototype.forEach.call(document.querySelectorAll('[data-age]'),function(s){var n=IDX[s.getAttribute('data-age')];if(n)s.textContent=ago(age(n));});
+ var stale=!GOT||Date.now()-GOT>10000;document.getElementById('liveDot').className='dot '+(stale?'stale':'running');
+ document.getElementById('upd').textContent=stale?'no data: open this page from the folder the harness keeps it in':'changed '+ago(Math.floor((Date.now()-CHG)/1000));}
+poll();setInterval(poll,2000);setInterval(tick,1000);
+</script>
+</body></html>

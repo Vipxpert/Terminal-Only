@@ -8,8 +8,20 @@ pub mod r1;
 pub mod r2;
 pub mod r3;
 pub mod r4;
+pub mod r4b;
+#[cfg(test)]
+mod suite_ports;
+#[cfg(test)]
+mod suite_ports_desk;
+#[cfg(test)]
+mod suite_ports_sandbox;
+#[cfg(test)]
+mod suite_ports_sessions;
+#[cfg(test)]
+mod suite_ports_skills;
 
 pub use r1::*;
 pub use r2::*;
 pub use r3::*;
 pub use r4::*;
+pub use r4b::*;
