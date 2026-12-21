@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tree.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/tree.rs
 //! harness.py L4883-5060 and L5410-5497: the table of contents, scope_around, tree node paths and verdict marks, campaigns, the code-structure tree, the branch skeleton, tree probes and tree_file_name.
 
 use super::consts::*;
@@ -316,11 +316,80 @@ fn text_lines(t: &str) -> Vec<String> {
     read_text(t).unwrap_or_else(|e| panic!("OSError: {}", e)).split('\n').map(String::from).collect()
 }
 
+/// Normalize tree_node_paths() by stripping an unstripped depth-0 root (e.g. /llm_harness in Docker /work or a worktree) when it is not a real top-level directory.
+pub fn strip_root_prefix_paths(lines: &[String], paths: Vec<(usize, String)>, is_dir: impl Fn(&str) -> bool) -> Vec<(usize, String)> {
+    let norm = |p: &str| {
+        let s = p.replace('\\', "/");
+        let s = s.trim_start_matches('/');
+        s.strip_prefix("./").unwrap_or(s).to_string()
+    };
+    let root_node = tree_nodes(lines)
+        .into_iter()
+        .find(|(_, d, _)| *d == 0)
+        .map(|(i, _, label)| (i, tree_key(&label)))
+        .filter(|(_, k)| k.starts_with('/') && !k[1..].contains('/') && !is_dir(&k[1..]));
+    let root_prefix = root_node.and_then(|(ri, k)| {
+        let rp = k[1..].to_string();
+        let left_unstripped = paths.iter().any(|(pi, p)| *pi == ri && norm(p) == rp);
+        if left_unstripped { Some(rp) } else { None }
+    });
+    let mut out = Vec::new();
+    for (idx, p) in paths {
+        let mut np = norm(&p);
+        if let Some(ref rp) = root_prefix {
+            if np == *rp {
+                continue;
+            }
+            let prefix = format!("{rp}/");
+            if np.starts_with(&prefix) {
+                np = np[prefix.len()..].to_string();
+            }
+        }
+        if !np.is_empty() {
+            out.push((idx, np));
+        }
+    }
+    out
+}
+
 /// Find the docs/trees/*.txt file that lists code file rel, or None.
 pub fn tree_find_file(rel: &str) -> Option<String> {
     let target = rel.replace('\\', "/");
     let target = target.trim_start_matches('/');
     tree_txt_glob().into_iter().find(|t| tree_node_paths(&text_lines(t)).iter().any(|(_, p)| p == target)).map(|t| t.replace('\\', "/"))
+}
+
+// Comment (decision): keep tree_find_file() exact-match for @TREE /file probes; @TREE sync picks an exact match across all trees first, else the split tree owning the deepest matching parent folder.
+/// Pick the docs/trees/*.txt file for `@TREE sync`: exact file match first, then the tree listing the deepest matching parent folder, else None.
+pub fn tree_find_sync_target_in(rel: &str, trees: &[(String, Vec<String>)], is_dir: impl Fn(&str) -> bool) -> Option<String> {
+    let target = rel.replace('\\', "/");
+    let target = target.trim_start_matches('/');
+    let target = target.strip_prefix("./").unwrap_or(target);
+    let mut best_dir: Option<(usize, String)> = None;
+    for (name, lines) in trees {
+        let paths = strip_root_prefix_paths(lines, tree_node_paths(lines), &is_dir);
+        if paths.iter().any(|(_, p)| p == target) {
+            return Some(name.replace('\\', "/"));
+        }
+        let mut dir = target.rsplit_once('/').map_or("", |(d, _)| d);
+        while !dir.is_empty() {
+            if paths.iter().any(|(_, p)| p == dir) {
+                let depth = dir.split('/').count();
+                if best_dir.as_ref().map_or(true, |(bd, _)| depth > *bd) {
+                    best_dir = Some((depth, name.replace('\\', "/")));
+                }
+                break;
+            }
+            dir = dir.rsplit_once('/').map_or("", |(d, _)| d);
+        }
+    }
+    best_dir.map(|(_, name)| name)
+}
+
+/// Find the docs/trees/*.txt file for `@TREE sync` on disk (exact file match, then deepest matching parent folder).
+pub fn tree_find_sync_target(rel: &str) -> Option<String> {
+    let trees: Vec<(String, Vec<String>)> = tree_txt_glob().into_iter().map(|t| (t.clone(), text_lines(&t))).collect();
+    tree_find_sync_target_in(rel, &trees, |d| std::path::Path::new(d).is_dir())
 }
 
 /// Build a nested tree skeleton from a code file's definitions and layered # Stage / # Step comments, ready to paste into docs/trees/*.txt.
@@ -485,5 +554,48 @@ print(json.dumps({
         for k in want.as_object().unwrap().keys() {
             assert_eq!(got[k], want[k], "field {}", k);
         }
+    }
+
+    #[test]
+    fn tree_find_sync_target_prefers_exact_then_deepest_folder() {
+        let trees = vec![
+            (
+                "docs/trees/tree_master.txt".to_string(),
+                vec![
+                    "/fake_root_no_dir".to_string(),
+                    format!("    {T_MID}/workers"),
+                    format!("        {T_END}runner.py (Main runner)"),
+                ],
+            ),
+            (
+                "docs/trees/tree_etl.txt".to_string(),
+                vec![
+                    "/fake_root_no_dir".to_string(),
+                    format!("    {T_MID}/workers"),
+                    format!("        {T_MID}/etl"),
+                    format!("            {T_END}export_cli.py (CLI)"),
+                ],
+            ),
+        ];
+        assert_eq!(
+            tree_find_sync_target_in("workers/runner.py", &trees, |_| false).as_deref(),
+            Some("docs/trees/tree_master.txt")
+        );
+        assert_eq!(
+            tree_find_sync_target_in("workers/etl/export_cli.py", &trees, |_| false).as_deref(),
+            Some("docs/trees/tree_etl.txt")
+        );
+        assert_eq!(
+            tree_find_sync_target_in(r"workers\etl\new_test.py", &trees, |_| false).as_deref(),
+            Some("docs/trees/tree_etl.txt")
+        );
+        assert_eq!(
+            tree_find_sync_target_in("workers/other.py", &trees, |_| false).as_deref(),
+            Some("docs/trees/tree_master.txt")
+        );
+        assert_eq!(
+            tree_find_sync_target_in("untracked/new.py", &trees, |_| false),
+            None
+        );
     }
 }

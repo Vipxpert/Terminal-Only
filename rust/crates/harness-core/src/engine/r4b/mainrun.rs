@@ -303,7 +303,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());
     *RUN_WORKSPACE.lock().unwrap() = abspath(".");
-    resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
+    resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
     // Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
     if agent_mode() && !t(&p, "session") && !t(&p, "side") {
         let hid = host_session_id();
@@ -428,7 +428,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         }
         raw_txt = txt;
         p = Value::Object(parse_payload(&raw_txt));
-        resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
+        resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
         name_session(&p);
         if !confirm_tree_prune(&mut p, &raw_txt) {
             return footer(&state);

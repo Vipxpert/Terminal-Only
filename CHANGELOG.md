@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(tree): scope `TREE SYNC PENDING` symbol and anchor checks strictly to the edited file's own branch(es) and strip parenthesized descriptions from def heads in `r1/fileops.rs` (clearing prose/sibling false positives such as `-Reset` and `-Loop`), and route bare `@TREE sync` `auto_tree` lookups in `r4b/mainrun.rs` via `r1/tree.rs::tree_find_sync_target()` (exact match first, then deepest matching parent folder across split trees, handling unstripped root prefixes).
+
 - fix(desk): use `desk_tab_alive()` instead of `pid_alive()` during `desk_open()` restart/open waits (`r2/deskopen.rs`) so Antigravity's Windows sandbox recognizes restarted host tabs via their heartbeat, and report whether a still-stale tab is busy with a running item or stuck on a specific stamp mismatch (`desk_running_label()`, `stale_desk_message()`).
 
 - feat(git): support `@GIT_PUSH <branch>` for this project's active trust checkpoint `base_branch` (such as a swarm integration branch checked out nowhere) in `r1/repo_ops.rs` (`parse_push_target()`, `is_checkpoint_base_push()`) and route it from trusted auto-shell to the desk tab in `r4b/mainrun.rs` for user confirmation; never forced, never protected.
