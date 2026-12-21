@@ -76,7 +76,7 @@
                         └── write_load_redact_off_and_owner_filter() (L340-L369)
                 └── /engine
                     ├── /r4b
-                        └── merges.rs
+                        ├── merges.rs
                             ├── parse_notes_text() (L16-L36)
                             ├── note_num() (L38-L40)
                             ├── merge_notes_text() (L43-L89)
@@ -96,6 +96,37 @@
                             ├── ensure_merge_drivers() (L372-L397)
                             └── tests() (L400-L426)
                                 └── merges() (L404-L425)
+                        └── mainrun.rs
+                            ├── session_of() (L18-L20)
+                            ├── trusted_merge_clean() (L32-L35)
+                            ├── has() (L42-L44)
+                            ├── t() (L46-L48)
+                            ├── arr() (L50-L52)
+                            ├── opt_str() (L54-L56)
+                            ├── seen() (L58-L60)
+                            ├── footer() (L63-L66)
+                            ├── main() (L70-L78)
+                            ├── install_step_cli() (L81-L112)
+                            ├── main_run() (L114-L260)
+                            ├── local_hms() (L262-L265)
+                            ├── mark() (L267-L269)
+                            ├── script_run() (L272-L462)
+                            ├── print_replay_output() (L464-L468)
+                            ├── script_number() (L473-L577)
+                            ├── script_body() (L580-L831)
+                            ├── script_reads() (L834-L923)
+                            ├── footer_profile_text() (L926-L930)
+                            ├── process_started() (L934-L953)
+                                ├── -> FileTime (L937-L940)
+                                ├── GetCurrentProcess() (L943-L943)
+                                └── GetProcessTimes() (L944-L944)
+                            ├── process_started() (L956-L958)
+                            ├── run_timing_log() (L961-L990)
+                            ├── entry() (L993-L1007)
+                            ├── resolve_auto_tree_ops_with() (L1010-L1018)
+                            ├── sys_exit() (L1023-L1026)
+                            └── tests() (L1029-L1060)
+                                └── main_bits() (L1033-L1059)
                     ├── /r1
                         ├── git.rs
                             ├── pystr() (L25-L32)
