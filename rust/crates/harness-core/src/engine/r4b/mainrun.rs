@@ -380,40 +380,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         println!("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice in .llm_harness/git.json, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too");
         return footer(&state);
     }
-    let mut prune_hits: Vec<String> = vec![];
-    for op in arr(&p, "ops") {
-        if vget(&op, "type").as_str() == Some("tree_sync") && t(&op, "prune") {
-            let (tf, src) = (safe_rel(&py_str(vget(&op, "file")), false), safe_rel(&py_str(vget(&op, "src")), false));
-            if let (Some(tf), Some(src)) = (tf, src) {
-                if isfile(&tf) && isfile(&src) {
-                    let tl: Vec<String> = read_text(&tf).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
-                    let cl: Vec<String> = read_text(&src).unwrap_or_default().split('\n').map(|s| s.to_string()).collect();
-                    let (_, _, _, unm, e) = tree_sync_branch(&tl, &src, &cl, true, None);
-                    if e.is_none() && !unm.is_empty() {
-                        prune_hits.extend(unm);
-                    }
-                }
-            }
-        }
-    }
-    if !prune_hits.is_empty() {
-        println!("\n=== TREE PRUNE CONFIRMATION ({} node(s) to delete) ===", prune_hits.len());
-        for u in &prune_hits {
-            println!("  {u}");
-        }
-        if agent_mode() {
-            if desk_send(&mut p, &raw_txt) {
-                return footer(&state);
-            }
-            println!("  [REFUSED] @TREE sync | prune deletes {} unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run.", prune_hits.len());
-            return footer(&state);
-        } else if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
-            let ans = ask_line(&format!("Delete these {} unmatched tree node(s)? [y/N]: ", prune_hits.len())).unwrap_or_default();
-            if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
-                println!("  [CANCELLED] tree prune cancelled; nothing was deleted.");
-                return footer(&state);
-            }
-        }
+    if !confirm_tree_prune(&mut p, &raw_txt) {
+        return footer(&state);
     }
     // Comment (decision): the owner wanted a trusted chat to show a script in the desk tab too when they ask for it (2026-12-10); @DESK in the script sends it there whatever the trust, and without a desk nothing of it runs, since the user asked to see it first
     if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
@@ -456,6 +424,9 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         p = Value::Object(parse_payload(&raw_txt));
         resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
         name_session(&p);
+        if !confirm_tree_prune(&mut p, &raw_txt) {
+            return footer(&state);
+        }
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
     script_number(p, raw_txt, shell, state, trusted, t_start)
@@ -1017,6 +988,65 @@ fn resolve_auto_tree_ops_with(p: &mut Value, find: &dyn Fn(&str) -> Option<Strin
     }
 }
 
+fn collect_tree_prune_hits_with(
+    p: &Value,
+    exists: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&str) -> String,
+    sync: &dyn Fn(&[String], &str, &[String]) -> Option<Vec<String>>,
+) -> Vec<String> {
+    let mut prune_hits: Vec<String> = vec![];
+    for op in arr(p, "ops") {
+        if vget(&op, "type").as_str() == Some("tree_sync") && t(&op, "prune") {
+            let (tf, src) = (safe_rel(&py_str(vget(&op, "file")), false), safe_rel(&py_str(vget(&op, "src")), false));
+            if let (Some(tf), Some(src)) = (tf, src) {
+                if exists(&tf) && exists(&src) {
+                    let tl: Vec<String> = read(&tf).split('\n').map(|s| s.to_string()).collect();
+                    let cl: Vec<String> = read(&src).split('\n').map(|s| s.to_string()).collect();
+                    if let Some(unm) = sync(&tl, &src, &cl) {
+                        if !unm.is_empty() {
+                            prune_hits.extend(unm);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    prune_hits
+}
+
+// Comment (order): @REDO re-parses the saved script after the initial prune check, so run the same confirmation gate after expand_redo, resolve_auto_tree_ops_with and name_session so @REDO cannot bypass @TREE sync | prune confirmation.
+fn confirm_tree_prune(p: &mut Value, raw_txt: &str) -> bool {
+    let prune_hits = collect_tree_prune_hits_with(
+        p,
+        &|rel| isfile(rel),
+        &|rel| read_text(rel).unwrap_or_default(),
+        &|tl, src, cl| {
+            let (_, _, _, unm, e) = tree_sync_branch(tl, src, cl, true, None);
+            if e.is_none() { Some(unm) } else { None }
+        },
+    );
+    if !prune_hits.is_empty() {
+        println!("\n=== TREE PRUNE CONFIRMATION ({} node(s) to delete) ===", prune_hits.len());
+        for u in &prune_hits {
+            println!("  {u}");
+        }
+        if agent_mode() {
+            if desk_send(p, raw_txt) {
+                return false;
+            }
+            println!("  [REFUSED] @TREE sync | prune deletes {} unmatched tree node(s) and requires user confirmation at the desk tab or terminal. Nothing was run.", prune_hits.len());
+            return false;
+        } else if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+            let ans = ask_line(&format!("Delete these {} unmatched tree node(s)? [y/N]: ", prune_hits.len())).unwrap_or_default();
+            if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
+                println!("  [CANCELLED] tree prune cancelled; nothing was deleted.");
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1056,5 +1086,21 @@ mod tests {
         let mut p5 = json!({});
         resolve_auto_tree_ops_with(&mut p5, &|_| None);
         assert!(p5.get("ops").is_none());
+        let p_prune = json!({
+            "ops": [
+                {"type": "tree_sync", "prune": true, "file": "docs/trees/tree_master.txt", "src": "a.rs"},
+                {"type": "tree_sync", "prune": false, "file": "docs/trees/tree_master.txt", "src": "b.rs"},
+                {"type": "tree_sync", "prune": true, "file": "", "src": "c.rs"}
+            ]
+        });
+        let hits = collect_tree_prune_hits_with(
+            &p_prune,
+            &|_| true,
+            &|_| String::new(),
+            &|_, src, _| if src == "a.rs" { Some(vec!["stale_fn".into()]) } else { Some(vec!["should_skip".into()]) },
+        );
+        assert_eq!(hits, vec!["stale_fn".to_string()]);
+        let hits_err = collect_tree_prune_hits_with(&p_prune, &|_| true, &|_| String::new(), &|_, _, _| None);
+        assert!(hits_err.is_empty());
     }
 }
