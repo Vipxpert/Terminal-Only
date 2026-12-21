@@ -303,13 +303,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());
     *RUN_WORKSPACE.lock().unwrap() = abspath(".");
-    if let Some(ops) = p["ops"].as_array_mut() {
-        for op in ops.iter_mut() {
-            if vget(op, "type").as_str() == Some("tree_sync") && truthy(vget(op, "auto_tree")) && !truthy(vget(op, "file")) {
-                op["file"] = json!(tree_find_file(&py_str(vget(op, "src"))).unwrap_or_else(|| "docs/trees/tree_master.txt".into()));
-            }
-        }
-    }
+    resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
     // Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
     if agent_mode() && !t(&p, "session") && !t(&p, "side") {
         let hid = host_session_id();
@@ -460,6 +454,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         }
         raw_txt = txt;
         p = Value::Object(parse_payload(&raw_txt));
+        resolve_auto_tree_ops_with(&mut p, &|s| tree_find_file(s));
         name_session(&p);
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
@@ -1011,6 +1006,17 @@ pub fn entry() -> i32 {
     code
 }
 
+// Comment (order): @REDO re-parses the saved script after the initial auto_tree pass, so run the same resolver again after expand_redo to fill op["file"] instead of refusing empty paths as '/'.
+fn resolve_auto_tree_ops_with(p: &mut Value, find: &dyn Fn(&str) -> Option<String>) {
+    if let Some(ops) = p.get_mut("ops").and_then(Value::as_array_mut) {
+        for op in ops.iter_mut() {
+            if vget(op, "type").as_str() == Some("tree_sync") && truthy(vget(op, "auto_tree")) && !truthy(vget(op, "file")) {
+                op["file"] = json!(find(&py_str(vget(op, "src"))).filter(|s| !s.is_empty()).unwrap_or_else(|| "docs/trees/tree_master.txt".into()));
+            }
+        }
+    }
+}
+
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1035,5 +1041,20 @@ mod tests {
             assert_eq!(run_timing_log(Some(&m), Some(105.0)), None);
         }
         assert!(has(&["x".to_string(), "--menu".into()], "--menu") && !has(&["--menu".to_string()], "--menu"));
+        let mut p1 = json!({"ops": [{"type": "tree_sync", "auto_tree": true, "file": "", "src": "a.rs"}]});
+        resolve_auto_tree_ops_with(&mut p1, &|_| None);
+        assert_eq!(p1["ops"][0]["file"], "docs/trees/tree_master.txt");
+        let mut p2 = json!({"ops": [{"type": "tree_sync", "auto_tree": true, "file": "", "src": "a.rs"}]});
+        resolve_auto_tree_ops_with(&mut p2, &|_| Some(String::new()));
+        assert_eq!(p2["ops"][0]["file"], "docs/trees/tree_master.txt");
+        let mut p3 = json!({"ops": [{"type": "tree_sync", "auto_tree": true, "file": "", "src": "a.rs"}]});
+        resolve_auto_tree_ops_with(&mut p3, &|_| Some("docs/trees/custom.txt".into()));
+        assert_eq!(p3["ops"][0]["file"], "docs/trees/custom.txt");
+        let mut p4 = json!({"ops": [{"type": "tree_sync", "auto_tree": true, "file": "docs/trees/keep.txt", "src": "a.rs"}]});
+        resolve_auto_tree_ops_with(&mut p4, &|_| Some("docs/trees/custom.txt".into()));
+        assert_eq!(p4["ops"][0]["file"], "docs/trees/keep.txt");
+        let mut p5 = json!({});
+        resolve_auto_tree_ops_with(&mut p5, &|_| None);
+        assert!(p5.get("ops").is_none());
     }
 }
