@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/enforce.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/enforce.rs
 // harness.py 15430-15730: holding a locked session until its wait is met (typed BREAK at the console), the brake, --release / --unbrake, the auto line's markers, and the check gate (content fingerprint, check_exempt, commit_check_problem, check_evidence, evidence_text).
 
 use super::stubs::*;
@@ -365,13 +365,14 @@ pub fn content_fingerprint() -> Option<String> {
     let mut excl = vec![":(exclude).llm_harness".to_string()];
     excl.extend(exempt_globs(&git_policy()).iter().map(|gl| format!(":(exclude,glob){gl}")));
     makedirs(&hd);
+    // Comment (workaround): run_timeout inherits stderr unless redirected, so 'git add -A' on Windows leaked 'LF will be replaced by CRLF' ahead of the held harness header in agent mode (2026-12-21).
     let mut add = Command::new("git");
-    add.args(["add", "-A", "--", "."]).args(&excl).env("GIT_INDEX_FILE", &index).stdin(Stdio::null());
+    add.args(["add", "-A", "--", "."]).args(&excl).env("GIT_INDEX_FILE", &index).stdin(Stdio::null()).stderr(Stdio::null());
     if !run_timeout(&mut add, 120.0).map(|(s, _)| s.success()).unwrap_or(false) {
         return None;
     }
     let mut wt = Command::new("git");
-    wt.args(["write-tree"]).env("GIT_INDEX_FILE", &index).stdin(Stdio::null());
+    wt.args(["write-tree"]).env("GIT_INDEX_FILE", &index).stdin(Stdio::null()).stderr(Stdio::null());
     let (st, out) = run_timeout(&mut wt, 60.0)?;
     if !st.success() {
         return None;
