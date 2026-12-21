@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/swarm.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/swarm.rs
 // harness.py 9439-9706: the swarm roster path, stopping a worker, the gate and worktree for a new worker, lean host flags, and opening tabs and watchers on Windows.
 
 use super::deskalert::no_real_tabs;
@@ -63,8 +63,11 @@ pub fn swarm_gate(reg: &Value, me: &str, host: &str, paths: &[String]) -> Option
     }
     let roster = load_json(Path::new(&swarm_path()), json!({}));
     let live: Vec<String> = roster.as_object().map(|o| o.iter().filter(|(_, w)| vget(w, "leader").as_str() == Some(me) && vget(w, "state").as_str() == Some("running") && pid_alive(py_int(vget(w, "pid")))).map(|(n, _)| n.clone()).collect()).unwrap_or_default();
-    if live.len() as i64 >= super::delegate::SWARM_CAP {
-        return Some(format!("this leader already runs {} workers ({}), the most at a time for now; close one with @SESSION_END <worker> first", live.len(), live.join(", ")));
+    // Comment (decision): owner 2026-12-19 (docs/plan.md decision 3): the hardcoded cap of 2 workers is dropped; when an approved team proposal exists for this leader, its member count sets the limit
+    if let Some(limit) = super::team::team_approved_limit(me) {
+        if live.len() >= limit {
+            return Some(format!("this leader already runs {} worker(s) ({}), matching the approved team size ({limit}); close one with @SESSION_END <worker> or update the team proposal first", live.len(), live.join(", ")));
+        }
     }
     // Comment (decision): owner 2026-12-12: only a session with the leader role opens swarm workers
     if !session_roles(vget(reg, me), Some(reg), Some(me)).iter().any(|r| r == "leader") {
