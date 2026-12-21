@@ -326,6 +326,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     let mut state = load_state();
     // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
     review_wait();
+    *START_BRANCH.lock().unwrap() = if g(&MODE) == "git" { run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1 } else { String::new() };
     let session = session_of(&p);
     let trusted = trust_for(&session);
     *TRUSTED.lock().unwrap() = trusted.clone();
@@ -404,7 +405,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             vget(op, "kind").as_str() == Some("push")
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
-    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
+    let team_approve = crate::engine::r2::team::team_has_approve(&p);
+    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
         return footer(&state);
     }
     if agent_mode() && t(&p, "desk") {
@@ -615,6 +617,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
     if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
     if t(&p, "attach") { attach_directive(&p); }
     if t(&p, "inspect") { inspect_directive(&p); }
@@ -854,6 +857,15 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     }
     ensure_merge_drivers();
     auto_commit_memory(&p);
+    auto_commit_shared(&p, FAIL_KINDS.lock().unwrap().is_empty());
+    let sb = START_BRANCH.lock().unwrap().clone();
+    let self_switched = arr(&p, "git").iter().any(|op| matches!(vget(op, "kind").as_str(), Some("branch" | "worktree")));
+    if g(&MODE) == "git" && !sb.is_empty() && !self_switched {
+        let eb = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+        if !eb.is_empty() && eb != sb {
+            println!("\n  [CHECKPOINT UPDATED] checkout moved from {sb} to {eb} during this run (for example, a --trust review completed concurrently)");
+        }
+    }
     save_state(&state)?;
     let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
     save_run(&p, &raw_txt, &body);
@@ -1050,6 +1062,9 @@ fn confirm_tree_prune(p: &mut Value, raw_txt: &str) -> bool {
     }
     true
 }
+
+/// Branch checked out when the script started (after review_wait), used to report concurrent review rollovers.
+static START_BRANCH: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/mod.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/mod.rs
 //! harness.py lines 6634-13263 (hold_max_s ... up to swarm_launch), ported by worker port-r2.
 //!
 //! Module globals Python reassigns at run time, first assigned in this range:
@@ -76,6 +76,8 @@ pub mod delegate;
 pub use delegate::*;
 pub mod swarm;
 pub use swarm::*;
+pub mod team;
+pub use team::*;
 pub mod swarmwatch;
 pub use swarmwatch::*;
 pub mod desk;

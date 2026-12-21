@@ -6,6 +6,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 - fix(tree): scope `TREE SYNC PENDING` symbol and anchor checks strictly to the edited file's own branch(es) and strip parenthesized descriptions from def heads in `r1/fileops.rs` (clearing prose/sibling false positives such as `-Reset` and `-Loop`), and route bare `@TREE sync` `auto_tree` lookups in `r4b/mainrun.rs` via `r1/tree.rs::tree_find_sync_target()` (exact match first, then deepest matching parent folder across split trees, handling unstripped root prefixes).
 
+- feat(team): wire `@TEAM [list | show | eval | propose | drop | swap | approve]` in `r1/payload.rs`, `r2/team.rs`, and `r4b/mainrun.rs` (routing `approve` through the desk tab in auto-shell and `[y/N]` in manual terminal, N031) and add upfront solo-vs-team evaluation guidance to `[leader]` in `workflow_commands.txt`.
+
+- feat(team): add `r2/team.rs` with upfront solo-vs-team requirement evaluation (`evaluate_requirement()`), reusable idle-chat discovery (`find_reusable_chats()`), single `team.json` proposal record (`drop_team_member()`, `swap_team_member_mode()`, `approve_team_proposal()`), and text preview (`format_team_preview()`); drop the hardcoded `SWARM_CAP = 2` in `r2/swarm.rs::swarm_gate()` in favor of `team_approved_limit()` (docs/plan.md decision 3).
+
+- feat(scopes): auto-commit cleanly edited shared project-wide files (`git.json` `shared_files`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) and release their bare scope claims right after in `r2/scopes.rs::auto_commit_shared()`.
+
+- fix(engine): record the checkout branch after `review_wait()` and emit `[CHECKPOINT UPDATED]` in `r4b/mainrun.rs` when a concurrent `--trust review` moves the branch during a run.
+
 - fix(checks): prefer `python` over `python3` on Windows, skip Microsoft Store `WindowsApps` alias stubs (`is_win_store_python_stub()`, `find_syntax_python()`), treat exit `9009` as `UNCHECKED`, and fall back to `stderr` in `r1/checks.rs::check_files()` so valid `.py` edits are not falsely rolled back with `SYNTAX ERROR -> restored ()`.
 
 - fix(verdicts): format confirmed verdict dates in local time (`engine::common::localtime` + `strftime`) instead of UTC in `r1/verdicts.rs::verdict_provenance()`.

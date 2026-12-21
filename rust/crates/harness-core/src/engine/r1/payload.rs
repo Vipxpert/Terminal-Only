@@ -14,7 +14,7 @@ pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
-    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
+    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -589,6 +589,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "UNCLAIM" => {
                 p.insert("unclaim".into(), json!(arg));
             }
+            "TEAM" => {
+                push(&mut p, "team", json!(if arg.is_empty() { "list" } else { &arg }));
+            }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
                 let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string()).to_lowercase();
@@ -781,16 +784,17 @@ mod tests {
         if let Some(Value::Array(a)) = got.get_mut("seen") {
             a.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
         }
-        // Comment (decision): harness.py is frozen (N035); @GIT_COMPARE and @GIT_CONFLICTS exist in Rust only, so verify those additions explicitly and normalize them before checking parity against Python.
+        // Comment (decision): harness.py is frozen (N035); @GIT_COMPARE, @GIT_CONFLICTS, and @TEAM exist in Rust only, so verify those additions explicitly and normalize them before checking parity against Python.
         assert_eq!(got.get("git_compare"), Some(&json!([])));
         assert_eq!(got.get("git_conflicts"), Some(&json!(false)));
+        assert_eq!(got.get("team"), None);
         if let Some(m) = got.as_object_mut() {
             m.remove("git_compare");
             m.remove("git_conflicts");
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "");
                     }
                 }
             }
