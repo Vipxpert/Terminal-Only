@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/run.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/run.rs
 //! harness.py L4549-4830 (Stage: Running commands): the git-write guard, stopping a command's process tree, the run banner, the source-write guard and run_command.
 
 use super::consts::*;
@@ -29,6 +29,8 @@ static STASH_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s+(?:li
 static TAG_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:$|[;&|)]|-l\b|--list\b|-n\d*\b|--contains\b|--points-at\b|--merged\b|--no-merged\b|--sort\b)").unwrap());
 static WORKTREE_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s+list\b").unwrap());
 static SYMREF_WRITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+\S+\s+\S").unwrap());
+// Comment (decision): regex \b treats '-' as a boundary, so 'merge\b' wrongly blocked read-only merge-base and merge-tree (dry-run object-store trial).
+static MERGE_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^-(?:base|tree)\b").unwrap());
 
 fn git_write_follow(c: &Captures, cmd: &str) -> bool {
     let sub = c.get(3).unwrap();
@@ -38,6 +40,7 @@ fn git_write_follow(c: &Captures, cmd: &str) -> bool {
         "tag" => !TAG_READ.is_match(rest),
         "worktree" => !WORKTREE_READ.is_match(rest),
         "symbolic-ref" => SYMREF_WRITE.is_match(rest),
+        "merge" => !MERGE_READ.is_match(rest),
         _ => true,
     }
 }

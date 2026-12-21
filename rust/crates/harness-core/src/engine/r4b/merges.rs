@@ -217,7 +217,115 @@ pub fn merge_tree_hashes_text(base: &str, ours: &str, theirs: &str) -> Result<St
     Ok(dumps(&json!({"nodes": merged}), Some(1), true))
 }
 
-/// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes> <base> <ours> <theirs>. Returns the exit code.
+fn parse_bullet_entries(lines: &[&str]) -> Option<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    let mut cur: Vec<&str> = vec![];
+    for ln in lines {
+        if ln.trim().is_empty() {
+            if !cur.is_empty() {
+                out.push(cur.join("\n"));
+                cur.clear();
+            }
+        } else if ln.starts_with("- ") || ln.starts_with("* ") {
+            if !cur.is_empty() {
+                out.push(cur.join("\n"));
+                cur.clear();
+            }
+            cur.push(*ln);
+        } else if (ln.starts_with(' ') || ln.starts_with('\t')) && !cur.is_empty() {
+            cur.push(*ln);
+        } else {
+            return None;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.join("\n"));
+    }
+    Some(out)
+}
+
+fn merge_bullet_lists(base: &[String], ours: &[String], theirs: &[String]) -> Vec<String> {
+    use std::collections::HashSet;
+    let b_set: HashSet<&str> = base.iter().map(String::as_str).collect();
+    let o_set: HashSet<&str> = ours.iter().map(String::as_str).collect();
+    let t_set: HashSet<&str> = theirs.iter().map(String::as_str).collect();
+    let mut out: Vec<String> = vec![];
+    let mut seen: HashSet<&str> = HashSet::new();
+    for e in ours {
+        if !b_set.contains(e.as_str()) && seen.insert(e.as_str()) {
+            out.push(e.clone());
+        }
+    }
+    for e in theirs {
+        if !b_set.contains(e.as_str()) && !o_set.contains(e.as_str()) && seen.insert(e.as_str()) {
+            out.push(e.clone());
+        }
+    }
+    for e in ours {
+        if b_set.contains(e.as_str()) && t_set.contains(e.as_str()) && seen.insert(e.as_str()) {
+            out.push(e.clone());
+        }
+    }
+    out
+}
+
+fn split_unreleased(text: &str) -> Result<(String, Vec<String>, String), String> {
+    let lines: Vec<&str> = splitlines(text);
+    if lines.iter().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+        return Err("conflict markers present in CHANGELOG.md".to_string());
+    }
+    let Some(u_idx) = lines.iter().position(|l| l.trim() == "## Unreleased") else {
+        return Err("CHANGELOG.md has no '## Unreleased' section".to_string());
+    };
+    let mut end_idx = lines.len();
+    for (i, l) in lines.iter().enumerate().skip(u_idx + 1) {
+        if l.starts_with("## ") {
+            end_idx = i;
+            break;
+        }
+    }
+    let head = lines[..=u_idx].join("\n");
+    let body = parse_bullet_entries(&lines[u_idx + 1..end_idx])
+        .ok_or_else(|| "unrecognized non-bullet line under '## Unreleased'".to_string())?;
+    let tail = lines[end_idx..].join("\n");
+    Ok((head, body, tail))
+}
+
+/// Three-way merge of CHANGELOG.md entries under `## Unreleased`; falls back to Err if both sides edit outside it.
+pub fn merge_changelog_text(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let (b_head, b_entries, b_tail) = if base.trim().is_empty() {
+        (String::new(), vec![], String::new())
+    } else {
+        split_unreleased(base)?
+    };
+    let (o_head, o_entries, o_tail) = split_unreleased(ours)?;
+    let (t_head, t_entries, t_tail) = split_unreleased(theirs)?;
+    let head = if o_head == t_head || t_head == b_head {
+        o_head
+    } else if o_head == b_head {
+        t_head
+    } else {
+        return Err("both sides modified CHANGELOG.md header above '## Unreleased'".to_string());
+    };
+    let tail = if o_tail == t_tail || t_tail == b_tail {
+        o_tail
+    } else if o_tail == b_tail {
+        t_tail
+    } else {
+        return Err("both sides modified CHANGELOG.md sections below '## Unreleased'".to_string());
+    };
+    let merged = merge_bullet_lists(&b_entries, &o_entries, &t_entries);
+    let mut parts = vec![head];
+    if !merged.is_empty() {
+        parts.push(merged.join("\n\n"));
+    }
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    Ok(parts.join("\n\n") + "\n")
+}
+
+/// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes|changelog> <base> <ours> <theirs>. Returns the exit code.
 // Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
 pub fn merge_memory_cli(args: &[String]) -> i32 {
     let run = || -> Result<(), String> {
@@ -238,6 +346,7 @@ pub fn merge_memory_cli(args: &[String]) -> i32 {
             "verdicts" => merge_verdicts_text,
             "tokens" => merge_tokens_text,
             "treehashes" => merge_tree_hashes_text,
+            "changelog" => merge_changelog_text,
             _ => return Err(format!("'{kind}'")),
         };
         let merged = f(&texts[0], &texts[1], &texts[2])?;
@@ -252,7 +361,7 @@ pub fn merge_memory_cli(args: &[String]) -> i32 {
     }
 }
 
-pub const MERGE_DRIVERS: &[(&str, &str)] = &[("llm-harness-notes", "notes"), ("llm-harness-verdicts", "verdicts"), ("llm-harness-tokens", "tokens"), ("llm-harness-treehashes", "treehashes")];
+pub const MERGE_DRIVERS: &[(&str, &str)] = &[("llm-harness-notes", "notes"), ("llm-harness-verdicts", "verdicts"), ("llm-harness-tokens", "tokens"), ("llm-harness-treehashes", "treehashes"), ("llm-harness-changelog", "changelog")];
 
 /// True when .gitattributes names the harness's merge drivers.
 pub fn has_merge_rules() -> bool {
@@ -305,6 +414,13 @@ mod tests {
         assert!(merge_verdicts_text("", "[]", "").is_err());
         let th: Value = serde_json::from_str(&merge_tree_hashes_text("", r#"{"nodes": {"x": {"time": 2}, "y": {"time": 1}}}"#, r#"{"nodes": {"x": {"time": 1}, "y": {"time": 3}, "z": {}}}"#).unwrap()).unwrap();
         assert_eq!(th, json!({"nodes": {"x": {"time": 2}, "y": {"time": 3}, "z": {}}}));
+        let cl_b = "# Changelog\n\n## Unreleased\n\n- fix(a): old\n\n## 1.0\n\n- init\n";
+        let cl_o = "# Changelog\n\n## Unreleased\n\n- feat(o): ours\n\n- fix(a): old\n\n## 1.0\n\n- init\n";
+        let cl_t = "# Changelog\n\n## Unreleased\n\n- fix(t): theirs\n\n- fix(a): old\n\n## 1.0\n\n- init\n";
+        let cl_m = merge_changelog_text(cl_b, cl_o, cl_t).unwrap();
+        assert_eq!(cl_m, "# Changelog\n\n## Unreleased\n\n- feat(o): ours\n\n- fix(t): theirs\n\n- fix(a): old\n\n## 1.0\n\n- init\n");
+        assert!(merge_changelog_text(cl_b, &cl_o.replace("## 1.0", "## 1.1"), &cl_t.replace("## 1.0", "## 1.2")).is_err());
+        assert!(merge_changelog_text(cl_b, "<<<<<<< HEAD\n## Unreleased\n", cl_t).is_err());
         assert_eq!(merge_memory_cli(&["notes".to_string()]), 1);
     }
 }

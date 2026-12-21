@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/payload.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/payload.rs
 //! harness.py L903- (Stage: Payload parser): the directive list, the debug ledger skeleton and parse_payload, the one state
 //! machine that turns a script into P (a dict, here a JSON object; tuples are arrays and the 'seen' set an array).
 
@@ -624,8 +624,18 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 push(&mut p, "git", json!({"kind": "tag", "name": name.trim(), "msg": msg.trim()}));
             }
             "GIT_PUSH" => push(&mut p, "git", json!({"kind": "push", "what": arg})),
-            "GIT_PULL" => push(&mut p, "git", json!({"kind": "pull", "arg": arg})),
-            "GIT_MERGE" => push(&mut p, "git", json!({"kind": "merge", "arg": arg})),
+            "GIT_PULL" => {
+                let after_run = truthy(&p["runs"]);
+                let after_edit = truthy(&p["ops"]);
+                let after_commit = p.get("git").and_then(Value::as_array).map_or(false, |a| a.iter().any(|g| g.get("kind").and_then(Value::as_str) == Some("commit")));
+                push(&mut p, "git", json!({"kind": "pull", "arg": arg, "after_run": after_run, "after_edit": after_edit, "after_commit": after_commit}));
+            }
+            "GIT_MERGE" => {
+                let after_run = truthy(&p["runs"]);
+                let after_edit = truthy(&p["ops"]);
+                let after_commit = p.get("git").and_then(Value::as_array).map_or(false, |a| a.iter().any(|g| g.get("kind").and_then(Value::as_str) == Some("commit")));
+                push(&mut p, "git", json!({"kind": "merge", "arg": arg, "after_run": after_run, "after_edit": after_edit, "after_commit": after_commit}));
+            }
             "GIT_PICK" => {
                 let m = GIT_PICK_RE.captures(&arg);
                 let commits: Vec<String> = m.as_ref().map_or(Vec::new(), |c| c[1].split_whitespace().map(String::from).collect());

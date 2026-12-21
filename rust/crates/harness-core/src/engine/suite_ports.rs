@@ -242,10 +242,12 @@ fn git_write_re() {
     let refused = [
         "git tag v1.0", "git tag -a v1.0 -m x", "git tag -d v1.0", "git commit -m x", "git push origin main", "git checkout main", "git worktree remove --force x", "git update-ref -d HEAD", "git symbolic-ref HEAD refs/heads/x", "git filter-branch -f",
         "git -C . reset --hard", "git -c commit.gpgsign=false commit -m x", "git --git-dir=.git --work-tree=. checkout main", "git --no-pager -C sub push", r#"git -C "a b" stash"#, "/usr/bin/git push", r#""C:\Program Files\Git\bin\git.exe" commit -m x"#, r"C:\Git\cmd\git.exe -C . rebase main", "echo x && git -C . clean -fd",
+        "git merge foo", "git merge --abort", "git merge --no-edit origin/main", "git merge-base HEAD main; git push",
     ];
     let allowed = [
         "git tag", "git tag -l", "git tag --list", "git tag -n", "git tag -n1 --list", "git tag -n5", "git tag --contains abc123", "git status", "git log --oneline", "git worktree list", "git symbolic-ref HEAD",
         "git -C . status", "git -c color.ui=never log --oneline", "git -C sub tag -l", "/usr/bin/git diff", "python3 legit.py commit",
+        "git merge-base HEAD main", "git merge-base --is-ancestor HEAD main", "git merge-tree --write-tree HEAD main",
     ];
     let wrongly_allowed: Vec<_> = refused.iter().filter(|c| !git_write_search(c)).collect();
     let wrongly_refused: Vec<_> = allowed.iter().filter(|c| git_write_search(c)).collect();

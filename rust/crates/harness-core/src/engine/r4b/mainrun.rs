@@ -678,14 +678,11 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         if t(&p, "git") {
             let is_repo = |op: &Value| REPO_KINDS.contains(&kind(op).as_str()) || kind(op) == "remote";
             let mut repo_ops: Vec<Value> = gits.iter().filter(|op| is_repo(op)).cloned().collect();
-            // Comment (order): repository actions ran before the script's edits, so a conflict could not be resolved with @HUNK and continued in one script: the continue was refused for the markers the same script's hunks were about to remove, and the hunks were skipped with it (2026-12-07); a --continue now waits for the edits
-            let finish: Vec<Value> = if t(&p, "ops") { repo_ops.iter().filter(|op| ["pull", "merge"].contains(&kind(op).as_str()) && argl(op).trim() == "--continue").cloned().collect() } else { vec![] };
-            repo_ops.retain(|op| !finish.contains(op));
-            p["finish_git"] = json!(finish);
             // Comment (decision): a commit always ran before the script's edits, so a chat needed one script for the edits and checks and another just to commit; a @GIT_COMMIT written after an @RUN now waits for the edits and the runs and commits only when all of them passed
             // Comment (order): a @GIT_FOLD ran at once while the @GIT_COMMIT blocks re-slicing it waited for the runs, so the fold found its paths missing and was undone (2026-12-07); when any commit waits, the fold and every commit wait with it, in script order
             let mut gits = gits.clone();
-            if gits.iter().any(|op| kind(op) == "fold") && gits.iter().any(|op| t(op, "after_run")) {
+            let has_deferred_nonrepo = gits.iter().any(|op| !is_repo(op) && t(op, "after_run"));
+            if gits.iter().any(|op| kind(op) == "fold") && has_deferred_nonrepo {
                 for op in gits.iter_mut() {
                     if ["fold", "commit"].contains(&kind(op).as_str()) {
                         op["after_run"] = json!(true);
@@ -693,11 +690,19 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
                 }
                 p["git"] = json!(gits.clone());
             }
-            let deferred: Vec<Value> = gits.iter().filter(|op| t(op, "after_run")).cloned().collect();
+            let deferred: Vec<Value> = gits.iter().filter(|op| !is_repo(op) && t(op, "after_run")).cloned().collect();
+            // Comment (order): a @GIT_PULL / @GIT_MERGE placed after a deferred @GIT_COMMIT waits for that commit (and runs before @GIT_PUSH), while one placed after edits without a deferred commit waits for the edits in finish_git.
+            let late_repo: Vec<Value> = if deferred.is_empty() { vec![] } else { repo_ops.iter().filter(|op| ["pull", "merge"].contains(&kind(op).as_str()) && (t(op, "after_run") || t(op, "after_commit"))).cloned().collect() };
+            repo_ops.retain(|op| !late_repo.contains(op));
+            // Comment (order): repository actions ran before the script's edits, so a conflict could not be resolved with @HUNK and continued in one script: the continue was refused for the markers the same script's hunks were about to remove, and the hunks were skipped with it (2026-12-07); a --continue or edit-following pull/merge now waits for the edits
+            let finish: Vec<Value> = if t(&p, "ops") { repo_ops.iter().filter(|op| ["pull", "merge"].contains(&kind(op).as_str()) && (argl(op).trim() == "--continue" || t(op, "after_edit"))).cloned().collect() } else { vec![] };
+            repo_ops.retain(|op| !finish.contains(op));
+            p["finish_git"] = json!(finish);
             // Comment (order): owner 2026-12-15: a @GIT_PUSH after a @GIT_COMMIT that waits for the runs pushed first ('nothing to push') and the commit stayed local; the push now waits for that commit
             let late_push: Vec<Value> = if deferred.is_empty() { vec![] } else { repo_ops.iter().filter(|op| kind(op) == "push").cloned().collect() };
             repo_ops.retain(|op| !late_push.contains(op));
             p["deferred_git"] = json!(deferred);
+            p["late_repo"] = json!(late_repo);
             p["late_push"] = json!(late_push);
             let git_rest: Vec<Value> = gits.iter().filter(|op| !is_repo(op) && !t(op, "after_run")).cloned().collect();
             git_ok = if git_rest.is_empty() { true } else { run_git_ops(&git_rest) };
@@ -721,11 +726,17 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             if !files_log.is_empty() {
                 save_history(p.as_object().unwrap_or(&serde_json::Map::new()), &raw_txt, hunk_log.clone(), files_log.clone());
             }
-            if t(&p, "finish_git") && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
-                println!("\n  [SKIPPED] the --continue in this script, because an edit before it did not apply, so the conflict may still be there -> fix the edit, then send it with the --continue again.");
+            let finish_ops = arr(&p, "finish_git");
+            if !finish_ops.is_empty() && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
+                println!("\n  [SKIPPED] the pull/merge/--continue in this script, because an edit before it did not apply -> fix the edit, then send it again.");
                 git_ok = false;
-            } else if t(&p, "finish_git") {
-                git_ok = run_repo_ops(&arr(&p, "finish_git"));
+            } else if !finish_ops.is_empty() {
+                git_ok = if truthy(&trusted) && agent_mode() && finish_ops.len() == 1 && kind(&finish_ops[0]) == "pull" {
+                    let mut tr = trusted.clone();
+                    trusted_pull(&mut tr, &argl(&finish_ops[0]))
+                } else {
+                    run_repo_ops(&finish_ops)
+                };
             }
         }
     }
@@ -764,17 +775,35 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         println!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them", named.join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
     }
     let late = arr(&p, "deferred_git");
+    let late_repo = arr(&p, "late_repo");
     let run_failed = RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst);
     if !late.is_empty() && git_ok && runs_ok && !run_failed {
         if run_git_ops(&late) {
             state["committed_through"] = json!(py_int(vget(&p, "num")));
-            if t(&p, "late_push") && !run_repo_ops(&arr(&p, "late_push")) {
+            let mut repo_ok = true;
+            if !late_repo.is_empty() {
+                repo_ok = if truthy(&trusted) && agent_mode() && late_repo.len() == 1 && kind(&late_repo[0]) == "pull" {
+                    let mut tr = trusted.clone();
+                    trusted_pull(&mut tr, &argl(&late_repo[0]))
+                } else {
+                    run_repo_ops(&late_repo)
+                };
+            }
+            if !repo_ok {
+                FAIL_KINDS.lock().unwrap().insert("git".into());
+                if t(&p, "late_push") {
+                    println!("\n  [PUSH HELD] the @GIT_PUSH waits for the pull/merge before it, which did not finish, so nothing was pushed");
+                }
+            } else if t(&p, "late_push") && !run_repo_ops(&arr(&p, "late_push")) {
                 FAIL_KINDS.lock().unwrap().insert("git".into());
             }
         } else {
             FAIL_KINDS.lock().unwrap().insert("git".into());
         }
     } else if !late.is_empty() {
+        if !late_repo.is_empty() {
+            println!("\n  [REPO HELD] the @GIT_PULL/@GIT_MERGE waits for the @GIT_COMMIT before it, which did not commit, so nothing ran");
+        }
         if t(&p, "late_push") {
             println!("\n  [PUSH HELD] the @GIT_PUSH waits for the @GIT_COMMIT before it, which did not commit, so nothing was pushed");
         }
