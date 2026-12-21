@@ -163,6 +163,101 @@ pub fn sym_range(path: &str, sym: &str) -> Option<(usize, usize)> {
 }
 
 /// In a git project, commit the harness's project memory (goal, notes, verdicts, git policy) after a script changed it.
+/// Default shared project-wide files that should not sit uncommitted in one session's whole-file scope.
+/// Projects can override this list via `shared_files` in `.llm_harness/git.json`.
+pub const DEFAULT_SHARED_FILES: &[&str] = &["CHANGELOG.md", "docs/backlog.md", "docs/trees/tree_*.txt", "rust/Cargo.lock"];
+
+/// Resolve shared-file patterns from a git policy JSON object, falling back to `DEFAULT_SHARED_FILES`.
+pub fn shared_file_patterns_from(policy: &Value) -> Vec<String> {
+    if let Some(arr) = policy.get("shared_files").and_then(Value::as_array) {
+        let pats: Vec<String> = arr.iter().filter_map(|v| v.as_str()).map(|s| norm_pat(s)).filter(|s| !s.is_empty()).collect();
+        if !pats.is_empty() {
+            return pats;
+        }
+    }
+    DEFAULT_SHARED_FILES.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// True when `rel` matches any pattern in `patterns`.
+pub fn is_shared_file_with(rel: &str, patterns: &[String]) -> bool {
+    let norm = norm_pat(rel);
+    !norm.is_empty() && patterns.iter().any(|pat| path_in(&norm, pat))
+}
+
+/// True when `rel` matches this project's shared-file list (`.llm_harness/git.json` `shared_files` or defaults).
+pub fn is_shared_file(rel: &str) -> bool {
+    is_shared_file_with(rel, &shared_file_patterns_from(&git_policy()))
+}
+
+/// Auto-commit shared project-wide files edited cleanly by this script and drop bare claims on them so other sessions are unblocked.
+pub fn auto_commit_shared(p: &Value, ops_ok: bool) {
+    if g(&MODE) != "git" || !ops_ok {
+        return;
+    }
+    let pats = shared_file_patterns_from(&git_policy());
+    let mut touched: Vec<String> = Vec::new();
+    for op in vget(p, "ops").as_array().cloned().unwrap_or_default() {
+        for key in ["path", "file", "to"] {
+            let rel = norm_pat(&vtext(vget(&op, key)));
+            if !rel.is_empty() && is_shared_file_with(&rel, &pats) && !touched.contains(&rel) {
+                touched.push(rel);
+            }
+        }
+    }
+    if touched.is_empty() {
+        return;
+    }
+    let mut st_args: Vec<&str> = vec!["status", "--porcelain", "--"];
+    st_args.extend(touched.iter().map(|s| s.as_str()));
+    let (_, out, _) = run_git(&st_args);
+    let changed: Vec<String> = splitlines(&out).into_iter().filter(|l| !l.trim().is_empty()).map(|l| norm_pat(l.get(3..).unwrap_or("").trim().trim_matches('"'))).filter(|c| !c.is_empty()).collect();
+    if changed.is_empty() {
+        return;
+    }
+    let blockers = git_blockers();
+    let branch = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    let protected: Vec<String> = vget(&git_policy(), "protected").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
+    if !blockers.is_empty() || branch == "HEAD" || protected.contains(&branch) {
+        return;
+    }
+    let msg = format!("chore(shared): update {}", changed.iter().map(|c| basename(c).to_string()).collect::<Vec<_>>().join(", "));
+    let cur = CURRENT_SESSION.lock().unwrap().clone();
+    let (rc, sha) = if desk_proxy_ready(cur.as_deref()) {
+        let res = desk_proxy_call(cur.as_deref(), &json!({"kind": "git_commit", "msg": msg, "paths": changed, "add_all": false}), 60.0).unwrap_or(Value::Null);
+        let ok = truthy(&res) && truthy(vget(&res, "ok")) && py_int(vget(&res, "rc")) == 0;
+        let s = vtext(vget(&res, "sha"));
+        (if ok { 0 } else { 1 }, if s.is_empty() { run_git(&["rev-parse", "--short", "HEAD"]).1 } else { s })
+    } else {
+        let mut add: Vec<&str> = vec!["add", "--"];
+        add.extend(changed.iter().map(|s| s.as_str()));
+        run_git(&add);
+        let mut c: Vec<&str> = vec!["commit", "-m", &msg, "--"];
+        c.extend(changed.iter().map(|s| s.as_str()));
+        let (r, _, _) = run_git(&c);
+        (r, run_git(&["rev-parse", "--short", "HEAD"]).1)
+    };
+    if rc == 0 {
+        println!("\n  [SHARED COMMITTED] {sha} {msg}");
+        if let Some(me) = cur.filter(|s| !s.is_empty()) {
+            if let Ok(_lock) = crate::engine::state_lock("auto_commit_shared") {
+                let sp = sessions_path();
+                let mut reg = load_json(Path::new(&sp), json!({}));
+                if let Some(paths) = reg.get_mut(&me).and_then(|r| r.get_mut("scope")).and_then(|s| s.get_mut("paths")).and_then(Value::as_array_mut) {
+                    let before = paths.len();
+                    paths.retain(|item| {
+                        let s = vstr(item);
+                        let (base, sym, _) = scope_item(&s);
+                        !(sym.is_empty() && changed.iter().any(|c| norm_pat(&base) == *c))
+                    });
+                    if paths.len() != before {
+                        let _ = save_json(Path::new(&sp), &reg);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn auto_commit_memory(p: &Value) {
     if !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" {
         return;
@@ -384,5 +479,20 @@ mod tests {
         assert_eq!(literal_base("/docs/"), "docs");
         assert_eq!(scope_item(" /src/a.py#C.m "), ("src/a.py".into(), "C.m".into(), None));
         assert_eq!(scope_item("src depth 2"), ("src".into(), "".into(), Some(2)));
+    }
+
+    #[test]
+    fn shared_file_matching_and_override() {
+        let def = shared_file_patterns_from(&json!({}));
+        assert!(is_shared_file_with("/CHANGELOG.md", &def));
+        assert!(is_shared_file_with("docs/trees/tree_master.txt", &def));
+        assert!(is_shared_file_with("docs/backlog.md", &def));
+        assert!(is_shared_file_with("rust/Cargo.lock", &def));
+        assert!(!is_shared_file_with("rust/crates/harness-core/src/lib.rs", &def));
+
+        let custom = shared_file_patterns_from(&json!({"shared_files": ["NOTES.md", "docs/shared/*.md"]}));
+        assert!(is_shared_file_with("NOTES.md", &custom));
+        assert!(is_shared_file_with("docs/shared/a.md", &custom));
+        assert!(!is_shared_file_with("CHANGELOG.md", &custom));
     }
 }

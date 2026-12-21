@@ -326,6 +326,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     let mut state = load_state();
     // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
     review_wait();
+    *START_BRANCH.lock().unwrap() = if g(&MODE) == "git" { run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1 } else { String::new() };
     let session = session_of(&p);
     let trusted = trust_for(&session);
     *TRUSTED.lock().unwrap() = trusted.clone();
@@ -854,6 +855,15 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     }
     ensure_merge_drivers();
     auto_commit_memory(&p);
+    auto_commit_shared(&p, FAIL_KINDS.lock().unwrap().is_empty());
+    let sb = START_BRANCH.lock().unwrap().clone();
+    let self_switched = arr(&p, "git").iter().any(|op| matches!(vget(op, "kind").as_str(), Some("branch" | "worktree")));
+    if g(&MODE) == "git" && !sb.is_empty() && !self_switched {
+        let eb = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+        if !eb.is_empty() && eb != sb {
+            println!("\n  [CHECKPOINT UPDATED] checkout moved from {sb} to {eb} during this run (for example, a --trust review completed concurrently)");
+        }
+    }
     save_state(&state)?;
     let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
     save_run(&p, &raw_txt, &body);
@@ -1050,6 +1060,9 @@ fn confirm_tree_prune(p: &mut Value, raw_txt: &str) -> bool {
     }
     true
 }
+
+/// Branch checked out when the script started (after review_wait), used to report concurrent review rollovers.
+static START_BRANCH: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(scopes): auto-commit cleanly edited shared project-wide files (`git.json` `shared_files`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) and release their bare scope claims right after in `r2/scopes.rs::auto_commit_shared()`.
+
+- fix(engine): record the checkout branch after `review_wait()` and emit `[CHECKPOINT UPDATED]` in `r4b/mainrun.rs` when a concurrent `--trust review` moves the branch during a run.
+
 - fix(checks): prefer `python` over `python3` on Windows, skip Microsoft Store `WindowsApps` alias stubs (`is_win_store_python_stub()`, `find_syntax_python()`), treat exit `9009` as `UNCHECKED`, and fall back to `stderr` in `r1/checks.rs::check_files()` so valid `.py` edits are not falsely rolled back with `SYNTAX ERROR -> restored ()`.
 
 - fix(verdicts): format confirmed verdict dates in local time (`engine::common::localtime` + `strftime`) instead of UTC in `r1/verdicts.rs::verdict_provenance()`.
