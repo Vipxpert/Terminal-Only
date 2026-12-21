@@ -533,7 +533,7 @@
                                 ├── proposal_drop_swap_approve_and_preview() (L283-L309)
                                 ├── team_record_round_trips() (L312-L320)
                                 └── parse_team_cmd_variants_and_approve_detection() (L503-L524)
-                        └── swarm.rs
+                        ├── swarm.rs
                             ├── killpg() (L19-L19)
                             ├── kill() (L20-L20)
                             ├── swarm_path() (L24-L26)
@@ -557,6 +557,21 @@
                             ├── swarm_run_text() (L349-L357)
                             └── tests() (L360-L375)
                                 └── helpers() (L364-L374)
+                        └── events.rs
+                            ├── pget() (L16-L21)
+                            ├── or_empty() (L24-L26)
+                            ├── events_of() (L28-L30)
+                            ├── announce_scope_changes() (L33-L152)
+                            ├── session_branch_mismatch() (L155-L173)
+                            ├── history_files() (L175-L177)
+                            ├── uncommitted_sessions() (L180-L214)
+                            ├── foreign_uncommitted() (L217-L221)
+                            ├── own_uncommitted() (L224-L235)
+                            ├── format_incoming_message_req() (L239-L266)
+                            ├── log_event() (L268-L297)
+                            └── tests() (L300-L330)
+                                ├── small_helpers() (L304-L310)
+                                └── incoming_message_req_tags_all_wait_states() (L313-L329)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
