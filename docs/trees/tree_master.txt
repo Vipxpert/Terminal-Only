@@ -208,8 +208,10 @@
                     ├── StandingRule() (L8-L11)
                     ├── parse_standing_rules() (L14-L52)
                     ├── render_footer() (L55-L86)
+                    ├── render_role_rule() (Compose [L1-Role] text for a role set, dropping standalone no-write prefixes when worker is also held.)
                     └── tests() (L89-L104)
-                        └── parses_l1_rules_and_renders_full_vs_compact_footer() (L93-L103)
+                        ├── parses_l1_rules_and_renders_full_vs_compact_footer() (L93-L103)
+                        └── hybrid_leader_worker_drops_no_write_clause() (L152-L169)
         ├── /harness-git
             └── /src
                 ├── lib.rs
@@ -456,9 +458,14 @@
                         ├── resolves_platform_asset_and_parses_release_json() (L69-L88)
                         └── self_update_installs_from_local_file_url() (L154-L173)
                 ├── runner.rs
+                    ├── -> TempScriptGuard (RAII guard deleting temporary block script file on exit or timeout.)
+                    ├── Drop() (L19-L23)
+                        └── drop() (L20-L22)
                     ├── RunOutcome() (L13-L16)
                     ├── RunCaptured() (L20-L23)
+                    ├── run_block_capture_with_timeout() (Execute a multi-line or long shell block via a temporary .ps1/.sh script file with timeout and process-tree cleanup.)
                     ├── run_shell_capture_with_timeout() (L27-L105)
+                    ├── run_command_capture_with_timeout() (Shared command runner with stdout/stderr capture and process-tree kill on timeout.)
                     ├── kill_process_tree() (L19-L41)
                         └── kill() (L125-L125)
                     ├── run_shell_with_timeout() (L44-L98)
@@ -466,7 +473,8 @@
                         └── setpgid() (L103-L103)
                     └── tests() (L109-L132)
                         ├── normal_exit_and_timeout_process_tree_kill() (L113-L131)
-                        └── captures_output_and_kills_timed_out_child_tree() (L232-L251)
+                        ├── captures_output_and_kills_timed_out_child_tree() (L232-L251)
+                        └── runs_large_multiline_block_via_temp_script_without_arg_limit() (L315-L330)
                 ├── hooks.rs
                     ├── HookDecision() (L8-L13)
                     ├── evaluate_pretool() (L16-L69)
