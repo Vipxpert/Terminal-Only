@@ -405,7 +405,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             vget(op, "kind").as_str() == Some("push")
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
-    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
+    let team_approve = crate::engine::r2::team::team_has_approve(&p);
+    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
         return footer(&state);
     }
     if agent_mode() && t(&p, "desk") {
@@ -616,6 +617,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
     if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
     if t(&p, "attach") { attach_directive(&p); }
     if t(&p, "inspect") { inspect_directive(&p); }

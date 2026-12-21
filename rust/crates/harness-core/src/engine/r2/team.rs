@@ -239,6 +239,187 @@ pub fn format_team_preview(proposal: &Value) -> String {
     out.join("\n")
 }
 
+/// True when any `@TEAM` entry requests `approve` (routed to the desk tab in auto-shell).
+pub fn team_has_approve(p: &Value) -> bool {
+    vget(p, "team")
+        .as_array()
+        .map_or(false, |arr| arr.iter().any(|v| v.as_str().map_or(false, |s| s.trim().to_lowercase().starts_with("approve"))))
+}
+
+/// Parsed `@TEAM` subcommand.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TeamCmd {
+    List,
+    Show(String),
+    Eval { request: String, paths: Vec<String> },
+    Propose { id: String, request: String, paths: Vec<String> },
+    Drop { id: String, member: String },
+    Swap { id: String, member: String, mode: String },
+    Approve(String),
+}
+
+fn split_paths(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().replace('\\', "/").trim_start_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Parse the argument text of `@TEAM <subcmd> ...`.
+pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
+        return Ok(TeamCmd::List);
+    }
+    let (verb, rest) = trimmed.split_once(char::is_whitespace).map(|(a, b)| (a.to_lowercase(), b.trim())).unwrap_or_else(|| (trimmed.to_lowercase(), ""));
+    let parts: Vec<&str> = rest.split('|').map(|s| s.trim()).collect();
+    match verb.as_str() {
+        "show" if !rest.is_empty() => Ok(TeamCmd::Show(rest.to_string())),
+        "approve" if !rest.is_empty() => Ok(TeamCmd::Approve(rest.to_string())),
+        "eval" if !parts[0].is_empty() => Ok(TeamCmd::Eval {
+            request: parts[0].to_string(),
+            paths: parts.get(1).map_or_else(Vec::new, |s| split_paths(s)),
+        }),
+        "propose" if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() => Ok(TeamCmd::Propose {
+            id: parts[0].to_string(),
+            request: parts[1].to_string(),
+            paths: parts.get(2).map_or_else(Vec::new, |s| split_paths(s)),
+        }),
+        "drop" if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() => Ok(TeamCmd::Drop {
+            id: parts[0].to_string(),
+            member: parts[1].to_string(),
+        }),
+        "swap" if parts.len() >= 3 && !parts[0].is_empty() && !parts[1].is_empty() && !parts[2].is_empty() => Ok(TeamCmd::Swap {
+            id: parts[0].to_string(),
+            member: parts[1].to_string(),
+            mode: parts[2].to_lowercase(),
+        }),
+        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id>]".into()),
+    }
+}
+
+fn current_reusable(me: &str) -> Vec<String> {
+    let reg = load_json(Path::new(&super::sessions::sessions_path()), json!({}));
+    find_reusable_chats(&reg, me, &BTreeSet::new(), now())
+}
+
+/// Execute all `@TEAM` lines in script payload `p` (shared by desk tab and manual terminal, N031).
+pub fn team_directive(p: &Value) -> Result<(), String> {
+    use std::io::IsTerminal;
+    let me = vtext(vget(p, "session"));
+    let entries = vget(p, "team").as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    println!("\n=== TEAM ===");
+    for raw_v in entries {
+        let raw = vtext(&raw_v);
+        let cmd = match parse_team_cmd(&raw) {
+            Ok(c) => c,
+            Err(e) => {
+                println!("  [TEAM REFUSED] {e}");
+                continue;
+            }
+        };
+        match cmd {
+            TeamCmd::List => {
+                let rec = load_team_record();
+                let props = rec.get("proposals").and_then(Value::as_object).cloned().unwrap_or_default();
+                if props.is_empty() {
+                    println!("  (no team proposals recorded; evaluate a requirement with '@TEAM eval <request> | <paths>')");
+                } else {
+                    for (id, prop) in props {
+                        let mode = vtext(vget(&prop, "mode"));
+                        let status = vtext(vget(&prop, "status"));
+                        let n = prop.get("members").and_then(Value::as_array).map_or(0, |a| a.len());
+                        println!("  [{id}] mode={mode} status={status} members={n} | {}", cprefix(&vtext(vget(&prop, "request")), 80));
+                    }
+                }
+            }
+            TeamCmd::Show(id) => {
+                let rec = load_team_record();
+                match rec.get("proposals").and_then(|o| o.get(&id)) {
+                    Some(prop) => println!("{}", format_team_preview(prop)),
+                    None => println!("  [TEAM REFUSED] no proposal '{id}' found"),
+                }
+            }
+            TeamCmd::Eval { request, paths } => {
+                let reusable = current_reusable(&me);
+                let prop = build_team_proposal("EVAL", &me, &request, &paths, Vec::new(), reusable, now());
+                println!("{}", format_team_preview(&prop));
+            }
+            TeamCmd::Propose { id, request, paths } => {
+                let _lock = crate::engine::state_lock("team_propose")?;
+                let mut rec = load_team_record();
+                let reusable = current_reusable(&me);
+                let prop = build_team_proposal(&id, &me, &request, &paths, Vec::new(), reusable, now());
+                println!("{}", format_team_preview(&prop));
+                if let Some(o) = rec.get_mut("proposals").and_then(Value::as_object_mut) {
+                    o.insert(id.clone(), prop);
+                }
+                save_team_record(&rec)?;
+                println!("  [TEAM SAVED] proposal '{id}' recorded in team.json");
+            }
+            TeamCmd::Drop { id, member } => {
+                let _lock = crate::engine::state_lock("team_drop")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                match drop_team_member(prop, &member) {
+                    Ok(()) => {
+                        let preview = format_team_preview(prop);
+                        save_team_record(&rec)?;
+                        println!("{preview}");
+                    }
+                    Err(e) => println!("  [TEAM REFUSED] {e}"),
+                }
+            }
+            TeamCmd::Swap { id, member, mode } => {
+                let _lock = crate::engine::state_lock("team_swap")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                match swap_team_member_mode(prop, &member, &mode) {
+                    Ok(()) => {
+                        let preview = format_team_preview(prop);
+                        save_team_record(&rec)?;
+                        println!("{preview}");
+                    }
+                    Err(e) => println!("  [TEAM REFUSED] {e}"),
+                }
+            }
+            TeamCmd::Approve(id) => {
+                if super::stubs::agent_mode() {
+                    println!("  [TEAM REFUSED] '@TEAM approve {id}' requires user confirmation at the desk tab (@DESK) or manual terminal. Nothing changed.");
+                    continue;
+                }
+                let _lock = crate::engine::state_lock("team_approve")?;
+                let mut rec = load_team_record();
+                let Some(prop) = rec.get_mut("proposals").and_then(|o| o.get_mut(&id)) else {
+                    println!("  [TEAM REFUSED] no proposal '{id}' found");
+                    continue;
+                };
+                println!("{}", format_team_preview(prop));
+                if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+                    let ans = super::stubs::ask_line(&format!("Approve team proposal '{id}'? [y/N]: ")).unwrap_or_default();
+                    if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
+                        println!("  [CANCELLED] team proposal '{id}' not approved");
+                        continue;
+                    }
+                }
+                let n = approve_team_proposal(prop)?;
+                save_team_record(&rec)?;
+                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s))");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +497,29 @@ mod tests {
         let loaded = load_team_record_at(&path);
         assert_eq!(loaded["proposals"]["T-1"]["status"], "approved");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_team_cmd_variants_and_approve_detection() {
+        assert_eq!(parse_team_cmd(""), Ok(TeamCmd::List));
+        assert_eq!(parse_team_cmd("list"), Ok(TeamCmd::List));
+        assert_eq!(parse_team_cmd("show T-1"), Ok(TeamCmd::Show("T-1".into())));
+        assert_eq!(parse_team_cmd("approve T-1"), Ok(TeamCmd::Approve("T-1".into())));
+        assert_eq!(
+            parse_team_cmd("eval build web ui and api | web/, api/"),
+            Ok(TeamCmd::Eval { request: "build web ui and api".into(), paths: vec!["web/".into(), "api/".into()] })
+        );
+        assert_eq!(
+            parse_team_cmd("propose T-2 | add docs and tests | docs/, tests/"),
+            Ok(TeamCmd::Propose { id: "T-2".into(), request: "add docs and tests".into(), paths: vec!["docs/".into(), "tests/".into()] })
+        );
+        assert_eq!(parse_team_cmd("drop T-2 | w-ui"), Ok(TeamCmd::Drop { id: "T-2".into(), member: "w-ui".into() }));
+        assert_eq!(
+            parse_team_cmd("swap T-2 | w-ui | reuse"),
+            Ok(TeamCmd::Swap { id: "T-2".into(), member: "w-ui".into(), mode: "reuse".into() })
+        );
+        assert!(parse_team_cmd("bogus").is_err());
+        assert!(team_has_approve(&json!({"team": ["approve T-1"]})));
+        assert!(!team_has_approve(&json!({"team": ["eval fix typo"]})));
     }
 }

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(team): wire `@TEAM [list | show | eval | propose | drop | swap | approve]` in `r1/payload.rs`, `r2/team.rs`, and `r4b/mainrun.rs` (routing `approve` through the desk tab in auto-shell and `[y/N]` in manual terminal, N031) and add upfront solo-vs-team evaluation guidance to `[leader]` in `workflow_commands.txt`.
+
 - feat(team): add `r2/team.rs` with upfront solo-vs-team requirement evaluation (`evaluate_requirement()`), reusable idle-chat discovery (`find_reusable_chats()`), single `team.json` proposal record (`drop_team_member()`, `swap_team_member_mode()`, `approve_team_proposal()`), and text preview (`format_team_preview()`); drop the hardcoded `SWARM_CAP = 2` in `r2/swarm.rs::swarm_gate()` in favor of `team_approved_limit()` (docs/plan.md decision 3).
 
 - feat(scopes): auto-commit cleanly edited shared project-wide files (`git.json` `shared_files`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) and release their bare scope claims right after in `r2/scopes.rs::auto_commit_shared()`.
