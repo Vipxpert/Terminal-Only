@@ -82,7 +82,7 @@
                     ├── parse_header() (L60-L75)
                     └── parse_script() (L78-L332)
                 └── /engine
-                    └── /r4b
+                    ├── /r4b
                         └── merges.rs
                             ├── parse_notes_text() (L16-L36)
                             ├── note_num() (L38-L40)
@@ -96,11 +96,31 @@
                             ├── merge_bullet_lists() (L247-L270)
                             ├── split_unreleased() (L272-L292)
                             ├── merge_changelog_text() (L295-L326)
+                            ├── split_backlog() (L328-L352)
+                            ├── merge_backlog_text() (L355-L400)
                             ├── merge_memory_cli() (L330-L362)
                             ├── has_merge_rules() (L367-L369)
                             ├── ensure_merge_drivers() (L372-L397)
                             └── tests() (L400-L426)
                                 └── merges() (L404-L425)
+                    └── /r1
+                        └── git.rs
+                            ├── pystr() (L25-L32)
+                            ├── run_git() (L34-L67)
+                            ├── git_blockers() (L69-L72)
+                            ├── copy_tree() (L97-L109)
+                            ├── carry_state() (L112-L124)
+                            ├── git_init() (L129-L175)
+                            ├── upstream_ref() (L178-L188)
+                            ├── mtime() (L190-L192)
+                            ├── git_compare_report() (L195-L286)
+                            ├── git_conflicts_report() (L289-L360)
+                            ├── git_status_report() (L362-L430)
+                            ├── read_text_mode() (L440-L442)
+                            ├── park_tokens() (L445-L468)
+                            ├── unpark_tokens() (L471-L487)
+                            └── tests() (L490-L518)
+                                └── git_cache_and_constants() (L496-L517)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
