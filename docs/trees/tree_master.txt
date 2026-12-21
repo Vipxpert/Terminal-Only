@@ -46,7 +46,7 @@
                     └── tests() (L433-L471)
                         ├── parses_hybrid_script_with_hunk_and_commit() (L437-L454)
                         └── parses_text_replace_new_file_from_and_redo() (L457-L470)
-                └── session.rs (User-owned portable session manifests with on/redact/off privacy config and portable work-mode default.)
+                ├── session.rs (User-owned portable session manifests with on/redact/off privacy config and portable work-mode default.)
                     ├── write_atomic_bytes() (L12-L16)
                     ├── PortableSessionMode() (L20-L24)
                     ├── Default() (L26-L30)
@@ -81,6 +81,26 @@
                     ├── Script() (L55-L58)
                     ├── parse_header() (L60-L75)
                     └── parse_script() (L78-L332)
+                └── /engine
+                    └── /r4b
+                        └── merges.rs
+                            ├── parse_notes_text() (L16-L36)
+                            ├── note_num() (L38-L40)
+                            ├── merge_notes_text() (L43-L89)
+                            ├── load_object() (L91-L97)
+                            ├── time_of() (L99-L101)
+                            ├── merge_verdicts_text() (L104-L138)
+                            ├── merge_tokens_text() (L142-L201)
+                            ├── merge_tree_hashes_text() (L204-L218)
+                            ├── parse_bullet_entries() (L220-L245)
+                            ├── merge_bullet_lists() (L247-L270)
+                            ├── split_unreleased() (L272-L292)
+                            ├── merge_changelog_text() (L295-L326)
+                            ├── merge_memory_cli() (L330-L362)
+                            ├── has_merge_rules() (L367-L369)
+                            ├── ensure_merge_drivers() (L372-L397)
+                            └── tests() (L400-L426)
+                                └── merges() (L404-L425)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
