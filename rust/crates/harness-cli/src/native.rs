@@ -349,6 +349,45 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                             entry.aim = current_aim.clone();
                         }
                         let _ = reg.save(&sessions_file);
+                        let pf_path = ws
+                            .join(".git")
+                            .join("llm_harness")
+                            .join("prefetch")
+                            .join(format!("{current_session}.json"));
+                        if let Ok(raw_pf) = fs::read_to_string(&pf_path) {
+                            let _ = fs::remove_file(&pf_path);
+                            if let Ok(pf_lines) = serde_json::from_str::<Vec<String>>(&raw_pf) {
+                                let safe_lines: Vec<String> = pf_lines
+                                    .into_iter()
+                                    .filter(|l| harness_core::script::is_readonly_prefetch_line(l))
+                                    .collect();
+                                if !safe_lines.is_empty() {
+                                    let pf_script = format!(
+                                        "@SCRIPT [P: prefetch for {current_session}]\n{}\n",
+                                        safe_lines.join("\n")
+                                    );
+                                    out.push_str(&format!(
+                                        "\n=== PREFETCH RESULTS ({} read-only op(s) for {current_session}) ===\n",
+                                        safe_lines.len()
+                                    ));
+                                    match execute_native(&pf_script, &ws) {
+                                        Ok(pf_out) => {
+                                            let body = pf_out
+                                                .split("\n=== THIS SESSION:")
+                                                .next()
+                                                .unwrap_or(&pf_out);
+                                            out.push_str(body.trim_start_matches('\n'));
+                                            if !body.ends_with('\n') {
+                                                out.push('\n');
+                                            }
+                                        }
+                                        Err(e) => {
+                                            out.push_str(&format!("  [PREFETCH ERROR] {e}\n"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1297,6 +1336,24 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     ));
                 }
             }
+            Directive::Prefetch { session, lines } => {
+                let target = session.trim();
+                if target.is_empty() {
+                    return Err("@PREFETCH requires a target session name".to_string());
+                }
+                let pf_dir = ws.join(".git").join("llm_harness").join("prefetch");
+                fs::create_dir_all(&pf_dir)
+                    .map_err(|e| format!("create prefetch dir failed: {e}"))?;
+                let pf_path = pf_dir.join(format!("{target}.json"));
+                let json = serde_json::to_string_pretty(lines)
+                    .map_err(|e| format!("serialize prefetch failed: {e}"))?;
+                fs::write(&pf_path, json)
+                    .map_err(|e| format!("write prefetch failed: {e}"))?;
+                out.push_str(&format!(
+                    "  [PREFETCH QUEUED] {target}: {} read-only op(s) queued (suppressed here; will execute automatically when {target} is claimed)\n",
+                    lines.len()
+                ));
+            }
         }
     }
 
@@ -1578,6 +1635,49 @@ mod tests {
 
         let prop = harness_desk::web::load_team_proposal(&dir).unwrap();
         assert_eq!(prop.status, "approved");
+        // Verify leader wakeup message was delivered on approve
+        let ui = harness_desk::web::build_ui_state(&dir);
+        assert!(
+            ui.messages
+                .iter()
+                .any(|m| m.to == "lead-1" && m.body.contains("[TEAM APPROVED]")),
+            "expected leader wakeup message, got: {:?}",
+            ui.messages
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_prefetch_suppressed_on_queue_and_runs_once_on_claim() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-prefetch-e2e-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(dir.join("hello.txt"), "line one\nPREFETCH_MARKER_42\nline three\n").unwrap();
+
+        let split_script = concat!(
+            "@SCRIPT [P: split with prefetch]\n",
+            "@SESSION lead-1 | Split task\n",
+            "@PREFETCH child-1\n",
+            "@PROBE /hello.txt | Lines | 1-3\n",
+            "@END_PREFETCH\n",
+        );
+        let split_out = execute_native(split_script, &dir).unwrap();
+        assert!(split_out.contains("[PREFETCH QUEUED] child-1: 1 read-only op(s)"), "{split_out}");
+        assert!(!split_out.contains("PREFETCH_MARKER_42"), "splitter output must suppress prefetch content: {split_out}");
+
+        // Claiming child-1 automatically executes the queued read-only probe
+        let claim_out = execute_native("@SCRIPT [P: claim]\n@SESSION child-1 | Start work\n", &dir).unwrap();
+        assert!(claim_out.contains("=== PREFETCH RESULTS (1 read-only op(s) for child-1) ==="), "{claim_out}");
+        assert!(claim_out.contains("PREFETCH_MARKER_42"), "{claim_out}");
+
+        // Subsequent run under child-1 must not re-run prefetch
+        let second_out = execute_native("@SCRIPT [P: next]\n@SESSION child-1 | Continue\n", &dir).unwrap();
+        assert!(!second_out.contains("PREFETCH RESULTS"), "prefetch should run only once: {second_out}");
 
         let _ = fs::remove_dir_all(&dir);
     }

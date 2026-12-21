@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(team-prefetch): wire leader inbox wakeup (`[TEAM APPROVED]` / `[TEAM REJECTED]`) and optional `{ "launch": true }` on `POST /api/team/approve` in `harness-desk::web`; add strictly read-only `@PREFETCH <session> ... @END_PREFETCH` in `harness-core::script` and `harness-cli::native` (refusing any mutating directive, suppressing raw probe output in the splitting chat, and auto-executing once when the new chat claims the session via `@SESSION <name>`, working in both auto-shell and manual chat per `N031`).
+
 - feat(team): complete Team Preview & Approve across script, terminal CLI, and Web UI (`N031`) — added `@TEAM show|propose ... @END_TEAM|approve|launch|reject` in `harness-core::script` and `harness-cli::native` (refusing auto-shell self-approval), added `--team [show|review|approve|launch|reject]` in `harness-cli::main` and menu `m` in `harness-cli::menu` with plain-text preview (`format_team_preview`) + `reusable_sessions`, and added `approve_team_proposal_with_launch()` in `harness-desk::web` to create isolated `swarm/<leader>/<member>` worktrees, inherit the main checkout's `work_mode`, and launch headless host CLIs.
 
 - fix(rust-backlog): execute `@RUN_BLOCK` and long/multi-line `@RUN` commands from a RAII-cleaned temporary script file (`run_block_capture_with_timeout` in `harness-desk::runner`, wired into `harness-cli::native`) to avoid Windows `WinError 206` command-line limits; add `harness-rules::footer::render_role_rule()` stripping contradictory leader/advisor no-write clauses when `worker` is also held; fix drifted `tree_hashes.json` tuple check in `tests/tree_hashes_memory_test.py`.

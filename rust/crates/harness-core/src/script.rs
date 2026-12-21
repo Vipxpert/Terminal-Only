@@ -64,7 +64,22 @@ pub enum Directive {
     Tree(String),
     Help(String),
     Team { action: String, lines: Vec<String> },
+    Prefetch { session: String, lines: Vec<String> },
     Other { name: String, rest: String },
+}
+
+/// Returns `true` only for strictly read-only directives permitted inside `@PREFETCH ... @END_PREFETCH`.
+pub fn is_readonly_prefetch_line(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with("@PROBE ")
+        || t.starts_with("@GREP ")
+        || t.starts_with("@FIND ")
+        || t.starts_with("@LIST_DIR ")
+        || t.starts_with("@LIST_RECURSIVE ")
+        || t.starts_with("@XREF ")
+        || t == "@GIT_STATUS"
+        || t.starts_with("@KB ")
+        || t.starts_with("@TREE check")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -446,6 +461,39 @@ pub fn parse_script(input: &str) -> Result<Script, String> {
                 action,
                 lines: block_lines,
             });
+        } else if let Some(rest) = trimmed.strip_prefix("@PREFETCH ") {
+            let session = rest.trim().to_string();
+            if session.is_empty() {
+                return Err("@PREFETCH requires a target session name".to_string());
+            }
+            i += 1;
+            let mut block_lines = Vec::new();
+            let mut closed = false;
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if t == "@END_PREFETCH" {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                if !t.is_empty() && !t.starts_with('#') {
+                    let unescaped = unescape_unicode_tokens(t);
+                    if !is_readonly_prefetch_line(&unescaped) {
+                        return Err(format!(
+                            "@PREFETCH allows read-only directives only (@PROBE/@GREP/@FIND/@LIST_DIR/@LIST_RECURSIVE/@XREF/@GIT_STATUS/@KB/@TREE check); refused: {unescaped}"
+                        ));
+                    }
+                    block_lines.push(unescaped);
+                }
+                i += 1;
+            }
+            if !closed {
+                return Err(format!("unclosed @PREFETCH '{session}' (missing @END_PREFETCH)"));
+            }
+            directives.push(Directive::Prefetch {
+                session,
+                lines: block_lines,
+            });
         } else if trimmed.starts_with('@') {
             let (name, rest) = trimmed
                 .split_once(' ')
@@ -504,6 +552,26 @@ world
                 lines: Vec::new()
             }
         );
+    }
+
+    #[test]
+    fn parses_readonly_prefetch_and_refuses_mutations() {
+        let ok = "@SCRIPT [P: split]\n@PREFETCH worker-2\n@PROBE /README.md | Lines | 1-10\n@GIT_STATUS\n@END_PREFETCH\n";
+        let parsed = parse_script(ok).unwrap();
+        assert_eq!(
+            parsed.directives[0],
+            Directive::Prefetch {
+                session: "worker-2".to_string(),
+                lines: vec![
+                    "@PROBE /README.md | Lines | 1-10".to_string(),
+                    "@GIT_STATUS".to_string(),
+                ],
+            }
+        );
+
+        let bad = "@SCRIPT [P: bad]\n@PREFETCH worker-2\n@RUN rm -rf /\n@END_PREFETCH\n";
+        let err = parse_script(bad).unwrap_err();
+        assert!(err.contains("read-only directives only"), "{err}");
     }
 
     #[test]

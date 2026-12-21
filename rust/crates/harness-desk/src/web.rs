@@ -2099,16 +2099,29 @@ pub fn approve_team_proposal_with_launch(
         }
     }
     prop.status = "approved".to_string();
+    let leader_notify = prop.leader.trim().to_string();
+    let prop_id = prop.id.clone();
     let saved = save_team_proposal(workspace, prop)?;
+    if !leader_notify.is_empty() && leader_notify != "you" {
+        let msg = format!("[TEAM APPROVED] {prop_id} | {}", actions.join("; "));
+        let _ = send_merged_message(workspace, "user", &leader_notify, &msg);
+    }
     Ok((saved, actions))
 }
 
-/// Reject the pending `.git/llm_harness/team.json` proposal.
+/// Reject the pending `.git/llm_harness/team.json` proposal and notify the leader.
 pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
     let mut prop = load_team_proposal(workspace)
         .ok_or_else(|| "no team proposal found".to_string())?;
     prop.status = "rejected".to_string();
-    save_team_proposal(workspace, prop)
+    let leader_notify = prop.leader.trim().to_string();
+    let prop_id = prop.id.clone();
+    let saved = save_team_proposal(workspace, prop)?;
+    if !leader_notify.is_empty() && leader_notify != "you" {
+        let msg = format!("[TEAM REJECTED] {prop_id} was rejected by the user");
+        let _ = send_merged_message(workspace, "user", &leader_notify, &msg);
+    }
+    Ok(saved)
 }
 
 /// Build a live `UiState` snapshot from the workspace's git, sessions, desk queue, and contracts.
@@ -4178,7 +4191,12 @@ pub fn handle_connection_with_mode(
                     }
                 }
                 ("POST", "/api/team/approve") => {
-                    match approve_team_proposal(workspace) {
+                    let body = read_json_body(&mut reader, content_len).unwrap_or_default();
+                    let launch = serde_json::from_slice::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| v.get("launch").and_then(|b| b.as_bool()))
+                        .unwrap_or(false);
+                    match approve_team_proposal_with_launch(workspace, launch) {
                         Ok((saved, actions)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved, "actions": actions})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
