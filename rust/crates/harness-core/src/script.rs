@@ -63,6 +63,7 @@ pub enum Directive {
     NoteRemove(String),
     Tree(String),
     Help(String),
+    Team { action: String, lines: Vec<String> },
     Other { name: String, rest: String },
 }
 
@@ -414,6 +415,37 @@ pub fn parse_script(input: &str) -> Result<Script, String> {
         } else if let Some(rest) = trimmed.strip_prefix("@HELP ") {
             directives.push(Directive::Help(rest.trim().to_string()));
             i += 1;
+        } else if trimmed == "@TEAM" || trimmed.starts_with("@TEAM ") {
+            let rest = trimmed.strip_prefix("@TEAM").unwrap_or("").trim();
+            let action = if rest.is_empty() {
+                "show".to_string()
+            } else {
+                rest.to_string()
+            };
+            i += 1;
+            let mut block_lines = Vec::new();
+            if action == "propose" || action.starts_with("propose ") {
+                let mut closed = false;
+                while i < lines.len() {
+                    let t = lines[i].trim();
+                    if t == "@END_TEAM" {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    if !t.is_empty() && !t.starts_with('#') {
+                        block_lines.push(unescape_unicode_tokens(t));
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return Err("unclosed @TEAM propose block (missing @END_TEAM)".to_string());
+                }
+            }
+            directives.push(Directive::Team {
+                action,
+                lines: block_lines,
+            });
         } else if trimmed.starts_with('@') {
             let (name, rest) = trimmed
                 .split_once(' ')
@@ -451,6 +483,27 @@ world
         let parsed = parse_script(src).unwrap();
         assert_eq!(parsed.header.as_ref().unwrap().action_letters, "CG");
         assert_eq!(parsed.directives.len(), 4);
+    }
+
+    #[test]
+    fn parses_team_propose_and_show_directives() {
+        let src = "@SCRIPT [P: team]\n@TEAM propose Port M3\nnew port-git | worker | claude-code | port git ops | rust/crates/harness-git/**\nreuse idle-1 | qa | codex | run tests\n@END_TEAM\n@TEAM show\n";
+        let parsed = parse_script(src).unwrap();
+        assert_eq!(parsed.directives.len(), 2);
+        match &parsed.directives[0] {
+            Directive::Team { action, lines } => {
+                assert_eq!(action, "propose Port M3");
+                assert_eq!(lines.len(), 2);
+            }
+            other => panic!("expected Directive::Team, got {other:?}"),
+        }
+        assert_eq!(
+            parsed.directives[1],
+            Directive::Team {
+                action: "show".to_string(),
+                lines: Vec::new()
+            }
+        );
     }
 
     #[test]

@@ -1812,10 +1812,182 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     Ok(prop)
 }
 
-/// Approve the pending `.git/llm_harness/team.json` proposal in one step:
-/// - `new` members become unclaimed sessions (with optional scope claim) ready for launch/handoff.
-/// - `reuse` members receive a handoff message with their new aim/role/files so they join on next run.
+/// Parse one `@TEAM propose` member line:
+/// `new <name> | <role> | <host> | <aim> [| <file1, file2>]` or
+/// `reuse <session> | <role> | <host> | <aim> [| <file1, file2>]`.
+pub fn parse_team_member_line(line: &str) -> Result<TeamMember, String> {
+    let parts: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
+    if parts.is_empty() || parts[0].is_empty() {
+        return Err("empty team member line".to_string());
+    }
+    let mut head = parts[0].split_whitespace();
+    let first = head.next().unwrap_or("");
+    let (mode, name) = if first.eq_ignore_ascii_case("new") || first.eq_ignore_ascii_case("reuse") {
+        let rest: Vec<&str> = head.collect();
+        let nm = rest.join("-");
+        if nm.is_empty() {
+            return Err(format!("missing session name in team member line: {line}"));
+        }
+        (first.to_ascii_lowercase(), nm)
+    } else {
+        ("new".to_string(), parts[0].to_string())
+    };
+    let role = parts
+        .get(1)
+        .filter(|s| !s.is_empty())
+        .copied()
+        .unwrap_or("worker")
+        .to_string();
+    let host = parts
+        .get(2)
+        .filter(|s| !s.is_empty())
+        .copied()
+        .unwrap_or("claude-code")
+        .to_string();
+    let aim = parts.get(3).copied().unwrap_or("").to_string();
+    let files: Vec<String> = parts
+        .get(4)
+        .map(|s| {
+            s.split(',')
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let reuse_session = if mode == "reuse" {
+        Some(name.clone())
+    } else {
+        None
+    };
+    Ok(TeamMember {
+        name,
+        role,
+        aim,
+        files,
+        host,
+        mode,
+        reuse_session,
+    })
+}
+
+/// Render a plain-text preview of `.git/llm_harness/team.json` and currently reusable
+/// sessions for terminal / manual-chat confirmation (`N031`).
+pub fn format_team_preview(workspace: &Path) -> String {
+    let ui = build_ui_state(workspace);
+    let mut out = String::from("=== TEAM PROPOSAL ===\n");
+    match ui.team_proposal {
+        None => {
+            out.push_str("  (no team proposal in .git/llm_harness/team.json)\n");
+        }
+        Some(tp) => {
+            let leader = if tp.leader.trim().is_empty() {
+                "you"
+            } else {
+                tp.leader.trim()
+            };
+            out.push_str(&format!(
+                "  id: {} | status: {} | leader: {}\n",
+                tp.id, tp.status, leader
+            ));
+            if !tp.note.trim().is_empty() {
+                out.push_str(&format!("  note: {}\n", tp.note.trim()));
+            }
+            if tp.members.is_empty() {
+                out.push_str("  members: (none)\n");
+            } else {
+                out.push_str(&format!("  members ({}):\n", tp.members.len()));
+                for (idx, m) in tp.members.iter().enumerate() {
+                    let tag = if m.mode == "reuse" { "REUSE" } else { "NEW" };
+                    let target = m.reuse_session.as_deref().unwrap_or(m.name.as_str());
+                    let files = if m.files.is_empty() {
+                        "none".to_string()
+                    } else {
+                        m.files.join(", ")
+                    };
+                    out.push_str(&format!(
+                        "    {}) [{}] {} | role: {} | host: {} | aim: {} | files: {}\n",
+                        idx + 1,
+                        tag,
+                        target,
+                        m.role,
+                        m.host,
+                        if m.aim.is_empty() { "(none)" } else { m.aim.as_str() },
+                        files
+                    ));
+                }
+            }
+            if tp.status == "pending" {
+                out.push_str(
+                    "  -> approve in terminal with '--team review' (or '--team approve' / menu m), or one-click Approve in Web UI\n",
+                );
+            }
+        }
+    }
+    if ui.reusable_sessions.is_empty() {
+        out.push_str("  reusable sessions: none\n");
+    } else {
+        out.push_str(&format!(
+            "  reusable sessions ({}): {}\n",
+            ui.reusable_sessions.len(),
+            ui.reusable_sessions.join(", ")
+        ));
+    }
+    out
+}
+
+fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
+    // Comment (decision): backlog 2026-12-20 -- worktrees created for swarm/team workers lacked work_mode, causing WORK MODE NOT SET refusals; inherit the main checkout's resolved work_mode into the worktree's .llm_harness/git.json
+    let wm = match load_ui_settings(main_ws).work_mode.as_str() {
+        "solo" => Some(WorkMode::Solo),
+        "collab" => Some(WorkMode::Collab),
+        _ => None,
+    };
+    if let Some(mode) = wm {
+        let wt_policy_path = wt_path.join(".llm_harness").join("git.json");
+        let mut wt_proj: ProjectPolicy = fs::read_to_string(&wt_policy_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if wt_proj.work_mode.is_none() {
+            wt_proj.work_mode = Some(mode);
+            if let Some(parent) = wt_policy_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(text) = serde_json::to_string_pretty(&wt_proj) {
+                let _ = fs::write(&wt_policy_path, text);
+            }
+        }
+    }
+}
+
+fn headless_host_command(host: &str, prompt: &str) -> Option<(&'static str, Vec<String>)> {
+    match host.trim().to_ascii_lowercase().as_str() {
+        "claude" | "claude-code" => Some(("claude", vec!["-p".into(), prompt.into()])),
+        "codex" => Some(("codex", vec!["exec".into(), prompt.into()])),
+        "opencode" => Some((
+            "opencode",
+            vec!["run".into(), "--standalone".into(), prompt.into()],
+        )),
+        "agy" | "antigravity" => Some(("agy", vec!["-p".into(), prompt.into()])),
+        _ => None,
+    }
+}
+
+/// Approve the pending `.git/llm_harness/team.json` proposal in one step without
+/// spawning external host CLIs (safe for unit tests and manual session handoff).
 pub fn approve_team_proposal(workspace: &Path) -> Result<(TeamProposal, Vec<String>), String> {
+    approve_team_proposal_with_launch(workspace, false)
+}
+
+/// Approve the pending `.git/llm_harness/team.json` proposal:
+/// - `new` members become unclaimed sessions (with optional scope claim); when
+///   `spawn_workers` is true and the workspace is a git repo, each headless worker
+///   also gets an isolated worktree (inheriting `work_mode`) and a detached host launch.
+/// - `reuse` members receive a handoff message with their new aim/role/files so they join on next run.
+pub fn approve_team_proposal_with_launch(
+    workspace: &Path,
+    spawn_workers: bool,
+) -> Result<(TeamProposal, Vec<String>), String> {
     let mut prop = load_team_proposal(workspace)
         .ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string())?;
     if prop.status != "pending" {
@@ -1868,18 +2040,60 @@ pub fn approve_team_proposal(workspace: &Path) -> Result<(TeamProposal, Vec<Stri
                 },
                 role: m.role.clone(),
                 parent: prop.leader.trim().to_string(),
-                brief,
+                brief: brief.clone(),
             };
-            match create_unclaimed_session(workspace, req) {
+            let session_name = match create_unclaimed_session(workspace, req) {
                 Ok(created) => {
                     if !m.files.is_empty() {
                         let _ = set_session_scope(workspace, &created, &m.aim, &m.files);
                     }
                     actions.push(format!("created {created} ({})", m.role));
+                    created
                 }
                 Err(_) => {
                     let _ = set_session_role(workspace, &m.name, &m.role);
                     actions.push(format!("updated {} ({})", m.name, m.role));
+                    m.name.clone()
+                }
+            };
+            if spawn_workers && workspace.join(".git").exists() {
+                let branch = format!("swarm/{leader}/{session_name}");
+                match harness_git::worktree::create_trust_worktree(workspace, &branch) {
+                    Ok(wt_path) => {
+                        copy_work_mode_to_worktree(workspace, &wt_path);
+                        let prompt = format!(
+                            "Claim session {session_name} with @SESSION {session_name} | {} and complete: {}",
+                            m.aim, brief
+                        );
+                        if let Some((bin, args)) = headless_host_command(&m.host, &prompt) {
+                            match std::process::Command::new(bin)
+                                .args(&args)
+                                .current_dir(&wt_path)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .spawn()
+                            {
+                                Ok(child) => actions.push(format!(
+                                    "launched {session_name} via {bin} (pid {}) in {}",
+                                    child.id(),
+                                    wt_path.display()
+                                )),
+                                Err(_) => actions.push(format!(
+                                    "worktree ready for {session_name} at {} (host CLI '{bin}' not on PATH)",
+                                    wt_path.display()
+                                )),
+                            }
+                        } else {
+                            actions.push(format!(
+                                "worktree ready for {session_name} at {}",
+                                wt_path.display()
+                            ));
+                        }
+                    }
+                    Err(e) => actions.push(format!(
+                        "worktree skipped for {session_name} ({e})"
+                    )),
                 }
             }
         }

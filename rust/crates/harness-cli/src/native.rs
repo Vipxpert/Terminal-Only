@@ -1244,6 +1244,59 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 ls.save(&layered_file)?;
                 out.push_str(&format!("  [RULE_GO] {summary}\n"));
             }
+            Directive::Team { action, lines } => {
+                let act = action.trim();
+                if act.is_empty() || act.eq_ignore_ascii_case("show") {
+                    out.push_str(&harness_desk::web::format_team_preview(&ws));
+                } else if act.eq_ignore_ascii_case("propose") || act.starts_with("propose ") {
+                    let note = act
+                        .strip_prefix("propose")
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let mut members = Vec::new();
+                    for raw in lines {
+                        members.push(harness_desk::web::parse_team_member_line(raw)?);
+                    }
+                    if members.is_empty() {
+                        return Err("@TEAM propose requires at least one member line before @END_TEAM".to_string());
+                    }
+                    let prop = harness_desk::web::TeamProposal {
+                        id: format!("team-{script_num}"),
+                        leader: current_session.clone(),
+                        note,
+                        status: "pending".to_string(),
+                        created_at: 0,
+                        members,
+                    };
+                    harness_desk::web::save_team_proposal(&ws, prop)?;
+                    out.push_str("  [TEAM PROPOSED] saved pending proposal to .git/llm_harness/team.json\n");
+                    out.push_str(&harness_desk::web::format_team_preview(&ws));
+                } else if act.eq_ignore_ascii_case("approve") || act.eq_ignore_ascii_case("launch") {
+                    let in_auto = std::env::var("LLM_HARNESS_AGENT")
+                        .ok()
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false);
+                    if in_auto {
+                        out.push_str("  [TEAM REFUSED] auto-shell cannot self-approve a team proposal; review and approve via '--team review' (or menu m) or one-click Approve in the Web UI.\n");
+                    } else {
+                        let spawn = act.eq_ignore_ascii_case("launch");
+                        let (_, actions) =
+                            harness_desk::web::approve_team_proposal_with_launch(&ws, spawn)?;
+                        out.push_str(&format!(
+                            "  [TEAM APPROVED] {}\n",
+                            actions.join("; ")
+                        ));
+                    }
+                } else if act.eq_ignore_ascii_case("reject") {
+                    harness_desk::web::reject_team_proposal(&ws)?;
+                    out.push_str("  [TEAM REJECTED] pending team proposal rejected\n");
+                } else {
+                    return Err(format!(
+                        "unknown @TEAM action '{act}' (expected show, propose <note>, approve, launch, or reject)"
+                    ));
+                }
+            }
         }
     }
 
@@ -1489,6 +1542,42 @@ mod tests {
         assert_eq!(s.aim, "Build Web UI");
         assert_eq!(ui.active_contracts, 1);
         assert!(ui.messages.iter().any(|m| m.id == "M-001" && m.to == "worker-b"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn team_propose_show_and_approve_end_to_end() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-e2e-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+
+        let propose = concat!(
+            "@SCRIPT [P: propose team]\n",
+            "@SESSION lead-1 | Lead team\n",
+            "@TEAM propose Parallel M3 port\n",
+            "new w-git | worker | claude-code | Port git | rust/crates/harness-git/**\n",
+            "@END_TEAM\n",
+        );
+        let out = execute_native(propose, &dir).unwrap();
+        assert!(out.contains("[TEAM PROPOSED]"), "{out}");
+        assert!(out.contains("=== TEAM PROPOSAL ==="), "{out}");
+        assert!(out.contains("[NEW] w-git | role: worker | host: claude-code"), "{out}");
+
+        let show = execute_native("@SCRIPT [P: show]\n@SESSION lead-1 | Lead team\n@TEAM show\n", &dir).unwrap();
+        assert!(show.contains("status: pending"), "{show}");
+
+        // Approve directly (outside auto-shell)
+        std::env::remove_var("LLM_HARNESS_AGENT");
+        let approved = execute_native("@SCRIPT [P: approve]\n@SESSION lead-1 | Lead team\n@TEAM approve\n", &dir).unwrap();
+        assert!(approved.contains("[TEAM APPROVED]") && approved.contains("created w-git"), "{approved}");
+
+        let prop = harness_desk::web::load_team_proposal(&dir).unwrap();
+        assert_eq!(prop.status, "approved");
 
         let _ = fs::remove_dir_all(&dir);
     }

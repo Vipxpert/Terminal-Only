@@ -40,6 +40,7 @@ where
         writeln!(out, "  w) Launch Web UI (browser CLI)").map_err(|e| e.to_string())?;
         writeln!(out, "  d) Desk watcher (approve queued agent requests)").map_err(|e| e.to_string())?;
         writeln!(out, "  t) Trust checkpoint status / review").map_err(|e| e.to_string())?;
+        writeln!(out, "  m) Team proposal (preview / approve / reject)").map_err(|e| e.to_string())?;
         writeln!(out, "  s) Switch host hooks to native Rust binary (zero-Python)").map_err(|e| e.to_string())?;
         writeln!(out, "  1) Sessions (list active & unclaimed)").map_err(|e| e.to_string())?;
         writeln!(out, "  2) Notes (list workspace notes)").map_err(|e| e.to_string())?;
@@ -187,6 +188,37 @@ where
                     match execute_native(&buf, ws) {
                         Ok(res) => writeln!(out, "{res}").map_err(|e| e.to_string())?,
                         Err(e) => writeln!(out, "  [SCRIPT ERROR] {e}").map_err(|e| e.to_string())?,
+                    }
+                }
+            }
+            "m" | "team" => {
+                write!(out, "{}", harness_desk::web::format_team_preview(ws))
+                    .map_err(|e| e.to_string())?;
+                if let Some(tp) = harness_desk::web::load_team_proposal(ws) {
+                    if tp.status == "pending" {
+                        let ans = prompt_line(
+                            input,
+                            out,
+                            "Approve (y), Approve + launch worktrees (l), Reject (r), Enter = back: ",
+                        )
+                        .map_err(|e| e.to_string())?
+                        .unwrap_or_default();
+                        match ans.to_ascii_lowercase().as_str() {
+                            "y" | "yes" | "l" | "launch" => {
+                                let spawn = matches!(ans.to_ascii_lowercase().as_str(), "l" | "launch");
+                                match harness_desk::web::approve_team_proposal_with_launch(ws, spawn) {
+                                    Ok((_, actions)) => writeln!(out, "  [TEAM APPROVED] {}", actions.join("; "))
+                                        .map_err(|e| e.to_string())?,
+                                    Err(e) => writeln!(out, "  [TEAM ERROR] {e}")
+                                        .map_err(|e| e.to_string())?,
+                                }
+                            }
+                            "r" | "reject" => match harness_desk::web::reject_team_proposal(ws) {
+                                Ok(_) => writeln!(out, "  [TEAM REJECTED]").map_err(|e| e.to_string())?,
+                                Err(e) => writeln!(out, "  [TEAM ERROR] {e}").map_err(|e| e.to_string())?,
+                            },
+                            _ => {}
+                        }
                     }
                 }
             }
