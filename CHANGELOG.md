@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(tree): sort `TREE SYNC PENDING` items alphabetically by path in `r1/fileops.rs::format_tree_pending_line()` so `serde_json`'s `preserve_order` (`IndexMap`) matches `harness.py`'s `sorted(kept.items())`.
+
 - fix(engine): silence `git add -A` and `git write-tree` stderr in `r3/enforce.rs::content_fingerprint()` so Windows CRLF warnings do not leak ahead of the harness header in host output.
 
 - fix(engine): include `bin/llm_harness_engine(.exe)` in `desk_code_stamp()` (unless `LLM_HARNESS_ENGINE_ARGS=0`) so running Rust desk tabs auto-restart after engine-only rebuilds, and copy uncommitted `work_mode` into newly created swarm worker worktrees in `swarm_launch()`.

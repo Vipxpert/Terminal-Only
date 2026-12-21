@@ -303,7 +303,10 @@ fn format_tree_pending_line(kept: &Map<String, Value>, has_scope: bool) -> Strin
         return String::new();
     }
     let (mut parts, mut sync_cmds): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for (rel, info) in kept {
+    // Comment (invariant): harness-core enables serde_json preserve_order (IndexMap), so sort keys explicitly to match harness.py's sorted(kept.items()).
+    let mut entries: Vec<(&String, &Value)> = kept.iter().collect();
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    for (rel, info) in entries {
         match info.get("kind").and_then(Value::as_str).unwrap_or("") {
             "format" => parts.push(format!("/{} ({} format issue(s))", rel, info.get("count").and_then(Value::as_i64).filter(|c| *c != 0).unwrap_or(1))),
             "added" => {
@@ -762,25 +765,30 @@ mod tests {
         assert!(slisted.contains("work/sub.py"), "expected work/sub.py in {slisted:?}");
 
         let mut pend = Map::new();
+        pend.insert("z/last.py".into(), json!({"kind": "added"}));
+        pend.insert("c/item.py".into(), json!({"kind": "added"}));
         pend.insert("a/item.py".into(), json!({"kind": "removed"}));
         pend.insert("b/item.py".into(), json!({"kind": "removed"}));
-        pend.insert("c/item.py".into(), json!({"kind": "added"}));
         pend.insert("a/kept.py".into(), json!({"kind": "removed"}));
         pend.insert("a/already.py".into(), json!({"kind": "added"}));
         let mut listed2 = listed.clone();
         listed2.insert("a/kept.py".into());
         listed2.insert("a/already.py".into());
-        let kept = prune_tree_pending_with(&pend, &tree_src, &listed2, |rel| rel == "a/kept.py" || rel == "a/already.py" || rel == "c/item.py");
+        let kept = prune_tree_pending_with(&pend, &tree_src, &listed2, |rel| rel == "a/kept.py" || rel == "a/already.py" || rel == "c/item.py" || rel == "z/last.py");
         assert!(kept.contains_key("a/item.py"), "listed missing file must stay pending: {kept:?}");
         assert!(!kept.contains_key("b/item.py"), "unlisted file sharing basename must clear: {kept:?}");
         assert!(kept.contains_key("c/item.py"), "unlisted added file sharing basename must stay pending: {kept:?}");
+        assert!(kept.contains_key("z/last.py"), "z/last.py must stay pending: {kept:?}");
         assert!(!kept.contains_key("a/kept.py"), "restored file must clear: {kept:?}");
         assert!(!kept.contains_key("a/already.py"), "listed added file must clear: {kept:?}");
 
         let line_scoped = format_tree_pending_line(&kept, true);
         assert!(line_scoped.contains("before @SCOPE_END"), "scoped line: {line_scoped}");
-        assert!(line_scoped.contains("/a/item.py (file removed)"), "scoped line: {line_scoped}");
-        assert!(line_scoped.contains("@TREE sync /c/item.py"), "scoped line: {line_scoped}");
+        assert!(
+            line_scoped.contains("/a/item.py (file removed) | /c/item.py (file added) | /z/last.py (file added)"),
+            "expected alphabetical path order despite z->c->a insertion order: {line_scoped}"
+        );
+        assert!(line_scoped.contains("@TREE sync /c/item.py; @TREE sync /z/last.py"), "scoped line: {line_scoped}");
 
         let line_unscoped = format_tree_pending_line(&kept, false);
         assert!(!line_unscoped.contains("@SCOPE_END"), "unscoped line must not mention @SCOPE_END: {line_unscoped}");
