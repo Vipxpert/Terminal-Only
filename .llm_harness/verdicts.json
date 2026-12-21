@@ -167,6 +167,27 @@
     "fp": "88e0085df39e3e45645af370605ad46e8b3ce72a"
    },
    "aim": "Work directly on the modern-CLI web UI and CLI integration"
+  },
+  "harness.py#role_rule\tworker": {
+   "path": "harness.py#role_rule",
+   "verdict": "partial",
+   "note": "Ported hybrid role body composition to harness-rules::footer::render_role_rule (strips no-write clause when worker is also held); full advisor_scope/lens formatting still in harness.py",
+   "session": "worker",
+   "script": "CR-3744",
+   "time": 1797860124.2616587,
+   "inventory": {
+    "harness.py#role_rule": "6d6e682d34c1e7f5c6637955e7b2957925dff8a8"
+   },
+   "campaign": "rust-port",
+   "by": "ai",
+   "evidence": {
+    "cmd": "cargo test --manifest-path rust/Cargo.toml -p harness-desk -p harness-rules -p harness-cli && python3 tests/run_all.py h",
+    "exit": 101,
+    "at": "CR-3744",
+    "num": 3744,
+    "fp": null
+   },
+   "aim": "Fix Rust backlog items (RunBlock temp script, hybrid L1-Role, tree_hashes_memory)"
   }
  },
  "campaigns": {
