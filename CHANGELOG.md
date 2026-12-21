@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): allow explicit `| wait reply|ack|both` on `re M-###` replies in `r3/waits.rs::_queue_auto_wait()` (while keeping plain replies no-wait by default so chats cannot deadlock in reply chains), and update `README.md` with the new `@TEAM`, messaging, shared-file, sandbox, and reliability updates.
+
 - feat(messages): tag every incoming message in `=== MESSAGES FOR THIS SESSION ===` (`r2/events.rs::format_incoming_message_req()`) with its sender's wait requirement (`[BLOCKING -- reply with @MESSAGE ... | re M-xxx <answer>]`, `[REPLY REQUESTED ...]`, `[ACK REQUIRED ...]`, `[ACK REQUESTED ...]`, or `[FYI -- @MSG_ACK only]`) so receivers know on the first turn whether to reply or ack.
 
 - feat(team): wire `@TEAM [list | show | eval | propose | drop | swap | approve]` in `r1/payload.rs`, `r2/team.rs`, and `r4b/mainrun.rs` (routing `approve` through the desk tab in auto-shell and `[y/N]` in manual terminal, N031) and add upfront solo-vs-team evaluation guidance to `[leader]` in `workflow_commands.txt`.

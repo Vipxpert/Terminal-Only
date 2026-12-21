@@ -384,7 +384,7 @@
                             └── tests() (L544-L573)
                                 ├── send_forms() (L548-L559)
                                 └── autoshell_allows_wait_none_checkins_to_claimed_siblings_only() (L562-L570)
-                        └── sandbox.rs
+                        ├── sandbox.rs
                             ├── sandbox_name() (L16-L18)
                             ├── run_merged() (L22-L45)
                             ├── DockerRunHook() (L48-L48)
@@ -423,6 +423,24 @@
                             └── tests() (L509-L551)
                                 ├── sandbox_bits() (L513-L529)
                                 └── sandbox_cache_includes_cargo_and_busy_guard_tracks_pid() (L532-L550)
+                        └── waits.rs
+                            ├── get_or() (L17-L22)
+                            ├── _format_wait_requirements() (L24-L26)
+                            ├── _format_wait_core() (L28-L40)
+                            ├── wait_plain() (L45-L81)
+                            ├── wait_banner() (L84-L87)
+                            ├── wait_done() (L90-L93)
+                            ├── print_wait_tail() (L96-L102)
+                            ├── register_footer_rules_r3a() (L105-L107)
+                            ├── _foot_still_waiting() (L109-L118)
+                            ├── _prompt_break_wait() (L121-L140)
+                            ├── _new_replies_since() (L142-L159)
+                            ├── _queue_auto_wait() (L162-L176)
+                            ├── _wait_status() (L179-L239)
+                            ├── default_wait_secs() (L242-L244)
+                            ├── expect_replies() (L247-L268)
+                            └── tests() (L271-L289)
+                                └── wait_text() (L275-L288)
                     └── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)

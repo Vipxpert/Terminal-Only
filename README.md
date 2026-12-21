@@ -140,6 +140,19 @@ Terminal Only now ships a standalone, zero-Python **Rust workspace** under `rust
   - `--update [--repo O/R] [--dest P] [--dry-run]` downloads and atomically installs the platform binary from GitHub Releases (`--release-asset` prints the current OS/arch asset name).
 - **Cached local dev loop & CI releases**:
   - `rust/dev.cmd` / `rust/dev.sh` run fast incremental builds via persistent named Docker volumes (`llm-harness-cargo-registry` + `llm-harness-cargo-target`), `rust/build.cmd` automatically falls back to Docker `x86_64-pc-windows-gnu` cross-compilation when `cargo` is not on Windows `PATH`, and `.github/workflows/rust-release.yml` runs Windows + Linux `cargo test` and publishes tagged `v*` binaries.
+- **Team evaluation, `@TEAM` proposals & dropped 2-worker cap** (`docs/plan.md` decision 3):
+  - `r2/team.rs` evaluates upfront whether a requirement fits `solo` (handle normally) or `team`, discovers reusable idle existing chats (no held scope, handoff, wait, or pending review), stores proposals in a single `team.json` record, and renders shared text previews for both desk UI and manual terminal (`N031`).
+  - `@TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id>]` wires the full flow (`approve` routes to the desk tab in auto-shell and `[y/N]` in manual terminals); the `[leader]` role starts new requirements with `@TEAM eval`.
+  - The hardcoded `SWARM_CAP = 2` limit in `r2/swarm.rs` is dropped in favor of the approved `team.json` proposal size.
+- **Clearer multi-session messaging & coordination**:
+  - Every incoming message under `=== MESSAGES FOR THIS SESSION ===` is tagged with its sender's wait requirement (`[BLOCKING -- reply with @MESSAGE ... | re M-xxx <answer>]`, `[REPLY REQUESTED ...]`, `[ACK REQUIRED ...]`, `[ACK REQUESTED ...]`, or `[FYI -- @MSG_ACK only]`).
+  - Auto-shell permits non-blocking `@MESSAGE <sibling> | <text> | wait none` check-ins to claimed sibling sessions (paired with a proactive pre-edit sibling check-in rule in `workflow_commands.txt`).
+  - Plain `re M-###` replies still create no wait by default (avoiding reply chains), and an explicit `| wait reply|ack|both` now overrides that when a reply asks a follow-up question.
+- **Shared files, sandbox caching & Windows/desk reliability**:
+  - Shared project-wide files (`shared_files` in `.llm_harness/git.json`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) auto-commit when edited cleanly and release bare whole-file scope claims right after (`r2/scopes.rs`).
+  - `@GIT_PUSH <branch>` supports pushing this project's active trust checkpoint `base_branch` (e.g., a swarm integration branch checked out nowhere) via the desk tab for user confirmation.
+  - `SANDBOX_CACHE_ENV` now caches `CARGO_HOME` (`/cache/cargo`) in the shared `llm-harness-cache` volume, and `SandboxBusyGuard` / `wait_for_sandbox_idle()` wait for active sandbox `@RUN` commands before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
+  - Reliability fixes: `desk_open()` uses heartbeat-aware `desk_tab_alive()` waits and reports busy vs. stamp-mismatch tabs; `@REDO` expands before `WORK MODE`, prune, `desk_send`, and untrusted-edit guards; multiline or `> 4000`-char PowerShell `@RUN` / `@RUN_BLOCK` commands run from a temp UTF-8-BOM `.ps1` file (avoiding `WinError 206`); `r1/checks.rs` skips Windows Store `WindowsApps` `python3` alias stubs and exit `9009`; `verdict_provenance()` formats confirmed dates in local time; and `r4b/mainrun.rs` emits `[CHECKPOINT UPDATED]` when a concurrent review moves the branch mid-run.
 
 ## Why a chat-interface harness
 

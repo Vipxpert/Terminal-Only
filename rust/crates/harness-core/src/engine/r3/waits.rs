@@ -160,13 +160,12 @@ pub fn _new_replies_since(me: &str, senders: &[String], since_ts: f64, mid: Opti
 
 /// Queues a message's automatic wait as [mid, rule, secs] in P["auto_waits"]; wait_rule is (rule, secs as the text '| wait <rule> <secs>' gave) or None.
 pub fn _queue_auto_wait(p: &mut Value, mid: &str, text: &str, wait_rule: Option<(&str, Option<&str>)>) {
-    // Comment (decision): every @MESSAGE makes its sender wait (ack by default) so a question is never dropped by accident; a reply ('re M-###') creates no wait and acks never do, so two chats cannot lock each other in a chain
-    static RE_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*re[:\s]+M-\d+").unwrap());
-    if RE_REPLY.is_match(text) {
+    if matches!(wait_rule, Some(("none", _))) {
         return;
     }
-    // Comment (decision): the harness cannot tell a request from a notice by its wording, so every message waits for a reply by default; a pure notice says '| wait ack', and a reply ('re M-###') creates no wait
-    if matches!(wait_rule, Some(("none", _))) {
+    // Comment (decision): plain replies ('re M-###') create no wait by default so two chats cannot lock each other in a chain; an explicit '| wait reply|ack|both' overrides that when a reply asks a follow-up question
+    static RE_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*re[:\s]+M-\d+").unwrap());
+    if RE_REPLY.is_match(text) && wait_rule.is_none() {
         return;
     }
     let (rule, secs) = wait_rule.unwrap_or(("reply", None));
@@ -282,7 +281,9 @@ mod tests {
         _queue_auto_wait(&mut p, "M-4", "fyi", Some(("none", None)));
         _queue_auto_wait(&mut p, "M-5", "question?", None);
         _queue_auto_wait(&mut p, "M-6", "note", Some(("ack", Some("30"))));
-        assert_eq!(p["auto_waits"], json!([["M-5", "reply", null], ["M-6", "ack", "30"]]));
+        _queue_auto_wait(&mut p, "M-7", "re M-2 which branch?", Some(("reply", Some("120"))));
+        _queue_auto_wait(&mut p, "M-8", "re M-2 got it", Some(("none", None)));
+        assert_eq!(p["auto_waits"], json!([["M-5", "reply", null], ["M-6", "ack", "30"], ["M-7", "reply", "120"]]));
         assert_eq!(wait_plain(&json!({"mids": ["PM-9"], "peer": true, "to_alias": "lead", "rule": "both"})), "for lead to acknowledge and reply to PM-9");
     }
 }
