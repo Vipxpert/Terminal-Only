@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/fileops.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/fileops.rs
 //! harness.py L1338-1711 (Stage: Executing file operations, first part): the next-step texts, the tree reminders printed
 //! after a change, and the scorecard's reports on removed definitions and comments and on a file sent again whole.
 
@@ -69,6 +69,55 @@ pub fn tree_txt_files() -> Vec<String> {
 
 fn trees_text() -> String {
     tree_txt_files().iter().map(|t| read_text(t).unwrap_or_default()).collect::<Vec<_>>().join("\n")
+}
+
+fn norm_rel(p: &str) -> String {
+    let s = p.replace('\\', "/");
+    let s = s.trim_start_matches('/');
+    s.strip_prefix("./").unwrap_or(s).to_string()
+}
+
+// Comment (decision): tree_node_paths() only strips project_name(), so in a Docker mount (/work),
+// a renamed clone, or a concurrent test changing _PROJECT, paths keep the depth-0 root prefix.
+// Strip it only when tree_node_paths() left that depth-0 node unstripped and it is not a real top-level dir.
+fn strip_root_prefix(lines: &[String], paths: Vec<(usize, String)>, is_dir: impl Fn(&str) -> bool) -> HashSet<String> {
+    let root_node = tree_nodes(lines)
+        .into_iter()
+        .find(|(_, d, _)| *d == 0)
+        .map(|(i, _, label)| (i, tree_key(&label)))
+        .filter(|(_, k)| k.starts_with('/') && !k[1..].contains('/') && !is_dir(&k[1..]));
+    let root_prefix = root_node.and_then(|(ri, k)| {
+        let rp = k[1..].to_string();
+        let left_unstripped = paths.iter().any(|(pi, p)| *pi == ri && norm_rel(p) == rp);
+        if left_unstripped { Some(rp) } else { None }
+    });
+    let mut out = HashSet::new();
+    for (_, p) in paths {
+        let mut np = norm_rel(&p);
+        if let Some(ref rp) = root_prefix {
+            if np == *rp {
+                continue;
+            }
+            let prefix = format!("{rp}/");
+            if np.starts_with(&prefix) {
+                np = np[prefix.len()..].to_string();
+            }
+        }
+        if !np.is_empty() {
+            out.insert(np);
+        }
+    }
+    out
+}
+
+fn tree_listed_paths() -> HashSet<String> {
+    let mut out = HashSet::new();
+    for t in tree_txt_files() {
+        let lines = lines_of(&read_text(&t).unwrap_or_default());
+        let paths = tree_node_paths(&lines);
+        out.extend(strip_root_prefix(&lines, paths, |d| std::path::Path::new(d).is_dir()));
+    }
+    out
 }
 
 /// Names of the classes, functions and # Stage anchors in a file: the things the architecture tree mirrors.
@@ -190,17 +239,21 @@ pub fn _tree_can_touch(session: Option<&str>) -> bool {
     }
 }
 
-/// Re-verify pending tree items against current on-disk docs/trees/*.txt and drop any already resolved.
-pub fn _prune_session_tree_pending(pending: &Map<String, Value>) -> Map<String, Value> {
+// Comment (decision): added/removed items check exact normalized tree node paths from tree_node_paths() instead of bare basename regex matching, so unrelated same-named files or prose mentions never falsely clear or retain a pending entry.
+fn prune_tree_pending_with(
+    pending: &Map<String, Value>,
+    tree_text: &str,
+    listed_paths: &HashSet<String>,
+    exists: impl Fn(&str) -> bool,
+) -> Map<String, Value> {
     let mut kept = Map::new();
     if pending.is_empty() {
         return kept;
     }
-    let tree_text = trees_text();
     for (rel, info) in pending {
         match info.get("kind").and_then(Value::as_str).unwrap_or("") {
             "format" => {
-                if os_path_isfile(rel) {
+                if exists(rel) {
                     let iss = _tree_format_issues(&lines_of(&read_text(rel).unwrap_or_default()));
                     if !iss.is_empty() {
                         kept.insert(rel.clone(), json!({"kind": "format", "count": iss.len()}));
@@ -208,21 +261,21 @@ pub fn _prune_session_tree_pending(pending: &Map<String, Value>) -> Map<String, 
                 }
             }
             "added" => {
-                if os_path_isfile(rel) && !word_in(&os_path_basename(rel), &tree_text) {
+                if exists(rel) && !listed_paths.contains(&norm_rel(rel)) {
                     kept.insert(rel.clone(), info.clone());
                 }
             }
             "removed" => {
-                if !os_path_isfile(rel) && word_in(&os_path_basename(rel), &tree_text) {
+                if !exists(rel) && listed_paths.contains(&norm_rel(rel)) {
                     kept.insert(rel.clone(), info.clone());
                 }
             }
             "symbols" => {
-                if !os_path_isfile(rel) {
+                if !exists(rel) {
                     continue;
                 }
-                let added: Vec<String> = strs(info, "added").into_iter().filter(|s| !word_in(&sym_name(s), &tree_text)).collect();
-                let gone: Vec<String> = strs(info, "gone").into_iter().filter(|s| word_in(&sym_name(s), &tree_text)).collect();
+                let added: Vec<String> = strs(info, "added").into_iter().filter(|s| !word_in(&sym_name(s), tree_text)).collect();
+                let gone: Vec<String> = strs(info, "gone").into_iter().filter(|s| word_in(&sym_name(s), tree_text)).collect();
                 if !added.is_empty() || !gone.is_empty() {
                     kept.insert(rel.clone(), json!({"kind": "symbols", "added": added, "gone": gone}));
                 }
@@ -231,6 +284,46 @@ pub fn _prune_session_tree_pending(pending: &Map<String, Value>) -> Map<String, 
         }
     }
     kept
+}
+
+/// Re-verify pending tree items against current on-disk docs/trees/*.txt and drop any already resolved.
+pub fn _prune_session_tree_pending(pending: &Map<String, Value>) -> Map<String, Value> {
+    if pending.is_empty() {
+        return Map::new();
+    }
+    let needs_paths = pending.values().any(|info| matches!(info.get("kind").and_then(Value::as_str), Some("added" | "removed")));
+    let needs_text = pending.values().any(|info| info.get("kind").and_then(Value::as_str) == Some("symbols"));
+    let tree_text = if needs_text { trees_text() } else { String::new() };
+    let listed_paths = if needs_paths { tree_listed_paths() } else { HashSet::new() };
+    prune_tree_pending_with(pending, &tree_text, &listed_paths, |r| os_path_isfile(r))
+}
+
+fn format_tree_pending_line(kept: &Map<String, Value>, has_scope: bool) -> String {
+    if kept.is_empty() {
+        return String::new();
+    }
+    let (mut parts, mut sync_cmds): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for (rel, info) in kept {
+        match info.get("kind").and_then(Value::as_str).unwrap_or("") {
+            "format" => parts.push(format!("/{} ({} format issue(s))", rel, info.get("count").and_then(Value::as_i64).filter(|c| *c != 0).unwrap_or(1))),
+            "added" => {
+                parts.push(format!("/{} (file added)", rel));
+                sync_cmds.push(format!("@TREE sync /{}", rel));
+            }
+            "removed" => parts.push(format!("/{} (file removed)", rel)),
+            "symbols" => {
+                let mut syms: Vec<String> = strs(info, "added").iter().take(4).map(|x| format!("+{}", x)).collect();
+                syms.extend(strs(info, "gone").iter().take(4).map(|x| format!("-{}", x)));
+                parts.push(format!("/{} ({})", rel, syms.join(", ")));
+                sync_cmds.push(format!("@TREE sync /{}", rel));
+            }
+            _ => {}
+        }
+    }
+    let hint = if sync_cmds.is_empty() { "update /docs/trees/ or run '@TREE check /docs/trees/<tree>.txt'".to_string() } else { format!("run '{}'", sync_cmds[..sync_cmds.len().min(3)].join("; ")) };
+    // Comment (decision): only say "before @SCOPE_END" when this session actually holds a write scope, so unscoped reminders do not tell chats to end a scope they do not hold.
+    let when = if has_scope { " before @SCOPE_END" } else { "" };
+    format!("=== TREE SYNC PENDING (this session): {} -> {}{} ===", parts[..parts.len().min(6)].join(" | "), hint, when)
 }
 
 /// Auto-report any unsynced code/tree items belonging to this session so the AI does not need the user to ask.
@@ -255,29 +348,13 @@ pub fn session_tree_pending_line(session: Option<&str>) -> String {
         }
         save_json(&sessions_path(), &reg);
     }
-    if kept.is_empty() {
-        return String::new();
-    }
-    let (mut parts, mut sync_cmds): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for (rel, info) in &kept {
-        match info.get("kind").and_then(Value::as_str).unwrap_or("") {
-            "format" => parts.push(format!("/{} ({} format issue(s))", rel, info.get("count").and_then(Value::as_i64).filter(|c| *c != 0).unwrap_or(1))),
-            "added" => {
-                parts.push(format!("/{} (file added)", rel));
-                sync_cmds.push(format!("@TREE sync /{}", rel));
-            }
-            "removed" => parts.push(format!("/{} (file removed)", rel)),
-            "symbols" => {
-                let mut syms: Vec<String> = strs(info, "added").iter().take(4).map(|x| format!("+{}", x)).collect();
-                syms.extend(strs(info, "gone").iter().take(4).map(|x| format!("-{}", x)));
-                parts.push(format!("/{} ({})", rel, syms.join(", ")));
-                sync_cmds.push(format!("@TREE sync /{}", rel));
-            }
-            _ => {}
-        }
-    }
-    let hint = if sync_cmds.is_empty() { "update /docs/trees/ or run '@TREE check /docs/trees/<tree>.txt'".to_string() } else { format!("run '{}'", sync_cmds[..sync_cmds.len().min(3)].join("; ")) };
-    format!("=== TREE SYNC PENDING (this session): {} -> {} before @SCOPE_END ===", parts[..parts.len().min(6)].join(" | "), hint)
+    let has_scope = reg
+        .get(s)
+        .and_then(|rec| rec.get("scope"))
+        .and_then(|sc| sc.get("paths"))
+        .and_then(Value::as_array)
+        .map_or(false, |a| !a.is_empty());
+    format_tree_pending_line(&kept, has_scope)
 }
 
 static STAGE_PREFIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^\W*#?\s*(?:Stage|Step)\b\s*:?\s*"));
@@ -657,5 +734,56 @@ mod tests {
         let Some(want) = want else { return };
         assert_eq!(got.iter().map(|l| format!("{}\n", l)).collect::<String>(), want);
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn tree_pending_path_aware_and_scope_wording() {
+        assert_eq!(norm_rel(r"./a\b.py"), "a/b.py");
+        assert_eq!(norm_rel("/a/b.py"), "a/b.py");
+        // Fake root simulates a renamed clone or Docker mount (/work vs /llm_harness) without racing global _PROJECT.
+        let tree_src = format!(
+            "/fake_root_no_dir\n    {T_MID}/a\n        {T_END}item.py (Item in a)\n    {T_END}/b\n        {T_END}other.py (Mentions item.py in prose description)\n"
+        );
+        let lines = lines_of(&tree_src);
+        let listed = strip_root_prefix(&lines, tree_node_paths(&lines), |d| d == "src");
+        assert!(listed.contains("a/item.py"), "expected a/item.py in {listed:?}");
+        assert!(!listed.contains("b/item.py"), "did not expect b/item.py in {listed:?}");
+
+        // A broken tree rooted directly at a real top-level folder (/src) must keep that folder prefix.
+        let broken_src = format!("/src\n    {T_END}main.py (Entry)\n");
+        let blines = lines_of(&broken_src);
+        let blisted = strip_root_prefix(&blines, vec![(0, "src".into()), (1, "src/main.py".into())], |d| d == "src");
+        assert!(blisted.contains("src/main.py"), "expected src/main.py in {blisted:?}");
+
+        // When tree_node_paths() already stripped the root (depth-0 path is ""), never strip a child matching root's name.
+        let same_src = format!("/work\n    {T_MID}/work\n        {T_END}sub.py (Nested)\n");
+        let slines = lines_of(&same_src);
+        let slisted = strip_root_prefix(&slines, vec![(0, String::new()), (1, "work".into()), (2, "work/sub.py".into())], |_| false);
+        assert!(slisted.contains("work/sub.py"), "expected work/sub.py in {slisted:?}");
+
+        let mut pend = Map::new();
+        pend.insert("a/item.py".into(), json!({"kind": "removed"}));
+        pend.insert("b/item.py".into(), json!({"kind": "removed"}));
+        pend.insert("c/item.py".into(), json!({"kind": "added"}));
+        pend.insert("a/kept.py".into(), json!({"kind": "removed"}));
+        pend.insert("a/already.py".into(), json!({"kind": "added"}));
+        let mut listed2 = listed.clone();
+        listed2.insert("a/kept.py".into());
+        listed2.insert("a/already.py".into());
+        let kept = prune_tree_pending_with(&pend, &tree_src, &listed2, |rel| rel == "a/kept.py" || rel == "a/already.py" || rel == "c/item.py");
+        assert!(kept.contains_key("a/item.py"), "listed missing file must stay pending: {kept:?}");
+        assert!(!kept.contains_key("b/item.py"), "unlisted file sharing basename must clear: {kept:?}");
+        assert!(kept.contains_key("c/item.py"), "unlisted added file sharing basename must stay pending: {kept:?}");
+        assert!(!kept.contains_key("a/kept.py"), "restored file must clear: {kept:?}");
+        assert!(!kept.contains_key("a/already.py"), "listed added file must clear: {kept:?}");
+
+        let line_scoped = format_tree_pending_line(&kept, true);
+        assert!(line_scoped.contains("before @SCOPE_END"), "scoped line: {line_scoped}");
+        assert!(line_scoped.contains("/a/item.py (file removed)"), "scoped line: {line_scoped}");
+        assert!(line_scoped.contains("@TREE sync /c/item.py"), "scoped line: {line_scoped}");
+
+        let line_unscoped = format_tree_pending_line(&kept, false);
+        assert!(!line_unscoped.contains("@SCOPE_END"), "unscoped line must not mention @SCOPE_END: {line_unscoped}");
+        assert!(line_unscoped.contains("=== TREE SYNC PENDING (this session):"), "unscoped line: {line_unscoped}");
     }
 }
