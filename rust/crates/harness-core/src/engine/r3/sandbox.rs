@@ -218,6 +218,75 @@ pub fn sandbox_git_mounts(root: &str, mount: Option<&str>) -> Vec<String> {
     vec!["-v".into(), format!("{common}:{mount}:ro"), "-v".into(), format!("{shim}:/work/.git:ro")]
 }
 
+/// Path of the marker file written while a trusted `@RUN` executes inside `container`.
+pub fn sandbox_busy_path(container: &str) -> String {
+    let safe: String = container.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
+    join(&[&home_dir(), "sandbox_busy", &format!("{safe}.json")])
+}
+
+/// RAII mark written while a trusted `@RUN` executes inside a sandbox container so `--trust review` waits before stopping it.
+pub struct SandboxBusyGuard {
+    path: String,
+}
+
+impl SandboxBusyGuard {
+    pub fn enter(container: &str, cmd: &str) -> Self {
+        let path = sandbox_busy_path(container);
+        if !container.is_empty() {
+            makedirs(&dirname(&path));
+            let rec = serde_json::json!({"pid": std::process::id() as i64, "since": now(), "cmd": cprefix(cmd, 120)});
+            let _ = save_json(std::path::Path::new(&path), &rec);
+        }
+        Self { path }
+    }
+}
+
+impl Drop for SandboxBusyGuard {
+    fn drop(&mut self) {
+        if !self.path.is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Return `(pid, cmd)` if a live host process is currently running a command inside `container`, clearing stale markers.
+pub fn sandbox_busy_active(container: &str) -> Option<(i64, String)> {
+    if container.is_empty() {
+        return None;
+    }
+    let path = sandbox_busy_path(container);
+    let rec = load_json(std::path::Path::new(&path), serde_json::json!({}));
+    if !rec.is_object() || !truthy(vget(&rec, "pid")) {
+        return None;
+    }
+    let pid = py_int(vget(&rec, "pid"));
+    if pid_alive(pid) {
+        return Some((pid, vtext(vget(&rec, "cmd"))));
+    }
+    let _ = std::fs::remove_file(&path);
+    None
+}
+
+/// Max seconds `--trust review` waits for an active sandbox `@RUN` before stopping the container.
+pub fn sandbox_wait_secs() -> f64 {
+    std::env::var("LLM_HARNESS_SANDBOX_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(60.0)
+}
+
+/// Wait up to `max_wait_s` for any active `@RUN` in `container` to finish before `docker rm -f` (avoids exit 137 mid-command).
+pub fn wait_for_sandbox_idle(container: &str, max_wait_s: f64) -> Option<String> {
+    let mut active = sandbox_busy_active(container)?;
+    println!("  [SANDBOX BUSY] waiting up to {:.0}s for running command '{}' to finish before stopping the sandbox...", max_wait_s.max(0.0), active.1);
+    let end = now() + max_wait_s.max(0.0);
+    while now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        match sandbox_busy_active(container) {
+            None => return None,
+            Some(cur) => active = cur,
+        }
+    }
+    Some(active.1)
+}
+
 pub fn sandbox_stop() {
     docker_run(&["rm", "-f", &sandbox_name()], 60.0);
     docker_run(&["network", "rm", &format!("{}-net", sandbox_name())], 60.0);
@@ -225,7 +294,7 @@ pub fn sandbox_stop() {
 
 // Comment (decision): one cache volume for every project's sandbox, so a package is downloaded once per machine, never the host's own caches (a trusted chat could plant packages there that this machine's builds would then use)
 pub const SANDBOX_CACHE: &str = "llm-harness-cache";
-pub const SANDBOX_CACHE_ENV: &[(&str, &str)] = &[("NPM_CONFIG_CACHE", "/cache/npm"), ("YARN_CACHE_FOLDER", "/cache/yarn"), ("npm_config_store_dir", "/cache/pnpm"), ("BUN_INSTALL_CACHE_DIR", "/cache/bun"), ("PIP_CACHE_DIR", "/cache/pip"), ("UV_CACHE_DIR", "/cache/uv"), ("POETRY_CACHE_DIR", "/cache/poetry"), ("NUGET_PACKAGES", "/cache/nuget"), ("GOMODCACHE", "/cache/go/mod"), ("COMPOSER_CACHE_DIR", "/cache/composer"), ("BUNDLE_PATH", "/cache/bundle"), ("PUB_CACHE", "/cache/pub"), ("HEX_HOME", "/cache/hex"), ("GRADLE_USER_HOME", "/cache/gradle"), ("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2")];
+pub const SANDBOX_CACHE_ENV: &[(&str, &str)] = &[("CARGO_HOME", "/cache/cargo"), ("NPM_CONFIG_CACHE", "/cache/npm"), ("YARN_CACHE_FOLDER", "/cache/yarn"), ("npm_config_store_dir", "/cache/pnpm"), ("BUN_INSTALL_CACHE_DIR", "/cache/bun"), ("PIP_CACHE_DIR", "/cache/pip"), ("UV_CACHE_DIR", "/cache/uv"), ("POETRY_CACHE_DIR", "/cache/poetry"), ("NUGET_PACKAGES", "/cache/nuget"), ("GOMODCACHE", "/cache/go/mod"), ("COMPOSER_CACHE_DIR", "/cache/composer"), ("BUNDLE_PATH", "/cache/bundle"), ("PUB_CACHE", "/cache/pub"), ("HEX_HOME", "/cache/hex"), ("GRADLE_USER_HOME", "/cache/gradle"), ("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2")];
 
 /// The project's dependency folders that get their own volume in the sandbox.
 pub fn sandbox_dep_dirs(root: &str) -> Vec<String> {
@@ -457,5 +526,26 @@ mod tests {
         assert_eq!(miss, vec!["x.txt"]);
         assert!(sandbox_git_mounts(&root, None).is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sandbox_cache_includes_cargo_and_busy_guard_tracks_pid() {
+        assert!(SANDBOX_CACHE_ENV.contains(&("CARGO_HOME", "/cache/cargo")));
+        let name = format!("test-sb-{}", std::process::id());
+        let path = sandbox_busy_path(&name);
+        {
+            let _g = SandboxBusyGuard::enter(&name, "cargo test");
+            let active = sandbox_busy_active(&name).expect("active while guard lives");
+            assert_eq!(active.0, std::process::id() as i64);
+            assert_eq!(active.1, "cargo test");
+        }
+        assert!(sandbox_busy_active(&name).is_none());
+        let _ = std::fs::remove_file(&path);
+
+        // Stale dead pid marker is cleared automatically.
+        makedirs(&dirname(&path));
+        let _ = save_json(std::path::Path::new(&path), &serde_json::json!({"pid": 99999999i64, "since": 0.0, "cmd": "old"}));
+        assert!(sandbox_busy_active(&name).is_none());
+        assert!(!std::path::Path::new(&path).exists());
     }
 }

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/keep.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/keep.rs
 // harness.py 18422-18618: returning to the checkpoint branch, the review's actions (keep with its merge check, discard, rollback).
 
 use super::stubs::*;
@@ -141,6 +141,10 @@ pub fn merge_check(other: &str, ask: Option<&str>, as_is: bool) -> bool {
 fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) {
     if truthy(vget(t, "session")) && (vget(t, "until").is_null() || py_float(&t["until"]) > now()) {
         if truthy(vget(t, "sandbox")) {
+            // Comment (decision): avoid killing an in-flight @RUN with SIGKILL (exit 137) when --trust review answers k/c/p/d/r
+            if let Some(still) = wait_for_sandbox_idle(&sandbox_name(), sandbox_wait_secs()) {
+                println!("  [SANDBOX STOPPED] stopped after waiting while '{still}' was still running");
+            }
             sandbox_stop();
         }
         data[key] = json!({"checkpoint": cp});
