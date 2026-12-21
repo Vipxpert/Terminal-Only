@@ -1248,6 +1248,37 @@ fn desk_tui_suite() {
 
         let _nr2 = EnvGuard::set("LLM_HARNESS_NO_REAL_TABS", "1");
         assert!(desk_open("s10", &ws_s).is_none(), "under suite runner no real desk tab opens");
+
+        // Verify desk_code_stamp_for includes bin/llm_harness_engine(.exe) unless args_on_python is true,
+        // and verify seed_worktree_work_mode copies uncommitted work_mode without clobbering existing worktree policy.
+        let fake_home = ws.join("fake_stamp_home");
+        std::fs::create_dir_all(fake_home.join("bin")).unwrap();
+        let fake_me = fake_home.join("harness.py");
+        let fake_core = fake_home.join("harness_core.py");
+        let eng_name = if cfg!(windows) { "llm_harness_engine.exe" } else { "llm_harness_engine" };
+        let fake_eng = fake_home.join("bin").join(eng_name);
+        std::fs::write(&fake_me, "launcher").unwrap();
+        std::fs::write(&fake_core, "core").unwrap();
+        std::fs::write(&fake_eng, "eng-v1").unwrap();
+        let fake_me_s = fake_me.to_string_lossy().into_owned();
+        let s_rust_v1 = crate::engine::r2::deskact::desk_code_stamp_for(&fake_me_s, false);
+        let s_py = crate::engine::r2::deskact::desk_code_stamp_for(&fake_me_s, true);
+        assert_ne!(s_rust_v1, s_py, "Rust stamp must include engine binary while LLM_HARNESS_ENGINE_ARGS=0 omits it");
+        std::fs::write(&fake_eng, "eng-v2-longer").unwrap();
+        let s_rust_v2 = crate::engine::r2::deskact::desk_code_stamp_for(&fake_me_s, false);
+        assert_ne!(s_rust_v1, s_rust_v2, "engine-only binary update must change desk_code_stamp");
+        assert_eq!(s_py, crate::engine::r2::deskact::desk_code_stamp_for(&fake_me_s, true));
+
+        let src_wt = ws.join("fake_src_ws");
+        let dst_wt = ws.join("fake_dst_ws");
+        std::fs::create_dir_all(&src_wt).unwrap();
+        std::fs::create_dir_all(&dst_wt).unwrap();
+        crate::session::write_work_mode(&src_wt, crate::session::WorkMode::Solo).unwrap();
+        crate::engine::r3::swarmlife::seed_worktree_work_mode(&src_wt, &dst_wt);
+        assert_eq!(crate::session::read_work_mode(&dst_wt), Some(crate::session::WorkMode::Solo));
+        crate::session::write_work_mode(&src_wt, crate::session::WorkMode::Collab).unwrap();
+        crate::engine::r3::swarmlife::seed_worktree_work_mode(&src_wt, &dst_wt);
+        assert_eq!(crate::session::read_work_mode(&dst_wt), Some(crate::session::WorkMode::Solo), "existing worktree work_mode must not be overwritten");
     }
 
     // 5. desk_tui full-screen loop (alt screen, title, sync output, restarted tab, 60-key batch, scrollback s, select v, view 2 y/g guard)

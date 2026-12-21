@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): include `bin/llm_harness_engine(.exe)` in `desk_code_stamp()` (unless `LLM_HARNESS_ENGINE_ARGS=0`) so running Rust desk tabs auto-restart after engine-only rebuilds, and copy uncommitted `work_mode` into newly created swarm worker worktrees in `swarm_launch()`.
+
 - fix(engine): drop contradictory `"orchestration-only role (no file reads or writes)"` prefix when `leader` is combined with `worker` or `advisor` in `[L1-Role]`, and restore the trailing `'s'` unit in `r4b/attached.rs::timed()` (`(0.1s)` matching `harness.py`).
 
 - fix(engine): align Windows `GetForegroundWindow`, `GetWindowThreadProcessId`, and `GetConsoleWindow` extern signatures in `r3/focus.rs` from `*mut c_void` to `isize` (clearing `clashing_extern_declarations` warnings).

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/swarmlife.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/swarmlife.rs
 // harness.py 13264-13640: a swarm worker's life seen from its leader (launch, pause and resume, tidy and close), the resume command per host, and the session compactor (session surgery) that cuts old standing-rule prints out of a woken claude-code worker's history.
 
 use super::stubs::*;
@@ -28,9 +28,19 @@ fn obj(v: Value) -> Value {
     if v.is_object() { v } else { json!({}) }
 }
 
+// Comment (decision): committed .llm_harness/git.json travels into worktrees automatically (1ca00ff), and when main's git.json is still uncommitted (e.g. on a protected branch) copy its work_mode into the new worktree so the worker never hits WORK MODE NOT SET.
+pub fn seed_worktree_work_mode(src_ws: &Path, wt_ws: &Path) {
+    if !wt_ws.as_os_str().is_empty() && wt_ws.is_dir() && crate::session::read_work_mode(wt_ws).is_none() {
+        if let Some(wm) = crate::session::read_work_mode(src_ws) {
+            let _ = crate::session::write_work_mode(wt_ws, wm);
+        }
+    }
+}
+
 /// Start a worker: its session seeded UNCLAIMED in the worktree's own registry, the host CLI started detached in the worktree with the leader's task, its output in a log, and the worker added to the roster. Call inside state_lock, after create_session set up the session here.
 pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &str, host: &str, wt: &Value) {
     let (wt_path, wt_git, wt_branch) = (vtext(vget(wt, "path")), vtext(vget(wt, "git_dir")), vtext(vget(wt, "branch")));
+    seed_worktree_work_mode(Path::new("."), Path::new(&wt_path));
     let wreg_path = join(&[&wt_git, "llm_harness", "sessions.json"]);
     makedirs(&dirname(&wreg_path));
     let mut wreg = obj(load_json(Path::new(&wreg_path), json!({})));

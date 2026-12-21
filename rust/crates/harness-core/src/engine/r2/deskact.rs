@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskact.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskact.rs
 // harness.py 11259-11540: running a queued item as the user (desk_act) and recording its output for the chat, the tab's exit log and console handles, the code stamp, run output lookups, the chat's own-runs feed and desk-tab following.
 
 use super::desk::*;
@@ -301,15 +301,18 @@ pub static DESK_WIN_KEYS: LazyLock<HashMap<&'static str, &'static str>> = LazyLo
 pub static DESK_VT_KEYS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| HashMap::from([("[A", "up"), ("[B", "down"), ("[5~", "pgup"), ("[6~", "pgdn"), ("[H", "home"), ("[F", "end"), ("[1~", "home"), ("[4~", "end"), ("OH", "home"), ("OF", "end")]));
 pub static ANSI_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)\x1b\[[0-9;?]*[A-Za-z]|.").unwrap());
 
-/// The harness program's modification time and size: a desk tab records it, and a tab whose program has changed since is running older code.
-// Comment (workaround): Python stamps harness.py and the harness_core.py beside it; the Rust harness is one executable, so it stamps that
-pub fn desk_code_stamp() -> Value {
-    // Comment (decision): the stamp is harness.py's (its launcher's, when installed) and harness_core.py's beside it, as harness.py stamps them, so a desk tab harness.py runs and a script the Rust engine runs agree; stamping the engine's own executable made every desk request refused as 'an older harness' once scripts ran on Rust (2026-12-21)
-    let me = crate::engine::r1::SELF_PATH.clone();
-    let core = crate::engine::r1::pyos::os_path_join(&[&crate::engine::r1::pyos::os_path_dirname(&me), "harness_core.py"]);
-    let mut paths = vec![me];
+// Comment (decision): harness_launcher.py routes --desk and other argument runs to bin/llm_harness_engine(.exe) unless LLM_HARNESS_ENGINE_ARGS=0 (7eeaef2). Include that engine binary in the stamp whenever it exists and LLM_HARNESS_ENGINE_ARGS != "0" so Rust desk tabs restart on engine-only rebuilds while LLM_HARNESS_ENGINE_ARGS=0 still matches harness.py's stamp.
+pub fn desk_code_stamp_for(me: &str, args_on_python: bool) -> Value {
+    let dir = crate::engine::r1::pyos::os_path_dirname(me);
+    let core = crate::engine::r1::pyos::os_path_join(&[&dir, "harness_core.py"]);
+    let eng_name = if cfg!(windows) { "llm_harness_engine.exe" } else { "llm_harness_engine" };
+    let eng = crate::engine::r1::pyos::os_path_join(&[&dir, "bin", eng_name]);
+    let mut paths = vec![me.to_string()];
     if Path::new(&core).exists() {
         paths.push(core);
+    }
+    if !args_on_python && Path::new(&eng).exists() {
+        paths.push(eng);
     }
     let mut out = vec![];
     for p in paths {
@@ -319,6 +322,13 @@ pub fn desk_code_stamp() -> Value {
         }
     }
     json!(out.join("/"))
+}
+
+/// The harness program's modification time and size: a desk tab records it, and a tab whose program has changed since is running older code.
+pub fn desk_code_stamp() -> Value {
+    let me = crate::engine::r1::SELF_PATH.clone();
+    let args_on_python = std::env::var("LLM_HARNESS_ENGINE_ARGS").as_deref() == Ok("0");
+    desk_code_stamp_for(&me, args_on_python)
 }
 
 /// The output of a script the user ran from the desk tab, as user_runs.json keeps it (its label names the item's id), or [].
