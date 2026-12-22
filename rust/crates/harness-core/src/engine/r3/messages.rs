@@ -338,7 +338,7 @@ fn moved_tail(moved: &[(String, String)]) -> String {
 }
 
 /// Every other checkout of this repository that is on disk: (its folder, its state folder), read from the common git folder without running git.
-fn sibling_checkouts() -> Vec<(String, String)> {
+pub fn sibling_checkouts() -> Vec<(String, String)> {
     if g(&MODE) != "git" {
         return vec![];
     }

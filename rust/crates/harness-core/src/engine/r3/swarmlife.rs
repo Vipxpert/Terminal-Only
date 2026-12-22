@@ -65,6 +65,31 @@ pub fn closed_worker_unreachable(name: &str, w: &Value) -> Option<String> {
     None
 }
 
+fn git_in(path: &str, a: &[&str]) -> (bool, String) {
+    let mut c = std::process::Command::new("git");
+    c.args(["-C", path]).args(a).stdin(std::process::Stdio::null());
+    run_timeout(&mut c, 60.0).map(|(st, o)| (st.success(), String::from_utf8_lossy(&o).into_owned())).unwrap_or((false, String::new()))
+}
+
+fn dirty_in(path: &str) -> Vec<String> {
+    splitlines(&git_in(path, &["status", "--porcelain"]).1).into_iter().filter(|l| !l.trim().is_empty()).map(|l| rest3(&l)).collect()
+}
+
+/// The work a closed worker's branch or worktree still holds, which reopening it would lose or mix, or None.
+pub fn closed_worker_work(w: &Value) -> Option<String> {
+    let (path, br) = (vtext(vget(w, "worktree")), vtext(vget(w, "branch")));
+    if !isdir(&path) {
+        return None;
+    }
+    let ahead = run_git(&["rev-list", "--count", &format!("HEAD..{br}")]);
+    if ahead.0 != 0 || ahead.1.trim() != "0" {
+        return Some(format!("its branch {br} holds {} commit(s) that are not merged here", ahead.1.trim()));
+    }
+    let dirty = dirty_in(&path);
+    let work: Vec<&String> = dirty.iter().filter(|p| !crate::storage::in_memory_dir(p) && p.as_str() != ".claude/settings.local.json").collect();
+    if work.is_empty() { None } else { Some(format!("its worktree holds uncommitted work: {}", work.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", "))) }
+}
+
 /// The worktree of a closed worker, brought up to this checkout's commit, with the chat to resume in "resume"; Err says why it cannot be reopened, and then nothing changed.
 pub fn swarm_reopen(me: &str, name: &str) -> Result<Value, String> {
     let roster = obj(load_json(Path::new(&swarm_path()), json!({})));
@@ -87,20 +112,11 @@ pub fn swarm_reopen(me: &str, name: &str) -> Result<Value, String> {
         wt["resume"] = json!(sid);
         return Ok(wt);
     }
-    let ahead = run_git(&["rev-list", "--count", &format!("HEAD..{br}")]);
-    if ahead.0 != 0 || ahead.1.trim() != "0" {
-        return Err(format!("its branch {br} holds {} commit(s) that are not merged here", ahead.1.trim()));
+    if let Some(held) = closed_worker_work(&w) {
+        return Err(held);
     }
-    let git_there = |a: &[&str]| {
-        let mut c = std::process::Command::new("git");
-        c.args(["-C", &path]).args(a).stdin(std::process::Stdio::null());
-        run_timeout(&mut c, 60.0).map(|(st, o)| (st.success(), String::from_utf8_lossy(&o).into_owned())).unwrap_or((false, String::new()))
-    };
-    let dirty: Vec<String> = splitlines(&git_there(&["status", "--porcelain"]).1).into_iter().filter(|l| !l.trim().is_empty()).map(|l| rest3(&l)).collect();
-    let work: Vec<&String> = dirty.iter().filter(|p| !crate::storage::in_memory_dir(p) && p.as_str() != ".claude/settings.local.json").collect();
-    if !work.is_empty() {
-        return Err(format!("its worktree holds uncommitted work: {}", work.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")));
-    }
+    let git_there = |a: &[&str]| git_in(&path, a);
+    let dirty = dirty_in(&path);
     // Comment (decision): the token counts a worker's own harness wrote there would stop the fast-forward, and they are no work, as swarm_tidy also holds
     for p in dirty.iter().filter(|p| p.ends_with("/tokens.json")) {
         git_there(&["checkout", "-q", "--", p]);

@@ -23,26 +23,56 @@ fn team_block(raw: &str) -> Vec<String> {
     raw.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
-/// One member line: '<new|reuse> <name> | <role> | <host> | <aim> | <file, file>'.
+/// One member line: '<new|reuse> <name> | <role> | <host> | <aim> | <file, file>', then any of '| why: <reason>', '| skills: <a, b>' and, last, '| prefetch: <read> ; <read>'.
 fn parse_member_line(line: &str) -> Result<Value, String> {
-    let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    // Comment (constraint): prefetch is taken off first and stands last, since its reads are directives that hold '|' themselves
+    let (head, reads) = PREFETCH_PART.find(line).map_or((line, ""), |m| (&line[..m.start()], &line[m.end()..]));
+    let mut parts: Vec<&str> = head.split('|').map(str::trim).collect();
+    let (mut why, mut skills) = (String::new(), Vec::new());
+    while parts.len() > 5 {
+        let last = parts[parts.len() - 1];
+        match last.split_once(':').map(|(k, v)| (k.trim().to_lowercase(), v.trim())) {
+            Some((k, v)) if k == "why" => why = v.to_string(),
+            Some((k, v)) if k == "skills" => skills = split_paths(v),
+            _ => break,
+        }
+        parts.pop();
+    }
+    let prefetch: Vec<String> = reads.split(" ; ").map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
+    if let Some(bad) = prefetch.iter().find(|r| !["@PROBE ", "@GREP ", "@XREF "].iter().any(|d| r.starts_with(d))) {
+        return Err(format!("the prefetch of '{}' takes only @PROBE, @GREP and @XREF reads, parted by ' ; ', not '{bad}'", parts[0]));
+    }
     let (mode, name) = parts[0].split_once(char::is_whitespace).map(|(a, b)| (a.to_lowercase(), b.trim())).unwrap_or_default();
     let at = |i: usize| parts.get(i).copied().unwrap_or("");
     if !["new", "reuse"].contains(&mode.as_str()) || name.is_empty() || name.contains(char::is_whitespace) || at(3).is_empty() || parts.len() > 5 {
-        return Err(format!("member line '{line}' is not '<new|reuse> <name> | <role> | <host> | <aim> | <files>'"));
+        return Err(format!("member line '{line}' is not '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then optionally '| why: <reason>', '| skills: <names>' and last '| prefetch: <read> ; <read>'"));
     }
     let files = split_paths(at(4));
     let or = |v: &str, d: &str| if v.is_empty() { d.to_string() } else { v.to_string() };
     Ok(json!({"name": name, "mode": mode, "role": or(at(1), "worker"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
+        "why": why, "skills": skills, "prefetch": prefetch,
         "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }}))
 }
+
+static PREFETCH_PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\|\s*prefetch\s*:").unwrap());
 
 /// The proposal's members written as member lines, as the desk tab shows them and as the user's y answers them.
 fn member_lines(prop: &Value) -> Vec<String> {
     let one = |v: String| v.replace(['|', '\n', '\r'], " ").trim().to_string();
     vget(prop, "members").as_array().cloned().unwrap_or_default().iter().map(|m| {
         let mode = if vtext(vget(m, "mode")) == "reuse" { "reuse" } else { "new" };
-        format!("{mode} {} | {} | {} | {} | {}", one(vtext(vget(m, "name"))), one(vtext(vget(m, "role"))), one(vtext(vget(m, "host"))), one(vtext(vget(m, "aim"))), strs(vget(m, "paths")).join(", "))
+        let mut l = format!("{mode} {} | {} | {} | {} | {}", one(vtext(vget(m, "name"))), one(vtext(vget(m, "role"))), one(vtext(vget(m, "host"))), one(vtext(vget(m, "aim"))), strs(vget(m, "paths")).join(", "));
+        let (why, skills, reads) = (one(vtext(vget(m, "why"))), strs(vget(m, "skills")), strs(vget(m, "prefetch")));
+        if !why.is_empty() {
+            l += &format!(" | why: {why}");
+        }
+        if !skills.is_empty() {
+            l += &format!(" | skills: {}", one(skills.join(", ")));
+        }
+        if !reads.is_empty() {
+            l += &format!(" | prefetch: {}", reads.join(" ; ").replace(['\n', '\r'], " "));
+        }
+        l.trim().to_string()
     }).collect()
 }
 
@@ -286,6 +316,21 @@ pub fn format_team_preview(proposal: &Value) -> String {
         if !paths.is_empty() {
             out.push(format!("       scope: {}", paths.join(", ")));
         }
+        let (why, skills, reads) = (vtext(vget(m, "why")), strs(vget(m, "skills")), strs(vget(m, "prefetch")));
+        if !why.is_empty() {
+            out.push(format!("       why {}: {why}", if mmode == "new" { "new" } else { "reuse" }));
+        }
+        if !skills.is_empty() {
+            out.push(format!("       skills: {}", skills.join(", ")));
+        }
+        if !reads.is_empty() {
+            out.push(format!("       reads first ({}): {}", reads.len(), reads.join(" ; ")));
+        }
+    }
+    let evaluated = vget(proposal, "candidates").as_array().cloned().unwrap_or_default();
+    if !evaluated.is_empty() {
+        out.push(format!("  Existing chats evaluated ({}):", evaluated.len()));
+        out.extend(evaluated.iter().map(|c| format!("    - {}", super::reuse::candidate_line(c))));
     }
     out.push(format!(
         "  Reusable existing chats: {}",
@@ -353,9 +398,9 @@ pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
     }
 }
 
-fn current_reusable(me: &str) -> Vec<String> {
-    let reg = load_json(Path::new(&super::sessions::sessions_path()), json!({}));
-    find_reusable_chats(&reg, me, &BTreeSet::new(), now())
+/// The names of the candidates a team could reuse now.
+fn free_names(candidates: &[Value]) -> Vec<String> {
+    candidates.iter().filter(|c| c["busy"].is_null() && c["usable"] == true).map(|c| vtext(&c["session"])).collect()
 }
 
 /// Execute all `@TEAM` lines in script payload `p` (shared by desk tab and manual terminal, N031).
@@ -400,8 +445,9 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 }
             }
             TeamCmd::Eval { request, paths } => {
-                let reusable = current_reusable(&me);
-                let prop = build_team_proposal("EVAL", &me, &request, &paths, Vec::new(), reusable, now());
+                let candidates = super::reuse::reuse_candidates(&me);
+                let mut prop = build_team_proposal("EVAL", &me, &request, &paths, Vec::new(), free_names(&candidates), now());
+                prop["candidates"] = json!(candidates);
                 println!("{}", format_team_preview(&prop));
             }
             TeamCmd::Propose { id, request, paths } => {
@@ -416,10 +462,20 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] a proposal needs its members, or the user has nothing to read, adjust and approve: under the @TEAM propose line write one line each, '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then @END_TEAM. Nothing was saved.");
                     continue;
                 }
+                let candidates = super::reuse::reuse_candidates(&me);
+                // Comment (decision): the owner had to ask twice which existing chats were looked at before new ones were proposed (2026-12-22), so the harness asks instead of a rule the leader may forget
+                let missed: Vec<String> = members.iter().filter(|m| m["mode"] == "new" && vtext(&m["why"]).is_empty()).filter_map(|m| {
+                    super::reuse::overlooked(&candidates, &strs(&m["paths"])).map(|(c, f)| format!("new {} takes {f}, which {} worked on: {}", vtext(&m["name"]), vtext(&c["session"]), super::reuse::candidate_line(c)))
+                }).collect();
+                if !missed.is_empty() {
+                    println!("  [TEAM REFUSED] a free chat already knows files of a new member. Propose it as reuse, or add '| why: <reason>' to the member's line. Nothing was saved.");
+                    missed.iter().for_each(|l| println!("    - {l}"));
+                    continue;
+                }
                 let _lock = crate::engine::state_lock("team_propose")?;
                 let mut rec = load_team_record();
-                let reusable = current_reusable(&me);
-                let mut prop = build_team_proposal(&id, &me, &request, &paths, members, reusable, now());
+                let mut prop = build_team_proposal(&id, &me, &request, &paths, members, free_names(&candidates), now());
+                prop["candidates"] = json!(candidates);
                 // Comment (decision): a chat that proposed a team opens its workers itself, each with its @PREFETCH block, so the page's approval only tells it to; the page's own launch starts a worker with nothing read
                 prop["leader_opens"] = json!(true);
                 prop["reason"] = json!("proposed by the leader");
@@ -566,6 +622,17 @@ mod tests {
 
         let solo = build_team_proposal("T-2", "lead", "fix typo", &["a.rs".into()], vec![], vec![], 100.0);
         assert!(format_team_preview(&solo).contains("mode: solo"));
+    }
+
+    #[test]
+    fn a_member_line_keeps_its_reason_skills_and_reads() {
+        let line = "new ui-dev | ui developer | claude-code | the page | desk/ui.html | why: no chat did the page | skills: vue, css | prefetch: @PROBE /desk/ui.html | Lines | 1-40 ; @GREP nodesList | in desk/**";
+        let m = parse_member_line(line).unwrap();
+        assert_eq!(m["prefetch"], json!(["@PROBE /desk/ui.html | Lines | 1-40", "@GREP nodesList | in desk/**"]));
+        assert_eq!((&m["why"], &m["skills"]), (&json!("no chat did the page"), &json!(["vue", "css"])));
+        assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
+        assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
+        assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
     }
 
     #[test]
