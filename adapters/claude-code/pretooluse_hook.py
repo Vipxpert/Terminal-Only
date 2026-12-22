@@ -1,5 +1,5 @@
 # /llm_harness/adapters/claude-code/pretooluse_hook.py
-"""Claude Code PreToolUse hook (matcher *) for Terminal-Only auto-shell. In a Terminal-Only project it allows only the harness call through the PowerShell tool (one single-quoted here-string piped into python and the installed harness.py) and denies every other tool call with the reason and the way to do it through the harness; in any other project it says nothing, so Claude Code behaves as usual. Inside a project, anything unexpected blocks (exit 2) rather than letting a tool through."""
+"""Claude Code PreToolUse hook (matcher *) for Terminal-Only auto-shell. In a Terminal-Only project it allows only the harness call through the PowerShell tool (one single-quoted here-string piped into python and the installed harness.py, or into the installed Rust program as & '<path>' --engine) and denies every other tool call with the reason and the way to do it through the harness; in any other project it says nothing, so Claude Code behaves as usual. Inside a project, anything unexpected blocks (exit 2) rather than letting a tool through."""
 import json, os, re, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

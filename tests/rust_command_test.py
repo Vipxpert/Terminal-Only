@@ -75,13 +75,17 @@ SCRIPTS = [
 ]
 
 
-def run_all(base, argv_for):
+def run_all(base, argv_for, agent=False):
+    """Every script and an unknown option through one way of starting the harness in a fresh scratch install; agent=True runs them as a hooked chat does: the agent and host session set and no @WORKSPACE line, so the project is the folder it runs in."""
     home, inst, proj = make_install(base)
     env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS")}
     env.update(HOME=home, USERPROFILE=home, PYTHONIOENCODING="utf-8")
+    if agent:
+        env.update(LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="host-1")
     runs = []
     for script in SCRIPTS:
-        p = subprocess.run(argv_for(inst), input=script.replace("<WS>", proj).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=proj, env=env, timeout=300)
+        script = script.replace("@WORKSPACE <WS>\n", "") if agent else script.replace("<WS>", proj)
+        p = subprocess.run(argv_for(inst), input=script.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=proj, env=env, timeout=300)
         runs.append((p.returncode, norm(p.stdout.decode("utf-8", "replace"), base), norm(p.stderr.decode("utf-8", "replace"), base)))
     p = subprocess.run(argv_for(inst) + ["--no-such-option"], input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=proj, env=env, timeout=300)
     runs.append((p.returncode, norm(p.stdout.decode("utf-8", "replace"), base), norm(p.stderr.decode("utf-8", "replace"), base)))
@@ -108,22 +112,28 @@ def engine_equivalence():
     if not all(os.path.isfile(os.path.join(TARGET, p + EXE)) for p in ("llm_harness", "llm_harness_engine")):
         print("SKIP the launcher-vs-direct comparison: no built llm_harness%s and llm_harness_engine%s in %s (build with cargo build --manifest-path rust/Cargo.toml --bins)" % (EXE, EXE, TARGET))
         return
+    for agent in (False, True):
+        compare_ways("as a hooked chat: " if agent else "at a terminal: ", agent)
+
+
+def compare_ways(how, agent):
+    """The launcher and 'llm_harness --engine' give the same exit codes, output and state files; a second launcher run tells which lines change on every run anyway."""
     a, b, c, k = (tempfile.mkdtemp(prefix="harness-direct-%s-" % n) for n in ("launcher", "engine", "bare", "control"))
     launcher = lambda inst: [sys.executable, os.path.join(inst, "harness.py")]
-    runs_l, state_l = run_all(a, launcher)
-    runs_k, state_k = run_all(k, launcher)
-    runs_e, state_e = run_all(b, lambda inst: [os.path.join(inst, "bin", "llm_harness" + EXE), "--engine"])
+    runs_l, state_l = run_all(a, launcher, agent)
+    runs_k, state_k = run_all(k, launcher, agent)
+    runs_e, state_e = run_all(b, lambda inst: [os.path.join(inst, "bin", "llm_harness" + EXE), "--engine"], agent)
     for i, (rl, re_, rk) in enumerate(zip(runs_l, runs_e, runs_k)):
-        what = "script %d" % (i + 1) if i < len(SCRIPTS) else "an unknown option"
+        what = how + ("script %d" % (i + 1) if i < len(SCRIPTS) else "an unknown option")
         check("%s: the same exit code through the launcher and llm_harness --engine (%s)" % (what, rl[0]), rl[0] == re_[0], "launcher %s, direct %s" % (rl[0], re_[0]))
         check("%s: the same output through both (lines that change on every run left out)" % what, same_but_per_run(rl[1], re_[1], rk[1]), first_diff(rl[1], re_[1]))
         check("%s: the same error output through both" % what, rl[2] == re_[2], "launcher:\n%s\ndirect:\n%s" % (rl[2][-700:], re_[2][-700:]))
-    check("the non-ASCII text came through whole (no '?' in its place)", "caf\u00e9 na\u00efve \u00fc \u2014 \u65e5\u672c" in runs_e[0][1], runs_e[0][1][-1500:])
-    check("the same state files through both", sorted(state_l) == sorted(state_e), "launcher only: %s\ndirect only: %s" % (sorted(set(state_l) - set(state_e)), sorted(set(state_e) - set(state_l))))
-    for k in sorted(set(state_l) & set(state_e)):
-        check("state file %s says the same through both" % k, same_but_per_run(state_l[k], state_e[k], state_k.get(k, "")), first_diff(state_l[k], state_e[k]))
-    runs_b, state_b = run_all(c, lambda inst: [os.path.join(inst, "bin", "llm_harness" + EXE)])
-    check("a bare pipe into llm_harness (no --engine) is a different runner, which is why the guards refuse it", runs_b[0][1] != runs_e[0][1] or sorted(state_b) != sorted(state_e), runs_b[0][1][-600:])
+    check(how + "the non-ASCII text came through whole (no '?' in its place)", "caf\u00e9 na\u00efve \u00fc \u2014 \u65e5\u672c" in runs_e[0][1], runs_e[0][1][-1500:])
+    check(how + "the same state files through both", sorted(state_l) == sorted(state_e), "launcher only: %s\ndirect only: %s" % (sorted(set(state_l) - set(state_e)), sorted(set(state_e) - set(state_l))))
+    for name in sorted(set(state_l) & set(state_e)):
+        check(how + "state file %s says the same through both" % name, same_but_per_run(state_l[name], state_e[name], state_k.get(name, "")), first_diff(state_l[name], state_e[name]))
+    runs_b, state_b = run_all(c, lambda inst: [os.path.join(inst, "bin", "llm_harness" + EXE)], agent)
+    check(how + "a bare pipe into llm_harness (no --engine) is a different runner, which is why the guards refuse it", runs_b[0][1] != runs_e[0][1] or sorted(state_b) != sorted(state_e), runs_b[0][1][-600:])
     for d in (a, b, c, k):
         shutil.rmtree(d, ignore_errors=True)
 
