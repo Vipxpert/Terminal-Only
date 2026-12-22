@@ -42,7 +42,8 @@ def main():
     check("B's edit inside A's scope is refused", "inside session etl's scope" in out and "x = 0" in open(os.path.join(WS, "src/etl/a.py")).read(), out)
     out = run("api", *hunk("/src/api/b.py", "x = 0", "x = 2"))
     check("B's edit inside its own scope works", "[OK] /src/api/b.py" in out, out)
-    cmd = "python -c \"open('src/etl/a.py','a').write('# touched\\n')\""
+    # Comment (constraint): the interpreter running this suite, since a machine or sandbox may have python3 and no 'python' on its PATH
+    cmd = "\"" + sys.executable + "\" -c \"open('src/etl/a.py','a').write('# touched\\n')\""
     out = run("api", "@RUN " + cmd)
     check("B's @RUN change in A's scope is reported", "[SCOPE ALERT]" in out and "src/etl/a.py changed (session etl)" in out, out)
     out = run("etl", "@SCOPE remove dead ETL code | src/etl/**, docs/**")
