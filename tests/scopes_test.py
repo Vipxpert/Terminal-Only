@@ -42,9 +42,19 @@ def main():
     check("B's edit inside A's scope is refused", "inside session etl's scope" in out and "x = 0" in open(os.path.join(WS, "src/etl/a.py")).read(), out)
     out = run("api", *hunk("/src/api/b.py", "x = 0", "x = 2"))
     check("B's edit inside its own scope works", "[OK] /src/api/b.py" in out, out)
-    cmd = "python -c \"open('src/etl/a.py','a').write('# touched\\n')\""
+    # Comment (decision): a @RUN whose command line writes a source file is refused before it runs (the write guard, e7982cb), while a write the guard cannot see, made by a program file, is still caught after the run by the scope alert
+    # Comment (constraint): the interpreter running this suite, since a machine or sandbox may have python3 and no 'python' on its PATH
+    a_py = os.path.join(WS, "src/etl/a.py")
+    before = open(a_py).read()
+    cmd = "\"" + sys.executable + "\" -c \"open('src/etl/a.py','a').write('# touched\\n')\""
     out = run("api", "@RUN " + cmd)
-    check("B's @RUN change in A's scope is reported", "[SCOPE ALERT]" in out and "src/etl/a.py changed (session etl)" in out, out)
+    check("B's @RUN that writes A's file directly is refused, and the file is unchanged", "[REFUSED]" in out and open(a_py).read() == before, out)
+    os.makedirs(os.path.join(WS, "tools"), exist_ok=True)
+    with open(os.path.join(WS, "tools", "touch.py"), "w") as fh:
+        fh.write("open('src/etl/a.py', 'a').write('# touched\\n')\n")
+    out = run("api", "@RUN \"" + sys.executable + "\" tools/touch.py")
+    # Comment (invariant): the program only appends a comment line, so 'x = 0' stays for the grant and release checks below
+    check("B's @RUN through a program file that changes A's file is reported", "[SCOPE ALERT]" in out and "src/etl/a.py changed (session etl)" in out and "x = 0" in open(a_py).read(), out)
     out = run("etl", "@SCOPE remove dead ETL code | src/etl/**, docs/**")
     out = run("api", "@GREP x")
     check("B is told once about A's scope change", "SCOPE CHANGES FROM OTHER SESSIONS (shown once)" in out and "docs/**" in out, out)

@@ -25,7 +25,9 @@ def tags(out):
 def main():
     home, proj = tempfile.mkdtemp(prefix="duty-home-"), os.path.realpath(tempfile.mkdtemp(prefix="duty-"))
     os.makedirs(os.path.join(proj, MEMORY_DIR))
-    for n, t in (("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n"), ("d.txt", "d\n"), (os.path.join(MEMORY_DIR, "git.json"), '{"version": 1, "work_mode": "solo"}\n')):
+    # Comment (constraint): the qa role's privileges reach tests/ and docs/ only ("limits come from privileges and scope, as today", spec 1b), so qa's file lives in tests/
+    os.makedirs(os.path.join(proj, "tests"))
+    for n, t in (("a.txt", "a\n"), ("b.txt", "b\n"), (os.path.join("tests", "c.txt"), "c\n"), ("d.txt", "d\n"), (os.path.join(MEMORY_DIR, "git.json"), '{"version": 1, "work_mode": "solo"}\n')):
         with open(os.path.join(proj, n), "w") as f:
             f.write(t)
 
@@ -37,8 +39,12 @@ def main():
     env = {k: v for k, v in os.environ.items() if k not in IDS}
     env.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")
 
+    seq = [0]
+
     def run(name, *lines):
-        s = "@SCRIPT [P: duty]\n@SESSION %s | %s's part\n@WORKSPACE %s\n%s\n" % (name, name, proj, "\n".join(lines))
+        seq[0] += 1
+        # Comment (constraint): each run gets its own title, since the harness replays a paste identical to one it already ran ([REPLAY]) instead of running it again, and a claim retried after a new role is such a paste
+        s = "@SCRIPT [P: duty %d]\n@SESSION %s | %s's part\n@WORKSPACE %s\n%s\n" % (seq[0], name, name, proj, "\n".join(lines))
         # Comment (constraint): a run in its own session has no terminal to ask, so a question the harness would put to the user fails at once instead of waiting until the suite times out
         try:
             return subprocess.run([sys.executable, HARNESS], input=s.encode(), cwd=proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, start_new_session=True).stdout.decode("utf-8", "replace")
@@ -60,14 +66,12 @@ def main():
                 return rec
         return {}
 
-    # Comment (decision): the owner sets a role on the session's card; until the engine names the command for it, the test writes the record field the spec defines (job), in the one place this helper changes
+    # Comment (decision): the owner sets a role the way the user does at the terminal, with --workspace <proj> --session-role <name> <role> (as role_kernel_test.py does), never by writing sessions.json, so the test sees what the engine itself records
     def owner_sets_role(name, job):
-        for p in registries():
-            reg = json.load(open(p, encoding="utf-8"))
-            if isinstance(reg.get(name), dict):
-                reg[name]["job"] = job
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump(reg, f, indent=1)
+        try:
+            return subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", name, job], cwd=proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, start_new_session=True).stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired as e:
+            return "[TIMEOUT] --session-role did not end in 60 s\n" + (e.output or b"").decode("utf-8", "replace")
 
     def claimed(name, out):
         return ("[SCOPE] %s scope set" % name) in out
@@ -91,9 +95,11 @@ def main():
     refusal = [l for l in tags(out).splitlines() if "REFUSED" in l]
     check("after the hand-over, its next claim of files is refused", not claimed("ui", out) and refusal, tags(out))
     check("the refusal names the way on: the owner gives it a role again", any("role" in l.lower() for l in refusal), tags(out))
-    owner_sets_role("ui", "ui-developer")
+    privileges = record("ui").get("roles")
+    given = owner_sets_role("ui", "ui-developer")
+    check("a role in the owner's own wording becomes the role's name, and the privileges stay as they were", record("ui").get("job") == "ui-developer" and record("ui").get("roles") == privileges, (given[-600:], privileges, record("ui").get("roles"), record("ui").get("job")))
     out = run("ui", "@SCOPE build | b.txt")
-    check("a new role from the owner opens work again", claimed("ui", out), (tags(out), record("ui")))
+    check("a new role from the owner opens work again", claimed("ui", out), (given[-600:], tags(out), record("ui")))
     run("ui", "@SCOPE_END")
 
     owner_sets_role("ba1", "ba")
@@ -103,13 +109,13 @@ def main():
     check("handed to a session that does not exist is refused", record("ba1").get("duty", {}).get("state") != "handed" and "REFUSED" in tags(out), (tags(out), record("ba1")))
 
     owner_sets_role("qa1", "qa")
-    run("qa1", "@SCOPE tests | c.txt")
-    out = run("qa1", "@FILE /c.txt", "@HUNK TOP | edit", "=== OLD ===", "c", "=== NEW ===", "c changed", "=== END ===")
-    with open(os.path.join(proj, "c.txt")) as f:
+    run("qa1", "@SCOPE tests | tests/c.txt")
+    out = run("qa1", "@FILE /tests/c.txt", "@HUNK TOP | edit", "=== OLD ===", "c", "=== NEW ===", "c changed", "=== END ===")
+    with open(os.path.join(proj, "tests", "c.txt")) as f:
         edited = "c changed" in f.read()
-    out = run("qa1", "@DUTY delivered | findings in c.txt | " + ACCEPTED)
+    out = run("qa1", "@DUTY delivered | findings in tests/c.txt | " + ACCEPTED)
     check("uncommitted work blocks delivered", edited and record("qa1").get("duty", {}).get("state") != "delivered" and "REFUSED" in tags(out), (edited, tags(out), record("qa1")))
-    out = run("qa1", "@DUTY handed dev | findings in c.txt | " + ACCEPTED)
+    out = run("qa1", "@DUTY handed dev | findings in tests/c.txt | " + ACCEPTED)
     check("uncommitted work blocks handed", record("qa1").get("duty", {}).get("state") != "handed" and "REFUSED" in tags(out), (tags(out), record("qa1")))
 
     out = run("plain", "@SCOPE odd job | d.txt")
