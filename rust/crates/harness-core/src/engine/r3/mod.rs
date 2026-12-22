@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/mod.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/mod.rs
 //! harness.py lines 13264-19907 (swarm_launch ... up to claude_plugin_ids), ported by worker port-r2 (readme-intro PM-035).
 //!
 //! Module globals Python reassigns at run time, first assigned in this range: (none yet).
@@ -47,6 +47,7 @@ pub mod swarmext;
 pub use swarmext::*;
 pub mod switches;
 pub use switches::*;
+pub mod prefetch;
 pub mod loans;
 pub use loans::*;
 pub mod roles;

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/sessions.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/sessions.rs
 // harness.py 6991-7290: the session registry, portable session manifests, touch_session and chat links.
 
 use super::pyutil::*;
@@ -276,6 +276,7 @@ fn print_git_log_since(head: &str) {
 
 /// Record a session's latest script and activity time in the project's session registry; the first script that names an UNCLAIMED session claims it, and its brief prints once.
 pub fn touch_session(p: &mut Value) -> Result<(), String> {
+    crate::engine::r3::prefetch::prefetch_hold(p);
     let _lock = state_lock("touch_session")?;
     let sp = sessions_path();
     let mut reg = load_json(Path::new(&sp), json!({}));
@@ -315,6 +316,7 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     if claimed {
         rec["link_asked"] = json!(false);
         rec["claimed_at"] = json!(now());
+        crate::engine::r3::prefetch::prefetch_run(&mut rec, p);
         // Comment (decision): owner 2026-12-16: when a manual web chat claims a session previously run in an auto-shell host (e.g. Claude Code), clear the sticky host so @L1_REFRESH and footers use chat mode instead of auto-shell rules
         if !agent_mode() {
             vpop(&mut rec, "host");

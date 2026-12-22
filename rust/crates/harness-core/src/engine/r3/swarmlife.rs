@@ -45,7 +45,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
     makedirs(&dirname(&wreg_path));
     let mut wreg = obj(load_json(Path::new(&wreg_path), json!({})));
     let mut seed = json!({});
-    for k in ["aim", "brief", "created_by", "last_active", "last_script", "scope", "handoff"] {
+    for k in ["aim", "brief", "created_by", "last_active", "last_script", "scope", "handoff", "prefetch"] {
         if let Some(v) = reg[name].get(k) {
             seed[k] = v.clone();
         }

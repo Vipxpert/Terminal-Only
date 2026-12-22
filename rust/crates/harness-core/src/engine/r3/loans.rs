@@ -298,6 +298,7 @@ pub fn unclaim_directive(p: &mut Value) -> Result<(), String> {
             rec["link"] = Value::Null;
             rec["link_asked"] = json!(true);
         }
+        super::prefetch::prefetch_store(&me, &mut reg[&me]);
         let facts = handoff_facts(&reg[&me], &me, &held);
         reg[&me]["handoff"] = facts;
         let _ = save_json(Path::new(&sessions_path()), &reg);

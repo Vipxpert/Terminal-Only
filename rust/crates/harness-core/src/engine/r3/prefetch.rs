@@ -1,0 +1,95 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r3/prefetch.rs
+//! @PREFETCH: read-only lines a chat attaches to a @SPLIT or @UNCLAIM. They wait on that session's record and join the first script of the chat that claims it.
+
+use crate::engine::r1::payload::parse_payload;
+use crate::script::is_readonly_prefetch_line;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+// Comment (decision): held here between the script's session step and its split or unclaim step, which get no payload to read them from
+static WAITING: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// Keep this script's prefetch blocks for the sessions it sets up; a block that names no session belongs to its one split, or to the session it unclaims.
+pub fn prefetch_hold(p: &Value) {
+    let Some(blocks) = p["prefetch"].as_array().filter(|b| !b.is_empty()) else { return };
+    let me = p["session"].as_str().unwrap_or("").to_string();
+    let mut heirs: Vec<String> = p["msgs"].as_array().into_iter().flatten().filter(|m| matches!(m[0].as_str(), Some("split" | "new session"))).filter_map(|m| m[1].as_str()?.split('|').next()?.split_whitespace().next().map(String::from)).collect();
+    if !p["unclaim"].is_null() {
+        heirs.push(me);
+    }
+    let mut waiting = WAITING.lock().unwrap();
+    waiting.clear();
+    for b in blocks {
+        let named = b["session"].as_str().unwrap_or("").trim();
+        let to = if named.is_empty() && heirs.len() == 1 { heirs[0].clone() } else { named.to_string() };
+        if !heirs.contains(&to) {
+            println!("  [PREFETCH IGNORED] {}: this script splits off or unclaims no such session; name one it does ({})", if to.is_empty() { "no session named" } else { &to }, if heirs.is_empty() { "none".to_string() } else { heirs.join(", ") });
+            continue;
+        }
+        let lines = read_only(b["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()));
+        waiting.push((to, lines));
+    }
+}
+
+/// Put the lines held for session name on its record.
+pub fn prefetch_store(name: &str, rec: &mut Value) {
+    let mut waiting = WAITING.lock().unwrap();
+    let lines: Vec<String> = waiting.iter().filter(|(n, _)| n == name).flat_map(|(_, l)| l.clone()).collect();
+    waiting.retain(|(n, _)| n != name);
+    if !lines.is_empty() {
+        println!("  [PREFETCH] {name}: {} read(s) wait for the chat that claims it, in its first run", lines.len());
+        rec["prefetch"] = json!(lines);
+    }
+}
+
+/// Add the lines waiting on a record just claimed to the script that claims it.
+pub fn prefetch_run(rec: &mut Value, p: &mut Value) {
+    let Some(waiting) = rec.as_object_mut().and_then(|r| r.remove("prefetch")) else { return };
+    // Comment (constraint): the record is a file other chats can write, so the lines are checked again before they run
+    let lines = read_only(waiting.as_array().into_iter().flatten().filter_map(|l| l.as_str()));
+    if lines.is_empty() {
+        return;
+    }
+    println!("=== PREFETCHED: {} read(s) chosen by the chat that set this session up run with this script: {} ===", lines.len(), lines.join("; "));
+    for (key, v) in parse_payload(&format!("@SCRIPT [P: prefetch]\n{}\n", lines.join("\n"))) {
+        match v {
+            Value::Array(more) if !more.is_empty() => match p[&key].as_array_mut() {
+                Some(have) => have.extend(more),
+                None => p[&key] = Value::Array(more),
+            },
+            Value::Bool(true) if key == "git_status" => p[&key] = json!(true),
+            _ => {}
+        }
+    }
+}
+
+fn read_only<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    lines.map(str::trim).filter(|l| is_readonly_prefetch_line(l)).map(String::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_wait_on_the_split_and_join_the_claiming_script_once() {
+        prefetch_hold(&json!({"session": "lead", "unclaim": null, "msgs": [["split", "w1 as qa | aim | a.rs | brief"]],
+            "prefetch": [{"session": "", "lines": ["@PROBE /a.rs | Lines | 1-5", "@GIT_STATUS", "@RUN rm x"]}, {"session": "other", "lines": ["@FIND a"]}]}));
+        let mut rec = json!({"unclaimed": true});
+        prefetch_store("w1", &mut rec);
+        assert_eq!(rec["prefetch"], json!(["@PROBE /a.rs | Lines | 1-5", "@GIT_STATUS"]), "a line that changes something never waits");
+        let mut p = json!({"probes": ["/own.rs | Lines | 1-2"], "git_status": false, "runs": []});
+        prefetch_run(&mut rec, &mut p);
+        assert_eq!(p["probes"], json!(["/own.rs | Lines | 1-2", "/a.rs | Lines | 1-5"]));
+        assert_eq!((&p["git_status"], &p["runs"]), (&json!(true), &json!([])));
+        assert!(rec.get("prefetch").is_none(), "it runs once");
+        prefetch_hold(&json!({"session": "me", "unclaim": "brief", "msgs": [], "prefetch": [{"session": "", "lines": ["@FIND b"]}]}));
+        let mut mine = json!({});
+        prefetch_store("me", &mut mine);
+        assert_eq!(mine["prefetch"], json!(["@FIND b"]), "a bare block goes with @UNCLAIM");
+        let mut bad = json!({"prefetch": ["@RUN rm x"]});
+        let mut q = json!({"runs": []});
+        prefetch_run(&mut bad, &mut q);
+        assert_eq!(q, json!({"runs": []}));
+    }
+}

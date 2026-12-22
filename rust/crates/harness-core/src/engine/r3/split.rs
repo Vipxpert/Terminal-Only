@@ -212,6 +212,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
             }
         }
     }
+    super::prefetch::prefetch_store(&name, &mut reg[&name]);
     let facts = handoff_facts(&reg[&name], me, &paths);
     reg[&name]["handoff"] = facts;
     reg[&name]["owner"] = json!(session_owner_id());
