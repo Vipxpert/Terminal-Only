@@ -501,7 +501,7 @@
                             ├── read_or_raise() (L34-L36)
                             ├── show_lines() (L39-L46)
                             └── run_probe() (L48-L168)
-                        └── refs.rs
+                        ├── refs.rs
                             ├── const_name() (L25-L31)
                             ├── RepoLines() (L37-L37)
                             ├── repo_code_lines() (L41-L64)
@@ -537,6 +537,26 @@
                             ├── tests() (L572-L627)
                             ├── pre() (L581-L585)
                             └── refs_parts_match_python() (L595-L626)
+                        └── execute.rs
+                            ├── sv() (L29-L31)
+                            ├── pystr() (L34-L41)
+                            ├── set() (L43-L46)
+                            ├── head() (L48-L50)
+                            ├── text_hits() (L53-L71)
+                            ├── text_replaced() (L74-L92)
+                            ├── lines_of() (L94-L96)
+                            ├── touch() (L98-L102)
+                            ├── file_mode() (L106-L109)
+                            ├── file_mode() (L113-L120)
+                            ├── chmod() (L123-L126)
+                            ├── chmod() (L129-L129)
+                            ├── walk_dirs() (L132-L141)
+                            ├── -> View (L144-L148)
+                            ├── View() (L150-L169)
+                                └── load() (L151-L168)
+                            └── execute_ops() (L174-L572)
+                                ├── match() (L294-L325)
+                                └── match() (L391-L413)
                     ├── /r3
                         ├── roles.rs
                             ├── rules_text_or_file() (L16-L21)
