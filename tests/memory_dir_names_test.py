@@ -42,8 +42,8 @@ def main():
         "tools/seed_ui_sandbox.js": ["const MEMORY_DIRS = ['%s', '%s'];" % names],
         "tools/rust_suite.sh": ["|%s|%s|" % names],
         "adapters/claude-code/auto_shell_hook.cmd": ['if exist "%%DIR%%\\%s\\" goto :hand' % new, 'if exist "%%DIR%%\\%s\\" goto :hand' % old],
-        "run.cmd": ['set "MEM=%s"' % old, 'if exist "%%~dp0%s\\" set "MEM=%s"' % (new, new)],
-        "run.sh": ["MEM=%s" % old, 'if [ -d "$SOURCE_DIR/%s" ]; then MEM=%s; fi' % (new, new)],
+        "run.cmd": ['set "MEM=%s"' % old, 'if exist "%%~dp0%s\\" set "MEM=%s"' % (new, new), 'git -C "%~dp0." pull --ff-only', "for %%%%M in (%s %s) do" % names],
+        "run.sh": ["MEM=%s" % old, 'if [ -d "$SOURCE_DIR/%s" ]; then MEM=%s; fi' % (new, new), 'git -C "$SOURCE_DIR" pull --ff-only', "            pick_mem"],
     }
     for rel, parts in sorted(expect.items()):
         text = read(rel)

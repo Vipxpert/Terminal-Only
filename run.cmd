@@ -105,10 +105,15 @@ if not defined UPDATE_SKIPPED if not defined NO_UPSTREAM (
     )
     if defined TOK_STATUS (
         set "TOK_MERGED="
-        if defined LLM_SETUP_PULLED if exist "%~dp0%MEM%\tokens.json" (
-            python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%MEM%\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+        set "TOK_PICKED="
+        rem Comment (invariant): the folder is chosen again after the pull, so a pull that brings the folder's rename never writes tokens.json back under the old name; a for variable is expanded when its line runs, while MEM in this block was read before the pull, and a called label would be looked up in the file the pull may have replaced
+        for %%M in (.terminal-only .llm_harness) do if not defined TOK_PICKED if exist "%~dp0%%M\" (
+            set "TOK_PICKED=1"
+            if defined LLM_SETUP_PULLED if exist "%~dp0%%M\tokens.json" (
+                python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+            )
+            if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1
         )
-        if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0%MEM%\tokens.json" >nul 2>&1
         del /q "%TOK_LOCAL%" "%TOK_BASE%" >nul 2>&1
     )
     if defined NO_UPSTREAM goto :start
