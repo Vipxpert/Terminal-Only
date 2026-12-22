@@ -138,6 +138,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Ideas
 
+- 2026-12-22: idea (experimental, config-gated: hash-anchored line IDs for OLD-free edits): opt-in project/user config flag where `@PROBE` prefixes each line with a short content hash (`42#a9f | ...`) and `@HUNK` accepts anchor spans (`42#a9f..48#3c1`) + new code without reciting `=== OLD ===`, preserving anti-hallucination / compaction-drift safety while cutting edit output tokens roughly in half; line numbers act only as hints (matching the unique hash within the resolved symbol scope so earlier hunks or parallel `#symbol` scopes shifting lines never cause drift).
+
 
 - 2026-12-22: unverified (combined exits, swarm models): no real chat has used a combined layered-rule exit yet, and the model flags of `@SPLIT ... | run <host>:<model>` were never tried with a real claude, codex or opencode worker; how `agy` takes a model is unknown; moving a worker at a usage limit is the leader's own step, not automatic.
 - 2026-12-15: idea: the live session tree page (docs/prototypes/session_tree_live.html) could replace the desk's Terminal tabs: one page that shows every chat live and takes the user's y/n on its scripts. The owner sees it as a big opportunity but too big for now; the tree design was settled first.

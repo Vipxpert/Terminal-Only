@@ -90,6 +90,7 @@
    Globs: with a '/' they start at the workspace root and * stays in one folder, ** crosses folders; without a '/' they match file names at any depth.)
   @RUN [--timeout <s>] <command>                  any other command (tests, builds, installs, CLI tools) in the workspace; no time limit in a manual chat, 300s in auto-shell, unless --timeout is given; skipped if an earlier @GIT_COMMIT or @FILE failed; use @RUN_ALWAYS to run anyway
   @RUN_BLOCK [always] [--timeout <s>] ... @END_RUN_BLOCK   multi-line command block without temp files
+  @CONFIRM <reason> ... @END_CONFIRM              manual chat only: appends follow-up directives (e.g. @GIT_PUSH, @GIT_COMMIT, @RUN) that prompt [y/N] with <reason> after the script's output prints (skipped automatically if an earlier edit/@RUN/git op failed or in auto-shell)
   @INIT_DEBUG <slug>                              creates docs/debug/bug_<slug>.txt with its four sections and prints it
   @UNDO <hi>..<lo>  or  @UNDO <number>            reverses journaled scripts, newest first; add '| /path, /other, /ye*' to restore only those files (e.g. @UNDO 117 | /bot.py), the rest of those scripts stays; '/old -> /new' (or '-> /folder/') copies the file as it was to another path; several @UNDO lines may share a script
   @REDO <number>                                  runs that script's saved text again under this script's number; follow it with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections (each old text found once, may span lines) and any extra directives, instead of resending the whole script
