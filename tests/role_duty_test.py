@@ -1,11 +1,11 @@
 # /llm_harness/tests/role_duty_test.py
 """A role ends correctly (docs/specs/team-and-roles.md, 1b): a session's duty moves with @DUTY (owes, waiting, delivered, handed, ended), the chat's word counts only with the owner's words beside it, the harness checks what it can (a known session to hand to, nothing uncommitted), and after handed or ended a new claim of files is refused, naming the way on, until the owner gives a role again; a session with no role is never blocked. Written from the spec, not from the engine."""
-import json, os, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile
 from harness_source import project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
-RESULTS, START = [], time.time()
+RESULTS = []
 IDS = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "LLM_HARNESS_SWARM_WORKER")
 ACCEPTED = "accepted: owner wrote 'the design is right, hand it to dev' (M-001)"
 
@@ -39,8 +39,6 @@ def main():
 
     def run(name, *lines):
         s = "@SCRIPT [P: duty]\n@SESSION %s | %s's part\n@WORKSPACE %s\n%s\n" % (name, name, proj, "\n".join(lines))
-        if os.environ.get("DUTY_TRACE"):
-            print("  step %s: %s (%.1fs since start)" % (name, lines[0], time.time() - START), flush=True)
         # Comment (constraint): a run in its own session has no terminal to ask, so a question the harness would put to the user fails at once instead of waiting until the suite times out
         try:
             return subprocess.run([sys.executable, HARNESS], input=s.encode(), cwd=proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, start_new_session=True).stdout.decode("utf-8", "replace")
