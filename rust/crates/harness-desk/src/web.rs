@@ -61,6 +61,14 @@ pub struct UiSession {
     pub machine: String,
     pub host: String,
     pub chat_link: String,
+    /// How its chat runs: "auto-shell" (a host runs it, it has a host session id), "manual" (only a chat address), or "" when unknown.
+    pub kind: String,
+    /// The knowledge tags the session record keeps (its @SESSION line's '| tags:').
+    pub tags: Vec<String>,
+    /// Its job in words (such as "page developer"), from the record of a worker an approved team opened; the record's role stays the privilege.
+    pub job: String,
+    /// The names of the skills it holds.
+    pub skills: Vec<String>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -152,6 +160,10 @@ pub struct TeamMember {
     pub mode: String,
     #[serde(default)]
     pub reuse_session: Option<String>,
+    /// The engine's other member fields (why, skills, prefetch...), kept as they are.
+    // Comment (invariant): the engine compares what the owner was shown with what is approved, so a page save must hand back every field it does not edit.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_team_role() -> String {
@@ -180,6 +192,9 @@ pub struct TeamProposal {
     pub created_at: u64,
     #[serde(default)]
     pub members: Vec<TeamMember>,
+    /// The engine's other proposal fields (candidates...), passed to the page and kept on a save.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_team_id() -> String {
@@ -188,6 +203,20 @@ fn default_team_id() -> String {
 
 fn default_team_status() -> String {
     "pending".to_string()
+}
+
+/// The project's memory folder (goal, notes, contracts, git.json, portable sessions), by the name the engine uses for it.
+// Comment (invariant): harness_core::storage names the folder in one place (.llm_harness, or .terminal-only once moved); the home ~/.llm_harness and .git/llm_harness keep their names.
+fn mem_dir(ws: &Path) -> PathBuf {
+    ws.join(harness_core::storage::project_dir_name(ws))
+}
+
+/// Where the page draws one member of the pending team proposal, laid out with the real sessions.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UiTeamPos {
+    pub parent: Option<String>,
+    pub pos_h: UiPoint,
+    pub pos_v: UiPoint,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +245,14 @@ pub struct UiState {
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
     pub team_proposal: Option<TeamProposal>,
+    /// The card positions the user set by hand on this machine.
+    pub page_layout: PageLayout,
+    /// Per layout ("horizontal", "vertical"): every card's spot by page id when the user's own layout shows; empty when nothing was saved.
+    pub page_restored: BTreeMap<String, BTreeMap<String, UiPoint>>,
+    /// The project's memory folder name, for the page's own wording.
+    pub project_dir: String,
+    /// One slot per member of a pending proposal, in member order; empty otherwise.
+    pub team_positions: Vec<UiTeamPos>,
     pub reusable_sessions: Vec<String>,
 }
 
@@ -314,7 +351,7 @@ fn normalize_note_entry(id: String, raw_owner: String, raw_body: String) -> UiNo
 }
 
 pub fn add_note_preserving_format(workspace: &Path, owner: &str, body: &str) -> Result<UiNote, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let existing = fs::read_to_string(&path).unwrap_or_default();
     let re_counter = Regex::new(r"<!--\s*llm_harness_notes_next_id:\s*(\d+)\s*-->").unwrap();
     if let Some(cap) = re_counter.captures(&existing) {
@@ -365,7 +402,7 @@ pub fn edit_note_preserving_format(
     if clean_body.is_empty() {
         return Err("note body cannot be empty".to_string());
     }
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let Ok(existing) = fs::read_to_string(&path) else {
         return Ok(None);
     };
@@ -426,7 +463,7 @@ pub fn edit_note_preserving_format(
 }
 
 pub fn remove_note_preserving_format(workspace: &Path, id: &str) -> Result<bool, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let Ok(existing) = fs::read_to_string(&path) else {
         return Ok(false);
     };
@@ -480,7 +517,7 @@ fn glob_matches_path(pattern: &str, candidate: &str) -> bool {
 }
 
 fn load_notes(workspace: &Path) -> Vec<UiNote> {
-    let raw = fs::read_to_string(workspace.join(".llm_harness").join("notes.md"))
+    let raw = fs::read_to_string(mem_dir(workspace).join("notes.md"))
         .unwrap_or_default();
     if raw.trim().is_empty() {
         return Vec::new();
@@ -705,7 +742,7 @@ fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
 
 fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
     let mut by_id: BTreeMap<String, UiContract> = BTreeMap::new();
-    let rs_store = ContractStore::load(&workspace.join(".llm_harness").join("contracts_rs.json"));
+    let rs_store = ContractStore::load(&mem_dir(workspace).join("contracts_rs.json"));
     for c in rs_store.contracts {
         let paths: Vec<String> = c
             .target_glob
@@ -726,7 +763,7 @@ fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
         );
     }
 
-    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    let py_path = mem_dir(workspace).join("contracts.json");
     if let Ok(raw) = fs::read_to_string(&py_path) {
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw) {
             for (id, val) in map {
@@ -1016,7 +1053,7 @@ fn load_merged_trust(workspace: &Path) -> UiTrust {
 }
 
 fn load_ui_settings(workspace: &Path) -> UiSettings {
-    let proj_path = workspace.join(".llm_harness").join("git.json");
+    let proj_path = mem_dir(workspace).join("git.json");
     let loc_path = workspace.join(".git").join("llm_harness").join("state.json");
     let proj: ProjectPolicy = fs::read_to_string(&proj_path)
         .ok()
@@ -1095,6 +1132,184 @@ fn status_rank(st: &str) -> u8 {
         "idle" => 3,
         _ => 4,
     }
+}
+
+/// The height the page's card for this session takes, by how many flag rows it shows.
+fn est_card_h(s: &UiSession) -> i32 {
+    // Comment (invariant): count every chip the page's nodeFlagsHtml draws (the app chip always, machine and tags when shown), about two to a row, or the layout puts cards on top of each other.
+    let mut flags = 1i32;
+    if !s.machine.is_empty() && s.kind != "manual" {
+        flags += 1;
+    }
+    if !s.tags.is_empty() {
+        flags += 1;
+    }
+    if !s.skills.is_empty() {
+        flags += 1;
+    }
+    if !s.dirty_files.is_empty() {
+        flags += 1;
+    }
+    if !s.scope_paths.is_empty() {
+        flags += 1;
+    }
+    if s.unclaimed {
+        flags += 1;
+    }
+    138 + 26 * ((flags + 1) / 2).min(3)
+}
+
+/// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
+fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) -> (UiPoint, UiPoint, Vec<UiTeamPos>) {
+    let real = sessions.len();
+    let known: BTreeSet<String> = sessions.iter().map(|s| s.name.clone()).collect();
+    for (idx, m) in tp.members.iter().enumerate() {
+        let reuse = m.reuse_session.clone().filter(|r| m.mode == "reuse" && known.contains(r));
+        let parent = reuse.or_else(|| Some(tp.leader.clone()).filter(|l| known.contains(l)));
+        sessions.push(UiSession {
+            // Comment (invariant): a slot name no session can hold, since a reuse member may carry the reused session's own name and the layout keys parents by name.
+            name: format!("team:{idx}"),
+            aim: m.aim.clone(),
+            brief: String::new(),
+            roles: Vec::new(),
+            lens: None,
+            scope_aim: String::new(),
+            scope_paths: m.files.clone(),
+            dirty_files: Vec::new(),
+            status: "waiting".to_string(),
+            unclaimed: true,
+            parent,
+            last_script: String::new(),
+            last_active_ms: 0,
+            machine: String::new(),
+            host: m.host.clone(),
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
+            checkout: String::new(),
+            contract_ids: Vec::new(),
+            unread_in: 0,
+            unread_out: 0,
+            pos_h: UiPoint::default(),
+            pos_v: UiPoint::default(),
+        });
+    }
+    let (goal_h, goal_v) = compute_tree_positions(sessions);
+    let slots = sessions
+        .drain(real..)
+        .map(|s| UiTeamPos { parent: s.parent, pos_h: s.pos_h, pos_v: s.pos_v })
+        .collect();
+    (goal_h, goal_v, slots)
+}
+
+/// The card positions the user set by hand, per layout, and the set they had before (dragging while a preset shows starts a new set).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLayout {
+    #[serde(default)]
+    pub horizontal: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub vertical: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub earlier_horizontal: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub earlier_vertical: BTreeMap<String, UiPoint>,
+}
+
+/// One change to the kept layout: spots to set, keys to drop, a new set (the old becomes the earlier one), or the two sets swapped.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LayoutSaveRequest {
+    pub layout: String,
+    #[serde(default)]
+    pub spots: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+    #[serde(default)]
+    pub start_new: bool,
+    #[serde(default)]
+    pub swap_earlier: bool,
+}
+
+fn page_layout_path(workspace: &Path) -> PathBuf {
+    // Comment (decision): kept on this machine beside team.json, per project: browser storage belongs to one address and port, so a new port lost it, and the project's memory folder is committed, so every drag would be a commit.
+    if workspace.join(".git").exists() {
+        team_proposal_path(workspace).with_file_name("page_layout.json")
+    } else {
+        mem_dir(workspace).join("page_layout.json")
+    }
+}
+
+pub fn load_page_layout(workspace: &Path) -> PageLayout {
+    fs::read_to_string(page_layout_path(workspace)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Applies one change to the kept layout and writes it; a saved card whose session is gone keeps its spot, so it returns there.
+pub fn save_page_layout(workspace: &Path, req: &LayoutSaveRequest) -> Result<PageLayout, String> {
+    let mut l = load_page_layout(workspace);
+    let (cur, earlier) = match req.layout.as_str() {
+        "horizontal" => (&mut l.horizontal, &mut l.earlier_horizontal),
+        "vertical" => (&mut l.vertical, &mut l.earlier_vertical),
+        other => return Err(format!("unknown layout {other:?}")),
+    };
+    if req.swap_earlier {
+        std::mem::swap(cur, earlier);
+    }
+    if req.start_new && !cur.is_empty() {
+        *earlier = std::mem::take(cur);
+    }
+    for (k, p) in &req.spots {
+        if k.is_empty() || k.len() > 300 {
+            return Err("invalid card key".into());
+        }
+        cur.insert(k.clone(), *p);
+    }
+    for k in &req.remove {
+        cur.remove(k);
+    }
+    let path = page_layout_path(workspace);
+    let dir = path.parent().unwrap_or(workspace).to_path_buf();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?;
+    harness_git::shared_state::with_state_lock(&dir, harness_git::shared_state::LOCK_WAIT, || write_atomic(&path, text.as_bytes()))?;
+    Ok(l)
+}
+
+/// A card the layout keeper places: its page id, its kept key (name|checkout, goal, team:<member name>), its slot in the normal layout and its size.
+struct LayoutCard {
+    id: String,
+    key: String,
+    slot: UiPoint,
+    w: i32,
+    h: i32,
+}
+
+/// Each card's spot when the user's own layout shows: a saved card where it was put, any other at its normal slot moved along the layout's axis until it overlaps no card; empty when nothing was saved.
+fn restore_layout(saved: &BTreeMap<String, UiPoint>, cards: &[LayoutCard], vertical: bool) -> BTreeMap<String, UiPoint> {
+    let mut out = BTreeMap::new();
+    if saved.is_empty() {
+        return out;
+    }
+    let mut placed: Vec<(UiPoint, i32, i32)> = Vec::new();
+    for c in cards {
+        if let Some(p) = saved.get(&c.key) {
+            out.insert(c.id.clone(), *p);
+            placed.push((*p, c.w, c.h));
+        }
+    }
+    for c in cards.iter().filter(|c| !saved.contains_key(&c.key)) {
+        let mut p = c.slot;
+        for _ in 0..2000 {
+            let hit = placed.iter().any(|(q, w, h)| p.x < q.x + w + 24 && p.x + c.w + 24 > q.x && p.y < q.y + h + 24 && p.y + c.h + 24 > q.y);
+            if !hit {
+                break;
+            }
+            if vertical {
+                p.y += 24;
+            } else {
+                p.x += 24;
+            }
+        }
+        out.insert(c.id.clone(), p);
+        placed.push((p, c.w, c.h));
+    }
+    out
 }
 
 fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
@@ -1203,28 +1418,6 @@ fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
     }
     let mut cy = 24 + 108 + 24;
     let mut placed = BTreeSet::new();
-    fn est_card_h(s: &UiSession) -> i32 {
-        let mut flags = 0i32;
-        if !s.dirty_files.is_empty() {
-            flags += 1;
-        }
-        if !s.scope_paths.is_empty() {
-            flags += 1;
-        }
-        if s.unclaimed {
-            flags += 1;
-        }
-        if !s.host.is_empty() || !s.machine.is_empty() {
-            flags += 1;
-        }
-        138 + if flags >= 3 {
-            52
-        } else if flags >= 1 {
-            26
-        } else {
-            0
-        }
-    }
     fn place_vertical(
         parent_key: Option<String>,
         indent: i32,
@@ -1333,7 +1526,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(),
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1442,6 +1635,28 @@ fn load_merged_sessions(
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
+                let machine = if machine.is_empty() { obj.get("machine").and_then(|x| x.as_str()).unwrap_or("").to_string() } else { machine };
+                // Comment (decision): no record field says auto-shell or manual yet; a host session id means a host runs the chat, a chat address alone means the owner pastes into it, and neither stays unknown, never guessed.
+                let kind = if obj.get("host_session_id").and_then(|x| x.as_str()).is_some_and(|s| !s.is_empty()) {
+                    "auto-shell"
+                } else if !chat_link.is_empty() {
+                    "manual"
+                } else {
+                    ""
+                }
+                .to_string();
+                let tags: Vec<String> = match obj.get("tags") {
+                    Some(serde_json::Value::Array(a)) => a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
+                    Some(serde_json::Value::String(s)) => s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
+                    _ => Vec::new(),
+                };
+                let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let skills: Vec<String> = obj
+                    .get("skills")
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+                    .unwrap_or_default();
+                let session_key = name.clone();
 
                 if let Some(existing) = map.get_mut(&name) {
                     if existing.aim.is_empty() && !aim.is_empty() {
@@ -1496,7 +1711,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link,
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1506,11 +1721,17 @@ fn load_merged_sessions(
                         },
                     );
                 }
+                if let Some(s) = map.get_mut(&session_key) {
+                    s.kind = kind;
+                    s.tags = tags;
+                    s.job = job;
+                    s.skills = skills;
+                }
             }
         }
     }
 
-    let portable_dir = workspace.join(".llm_harness").join("sessions");
+    let portable_dir = mem_dir(workspace).join("sessions");
     if let Ok(rd) = fs::read_dir(&portable_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
@@ -1599,7 +1820,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link,
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -1692,7 +1913,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         .and_then(|s| s.to_str())
         .unwrap_or("project")
         .to_string();
-    let goal = fs::read_to_string(workspace.join(".llm_harness").join("goal.md"))
+    let goal = fs::read_to_string(mem_dir(workspace).join("goal.md"))
         .unwrap_or_default()
         .trim()
         .to_string();
@@ -1702,7 +1923,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let real_dirty_paths: Vec<String> = status
         .into_iter()
         .map(|e| norm_rel_path(&e.path))
-        .filter(|p| !p.is_empty() && p != ".llm_harness" && !p.starts_with(".llm_harness/"))
+        .filter(|p| !p.is_empty() && !harness_core::storage::in_memory_dir(p))
         .collect();
     let dirty_count = real_dirty_paths.len();
 
@@ -1711,7 +1932,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let active_contracts = contracts.iter().filter(|c| c.active).count();
     let messages = load_merged_messages(workspace);
     let unread_messages = messages.iter().filter(|m| !m.acked).count();
-    let (sessions, goal_pos_h, goal_pos_v) = load_merged_sessions(
+    let (mut sessions, mut goal_pos_h, mut goal_pos_v) = load_merged_sessions(
         workspace,
         &real_dirty_paths,
         &waiting,
@@ -1729,6 +1950,26 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let notes = load_notes(workspace);
     let settings = load_ui_settings(workspace);
     let team_proposal = load_team_proposal(workspace);
+    let team_positions = match team_proposal.as_ref().filter(|tp| tp.status == "pending" && !tp.members.is_empty()) {
+        Some(tp) => {
+            let (gh, gv, slots) = layout_with_team_preview(&mut sessions, tp);
+            goal_pos_h = gh;
+            goal_pos_v = gv;
+            slots
+        }
+        None => Vec::new(),
+    };
+    let page_layout = load_page_layout(workspace);
+    let mut page_restored = BTreeMap::new();
+    for (axis, vertical, saved) in [("horizontal", false, &page_layout.horizontal), ("vertical", true, &page_layout.vertical)] {
+        let pick = |h: UiPoint, v: UiPoint| if vertical { v } else { h };
+        let mut cards = vec![LayoutCard { id: "goal".into(), key: "goal".into(), slot: pick(goal_pos_h, goal_pos_v), w: 330, h: 108 }];
+        cards.extend(sessions.iter().map(|s| LayoutCard { id: s.name.clone(), key: format!("{}|{}", s.name, s.checkout), slot: pick(s.pos_h, s.pos_v), w: 208, h: est_card_h(s) }));
+        if let Some(tp) = team_proposal.as_ref().filter(|_| !team_positions.is_empty()) {
+            cards.extend(tp.members.iter().zip(&team_positions).enumerate().map(|(i, (m, p))| LayoutCard { id: format!("team:{i}"), key: format!("team:{}", m.name), slot: pick(p.pos_h, p.pos_v), w: 208, h: 190 }));
+        }
+        page_restored.insert(axis.to_string(), restore_layout(saved, &cards, vertical));
+    }
     let trust_review_sess = trust
         .active
         .as_ref()
@@ -1777,6 +2018,10 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        page_layout,
+        page_restored,
+        project_dir: harness_core::storage::project_dir_name(workspace).to_string(),
+        team_positions,
         reusable_sessions,
     }
 }
@@ -1963,6 +2208,7 @@ pub fn parse_team_member_line(line: &str) -> Result<TeamMember, String> {
         host,
         mode,
         reuse_session,
+        extra: Default::default(),
     })
 }
 
@@ -2039,7 +2285,7 @@ fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
         _ => None,
     };
     if let Some(mode) = wm {
-        let wt_policy_path = wt_path.join(".llm_harness").join("git.json");
+        let wt_policy_path = mem_dir(&wt_path).join("git.json");
         let mut wt_proj: ProjectPolicy = fs::read_to_string(&wt_policy_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -2294,7 +2540,7 @@ pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
             continue;
         }
         if !p.join(".git").exists()
-            && !p.join(".llm_harness").exists()
+            && !harness_core::storage::MEMORY_DIRS.iter().any(|d| p.join(d).exists())
             && !p.join(".terminal-only").exists()
         {
             continue;
@@ -2402,6 +2648,16 @@ mod spa_source_tests {
         assert!(!shown.contains("OLD PAGE") && shown.contains("msgStage"));
         assert!(spa_html(&ws, "t", true).contains("OLD PAGE"));
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn the_page_keys_kept_card_spots_as_the_server_does() {
+        // Comment (invariant): build_ui_state keys kept spots as goal, <name>|<checkout> and team:<member name>; the page's layKey must give the same strings, or a restore finds nothing and fails silently.
+        let lay_key = EMBEDDED_SPA.lines().find(|l| l.starts_with("function layKey(")).expect("ui.html has layKey");
+        for form in ["'goal'", "'team:'+((n.teamMember&&n.teamMember.name)||'')", "n.id+'|'+(n.checkout||'')"] {
+            assert!(lay_key.contains(form), "layKey lost {form}");
+        }
+        assert!(EMBEDDED_SPA.contains("id:'goal',root:true") && EMBEDDED_SPA.contains("id:s.name,") && EMBEDDED_SPA.contains("id:'team:'+idx,"));
     }
 }
 
@@ -2600,7 +2856,7 @@ fn allowed_local_workspaces(primary: &Path) -> Vec<PathBuf> {
             continue;
         }
         let p = PathBuf::from(trimmed);
-        if seen.insert(norm_ws_key(&p)) && (p.join(".git").exists() || p.join(".llm_harness").exists()) {
+        if seen.insert(norm_ws_key(&p)) && (p.join(".git").exists() || harness_core::storage::MEMORY_DIRS.iter().any(|d| p.join(d).exists())) {
             out.push(p);
         }
     }
@@ -2978,7 +3234,7 @@ pub fn add_standing_contract(
         .and_then(|v| v.get("n").and_then(|x| x.as_u64()))
         .unwrap_or(0) as u32;
 
-    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    let py_path = mem_dir(workspace).join("contracts.json");
     let mut py_map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&py_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -2989,7 +3245,7 @@ pub fn add_standing_contract(
         .max()
         .unwrap_or(0);
 
-    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    let rs_path = mem_dir(workspace).join("contracts_rs.json");
     let mut rs_store = ContractStore::load(&rs_path);
     let max_rs = rs_store
         .contracts
@@ -3060,7 +3316,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
     }
     let mut found = false;
 
-    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    let rs_path = mem_dir(workspace).join("contracts_rs.json");
     if rs_path.is_file() {
         let mut rs_store = ContractStore::load(&rs_path);
         for c in &mut rs_store.contracts {
@@ -3075,7 +3331,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
     }
 
     for py_path in [
-        workspace.join(".llm_harness").join("contracts.json"),
+        mem_dir(workspace).join("contracts.json"),
         workspace.join(".git").join("llm_harness").join("contracts.json"),
     ] {
         if let Ok(raw) = fs::read_to_string(&py_path) {
@@ -3183,7 +3439,7 @@ pub fn create_unclaimed_session(
     );
 
     if st_now.settings.portable_sessions != "off" {
-        let pdir = workspace.join(".llm_harness").join("sessions");
+        let pdir = mem_dir(workspace).join("sessions");
         let _ = fs::create_dir_all(&pdir);
         let portable_doc = serde_json::json!({
             "name": name,
@@ -3248,8 +3504,7 @@ pub fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static s
         }
     }
 
-    let portable_file = workspace
-        .join(".llm_harness")
+    let portable_file = mem_dir(workspace)
         .join("sessions")
         .join(format!("{target}.json"));
     if portable_file.is_file() {
@@ -3324,7 +3579,7 @@ pub fn update_ui_settings(
     req: UpdateSettingsRequest,
 ) -> Result<UiSettings, String> {
     if let Some(goal) = req.goal {
-        let gdir = workspace.join(".llm_harness");
+        let gdir = mem_dir(workspace);
         fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
         let trimmed = goal.trim();
         let content = if trimmed.is_empty() {
@@ -4640,6 +4895,23 @@ pub fn handle_connection_with_mode(
                     }
                     send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": sess}));
                 }
+                ("POST", "/api/layout/save") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<LayoutSaveRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid layout json"}));
+                        return;
+                    };
+                    match save_page_layout(workspace, &req) {
+                        Ok(l) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "page_layout": l})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 ("POST", "/api/team/save") => {
                     let body = match read_json_body(&mut reader, content_len) {
                         Ok(b) => b,
@@ -4773,7 +5045,7 @@ pub fn init_workspace_project(
     if !ws.is_dir() {
         return Err(format!("directory does not exist: {}", ws.display()));
     }
-    let store_dir = ws.join(".llm_harness"); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
+    let store_dir = mem_dir(&ws); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
     fs::create_dir_all(&store_dir)
         .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
     let git_json = store_dir.join("git.json");
@@ -4879,6 +5151,204 @@ mod tests {
     }
 
     #[test]
+    fn saved_card_spots_come_back_and_new_cards_find_a_free_spot() {
+        let card = |id: &str, key: &str, x: i32, y: i32| LayoutCard { id: id.into(), key: key.into(), slot: UiPoint { x, y }, w: 208, h: 164 };
+        let mut saved = BTreeMap::new();
+        saved.insert("a|".to_string(), UiPoint { x: 600, y: 400 });
+        saved.insert("gone|".to_string(), UiPoint { x: 900, y: 900 });
+        for vertical in [false, true] {
+            let cards = vec![card("a", "a|", 48, 186), card("b", "b|", 600, 400), card("team:0", "team:fresh", 48, 186)];
+            let out = restore_layout(&saved, &cards, vertical);
+            assert_eq!(out["a"], UiPoint { x: 600, y: 400 });
+            assert_eq!(out.len(), 3, "a saved card whose session is gone breaks nothing");
+            let r: Vec<UiPoint> = ["a", "b", "team:0"].iter().map(|k| out[*k]).collect();
+            for i in 0..3 {
+                for j in i + 1..3 {
+                    let (p, q) = (r[i], r[j]);
+                    assert!(p.x + 208 <= q.x || q.x + 208 <= p.x || p.y + 164 <= q.y || q.y + 164 <= p.y, "{p:?} and {q:?} overlap (vertical: {vertical})");
+                }
+            }
+        }
+        assert!(restore_layout(&BTreeMap::new(), &[card("a", "a|", 1, 1)], false).is_empty());
+    }
+
+    #[test]
+    fn a_layout_save_keeps_the_earlier_custom_layout_and_missing_cards() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-layout-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
+        let fresh = TeamMember { name: "fresh".into(), role: "worker".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
+        let prop = TeamProposal { id: "t".into(), leader: "s1".into(), note: String::new(), status: "pending".into(), created_at: 0, members: vec![fresh], extra: Default::default() };
+        save_team_proposal(&dir, prop).unwrap();
+        let spots = |pairs: &[(&str, i32, i32)]| pairs.iter().map(|(k, x, y)| (k.to_string(), UiPoint { x: *x, y: *y })).collect::<BTreeMap<_, _>>();
+        let h = |sp: BTreeMap<String, UiPoint>| LayoutSaveRequest { layout: "horizontal".into(), spots: sp, ..Default::default() };
+        save_page_layout(&dir, &h(spots(&[("s1|", 700, 500), ("gone|", 1, 1)]))).unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.page_restored["horizontal"]["s1"], UiPoint { x: 700, y: 500 });
+        assert!(st.page_restored["vertical"].is_empty(), "the other layout is untouched");
+        assert!(st.page_layout.horizontal.contains_key("gone|"));
+        let l = save_page_layout(&dir, &LayoutSaveRequest { start_new: true, ..h(spots(&[("team:fresh", 900, 600)])) }).unwrap();
+        assert_eq!(l.horizontal.len(), 1);
+        assert!(l.earlier_horizontal.contains_key("s1|"), "a drag over a preset keeps the earlier layout");
+        assert_eq!(build_ui_state(&dir).page_restored["horizontal"]["team:0"], UiPoint { x: 900, y: 600 });
+        let l = save_page_layout(&dir, &LayoutSaveRequest { swap_earlier: true, ..h(BTreeMap::new()) }).unwrap();
+        assert!(l.horizontal.contains_key("s1|") && l.earlier_horizontal.contains_key("team:fresh"));
+        let l = save_page_layout(&dir, &LayoutSaveRequest { remove: vec!["s1|".into()], ..h(BTreeMap::new()) }).unwrap();
+        assert!(!l.horizontal.contains_key("s1|") && l.horizontal.contains_key("gone|"));
+        assert!(save_page_layout(&dir, &LayoutSaveRequest { layout: "diagonal".into(), ..Default::default() }).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_reads_a_project_whose_memory_folder_has_the_new_name() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-new-dir-{nanos}"));
+        let new = dir.join(harness_core::storage::NEW_DIR);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("notes.md"), "<!-- llm_harness_notes_next_id: 1 -->\n").unwrap();
+        fs::write(new.join("goal.md"), "Goal in the new folder\n").unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.project_dir, harness_core::storage::NEW_DIR);
+        assert_eq!(st.goal, "Goal in the new folder");
+        let old_only = dir.join("old");
+        fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
+        assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_shows_its_job_and_skills_only_when_the_record_has_them() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-job-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"w":{"aim":"A","role":"worker","job":"page developer","skills":["web-ui","rust"],"last_active":1797650000.0},"plain":{"aim":"B","role":"worker","last_active":1797640000.0}}"#,
+        )
+        .unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (w, plain) = (get("w"), get("plain"));
+        assert_eq!(w.job, "page developer");
+        assert_eq!(w.skills, vec!["web-ui", "rust"]);
+        assert!(w.roles.iter().any(|r| r == "worker"), "the privilege stays apart from the job");
+        assert!(plain.job.is_empty() && plain.skills.is_empty(), "no guess for a record without them");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_card_says_how_its_chat_runs_where_and_with_which_tags() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-fields-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"auto":{"aim":"A","host":"claude-code","host_session_id":"abc","machine":"PC-1","tags":["rust","web-ui"],"last_active":1797650000.0},"hand":{"aim":"B","link":"https://claude.ai/chat/x","tags":"docs, review","last_active":1797640000.0},"bare":{"aim":"C","last_active":1797630000.0}}"#,
+        )
+        .unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (auto, hand, bare) = (get("auto"), get("hand"), get("bare"));
+        assert_eq!((auto.kind.as_str(), auto.host.as_str(), auto.machine.as_str()), ("auto-shell", "claude-code", "PC-1"));
+        assert_eq!(auto.tags, vec!["rust", "web-ui"]);
+        assert_eq!(hand.kind, "manual");
+        assert_eq!(hand.tags, vec!["docs", "review"]);
+        assert_eq!(bare.kind, "", "unknown stays unknown");
+        assert!(bare.tags.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_save_keeps_the_engines_member_and_proposal_fields() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-keep-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let member = serde_json::json!({"name": "page-ui", "role": "UI developer", "aim": "Cards", "paths": ["a.rs"], "host": "claude-code", "mode": "new",
+            "why": "no free candidate shares a.rs", "skills": ["web-ui"], "prefetch": ["@PROBE /a.rs | Lines | all"]});
+        let cand = serde_json::json!({"session": "old", "also": [], "app": "claude-code", "kind": "manual", "machine": "", "wake": "owner", "usable": false, "busy": null, "aim": "x", "files": ["a.rs"], "closed_worker": true, "idle_hours": 3.5});
+        let rec = serde_json::json!({"proposals": {"t1": {"id": "t1", "mode": "team", "status": "proposed", "leader": "lead", "request": "Do it", "created_at": 5.5, "members": [member], "candidates": [cand.clone()]}}});
+        fs::write(team_proposal_path(&dir), rec.to_string()).unwrap();
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!(p.extra["candidates"][0], cand, "the page receives the candidates");
+        assert_eq!(p.members[0].extra["skills"], serde_json::json!(["web-ui"]));
+        p.members[0].aim = "Cards, edited".to_string();
+        save_team_proposal(&dir, p).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&fs::read_to_string(team_proposal_path(&dir)).unwrap()).unwrap();
+        let saved = &after["proposals"]["t1"];
+        assert_eq!(saved["members"][0]["aim"], "Cards, edited");
+        assert_eq!(saved["members"][0]["why"], "no free candidate shares a.rs");
+        assert_eq!(saved["members"][0]["prefetch"], serde_json::json!(["@PROBE /a.rs | Lines | all"]));
+        assert_eq!(saved["members"][0]["skills"], serde_json::json!(["web-ui"]));
+        assert_eq!(saved["members"][0]["paths"], serde_json::json!(["a.rs"]));
+        assert_eq!(saved["candidates"][0], cand);
+        assert_eq!(saved["status"], "proposed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn team_preview_cards_take_tree_slots_clear_of_real_cards() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-layout-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"lead-1":{"aim":"Lead","roles":["leader","worker"],"last_active":1797650000.0},"idle-chat":{"aim":"Old work","roles":["worker"],"last_active":1000.0},"w-a":{"aim":"A","roles":["worker"],"last_active":1797640000.0},"w-b":{"aim":"B","roles":["worker"],"last_active":1797630000.0}}"#,
+        )
+        .unwrap();
+        let before = build_ui_state(&dir);
+        assert!(before.team_positions.is_empty());
+        let member = |name: &str, mode: &str, reuse: Option<&str>| TeamMember {
+            name: name.to_string(),
+            role: "worker".to_string(),
+            aim: "Part".to_string(),
+            files: vec!["src/a.rs".to_string()],
+            host: "claude-code".to_string(),
+            mode: mode.to_string(),
+            reuse_session: reuse.map(str::to_string),
+            extra: Default::default(),
+        };
+        let prop = TeamProposal {
+            id: "team-layout".to_string(),
+            leader: "lead-1".to_string(),
+            note: String::new(),
+            status: "pending".to_string(),
+            created_at: 0,
+            extra: Default::default(),
+            members: vec![member("fresh", "new", None), member("idle-chat", "reuse", Some("idle-chat")), member("fresh-2", "new", None)],
+        };
+        save_team_proposal(&dir, prop).unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.team_positions.len(), 3);
+        assert_eq!(st.sessions.len(), before.sessions.len(), "previews never become sessions");
+        assert_eq!(st.has_unwrapped, before.has_unwrapped);
+        assert_eq!(st.reusable_sessions, before.reusable_sessions);
+        assert_eq!(st.team_positions[0].parent.as_deref(), Some("lead-1"));
+        assert_eq!(st.team_positions[1].parent.as_deref(), Some("idle-chat"));
+        let reused = st.sessions.iter().find(|s| s.name == "idle-chat").unwrap();
+        assert!(st.team_positions[1].pos_h.y > reused.pos_h.y && st.team_positions[1].pos_v.y > reused.pos_v.y);
+        let preview_h = 190;
+        for horizontal in [true, false] {
+            let at = |p: &UiTeamPos| if horizontal { p.pos_h } else { p.pos_v };
+            let mut rects: Vec<(UiPoint, i32)> = st
+                .sessions
+                .iter()
+                .map(|s| (if horizontal { s.pos_h } else { s.pos_v }, est_card_h(s)))
+                .collect();
+            for (i, p) in st.team_positions.iter().enumerate() {
+                let (a, ah) = (at(p), preview_h);
+                for (b, bh) in &rects {
+                    let clear = a.x + 208 <= b.x || b.x + 208 <= a.x || a.y + ah <= b.y || b.y + bh <= a.y;
+                    assert!(clear, "preview {i} at {a:?} overlaps a card at {b:?} (horizontal: {horizontal})");
+                }
+                rects.push((a, ah));
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn team_proposal_save_edit_and_approve_lifecycle() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -4906,6 +5376,7 @@ mod tests {
             note: "Port remaining modules".to_string(),
             status: "pending".to_string(),
             created_at: 0,
+            extra: Default::default(),
             members: vec![
                 TeamMember {
                     name: "port-r3".to_string(),
@@ -4914,7 +5385,7 @@ mod tests {
                     files: vec!["rust/crates/harness-desk/src/terminal.rs".to_string()],
                     host: "claude-code".to_string(),
                     mode: "new".to_string(),
-                    reuse_session: None,
+                    reuse_session: None, extra: Default::default(),
                 },
                 TeamMember {
                     name: "qa-rev".to_string(),
@@ -4923,7 +5394,7 @@ mod tests {
                     files: vec!["tests/**".to_string()],
                     host: "manual".to_string(),
                     mode: "reuse".to_string(),
-                    reuse_session: Some("idle-chat".to_string()),
+                    reuse_session: Some("idle-chat".to_string()), extra: Default::default(),
                 },
             ],
         };
