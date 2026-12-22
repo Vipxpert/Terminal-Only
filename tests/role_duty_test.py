@@ -95,7 +95,9 @@ def main():
     refusal = [l for l in tags(out).splitlines() if "REFUSED" in l]
     check("after the hand-over, its next claim of files is refused", not claimed("ui", out) and refusal, tags(out))
     check("the refusal names the way on: the owner gives it a role again", any("role" in l.lower() for l in refusal), tags(out))
+    privileges = record("ui").get("roles")
     given = owner_sets_role("ui", "ui-developer")
+    check("a role in the owner's own wording becomes the role's name, and the privileges stay as they were", record("ui").get("job") == "ui-developer" and record("ui").get("roles") == privileges, (given[-600:], privileges, record("ui").get("roles"), record("ui").get("job")))
     out = run("ui", "@SCOPE build | b.txt")
     check("a new role from the owner opens work again", claimed("ui", out), (given[-600:], tags(out), record("ui")))
     run("ui", "@SCOPE_END")
