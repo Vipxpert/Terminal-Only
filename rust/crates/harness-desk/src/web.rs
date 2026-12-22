@@ -190,6 +190,14 @@ fn default_team_status() -> String {
     "pending".to_string()
 }
 
+/// Where the page draws one member of the pending team proposal, laid out with the real sessions.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UiTeamPos {
+    pub parent: Option<String>,
+    pub pos_h: UiPoint,
+    pub pos_v: UiPoint,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UiState {
     pub project: String,
@@ -216,6 +224,8 @@ pub struct UiState {
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
     pub team_proposal: Option<TeamProposal>,
+    /// One slot per member of a pending proposal, in member order; empty otherwise.
+    pub team_positions: Vec<UiTeamPos>,
     pub reusable_sessions: Vec<String>,
 }
 
@@ -1097,6 +1107,71 @@ fn status_rank(st: &str) -> u8 {
     }
 }
 
+/// The height the page's card for this session takes, by how many flag rows it shows.
+fn est_card_h(s: &UiSession) -> i32 {
+    let mut flags = 0i32;
+    if !s.dirty_files.is_empty() {
+        flags += 1;
+    }
+    if !s.scope_paths.is_empty() {
+        flags += 1;
+    }
+    if s.unclaimed {
+        flags += 1;
+    }
+    if !s.host.is_empty() || !s.machine.is_empty() {
+        flags += 1;
+    }
+    138 + if flags >= 3 {
+        52
+    } else if flags >= 1 {
+        26
+    } else {
+        0
+    }
+}
+
+/// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
+fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) -> (UiPoint, UiPoint, Vec<UiTeamPos>) {
+    let real = sessions.len();
+    let known: BTreeSet<String> = sessions.iter().map(|s| s.name.clone()).collect();
+    for (idx, m) in tp.members.iter().enumerate() {
+        let reuse = m.reuse_session.clone().filter(|r| m.mode == "reuse" && known.contains(r));
+        let parent = reuse.or_else(|| Some(tp.leader.clone()).filter(|l| known.contains(l)));
+        sessions.push(UiSession {
+            // Comment (invariant): a slot name no session can hold, since a reuse member may carry the reused session's own name and the layout keys parents by name.
+            name: format!("team:{idx}"),
+            aim: m.aim.clone(),
+            brief: String::new(),
+            roles: Vec::new(),
+            lens: None,
+            scope_aim: String::new(),
+            scope_paths: m.files.clone(),
+            dirty_files: Vec::new(),
+            status: "waiting".to_string(),
+            unclaimed: true,
+            parent,
+            last_script: String::new(),
+            last_active_ms: 0,
+            machine: String::new(),
+            host: m.host.clone(),
+            chat_link: String::new(),
+            checkout: String::new(),
+            contract_ids: Vec::new(),
+            unread_in: 0,
+            unread_out: 0,
+            pos_h: UiPoint::default(),
+            pos_v: UiPoint::default(),
+        });
+    }
+    let (goal_h, goal_v) = compute_tree_positions(sessions);
+    let slots = sessions
+        .drain(real..)
+        .map(|s| UiTeamPos { parent: s.parent, pos_h: s.pos_h, pos_v: s.pos_v })
+        .collect();
+    (goal_h, goal_v, slots)
+}
+
 fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
     let goal_w = 330i32;
     let goal_h = 72i32;
@@ -1203,28 +1278,6 @@ fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
     }
     let mut cy = 24 + 108 + 24;
     let mut placed = BTreeSet::new();
-    fn est_card_h(s: &UiSession) -> i32 {
-        let mut flags = 0i32;
-        if !s.dirty_files.is_empty() {
-            flags += 1;
-        }
-        if !s.scope_paths.is_empty() {
-            flags += 1;
-        }
-        if s.unclaimed {
-            flags += 1;
-        }
-        if !s.host.is_empty() || !s.machine.is_empty() {
-            flags += 1;
-        }
-        138 + if flags >= 3 {
-            52
-        } else if flags >= 1 {
-            26
-        } else {
-            0
-        }
-    }
     fn place_vertical(
         parent_key: Option<String>,
         indent: i32,
@@ -1711,7 +1764,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let active_contracts = contracts.iter().filter(|c| c.active).count();
     let messages = load_merged_messages(workspace);
     let unread_messages = messages.iter().filter(|m| !m.acked).count();
-    let (sessions, goal_pos_h, goal_pos_v) = load_merged_sessions(
+    let (mut sessions, mut goal_pos_h, mut goal_pos_v) = load_merged_sessions(
         workspace,
         &real_dirty_paths,
         &waiting,
@@ -1729,6 +1782,15 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let notes = load_notes(workspace);
     let settings = load_ui_settings(workspace);
     let team_proposal = load_team_proposal(workspace);
+    let team_positions = match team_proposal.as_ref().filter(|tp| tp.status == "pending" && !tp.members.is_empty()) {
+        Some(tp) => {
+            let (gh, gv, slots) = layout_with_team_preview(&mut sessions, tp);
+            goal_pos_h = gh;
+            goal_pos_v = gv;
+            slots
+        }
+        None => Vec::new(),
+    };
     let trust_review_sess = trust
         .active
         .as_ref()
@@ -1777,6 +1839,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        team_positions,
         reusable_sessions,
     }
 }
@@ -4876,6 +4939,66 @@ mod tests {
         assert_eq!(cmd("codex:gpt-x").as_deref(), Some("codex -c model=gpt-x exec p"));
         assert_eq!(cmd("opencode:acme/m1").as_deref(), Some("opencode run --model acme/m1 --standalone p"));
         assert_eq!((cmd("agy:x"), cmd("claude:--evil"), cmd("other")), (None, None, None));
+    }
+
+    #[test]
+    fn team_preview_cards_take_tree_slots_clear_of_real_cards() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-layout-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"lead-1":{"aim":"Lead","roles":["leader","worker"],"last_active":1797650000.0},"idle-chat":{"aim":"Old work","roles":["worker"],"last_active":1000.0},"w-a":{"aim":"A","roles":["worker"],"last_active":1797640000.0},"w-b":{"aim":"B","roles":["worker"],"last_active":1797630000.0}}"#,
+        )
+        .unwrap();
+        let before = build_ui_state(&dir);
+        assert!(before.team_positions.is_empty());
+        let member = |name: &str, mode: &str, reuse: Option<&str>| TeamMember {
+            name: name.to_string(),
+            role: "worker".to_string(),
+            aim: "Part".to_string(),
+            files: vec!["src/a.rs".to_string()],
+            host: "claude-code".to_string(),
+            mode: mode.to_string(),
+            reuse_session: reuse.map(str::to_string),
+        };
+        let prop = TeamProposal {
+            id: "team-layout".to_string(),
+            leader: "lead-1".to_string(),
+            note: String::new(),
+            status: "pending".to_string(),
+            created_at: 0,
+            members: vec![member("fresh", "new", None), member("idle-chat", "reuse", Some("idle-chat")), member("fresh-2", "new", None)],
+        };
+        save_team_proposal(&dir, prop).unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.team_positions.len(), 3);
+        assert_eq!(st.sessions.len(), before.sessions.len(), "previews never become sessions");
+        assert_eq!(st.has_unwrapped, before.has_unwrapped);
+        assert_eq!(st.reusable_sessions, before.reusable_sessions);
+        assert_eq!(st.team_positions[0].parent.as_deref(), Some("lead-1"));
+        assert_eq!(st.team_positions[1].parent.as_deref(), Some("idle-chat"));
+        let reused = st.sessions.iter().find(|s| s.name == "idle-chat").unwrap();
+        assert!(st.team_positions[1].pos_h.y > reused.pos_h.y && st.team_positions[1].pos_v.y > reused.pos_v.y);
+        let preview_h = 190;
+        for horizontal in [true, false] {
+            let at = |p: &UiTeamPos| if horizontal { p.pos_h } else { p.pos_v };
+            let mut rects: Vec<(UiPoint, i32)> = st
+                .sessions
+                .iter()
+                .map(|s| (if horizontal { s.pos_h } else { s.pos_v }, est_card_h(s)))
+                .collect();
+            for (i, p) in st.team_positions.iter().enumerate() {
+                let (a, ah) = (at(p), preview_h);
+                for (b, bh) in &rects {
+                    let clear = a.x + 208 <= b.x || b.x + 208 <= a.x || a.y + ah <= b.y || b.y + bh <= a.y;
+                    assert!(clear, "preview {i} at {a:?} overlaps a card at {b:?} (horizontal: {horizontal})");
+                }
+                rects.push((a, ah));
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
