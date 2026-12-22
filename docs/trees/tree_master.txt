@@ -700,6 +700,7 @@
                     ├── run_menu_with_io() (L29-L35)
                     └── tests() (L177-L214)
                         └── menu_dispatches_web_ui_native_sessions_and_trust_status() (L228-L250)
+                ├── select.rs (The menu's selector: arrow keys with a description that follows the pointer, or a numbered list over a pipe.)
                 └── native.rs
                     ├── resolve_rel() (L19-L25)
                     ├── resolve_tree_target() (L52-L59)
@@ -733,6 +734,7 @@
                     ├── probe_tree() (L90-L149)
                     └── tests() (L152-L167)
                         └── normalizes_unicode_glyphs_and_queries_subtree() (L156-L166)
+                ├── features.rs (Checks that docs/features.txt gives every feature a status for each of its variants.)
                 ├── check.rs
                     ├── TreeCheckReport() (L11-L15)
                     ├── is_skipped() (L17-L30)
@@ -1100,6 +1102,7 @@
                         ├── normal_exit_and_timeout_process_tree_kill() (L113-L131)
                         ├── captures_output_and_kills_timed_out_child_tree() (L232-L251)
                         └── runs_large_multiline_block_via_temp_script_without_arg_limit() (L315-L330)
+                ├── actions.rs (The one list of what the user can do, with the terminal's and the web page's status for each action.)
                 ├── hooks.rs
                     ├── HookDecision() (L8-L13)
                     ├── evaluate_pretool() (L16-L69)
@@ -3201,6 +3204,7 @@
     ├── tree_sync_repeat_test.py
         ├── check() (L18-L22)
         └── dup_before() (Copies a described tree line as a bare line-range duplicate just above it)
+    ├── rust_menu_keys_test.py (The Rust menu in a pseudo-terminal: arrow keys, Enter, Esc and q.)
     └── install_after_keep_test.py
         ├── check() (L17-L21)
         └── keep() (L34-L44)
