@@ -87,20 +87,23 @@ First slice: the UI advisor, end to end, with the case above replayed as its tes
 
 Owner, 2026-12-22: one session can pass prefetch to another, with claimed files taken into account. The rules below are PROPOSED.
 
-- Today a prefetch travels only with a session being split off or unclaimed. New: any session can attach one to a message to a running session; the reads run once, with the receiver's next script.
+- Today a prefetch travels only with a session being split off or unclaimed. New: any session can attach one to a @MESSAGE or a @DELEGATE to a running session, or send it alone. The reads run once, when the receiver takes up that message, never in the middle of its current step.
 - Reading needs no claim, so a pass never grants, moves or widens one. Only read-only lines are accepted, checked again when they run.
-- Each read says which session holds the file, and warns when that session has changes the receiver's folder does not have (uncommitted, or on an unmerged branch), since the receiver would read an older copy.
-- The receiver sees who sent the reads and why. Reads it already has unchanged are left out, and the total stays under the host's output limit.
+- Each read says which session holds the file, on which branch, and warns when that session has changes the receiver's folder does not have (uncommitted, or on an unmerged branch): what is shown is the receiver's own, older copy.
+- The receiver sees who sent the reads and why. A read it already has unchanged becomes one short line, by the same record that prints [REVISIT]; reads from before its last compaction do not count, since their text is gone from its context. At most about 10 KB prints at once, the rest through @MORE.
 
 ## 4c. Groups
 
 Owner, 2026-12-22: groups, as in the prototype (docs/specs/web-ui.md, Groups), and possibly a representative. The page prototype has them; the real page and the engine do not. The rules below are PROPOSED.
 
+- **A team and a group are two things** (the owner asked, 2026-12-22, which fits what). A team says who works for whom: exactly one leader, a session works in one team at a time, and it ends when its work is merged; it serves to split work, claim, merge and review. A group says who shares a topic: no leader, a session may be in many, and it lasts until the owner removes it. Work to hand out and merge needs a team; several sessions to reach or ask together need a group.
+- A leader may join any group, as an ordinary member: leading a team gives no authority there.
 - A group is a named set of sessions. It gives no privilege and holds no files. It serves to message all members at once, to filter and move them together, and to ask one question and get one answer.
-- A question to a group goes to the member whose files or role it concerns. The others answer only when they disagree, with a reason.
+- A question to a group asks one member for the answer: the one whose claimed files or contracts cover the paths the question names; with none, or several, the representative. The engine goes by named paths only and never guesses a topic. The others get a copy that asks for nothing and must not wake a listening chat (today any message does); they answer only when they disagree, with a reason.
+- A poll, asked for by name, requests every member's answer; the representative then sums up the agreement and lists who disagreed or did not answer.
 - **Representative**: a label for the default answer when nobody clearly owns the question, members disagree, or an answer is needed at once. It gives no extra weight: evidence beats the default, and the answer names who gave it and which members disagreed.
 - It never decides what is the owner's, gives no approval, and settles only what can be undone.
-- The owner picks it. With no pick, it is the leader when the leader is a member, else the member whose files or role fit most of the group's work, shown as a suggestion.
+- The owner may pin one at any time, and is never stopped to do it. With none pinned, or the pinned one closed or idle, the engine takes the member that is an advisor and set the contracts on the group's files, else the live member active last. The answer says who was chosen and why, so a changing fallback is visible.
 
 ## 5. Done when
 
