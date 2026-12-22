@@ -1,5 +1,5 @@
 // /llm_harness/rust/crates/harness-rules/src/verdicts.rs
-//! Campaign `@VERDICT` persistence and staleness checking (`.llm_harness/verdicts.json`).
+//! Campaign `@VERDICT` persistence and staleness checking (`verdicts.json` in the project's memory folder).
 
 use harness_core::hunk::write_atomic;
 use serde::{Deserialize, Serialize};

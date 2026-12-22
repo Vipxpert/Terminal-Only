@@ -61,7 +61,7 @@ fn main() -> ExitCode {
         println!("  --tell <session> \"<message>\"       Send a user message to <session>");
         println!("  --contract-close <id>              Close standing contract <id>");
         println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trust checkpoint branch");
-        println!("  --work-mode [solo|collab]                  Show or set work-mode in .llm_harness/git.json");
+        println!("  --work-mode [solo|collab]                  Show or set work-mode in the project's git.json");
         println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions policy");
         println!("  --switch-rust                      Switch host hooks (Claude Code & Antigravity) to Rust");
         println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
@@ -147,7 +147,7 @@ fn main() -> ExitCode {
         if let Some(ref v) = val {
             if flag == "work-mode" {
                 if local_only {
-                    eprintln!("work-mode is project-wide in .llm_harness/git.json; drop --local");
+                    eprintln!("work-mode is project-wide in {}/git.json; drop --local", harness_core::storage::project_dir_name(&ws));
                     return ExitCode::from(1);
                 }
                 let wm = match v.to_ascii_lowercase().as_str() {
@@ -198,7 +198,7 @@ fn main() -> ExitCode {
         }
         if flag == "work-mode" {
             let eff = harness_core::session::resolve_work_mode(&proj, &loc);
-            println!("work-mode: {:?} (.llm_harness/git.json)", eff);
+            println!("work-mode: {:?} ({}/git.json)", eff, harness_core::storage::project_dir_name(&ws));
         } else {
             let eff = harness_core::session::resolve_portable_mode(&proj, &loc);
             println!("portable-sessions: {:?} (project={:?}, local={:?})", eff, proj.portable_sessions, loc.portable_sessions);

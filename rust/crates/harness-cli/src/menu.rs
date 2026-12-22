@@ -62,7 +62,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 fn is_project(ws: &Path) -> bool {
-    [".git", ".llm_harness", ".terminal-only"].iter().any(|d| ws.join(d).exists()) || web::registered_projects().iter().any(|(p, _)| same_folder(p, ws))
+    std::iter::once(".git").chain(harness_core::storage::MEMORY_DIRS).any(|d| ws.join(d).exists()) || web::registered_projects().iter().any(|(p, _)| same_folder(p, ws))
 }
 
 /// Run the menu over any streams. keys: None draws numbered lists answered by typed lines.
@@ -788,8 +788,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harness-menu-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
-        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(harness_core::storage::project_dir_name(&dir))).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_folder_with_either_memory_folder_name_is_a_project() {
+        for n in harness_core::storage::MEMORY_DIRS {
+            let dir = std::env::temp_dir().join(format!("harness-menu-name-{}-{}", n.trim_start_matches('.'), std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join(n)).unwrap();
+            assert!(is_project(&dir), "{n}");
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     fn typed(dir: &Path, lines: &str) -> String {

@@ -60,7 +60,7 @@ if (Test-Path -LiteralPath $ocPlugin) {
     Move-Item -LiteralPath $ocPlugin -Destination ($ocPlugin + '.disabled') -Force
     Write-Output "OpenCode: the Terminal-Only plugin was switched off ($ocPlugin renamed to .disabled). Restart OpenCode. Run run.cmd again to switch it back on."
 }
-# Comment (decision): in a Terminal-Only project the harness denies Claude Code's built-in tools other than the shell in .claude/settings.local.json (host trim), so their definitions stay out of the chat's context; once the hooks are gone those denies would leave Claude Code there without Read, Edit or Bash, so the ones the harness added, recorded in each listed project's .llm_harness/host_trim.json, are taken back
+# Comment (decision): in a Terminal-Only project the harness denies Claude Code's built-in tools other than the shell in .claude/settings.local.json (host trim), so their definitions stay out of the chat's context; once the hooks are gone those denies would leave Claude Code there without Read, Edit or Bash, so the ones the harness added, recorded in each listed project's memory folder (host_trim.json), are taken back
 $hHome = if ($env:LLM_HARNESS_HOME) { $env:LLM_HARNESS_HOME } else { Join-Path $env:USERPROFILE '.llm_harness' }
 $pList = Join-Path $hHome 'projects.json'
 $projs = @()
@@ -68,8 +68,13 @@ if (Test-Path -LiteralPath $pList) {
     try { $projs = @(([IO.File]::ReadAllText($pList, $utf8) | ConvertFrom-Json).projects.PSObject.Properties.Name) } catch { $projs = @() }
 }
 foreach ($p in $projs) {
-    $rec = Join-Path $p '.llm_harness\host_trim.json'
-    if (-not (Test-Path -LiteralPath $rec)) { continue }
+    $rec = $null
+    # Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
+    foreach ($n in @('.terminal-only', '.llm_harness')) {
+        $c = Join-Path $p "$n\host_trim.json"
+        if (Test-Path -LiteralPath $c) { $rec = $c; break }
+    }
+    if (-not $rec) { continue }
     try { $r = [IO.File]::ReadAllText($rec, $utf8) | ConvertFrom-Json } catch { continue }
     foreach ($k in @($r.PSObject.Properties.Name)) {
         if ($k -notlike '*settings.local.json') { continue }

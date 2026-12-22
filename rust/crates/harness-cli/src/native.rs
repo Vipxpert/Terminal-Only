@@ -81,7 +81,7 @@ fn git_out(ws: &Path, args: &[&str]) -> String {
 
 /// Effective `portable_sessions` mode: machine-local state.json over the project's git.json, default on.
 fn portable_mode(ws: &Path) -> PortableSessionMode {
-    let proj: ProjectPolicy = fs::read_to_string(ws.join(".llm_harness").join("git.json"))
+    let proj: ProjectPolicy = fs::read_to_string(ws.join(harness_core::storage::project_dir_name(&ws)).join("git.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
@@ -99,7 +99,7 @@ fn portable_owner(ws: &Path) -> String {
             return u.trim().to_string();
         }
     }
-    let proj: ProjectPolicy = fs::read_to_string(ws.join(".llm_harness").join("git.json"))
+    let proj: ProjectPolicy = fs::read_to_string(ws.join(harness_core::storage::project_dir_name(&ws)).join("git.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
@@ -132,7 +132,7 @@ fn machine_id() -> String {
         .unwrap_or_else(|| "local".to_string())
 }
 
-/// Write `.llm_harness/sessions/<name>.json` for a session, keeping the owner, brief, creator and link an earlier manifest recorded; Ok(false) when portable sessions are off.
+/// Write `sessions/<name>.json` in the project's memory folder for a session, keeping the owner, brief, creator and link an earlier manifest recorded; Ok(false) when portable sessions are off.
 fn export_portable_session(
     ws: &Path,
     name: &str,
@@ -303,8 +303,8 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
     // Comment (decision): owner 2026-12-19: one session state for both harnesses, so Rust works on the live sessions.json (SessionRegistry::save merges under Python's state.lock); sessions_rs.json is no longer read
     let sessions_file = ws.join(".git").join("llm_harness").join("sessions.json");
     let messages_file = ws.join(".git").join("llm_harness").join("messages_rs.json");
-    let contracts_file = ws.join(".llm_harness").join("contracts_rs.json");
-    let verdicts_file = ws.join(".llm_harness").join("verdicts_rs.json");
+    let contracts_file = ws.join(harness_core::storage::project_dir_name(&ws)).join("contracts_rs.json");
+    let verdicts_file = ws.join(harness_core::storage::project_dir_name(&ws)).join("verdicts_rs.json");
     let layered_file = ws.join(".git").join("llm_harness").join("layered_rs.json");
 
     // Comment (order): persist `<num>.script` before running directives so a mid-script
@@ -1173,7 +1173,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     out.push_str("  [PONG]\n");
                 }
                 "@GOAL" => {
-                    let gpath = ws.join(".llm_harness").join("goal.md");
+                    let gpath = ws.join(harness_core::storage::project_dir_name(&ws)).join("goal.md");
                     if rest.trim().is_empty() {
                         let cur = fs::read_to_string(&gpath).unwrap_or_default();
                         out.push_str(&format!("\n=== GOAL ===\n{}\n", cur.trim()));
@@ -1268,7 +1268,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     let shared = export_portable_session(&ws, child, &rec, "unclaimed", Some(brief), Some(&current_session))?;
                     out.push_str(&format!(
                         "  [SPLIT] created unclaimed session {child} | {aim}{}\n",
-                        if shared { " | its manifest in .llm_harness/sessions lets a chat on another machine take it over once committed and pushed" } else { "" }
+                        if shared { " | its manifest in sessions/ of the project's memory folder lets a chat on another machine take it over once committed and pushed" } else { "" }
                     ));
                 }
                 "@UNCLAIM" => {
@@ -1294,7 +1294,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     )?;
                     out.push_str(&format!(
                         "  [UNCLAIMED] {current_session} | {note}{}\n",
-                        if shared { " | its manifest in .llm_harness/sessions lets a chat on another machine take it over once committed and pushed" } else { "" }
+                        if shared { " | its manifest in sessions/ of the project's memory folder lets a chat on another machine take it over once committed and pushed" } else { "" }
                     ));
                 }
                 "@GIT_BRANCH" => {
@@ -1564,7 +1564,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&other);
         fs::create_dir_all(&dir).unwrap();
-        let mpath = dir.join(".llm_harness").join("sessions").join("beta.json");
+        let mpath = dir.join(harness_core::storage::project_dir_name(&dir)).join("sessions").join("beta.json");
 
         let split = "@SCRIPT [P: split]\n@SESSION alpha | build x\n@SPLIT beta | do y | | brief text\n";
         execute_native(split, &dir).unwrap();
@@ -1587,8 +1587,8 @@ mod tests {
         assert_eq!((m.status.as_str(), m.brief.as_str()), ("unclaimed", "going home"));
 
         // a checkout that has only the pulled manifest lists the session
-        fs::create_dir_all(other.join(".llm_harness").join("sessions")).unwrap();
-        fs::copy(&mpath, other.join(".llm_harness").join("sessions").join("beta.json")).unwrap();
+        fs::create_dir_all(other.join(harness_core::storage::project_dir_name(&other)).join("sessions")).unwrap();
+        fs::copy(&mpath, other.join(harness_core::storage::project_dir_name(&other)).join("sessions").join("beta.json")).unwrap();
         let listed = execute_native("@SCRIPT [P: list]\n@SESSIONS\n", &other).unwrap();
         assert!(listed.contains("beta [portable: unclaimed on"), "{listed}");
 
@@ -1647,11 +1647,11 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-pure-rust-{nanos}"));
-        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(harness_core::storage::project_dir_name(&dir))).unwrap();
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::write(dir.join(".llm_harness/goal.md"), "Ship pure-Rust harness\n").unwrap();
+        fs::write(dir.join(harness_core::storage::project_dir_name(&dir)).join("goal.md"), "Ship pure-Rust harness\n").unwrap();
         fs::write(
-            dir.join(".llm_harness/notes.md"),
+            dir.join(harness_core::storage::project_dir_name(&dir)).join("notes.md"),
             "<!-- llm_harness_notes_next_id: 10 -->\n- [N009] [pin: *] Keep Rust canonical\n",
         )
         .unwrap();
@@ -1691,7 +1691,7 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-e2e-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(harness_core::storage::project_dir_name(&dir))).unwrap();
 
         let propose = concat!(
             "@SCRIPT [P: propose team]\n",
@@ -1736,7 +1736,7 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-prefetch-e2e-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(harness_core::storage::project_dir_name(&dir))).unwrap();
         fs::write(dir.join("hello.txt"), "line one\nPREFETCH_MARKER_42\nline three\n").unwrap();
 
         let split_script = concat!(

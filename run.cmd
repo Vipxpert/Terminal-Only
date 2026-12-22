@@ -62,17 +62,20 @@ if exist "%~dp0.git\MERGE_HEAD" (
     goto :start
 )
 :: Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before --update-guard and git pull --ff-only and 3-way merge it back afterward
+:: Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step); MEM is set before the pull block below, which reads it when the block is read
+set "MEM=.llm_harness"
+if exist "%~dp0.terminal-only\" set "MEM=.terminal-only"
 set "TOK_STATUS="
-for /f "delims=" %%S in ('git -C "%~dp0." status --porcelain -- .llm_harness/tokens.json 2^>nul') do set "TOK_STATUS=%%S"
+for /f "delims=" %%S in ('git -C "%~dp0." status --porcelain -- %MEM%/tokens.json 2^>nul') do set "TOK_STATUS=%%S"
 set "TOK_LOCAL=%TEMP%\llm_harness_tok_local_%RANDOM%_%RANDOM%.json"
 set "TOK_BASE=%TEMP%\llm_harness_tok_base_%RANDOM%_%RANDOM%.json"
 if defined TOK_STATUS (
-    copy /y "%~dp0.llm_harness\tokens.json" "%TOK_LOCAL%" >nul 2>&1
-    git -C "%~dp0." show HEAD:.llm_harness/tokens.json > "%TOK_BASE%" 2>nul
+    copy /y "%~dp0%MEM%\tokens.json" "%TOK_LOCAL%" >nul 2>&1
+    git -C "%~dp0." show HEAD:%MEM%/tokens.json > "%TOK_BASE%" 2>nul
     if "%TOK_STATUS:~0,2%"=="??" (
-        del /q "%~dp0.llm_harness\tokens.json" >nul 2>&1
+        del /q "%~dp0%MEM%\tokens.json" >nul 2>&1
     ) else (
-        git -C "%~dp0." checkout -- .llm_harness/tokens.json >nul 2>&1
+        git -C "%~dp0." checkout -- %MEM%/tokens.json >nul 2>&1
     )
 )
 :: Comment (decision): --update-guard runs before the upstream check so an empty leftover branch (with or without an upstream) is switched back to main first; in a user's clone it also offers to set aside local edits/commits (exit 3 skips the update)
@@ -102,10 +105,15 @@ if not defined UPDATE_SKIPPED if not defined NO_UPSTREAM (
     )
     if defined TOK_STATUS (
         set "TOK_MERGED="
-        if defined LLM_SETUP_PULLED if exist "%~dp0.llm_harness\tokens.json" (
-            python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+        set "TOK_PICKED="
+        rem Comment (invariant): the folder is chosen again after the pull, so a pull that brings the folder's rename never writes tokens.json back under the old name; a for variable is expanded when its line runs, while MEM in this block was read before the pull, and a called label would be looked up in the file the pull may have replaced
+        for %%M in (.terminal-only .llm_harness) do if not defined TOK_PICKED if exist "%~dp0%%M\" (
+            set "TOK_PICKED=1"
+            if defined LLM_SETUP_PULLED if exist "%~dp0%%M\tokens.json" (
+                python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+            )
+            if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1
         )
-        if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0.llm_harness\tokens.json" >nul 2>&1
         del /q "%TOK_LOCAL%" "%TOK_BASE%" >nul 2>&1
     )
     if defined NO_UPSTREAM goto :start

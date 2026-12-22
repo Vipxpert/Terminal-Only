@@ -42,6 +42,10 @@ def main():
     plain = tempfile.mkdtemp(prefix="harness-hook-plain-")
     code, out, err = hook(dict(prompt, cwd=plain, prompt_id="p3"))
     check("in an ordinary folder the prompt hook says nothing", code == 0 and not out.strip(), (out, err))
+    renamed = tempfile.mkdtemp(prefix="harness-hook-renamed-")
+    os.makedirs(os.path.join(renamed, ".terminal-only"))
+    code, out, err = hook(dict(prompt, cwd=renamed, session_id="s10", prompt_id="p4"))
+    check("a project whose memory folder has the new name .terminal-only gets its turn and briefing too", code == 0 and "AGENT TURN 1 starts for host session s10" in context(out), (out, err))
     sys.exit(0 if all(RESULTS) else 1)
 
 

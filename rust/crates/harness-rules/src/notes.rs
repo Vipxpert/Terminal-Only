@@ -1,7 +1,8 @@
 // /llm_harness/rust/crates/harness-rules/src/notes.rs
-//! Workspace `.llm_harness/notes.md` parser and mutator (`@NOTE_ADD`, `@NOTE_REMOVE`, `@NOTE_LIST`).
+//! Workspace `notes.md` (in the project's memory folder, named by harness_core::storage) parser and mutator (`@NOTE_ADD`, `@NOTE_REMOVE`, `@NOTE_LIST`).
 
 use harness_core::hunk::write_atomic;
+use harness_core::storage::project_dir_name;
 use regex::Regex;
 use std::fs;
 use std::path::Path;
@@ -13,7 +14,7 @@ pub struct Note {
     pub body: String,
 }
 
-/// Parse `.llm_harness/notes.md` entries (`- [N001] (owner) body` or `- N001: body`).
+/// Parse `notes.md` entries (`- [N001] (owner) body` or `- N001: body`).
 pub fn parse_notes(text: &str) -> Vec<Note> {
     let re = Regex::new(r"^-\s+\[(N\d+)\]\s*(?:\(([^)]*)\)\s*)?(.*)$").unwrap();
     let mut out = Vec::new();
@@ -52,7 +53,7 @@ pub fn next_note_id(notes: &[Note]) -> String {
 }
 
 pub fn add_note(workspace: &Path, owner: &str, body: &str) -> Result<Note, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = workspace.join(project_dir_name(workspace)).join("notes.md");
     let existing = fs::read_to_string(&path).unwrap_or_default();
     let mut notes = parse_notes(&existing);
     let note = Note {
@@ -66,7 +67,7 @@ pub fn add_note(workspace: &Path, owner: &str, body: &str) -> Result<Note, Strin
 }
 
 pub fn remove_note(workspace: &Path, id: &str) -> Result<bool, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = workspace.join(project_dir_name(workspace)).join("notes.md");
     let existing = fs::read_to_string(&path).unwrap_or_default();
     let mut notes = parse_notes(&existing);
     let before = notes.len();
@@ -93,17 +94,30 @@ mod tests {
         let n2 = add_note(&dir, "own", "Todo: finish M2b").unwrap();
         assert_eq!(n2.id, "N002");
 
-        let raw = fs::read_to_string(dir.join(".llm_harness/notes.md")).unwrap();
+        let raw = fs::read_to_string(dir.join(project_dir_name(&dir)).join("notes.md")).unwrap();
         let parsed = parse_notes(&raw);
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[1].owner, "own");
 
         assert!(remove_note(&dir, "N001").unwrap());
         assert!(!remove_note(&dir, "N999").unwrap());
-        let after = parse_notes(&fs::read_to_string(dir.join(".llm_harness/notes.md")).unwrap());
+        let after = parse_notes(&fs::read_to_string(dir.join(project_dir_name(&dir)).join("notes.md")).unwrap());
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "N002");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_already_on_the_new_name_keeps_its_notes_there() {
+        use harness_core::storage::{NEW_DIR, OLD_DIR};
+        let dir = std::env::temp_dir().join(format!("harness-notes-new-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(NEW_DIR)).unwrap();
+        fs::write(dir.join(NEW_DIR).join("notes.md"), "<!-- llm_harness_notes_next_id: 1 -->\n").unwrap();
+        add_note(&dir, "user", "on the new name").unwrap();
+        assert!(fs::read_to_string(dir.join(NEW_DIR).join("notes.md")).unwrap().contains("on the new name"));
+        assert!(!dir.join(OLD_DIR).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }
