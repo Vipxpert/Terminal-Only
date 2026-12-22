@@ -1383,6 +1383,7 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                         status: "pending".to_string(),
                         created_at: 0,
                         members,
+                        extra: Default::default(),
                     };
                     harness_desk::web::save_team_proposal(&ws, prop)?;
                     out.push_str("  [TEAM PROPOSED] saved pending proposal to .git/llm_harness/team.json\n");
