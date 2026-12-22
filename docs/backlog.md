@@ -164,6 +164,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Ideas
 
+- 2026-12-22: idea (hybrid boolean multi-exits for layered rules): extend layered-rule exits (`N021`) with shallow boolean combinators (`AND`/`all`, `OR`/`any`, `NOT`, `NOR`/`none`, `XOR`) combining AI word observations (`@RULE_GO`) with objective harness code signals (e.g. `AI("ready to close") AND signal(clean) AND NOT signal(unpushed)`), latching AI word observations per layer until transition and printing partial-match diagnostics (`[RULE STAY] waiting on signal(...)=false`) when a gate is not yet met.
+
 - 2026-12-22: idea (swarm model routing): let a swarm leader specify or switch a worker's model per host CLI (e.g. `@SPLIT ... | run <host>[:<model>]`, `@TEAM` member `model` field, and mid-run model switch on spend/rate-limit signals in `r3/swarmext.rs`) instead of inheriting each host CLI's single default model in `r3/swarmlife.rs::swarm_launch()`.
 
 - 2026-12-15: idea: the live session tree page (docs/prototypes/session_tree_live.html) could replace the desk's Terminal tabs: one page that shows every chat live and takes the user's y/n on its scripts. The owner sees it as a big opportunity but too big for now; the tree design was settled first.
