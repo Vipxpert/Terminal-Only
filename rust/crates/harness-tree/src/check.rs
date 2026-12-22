@@ -15,10 +15,10 @@ pub struct TreeCheckReport {
 }
 
 fn is_skipped(name: &str) -> bool {
-    matches!(
+    harness_core::storage::MEMORY_DIRS.contains(&name)
+        || matches!(
         name,
         ".git"
-            | ".llm_harness"
             | "node_modules"
             | "target"
             | "__pycache__"
@@ -27,6 +27,18 @@ fn is_skipped(name: &str) -> bool {
             | "dist"
             | "build"
     )
+}
+
+#[cfg(test)]
+mod skip_tests {
+    #[test]
+    fn both_memory_folder_names_are_skipped() {
+        for n in harness_core::storage::MEMORY_DIRS {
+            assert!(super::is_skipped(n), "{n}");
+        }
+        assert!(super::is_skipped(".git"));
+        assert!(!super::is_skipped("src"));
+    }
 }
 
 /// Extract documented workspace-relative file paths (`/dir/file.ext`) from a tree file.
