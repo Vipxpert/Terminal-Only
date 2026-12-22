@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(prefetch): a worker that takes files opens only when the leader's script carries its `@PREFETCH` block (an empty one says there is nothing to read), and a split or unclaimed session with files and no block says so
+
 - fix(git): a leader can merge a worker's branch while its workers run, since they change files only in their own worktrees; a chat holding files in the same folder still stops a merge
 
 - fix(web): the page of any checkout shows the sessions of the main folder and every worktree in one tree, so a leader's workers stand under it, and ends, scopes or changes the role of each where it lives
