@@ -503,6 +503,7 @@
                             ├── join_role_bodies() (L363-L383)
                             ├── role_grant_problem() (L386-L401)
                             └── tests() (L404-L444)
+                                ├── a_lead_keeps_its_files_only_with_the_worker_role() (L409-L423)
                                 └── role_bits() (L408-L443)
                         ├── swarmlife.rs
                             ├── launch_json() (L18-L25)
@@ -835,7 +836,6 @@
                                 ├── helpers() (L418-L431)
                                 ├── unpushed_commits_warning_cases() (L434-L444)
                                 └── role_refusal_recovery_hint_cases() (L466-L473)
-                        ├── contracts.rs
                         ├── deskweb.rs (--desk-web: the desk tab's view and keys as JSON for the web page)
                             ├── web_choices() (L30-L34)
                             ├── head() (L36-L42)
@@ -843,8 +843,10 @@
                             ├── web_item() (L64-L71)
                             ├── desk_web_answer() (L74-L109)
                             ├── desk_web_cli() (L112-L137)
+                            └── tests()
+                                └── a_reviews_rows_become_buttons() (L144-L157)
+                        ├── contracts.rs
                             ├── tests() (L268-L302)
-                                ├── a_reviews_rows_become_buttons() (L144-L157)
                                 ├── contract_line_text() (L272-L276)
                                 ├── contract_op_list_and_bad() (L279-L284)
                                 └── format_roles_with_write_perm_cases() (L287-L301)
