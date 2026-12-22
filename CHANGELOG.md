@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(rules): clarify `[handover]` `@PREFETCH` guidance in `workflow_commands.txt` and `README.md` so chats keep prefetch quick (only already-known context + obvious next-turn probes to save 1-2 warm-up turns, never spending extra turns exploring or planning probes before splitting).
+
 - fix(hooks): allow Claude Code's `PowerShell` (`PowerShell`/`powershell`/`pwsh`) tool in `harness-desk::hooks::evaluate_pretool()` when the command is strictly a harness script call, keep Antigravity's `.system_generated/steps` refusal hint Antigravity-only, resolve hook workspaces via `resolve_hook_workspace()` in `harness-cli --hook-pretool`, and deduplicate old Python/Rust/`auto_shell_hook.cmd` (`cmd` + `args`) `llm_harness` entries across all hook events in `install_host_hooks()` (`merge_dedup_claude_hooks()`).
 
 - fix(worktree,wrapup): allow `@GIT_WORKTREE remove` in `r1/repo_ops.rs` (`worktree_dirty_non_tokens()`) to remove a worktree with `--force` when `.llm_harness/tokens.json` (or `<notes_dir>/tokens.json`) is the only dirty file, and emit `[UNPUSHED COMMITS]` / `[UNPUSHED BRANCH]` warnings on `@SESSION_END` in `r2/scopechange.rs` (`unpushed_commits_warning()`) when ending a session with local-only commits.
