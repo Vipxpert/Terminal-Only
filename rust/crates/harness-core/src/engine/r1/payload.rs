@@ -12,9 +12,9 @@ use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
-    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
+    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
-    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
+    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -262,6 +262,24 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     push(&mut p, "runs", json!({"cmd": cmd, "timeout": t, "explicit": mt.is_some(), "always": always}));
                 } else {
                     warn(&mut p, format!("@RUN_BLOCK at payload line {} is empty", at + 1));
+                }
+            }
+            "PREFETCH" => {
+                let at = i;
+                i += 1;
+                let mut body: Vec<String> = Vec::new();
+                while i < n && lines[i].trim() != "@END_PREFETCH" {
+                    body.push(lines[i].trim().to_string());
+                    i += 1;
+                }
+                body.retain(|l| !l.is_empty());
+                // Comment (decision): the leader's request (2026-12-22): the block's lines run later, for the chat that claims the split, never in the sending script, so they are only stored here, and only when every one is read-only
+                if i >= n {
+                    warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} is missing @END_PREFETCH, so its prefetch was dropped and the lines after it did not run", at + 1));
+                } else if let Some(bad) = body.iter().find(|l| !crate::script::is_readonly_prefetch_line(l)) {
+                    warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} holds a line that is not read-only ({bad}), so its prefetch was dropped (only @PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @GIT_STATUS, @KB and @TREE check)", at + 1));
+                } else {
+                    push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": body}));
                 }
             }
             "FIND" => push(&mut p, "finds", json!(arg)),
@@ -569,6 +587,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 p.insert(d.to_lowercase(), json!(true));
             }
             "UNSEND" => push(&mut p, "unsends", json!(if arg.is_empty() { "last" } else { &arg })),
+            "MSG_REDIRECT" => {
+                p.insert("msg_redirect".into(), json!(arg));
+            }
             "MSG_ACK" => push(&mut p, "msg_acks", json!(arg)),
             "WAIT_MSG" => push(&mut p, "wait_msgs", json!(arg)),
             "XREF" => push(&mut p, "xrefs", json!(arg)),
@@ -781,6 +802,23 @@ mod tests {
     }
 
     #[test]
+    fn prefetch_block() {
+        let empty = |p: &Map<String, Value>, k: &str| p.get(k).and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true);
+        let malformed = |p: &Map<String, Value>| p.get("warnings").and_then(|v| v.as_array()).map(|a| a.iter().any(|w| w.as_str().unwrap_or("").contains("[MALFORMED] @PREFETCH"))).unwrap_or(false);
+        let p = parse_payload("@SCRIPT [P: x]\n@PREFETCH w1\n@PROBE /a.rs | TOC\n\n  @GREP foo | in src\n@GIT_STATUS\n@END_PREFETCH\n@GREP bar");
+        assert_eq!(p["prefetch"], json!([{"session": "w1", "lines": ["@PROBE /a.rs | TOC", "@GREP foo | in src", "@GIT_STATUS"]}]));
+        assert_eq!(p["greps"], json!(["bar"]));
+        assert!(empty(&p, "probes") && !malformed(&p));
+        let bare = parse_payload("@PREFETCH\n@XREF f\n@END_PREFETCH");
+        assert_eq!(bare["prefetch"], json!([{"session": "", "lines": ["@XREF f"]}]));
+        let bad = parse_payload("@PREFETCH\n@PROBE /a.rs | TOC\n@RUN rm -rf x\n@END_PREFETCH\n@GREP after");
+        assert!(bad.get("prefetch").is_none() && empty(&bad, "runs") && empty(&bad, "probes") && malformed(&bad));
+        assert_eq!(bad["greps"], json!(["after"]));
+        let open = parse_payload("@PREFETCH\n@PROBE /a.rs | TOC");
+        assert!(open.get("prefetch").is_none() && empty(&open, "probes") && malformed(&open));
+    }
+
+    #[test]
     fn parse_matches_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
@@ -804,7 +842,7 @@ mod tests {
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "");
                     }
                 }
             }

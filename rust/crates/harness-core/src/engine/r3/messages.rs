@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/messages.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/messages.rs
 // harness.py 14555-14857: local M-### messages: delivery receipts, @UNSEND and --unsend, recording a message, @MSG_ACK, the session's wait record, why a wait may be stuck, and telling the awaited sessions of a BREAK.
 
 use super::stubs::*;
@@ -297,6 +297,198 @@ pub fn record_message(me: &str, targets: &[String], text: &str, script_id: Optio
     store["msgs"] = json!(all[start..].to_vec());
     let _ = save_json(Path::new(&messages_path()), &store);
     (mid, false)
+}
+
+/// Moves this checkout's unread messages for `me` onto the peer bus, addressed to `to_ws`, each once. -> (M-id, PM-id) per message moved. The caller holds the state lock.
+pub fn move_queued_messages(me: &str, to_ws: &str) -> Vec<(String, String)> {
+    move_queued_at(&messages_path(), &cwd(), me, to_ws)
+}
+
+/// The same for the mailbox at `msgs_path`, which belongs to the checkout at `here`.
+fn move_queued_at(msgs_path: &str, here: &str, me: &str, to_ws: &str) -> Vec<(String, String)> {
+    let msgs_path = msgs_path.to_string();
+    let mut store = store_at(&msgs_path);
+    let mut moved = vec![];
+    if let Some(arr) = store.get_mut("msgs").and_then(|m| m.as_array_mut()) {
+        for m in arr.iter_mut() {
+            let Some(r) = m.get("receipts").and_then(|r| r.get(me)).filter(|r| r.is_object()) else { continue };
+            if r["state"] != "queued" || truthy(vget(r, "moved_to")) {
+                continue;
+            }
+            let mid = vtext(&m["id"]);
+            // Comment (invariant): the script id 'redirect:<M-id>' keys the bus copy, so setting a redirect again never moves the same message twice; the sender's folder stays from_ws, so the reply finds its way back
+            let Ok((pm, _)) = record_peer_message(here, &vtext(vget(m, "from")), to_ws, "redirect", me, &vtext(vget(m, "text")), Some(&format!("redirect:{mid}"))) else { continue };
+            let r = &mut m["receipts"][me];
+            r["state"] = json!("delivered");
+            r["note"] = json!(format!("moved to {pm} in {to_ws}"));
+            r["moved_to"] = json!(pm);
+            r["moved_ws"] = json!(to_ws);
+            r["time"] = json!(now());
+            moved.push((mid, pm));
+        }
+    }
+    if !moved.is_empty() {
+        let _ = save_json(Path::new(&msgs_path), &store);
+    }
+    moved
+}
+
+fn moved_tail(moved: &[(String, String)]) -> String {
+    if moved.is_empty() { String::new() } else { format!("; moved {} waiting there: {}", moved.len(), moved.iter().map(|(a, b)| format!("{a} -> {b}")).collect::<Vec<_>>().join(", ")) }
+}
+
+/// Every other checkout of this repository that is on disk: (its folder, its state folder), read from the common git folder without running git.
+fn sibling_checkouts() -> Vec<(String, String)> {
+    if g(&MODE) != "git" {
+        return vec![];
+    }
+    let parent = |p: &str| Path::new(p).parent().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+    let shared = abspath(&g(&SHARED_DIR));
+    let common = parent(&shared);
+    let mut out = vec![];
+    if Path::new(&common).file_name().map(|n| n == ".git").unwrap_or(false) {
+        out.push((parent(&common), shared.clone()));
+    }
+    if let Ok(rd) = std::fs::read_dir(Path::new(&common).join("worktrees")) {
+        for e in rd.flatten() {
+            let Ok(gd) = std::fs::read_to_string(e.path().join("gitdir")) else { continue };
+            out.push((parent(gd.trim()), e.path().join("llm_harness").to_string_lossy().into_owned()));
+        }
+    }
+    let here = _norm_ws(&cwd());
+    out.retain(|(f, _)| !f.is_empty() && _norm_ws(f) != here && isdir(f));
+    out
+}
+
+/// The automatic redirect: another checkout of this repository whose record of `me` belongs to this same host chat sends its messages for `me` here from now on, and what waits there moves along once. Holds the state lock, which the common git folder keeps for every checkout.
+pub fn auto_redirect(me: &str) {
+    if me.is_empty() {
+        return;
+    }
+    let sibs = sibling_checkouts();
+    if sibs.is_empty() {
+        return;
+    }
+    let Ok(_lock) = state_lock("auto_redirect") else { return };
+    let mut own = load_json(Path::new(&sessions_path()), json!({}));
+    let host_id = vtext(vget(vget(&own, me), "host_session_id"));
+    // Comment (decision): the leader's brief (2026-12-22): only the same host chat under the same session name is the same chat; a manual chat has no host id, so it sets its redirect by hand with @MSG_REDIRECT
+    if host_id.is_empty() {
+        return;
+    }
+    let here = abspath(&cwd());
+    // Comment (invariant): a chat that went into a worktree and came back reads this folder's bus messages only, so the automatic redirect away from here ends when it runs here again; one set by hand stays until @MSG_REDIRECT off
+    let gone_to = vtext(vget(vget(&own, me), "mail_to"));
+    if !gone_to.is_empty() && truthy(vget(vget(&own, me), "mail_to_auto")) {
+        if let Some(o) = own[me].as_object_mut() {
+            o.remove("mail_to");
+            o.remove("mail_to_auto");
+        }
+        let _ = save_json(Path::new(&sessions_path()), &own);
+        println!("\n  [REDIRECT AUTO] this chat runs {me} here again, so messages sent to {me} from this folder stay here instead of going to {gone_to}");
+    }
+    for (folder, state) in sibs {
+        let sp = join(&[&state, "sessions.json"]);
+        if !isfile(&sp) {
+            continue;
+        }
+        let mut reg = load_json(Path::new(&sp), json!({}));
+        let r = vget(&reg, me);
+        if !r.is_object() || vtext(vget(r, "host_session_id")) != host_id || _norm_ws(&vtext(vget(r, "mail_to"))) == _norm_ws(&here) || _norm_ws(&vtext(vget(r, "mail_to_off"))) == _norm_ws(&here) {
+            continue;
+        }
+        if let Some(o) = reg[me].as_object_mut() {
+            o.insert("mail_to".into(), json!(here));
+            o.insert("mail_to_auto".into(), json!(true));
+            o.remove("mail_to_off");
+        }
+        let _ = save_json(Path::new(&sp), &reg);
+        let moved = move_queued_at(&join(&[&state, "messages.json"]), &folder, me, &here);
+        println!("\n  [REDIRECT AUTO] this chat also runs {me} in {folder}, so messages sent to {me} there now come to this folder{} ('@MSG_REDIRECT off' here stops it)", moved_tail(&moved));
+    }
+}
+
+/// '@MSG_REDIRECT off' sent here also ends the redirects other checkouts keep for this same chat into this folder. -> the folders cleared.
+fn clear_redirects_into_here(me: &str, host_id: &str) -> Vec<String> {
+    let here = _norm_ws(&cwd());
+    let mut cleared = vec![];
+    for (folder, state) in sibling_checkouts() {
+        let sp = join(&[&state, "sessions.json"]);
+        let mut reg = load_json(Path::new(&sp), json!({}));
+        let r = vget(&reg, me);
+        if !r.is_object() || host_id.is_empty() || vtext(vget(r, "host_session_id")) != host_id || _norm_ws(&vtext(vget(r, "mail_to"))) != here {
+            continue;
+        }
+        if let Some(o) = reg[me].as_object_mut() {
+            let was = o.remove("mail_to").unwrap_or(Value::Null);
+            o.insert("mail_to_off".into(), was);
+        }
+        let _ = save_json(Path::new(&sp), &reg);
+        cleared.push(folder);
+    }
+    cleared
+}
+
+/// Sets this session's redirect in this checkout and moves its queued messages there. -> the lines to print. The caller holds the state lock.
+pub fn set_mail_to(reg: &mut Value, me: &str, target: &str) -> String {
+    if let Some(o) = reg.get_mut(me).and_then(|r| r.as_object_mut()) {
+        o.insert("mail_to".into(), json!(abspath(target)));
+        o.remove("mail_to_off");
+        o.remove("mail_to_auto");
+    }
+    let _ = save_json(Path::new(&sessions_path()), reg);
+    let moved = move_queued_messages(me, target);
+    format!("messages to {me} sent from this folder now go to {}{}", abspath(target), moved_tail(&moved))
+}
+
+/// @MSG_REDIRECT <folder | off>: this session's messages sent from this checkout go on to another folder (the worktree its chat now works in), or stay here again.
+pub fn msg_redirect(p: &mut Value) -> Result<(), String> {
+    let Some(arg) = p.get("msg_redirect").map(vtext) else { return Ok(()) };
+    let me = vtext(vget(p, "session"));
+    // Comment (decision): the leader's brief (2026-12-22): a chat may redirect only its own session, so the directive takes no session name and changes only the @SESSION line's record
+    if me.is_empty() {
+        println!("  [REDIRECT REFUSED] @MSG_REDIRECT needs an @SESSION line: a chat redirects only its own session's messages");
+        return Ok(());
+    }
+    let arg = arg.trim().trim_matches('"').trim_matches('\'').to_string();
+    let _lock = state_lock("msg_redirect")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if !vget(&reg, &me).is_object() {
+        println!("  [REDIRECT REFUSED] {me} has no record in this folder's sessions, so nothing is sent here for it to redirect");
+        return Ok(());
+    }
+    let was = vtext(vget(&reg[&me], "mail_to"));
+    if arg.is_empty() {
+        println!("  [REDIRECT] messages to {me} sent from this folder {}", if was.is_empty() { "stay in its mailbox".to_string() } else { format!("go to {was}{}", if isdir(&was) { "" } else { " (gone: they stay here until it is back or cleared)" }) });
+        return Ok(());
+    }
+    if arg.eq_ignore_ascii_case("off") {
+        if let Some(o) = reg[&me].as_object_mut() {
+            o.remove("mail_to");
+            if !was.is_empty() {
+                // Comment (invariant): remembers the folder switched off, so the automatic redirect does not set it again on the chat's next run there
+                o.insert("mail_to_off".into(), json!(was));
+            }
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        let cleared = clear_redirects_into_here(&me, &vtext(vget(&reg[&me], "host_session_id")));
+        println!("  [REDIRECT OFF] messages to {me} stay in this folder's mailbox{}", if was.is_empty() { " (none was set here)".to_string() } else { format!(" (they went to {was}; the automatic redirect leaves that folder alone until @MSG_REDIRECT <folder> sets it again)") });
+        for f in &cleared {
+            println!("  [REDIRECT OFF] messages to {me} sent from {f} stay there again instead of coming here");
+        }
+        return Ok(());
+    }
+    let target = abspath(&arg);
+    if !isdir(&target) {
+        println!("  [REDIRECT REFUSED] {arg}: no such folder, so messages to {me} stay in this folder's mailbox");
+        return Ok(());
+    }
+    if _norm_ws(&target) == _norm_ws(&cwd()) {
+        println!("  [REDIRECT REFUSED] {target} is this folder, whose own mailbox needs no redirect (@MSG_REDIRECT off clears one)");
+        return Ok(());
+    }
+    println!("  [REDIRECT SET] {}", set_mail_to(&mut reg, &me, &target));
+    Ok(())
 }
 
 fn ack_state(parts: &[String]) -> (String, String) {

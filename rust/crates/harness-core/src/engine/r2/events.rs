@@ -57,10 +57,12 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
         reg = r;
         log = l;
     }
+    // Comment (order): the automatic redirect moves what waits for this chat in its other checkouts onto the bus first, so this same run shows it below
+    crate::engine::r3::messages::auto_redirect(me);
     // Comment (decision): unacknowledged messages persist across stacked prompts and [REPLAY] until @MSG_ACK changes their receipt state
     let store = load_json(Path::new(&messages_path()), json!({"seq": 0, "msgs": []}));
     let pending: Vec<Value> = vget(&store, "msgs").as_array().cloned().unwrap_or_default().into_iter()
-        .filter(|m| { let rc = vget(m, "receipts"); rc.get(me).is_some() && matches!(vget(&rc[me], "state").as_str(), Some("queued" | "delivered")) })
+        .filter(|m| { let rc = vget(m, "receipts"); rc.get(me).is_some() && matches!(vget(&rc[me], "state").as_str(), Some("queued" | "delivered")) && !truthy(vget(&rc[me], "moved_to")) })
         .collect();
     let legacy: Vec<Value> = events_of(&log).into_iter().filter(|e| py_int(vget(e, "seq")) > cursor && vget(e, "to").as_str() == Some(me) && !truthy(vget(e, "msg_id"))).collect();
     if !pending.is_empty() || !legacy.is_empty() {

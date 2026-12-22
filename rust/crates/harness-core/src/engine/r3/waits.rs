@@ -164,7 +164,8 @@ pub fn _queue_auto_wait(p: &mut Value, mid: &str, text: &str, wait_rule: Option<
         return;
     }
     // Comment (decision): plain replies ('re M-###') create no wait by default so two chats cannot lock each other in a chain; an explicit '| wait reply|ack|both' overrides that when a reply asks a follow-up question
-    static RE_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*re[:\s]+M-\d+").unwrap());
+    // Comment (workaround): 2026-12-22: 're PM-###' (an answer across folders, from a swarm worker or a redirected chat) queued a wait of its own and held the answering chat about 90 s
+    static RE_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*re[:\s]+P?M-\d+").unwrap());
     if RE_REPLY.is_match(text) && wait_rule.is_none() {
         return;
     }
@@ -208,7 +209,18 @@ pub fn _wait_status(w: &Value, me: &str) -> (bool, Vec<(String, String, String, 
                 }
             }
         }
-        let per: HashMap<String, Vec<Value>> = rcpts.keys().map(|to| (to.clone(), _new_replies_since(me, &[to.clone()], since, if corr && open_to.get(to).copied().unwrap_or(0) > 1 { Some(mid.as_str()) } else { None }))).collect();
+        // Comment (invariant): a message a redirect moved to another folder is answered from there, over the bus, so its wait also reads the replies that folder sent here
+        let per: HashMap<String, Vec<Value>> = rcpts
+            .iter()
+            .map(|(to, r)| {
+                let mut reps = _new_replies_since(me, &[to.clone()], since, if corr && open_to.get(to).copied().unwrap_or(0) > 1 { Some(mid.as_str()) } else { None });
+                let moved_ws = vtext(vget(r, "moved_ws"));
+                if reps.is_empty() && !moved_ws.is_empty() {
+                    reps = _new_peer_replies_since(me, &moved_ws, &[to.clone()], since);
+                }
+                (to.clone(), reps)
+            })
+            .collect();
         let any_rep = per.values().any(|v| !v.is_empty());
         let mut items: Vec<(&String, &Value)> = rcpts.iter().collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
