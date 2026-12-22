@@ -95,8 +95,7 @@ pub fn desk_cli() {
             // Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
             // Comment (decision): the record lost its pid while the new code started, and a chat's run in that gap opened a second tab (seen 2026-12-10); the pid stays, and the child, told its parent, takes the record over
             // Comment (decision): another project's tab ended with exit code 1 while a keep installed the harness (2026-12-10): the tab saw the new file while it was still being written; the restart waits until the file stops changing, and a start that fails within seconds is tried again
-            let (mut rc, mut t0) = (1i64, now());
-            for _ in 0..3 {
+            let (rc, t0) = start_until_it_runs(60.0, 1.0, || {
                 let mut last: Option<Value> = None;
                 for _ in 0..20 {
                     let cur = desk_code_stamp();
@@ -106,16 +105,16 @@ pub fn desk_cli() {
                     last = Some(cur);
                     sleep_s(0.5);
                 }
-                t0 = now();
+                let t0 = now();
                 let cmd = engine_cmd();
-                rc = match std::process::Command::new(&cmd[0]).args(&cmd[1..]).args(&args).env("LLM_HARNESS_DESK_PARENT", pid.to_string()).status() {
-                    Ok(s) => exit_code(&s),
-                    Err(_) => 1,
-                };
-                if rc == 0 || now() - t0 > 10.0 {
-                    break;
+                match std::process::Command::new(&cmd[0]).args(&cmd[1..]).args(&args).env("LLM_HARNESS_DESK_PARENT", pid.to_string()).status() {
+                    Ok(s) => (exit_code(&s), t0),
+                    Err(e) => {
+                        desk_exit_log(&session, &format!("the new code could not be started: {}: {e}", cmd[0]));
+                        (1, t0)
+                    }
                 }
-            }
+            });
             // Comment (decision): closing the tab's window ended its restarted code with 0x40010004, which was then reported to the chat as a failed start (2026-12-11); a closed window or Ctrl+C is no failure
             desk_exit_log(&session, &format!("the restarted code ended with exit {rc}"));
             if rc != 0 && ![0x40010004, 0xC000013A, -1073741510].contains(&rc) && !desk_crash_since(&session, t0) {
@@ -146,6 +145,37 @@ pub fn desk_cli() {
                 return;
             }
         }
+    }
+}
+
+/// Run start until its program ends well, lives past ten seconds or is closed by the user, for at most `limit` seconds. -> its exit code and when it was started.
+// Comment (invariant): an install moves the running engine aside and then copies the new one, so for a moment there is no program to start; three tries without a pause were spent within a second, and both open tabs stayed dead at 'press Enter' with every approval refused (2026-12-22)
+fn start_until_it_runs(limit: f64, pause: f64, mut start: impl FnMut() -> (i64, f64)) -> (i64, f64) {
+    let begun = now();
+    loop {
+        let (rc, t0) = start();
+        if [0, 0x40010004, 0xC000013A, -1073741510].contains(&rc) || now() - t0 > 10.0 || now() - begun > limit {
+            return (rc, t0);
+        }
+        sleep_s(pause);
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_outlasts_an_install_but_not_a_closed_tab() {
+        let mut n = 0;
+        let got = start_until_it_runs(5.0, 0.01, || { n += 1; (if n < 8 { 1 } else { 0 }, now()) });
+        assert_eq!((got.0, n), (0, 8), "more than three quick failures are outlasted");
+        let mut n = 0;
+        assert_eq!(start_until_it_runs(5.0, 0.01, || { n += 1; (-1073741510, now()) }).0, -1073741510);
+        assert_eq!(n, 1, "a tab the user closed is not started again");
+        let mut n = 0;
+        assert_eq!(start_until_it_runs(0.05, 0.01, || { n += 1; (1, now()) }).0, 1);
+        assert!(n > 1, "a program that never starts is given up after the limit");
     }
 }
 
