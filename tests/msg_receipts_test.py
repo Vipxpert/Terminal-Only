@@ -1,6 +1,8 @@
 # /llm_harness/tests/msg_receipts_test.py
 """Message receipts, broadcast *, auto-shell @WAIT_MSG, and manual @PING test for llm_harness."""
 import os, re, subprocess, sys, tempfile, threading, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -65,7 +67,7 @@ def main():
 
     def reply_later():
         # Comment (order): reply only once alpha's question is stored; a fixed sleep let the reply race ahead of the question when the full parallel run slowed alpha's start, and the reply then answered nothing alpha waited on
-        box = os.path.join(ws, ".llm_harness", "messages.json")
+        box = os.path.join(ws, MEMORY_DIR, "messages.json")
         deadline = time.time() + 30
         while time.time() < deadline:
             try:

@@ -1,6 +1,8 @@
 # /llm_harness/tests/install_pull_tokens_test.py
 """Setup pull-tokens test for llm_harness: run.cmd (Windows) and run.sh (Linux/macOS) fast-forward cleanly when .llm_harness/tokens.json is locally modified and incoming commits also changed it, merging both machines' token counts."""
 import json, os, shutil, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESULTS = []
@@ -42,18 +44,18 @@ def main():
             data = f.read()
         with open(os.path.join(seed, name), "wb") as f:
             f.write(data.replace(b"\r\n", b"\n") if name.endswith(".sh") else data)
-    write(os.path.join(seed, ".llm_harness", "tokens.json"), TOK(10))
+    write(os.path.join(seed, MEMORY_DIR, "tokens.json"), TOK(10))
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "init")
     git(seed, "remote", "add", "origin", origin)
     git(seed, "push", "-q", "-u", "origin", "main")
     git(base, "clone", "-q", origin, clone)
-    write(os.path.join(seed, ".llm_harness", "tokens.json"), TOK(40))
+    write(os.path.join(seed, MEMORY_DIR, "tokens.json"), TOK(40))
     write(os.path.join(seed, "marker.txt"), "pulled\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "incoming token counts")
     git(seed, "push", "-q", "origin", "main")
-    write(os.path.join(clone, ".llm_harness", "tokens.json"), TOK(25))
+    write(os.path.join(clone, MEMORY_DIR, "tokens.json"), TOK(25))
     env = dict(os.environ, LLM_HARNESS_INSTALLING="1", LLM_SKIP_DOCKER="1")
     if os.name == "nt":
         env["USERPROFILE"] = home
@@ -66,7 +68,7 @@ def main():
     out = p.stdout.decode("utf-8", "replace")
     check("setup fast-forwards over dirty .llm_harness/tokens.json", p.returncode == 0 and os.path.isfile(os.path.join(clone, "marker.txt")) and "git pull did not complete" not in out, out)
     try:
-        with open(os.path.join(clone, ".llm_harness", "tokens.json"), "r", encoding="utf-8") as f:
+        with open(os.path.join(clone, MEMORY_DIR, "tokens.json"), "r", encoding="utf-8") as f:
             merged = json.load(f)["buckets"]["acct@m"]["tokens"]
     except (OSError, ValueError, KeyError) as exc:
         merged = repr(exc)

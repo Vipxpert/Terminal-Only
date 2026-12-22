@@ -1,6 +1,8 @@
 # /llm_harness/tests/msg_redirect_test.py
 """Messages follow a chat into its git worktree, on the Rust engine: the same host chat under the same session name in a sibling worktree gets the main folder's messages (the queued ones move along once each), its replies go back to the sender's folder, @MSG_REDIRECT sets and clears it by hand in auto-shell and in a manual chat alike, and a folder that is gone keeps the message in the old mailbox."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import shutil
 import subprocess
@@ -57,8 +59,8 @@ try:
     subprocess.run(["git", "init", "-q", "-b", "main", proj], check=True, env=ENV)
     for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
         git("config", "--global", k, v)
-    os.makedirs(os.path.join(proj, ".llm_harness"))
-    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, ".llm_harness", "git.json"), "w"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
+    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, MEMORY_DIR, "git.json"), "w"))
     open(os.path.join(proj, "a.txt"), "w").write("one\n")
     git("add", "-A")
     git("commit", "-qm", "chore: start")

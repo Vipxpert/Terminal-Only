@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/layer_rest_test.py
+# /llm_harness/tests/layer_rest_test.py
 """Layered resting text test: one check for every layered kind keeps the text shown before anything opens a rule short; a chat's note that is long and flat is refused with the ' || ' template, a briefed one is kept, a stray pipe after a note id is dropped, a skill rule with a long first layer is a problem, and standing rules and knowledge are left out."""
 import os
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import subprocess
 import sys
 import tempfile
@@ -41,14 +43,14 @@ def run(body):
 
 
 out = run("@NOTE_ADD own | " + long_text)
-check("a chat's long flat note is refused and not added", "[NOTE REFUSED]" in out and "N001" not in open(os.path.join(ws, ".llm_harness", "notes.md")).read() if os.path.exists(os.path.join(ws, ".llm_harness", "notes.md")) else "[NOTE REFUSED]" in out, out[-1500:])
+check("a chat's long flat note is refused and not added", "[NOTE REFUSED]" in out and "N001" not in open(os.path.join(ws, MEMORY_DIR, "notes.md")).read() if os.path.exists(os.path.join(ws, MEMORY_DIR, "notes.md")) else "[NOTE REFUSED]" in out, out[-1500:])
 out = run("@NOTE_ADD own | Todo (test) || " + "x" * 200)
 check("a briefed one is added", "[NOTE ADDED]" in out, out[-1500:])
 nid = out.split("[NOTE ADDED] ")[1].split()[0]
 out = run("@NOTE_EDIT %s | Todo (test) || done soon" % nid)
-text = open(os.path.join(ws, ".llm_harness", "notes.md")).read()
+text = open(os.path.join(ws, MEMORY_DIR, "notes.md")).read()
 check("a pipe right after the note id is dropped", "[NOTE EDITED]" in out and "| Todo (test)" not in text and "Todo (test) || done soon" in text, (out[-800:], text[-400:]))
 out = run("@NOTE_EDIT %s %s" % (nid, long_text))
-check("an edit to a long flat text is refused and the note is unchanged", "[NOTE REFUSED]" in out and "done soon" in open(os.path.join(ws, ".llm_harness", "notes.md")).read(), out[-1500:])
+check("an edit to a long flat text is refused and the note is unchanged", "[NOTE REFUSED]" in out and "done soon" in open(os.path.join(ws, MEMORY_DIR, "notes.md")).read(), out[-1500:])
 print("layer rest: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

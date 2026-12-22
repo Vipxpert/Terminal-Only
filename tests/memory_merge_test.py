@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/memory_merge_test.py
+# /llm_harness/tests/memory_merge_test.py
 """Memory-merge test for llm_harness: notes.md merges by note id and verdicts.json by key, so two devices that both add notes or verdicts do not leave conflict markers; the merge runs as a git merge driver that the harness registers in each clone, new repositories get the .gitattributes lines, and incoming memory without those lines gets a hint."""
 import importlib.util, json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 BASE = tempfile.mkdtemp(prefix="harness-memmerge-")
@@ -53,7 +55,7 @@ def main():
         print("SKIP the merge function checks (in-process; the Rust test suite_ports::memory_merge has them)")
         hh = None
     # Comment (decision): on the Rust engine the merge rules are written as the harness's default .gitattributes has them; suite_ports::memory_merge checks the engine's default holds these four lines
-    GA = hh.GITATTRIBUTES_DEFAULT if hh is not None else "".join(".llm_harness/%s merge=llm-harness-%s\n" % p for p in (("notes.md", "notes"), ("verdicts.json", "verdicts"), ("tokens.json", "tokens"), ("tree_hashes.json", "treehashes")))
+    GA = hh.GITATTRIBUTES_DEFAULT if hh is not None else "".join(MEMORY_DIR + "/%s merge=llm-harness-%s\n" % p for p in (("notes.md", "notes"), ("verdicts.json", "verdicts"), ("tokens.json", "tokens"), ("tree_hashes.json", "treehashes")))
     if hh is not None:
         merge_function_checks(hh)
     git_half(GA)
@@ -112,33 +114,33 @@ def git_half(GA):
     git(clone_a, "push", "-q", "origin", "main")
     run(clone_b, "@NOTE_ADD Decision: written on device B")
     code, merge_out = git(clone_b, "pull", "--no-rebase", "--no-edit", "-q", "origin", "main")
-    text = get(clone_b, ".llm_harness/notes.md")
+    text = get(clone_b, MEMORY_DIR + "/notes.md")
     check("two devices' notes merge through git with no conflict markers", code == 0 and "<<<<<<<" not in text and "written on device A" in text and "written on device B" in text, merge_out + text)
     out = run(clone_b, "@NOTE_LIST")
     check("and the harness reads the merged notes, ids distinct", "written on device A" in out and "written on device B" in out and "NOTE ERROR" not in out and "WARNING" not in out, out)
-    put(clone_a, ".llm_harness/verdicts.json", json.dumps({"verdicts": {"a.txt\tdevA": {"time": 1, "verdict": "fine"}}}, indent=1))
-    git(clone_a, "add", "-f", ".llm_harness/verdicts.json")
+    put(clone_a, MEMORY_DIR + "/verdicts.json", json.dumps({"verdicts": {"a.txt\tdevA": {"time": 1, "verdict": "fine"}}}, indent=1))
+    git(clone_a, "add", "-f", MEMORY_DIR + "/verdicts.json")
     git(clone_a, "commit", "-q", "-m", "chore(harness): verdict from A")
     git(clone_a, "push", "-q", "origin", "main")
-    put(clone_b, ".llm_harness/verdicts.json", json.dumps({"verdicts": {"a.txt\tdevB": {"time": 2, "verdict": "risky"}}}, indent=1))
-    git(clone_b, "add", "-f", ".llm_harness/verdicts.json")
+    put(clone_b, MEMORY_DIR + "/verdicts.json", json.dumps({"verdicts": {"a.txt\tdevB": {"time": 2, "verdict": "risky"}}}, indent=1))
+    git(clone_b, "add", "-f", MEMORY_DIR + "/verdicts.json")
     git(clone_b, "commit", "-q", "-m", "chore(harness): verdict from B")
     code, merge_out = git(clone_b, "pull", "--no-rebase", "--no-edit", "-q", "origin", "main")
     try:
-        merged = json.loads(get(clone_b, ".llm_harness/verdicts.json"))
+        merged = json.loads(get(clone_b, MEMORY_DIR + "/verdicts.json"))
     except ValueError:
         merged = {}
     check("two devices' verdicts merge through git into valid JSON with both entries", code == 0 and set(merged.get("verdicts", {})) == {"a.txt\tdevA", "a.txt\tdevB"}, merge_out)
-    put(clone_a, ".llm_harness/tokens.json", json.dumps({"buckets": {"alice@laptop": {"account": "alice", "machine": "laptop", "tokens": 200, "pastes": 3, "chars": 800, "sessions": {"s1": {"tokens": 200, "pastes": 3, "chars": 800}}}}}, indent=1))
-    git(clone_a, "add", "-f", ".llm_harness/tokens.json")
+    put(clone_a, MEMORY_DIR + "/tokens.json", json.dumps({"buckets": {"alice@laptop": {"account": "alice", "machine": "laptop", "tokens": 200, "pastes": 3, "chars": 800, "sessions": {"s1": {"tokens": 200, "pastes": 3, "chars": 800}}}}}, indent=1))
+    git(clone_a, "add", "-f", MEMORY_DIR + "/tokens.json")
     git(clone_a, "commit", "-q", "-m", "chore(harness): tokens from alice")
     git(clone_a, "push", "-q", "origin", "main")
-    put(clone_b, ".llm_harness/tokens.json", json.dumps({"buckets": {"bob@desktop": {"account": "bob", "machine": "desktop", "tokens": 90, "pastes": 1, "chars": 360, "sessions": {"s2": {"tokens": 90, "pastes": 1, "chars": 360}}}}}, indent=1))
-    git(clone_b, "add", "-f", ".llm_harness/tokens.json")
+    put(clone_b, MEMORY_DIR + "/tokens.json", json.dumps({"buckets": {"bob@desktop": {"account": "bob", "machine": "desktop", "tokens": 90, "pastes": 1, "chars": 360, "sessions": {"s2": {"tokens": 90, "pastes": 1, "chars": 360}}}}}, indent=1))
+    git(clone_b, "add", "-f", MEMORY_DIR + "/tokens.json")
     git(clone_b, "commit", "-q", "-m", "chore(harness): tokens from bob")
     rc_tok, out_tok = git(clone_b, "pull", "--no-rebase", "--no-edit", "-q", "origin", "main")
     try:
-        merged_tok = json.loads(get(clone_b, ".llm_harness/tokens.json"))
+        merged_tok = json.loads(get(clone_b, MEMORY_DIR + "/tokens.json"))
     except ValueError:
         merged_tok = {}
     check("two branches' <account>@<machine> token buckets merge through git without conflict",
@@ -162,20 +164,20 @@ def git_half(GA):
     git(proj, "remote", "add", "origin", origin2)
     git(proj, "push", "-q", "-u", "origin", "main")
     git(BASE, "clone", "-q", origin2, other)
-    put(other, ".llm_harness/notes.md", notes(2, "[N001] incoming"))
+    put(other, MEMORY_DIR + "/notes.md", notes(2, "[N001] incoming"))
     git(other, "add", "-f", ".")
     git(other, "commit", "-q", "-m", "chore(harness): note")
     git(other, "push", "-q", "origin", "main")
     env = dict(os.environ, LLM_HARNESS_FETCH="0")
     head = "@SCRIPT [C: hint 1]\n@WORKSPACE %s\n" % proj
     out = subprocess.run([sys.executable, HARNESS], input=head.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60).stdout.decode("utf-8", "replace")
-    check("incoming memory without the merge rules in .gitattributes gets a hint", "project memory: .llm_harness/notes.md" in out and "merge rules for notes and verdicts are not in .gitattributes" in out, out)
+    check("incoming memory without the merge rules in .gitattributes gets a hint", "project memory: " + MEMORY_DIR + "/notes.md" in out and "merge rules for notes and verdicts are not in .gitattributes" in out, out)
     put(proj, ".gitattributes", GA)
     git(proj, "add", ".")
     git(proj, "commit", "-q", "-m", "chore: merge rules")
     head = "@SCRIPT [C: hint 2]\n@WORKSPACE %s\n" % proj
     out = subprocess.run([sys.executable, HARNESS], input=head.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60).stdout.decode("utf-8", "replace")
-    check("with the rules in place there is no hint", "project memory: .llm_harness/notes.md" in out and "not in .gitattributes" not in out, out)
+    check("with the rules in place there is no hint", "project memory: " + MEMORY_DIR + "/notes.md" in out and "not in .gitattributes" not in out, out)
     print("test workspace: " + BASE)
     sys.exit(0 if all(RESULTS) else 1)
 
