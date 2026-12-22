@@ -311,24 +311,103 @@ mod dk {
     }
 }
 
-/// Free bytes on the system drive, where Docker Desktop installs and its installer unpacks; None when it cannot be read.
+/// Warn in every footer once free space on the system/Docker drive or workspace drive drops to or below 0.8 GiB, before 0-byte disk exhaustion deadlocks Terminal-Only.
+pub const LOW_DISK_WARN_BYTES: f64 = 0.8 * (1u64 << 30) as f64;
+
+/// Free bytes available on the volume holding `path`; None when it cannot be read.
 // Comment (workaround): std has no disk_usage; statvfs (Linux) and GetDiskFreeSpaceExW (Windows) are reached by FFI, and other systems answer None
-pub fn docker_disk_free() -> Option<f64> {
+pub fn path_disk_free(path: &str) -> Option<f64> {
     #[cfg(windows)]
     unsafe {
-        let root = format!("{}\\", env("SystemDrive").filter(|v| !v.is_empty()).unwrap_or_else(|| "C:".into()));
-        let w: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        let w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let (mut a, mut t, mut f) = (0u64, 0u64, 0u64);
-        return if dk::GetDiskFreeSpaceExW(w.as_ptr(), &mut a, &mut t, &mut f) != 0 { Some(f as f64) } else { None };
+        return if dk::GetDiskFreeSpaceExW(w.as_ptr(), &mut a, &mut t, &mut f) != 0 { Some(a as f64) } else { None };
     }
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     unsafe {
         let mut s: sv::Statvfs = std::mem::zeroed();
-        let p = std::ffi::CString::new("/").unwrap();
+        let Ok(p) = std::ffi::CString::new(path) else { return None };
         return if sv::statvfs(p.as_ptr(), &mut s) == 0 { Some((s.f_bavail * s.f_frsize) as f64) } else { None };
     }
     #[allow(unreachable_code)]
-    None
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Free bytes on the system drive, where Docker Desktop installs and its installer unpacks; None when it cannot be read.
+pub fn docker_disk_free() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        let root = format!("{}\\", env("SystemDrive").filter(|v| !v.is_empty()).unwrap_or_else(|| "C:".into()));
+        return path_disk_free(&root);
+    }
+    #[cfg(not(windows))]
+    {
+        path_disk_free("/")
+    }
+}
+
+/// Format a byte count into a human-readable GB / MB / KB string for low-disk warnings.
+pub fn format_disk_bytes(bytes: f64) -> String {
+    let b = bytes.max(0.0);
+    let gib = (1u64 << 30) as f64;
+    let mib = (1u64 << 20) as f64;
+    let kib = 1024.0;
+    if b >= 0.1 * gib {
+        format!("{:.2} GB", b / gib)
+    } else if b >= mib {
+        format!("{:.1} MB", b / mib)
+    } else {
+        format!("{} KB", (b / kib).round() as u64)
+    }
+}
+
+/// Build the `=== LOW DISK SPACE: ... ===` banner when any checked volume has <= 0.8 GB free.
+pub fn low_disk_warning_line(entries: &[(&str, f64)]) -> Option<String> {
+    let low: Vec<String> = entries
+        .iter()
+        .filter(|(_, free)| *free >= 0.0 && *free <= LOW_DISK_WARN_BYTES)
+        .map(|(label, free)| format!("{label}: {} free", format_disk_bytes(*free)))
+        .collect();
+    if low.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "=== LOW DISK SPACE ({}; threshold: 0.8 GB): pause heavy builds/Docker/cargo runs and plan cleanup (e.g. docker system prune, cargo clean, temp files) before disk exhaustion deadlocks Terminal-Only ===",
+        low.join(", ")
+    ))
+}
+
+/// Check the system/Docker drive and current workspace drive (read-only syscall) and return a warning banner if either is <= 0.8 GB free.
+pub fn check_low_disk_warning() -> Option<String> {
+    let mut checked: Vec<(String, f64)> = Vec::new();
+    #[cfg(windows)]
+    let sys_label = format!("{}\\", env("SystemDrive").filter(|v| !v.is_empty()).unwrap_or_else(|| "C:".into()));
+    #[cfg(not(windows))]
+    let sys_label = "/".to_string();
+    if let Some(f) = path_disk_free(&sys_label) {
+        checked.push((sys_label.clone(), f));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let ws = cwd.to_string_lossy().into_owned();
+        #[cfg(windows)]
+        let ws_label = {
+            let b = ws.as_bytes();
+            if b.len() >= 2 && b[1] == b':' { format!("{}\\", &ws[..2]) } else { ws.clone() }
+        };
+        #[cfg(not(windows))]
+        let ws_label = ws.clone();
+        let same = ws_label.eq_ignore_ascii_case(&sys_label);
+        if !same {
+            if let Some(f) = path_disk_free(&ws_label) {
+                checked.push((ws_label, f));
+            }
+        }
+    }
+    let refs: Vec<(&str, f64)> = checked.iter().map(|(l, f)| (l.as_str(), *f)).collect();
+    low_disk_warning_line(&refs)
 }
 
 /// Docker for --sandbox and its tests, at setup: Docker Desktop installed when docker is missing and started when it does not answer -> None, or why Docker is still not usable.
@@ -430,5 +509,11 @@ mod tests {
         assert!(agy_allow_in(&p, &["permissions"], "r", false, "L").contains("not a JSON object"));
         let _ = std::fs::remove_dir_all(&d);
         assert!(docker_disk_free().map(|f| f > 0.0).unwrap_or(true));
+        let gib = (1u64 << 30) as f64;
+        assert!(low_disk_warning_line(&[("C:\\", 2.0 * gib)]).is_none());
+        let w1 = low_disk_warning_line(&[("C:\\", 0.72 * gib)]).unwrap();
+        assert!(w1.contains("LOW DISK SPACE") && w1.contains("0.72 GB") && w1.contains("0.8 GB"), "{w1}");
+        let w2 = low_disk_warning_line(&[("C:\\", 8.0 * 1024.0), ("D:\\", 50.0 * 1048576.0)]).unwrap();
+        assert!(w2.contains("8 KB") && w2.contains("50.0 MB"), "{w2}");
     }
 }
