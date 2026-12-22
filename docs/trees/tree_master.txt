@@ -3925,6 +3925,7 @@
     ├── desk_friction_test.py (what a chat meets around approvals: doomed merges, exit codes, quiet warnings, an install that goes back)
     ├── prefetch_test.py (@PREFETCH with a split, an unclaim and a swarm worker, end to end)
     ├── one_engine_test.py (no directive lives in the separate native runner or the docs without the engine chats use)
+    ├── merge_review_test.py (a trusted merge and a recommendation open the --trust review once, by themselves)
     ├── msg_redirect_test.py (messages follow a chat into its worktree and back, by itself and with @MSG_REDIRECT, and replies return to the sender's folder)
     ├── rust_command_test.py (the launcher and 'llm_harness --engine' behave the same, and the hooks name and accept exactly the two harness calls)
     ├── carry_sessions_test.py (the Carry sessions setting on, redact, off decides what chats write into committed session files, in a worktree too)
