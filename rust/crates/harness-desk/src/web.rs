@@ -258,6 +258,8 @@ pub struct UiState {
     /// One slot per member of a pending proposal, in member order; empty otherwise.
     pub team_positions: Vec<UiTeamPos>,
     pub reusable_sessions: Vec<String>,
+    /// The roles Set role suggests, from the engine's definitions.
+    pub role_choices: Vec<UiRoleChoice>,
 }
 
 /// How far a message got, by its slowest reader: sent (nobody has read it), delivered (read, not answered), else that reader's answer (acked, accepted, rejected...).
@@ -1215,7 +1217,40 @@ pub struct UiDuty {
     pub to: String,
     pub why: String,
     pub accepted: String,
+    /// What the chat says it delivered; its own report, never the owner's confirmation.
+    pub result: String,
     pub at: String,
+}
+
+/// One role the Set role box suggests: a duty or a lens as workflow_commands.txt defines it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiRoleChoice {
+    pub name: String,
+    /// "duty" (a role with a delivery and an end) or "lens:<role>".
+    pub kind: String,
+    pub text: String,
+}
+
+/// The roles the engine defines, duties first, each name once.
+// Comment (decision): the page keeps no copy of the role list (docs/specs/team-and-roles.md 1b); it comes from the engine's own readers of workflow_commands.txt.
+pub fn role_choices(rules_text: Option<&str>) -> Vec<UiRoleChoice> {
+    use harness_core::engine::r3::{duty::l1_duties, roles::l1_lenses};
+    let mut out: Vec<UiRoleChoice> = l1_duties(rules_text).into_iter().map(|d| UiRoleChoice { name: d.name, kind: "duty".into(), text: d.text }).collect();
+    for (name, role, _tag, text) in l1_lenses(rules_text) {
+        if !out.iter().any(|c| c.name == name) {
+            out.push(UiRoleChoice { name, kind: format!("lens:{role}"), text });
+        }
+    }
+    out
+}
+
+// Comment (workaround): the engine finds workflow_commands.txt beside its own program; a desk started from another program falls back to the installed copy in the home harness folder.
+fn role_choices_here() -> Vec<UiRoleChoice> {
+    let found = role_choices(None);
+    if !found.is_empty() {
+        return found;
+    }
+    home_harness_dir().and_then(|h| fs::read_to_string(h.join("workflow_commands.txt")).ok()).map(|t| role_choices(Some(&t))).unwrap_or_default()
 }
 
 fn read_duty(v: Option<&serde_json::Value>) -> Option<UiDuty> {
@@ -1226,7 +1261,7 @@ fn read_duty(v: Option<&serde_json::Value>) -> Option<UiDuty> {
         Some(serde_json::Value::Null) | None => String::new(),
         Some(o) => o.to_string(),
     };
-    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), at })
+    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), result: t("result"), at })
 }
 
 /// The words of the engine's own --session-role command that sets a session's role.
@@ -2080,6 +2115,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         project_dir: harness_core::storage::project_dir_name(workspace).to_string(),
         team_positions,
         reusable_sessions,
+        role_choices: role_choices_here(),
     }
 }
 
@@ -5297,7 +5333,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harness-card-duty-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
         let recs = r#"{
-            "adv":{"aim":"A","role":"advisor","job":"ui-advisor","duty":{"owes":"the page design","state":"handed","to":"dev","accepted":"owner M-12: looks right","at":1797650000.5},"last_active":1797650000.0},
+            "adv":{"aim":"A","role":"advisor","job":"ui-advisor","duty":{"owes":"the page design","state":"handed","to":"dev","accepted":"owner M-12: looks right","result":"docs/prototypes/page.html","at":1797650000.5},"last_active":1797650000.0},
             "dev":{"aim":"B","role":"worker","job":"developer","last_active":1797640000.0},
             "new":{"aim":"C","role":"worker","job_hint":"qa","duty":{"state":"waiting"},"last_active":1797630000.0}
         }"#;
@@ -5308,6 +5344,8 @@ mod tests {
         let d = adv.duty.clone().unwrap();
         assert_eq!((d.owes.as_str(), d.state.as_str(), d.to.as_str()), ("the page design", "handed", "dev"));
         assert_eq!(d.at, "1797650000.5");
+        assert_eq!((d.accepted.as_str(), d.result.as_str()), ("owner M-12: looks right", "docs/prototypes/page.html"));
+        assert_eq!(get("dev").duty, None);
         assert!(dev.duty.is_none() && dev.job == "developer", "no duty stays none; the page counts a job without one as working");
         assert!(new.job.is_empty() && new.job_hint == "qa", "a hint is never the role");
         assert_eq!(new.duty.unwrap().owes, "", "a missing field stays empty");
@@ -5318,6 +5356,18 @@ mod tests {
         let _ = set_session_job(&dir, "dev", "page developer");
         assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the role into the record itself");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_role_suggests_the_engines_duties_then_its_lenses_each_once() {
+        let text = "- **L1 Duty - `[ui-advisor]` (accepted):** `design, prototype, contract`\n- **L1 Duty - `[developer]`:** `working code`\n- **L1 Lens - `[ui-advisor]` (advisor; design):** `same name`\n- **L1 Lens - `[reviewer]` (advisor+worker; review):** `reads diffs`\n";
+        let got = role_choices(Some(text));
+        let names: Vec<&str> = got.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["ui-advisor", "developer", "reviewer"]);
+        assert_eq!((got[0].kind.as_str(), got[0].text.as_str()), ("duty", "design, prototype, contract"));
+        assert_eq!(got[2].kind, "lens:advisor");
+        let repo = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).expect("workflow_commands.txt at the repository root");
+        assert!(role_choices(Some(&repo)).iter().any(|c| c.name == "ui-advisor" && c.kind == "duty"), "the repository's rules define the UI advisor duty");
     }
 
     #[test]
