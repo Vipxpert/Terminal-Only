@@ -3,7 +3,7 @@
 //! Zero external HTTP crate dependencies: uses `std::net::TcpListener` bound to `127.0.0.1`
 //! by default (opt-in `--lan` -> `0.0.0.0`) with a per-run bearer token.
 
-use crate::queue::{append_desk_done, list_pending, own_state_dir, queue_dir, shared_state_dir, DeskItem};
+use crate::queue::{append_desk_done, list_pending, own_state_dir, queue_dir, shared_state_dir, sibling_checkouts, DeskItem};
 use crate::runner::{run_shell_capture_with_timeout, RunOutcome};
 use crate::trust::{
     apply_review_action, list_checkpoint_commits, start_trust, stop_trust, ReviewAction,
@@ -61,6 +61,8 @@ pub struct UiSession {
     pub machine: String,
     pub host: String,
     pub chat_link: String,
+    /// The folder it works in when that is another checkout of this repository; empty for this one.
+    pub checkout: String,
     pub contract_ids: Vec<String>,
     pub unread_in: usize,
     pub unread_out: usize,
@@ -1264,6 +1266,31 @@ fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
     (goal_pos_h, goal_pos_v)
 }
 
+/// This checkout's session records with those of the repository's other checkouts, and the folder of each that lives elsewhere: a chat that moved shows where it ran last.
+fn repo_sessions(workspace: &Path) -> (serde_json::Map<String, serde_json::Value>, BTreeMap<String, PathBuf>) {
+    let read = |state: &Path| match fs::read_to_string(state.join("sessions.json")).ok().and_then(|raw| serde_json::from_str(&raw).ok()) {
+        Some(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    let at = |v: &serde_json::Value| v.get("last_active").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let mut all = read(&own_state_dir(workspace));
+    let mut elsewhere = BTreeMap::new();
+    for (folder, state) in sibling_checkouts(workspace) {
+        for (name, rec) in read(&state) {
+            if rec.is_object() && all.get(&name).is_none_or(|have| at(&rec) > at(have)) {
+                all.insert(name.clone(), rec);
+                elsewhere.insert(name, folder.clone());
+            }
+        }
+    }
+    (all, elsewhere)
+}
+
+/// The checkout whose records hold a session, so an action on it from any page of the repository changes the right one.
+fn session_home(workspace: &Path, name: &str) -> PathBuf {
+    repo_sessions(workspace).1.remove(name).unwrap_or_else(|| workspace.to_path_buf())
+}
+
 fn load_merged_sessions(
     workspace: &Path,
     real_dirty_paths: &[String],
@@ -1307,6 +1334,7 @@ fn load_merged_sessions(
                 machine: String::new(),
                 host: String::new(),
                 chat_link: String::new(),
+                checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
                 unread_out: 0,
@@ -1316,9 +1344,11 @@ fn load_merged_sessions(
         );
     }
 
-    let py_sess_path = own_state_dir(workspace).join("sessions.json");
-    if let Ok(raw) = fs::read_to_string(&py_sess_path) {
-        if let Ok(serde_json::Value::Object(py_map)) = serde_json::from_str(&raw) {
+    let (records, elsewhere) = repo_sessions(workspace);
+    map.retain(|name, _| !elsewhere.contains_key(name));
+    {
+        {
+            let py_map = records;
             for (name, val) in py_map {
                 let Some(obj) = val.as_object() else {
                     continue;
@@ -1467,6 +1497,7 @@ fn load_merged_sessions(
                             machine,
                             host,
                             chat_link,
+                            checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
                             unread_out: 0,
@@ -1569,6 +1600,7 @@ fn load_merged_sessions(
                         machine,
                         host: String::new(),
                         chat_link,
+                        checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
                         unread_out: 0,
@@ -1582,7 +1614,9 @@ fn load_merged_sessions(
 
     let mut sessions: Vec<UiSession> = map.into_values().collect();
     for s in &mut sessions {
-        if !s.scope_paths.is_empty() {
+        if let Some(folder) = elsewhere.get(&s.name) {
+            s.checkout = folder.to_string_lossy().into_owned();
+        } else if !s.scope_paths.is_empty() {
             for dp in real_dirty_paths {
                 if s.scope_paths.iter().any(|sp| glob_matches_path(sp, dp))
                     && !s.dirty_files.iter().any(|existing| norm_rel_path(existing) == *dp)
@@ -3081,6 +3115,8 @@ pub fn create_unclaimed_session(
 }
 
 pub fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static str, String)> {
+    let home = session_home(workspace, sess.trim());
+    let workspace = home.as_path();
     let target = sess.trim();
     if !valid_id(target) {
         return Err(("400 Bad Request", "invalid session id".to_string()));
@@ -3145,13 +3181,15 @@ pub fn set_session_scope(
         .filter(|p| !p.is_empty())
         .collect();
 
+    let home = session_home(workspace, target);
+    let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(p) = sfile.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     let st_now = build_ui_state(workspace);
-    for s in &st_now.sessions {
+    for s in st_now.sessions.iter().filter(|s| s.checkout.is_empty()) {
         reg.sessions
             .entry(s.name.clone())
             .or_insert_with(|| SessionRecord {
@@ -3357,6 +3395,8 @@ pub fn set_session_role(workspace: &Path, sess: &str, role: &str) -> Result<Stri
     if !valid_id(sess) || role.is_empty() {
         return Err("valid session and role are required".to_string());
     }
+    let home = session_home(workspace, sess);
+    let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(parent) = sfile.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -5095,6 +5135,38 @@ mod tests {
         assert!(err.0.starts_with("400") && err.1.contains("Nothing changed"), "{err:?}");
         assert_eq!(list_pending(&dir).len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_shows_and_changes_the_sessions_of_every_checkout() {
+        let root = std::env::temp_dir().join(format!("harness-checkouts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (main, wt, gone) = (root.join("app"), root.join("app.lead"), root.join("app/.git/worktrees/gone"));
+        let git = main.join(".git/worktrees/lead");
+        for d in [main.join(".git/llm_harness"), git.join("llm_harness"), gone.join("llm_harness"), wt.clone()] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(git.join("commondir"), "../..\n").unwrap();
+        fs::write(git.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        fs::write(gone.join("gitdir"), format!("{}\n", root.join("removed/.git").display())).unwrap();
+        fs::write(gone.join("llm_harness/sessions.json"), r#"{"ghost":{"aim":"x","last_active":9000.0}}"#).unwrap();
+        fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"old","last_active":1000.0,"last_script":"S-1"},"other":{"aim":"stays","last_active":5000.0}}"#).unwrap();
+        fs::write(git.join("llm_harness/sessions.json"), r#"{"lead":{"aim":"new","roles":["leader","worker"],"last_active":2000.0,"last_script":"S-9"},"helper":{"aim":"help","created_by":"lead","last_active":2000.0},"other":{"aim":"older copy","last_active":10.0}}"#).unwrap();
+
+        let st = build_ui_state(&main);
+        let of = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("{n} is missing"));
+        assert_eq!((of("lead").last_script.as_str(), of("lead").aim.as_str(), of("lead").roles.contains(&"leader".to_string())), ("S-9", "new", true), "the newer record wins");
+        assert_eq!(of("helper").parent.as_deref(), Some("lead"));
+        assert!(of("helper").pos_h.y > of("lead").pos_h.y, "a worker stands under its leader");
+        assert!(of("helper").checkout.ends_with("app.lead") && of("other").checkout.is_empty() && of("other").aim == "stays");
+        assert!(st.sessions.iter().all(|s| s.name != "ghost"), "a worktree whose folder is gone shows nothing");
+        assert!(build_ui_state(&wt).sessions.iter().any(|s| s.name == "other" && s.checkout.ends_with("app")), "and the worktree's page shows the main folder's");
+
+        set_session_scope(&main, "helper", "a job", &["src/a.rs".to_string()]).unwrap();
+        let (m, w) = (fs::read_to_string(main.join(".git/llm_harness/sessions.json")).unwrap(), fs::read_to_string(git.join("llm_harness/sessions.json")).unwrap());
+        assert!(w.contains("src/a.rs") && !m.contains("helper"), "the change goes where the session lives: {m}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -38,6 +38,26 @@ pub fn shared_state_dir(workspace: &Path) -> PathBuf {
     }
 }
 
+/// The other checkouts of this repository, each with its state folder: the main folder first, then the worktrees whose folder still exists.
+pub fn sibling_checkouts(workspace: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let shared = shared_state_dir(workspace);
+    let Some(common) = shared.parent().and_then(|c| c.canonicalize().ok()) else { return Vec::new() };
+    let own = own_state_dir(workspace).parent().and_then(|c| c.canonicalize().ok());
+    // Comment (constraint): canonicalize gives Windows paths a \\?\ prefix, which git and the page should not see
+    let plain = |p: &Path| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"));
+    let mut all: Vec<(PathBuf, PathBuf)> = common.parent().map(|main| (plain(main), common.clone())).into_iter().collect();
+    let mut trees: Vec<PathBuf> = fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    trees.sort();
+    for t in trees {
+        let Ok(dot) = fs::read_to_string(t.join("gitdir")) else { continue };
+        let dot = t.join(dot.trim());
+        if let Some(folder) = dot.parent().filter(|_| dot.exists()) {
+            all.push((folder.to_path_buf(), t));
+        }
+    }
+    all.into_iter().filter(|(_, git)| git.canonicalize().ok() != own).map(|(folder, git)| (folder, git.join("llm_harness"))).collect()
+}
+
 fn git_folder(workspace: &Path) -> PathBuf {
     let dot = workspace.join(".git");
     let named = if dot.is_file() { fs::read_to_string(&dot).ok() } else { None };
