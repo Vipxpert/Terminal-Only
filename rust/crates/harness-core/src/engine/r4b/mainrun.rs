@@ -625,7 +625,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         peer_directive(&p);
     }
     send_messages(&mut p)?;
+    crate::engine::r3::passreads::pass(&p)?;
     apply_msg_acks(&p)?;
+    crate::engine::r3::passreads::take(&mut p)?;
     print_ping(&p);
     // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
@@ -902,6 +904,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
             timed(&|| attached_read(&|a| run_probe(a), &pr));
         }
     }
+    crate::engine::r3::passreads::run_taken(can_read);
     // Comment (order): the review opened at the first commit, and the user's keep was refused because the script had not committed its shared files yet (2026-12-22): all of its commits come first, then the review, then any wait
     ensure_merge_drivers();
     auto_commit_memory(&p);

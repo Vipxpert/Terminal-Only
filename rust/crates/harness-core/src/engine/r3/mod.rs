@@ -48,6 +48,7 @@ pub use swarmext::*;
 pub mod switches;
 pub use switches::*;
 pub mod prefetch;
+pub mod passreads;
 pub mod loans;
 pub use loans::*;
 pub mod roles;

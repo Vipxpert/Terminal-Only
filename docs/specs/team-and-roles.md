@@ -85,7 +85,7 @@ First slice: the UI advisor, end to end, with the case above replayed as its tes
 
 ## 4b. Passing reads to a running session
 
-Owner, 2026-12-22: one session can pass prefetch to another, with claimed files taken into account. The rules below are PROPOSED.
+Owner, 2026-12-22: one session can pass prefetch to another, with claimed files taken into account. BUILT 2026-12-22 (engine r3/passreads.rs, tests/pass_reads_test.py): '@PREFETCH <session> | <why>', the read-only lines, @END_PREFETCH. Taking the message up means acknowledging it (@MSG_ACK, not as rejected) or answering it ('re <id>').
 
 - Today a prefetch travels only with a session being split off or unclaimed. New: any session can attach one to a @MESSAGE or a @DELEGATE to a running session, or send it alone. The reads run once, when the receiver takes up that message, never in the middle of its current step.
 - Reading needs no claim, so a pass never grants, moves or widens one. Only read-only lines are accepted, checked again when they run.

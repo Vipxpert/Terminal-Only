@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): `@PREFETCH <session> | <why>` passes read-only lines to a session that already runs, with a `@MESSAGE` or `@DELEGATE` or alone; they run once, when it acknowledges or answers that message, say who holds each file and whether the holder has newer changes, leave out lines it still has unchanged, and move no claim
 - feat(roles): `--session-role <session> "<your own words>"` and Set role on a card accept a role the harness does not define; it changes the role's name only, never the privileges
 - feat(desk): a card's state shows the result and acceptance its chat reported, marked as not confirmed by the owner; Set role suggests the roles the engine defines instead of the roles other cards already hold
 - fix(sessions): a session that holds files is told when another session releases files next to or inside its own; the release notice named no files, so it was always filtered out

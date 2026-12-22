@@ -318,6 +318,7 @@ fn move_queued_at(msgs_path: &str, here: &str, me: &str, to_ws: &str) -> Vec<(St
             let mid = vtext(&m["id"]);
             // Comment (invariant): the script id 'redirect:<M-id>' keys the bus copy, so setting a redirect again never moves the same message twice; the sender's folder stays from_ws, so the reply finds its way back
             let Ok((pm, _)) = record_peer_message(here, &vtext(vget(m, "from")), to_ws, "redirect", me, &vtext(vget(m, "text")), Some(&format!("redirect:{mid}"))) else { continue };
+            super::passreads::carry(m, me, &pm);
             let r = &mut m["receipts"][me];
             r["state"] = json!("delivered");
             r["note"] = json!(format!("moved to {pm} in {to_ws}"));

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/refs.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/refs.rs
 //! harness.py L5787-6057: definitions and call sites across the workspace (@PROBE ... | Refs), the inspection log behind [REVISIT], [FRAGMENTED] and [STALE READ], and the @CONTEXT ledger.
 
 use super::consts::{gv, HARNESS_DIR};
@@ -345,6 +345,58 @@ pub fn note_fragments(rel: &str, lines: &[String], a: usize, b: usize) {
     }
 }
 
+/// Record the exact lines this chat was shown of a file as it is now.
+// Comment (decision): the log behind [REVISIT] marks a definition as read when any part of it was, which is enough for a hint but not for leaving text out, so passed reads look here
+fn note_shown(log: &mut Value, rel: &str, lines: &[String], a: usize, b: usize, now: f64) {
+    let Some(sess) = session().filter(|_| crate::engine::r3::passreads::shown_whole()) else { return };
+    let (key, fp, host) = (format!("#shown:{sess}:{rel}"), lines_fp(lines), crate::engine::r3::passreads::reader());
+    let mut spans = log.get(&key).filter(|r| r["fp"] == json!(fp) && r["host"] == json!(host)).and_then(|r| r["spans"].as_array().cloned()).unwrap_or_default();
+    spans.push(json!([a, b.min(lines.len()), now]));
+    let n = spans.len();
+    log[key.as_str()] = json!({"fp": fp, "host": host, "spans": spans[n.saturating_sub(60)..].to_vec(), "time": now});
+}
+
+/// When this chat last saw lines a..b of a file, all of them after `since` and with the file unchanged; None when any line is missing.
+pub fn shown_since(rel: &str, lines: &[String], a: usize, b: usize, since: f64) -> Option<f64> {
+    let log = load_json(&inspections_path(), json!({}));
+    let rec = log.get(format!("#shown:{}:{}", session()?, rel))?;
+    if rec["fp"] != json!(lines_fp(lines)) || rec["host"] != json!(crate::engine::r3::passreads::reader()) {
+        return None;
+    }
+    covered_since(&rec["spans"], a, b.min(lines.len()), since)
+}
+
+fn covered_since(spans: &Value, a: usize, b: usize, since: f64) -> Option<f64> {
+    let mut have: Vec<(usize, usize, f64)> = spans.as_array()?.iter().filter_map(|s| Some((s[0].as_u64()? as usize, s[1].as_u64()? as usize, s[2].as_f64()?))).filter(|s| s.2 > since).collect();
+    have.sort_by_key(|s| (s.0, s.1));
+    let (mut at, mut oldest) = (a, f64::INFINITY);
+    for (s, e, t) in have {
+        if at >= b || s > at {
+            break;
+        }
+        if e > at {
+            at = e;
+            oldest = oldest.min(t);
+        }
+    }
+    (a < b && at >= b).then_some(oldest)
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn lines_count_as_had_only_when_every_one_was_shown_after_the_compaction() {
+        let spans = json!([[0, 10, 5.0], [10, 20, 7.0], [30, 40, 9.0]]);
+        assert_eq!(covered_since(&spans, 2, 18, 0.0), Some(5.0));
+        assert_eq!(covered_since(&spans, 2, 18, 6.0), None, "a read from before the compaction is gone");
+        assert_eq!(covered_since(&spans, 12, 18, 6.0), Some(7.0));
+        assert_eq!(covered_since(&spans, 15, 35, 0.0), None, "a gap was never shown");
+        assert_eq!(covered_since(&spans, 5, 5, 0.0), None);
+    }
+}
+
 /// Record what a read covered; say when the same definition was read before and has not changed since (context was lost, or it is still in context).
 pub fn note_inspection(rel: &str, lines: &[String], a: usize, b: usize) {
     let (units, outside) = read_units(lines, a, b);
@@ -371,6 +423,7 @@ pub fn note_inspection(rel: &str, lines: &[String], a: usize, b: usize) {
             }
             log[key.as_str()] = json!({"fp": fp, "session": sess, "script": script, "run": run, "time": now});
         }
+        note_shown(&mut log, rel, lines, a, b, now);
         if log.as_object().map_or(0, |o| o.len()) > 5000 {
             let mut items: Vec<(String, Value)> = log.as_object().unwrap().clone().into_iter().collect();
             items.sort_by(|x, y| tm(&x.1).partial_cmp(&tm(&y.1)).unwrap_or(Ordering::Equal));

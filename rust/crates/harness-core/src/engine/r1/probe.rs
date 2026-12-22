@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/probe.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/probe.rs
 //! harness.py L6405-6503: @PROBE /file | <mode> | <target> (run_probe).
 
 use super::consts::PROBE_CAP;
@@ -33,6 +33,16 @@ pub fn line_slice(lines: &[String], a: i64, b: i64) -> String {
 
 fn read_or_raise(rel: &str) -> String {
     read_text(rel).unwrap_or_else(|e| panic!("OSError: {}: {}", rel, e))
+}
+
+/// Print lines a..b and record them as read, unless another chat passed this read on and this chat still has them.
+fn show_lines(rel: &str, lines: &[String], a: i64, b: i64) {
+    let (from, to) = (a.max(0) as usize, b.max(0) as usize);
+    if crate::engine::r3::passreads::had(rel, lines, from, to) {
+        return;
+    }
+    print(&line_slice(lines, a, b));
+    note_inspection(rel, lines, from, to);
 }
 
 pub fn run_probe(spec: &str) {
@@ -95,13 +105,11 @@ pub fn run_probe(spec: &str) {
             return;
         }
         print(&format!("--- [On-Disk Lines 1-{} of {} | whole file] ---", tot, tot));
-        print(&lines.join("\n"));
-        note_inspection(&rel, &lines, 0, tot as usize);
+        show_lines(&rel, &lines, 0, tot);
     } else if let Some(m) = m {
         let (a, b) = (num(&m[1]).max(1), num(&m[2]).min(tot));
         print(&format!("--- [On-Disk Lines {}-{} of {}] ---", a, b, tot));
-        print(&line_slice(&lines, a - 1, b));
-        note_inspection(&rel, &lines, (a - 1) as usize, b.max(0) as usize);
+        show_lines(&rel, &lines, a - 1, b);
     } else if (mode == "scope" || mode == "lines") && ONE.is_match(&target) {
         // Comment (decision): a chat that knows a line number (from @GREP or an error) wrote Scope | 160 | +20 and got the signature list instead; a bare number is read as a line here, while @HUNK scopes still treat a number as anchor text
         let a0 = tot.min(num(&target)).max(1);
@@ -114,8 +122,7 @@ pub fn run_probe(spec: &str) {
         };
         let b = b.min(a + PROBE_CAP as i64 - 1);
         print(&format!("--- [On-Disk Lines {}-{} of {} | from line {}{}] ---", a, b, tot, a0, if rel_spec.is_empty() { String::new() } else { format!(" ({})", rel_spec) }));
-        print(&line_slice(&lines, a - 1, b));
-        note_inspection(&rel, &lines, (a - 1) as usize, b.max(0) as usize);
+        show_lines(&rel, &lines, a - 1, b);
     } else {
         let (lo, hi, note) = resolve_scope(&rel, &lines, Some(&target));
         if let Some(note) = note.filter(|n| !n.is_empty()) {
@@ -156,7 +163,6 @@ pub fn run_probe(spec: &str) {
         let tl = if target.is_empty() { "TOP" } else { target.as_str() };
         let scope_label = if applied.is_empty() { tl.to_string() } else { format!("{} ({})", tl, applied) };
         print(&format!("--- [On-Disk Lines {}-{} of {} | Scope: {}{}] ---", s_lo + 1, cut, tot, scope_label, more));
-        print(&line_slice(&lines, s_lo, cut));
-        note_inspection(&rel, &lines, s_lo.max(0) as usize, cut.max(0) as usize);
+        show_lines(&rel, &lines, s_lo, cut);
     }
 }
