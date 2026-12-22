@@ -4,6 +4,9 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-22: gap (seen twice): the user's answer to a `--trust review` does not end a background `@WAIT_MSG inbox`, so a chat that waits for the review goes on only when the user writes to it; let the answer wake the listener as a message does.
+- 2026-12-22: gap (page): "Reject" on a chat's team proposal and an edit there reach the chat only through a message or `@TEAM show`; the page and the new approval were tested by script, not yet in a real browser or desk tab.
+
 - 2026-12-22: BUILT the same day (see CHANGELOG), except that a refused background @RUN still exits 0, as the owner decided for a chat's own runs; it was: friction (owner: the cost of a long auto-shell task): every script's footer repeats CONTRACTS, TRUSTED, OTHER SESSIONS, DELEGATED and UNFINISHED WORK in full (about 4 to 7 KB per run, by eye), and an unacknowledged peer message prints whole on every run (a 3 KB report came five times). Print each part whole once per prompt and again when its text changes or after a compaction, else one line naming it, as goal and notes already do; a delivered message comes back as its id and first words. Also: a @GREP written with '| <file>' instead of '| in <file>' searches the whole project, so refuse it or read it as the file; and a refused @RUN sent in the background ends with exit 0, so it looks like a finished one.
 
 - 2026-12-22: gap (audit of code beside the engine): when a scope claim or an edit is refused because another chat holds the file, the native runner (native.rs, CONFLICT NOTICE) messages the holder by itself; in the engine the blocked chat has to send @SCOPE_REQUEST. Port the notice before that runner is removed. The audit compared directives, printed status tags, both writers of shared files, harness.py (unchanged since the port) and unmerged branches; it did not compare every line of behaviour of the directives both have.
