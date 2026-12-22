@@ -24,8 +24,13 @@ pub enum Moved {
     Both,
 }
 
+/// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
+fn is_install(dir: &Path) -> bool {
+    ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
+}
+
 fn read_object(p: &Path) -> Option<serde_json::Map<String, Value>> {
-    match serde_json::from_str(&fs::read_to_string(p).ok()?).ok()? {
+    match serde_json::from_str(fs::read_to_string(p).ok()?.trim_start_matches('\u{feff}')).ok()? {
         Value::Object(m) => Some(m),
         _ => None,
     }
@@ -41,10 +46,14 @@ fn an_entry_has(map: Option<&serde_json::Map<String, Value>>, keys: &[&str]) -> 
 pub fn is_ours(dir: &Path) -> bool {
     let file = |n: &str| dir.join(n);
     let inner = |n: &str, k: &str| read_object(&file(n)).and_then(|m| m.get(k).and_then(Value::as_object).cloned());
-    if fs::read_to_string(file("notes.md")).is_ok_and(|t| t.trim_start_matches('\u{feff}').starts_with("<!-- llm_harness_notes_next_id:")) {
+    if is_install(dir) {
+        return false;
+    }
+    let note = |l: &str| l.strip_prefix("- [N").and_then(|r| r.split_once(']')).is_some_and(|(n, _)| n.len() >= 3 && n.bytes().all(|b| b.is_ascii_digit()));
+    if fs::read_to_string(file("notes.md")).is_ok_and(|t| t.trim_start_matches('\u{feff}').starts_with("<!-- llm_harness_notes_next_id:") || t.lines().any(note)) {
         return true;
     }
-    if read_object(&file("git.json")).is_some_and(|m| m.get("version") == Some(&Value::from(1)) && ["work_mode", "protected", "shared_files", "portable_sessions"].iter().any(|k| m.contains_key(*k))) {
+    if read_object(&file("git.json")).is_some_and(|m| m.get("version") == Some(&Value::from(1)) && ["work_mode", "protected", "shared_files", "portable_sessions", "tags_from"].iter().any(|k| m.contains_key(*k))) {
         return true;
     }
     an_entry_has(inner("tokens.json", "buckets").as_ref(), &["tokens", "pastes"])
@@ -76,28 +85,44 @@ pub fn project_dir_name(root: &Path) -> &'static str {
 
 /// Whether a path written from the project's root is in its memory folder, under either name.
 pub fn in_memory_dir(rel: &str) -> bool {
-    let rel = rel.replace('\\', "/");
+    // Comment (constraint): git quotes a path with a space or a non-ASCII letter, and Windows finds the folder in any case
+    let rel = rel.trim().trim_matches('"').replace('\\', "/");
     let first = rel.trim_start_matches("./").trim_start_matches('/').split('/').next().unwrap_or("");
-    MEMORY_DIRS.contains(&first)
+    MEMORY_DIRS.iter().any(|d| d.eq_ignore_ascii_case(first))
 }
 
 /// A .gitignore or .gitattributes text with the lines about the old folder naming the new one.
 fn renamed_lines(text: &str) -> String {
-    text.split('\n')
+    let (bom, text) = text.strip_prefix('\u{feff}').map_or(("", text), |r| ("\u{feff}", r));
+    let lines = text
+        .split('\n')
         .map(|l| {
             let (bang, rest) = l.strip_prefix('!').map_or(("", l), |r| ("!", r));
-            let (slash, rest) = rest.strip_prefix('/').map_or(("", rest), |r| ("/", r));
+            let (lead, rest) = ["**/", "/"].iter().find_map(|p| rest.strip_prefix(*p).map(|r| (*p, r))).unwrap_or(("", rest));
             match rest.strip_prefix(OLD_DIR) {
-                Some(tail) if tail.trim_end().is_empty() || tail.starts_with('/') => format!("{bang}{slash}{NEW_DIR}{tail}"),
+                Some(tail) if tail.trim().is_empty() || tail.starts_with(['/', ' ', '\t']) => format!("{bang}{lead}{NEW_DIR}{tail}"),
+                // Comment (decision): '.llm_harness*' also covers names such as .llm_harness-backup, so it stays beside its copy for the new name
+                Some(tail) if tail.starts_with('*') => format!("{l}\n{bang}{lead}{NEW_DIR}{tail}"),
                 _ => l.to_string(),
             }
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    format!("{bom}{lines}")
+}
+
+/// Put back the files a failed move changed, but not one somebody changed since.
+fn put_back(done: &[(std::path::PathBuf, String, String)]) {
+    for (p, was, wrote) in done {
+        if fs::read_to_string(p).is_ok_and(|t| t == *wrote) {
+            let _ = fs::write(p, was);
+        }
+    }
 }
 
 /// Give the project's old folder the new name, once, with the lines of .gitignore and .gitattributes that speak of it.
-// Comment (invariant): git files first, folder last: a crash between leaves the old folder in use and a second run finishes, while the other order would leave the renamed notes unignored
+/// The caller holds the state lock, so two chats never move at once.
+// Comment (invariant): git files first, folder last: a crash between leaves the old folder in use and a second run finishes, while the other order would leave the renamed notes unignored; any failure puts the git files back, and a git file that cannot be read as text stops the move, since its lines could not follow
 pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
     let (new, old) = (root.join(NEW_DIR), root.join(OLD_DIR));
     if !old.is_dir() || !is_ours(&old) {
@@ -106,22 +131,32 @@ pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
     if new.exists() {
         return if is_ours(&new) { Ok(Moved::Both) } else { Err(format!("{NEW_DIR} exists and was not made by the harness, so {OLD_DIR} keeps its name")) };
     }
-    let mut undo: Vec<(std::path::PathBuf, String)> = Vec::new();
-    for n in [".gitignore", ".gitattributes"] {
+    let mut plan = Vec::new();
+    for n in [".gitignore", ".gitattributes", ".git/info/exclude"] {
         let p = root.join(n);
-        let Ok(text) = fs::read_to_string(&p) else { continue };
+        if !p.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&p).map_err(|e| format!("{n} could not be read as UTF-8 text ({e}), so {OLD_DIR} keeps its name"))?;
         let now = renamed_lines(&text);
         if now != text {
-            fs::write(&p, now).map_err(|e| format!("{n}: {e}"))?;
-            undo.push((p, text));
+            plan.push((p, text, now));
         }
     }
-    fs::rename(&old, &new).map_err(|e| {
-        for (p, text) in &undo {
-            let _ = fs::write(p, text);
+    for (i, (p, _, now)) in plan.iter().enumerate() {
+        if let Err(e) = fs::write(p, now) {
+            put_back(&plan[..i]);
+            return Err(format!("{} could not be written ({e}); nothing changed", p.display()));
         }
-        format!("{OLD_DIR} could not be renamed ({e}); nothing changed")
-    })?;
+    }
+    if new.exists() {
+        put_back(&plan);
+        return Err(format!("{NEW_DIR} appeared during the move; nothing changed"));
+    }
+    if let Err(e) = fs::rename(&old, &new) {
+        put_back(&plan);
+        return Err(format!("{OLD_DIR} could not be renamed ({e}); nothing changed"));
+    }
     Ok(Moved::Moved)
 }
 
@@ -215,8 +250,56 @@ mod tests {
     }
 
     #[test]
+    fn a_move_that_cannot_finish_changes_nothing() {
+        let r = project("half");
+        put(&r, ".llm_harness/git.json", GIT_JSON);
+        put(&r, ".gitignore", ".llm_harness/*\n");
+        put(&r, ".gitattributes", ".llm_harness/notes.md merge=x\n");
+        let ga = r.join(".gitattributes");
+        let mut perm = fs::metadata(&ga).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&ga, perm.clone()).unwrap();
+        // Comment (workaround): root writes a read-only file anyway, so there the test only sees the move succeed
+        if fs::OpenOptions::new().write(true).open(&ga).is_err() {
+            assert!(move_project_dir(&r).is_err());
+            assert_eq!(fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/*\n");
+            assert!(r.join(".llm_harness/git.json").is_file());
+        }
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        fs::set_permissions(&ga, perm).unwrap();
+        fs::write(r.join(".gitignore"), b"\xff\xfe.\0l\0").unwrap();
+        assert!(move_project_dir(&r).unwrap_err().contains("UTF-8"), "a UTF-16 .gitignore stops the move");
+        assert!(r.join(".llm_harness/git.json").is_file());
+        let gone = r.join("changed");
+        fs::write(&gone, "someone else's").unwrap();
+        put_back(&[(gone.clone(), "was".into(), "wrote".into())]);
+        assert_eq!(fs::read_to_string(&gone).unwrap(), "someone else's", "an edit made meanwhile is kept");
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn ignore_lines_in_every_form_follow() {
+        assert_eq!(renamed_lines("\u{feff}.llm_harness/*\n**/.llm_harness/\n.llm_harness*\nsrc/.llm_harness/x\n"), "\u{feff}.terminal-only/*\n**/.terminal-only/\n.llm_harness*\n.terminal-only*\nsrc/.llm_harness/x\n");
+    }
+
+    #[test]
+    fn the_installed_harness_is_no_project_and_a_clone_is() {
+        let r = project("install");
+        put(&r, ".llm_harness/git.json", &format!("\u{feff}{GIT_JSON}"));
+        assert!(is_ours(&r.join(OLD_DIR)), "a BOM does not make it foreign");
+        put(&r, ".llm_harness/bin/llm_harness.exe", "x");
+        assert_eq!(move_project_dir(&r), Ok(Moved::Nothing), "the home folder never moves");
+        put(&r, "clone/notes.md", "- [N004] The user can ask ChatGPT\n");
+        put(&r, "older/git.json", r#"{"version": 1, "branches": {}, "tags_from": "x"}"#);
+        put(&r, "other/notes.md", "- [Next] buy milk\n");
+        assert!(is_ours(&r.join("clone")) && is_ours(&r.join("older")) && !is_ours(&r.join("other")));
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
     fn both_names_are_memory_and_lookalikes_are_not() {
-        for p in [".llm_harness/notes.md", "/.terminal-only/git.json", "./.llm_harness", ".terminal-only\\x"] {
+        for p in [".llm_harness/notes.md", "/.terminal-only/git.json", "./.llm_harness", ".terminal-only\\x", "\".llm_harness/a b\"", ".LLM_Harness/x"] {
             assert!(in_memory_dir(p), "{p}");
         }
         for p in [".llm_harness-backup/x", "src/.llm_harness/x", "docs/terminal-only.md", ""] {
