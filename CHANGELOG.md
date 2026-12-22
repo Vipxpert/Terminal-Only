@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(team): before a proposal the harness evaluates the sessions of every checkout and the closed workers, one line per chat (app, auto-shell or manual, machine, wakeable, free, last aim), and refuses a `new` member whose files a free chat already worked on unless its line gives `| why: <reason>`; a member line may also carry `| skills:` and `| prefetch:`
+- fix(core): the folder move (still off) changes nothing when a git file cannot be read or written, never touches the installed harness in the home folder, and follows ignore lines with a BOM, `**/` or `*`
 - feat(rules): a request that arrives while a chat is working joins its `Todo:` note and is taken in order afterwards, instead of pulling the chat off its current step; only stop, a correction, "now" or "first", a danger to data or a question answerable at once act immediately
 - feat(swarm): `@SPLIT <name> | <aim> | <paths> | <brief> | reopen` brings a closed worker back in the chat and folder it had, moved up to the leader's commit; it refuses, and never opens an empty new chat, when that chat's history is gone or its branch or folder still holds work
 - fix(msg): messages follow a chat into its worktree also after its host continued it under a new id, once the old one has been quiet for half an hour
