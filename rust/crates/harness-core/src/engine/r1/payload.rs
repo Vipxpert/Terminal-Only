@@ -468,12 +468,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     let new: Vec<String> = lines[(k + 1).min(n)..e.min(n)].to_vec();
                     if k >= n || e >= n {
                         bad(&mut p, "text", Some(&target), &label, &format!("missing '{}' or '{}'", TXT_NEW, TXT_END), i);
-                    } else if old.len() != 1 || new.len() > 1 {
-                        bad(&mut p, "text", Some(&target), &label, "OLD TEXT and NEW TEXT are one line each; use @HUNK for multi-line changes", i);
-                    } else if old[0].trim().is_empty() {
+                    } else if old.iter().all(|l| l.trim().is_empty()) {
                         bad(&mut p, "text", Some(&target), &label, "OLD TEXT is empty: copy the exact text to replace from a read", i);
                     } else {
-                        push(&mut p, "ops", json!({"type": "text", "file": target, "scope": "TEXT", "label": label, "find": old[0], "replace": new.first().cloned().unwrap_or_default(), "expect": expect, "depth": md}));
+                        push(&mut p, "ops", json!({"type": "text", "file": target, "scope": "TEXT", "label": label, "find": old.join("\n"), "replace": new.join("\n"), "expect": expect, "depth": md}));
                     }
                     i = e;
                 }

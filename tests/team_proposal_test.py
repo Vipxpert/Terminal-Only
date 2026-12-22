@@ -53,6 +53,8 @@ with tempfile.TemporaryDirectory() as base:
     git("worktree", "add", "-b", "lead", wt)
     record = os.path.join(ws, ".git", "llm_harness", "team.json")
 
+    out = chat("@HELP TEAM", "@HELP DESK")
+    check("@HELP shows the forms of @TEAM and @DESK", "no directive named" not in out and "propose <id> | <request>" in out and "--run <command>" in out, out)
     out = chat("@TEAM propose bare | rename it")
     check("a proposal without members is refused, with the form", "needs its members" in out and "@END_TEAM" in out and not os.path.exists(record), out)
     out = chat("@TEAM propose bad | rename it", "new w1 | worker | claude-code", "@END_TEAM")

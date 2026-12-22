@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/execute.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/execute.rs
 //! harness.py L1713-1956 execute_ops: apply the parsed ops on an in-memory view, flush once, syntax-check and print the
 //! scorecard; the RUN_FAILED and FAIL_KINDS globals (harness.py L5895-5897) live here, next to their first writer.
 
@@ -47,6 +47,48 @@ fn set(op: &mut Value, status: &str, detail: Option<String>) {
 
 fn head(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// Where an exact text starts in lines lo..hi, with how often on that line; a text of several lines may start and end inside a line.
+pub fn text_hits(lines: &[String], lo: usize, hi: usize, find: &str) -> Vec<(usize, usize)> {
+    let hi = hi.min(lines.len());
+    if find.is_empty() || lo >= hi {
+        return Vec::new();
+    }
+    if !find.contains('\n') {
+        return (lo..hi).filter(|&i| lines[i].contains(find)).map(|i| (i, lines[i].matches(find).count())).collect();
+    }
+    let text = lines[lo..hi].join("\n");
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in text.match_indices(find) {
+        let line = lo + text[..at].matches('\n').count();
+        match out.last_mut() {
+            Some(l) if l.0 == line => l.1 += 1,
+            _ => out.push((line, 1)),
+        }
+    }
+    out
+}
+
+/// The lines with every match in lo..hi replaced; removing whole lines takes their line break along, so no blank line is left.
+pub fn text_replaced(lines: &[String], lo: usize, hi: usize, find: &str, repl: &str) -> Vec<String> {
+    let hi = hi.min(lines.len());
+    if find.is_empty() || lo >= hi {
+        return lines.to_vec();
+    }
+    let text = lines[lo..hi].join("\n");
+    let (mut new, mut done) = (String::new(), 0);
+    for (at, _) in text.match_indices(find) {
+        new += &text[done..at];
+        new += repl;
+        done = at + find.len();
+        let whole = (at == 0 || text[..at].ends_with('\n')) && text[done..].starts_with('\n');
+        if repl.is_empty() && find.contains('\n') && whole {
+            done += 1;
+        }
+    }
+    new += &text[done..];
+    lines[..lo].iter().cloned().chain(new.split('\n').map(String::from)).chain(lines[hi..].iter().cloned()).collect()
 }
 
 fn lines_of(text: &str) -> Vec<String> {
@@ -187,20 +229,30 @@ pub fn execute_ops(ops: &mut [Value]) -> (Vec<Value>, Map<String, Value>) {
                 let (find, repl) = (sv(op, "find").to_string(), sv(op, "replace").to_string());
                 let num = |key: &str| op.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
                 let (lo, hi, count) = (num("lo"), num("hi"), num("count"));
-                let hits = |lines: &[String], lo: usize, hi: usize| -> Vec<usize> { (lo..hi.min(lines.len())).filter(|&i| lines[i].contains(find.as_str())).collect() };
-                let total = |lines: &[String], at: &[usize]| -> usize { at.iter().map(|&i| lines[i].matches(find.as_str()).count()).sum() };
-                let mut at = hits(&lines, lo, hi);
-                if total(&lines, &at) != count && scope.starts_with("TEXT ") {
+                let total = |at: &[(usize, usize)]| -> usize { at.iter().map(|h| h.1).sum() };
+                let (mut lo, mut hi) = (lo, hi);
+                let mut at = text_hits(&lines, lo, hi, &find);
+                if total(&at) != count && scope.starts_with("TEXT ") {
                     // Comment (order): the scope's range was measured before the script ran; an earlier hunk of the same script may have moved it, so it is measured again on the file as it is now
                     let (lo2, hi2, note2) = resolve_scope(&rel, &lines, Some(scope[5..].trim()));
                     if note2.is_none() {
-                        at = hits(&lines, lo2, hi2);
+                        (lo, hi) = (lo2, hi2);
+                        at = text_hits(&lines, lo, hi, &find);
                     }
                 }
-                if total(&lines, &at) != count {
+                if total(&at) != count {
                     set(op, "MISMATCH", Some("an earlier change in this script moved or altered the matches; send the text replacement in its own script".into()));
                     continue;
                 }
+                if find.contains('\n') {
+                    lines = text_replaced(&lines, lo, hi, &find, &repl);
+                    v.cur.insert(rel.clone(), Some(lines.join("\n")));
+                    touch(&mut dirty, &rel);
+                    let now = lines.get(at[0].0).map(|l| l.trim().to_string()).unwrap_or_default();
+                    set(op, "OK", Some(format!("{} lines of text {}, line {} now: {}", find.split('\n').count(), if repl.is_empty() { "removed" } else { "replaced" }, at[0].0 + 1, head(&now, 110))));
+                    continue;
+                }
+                let at: Vec<usize> = at.into_iter().map(|h| h.0).collect();
                 for &i in &at {
                     lines[i] = lines[i].replace(find.as_str(), &repl);
                 }
