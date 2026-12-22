@@ -61,6 +61,10 @@ pub struct UiSession {
     pub machine: String,
     pub host: String,
     pub chat_link: String,
+    /// How its chat runs: "auto-shell" (a host runs it, it has a host session id), "manual" (only a chat address), or "" when unknown.
+    pub kind: String,
+    /// The knowledge tags the session record keeps (its @SESSION line's '| tags:').
+    pub tags: Vec<String>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -1162,7 +1166,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(),
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(),
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1393,7 +1397,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(),
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(),
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1502,6 +1506,22 @@ fn load_merged_sessions(
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
+                let machine = if machine.is_empty() { obj.get("machine").and_then(|x| x.as_str()).unwrap_or("").to_string() } else { machine };
+                // Comment (decision): no record field says auto-shell or manual yet; a host session id means a host runs the chat, a chat address alone means the owner pastes into it, and neither stays unknown, never guessed.
+                let kind = if obj.get("host_session_id").and_then(|x| x.as_str()).is_some_and(|s| !s.is_empty()) {
+                    "auto-shell"
+                } else if !chat_link.is_empty() {
+                    "manual"
+                } else {
+                    ""
+                }
+                .to_string();
+                let tags: Vec<String> = match obj.get("tags") {
+                    Some(serde_json::Value::Array(a)) => a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
+                    Some(serde_json::Value::String(s)) => s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
+                    _ => Vec::new(),
+                };
+                let session_key = name.clone();
 
                 if let Some(existing) = map.get_mut(&name) {
                     if existing.aim.is_empty() && !aim.is_empty() {
@@ -1556,7 +1576,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link,
+                            chat_link, kind: String::new(), tags: Vec::new(),
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1565,6 +1585,10 @@ fn load_merged_sessions(
                             pos_v: UiPoint::default(),
                         },
                     );
+                }
+                if let Some(s) = map.get_mut(&session_key) {
+                    s.kind = kind;
+                    s.tags = tags;
                 }
             }
         }
@@ -1659,7 +1683,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link,
+                        chat_link, kind: String::new(), tags: Vec::new(),
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -4947,6 +4971,28 @@ mod tests {
         assert_eq!(cmd("codex:gpt-x").as_deref(), Some("codex -c model=gpt-x exec p"));
         assert_eq!(cmd("opencode:acme/m1").as_deref(), Some("opencode run --model acme/m1 --standalone p"));
         assert_eq!((cmd("agy:x"), cmd("claude:--evil"), cmd("other")), (None, None, None));
+    }
+
+    #[test]
+    fn every_card_says_how_its_chat_runs_where_and_with_which_tags() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-fields-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"auto":{"aim":"A","host":"claude-code","host_session_id":"abc","machine":"PC-1","tags":["rust","web-ui"],"last_active":1797650000.0},"hand":{"aim":"B","link":"https://claude.ai/chat/x","tags":"docs, review","last_active":1797640000.0},"bare":{"aim":"C","last_active":1797630000.0}}"#,
+        )
+        .unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (auto, hand, bare) = (get("auto"), get("hand"), get("bare"));
+        assert_eq!((auto.kind.as_str(), auto.host.as_str(), auto.machine.as_str()), ("auto-shell", "claude-code", "PC-1"));
+        assert_eq!(auto.tags, vec!["rust", "web-ui"]);
+        assert_eq!(hand.kind, "manual");
+        assert_eq!(hand.tags, vec!["docs", "review"]);
+        assert_eq!(bare.kind, "", "unknown stays unknown");
+        assert!(bare.tags.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
