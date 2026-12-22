@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(team): approving or rejecting a team wakes the chat that proposed it wherever the user answers, also when that chat works in a worktree, and its next run says which proposal was answered, once; the line that says why a background `@WAIT_MSG inbox` ended is printed at last
+
 - feat(team): a worker opened for an approved member gets the reads the user approved in its first script, also when the leader writes no `@PREFETCH` block; reads the leader adds are named in the output, and the member's role and skills stay on the session's record (`job`, `skills`)
 
 - feat(team): before a proposal the harness evaluates the sessions of every checkout and the closed workers, one line per chat (app, auto-shell or manual, machine, wakeable, free, last aim), and refuses a `new` member whose files a free chat already worked on unless its line gives `| why: <reason>`; a member line may also carry `| skills:` and `| prefetch:`

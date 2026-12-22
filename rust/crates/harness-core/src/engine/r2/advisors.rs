@@ -77,6 +77,7 @@ fn beat(beat_path: &str) {
 
 /// @WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end.
 pub fn wait_inbox(me: &str, secs: f64) {
+    INBOX_WAITED.store(true, std::sync::atomic::Ordering::SeqCst);
     // Comment (decision): owner 2026-12-15: a message should wake the other chat when it is an auto-shell chat too; the only wake a host offers an idle chat is the end of a background command, so the inbox wait beats while it runs, and a sender and the footer (LISTEN) can tell a chat that can be woken from one that cannot
     let deadline = now() + secs;
     let (mut checked, mut gone) = (0.0f64, false);
@@ -87,6 +88,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
     // Comment (decision): owner 2026-12-15 & 2026-12-16: a desk run (.done.json), a user terminal run (--trust, --trust review, user script in user_runs.json) or a user terminal message (user_messages.json) for this session wakes the inbox wait so the user never has to report it manually
     let started = now();
     let (mut ran, mut user_ran, mut user_said): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+    let mut answered: Vec<String> = vec![];
     let host = host_session_id();
     let beat_path = inbox_listener_path(me);
     // Comment (decision): owner 2026-12-15: a chat started a second listener while the first still ran, and each later woke it for the same event; a listener that finds a live one for its session ends at once (still inside the chat's turn, so its end wakes nothing) and leaves no WOKE reason
@@ -153,6 +155,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
                     }
                 }
             }
+            answered = super::team::team_answers(me);
             let ur = load_json(Path::new(&user_runs_path()), json!({}));
             let mut keys = vec![trust_key()];
             let alt = normcase(&abspath("."));
@@ -186,7 +189,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
                 }
             }
         }
-        if !waiting.is_empty() || gone || !met.is_empty() || !ran.is_empty() || !user_ran.is_empty() || !user_said.is_empty() || now() >= deadline {
+        if !waiting.is_empty() || gone || !met.is_empty() || !ran.is_empty() || !user_ran.is_empty() || !user_said.is_empty() || !answered.is_empty() || now() >= deadline {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -194,6 +197,8 @@ pub fn wait_inbox(me: &str, secs: f64) {
     let _ = std::fs::remove_file(&beat_path);
     let why = if gone && waiting.is_empty() {
         format!("session {me} has ended, so the wait stops")
+    } else if !answered.is_empty() && waiting.is_empty() {
+        "the user answered this chat's team proposal, so the wait ends; the answer is in this chat's next run's footer".to_string()
     } else if !ran.is_empty() && waiting.is_empty() {
         format!("the user ran this chat's script {} at the desk, so the wait ends; its output is in this chat's next run's footer", ran.join(", "))
     } else if !user_ran.is_empty() && waiting.is_empty() {
@@ -218,6 +223,9 @@ pub fn wait_inbox(me: &str, secs: f64) {
     // Comment (decision): owner 2026-12-15: a chat woken by its background listener is told only "completed" by its host, and its hooks keep it from reading the background output, so it spent a script finding out why it woke; the reason is kept and the next run's footer says it once
     let _ = std::fs::write(inbox_woke_path(me), format!("{} {}", strftime("%H:%M:%S", &localtime(now())), why));
 }
+
+/// Whether this run is itself an inbox wait. Its output stays in the background, where the chat cannot read it, so it leaves the WOKE line to the chat's next run.
+pub static INBOX_WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn inbox_woke_path(me: &str) -> String {
     join(&[&g(&SHARED_DIR), &format!("inbox_woke_{}.txt", desk_name(me))])

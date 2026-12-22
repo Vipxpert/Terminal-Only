@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/treepage.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/treepage.rs
 // harness.py 8179-8545: the live session tree page (its fixed template, data file and logo), the registry save hook, @SESSIONS tree and print_sessions.
 
 use super::advisors::*;
@@ -174,7 +174,7 @@ pub fn print_sessions(current: Option<&str>, full: bool) {
         c.reg = Some(reg.clone());
         c.full = full;
     }
-    footer_rules_print(&["THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK", "LISTEN"]);
+    footer_rules_print(&["THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK", "LISTEN", "WOKE"]);
     if current.map(|c| has(&reg, c)).unwrap_or(false) {
         footer_rules_print(&["UNSETTLED CLASH"]);
     }

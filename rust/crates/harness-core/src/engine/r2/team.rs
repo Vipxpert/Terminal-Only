@@ -279,6 +279,45 @@ pub fn team_approved_limit(leader: &str) -> Option<usize> {
     best.map(|(_, n)| n)
 }
 
+/// The user's answers to `leader`'s proposals that it has not been told: (proposal id, what to tell it).
+fn untold_answers(rec: &Value, leader: &str) -> Vec<(String, String)> {
+    let props = rec.get("proposals").and_then(Value::as_object);
+    props.into_iter().flatten().filter(|(_, p)| vtext(vget(p, "leader")) == leader && truthy(vget(p, "tell_leader"))).filter_map(|(id, p)| {
+        let say = match vtext(vget(p, "status")).as_str() {
+            "approved" => format!("the user approved team proposal '{id}' and may have changed it: read '@TEAM show {id}' first, then open each new member with @SPLIT and tell each reused chat by @MESSAGE"),
+            "rejected" => format!("the user rejected team proposal '{id}', so open none of its members"),
+            _ => return None,
+        };
+        Some((id.clone(), say))
+    }).collect()
+}
+
+/// What the user answered to session `me`'s team proposals, wherever they answered, as long as the chat has not been told.
+// Comment (invariant): read from the shared team record, never from a message: the page writes its mail to the main folder, where a leader working in a worktree does not listen (owner approved 'rename-folder' on the page and nothing woke the leader, 2026-12-22)
+pub fn team_answers(me: &str) -> Vec<String> {
+    if me.is_empty() || g(&crate::engine::SHARED_DIR).is_empty() {
+        return Vec::new();
+    }
+    untold_answers(&load_team_record(), me).into_iter().map(|(_, say)| say).collect()
+}
+
+/// team_answers, each told once: the proposals they belong to are marked as told.
+pub fn team_answers_take(me: &str) -> Vec<String> {
+    if team_answers(me).is_empty() {
+        return Vec::new();
+    }
+    let Ok(_lock) = crate::engine::state_lock("team_told") else { return Vec::new() };
+    let mut rec = load_team_record();
+    let told = untold_answers(&rec, me);
+    for (id, _) in &told {
+        rec["proposals"][id.as_str()]["tell_leader"] = json!(false);
+    }
+    if save_team_record(&rec).is_err() {
+        return Vec::new();
+    }
+    told.into_iter().map(|(_, say)| say).collect()
+}
+
 /// The member `name` of the newest approved proposal of `leader` in a team record that has one by that name.
 fn approved_member_in(rec: &Value, leader: &str, name: &str) -> Option<Value> {
     let props = rec.get("proposals").and_then(Value::as_object)?;
@@ -502,6 +541,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 prop["candidates"] = json!(candidates);
                 // Comment (decision): a chat that proposed a team opens its workers itself, each with its @PREFETCH block, so the page's approval only tells it to; the page's own launch starts a worker with nothing read
                 prop["leader_opens"] = json!(true);
+                prop["tell_leader"] = json!(true);
                 prop["reason"] = json!("proposed by the leader");
                 println!("{}", format_team_preview(&prop));
                 if let Some(o) = rec.get_mut("proposals").and_then(Value::as_object_mut) {
@@ -583,6 +623,15 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod approved_member_tests {
     use super::*;
+
+    #[test]
+    fn only_answers_to_this_leader_that_it_was_not_told_count() {
+        let p = |leader: &str, status: &str, tell: bool| json!({"leader": leader, "status": status, "tell_leader": tell});
+        let rec = json!({"proposals": {"A": p("lead", "approved", true), "B": p("lead", "rejected", true), "C": p("lead", "proposed", true), "D": p("lead", "approved", false), "E": p("other", "approved", true)}});
+        let ids: Vec<String> = untold_answers(&rec, "lead").into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["A", "B"]);
+        assert!(untold_answers(&json!({}), "lead").is_empty());
+    }
 
     #[test]
     fn a_split_finds_the_newest_approved_member_of_its_own_leader() {

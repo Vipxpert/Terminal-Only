@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/signals.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/signals.rs
 //! harness.py L20255-20683: open debug ledgers, why a rule is briefed, the advisory rule catalog, and the signal table: every condition the harness decides, grouped in sections, each with its _sig_ check, and the LISTEN and WOKE footer lines.
 
 use super::stubs::*;
@@ -186,13 +186,21 @@ pub fn _foot_listen(why: &str) -> FootText {
 }
 
 pub fn _sig_listener_woke() -> String {
+    if crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst) {
+        return String::new();
+    }
     let cur = foot_session().filter(|c| !c.is_empty());
-    when(cur.map_or(false, |c| Path::new(&inbox_woke_path(&c)).is_file()), "its listener ended")
+    when(cur.map_or(false, |c| Path::new(&inbox_woke_path(&c)).is_file() || !crate::engine::r2::team::team_answers(&c).is_empty()), "its listener ended, or the user answered its team proposal")
 }
 
 pub fn _foot_woke(_why: &str) -> FootText {
-    let text = inbox_woke_take(foot_session().as_deref().unwrap_or(""));
-    FootText::One(if text.is_empty() { String::new() } else { format!("WOKE: your background '@WAIT_MSG inbox' ended at {}; start it again before your turn ends", text) })
+    let me = foot_session().unwrap_or_default();
+    let text = inbox_woke_take(&me);
+    let mut parts = crate::engine::r2::team::team_answers_take(&me).into_iter().map(|a| format!("TEAM: {a}")).collect::<Vec<_>>();
+    if !text.is_empty() {
+        parts.push(format!("WOKE: your background '@WAIT_MSG inbox' ended at {}; start it again before your turn ends", text));
+    }
+    FootText::One(parts.join(" | "))
 }
 
 pub fn _sig_waits_on_files() -> String {
