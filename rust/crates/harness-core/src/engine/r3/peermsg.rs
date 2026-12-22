@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/peermsg.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/peermsg.rs
 // harness.py 14472-14554: recording a cross-workspace PM-### message (with its same-message guard), marking peer messages delivered, and the peer's replies since a time.
 
 use super::peers::*;
@@ -181,6 +181,27 @@ pub fn mark_peer_message_delivered(ids: &[String]) {
     if changed {
         let _ = save_json(Path::new(&peer_messages_path()), &store);
     }
+}
+
+/// The folder a message from `me` (here) to `to` goes back to, when `to` reached me through a redirect: an 're PM-###' names the message; otherwise the newest redirected one counts, and only when `to` is no session of this folder.
+pub fn redirect_back_ws(me: &str, to: &str, text: &str, known_here: bool) -> Option<String> {
+    if !isfile(&peer_messages_path()) {
+        return None;
+    }
+    static RE_PM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^re\s+(PM-\d+)\b").unwrap());
+    let here = _norm_ws(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let all = msgs(&store_of());
+    let fits = |m: &Value| vget(m, "to_alias") == "redirect" && _norm_ws(&vtext(vget(m, "to_ws"))) == here && vtext(vget(m, "to_session")).eq_ignore_ascii_case(me) && vtext(vget(m, "from_session")).eq_ignore_ascii_case(to);
+    if let Some(c) = RE_PM.captures(text.trim()) {
+        let id = c[1].to_uppercase();
+        if let Some(m) = all.iter().find(|m| vtext(vget(m, "id")).to_uppercase() == id && fits(m)) {
+            return Some(vtext(vget(m, "from_ws")));
+        }
+    }
+    if known_here {
+        return None;
+    }
+    all.iter().rev().find(|m| fits(m)).map(|m| vtext(vget(m, "from_ws")))
 }
 
 pub fn _new_peer_replies_since(me: &str, peer_ws: &str, peer_sessions: &[String], since_ts: f64) -> Vec<Value> {

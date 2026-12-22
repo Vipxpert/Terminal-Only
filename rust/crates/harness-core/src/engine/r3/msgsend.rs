@@ -362,6 +362,8 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
         let wr = wait_rule.as_ref().map(|(r, s)| (r.as_str(), s.as_deref()));
         let to_clean = clean(&raw_to);
         let swarm_ws = if kind == "message" && !text.is_empty() { swarm_route(&me, &to_clean) } else { None };
+        // Comment (decision): the leader's brief (2026-12-22): a reply to a message that reached this chat through a redirect goes back to the sender's folder, whose mailbox the sender reads
+        let back_ws = if kind == "message" && !text.is_empty() && swarm_ws.is_none() && raw_to != "*" && !raw_to.contains(':') { redirect_back_ws(&me, &to_clean, &text, reg.get(&to_clean).is_some()) } else { None };
         if kind == "brake" {
             let wrec = vget(&load_json(Path::new(&swarm_path()), json!({})), &to_clean).clone();
             // Comment (decision): a brake on a worker would sit in the leader's registry, which the worker never reads (decision 9), and the worker could lift it itself with @BRAKE_ACK, so a leader's brake on its own worker stops its run instead (decision 8: paused = not resumed, messages wait)
@@ -377,9 +379,9 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
         // Comment (decision): the owner never wanted auto-shell chats kept from answering or coordinating proactively:
         // replies ('re M-###', 2026-12-21) go to any session, and non-blocking check-ins ('| wait none') go to any
         // claimed sibling session so auto-shell chats can coordinate before editing without stalling or asking the user to relay.
-        static REPLY_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^re\s+M-\d+\b").unwrap());
+        static REPLY_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^re\s+P?M-\d+\b").unwrap());
         let is_wait_none = wr.map(|(r, _)| r == "none").unwrap_or(false);
-        let is_claimed_sibling = reg.get(&to_clean).map(|r| !truthy(vget(r, "unclaimed"))).unwrap_or(false);
+        let is_claimed_sibling = back_ws.is_some() || reg.get(&to_clean).map(|r| !truthy(vget(r, "unclaimed"))).unwrap_or(false);
         let tree_linked = !tree_link(&reg, &me, &to_clean).is_empty();
         if kind == "message" && !autoshell_message_allowed(messages_only, swarm_ws.is_some(), REPLY_RX.is_match(&text), tree_linked, is_wait_none, is_claimed_sibling) {
             println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
@@ -402,6 +404,19 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             if !dup && is_mine() {
                 swarm_wake(&me, &to, None);
             }
+            continue;
+        }
+        if let Some(ws) = &back_ws {
+            if !isdir(ws) {
+                println!("  [NOT SENT] message to {to_clean}: it wrote to this chat from {ws}, which is gone");
+                continue;
+            }
+            let (mid, dup) = record_peer_message(&cwd(), &me, ws, "redirect", &to_clean, &text, sid)?;
+            if !dup {
+                _queue_auto_wait(p, &mid, &text, wr);
+                log_event(json!({"session": me, "kind": kind, "to": to_clean, "text": text, "msg_id": mid}));
+            }
+            println!("  [SENT{}] message [{mid}] to {to_clean} (back to its folder {ws}): {text}", if dup { " (duplicate)" } else { "" });
             continue;
         }
         if kind == "message" && raw_to == "*" {
@@ -480,6 +495,20 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
         }
         if kind == "brake" {
             reg[&to]["brake"] = json!({"from": me, "text": text});
+        }
+        let mail_to = vtext(vget(vget(&reg, &to), "mail_to"));
+        if kind == "message" && !mail_to.is_empty() {
+            // Comment (decision): the leader's brief (2026-12-22): every checkout has its own mailbox, so a session whose chat moved into a worktree gets its messages through the cross-folder bus; a folder that is gone keeps the message here and says so
+            if isdir(&mail_to) {
+                let (mid, dup) = record_peer_message(&cwd(), &me, &mail_to, "redirect", &to, &text, sid)?;
+                if !dup {
+                    _queue_auto_wait(p, &mid, &text, wr);
+                    log_event(json!({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid}));
+                }
+                println!("  [SENT{}] message [{mid}] to {to} (redirected to its folder {mail_to}): {text}", if dup { " (duplicate)" } else { "" });
+                continue;
+            }
+            println!("  [REDIRECT BROKEN] {to}'s messages go to {mail_to}, which is gone: this one stays in this folder's mailbox ({to} clears it with @MSG_REDIRECT off, or sets another folder)");
         }
         if kind == "message" {
             let (mid, dup) = record_message(&me, &[to.clone()], &text, sid, false);

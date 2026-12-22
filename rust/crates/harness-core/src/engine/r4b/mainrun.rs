@@ -617,6 +617,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let waiting_msgs = super::steps::take_waiting_messages(&mut p);
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
     unsend_messages(&mut p)?;
+    msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;
     enforce_brake(&mut p)?;
     if t(&p, "peer") {
