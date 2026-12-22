@@ -1,6 +1,8 @@
 # /llm_harness/tests/run_record_test.py
 """Run-record test for llm_harness: a script's @RUN commands and exit codes are kept in its journal record and shown by @HISTORY as its checks, a script with edits and no @RUN says none ran, and a session with no script for days is marked IDLE in the sessions list."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-runrec-")
@@ -34,7 +36,7 @@ def main():
     check("@HISTORY shows the checks a script ran after its edits", "echo checked -> exit 0" in hist and "OUTDATED: files changed since by" in hist, out)
     check("a script with edits and no @RUN says none ran", "none run in this script" in hist, out)
     run("beta", "@GREP three")
-    path = os.path.join(WS, ".llm_harness", "sessions.json")
+    path = os.path.join(WS, MEMORY_DIR, "sessions.json")
     with open(path) as f:
         reg = json.load(f)
     reg["beta"]["last_active"] = time.time() - 5 * 86400

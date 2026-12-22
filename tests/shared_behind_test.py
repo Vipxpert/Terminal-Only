@@ -1,6 +1,8 @@
 # /llm_harness/tests/shared_behind_test.py
 """2026-12-22: on a trust checkpoint that holds commits, upstream's new line in the shared tree file stopped the chat's own tree entries, and the review opened before the script had committed its shared files. Now such an edit goes ahead and is committed before the review is queued, one that would conflict is kept back, and other files stay refused. Runs the Rust engine (harness.py is frozen)."""
 import os
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import subprocess
 import sys
 import tempfile
@@ -60,7 +62,7 @@ git(base, "clone", "-q", remote, ws)
 write(ws, TREE, "\n".join(lines) + "\n")
 write(ws, "a.txt", "a\n")
 write(ws, "b.txt", "b\n")
-write(ws, ".llm_harness/git.json", '{"version": 1, "work_mode": "collab"}\n')
+write(ws, MEMORY_DIR + "/git.json", '{"version": 1, "work_mode": "collab"}\n')
 git(ws, "checkout", "-q", "-B", "main")
 git(ws, "add", ".")
 git(ws, "commit", "-qm", "start")

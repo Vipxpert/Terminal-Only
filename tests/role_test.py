@@ -1,6 +1,8 @@
 # /llm_harness/tests/role_test.py
 """Roles: workflow_commands.txt defines them (worker, advisor, leader); @ROLE list describes them; a session with none is a worker and its [L1-Role] says so and names the others; @ROLE <name> picks one once and the rules print then carries only that definition; a change is refused with the user's --session-role to send, which changes it; '@SPLIT <name> as <role>' gives a new session its role and enforces the role's limits; a stored 'guide' reads as advisor."""
 import json, os, re, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 sys.path.insert(0, os.path.dirname(HARNESS))
@@ -24,7 +26,7 @@ def run(ws, session, *lines):
 
 
 def reg(ws):
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -81,10 +83,10 @@ def main():
     out = run(ws3, "lead", "@SPLIT thinker as ba | settle the invite rules | | ba brief; Decisions: none yet; Left: the requirements")
     check("a split as a lens gives the session that lens's role", reg(ws3).get("thinker", {}).get("role") == "advisor", out[:2000])
     out = run(ws3, "lead", "@SESSIONS tree")
-    page_path = os.path.join(ws3, ".llm_harness", "session_tree.html")
+    page_path = os.path.join(ws3, MEMORY_DIR, "session_tree.html")
     page = open(page_path, encoding="utf-8").read() if os.path.exists(page_path) else ""
     check("@SESSIONS tree draws the goal line, then each split under the session that split it off, with status, roles, age, files and aim", "goal: " in out and re.search(r"`- lead  \w+  \[worker\]  \S+  1 file  role test  \(this chat\)", out) and re.search(r"\n\s+   [|`]- thinker  idle  \[advisor, worker\]  \S+  0 files  settle the invite rules", out) and re.search(r"\n\s+   [|`]- checker  idle  \[advisor, worker\]  \S+  1 file  test it", out) and "session_tree.html" in out, out[out.find("SESSION TREE"):][:1500])
-    data_path = os.path.join(ws3, ".llm_harness", "session_tree_data.js")
+    data_path = os.path.join(ws3, MEMORY_DIR, "session_tree_data.js")
     data = open(data_path, encoding="utf-8").read() if os.path.exists(data_path) else ""
     check("each registry save rewrites the page's data beside it", "checker" in data and "thinker" in data and '"advisor"' in data and data.startswith("treeData("), data[:1500])
     fake = {"root": {"aim": "a <b>", "last_active": 3}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}

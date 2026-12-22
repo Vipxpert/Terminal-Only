@@ -1,6 +1,8 @@
 # /llm_harness/tests/rules_list_expanded_test.py
 """Tests that @RULES agrees with expanded_rules() for harness-expanded rules (e.g. R-output-limit in Claude Code)."""
 import io
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import shutil
 import sys
@@ -15,7 +17,7 @@ import harness as hh
 def run():
     tmp = tempfile.mkdtemp(prefix="rules_exp_")
     ws = os.path.join(tmp, "ws")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
     old_cwd = os.getcwd()
     old_env = dict(os.environ)
     try:

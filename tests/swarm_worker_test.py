@@ -1,6 +1,8 @@
 # /llm_harness/tests/swarm_worker_test.py
 """Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed; closing removes a worker's worktree and branch when they hold nothing new and keeps them when they hold a commit, and @SESSION_END on a worker closed before only tidies it; '| discard' drops a worker's work. A worker starts and resumes with no MCP server and lean settings, and --swarm-watch shows its scripts and the harness's answers. The host is a fake. Runs the given harness."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -43,7 +45,7 @@ def main():
     base = os.path.realpath(tempfile.mkdtemp(prefix="harness-swarm-"))
     proj = os.path.join(base, "proj")
     outdir = os.path.join(base, "out")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     os.makedirs(outdir)
     fake = os.path.join(base, "fakehost.py")
     with open(fake, "w") as f:

@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/unfinished_work_test.py
+# /llm_harness/tests/unfinished_work_test.py
 """Unfinished-work footer test: in git mode the session footer names each session whose scope holds changed files not yet committed, with its aim and the count and names of those files, and one more line counts the changed files no session holds; the harness's own memory is left out, the block ends the footer after the rules, a clean project says none in one line, and outside git mode nothing is shown. Runs the given harness."""
 import importlib.util, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -41,7 +43,7 @@ def main():
     check("the block ends the footer, after the rules, so it is the last thing above the copy and PASTE IT INTO", at > out.rindex("=== NEXT SCRIPT NUMBER") and at > out.rindex("=== L1 CONTRACT") and "\n===" not in out[at + 3:] and "\n[" not in out[at + 3:], out[-1500:])
     check("it names the session that changed the file, with its aim, where to continue it and the file", "alpha | aim: alpha work | chat: " in block and "1 file(s) changed but not committed: /a.txt" in block, block)
     check("a changed file no session changed is counted apart", "changed by no session: 1 file(s) not committed: /b.txt" in block, block)
-    check("the harness's own memory and untouched files are left out", ".llm_harness" not in block and "c.txt" not in block, block)
+    check("the harness's own memory and untouched files are left out", MEMORY_DIR not in block and "c.txt" not in block, block)
     check("a session that only read is not listed", "\n  beta" not in block, block)
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     hh = importlib.util.module_from_spec(spec)

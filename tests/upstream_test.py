@@ -1,6 +1,8 @@
 # /llm_harness/tests/upstream_test.py
 """Upstream test for llm_harness: the footer's UPSTREAM line says what the remote has that this checkout lacks (sorted into inside your scope, project memory and other files) without changing any file; @GIT_PULL fast-forwards a clean checkout and bookmarks where it was, and refuses a dirty checkout, a diverged branch (naming conflicts from a dry-run merge) and a branch without an upstream."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 BASE = tempfile.mkdtemp(prefix="harness-upstream-")
@@ -58,12 +60,12 @@ def main():
     check("level with the upstream: no UPSTREAM line", "=== UPSTREAM" not in out, out)
     put(other, "a.txt", "line one\nREMOTE two\n")
     put(other, "d.txt", "new\n")
-    put(other, ".llm_harness/notes.md", "- [N001] a note from the other device\n")
+    put(other, MEMORY_DIR + "/notes.md", "- [N001] a note from the other device\n")
     git(other, "add", "-f", ".")
     git(other, "commit", "-q", "-m", "feat(a): remote change")
     git(other, "push", "-q", "origin", "main")
     out = run(proj, "@SCOPE a | a.txt", session=True)
-    check("incoming files are sorted: inside the scope, project memory, other files", "=== UPSTREAM: origin/main has 1 commit(s) this checkout lacks" in out and "INSIDE YOUR SCOPE: a.txt" in out and "project memory: .llm_harness/notes.md" in out and "other files: d.txt" in out, out)
+    check("incoming files are sorted: inside the scope, project memory, other files", "=== UPSTREAM: origin/main has 1 commit(s) this checkout lacks" in out and "INSIDE YOUR SCOPE: a.txt" in out and ("project memory: %s/notes.md" % MEMORY_DIR) in out and "other files: d.txt" in out, out)
     check("looking changes no file", get(proj, "a.txt") == "line one\nline two\n", "")
     out = run(proj)
     check("without a scope nothing is inside it", "=== UPSTREAM" in out and "INSIDE YOUR SCOPE:" not in out, out)

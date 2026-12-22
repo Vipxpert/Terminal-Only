@@ -1,6 +1,8 @@
 # /llm_harness/tests/worker_reopen_test.py
 """A closed worker is reopened with '| reopen': in the chat and folder it had, on the leader's commit, and never when work or its chat would be lost."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -28,8 +30,8 @@ def main():
     home, base = tempfile.mkdtemp(prefix="reopen-home-"), os.path.realpath(tempfile.mkdtemp(prefix="reopen-"))
     proj, fake, seen = os.path.join(base, "proj"), os.path.join(base, "fake.py"), os.path.join(base, "seen.json")
     wt = os.path.join(base, "proj.swarm", "w1")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
-    for p, t in ((fake, FAKE), (os.path.join(proj, "a.txt"), "one\n"), (os.path.join(proj, ".llm_harness", "git.json"), '{"version": 1, "work_mode": "solo"}\n')):
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
+    for p, t in ((fake, FAKE), (os.path.join(proj, "a.txt"), "one\n"), (os.path.join(proj, MEMORY_DIR, "git.json"), '{"version": 1, "work_mode": "solo"}\n')):
         with open(p, "w") as f:
             f.write(t)
 

@@ -1,6 +1,8 @@
 # /llm_harness/tests/tokens_commit_test.py
 """Token-commit test for llm_harness: tokens.json changes on nearly every paste, so on its own it is not committed after each script; it is committed together with another memory change and when a session ends."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-tokens-")
@@ -35,8 +37,8 @@ def run_full(*lines):
 
 
 def bump(n):
-    os.makedirs(os.path.join(WS, ".llm_harness"), exist_ok=True)
-    with open(os.path.join(WS, ".llm_harness", "tokens.json"), "w", newline="\n") as f:
+    os.makedirs(os.path.join(WS, MEMORY_DIR), exist_ok=True)
+    with open(os.path.join(WS, MEMORY_DIR, "tokens.json"), "w", newline="\n") as f:
         json.dump({"buckets": {"t@m": {"account": "t", "machine": "m", "tokens": n, "pastes": 1, "chars": n * 4, "last_tok": n, "last_chars": n * 4, "sessions": {}}}}, f, indent=1)
 
 
@@ -61,7 +63,7 @@ def main():
     bump(3)
     out = run("@SESSION_END")
     show = git("show", "--stat", "--format=%s", "HEAD")
-    check("ending a session commits it", git("status", "--porcelain", "--", ".llm_harness/tokens.json") == "" and "tokens.json" in show, show + out)
+    check("ending a session commits it", git("status", "--porcelain", "--", MEMORY_DIR + "/tokens.json") == "" and "tokens.json" in show, show + out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 

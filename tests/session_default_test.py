@@ -1,6 +1,8 @@
 # /llm_harness/tests/session_default_test.py
 """An auto-shell script with no @SESSION line continues the session its own host chat used last, so the once-per-prompt rules are not printed again; a script from another host chat takes no session. Temp project and home."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -18,7 +20,7 @@ def check(name, ok, out=""):
 def main():
     tw = tempfile.mkdtemp(prefix="harness-sessdefault-")
     subprocess.run(["git", "init", "-q"], cwd=tw)
-    os.makedirs(os.path.join(tw, ".llm_harness"))
+    os.makedirs(os.path.join(tw, MEMORY_DIR))
     with open(os.path.join(tw, "a.txt"), "w") as f:
         f.write("zz_marker\n")
 
