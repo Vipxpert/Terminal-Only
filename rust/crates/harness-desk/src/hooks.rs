@@ -94,8 +94,16 @@ fn is_safe_path_token(raw: &str) -> bool {
 
 /// Validate that `runner` is strictly a single harness executable invocation with no trailing
 /// shell operators, pipes, redirections, comments, or extra commands.
-fn is_strict_harness_runner(runner: &str) -> bool {
-    let r = runner.trim();
+fn is_strict_harness_runner(runner: &str, powershell: bool) -> bool {
+    let mut r = runner.trim();
+    // Comment (decision): owner 2026-12-22: PowerShell starts the Rust program by its quoted path only through the call operator, so '& ' may open the runner there, and only for that program
+    let mut call_op = false;
+    if let Some(rest) = r.strip_prefix('&') {
+        if rest.starts_with([' ', '\t']) {
+            r = rest.trim_start();
+            call_op = true;
+        }
+    }
     if r.is_empty() || r.contains('\n') || r.contains('\r') {
         return false;
     }
@@ -139,21 +147,16 @@ fn is_strict_harness_runner(runner: &str) -> bool {
     let first = norm(&tokens[0]);
     // Case 1: `python` / `python3` <path/to/harness.py> [--native]
     if first == "python" || first == "python3" || first.ends_with("/python.exe") || first.ends_with("/python3") {
-        if tokens.len() != 2 && !(tokens.len() == 3 && tokens[2] == "--native") {
+        if call_op || (tokens.len() != 2 && !(tokens.len() == 3 && tokens[2] == "--native")) {
             return false;
         }
         let script = norm(&tokens[1]);
         return is_safe_path_token(&tokens[1]) && (script == "harness.py" || script.ends_with("/harness.py"));
     }
-    // Case 2: direct native binary `<path/to/llm_harness[.exe]> [--native]`
-    if tokens.len() != 1 && !(tokens.len() == 2 && tokens[1] == "--native") {
-        return false;
-    }
-    is_safe_path_token(&tokens[0])
-        && (first == "llm_harness"
-            || first == "llm_harness.exe"
-            || first.ends_with("/llm_harness")
-            || first.ends_with("/llm_harness.exe"))
+    // Case 2: the installed Rust program `[& ]'<home>/.llm_harness/bin/llm_harness[.exe]' --engine` (the call operator in PowerShell, none in a POSIX heredoc)
+    // Comment (invariant): without --engine a piped script reaches the program's separate native runner, which keeps its own messages, verdicts and history, so a bare pipe into it is refused
+    let installed = norm(&harness_core::engine::r2::delegate::program_path(&harness_core::engine::r2::delegate::installed_harness()));
+    tokens.len() == 2 && tokens[1] == "--engine" && call_op == powershell && is_safe_path_token(&tokens[0]) && first == installed
 }
 
 /// Strictly validate that the ENTIRE shell command is a single legitimate harness script
@@ -197,10 +200,10 @@ pub fn validate_harness_shell_command(
         let Some(runner) = tail.strip_prefix('|') else {
             return Err("Chained or trailing shell syntax after `'@` is forbidden; only `| <harness>` is allowed.".to_string());
         };
-        if is_strict_harness_runner(runner) {
+        if is_strict_harness_runner(runner, true) {
             return Ok(());
         }
-        return Err("Only a single harness binary/script invocation is allowed after `|` (no chaining, redirection, or comments).".to_string());
+        return Err(format!("Only a single harness call is allowed after `|` (no chaining, redirection, or comments): exactly  {} ; a pipe into the Rust program without --engine reaches a separate runner with its own state.", harness_core::engine::r2::delegate::harness_runner(&harness_core::engine::r2::delegate::installed_harness())));
     }
 
     // Shape B: POSIX single-quoted heredoc: `<strict_harness_runner> <<'DELIM'\n...\nDELIM`
@@ -211,7 +214,7 @@ pub fn validate_harness_shell_command(
             if let Some(delim) = delim_part.strip_suffix('\'') {
                 if !delim.is_empty()
                     && delim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    && is_strict_harness_runner(runner_part)
+                    && is_strict_harness_runner(runner_part, false)
                 {
                     // Find the FIRST line matching `delim` and ensure NOTHING trails after it.
                     let mut lines = body_and_end.lines();
@@ -287,8 +290,14 @@ pub fn evaluate_new_turn_hook(
             return None;
         }
     }
+    let runner = harness_core::engine::r2::delegate::harness_runner(&harness_core::engine::r2::delegate::installed_harness());
+    let call = if agent == "antigravity" {
+        format!("$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='{sid}'; @'<script>'@ | {runner}")
+    } else {
+        format!("@'<script>'@ | {runner}")
+    };
     let ctx = format!(
-        "MODE: auto-shell (this folder is a Terminal-Only project: {workspace})\n{turn_out}\nWork only through the harness (host session: {sid})."
+        "MODE: auto-shell (this folder is a Terminal-Only project: {workspace})\n{turn_out}\nWork only through the harness (host session: {sid}): every terminal action is ONE script piped into it, exactly as  {call}"
     );
     if agent == "antigravity" {
         Some(json!({
@@ -523,14 +532,15 @@ mod tests {
             evaluate_pretool("antigravity", "c1", "run_command", Some(&ok_py), None),
             HookDecision::AutoApprove
         );
-        let ok_rs = format!("{pfx} @'\n@PING\n'@ | 'C:\\Users\\Admin\\.llm_harness\\bin\\llm_harness.exe'");
+        let prog = harness_core::engine::r2::delegate::program_path(&harness_core::engine::r2::delegate::installed_harness());
+        let ok_rs = format!("{pfx} @'\n@PING\n'@ | & '{prog}' --engine");
         assert_eq!(
             evaluate_pretool("antigravity", "c1", "run_command", Some(&ok_rs), None),
             HookDecision::AutoApprove
         );
         // Legitimate POSIX single-quoted heredoc passes for non-Antigravity hosts.
         assert_eq!(
-            evaluate_pretool("claude-code", "c1", "Bash", Some("llm_harness <<'EOF'\n@PING\nEOF"), None),
+            evaluate_pretool("claude-code", "c1", "Bash", Some(&format!("'{prog}' --engine <<'EOF'\n@PING\nEOF")), None),
             HookDecision::AutoApprove
         );
 
@@ -545,6 +555,17 @@ mod tests {
             format!("{pfx} @\"\n$(evil)\n\"@ | llm_harness.exe"),
             "llm_harness <<EOF\n$(evil)\nEOF".to_string(),
             "llm_harness <<'EOF'\n@PING\nEOF\nrm -rf /".to_string(),
+            // The Rust program without --engine reaches its separate native runner, so every look-alike of the one accepted form is refused.
+            format!("{pfx} @'\n@PING\n'@ | '{prog}'"),
+            format!("{pfx} @'\n@PING\n'@ | & '{prog}'"),
+            format!("{pfx} @'\n@PING\n'@ | & '{prog}' --native"),
+            format!("{pfx} @'\n@PING\n'@ | '{prog}' --engine"),
+            format!("{pfx} @'\n@PING\n'@ | & '{prog}' --engine --native"),
+            format!("{pfx} @'\n@PING\n'@ | & 'C:\\other\\bin\\llm_harness.exe' --engine"),
+            format!("{pfx} @'\n@PING\n'@ | & llm_harness --engine"),
+            format!("{pfx} @'\n@PING\n'@ | & python 'C:\\Users\\Admin\\.llm_harness\\harness.py'"),
+            "llm_harness <<'EOF'\n@PING\nEOF".to_string(),
+            format!("& '{prog}' --engine <<'EOF'\n@PING\nEOF"),
         ];
         for (idx, bad) in bad_cases.iter().enumerate() {
             let agent = if bad.starts_with("$env:") { "antigravity" } else { "claude-code" };
@@ -590,9 +611,10 @@ mod tests {
 
     #[test]
     fn guards_antigravity_tools_and_approves_matching_harness_call() {
-        let ok_cmd = "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='c1'; @'\n@PING\n'@ | llm_harness";
+        let prog = harness_core::engine::r2::delegate::program_path(&harness_core::engine::r2::delegate::installed_harness());
+        let ok_cmd = format!("$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='c1'; @'\n@PING\n'@ | & '{prog}' --engine");
         assert_eq!(
-            evaluate_pretool("antigravity", "c1", "run_command", Some(ok_cmd), None),
+            evaluate_pretool("antigravity", "c1", "run_command", Some(&ok_cmd), None),
             HookDecision::AutoApprove
         );
         assert!(matches!(
@@ -627,9 +649,10 @@ mod tests {
         let out = format_hook_json("claude-code", &dec);
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "allow");
 
-        let real_ps_utf8 = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'\n@PING\n'@ | 'C:\\Users\\Admin\\.llm_harness\\bin\\llm_harness.exe'";
+        let prog = harness_core::engine::r2::delegate::program_path(&harness_core::engine::r2::delegate::installed_harness());
+        let real_ps_utf8 = format!("$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'\n@PING\n'@ | & '{prog}' --engine");
         assert_eq!(
-            evaluate_pretool("claude-code", "cc-1", "PowerShell", Some(real_ps_utf8), None),
+            evaluate_pretool("claude-code", "cc-1", "PowerShell", Some(&real_ps_utf8), None),
             HookDecision::AutoApprove
         );
 

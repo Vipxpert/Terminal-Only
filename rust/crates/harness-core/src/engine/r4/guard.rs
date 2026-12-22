@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/guard.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/guard.rs
 //! harness.py L22172-22270: the update guard run before an update's pull, and the workspace line's mode label.
 
 use super::mode::{_harness_default_branch, clone_role, is_harness_clone, CLONE_ROLE};
@@ -35,7 +35,7 @@ fn yes(a: &str) -> bool {
 
 /// --update-guard <harness folder>: run by run.cmd and run.sh right before an update's pull. First checks whether the checkout was left on a non-default branch (an empty/merged leftover branch is switched back to the default branch automatically; one with unmerged commits asks before switching and one with uncommitted changes skips the update instead of pulling the wrong branch). Then, in a user's clone of the harness (clone_role) with commits or changes to tracked files of its own, lists them and asks whether to set them aside on a backup branch (knowledge files copied to the knowledge inbox first, so they stay searchable) and take the update. Exit 0 to pull, 3 to skip the update.
 pub fn update_guard_cli() -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--update-guard").collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).filter(|a| a != "--update-guard").collect();
     if args.len() != 1 || !std::path::Path::new(&args[0]).is_dir() {
         return 0;
     }

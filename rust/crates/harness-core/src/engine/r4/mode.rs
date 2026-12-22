@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/mode.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/mode.rs
 //! harness.py L21995-22168: inspect mode, where harness state lives (set_mode, a worktree's .git file), and how a checkout of the harness's own repository is treated (clone role).
 
 use super::stubs::{home_dir, print};
@@ -58,7 +58,7 @@ pub fn apply_inspect() {
 
 /// --inspect on|off <folder>: the user's own switch, kept on this machine outside every project; no directive reaches it.
 pub fn inspect_cli() {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--inspect").collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).filter(|a| a != "--inspect").collect();
     if args.len() != 2 || !["on", "off"].contains(&args[0].to_lowercase().as_str()) || !Path::new(&expanduser(&args[1])).is_dir() {
         print("usage: harness.py --inspect on|off <existing project folder>");
         return;
@@ -204,7 +204,7 @@ pub fn apply_clone_role() {
 /// --role contributor|user|auto <harness folder>: the user's own switch for how the harness treats a checkout of its repository on this machine (clone_role); auto goes back to detection.
 pub fn role_cli() -> i32 {
     // Comment (workaround): sent from a chat as '@DESK --role contributor <folder>' (2026-12-13), the desk added its own options to the command line, so taking every other word gave a usage error; the two words after --role are its arguments
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().collect();
     let i = argv.iter().position(|a| a == "--role").unwrap_or(argv.len());
     let args: Vec<String> = argv.iter().skip(i + 1).take(2).cloned().collect();
     if args.len() != 2 || !["contributor", "user", "auto"].contains(&args[0].to_lowercase().as_str()) || !Path::new(&expanduser(&args[1])).is_dir() {

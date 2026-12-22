@@ -72,7 +72,7 @@ pub fn git_pick_directive(p: &Value, pk: &Value) -> bool {
 
 /// User's command, which the desk runs on y: harness.py --workspace <folder> --pick <branch> <commit> [<commit> ...].
 pub fn pick_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--pick").unwrap_or_else(|| panic!("ValueError: '--pick' is not in list"));
     let rest: Vec<String> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect();
     let err = enter_workspace(arg_value("--workspace").as_deref());

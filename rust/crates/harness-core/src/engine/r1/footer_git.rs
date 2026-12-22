@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/footer_git.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/footer_git.rs
 //! harness.py L2602-2780: what the upstream has that this checkout lacks, the trust checkpoint's upstream, the footer
 //! rule registry (FOOTER_RULES, foot_memo, footer_rule, footer_rules_print) with the git footer rules, and messages the
 //! user types at the terminal for a chat (tell_chat, tell_cli).
@@ -263,7 +263,7 @@ pub fn tell_chat(session: &str, text: &str) -> bool {
 
 /// User-only command: harness.py --workspace <folder> --tell <session> "<message>".
 pub fn tell_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--tell").unwrap_or_else(|| panic!("ValueError: '--tell' is not in list"));
     let sess = args.get(i + 1).cloned().unwrap_or_default();
     let text = args.get(i + 2).cloned().unwrap_or_default();

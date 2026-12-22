@@ -8,8 +8,24 @@ import * as fs from "node:fs";
 
 const PYTHON = process.env.LLM_HARNESS_PYTHON || "python";
 const HARNESS = process.env.LLM_HARNESS_PATH || path.join(os.homedir(), ".llm_harness", "harness.py");
+const PROGRAM = path.join(path.dirname(HARNESS), "bin", process.platform === "win32" ? "llm_harness.exe" : "llm_harness");
+
+// Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside harness.py, default python
+function engineSwitch(): string {
+  const want = (process.env.LLM_HARNESS_ENGINE || "").trim().toLowerCase();
+  if (want) return want;
+  try {
+    return fs.readFileSync(path.join(path.dirname(HARNESS), "engine.txt"), "utf8").trim().toLowerCase() || "python";
+  } catch {
+    return "python";
+  }
+}
+
 // Comment (constraint): the shell allow rule matches the exact command string, written with forward slashes, so the command the AI is told to use is built the same way
-const HARNESS_CMD = PYTHON + " '" + HARNESS.replace(/\\/g, "/") + "'";
+// Comment (decision): owner 2026-12-22: once the Rust program is installed and switched on, the call names it with --engine, since harness.py is only a launcher for it; without --engine a piped script reaches its separate native runner, with its own state
+const HARNESS_CMD = engineSwitch() === "rust" && fs.existsSync(PROGRAM)
+  ? "& '" + PROGRAM.replace(/\\/g, "/") + "' --engine"
+  : PYTHON + " '" + HARNESS.replace(/\\/g, "/") + "'";
 
 function runTurn(cwd: string, sessionID: string, messageID: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -83,13 +99,22 @@ function harnessCallProblem(cmd: string): string {
   // Comment (invariant): Windows caps a whole command line at 32,767 characters (each double quote escaped, so it counts twice); a longer call fails in the spawn after this check, so it is refused here with the way out, as the Claude Code hook does
   const capped = cmd.length + (cmd.match(/"/g) || []).length;
   if (process.platform === "win32" && capped > 32767 - 1000) return "the script is " + cmd.length + " characters, too long for one Windows command line: split it into scripts sent one after another, each under about 30,000 characters; their edits apply in order, and only the last needs the @RUN checks and the @GIT_COMMIT";
-  const m = /^\s*@'\r?\n([\s\S]*?)\r?\n'@[ \t]*\|[ \t]*(\S+)[ \t]+'([^'\r\n]+)'\s*$/.exec(cmd);
+  const m = /^\s*@'\r?\n([\s\S]*?)\r?\n'@[ \t]*\|[ \t]*([^\r\n]*?)\s*$/.exec(cmd);
   if (!m) return "the command is not one here-string piped into the harness";
-  const body = m[1], exe = m[2], target = m[3];
+  const body = m[1], runner = m[2];
   // Comment (invariant): a line starting with '@ ends a PowerShell here-string early, and whatever follows would run as a second command
   if (body.split("\n").some((l) => l.replace(/\r$/, "").startsWith("'@"))) return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write @@HSEND@@ at that line's start: the harness turns it back into '@)";
-  if (["python", "python3"].indexOf(exe.toLowerCase()) < 0) return "Python must be named python (found on the PATH), not given by path";
-  if (path.resolve(target).toLowerCase() !== path.resolve(HARNESS).toLowerCase()) return "that is not the installed harness";
+  // Comment (decision): owner 2026-12-22: exactly two forms follow the pipe: the installed Rust program with --engine as its one argument, and python with the installed harness.py, which stays accepted for good
+  const rs = /^&[ \t]+'([^'\r\n]+)'[ \t]+--engine$/.exec(runner);
+  if (rs) {
+    if (path.resolve(rs[1]).toLowerCase() !== path.resolve(PROGRAM).toLowerCase()) return "that is not the installed harness program";
+  } else {
+    if (/llm_harness(\.exe)?'?(?:[ \t]|$)/i.test(runner)) return "the Rust program takes a script only as  & '<its installed path>' --engine  (a pipe into it without --engine reaches a separate runner that keeps its own state)";
+    const py = /^(\S+)[ \t]+'([^'\r\n]+)'$/.exec(runner);
+    if (!py) return "the command is not one here-string piped into the harness";
+    if (["python", "python3"].indexOf(py[1].toLowerCase()) < 0) return "Python must be named python (found on the PATH), not given by path";
+    if (path.resolve(py[2]).toLowerCase() !== path.resolve(HARNESS).toLowerCase()) return "that is not the installed harness";
+  }
   // Comment (invariant): mirror harness.py's agent_mode session-op block at the plugin boundary so blocked directives fail fast before spawning Python
   const blocked = body.match(/^[ \t]*@(?:SESSIONS|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE)\b/m);
   if (blocked) return "session directive " + blocked[0].trim() + " is not allowed in auto-shell mode";

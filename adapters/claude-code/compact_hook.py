@@ -4,6 +4,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
+from host_payload import call_form
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -35,7 +36,7 @@ def main():
         sys.stderr.write("llm_harness: the compaction could not be recorded, so ask the chat to send @L1_REFRESH: %s\n" % out[-300:])
     context = ("MODE: auto-shell (this folder is a Terminal-Only project: %s)\n"
                "This chat's context was just compacted, so the standing rules from earlier may be gone: the next harness run prints them in full again; read them before acting.\n"
-               "Work only through the harness: every terminal action is ONE script piped into it, exactly as  @'<script>'@ | python '%s'  (the only command allowed); every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one; and answer the user in plain prose." % (root, harness))
+               "Work only through the harness: every terminal action is ONE script piped into it, exactly as  %s  (the only command allowed); every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one; and answer the user in plain prose." % (root, call_form(AGENT, sid, harness)))
     json.dump({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, sys.stdout)
     return 0
 

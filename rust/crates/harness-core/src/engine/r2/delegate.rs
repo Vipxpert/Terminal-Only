@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/delegate.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/delegate.rs
 // harness.py 9330-9437: @DELEGATE / @RETURN, NEW_UNCLAIMED, the shell a printed script is written for, a new chat's first script, and the swarm's cap and worker prompt.
 
 use super::events::*;
@@ -167,6 +167,37 @@ fn expanduser_home() -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// The harness.py chats pipe their scripts into: LLM_HARNESS_PATH, else ~/.llm_harness/harness.py.
+pub fn installed_harness() -> String {
+    std::env::var("LLM_HARNESS_PATH").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| join(&[&expanduser_home(), ".llm_harness", "harness.py"]))
+}
+
+/// Where the installed Rust program sits beside that harness.py (bin/llm_harness, .exe on Windows), whether or not it is there.
+pub fn program_path(harness: &str) -> String {
+    let dir = std::path::Path::new(harness).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    dir.join("bin").join(if cfg!(windows) { "llm_harness.exe" } else { "llm_harness" }).to_string_lossy().into_owned()
+}
+
+/// The installed Rust program when it is there and the engine switch says rust, else None.
+// Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside harness.py, default python, so a user's '--engine python' sends chats back to the python call too
+pub fn rust_program(harness: &str) -> Option<String> {
+    let dir = std::path::Path::new(harness).parent()?.to_path_buf();
+    let want = std::env::var("LLM_HARNESS_ENGINE").ok().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
+        .or_else(|| std::fs::read_to_string(dir.join("engine.txt")).ok().map(|s| s.trim().to_lowercase()))
+        .unwrap_or_default();
+    let exe = program_path(harness);
+    (want == "rust" && std::path::Path::new(&exe).is_file()).then_some(exe)
+}
+
+/// What follows the pipe in a chat's harness call: the installed Rust program with --engine, else python and harness.py.
+// Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is required, since a script piped into it without that word reaches its separate native runner, with its own messages, verdicts and history
+pub fn harness_runner(harness: &str) -> String {
+    match rust_program(harness) {
+        Some(exe) => format!("& '{exe}' --engine"),
+        None => format!("python '{harness}'"),
+    }
+}
+
 /// The first script a new chat sends to take an UNCLAIMED session, wrapped the way the syntax card wraps one for this shell.
 pub fn first_script(shell: Option<&str>, session: &str, aim: &str, workspace: &str) -> String {
     let shell = shell.filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| if cfg!(windows) { "powershell".into() } else { "bash".into() }).to_lowercase();
@@ -174,10 +205,9 @@ pub fn first_script(shell: Option<&str>, session: &str, aim: &str, workspace: &s
     let mut lines: Vec<String> = vec![];
     if shell == "bare" {
         // Comment (decision): a split's script carries the $OutputEncoding prefix and a "$HOME" path for a person pasting it, but a worker's guard admits only the bare call to the installed harness, so the first real watched worker (watch1, 2026-12-09) had its first script refused once; a Windows worker gets this form
-        let harness = std::env::var("LLM_HARNESS_PATH").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| join(&[&expanduser_home(), ".llm_harness", "harness.py"]));
         lines.push("@'".to_string());
         lines.extend(body);
-        lines.push(format!("'@ | python '{harness}'"));
+        lines.push(format!("'@ | {}", harness_runner(&installed_harness())));
         return lines.join("\n");
     }
     let call = harness_call(&shell);

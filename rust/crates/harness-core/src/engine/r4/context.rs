@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/context.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/context.rs
 //! harness.py L20978-21110: Terminal-Only's adaptive context as layered skills (workflow_commands.txt as the core skill, the knowledge library and the project's skills) and the --context-export command.
 
 use super::layered::{layer_brief_rule, layer_skill_check, py_str, LAYER_AUDIENCES};
@@ -205,7 +205,7 @@ pub const LAYERED_SKILL_FILE: &str = "layers.json";
 
 /// A terminal command that works on a project's own files (its skills) runs in the folder '--workspace <folder>' names, when given.
 pub fn cli_workspace_dir() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     if let Some(i) = a.iter().position(|x| x == "--workspace") {
         if let Some(dir) = a.get(i + 1).filter(|d| std::path::Path::new(d).is_dir()) {
             let _ = std::env::set_current_dir(std::path::absolute(dir).unwrap_or_else(|_| dir.into()));

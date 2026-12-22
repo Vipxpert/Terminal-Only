@@ -296,7 +296,7 @@ pub fn confirm_verdict_cli() {
         print("  [REFUSED] --confirm-verdict is the user's own mark, typed at their terminal; a chat cannot set it. Nothing changed.");
         return;
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let Some(i) = args.iter().position(|a| a == "--confirm-verdict") else { return };
     let target = args.get(i + 1).cloned().unwrap_or_default().replace('\\', "/").trim_matches('/').to_string();
     let who = args.get(i + 2).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
