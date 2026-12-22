@@ -50,6 +50,8 @@ pub fn hand_over_work(reg: &mut Value, me: &str, arg: &str) {
         problem = "the form is @DELEGATE <session> | <paths> | <task>".into();
     } else if truthy(vget(&reg[to.as_str()], "brake")) {
         problem = format!("session {to} is braked and cannot take work on");
+    } else if let Some(why) = crate::engine::r3::duty_claim_problem(&to, &reg[to.as_str()]) {
+        problem = why;
     } else {
         let allowed = session_write_limit(&reg[to.as_str()], Some(reg), Some(&to));
         let out = outside_paths(&paths, allowed.as_deref());

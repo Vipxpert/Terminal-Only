@@ -54,6 +54,8 @@ pub mod roles;
 pub use roles::*;
 pub mod roledirs;
 pub use roledirs::*;
+pub mod duty;
+pub use duty::*;
 pub mod mergeclip;
 pub use mergeclip::*;
 pub mod focus;

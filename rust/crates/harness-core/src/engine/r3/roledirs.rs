@@ -35,6 +35,12 @@ fn set_role(rec: &mut Value, want: &str, role_set: &Value, worker_limit: &Option
         ("lens", lens.as_ref().map(|l| json!(l.0))),
     ];
     let o = rec.as_object_mut().unwrap();
+    // Comment (decision): a role given anew starts open, whatever the last one ended as; plain privileges leave the role's name as it is
+    o.remove("duty");
+    if let Some(l) = lens {
+        o.insert("job".into(), json!(l.0));
+        o.remove("job_hint");
+    }
     for (k, v) in items {
         match v {
             Some(v) => {
@@ -85,8 +91,13 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
             reg[&me] = json!({});
         }
         let rec = reg[&me].clone();
-        let cur = if truthy(vget(&rec, "role")) || truthy(vget(&rec, "roles")) { Some(session_roles(&rec, None, None)) } else { None };
-        if cur.as_ref().map(|c| json!(c) == role_set).unwrap_or(false) && rec["worker_limit"] == json!(worker_limit) && truthy(vget(&rec, "advisor_watch")) == watch_only && vtext(vget(&rec, "advisor_domain")) == adv_domain {
+        let closed = duty_closed(&rec);
+        let cur = if closed || truthy(vget(&rec, "role")) || truthy(vget(&rec, "roles")) { Some(session_roles(&rec, None, None)) } else { None };
+        let same = !closed && cur.as_ref().map(|c| json!(c) == role_set).unwrap_or(false) && rec["worker_limit"] == json!(worker_limit) && truthy(vget(&rec, "advisor_watch")) == watch_only && vtext(vget(&rec, "advisor_domain")) == adv_domain;
+        let (job, new_job) = (vtext(vget(&rec, "job")), lens.as_ref().map(|l| l.0.clone()).unwrap_or_default());
+        // Comment (decision): a session with no role yet may name one that keeps its privileges; any other change of a picked role stays the user's
+        let first_job = same && job.is_empty() && !new_job.is_empty();
+        if same && (new_job.is_empty() || new_job == job) {
             println!("  [ROLE] {me} already holds [{rs_label}]; nothing changed");
             return Ok(());
         }
@@ -100,7 +111,7 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
             println!("  [ROLE REFUSED] {pb}. Nothing changed.");
             return Ok(());
         }
-        if let Some(c) = &cur {
+        if let Some(c) = cur.as_ref().filter(|_| !first_job) {
             let cl = c.join("+");
             // Comment (decision): owner 2026-12-16 (N015/N031): in manual chat (not agent_mode), confirm role changes directly at the user's terminal with ask_console instead of forcing @DESK --session-role (which is auto-shell only)
             if !agent_mode() {

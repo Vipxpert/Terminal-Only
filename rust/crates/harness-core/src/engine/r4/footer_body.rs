@@ -171,7 +171,7 @@ pub fn print_footer_body(state: Option<&Value>) {
     let without: HashSet<String> = if my_roles.iter().any(|r| r == "worker") { HashSet::new() } else { my_roles.iter().flat_map(|r| role_without(r, &roles)).collect() };
     rules.retain(|(t, _)| !without.contains(&t.to_lowercase()));
     if let Some(rec) = my.as_ref().filter(|_| !roles.is_empty()) {
-        rules.push(("[L1-Role]".into(), role_rule(rec, &roles, Some(&all_reg), me.as_deref())));
+        rules.push(("[L1-Role]".into(), role_rule(rec, &roles, Some(&all_reg), me.as_deref()) + &crate::engine::r3::duty_rule(rec, &crate::engine::r3::l1_duties(Some(&rules_text)))));
     }
     rules.extend(expanded_rules(Some(&rules_text)));
     match quietly(layered_skill_rules) {

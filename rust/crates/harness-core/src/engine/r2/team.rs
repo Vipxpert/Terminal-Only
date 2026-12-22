@@ -336,6 +336,10 @@ pub fn member_facts(member: &Value, rec: &mut Value) {
     let (job, skills) = (vtext(vget(member, "role")), strs(vget(member, "skills")));
     if !job.is_empty() {
         rec["job"] = json!(job);
+        if let Some(o) = rec.as_object_mut() {
+            o.remove("duty");
+            o.remove("job_hint");
+        }
     }
     if !skills.is_empty() {
         rec["skills"] = json!(skills);

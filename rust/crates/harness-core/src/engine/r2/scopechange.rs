@@ -261,6 +261,11 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 println!("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.");
                 return Ok(());
             }
+            if let Some(why) = crate::engine::r3::duty_claim_problem(&me, &rec) {
+                p["scope_refused"] = json!(true);
+                println!("  [REFUSED] {why}. Scopes are unchanged, and no file change in this script was applied.");
+                return Ok(());
+            }
             // Comment (decision): pure advisor and pure leader hold no write scope (allowed == []); narrowed worker presets (ba/architect docs/, qa tests/ & docs/) limit worker_scope to those folders
             let allowed = session_write_limit(&rec, Some(&reg), Some(&me));
             let code = outside_paths(&paths, allowed.as_deref());

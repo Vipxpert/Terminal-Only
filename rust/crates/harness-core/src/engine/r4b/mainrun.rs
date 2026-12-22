@@ -851,6 +851,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "role") && t(&p, "scope_end") {
         role_directive(&p)?;
     }
+    // Comment (order): @DUTY checks for uncommitted work, so it runs after this script's own commits, as @SCOPE_END does
+    if t(&p, "duty") {
+        crate::engine::r3::duty_directive(&p)?;
+    }
     if let Some(w) = &watched {
         report_scope_changes(w);
     }

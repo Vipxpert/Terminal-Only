@@ -408,6 +408,14 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     if truthy(vget(p, "session_aim")) {
         rec["aim"] = p["session_aim"].clone();
     }
+    match crate::engine::r3::job_hint(&sess, &vtext(vget(&rec, "aim"))).filter(|_| !truthy(vget(&rec, "job"))) {
+        Some(h) => rec["job_hint"] = json!(h),
+        None => {
+            if let Some(o) = rec.as_object_mut() {
+                o.remove("job_hint");
+            }
+        }
+    }
     if !vget(p, "session_tags").is_null() {
         let tags_aim = vget(&rec, "tags_aim");
         let behind = truthy(vget(&rec, "tags")) && !(tags_aim.is_null() || tags_aim == vget(&rec, "aim"));
