@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskproxy.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskproxy.rs
 // harness.py 9906-10164: waiting on the desk, tab liveness and its beat, the Antigravity proxy (requests a sandboxed trusted chat sends to its desk tab), claims, hidden Windows Terminal processes, and a queued command item.
 
 use super::desk::*;
@@ -27,7 +27,8 @@ fn obj_or_empty(v: Value) -> Value {
 pub fn desk_wait(item: &Value, secs: f64, ws: Option<&str>) -> Option<Value> {
     // Comment (decision): the owner closed the tab while a '@DESK --trust' waited in it (2026-12-13), and the item sat unseen until the chat sent it again; a tab closed while something waits for an answer now comes back within a few seconds
     let end = now() + secs;
-    let claim_end = end + f64::min(60.0, f64::max(10.0, secs));
+    // Comment (decision): an approved install outlived the extra minute this gave, so the chat heard 'not answered yet' and told the user their y had done nothing (2026-12-22); a run that is going is waited for until it ends, an hour at most
+    let claim_end = end + 3600.0;
     let mut look = now() + 2.0;
     loop {
         let r = load_json(Path::new(&desk_result_path(item)), Value::Null);

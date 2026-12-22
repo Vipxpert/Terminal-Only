@@ -183,7 +183,7 @@ pub fn desk_act(item: &Value, key: &str, stdout_piped: bool, choice: Option<&str
         if let Some(ch) = choice.filter(|c| !c.is_empty()) {
             // Comment (decision): a review answered with one key in the tab gets that key as its first answer; its later questions still come from the console
             env.insert("LLM_HARNESS_REVIEW_CHOICE".into(), ch.into());
-            env.insert("LLM_HARNESS_RUN_LABEL".into(), format!("the chat's script {} ({}), answered with {} in its desk tab", py_str(vget(item, "id")), strs(argv).join(" "), ch));
+            env.insert("LLM_HARNESS_RUN_LABEL".into(), format!("the chat's script {} ({}), answered with {} {}", py_str(vget(item, "id")), strs(argv).join(" "), ch, if vget(item, "answered").as_str() == Some(super::deskweb::WEB_ANSWER) { super::deskweb::WEB_ANSWER } else { "in its desk tab" }));
         }
         // Comment (decision): a run that leaves the tab's full screen and hands the console over froze in the owner's tab (2026-12-10), so scripts and one-key review answers run with their output captured (stdout=PIPE) and shown inside the tab; only a harness command with questions of its own gets the console, unbuffered so its prompts show
         env.insert("PYTHONUNBUFFERED".into(), "1".into());

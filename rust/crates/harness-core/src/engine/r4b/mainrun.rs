@@ -72,6 +72,8 @@ pub fn main() -> i32 {
     // Comment (order): a run that stopped on an error after its commit still owes the user the review
     crate::engine::r2::deskopen::desk_review_flush();
     match done {
+        // Comment (decision): a merge refused after the user's y was reported as 'ran, exit 0' (2026-12-22); a chat's own run keeps exit 0, since its host would take another code for a broken tool, but an approved one reports the failed step
+        Ok(0) if env("LLM_HARNESS_DESK_APPROVED").map_or(false, |v| !v.is_empty()) && !FAIL_KINDS.lock().unwrap().is_empty() => 1,
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
@@ -93,6 +95,13 @@ pub fn install_step_cli(rest: &[String]) -> i32 {
             None => 0,
         },
         "changes" => i32::from(!crate::engine::r4b::install::install_changes(&arg(1), &arg(2)).is_empty()),
+        "record" => {
+            for l in crate::engine::r4b::install::install_record(&arg(1), &crate::engine::r4b::install::installed_from_path()) {
+                println!("{l}");
+            }
+            0
+        }
+        "same-source" => i32::from(!crate::engine::r4b::install::install_same_source(&arg(1), &crate::engine::r4b::install::installed_from_path())),
         "merge-tokens" => match crate::engine::r4b::merges::merge_tokens_text(&read(&arg(1)), &read(&arg(2)), &read(&arg(3))) {
             Ok(out) => i32::from(std::fs::write(arg(3), out).is_err()),
             Err(_) => 1,
@@ -108,7 +117,7 @@ pub fn install_step_cli(rest: &[String]) -> i32 {
             0
         }
         other => {
-            println!("usage: --install-step refusal <src> | changes <src> <target> | merge-tokens <base> <local> <target> | setup-extras | ensure-git (got '{other}')");
+            println!("usage: --install-step refusal <src> | changes <src> <target> | record <src> | same-source <src> | merge-tokens <base> <local> <target> | setup-extras | ensure-git (got '{other}')");
             2
         }
     }
@@ -118,6 +127,10 @@ fn main_run() -> Result<i32, String> {
     // Comment (workaround): Python switched stdout and stderr to UTF-8 with replacement; Rust writes UTF-8 already
     let argv = sys_argv();
     let shell = arg_value("--shell").unwrap_or_else(|| if cfg!(windows) { "powershell".into() } else { "bash".into() }).to_lowercase();
+    // Comment (order): before the capture below, since the page's server reads this output as JSON
+    if let Some(i) = argv.iter().position(|a| a == "--desk-web") {
+        return Ok(crate::engine::r2::deskweb::desk_web_cli(&arg_value("--workspace").unwrap_or_default(), &argv[i + 1..]));
+    }
     let stdin_tty = std::io::stdin().is_terminal();
     // Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if !(has(&argv, "--menu") || has(&argv, "--launch")) && (has(&argv, "--workspace") || has(&argv, "--shell") || !stdin_tty) {
@@ -409,7 +422,18 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
     let team_approve = crate::engine::r2::team::team_has_approve(&p);
-    if agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p))) && desk_send(&mut p, &raw_txt) {
+    let for_desk = agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
+    if for_desk && t(&p, "git") {
+        name_session(&p);
+        let gits = arr(&p, "git");
+        let settles = t(&p, "ops") || gits.iter().any(|op| vget(op, "kind").as_str() == Some("commit"));
+        let why = crate::engine::r1::git_accounts::doomed_repo_op(&gits, settles);
+        if !why.is_empty() {
+            println!("  [REFUSED] {why}. The user was not asked, since this would be refused after their y too, and nothing of this script ran.");
+            return footer(&state);
+        }
+    }
+    if for_desk && desk_send(&mut p, &raw_txt) {
         return footer(&state);
     }
     if agent_mode() && t(&p, "desk") {

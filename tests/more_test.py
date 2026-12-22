@@ -45,6 +45,7 @@ check("with nothing left, @MORE says so", "nothing waits" in run("@MORE"))
 run("@PROBE /big.txt | Lines | all")
 o = run("@LIST_DIR /")
 check("a run that does not send @MORE is told that cut results still wait", "=== UNREAD:" in o, o[:400])
+check("the same amount waiting is not announced again", "=== UNREAD:" not in run("@LIST_DIR /"))
 run("@PROBE /big.txt | Lines | 1-450")
 pages = []
 for _ in range(12):

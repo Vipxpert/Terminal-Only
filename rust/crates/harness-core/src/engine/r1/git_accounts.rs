@@ -1,9 +1,10 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/git_accounts.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/git_accounts.rs
 //! harness.py L2416-2600 (Stage: Git, guards and accounts): repo_guard, branch bases and names, and the signed-in git
 //! accounts (Git Credential Manager, the Windows credential list, the GitHub CLI) for pinning one per project.
 
 use super::checks::run_tool;
 use super::consts::*;
+use super::footer_git::checkpoint_upstream;
 use super::git::{git_blockers, run_git, upstream_ref, ACTIVE_S};
 use super::io::{load_json, save_json};
 use super::payload::truthy;
@@ -36,6 +37,30 @@ fn dedup(v: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
+/// Why a script's pull or merge is refused whoever runs it, checked before the user is asked for a y; '' when it may go. settles: the script itself changes or commits files, so the clean check waits for its run.
+// Comment (decision): the user pressed y twice for a merge and a pull that could only be refused (2026-12-22); what the harness knows before the question is said to the chat instead
+pub fn doomed_repo_op(git: &[Value], settles: bool) -> String {
+    for op in git {
+        let kind = op.get("kind").and_then(Value::as_str).unwrap_or("");
+        let arg = op.get("arg").and_then(Value::as_str).unwrap_or("").trim();
+        if !["pull", "merge"].contains(&kind) || arg.starts_with("--") {
+            continue;
+        }
+        let why = repo_guard(if kind == "merge" { "merging" } else { "pulling" }, !settles, true);
+        if !why.is_empty() {
+            return why;
+        }
+        if kind == "pull" {
+            if let (Some(_), Some(up)) = checkpoint_upstream() {
+                if run_git(&["merge-tree", "--write-tree", "HEAD", &up]).0 == 1 {
+                    return format!("{} conflicts with this branch, and a pull on a trust checkpoint never leaves a conflict to resolve; send @DESK with '@GIT_MERGE {}' instead, which stops at the conflict so you can fix it with @HUNK and finish with '@GIT_MERGE --continue'", up, up);
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 /// The shared safety checks for operations that affect a whole checkout: no unfinished git operation, no local changes, no other active chat in this folder. '' when it is safe.
 pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
     let blockers = git_blockers();
@@ -64,13 +89,15 @@ pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
         let t = now();
         let cs = CURRENT_SESSION.lock().unwrap().clone();
         // Comment (decision): a session lent to the current chat is paused while borrowed, so it must not block the borrower's repo ops (pull/merge/branch)
+        // Comment (decision): a merge the user had approved was refused for 15 minutes after the other chat had committed, pushed and released its files (2026-12-22): a pull or merge only waits for a chat that holds files (the clean check above covers uncommitted ones), while a branch switch still waits for one that only reads
+        let reading_counts = what.starts_with("switching");
         let reg = load_json(&sessions_path(), json!({}));
         let mut busy: Vec<String> = reg.as_object().map_or(Vec::new(), |m| {
             m.iter()
                 .filter(|(nm, rec)| {
                     Some(nm.as_str()) != cs.as_deref()
                         && rec.get("lent").filter(|l| truthy(l)).and_then(|l| l.get("to")).and_then(Value::as_str) != cs.as_deref()
-                        && (rec.get("scope").map_or(false, truthy) || t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) < ACTIVE_S as f64)
+                        && (rec.get("scope").map_or(false, truthy) || (reading_counts && t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) < ACTIVE_S as f64))
                 })
                 .map(|(nm, _)| nm.clone())
                 .collect()

@@ -419,7 +419,12 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         }
     }
     let out = String::from_utf8_lossy(&raw).into_owned();
-    let lines: Vec<String> = if out.trim().is_empty() { Vec::new() } else { norm_nl(&out).trim_end_matches('\n').split('\n').map(String::from).collect() };
+    let mut lines: Vec<String> = if out.trim().is_empty() { Vec::new() } else { norm_nl(&out).trim_end_matches('\n').split('\n').map(String::from).collect() };
+    let all = lines.len();
+    lines.retain(|l| !EOL_WARNING.is_match(l));
+    if lines.len() < all {
+        lines.push(format!("({} git line-ending warning(s) left out)", all - lines.len()));
+    }
     let shown: Vec<String> = if lines.len() > RUN_HEAD + RUN_TAIL {
         let mut s = lines[..RUN_HEAD].to_vec();
         s.push(format!("  ... {} lines omitted (to read them, send the command again with its output in a project file and @PROBE that file) ...", lines.len() - RUN_HEAD - RUN_TAIL));
@@ -460,6 +465,9 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
 
 // Comment (decision): these describe one harness run (the desk's colour, the chat it ran for, its label, a review's key), not the user's setup; a test suite started by a @RUN from the desk inherited them, printed in colour and took itself for a desk run, so five checks failed that pass at a plain terminal (2026-12-15)
 pub const RUN_OWN_ENV: &[&str] = &["LLM_HARNESS_COLOR", "LLM_HARNESS_DESK_SESSION", "LLM_HARNESS_RUN_LABEL", "LLM_HARNESS_CONSOLE_RUN", "LLM_HARNESS_DESK_HOST", "LLM_HARNESS_REVIEW_CHOICE", "LLM_HARNESS_NO_COPY", "LLM_HARNESS_DESK_PARENT", "LLM_HARNESS_NO_RECORD", "LLM_HARNESS_DESK_APPROVED"];
+
+// Comment (decision): git prints one such line per file on a Windows checkout, and they pushed the real output of a diff or a test past the cut (2026-12-22)
+static EOL_WARNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^warning: in the working copy of '.*', (?:CRLF|LF) will be replaced by (?:CRLF|LF) the next time Git touches it$").unwrap());
 
 // Comment: harness.py L7313 (r2); bash runs find the cargo a user installed with rustup
 pub const RUN_PATH_PREFIX: &str = "PATH=\"$HOME/.cargo/bin:$PATH\"; ";

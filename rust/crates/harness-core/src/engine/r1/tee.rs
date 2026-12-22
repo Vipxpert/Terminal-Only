@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tee.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/tee.rs
 //! harness.py L6505-6632: OutputTee (copies a run's output for replays, holds it and pages it under the host's output limit), OUTPUT_BUDGET and HOLD_MAX_S.
 
 use super::io::{load_json, save_json};
@@ -48,7 +48,10 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     let (mut shown, more) = if force { (shown, None) } else { cut_results(&shown, Some(budget)) };
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
     let pending = if force { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
-    if !pending.is_empty() && !shown.contains("\n=== MORE (") {
+    // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
+    let waits = pending.chars().count() as u64;
+    let tell = !pending.is_empty() && !shown.contains("\n=== MORE (") && data.get("told").and_then(Value::as_u64) != Some(waits);
+    if tell {
         let first = shown.find('\n').map_or(0, |i| i + 1);
         shown = format!("{}=== UNREAD: {} characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n{}", &shown[..first], pending.chars().count(), &shown[first..]);
     }
@@ -59,7 +62,10 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
             rest = late + &rest;
         }
     }
-    if rest != spool || more.is_some() {
+    if rest != spool || more.is_some() || tell {
+        if tell {
+            data["told"] = json!(waits);
+        }
         data["text"] = json!(rest);
         data["at"] = json!(now());
         if let Some(more) = more {

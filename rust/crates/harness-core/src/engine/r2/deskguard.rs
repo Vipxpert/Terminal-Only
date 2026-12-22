@@ -121,6 +121,9 @@ pub fn desk_mark_answer(item: &mut Value, st: &Value, now: Option<f64>) {
 /// The line the chat reads for a run the user approved in the tab, with how the key came when the tab recorded it.
 pub fn desk_answer_label(item: &Value) -> String {
     let a = vget(item, "answered");
+    if a.as_str() == Some(super::deskweb::WEB_ANSWER) {
+        return format!("the chat's script {}, approved with y {}", py_str(vget(item, "id")), super::deskweb::WEB_ANSWER);
+    }
     format!("the chat's script {}, approved with y in its desk tab{}", py_str(vget(item, "id")), if truthy(a) { format!(" ({})", py_str(a)) } else { String::new() })
 }
 

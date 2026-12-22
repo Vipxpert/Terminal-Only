@@ -206,6 +206,60 @@ pub fn install_source() -> String {
     std::fs::read_to_string(join(&[&dirname(&SELF_PATH), "source_dir.txt"])).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
+/// Where an install notes the commit its programs were built from: beside the programs themselves.
+pub fn installed_from_path() -> String {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("installed_from.json").to_string_lossy().into_owned())).unwrap_or_default()
+}
+
+fn src_git(src: &str, args: &[&str]) -> (i32, String) {
+    match Command::new("git").arg("-C").arg(src).args(args).output() {
+        Ok(o) => (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        Err(_) => (-1, String::new()),
+    }
+}
+
+/// Note the commit src's programs were built from, and say which commits of the version before it they lack. -> the lines to print.
+// Comment (decision): an install from main replaced a newer one made from a work branch without a word, twice in one day, and brought its fixed desk tab bugs back (2026-12-22); going back can be meant, so it is said, not refused
+pub fn install_record(src: &str, path: &str) -> Vec<String> {
+    let (rc, commit) = src_git(src, &["rev-parse", "HEAD"]);
+    if rc != 0 || path.is_empty() {
+        return vec![];
+    }
+    let branch = src_git(src, &["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    let old: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let was = old["commit"].as_str().unwrap_or("").to_string();
+    let mut out = vec![];
+    if !was.is_empty() && was != commit && src_git(src, &["merge-base", "--is-ancestor", &was, "HEAD"]).0 != 0 {
+        let from = format!("{} ({})", old["branch"].as_str().unwrap_or("?"), &was[..was.len().min(7)]);
+        let (known, log) = src_git(src, &["log", "--no-merges", "--format=%h %s", &format!("HEAD..{was}")]);
+        let missing: Vec<&str> = log.lines().collect();
+        if known != 0 {
+            out.push(format!("WARNING: the harness installed before came from {from}, a commit this folder does not have, so it may have been newer than what is installed now ({branch})."));
+        } else if !missing.is_empty() {
+            out.push(format!("WARNING: this install went back: the harness installed before came from {from} and has {} commit(s) that {branch} lacks:", missing.len()));
+            out.extend(missing.iter().take(8).map(|l| format!("  {l}")));
+            if missing.len() > 8 {
+                out.push(format!("  ... and {} more", missing.len() - 8));
+            }
+            out.push(format!("  To get them back, install from {} again, or merge that branch into {branch} first.", old["src"].as_str().unwrap_or("its folder")));
+        }
+    }
+    let rec = serde_json::json!({"commit": commit, "branch": branch, "rust": src_git(src, &["rev-parse", "HEAD:rust"]).1, "src": src_git(src, &["rev-parse", "--show-toplevel"]).1});
+    let _ = std::fs::write(path, rec.to_string());
+    out
+}
+
+/// Whether the installed programs were built from the rust/ folder src has committed now. True when src is no git checkout: file times decide there.
+// Comment (constraint): the launchers compare file times, which call a build from another branch up to date when it is newer than this folder's sources
+pub fn install_same_source(src: &str, path: &str) -> bool {
+    let (rc, tree) = src_git(src, &["rev-parse", "HEAD:rust"]);
+    if rc != 0 {
+        return true;
+    }
+    let rec: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    rec["rust"].as_str() == Some(tree.as_str())
+}
+
 /// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
 pub fn install_run(src: &str, as_is: bool) -> i32 {
     let script = join(&[src, launcher_name()]);

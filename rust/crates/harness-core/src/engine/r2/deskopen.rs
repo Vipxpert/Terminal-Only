@@ -429,6 +429,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_tab_closes_itself_when_asked_and_is_never_stopped() {
+        // Comment (constraint): the desk suites move the shared folder for a while, so without their lock the tab and the request used different folders
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         makedirs(&desk_dir());
         let p = desk_close_path("closer");
         let mut tab = Command::new("sh").args(["-c", "while [ \"$(cat \"$0\" 2>/dev/null)\" != \"$$\" ]; do sleep 0.05; done", &p]).spawn().unwrap();

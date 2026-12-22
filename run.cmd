@@ -365,7 +365,11 @@ exit /b 0
 if not exist "%SOURCE_DIR%rust\build.cmd" exit /b 0
 :: Comment (workaround): SOURCE_DIR ends in a backslash, and "...\" makes Windows read \" as a quote inside the argument, so the binary's path merged into it and the check died with IndexError on every install (2026-12-19); the trailing . keeps the quote closing
 python -c "import os,sys; s,b1,b2=sys.argv[1:4]; bm=min(os.path.getmtime(b) if os.path.isfile(b) else 0 for b in (b1,b2)); extra=[os.path.getmtime(p) for p in (os.path.join(s,'rust','Cargo.toml'),os.path.join(s,'rust','Cargo.lock')) if os.path.isfile(p)]; latest=max([os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(s,'rust','crates')) for f in fs if f.endswith(('.rs','.toml','.txt','.html'))]+extra,default=0); sys.exit(0 if latest>bm else 1)" "%SOURCE_DIR%." "%TARGET_DIR%\bin\llm_harness.exe" "%TARGET_DIR%\bin\llm_harness_engine.exe"
-if not errorlevel 1 (
+set "RUST_STALE="
+if not errorlevel 1 set "RUST_STALE=1"
+:: Comment (decision): the file times above call a newer build from another branch up to date, so putting this folder's version back did nothing (2026-12-22); the engine knows which commit it was built from, and one too old to say is rebuilt
+if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" "%TARGET_DIR%\bin\llm_harness_engine.exe" --install-step same-source "%SOURCE_DIR%." >nul 2>&1 || set "RUST_STALE=1"
+if defined RUST_STALE (
     echo Updating native Rust binaries ^(rust/ sources changed^)...
     taskkill /F /IM llm_harness.exe >nul 2>&1
     call "%SOURCE_DIR%rust\build.cmd" --no-pause || echo WARNING: native Rust binary rebuild failed ^(run rust\build.cmd by hand to retry^).

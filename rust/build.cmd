@@ -75,6 +75,7 @@ if errorlevel 1 (
 )
 
 echo.
+"%DEST%\llm_harness_engine.exe" --install-step record "%ROOT%"
 if defined ENGINE_ONLY (echo Installed the Rust engine: %DEST%\llm_harness_engine.exe) else echo Installed native Rust binary: %DEST%\llm_harness.exe
 echo Launch Web UI with: "%DEST%\llm_harness.exe" --ui
 if not defined NO_PAUSE pause
