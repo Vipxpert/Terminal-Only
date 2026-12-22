@@ -91,17 +91,20 @@ if [ "$AS_IS" = "0" ] && [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DI
         PULL_FAILED=1
     else
         # Comment (decision): tokens.json is dirtied locally by paste counts and never committed alone, so park it before --update-guard and git pull --ff-only and 3-way merge it back afterward
-        TOK_STATUS=$(git -C "$SOURCE_DIR" status --porcelain -- .llm_harness/tokens.json 2>/dev/null || true)
+        # Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
+        MEM=.llm_harness
+        if [ -d "$SOURCE_DIR/.terminal-only" ]; then MEM=.terminal-only; fi
+        TOK_STATUS=$(git -C "$SOURCE_DIR" status --porcelain -- $MEM/tokens.json 2>/dev/null || true)
         TOK_LOCAL=""
         TOK_BASE=""
-        if [ -n "$TOK_STATUS" ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ]; then
+        if [ -n "$TOK_STATUS" ] && [ -f "$SOURCE_DIR/$MEM/tokens.json" ]; then
             TOK_LOCAL=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_local.XXXXXX")
             TOK_BASE=$(mktemp "${TMPDIR:-/tmp}/llm_harness_tok_base.XXXXXX")
-            cp "$SOURCE_DIR/.llm_harness/tokens.json" "$TOK_LOCAL"
-            git -C "$SOURCE_DIR" show HEAD:.llm_harness/tokens.json > "$TOK_BASE" 2>/dev/null || : > "$TOK_BASE"
+            cp "$SOURCE_DIR/$MEM/tokens.json" "$TOK_LOCAL"
+            git -C "$SOURCE_DIR" show HEAD:$MEM/tokens.json > "$TOK_BASE" 2>/dev/null || : > "$TOK_BASE"
             case "$TOK_STATUS" in
-                '??'*) rm -f "$SOURCE_DIR/.llm_harness/tokens.json" ;;
-                *) git -C "$SOURCE_DIR" checkout -- .llm_harness/tokens.json >/dev/null 2>&1 || true ;;
+                '??'*) rm -f "$SOURCE_DIR/$MEM/tokens.json" ;;
+                *) git -C "$SOURCE_DIR" checkout -- $MEM/tokens.json >/dev/null 2>&1 || true ;;
             esac
         fi
         # Comment (decision): --update-guard runs before the upstream check so an empty leftover branch (with or without an upstream) is switched back to main first; in a user's clone it also offers to set aside local edits/commits (exit 3 skips the update)
@@ -123,11 +126,11 @@ if [ "$AS_IS" = "0" ] && [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DI
             git -C "$SOURCE_DIR" pull --ff-only || PULL_RC=$?
         fi
         if [ -n "$TOK_LOCAL" ]; then
-            if [ "$NO_UPSTREAM" = "0" ] && [ "$PULL_RC" -eq 0 ] && [ -f "$SOURCE_DIR/.llm_harness/tokens.json" ] && command -v python3 >/dev/null 2>&1; then
-                python3 -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "$SOURCE_DIR/harness.py" "$TOK_BASE" "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json" >/dev/null 2>&1 || cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
+            if [ "$NO_UPSTREAM" = "0" ] && [ "$PULL_RC" -eq 0 ] && [ -f "$SOURCE_DIR/$MEM/tokens.json" ] && command -v python3 >/dev/null 2>&1; then
+                python3 -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "$SOURCE_DIR/harness.py" "$TOK_BASE" "$TOK_LOCAL" "$SOURCE_DIR/$MEM/tokens.json" >/dev/null 2>&1 || cp "$TOK_LOCAL" "$SOURCE_DIR/$MEM/tokens.json"
             else
-                mkdir -p "$SOURCE_DIR/.llm_harness"
-                cp "$TOK_LOCAL" "$SOURCE_DIR/.llm_harness/tokens.json"
+                mkdir -p "$SOURCE_DIR/$MEM"
+                cp "$TOK_LOCAL" "$SOURCE_DIR/$MEM/tokens.json"
             fi
             rm -f "$TOK_LOCAL" "$TOK_BASE"
         fi

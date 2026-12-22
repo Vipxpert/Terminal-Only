@@ -46,7 +46,9 @@ fs.appendFileSync(path.join(sandboxDir, 'src/planner.rs'), '// dirty: lateral jo
 fs.appendFileSync(path.join(sandboxDir, 'src/exec.rs'), '// dirty: vectorized filter batch\n', 'utf8');
 fs.appendFileSync(path.join(sandboxDir, 'docs/contracts.md'), '\n- Active check: C001\n', 'utf8');
 
-const lhDir = path.join(sandboxDir, '.llm_harness');
+// Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step); a fresh sandbox gets the old name, as storage does while the move is off
+const MEMORY_DIRS = ['.terminal-only', '.llm_harness'];
+const lhDir = path.join(sandboxDir, MEMORY_DIRS.find((n) => fs.existsSync(path.join(sandboxDir, n))) || '.llm_harness');
 const gitLhDir = path.join(sandboxDir, '.git', 'llm_harness');
 fs.mkdirSync(lhDir, { recursive: true });
 fs.mkdirSync(gitLhDir, { recursive: true });
