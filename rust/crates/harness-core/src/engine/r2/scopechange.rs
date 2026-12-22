@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/scopechange.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/scopechange.rs
 // harness.py 8759-8955: waking waiters, @SCOPE / @SCOPE_END / @SESSION_END (apply_scope_change) and note_waiting.
 
 use super::pyutil::*;
@@ -19,6 +19,27 @@ use std::sync::atomic::Ordering;
 /// Python's `a or b`.
 fn por<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
     if truthy(a) { a } else { b }
+}
+
+/// Format a prominent wrap-up warning when the current git branch has unpushed commits (so switching machines never misses a push).
+pub fn unpushed_commits_warning(mode: &str, branch: &str, rc_up: i32, ahead_lines: &[String], local_only_lines: &[String], has_remote: bool) -> Option<String> {
+    if mode != "git" || branch.is_empty() || branch == "HEAD" {
+        return None;
+    }
+    let fmt_sample = |xs: &[String]| -> (String, String) {
+        let sample = xs.iter().take(3).map(|l| l.split_whitespace().next().unwrap_or(l.as_str())).collect::<Vec<_>>().join(", ");
+        let more = if xs.len() > 3 { format!(" +{} more", xs.len() - 3) } else { String::new() };
+        (sample, more)
+    };
+    if rc_up == 0 && !ahead_lines.is_empty() {
+        let (sample, more) = fmt_sample(ahead_lines);
+        return Some(format!("  [UNPUSHED COMMITS] branch '{branch}' is ahead of its remote by {} commit(s) ({sample}{more}) -> push with @GIT_PUSH before switching machines", ahead_lines.len()));
+    }
+    if rc_up != 0 && has_remote && !local_only_lines.is_empty() {
+        let (sample, more) = fmt_sample(local_only_lines);
+        return Some(format!("  [UNPUSHED BRANCH] branch '{branch}' has no remote upstream and {} unpushed commit(s) ({sample}{more}) -> push with @GIT_PUSH before switching machines", local_only_lines.len()));
+    }
+    None
 }
 
 /// Python's str.partition(sep) without the separator.
@@ -195,6 +216,25 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 }
                 reg.as_object_mut().unwrap().remove(&me);
                 remove_portable_session(&me);
+                // Comment (decision): warn loudly when ending a session with local-only commits so cross-machine wrap-ups never leave work unpushed
+                if g(&MODE) == "git" {
+                    let br = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+                    let (rc_up, _, _) = run_git(&["rev-parse", "--abbrev-ref", "@{u}"]);
+                    let ahead: Vec<String> = if rc_up == 0 {
+                        run_git(&["log", "--oneline", "@{u}..HEAD"]).1.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()
+                    } else {
+                        vec![]
+                    };
+                    let has_remote = !run_git(&["remote"]).1.trim().is_empty();
+                    let local_only: Vec<String> = if rc_up != 0 && has_remote {
+                        run_git(&["log", "--oneline", "HEAD", "--not", "--remotes"]).1.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()
+                    } else {
+                        vec![]
+                    };
+                    if let Some(warn) = unpushed_commits_warning(&g(&MODE), &br, rc_up, &ahead, &local_only, has_remote) {
+                        println!("{warn}");
+                    }
+                }
             }
         } else {
             let scope_s = vtext(vget(p, "scope"));
@@ -388,5 +428,18 @@ mod tests {
         assert_eq!(log["seq"], 205);
         assert_eq!(log["events"].as_array().unwrap().len(), 200);
         assert_eq!(log["events"][0]["i"], 5);
+    }
+
+    #[test]
+    fn unpushed_commits_warning_cases() {
+        assert!(unpushed_commits_warning("local", "main", 0, &["abc fix".into()], &[], true).is_none());
+        assert!(unpushed_commits_warning("git", "HEAD", 0, &["abc fix".into()], &[], true).is_none());
+        assert!(unpushed_commits_warning("git", "main", 0, &[], &[], true).is_none());
+        let w = unpushed_commits_warning("git", "trust/s1", 0, &["aaa one".into(), "bbb two".into()], &[], true).unwrap();
+        assert!(w.contains("[UNPUSHED COMMITS]") && w.contains("trust/s1") && w.contains("2 commit(s)") && w.contains("aaa, bbb"));
+        let w2 = unpushed_commits_warning("git", "feat/x", 128, &[], &["111 a".into(), "222 b".into(), "333 c".into(), "444 d".into()], true).unwrap();
+        assert!(w2.contains("[UNPUSHED BRANCH]") && w2.contains("feat/x") && w2.contains("4 unpushed commit(s)") && w2.contains("+1 more"));
+        assert!(unpushed_commits_warning("git", "feat/x", 128, &[], &[], true).is_none());
+        assert!(unpushed_commits_warning("git", "feat/x", 128, &[], &["111 a".into()], false).is_none());
     }
 }

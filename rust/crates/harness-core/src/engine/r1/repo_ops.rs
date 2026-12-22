@@ -101,6 +101,23 @@ pub fn repo_op_branch(op: &Value, policy: &Value, here: &str) -> bool {
 
 static WT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.\-]+").unwrap());
 
+/// Return porcelain status lines from a worktree that are NOT solely the auto-updated tokens.json file.
+pub fn worktree_dirty_non_tokens(porcelain: &str, notes_dir: &str) -> Vec<String> {
+    let mut tok_paths = vec![".llm_harness/tokens.json".to_string()];
+    let nd = notes_dir.replace('\\', "/").trim_end_matches('/').to_string();
+    if !nd.is_empty() && nd != ".llm_harness" {
+        tok_paths.push(format!("{nd}/tokens.json"));
+    }
+    lines(porcelain)
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .filter(|l| {
+            let path = l.chars().skip(3).collect::<String>().trim_matches('"').replace('\\', "/");
+            !tok_paths.iter().any(|tp| path == *tp)
+        })
+        .collect()
+}
+
 /// @GIT_WORKTREE add <branch> [from <base>] | list | remove <branch or path>.
 pub fn repo_op_worktree(op: &Value, policy: &Value, here: &str) -> bool {
     let args: Vec<String> = op.get("args").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), String::from)).collect());
@@ -162,11 +179,23 @@ pub fn repo_op_worktree(op: &Value, policy: &Value, here: &str) -> bool {
             }
             Some(t) => t,
         };
-        if !run_git(&["-C", &t, "status", "--porcelain"]).1.trim().is_empty() {
+        // Comment (decision): harness auto-updates tokens.json on every paste/run, so only non-tokens dirty files should block removing a finished worktree
+        let wt_st = run_git(&["-C", &t, "status", "--porcelain"]).1;
+        let non_tok = worktree_dirty_non_tokens(&wt_st, &gv(&WORKSPACE_NOTES_DIR));
+        if !non_tok.is_empty() {
             print(&format!("  [WORKTREE REFUSED] {} has uncommitted or untracked changes; commit them there first. Nothing changed.", t));
             return false;
         }
-        let (rc, out, err) = run_git(&["worktree", "remove", &t]);
+        let force_tokens = !wt_st.trim().is_empty();
+        if force_tokens {
+            print(&format!("  (ignoring auto-updated tokens.json in {})", t));
+        }
+        let mut rm_args = vec!["worktree", "remove"];
+        if force_tokens {
+            rm_args.push("--force");
+        }
+        rm_args.push(&t);
+        let (rc, out, err) = run_git(&rm_args);
         if rc != 0 {
             print(&format!("  [WORKTREE FAILED] {}. Nothing changed.", if err.is_empty() { &out } else { &err }));
             return false;
@@ -785,5 +814,25 @@ mod tests {
             assert!(err.starts_with("use '@GIT_PUSH'"), "{bad}: {err}");
         }
         assert!(parse_push_target("swarm/lead/integrate", "trust/s1", "").is_err());
+    }
+
+    #[test]
+    fn worktree_dirty_non_tokens_cases() {
+        assert!(worktree_dirty_non_tokens("", ".llm_harness").is_empty());
+        assert!(worktree_dirty_non_tokens(" M .llm_harness/tokens.json\n", ".llm_harness").is_empty());
+        assert!(worktree_dirty_non_tokens("M  .llm_harness/tokens.json\n", ".llm_harness").is_empty());
+        assert!(worktree_dirty_non_tokens(" M .terminal-only/tokens.json\n", ".terminal-only").is_empty());
+        assert_eq!(
+            worktree_dirty_non_tokens(" M .llm_harness/tokens.json\n M src/lib.rs\n", ".llm_harness"),
+            vec![" M src/lib.rs".to_string()]
+        );
+        assert_eq!(
+            worktree_dirty_non_tokens(" M .llm_harness/notes.md\n", ".llm_harness"),
+            vec![" M .llm_harness/notes.md".to_string()]
+        );
+        assert_eq!(
+            worktree_dirty_non_tokens("?? extra.txt\n", ".llm_harness"),
+            vec!["?? extra.txt".to_string()]
+        );
     }
 }
