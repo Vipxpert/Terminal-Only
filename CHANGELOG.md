@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): approving a queued `--trust review` in the terminal menu, `--desk-watch` or the web page no longer keeps (merges) the work by itself; the review lists its commits and waits for keep, continue, discard or rollback, and an answer given anywhere clears it from the queue.
+
 - docs(rules): clarify `[handover]` `@PREFETCH` guidance in `workflow_commands.txt` and `README.md` so chats keep prefetch quick (only already-known context + obvious next-turn probes to save 1-2 warm-up turns, never spending extra turns exploring or planning probes before splitting).
 
 - fix(hooks): allow Claude Code's `PowerShell` (`PowerShell`/`powershell`/`pwsh`) tool in `harness-desk::hooks::evaluate_pretool()` when the command is strictly a harness script call, keep Antigravity's `.system_generated/steps` refusal hint Antigravity-only, resolve hook workspaces via `resolve_hook_workspace()` in `harness-cli --hook-pretool`, and deduplicate old Python/Rust/`auto_shell_hook.cmd` (`cmd` + `args`) `llm_harness` entries across all hook events in `install_host_hooks()` (`merge_dedup_claude_hooks()`).

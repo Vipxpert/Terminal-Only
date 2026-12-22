@@ -322,14 +322,7 @@ fn main() -> ExitCode {
         let mut reader = stdin.lock();
         let mut stdout = io::stdout();
         let res = harness_desk::queue::process_pending_desk_with_io(&ws, &mut reader, &mut stdout, |item| {
-            if item.command.starts_with("--trust review") {
-                let mut dummy = io::Cursor::new(b"k\n".to_vec());
-                let mut buf = Vec::new();
-                harness_desk::trust::run_trust_review_with_io(&ws, &mut dummy, &mut buf)?;
-                Ok(0)
-            } else {
-                harness_desk::web::run_desk_script_or_cmd(&ws, item)
-            }
+            harness_desk::web::run_desk_script_or_cmd(&ws, item)
         });
         match res {
             Ok(_) => return ExitCode::SUCCESS,

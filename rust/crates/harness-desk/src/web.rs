@@ -3448,11 +3448,19 @@ fn approve_desk_item(
             .map_err(|e| ("500 Internal Server Error", format!("invalid queue item: {e}")))?;
 
         let (code, output) = if item.command.starts_with("--trust review") {
-            let action = parse_review_action(review_action.unwrap_or("k"), index)
+            // Comment (invariant): a review has no default answer: the page's Approve button sends none, and reading that as keep merged trusted work unseen (2026-12-22)
+            let Some(choice) = review_action else {
+                return Err((
+                    "400 Bad Request",
+                    "Nothing changed: choose Keep, Keep & continue, Discard or Rollback on the trust checkpoint panel".to_string(),
+                ));
+            };
+            let action = parse_review_action(choice, index)
                 .map_err(|e| ("400 Bad Request", e.to_string()))?;
+            // apply_review_action records the answer and clears the queued review itself (cancel and rollback leave it waiting)
             let msg = apply_review_action(workspace, action)
                 .map_err(|e| ("400 Bad Request", e))?;
-            (0, msg)
+            return Ok((0, msg));
         } else if let Some(cmd) = item.command.strip_prefix("--run ") {
             let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
                 .map_err(|e| ("500 Internal Server Error", e))?;
@@ -4722,6 +4730,18 @@ mod tests {
         assert!(rr.starts_with("HTTP/1.1 200"), "got: {rr}");
 
         handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn approving_a_review_without_a_choice_changes_nothing() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-web-review-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let item = enqueue_item(&dir, "s1", "--trust review", false).unwrap();
+        let err = approve_desk_item(&dir, &item.id, None, None).unwrap_err();
+        assert!(err.0.starts_with("400") && err.1.contains("Nothing changed"), "{err:?}");
+        assert_eq!(list_pending(&dir).len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

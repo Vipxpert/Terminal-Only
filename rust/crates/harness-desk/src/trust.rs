@@ -362,6 +362,9 @@ pub fn apply_review_action(ws: &Path, action: ReviewAction) -> Result<String, St
         // Comment (invariant): emit --trust review completion to desk_done.jsonl so @WAIT_MSG inbox
         // and @DESK --wait listeners wake automatically when the user answers k/c/d/r.
         let approved = !matches!(action, ReviewAction::Discard | ReviewAction::Quit);
+        if matches!(action, ReviewAction::Keep | ReviewAction::Continue | ReviewAction::Discard) {
+            crate::queue::clear_review_items(ws, approved);
+        }
         let _ = crate::queue::append_desk_done(
             ws,
             Some(&rec.session),
@@ -430,6 +433,45 @@ pub fn run_trust_review_with_io<R: BufRead, W: Write>(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn queued_review_needs_an_explicit_answer() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_review_ask_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        run_git(&dir, &["init"]).unwrap();
+        run_git(&dir, &["config", "user.email", "t@example.com"]).unwrap();
+        run_git(&dir, &["config", "user.name", "Test"]).unwrap();
+        fs::write(dir.join("a.txt"), "base\n").unwrap();
+        run_git(&dir, &["add", "a.txt"]).unwrap();
+        run_git(&dir, &["commit", "-m", "init"]).unwrap();
+        start_trust(&dir, "s1", None).unwrap();
+        fs::write(dir.join("b.txt"), "feat\n").unwrap();
+        run_git(&dir, &["add", "b.txt"]).unwrap();
+        run_git(&dir, &["commit", "-m", "feat: add b"]).unwrap();
+        crate::queue::enqueue_item(&dir, "s1", "--trust review", false).unwrap();
+
+        for answer in ["y\n", "q\n", ""] {
+            let mut out = Vec::new();
+            let n = crate::queue::process_pending_desk_with_io(&dir, &mut Cursor::new(answer.as_bytes().to_vec()), &mut out, |_| {
+                panic!("a review is never run as a command")
+            })
+            .unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(n, 0, "{answer:?} settles nothing: {text}");
+            assert!(text.contains("feat: add b") && text.contains("still waits"), "{text}");
+            assert!(TrustStore::load(&dir).active.is_some());
+            assert_eq!(crate::queue::list_pending(&dir).len(), 1);
+        }
+
+        let mut out = Vec::new();
+        let n = crate::queue::process_pending_desk_with_io(&dir, &mut Cursor::new(b"k\n".to_vec()), &mut out, |_| Ok(0)).unwrap();
+        assert_eq!(n, 1);
+        assert!(String::from_utf8(out).unwrap().contains("KEPT:"));
+        assert!(TrustStore::load(&dir).active.is_none());
+        assert!(crate::queue::list_pending(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn trust_checkpoint_keep_and_discard_lifecycle() {

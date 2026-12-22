@@ -175,6 +175,21 @@ fn mark_live_desk_done(workspace: &Path, id: &str, approved: bool, exit_code: i3
     }
 }
 
+/// Remove every queued `--trust review`, once the checkpoint they all ask about has been answered.
+pub fn clear_review_items(workspace: &Path, approved: bool) {
+    for item in list_pending(workspace) {
+        if !item.command.starts_with("--trust review") {
+            continue;
+        }
+        let qfile = queue_dir(workspace).join(format!("{}.json", item.id));
+        if qfile.is_file() {
+            let _ = fs::remove_file(&qfile);
+        } else {
+            mark_live_desk_done(workspace, &item.id, approved, 0);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeskWaitOutcome {
     Completed,
@@ -341,12 +356,39 @@ where
     let mut handled = 0usize;
     let qdir = queue_dir(workspace);
     for item in items {
+        let review = item.command.starts_with("--trust review");
+        // Comment (invariant): settling one review clears every queued review of that checkpoint, so a later one in this snapshot must not ask again (after keep-and-continue it would ask about the new, empty checkpoint)
+        if review && !list_pending(workspace).iter().any(|i| i.id == item.id) {
+            continue;
+        }
         writeln!(
             out,
             "\n=== DESK WAITS FOR YOU ({}) [session: {}] ===\n  {}",
             item.id, item.session, item.command
         )
         .map_err(|e| e.to_string())?;
+        if review {
+            // Comment (decision): 2026-12-22: y on a queued review used to answer it with k, merging trusted work nobody had been shown; the review now lists its commits and takes the user's own k/c/d/r, and only a real answer clears it
+            match crate::trust::run_trust_review_with_io(workspace, input, out) {
+                Ok(msg) if msg.starts_with("no active") => {
+                    clear_review_items(workspace, false);
+                    append_desk_done(workspace, Some(&item.session), &item.id, "--trust review (nothing left to review)", false, 0)?;
+                    writeln!(out, "  [DESK DONE] {} (nothing left to review)", item.id).map_err(|e| e.to_string())?;
+                    handled += 1;
+                }
+                Ok(_) if list_pending(workspace).iter().any(|i| i.id == item.id) => {
+                    writeln!(out, "  [DESK] the review still waits for your answer").map_err(|e| e.to_string())?;
+                }
+                Ok(_) => {
+                    writeln!(out, "  [DESK DONE] {} (exit 0)", item.id).map_err(|e| e.to_string())?;
+                    handled += 1;
+                }
+                Err(e) => {
+                    writeln!(out, "  [DESK] {e}; the review still waits for your answer").map_err(|e| e.to_string())?;
+                }
+            }
+            continue;
+        }
         write!(out, "approve? (y/n/q): ").map_err(|e| e.to_string())?;
         out.flush().map_err(|e| e.to_string())?;
         let mut line = String::new();
@@ -460,7 +502,7 @@ mod tests {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("lh_desk_watch_{nanos}"));
         fs::create_dir_all(&dir).unwrap();
-        enqueue_item(&dir, "rust-infra", "--trust review", false).unwrap();
+        enqueue_item(&dir, "rust-infra", "--run echo hi", false).unwrap();
         assert_eq!(list_pending(&dir).len(), 1);
 
         let mut input = std::io::Cursor::new(b"y\n".to_vec());
@@ -472,10 +514,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(count, 1);
-        assert_eq!(ran_cmd, "--trust review");
+        assert_eq!(ran_cmd, "--run echo hi");
         assert!(list_pending(&dir).is_empty());
         let done = fs::read_to_string(dir.join(".git").join("llm_harness").join("desk_done.jsonl")).unwrap();
-        assert!(done.contains("--trust review") && done.contains("\"approved\":true"));
+        assert!(done.contains("--run echo hi") && done.contains("\"approved\":true"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
