@@ -844,6 +844,7 @@
                             ├── _new_peer_replies_since() (L207-L225)
                             └── tests() (L228-L253)
                                 └── peer_messages() (L232-L252)
+                        ├── groups.rs (@GROUP: named sets of sessions over all worktrees; a question gets one answerer by the files it names, the others a copy that wakes nobody; only the user pins, adds, removes or deletes)
                         ├── glossary.rs
                             ├── milestone_directive() (L16-L55)
                             ├── harness_states_line() (L58-L77)
@@ -4271,6 +4272,7 @@
     ├── footer_once_test.py (long footer lines and waiting messages in full once per prompt, on change and after a refresh, else one short line)
     ├── msg_redirect_test.py (messages follow a chat into its worktree and back, by itself and with @MSG_REDIRECT, and replies return to the sender's folder)
     ├── rust_command_test.py (the launcher and 'llm_harness --engine' behave the same, and the hooks name and accept exactly the two harness calls)
+    ├── groups_test.py (@GROUP over two worktrees: making, joining, one answerer, copies that wake nobody, polls, and what only the user may change)
     ├── carry_sessions_test.py (the Carry sessions setting on, redact, off decides what chats write into committed session files, in a worktree too)
     ├── rust_command_test.py (a chat's script through the launcher and through the Rust program itself does the same)
     ├── install_branch_test.py (run.sh installs a work branch as it is; an install the harness starts never opens the menu)
