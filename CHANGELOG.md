@@ -14,6 +14,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 - fix(output): the unread-results notice is said once per amount that waits, and git's line-ending warnings are counted instead of printed
 
+- fix(roles): a session that holds files can take `leader+worker` and keep them; the check applied the pure leader's `no files` to every set with a leader in it
+
 - fix(desk,install): after an update a chat's desk tab renews itself, so nobody has to close it; an install from a branch other than main asks nothing, and one the harness starts no longer opens the menu instead; requests answered in the menu, `--desk-watch` or the web page run on the engine like those of the desk tab, and a queued harness command is listed there instead of being reported as run
 
 - feat(steps): `@SCOPE_END`, `@SESSION_END` and `@MESSAGE` take a condition, `| if ok`, `failed`, `committed` or `pushed`, so a script can commit, push and close its scope in one turn; a step whose condition was not reached is skipped and says why
