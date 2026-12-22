@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a chat's script sent while `--trust review` keeps its work waits for the review to end, however long, instead of asking the user; one that only reads does not wait; a request behind a running command says QUEUED and notifies only once the user can answer it
+
 - fix(install): an install no longer stops running harness commands, other chats' scripts, waits and worker watchers included; the running program is moved aside instead
 - feat(edit): `@TEXT_REPLACE` takes exact text of several lines, whose first and last may be part of a line
 - fix(help): `@HELP TEAM` and `@HELP DESK` print their syntax instead of "no directive named"
