@@ -1,6 +1,7 @@
 # /llm_harness/tests/attach_read_test.py
 """Attached-read test: @GREP and @PROBE with 'name::' read an attached folder and leave it byte for byte unchanged (no .git or .llm_harness created, same sizes and times), and an unknown name is refused. The folder list is written directly into a temp dir (the terminal answer cannot be given in a test)."""
 import json, os, subprocess, sys, tempfile
+from harness_source import NEW_DIR, OLD_DIR
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -44,7 +45,7 @@ def main():
     out = run("@GREP src:: needle")
     check("@GREP in an attached folder finds the match and leaves the folder unchanged", "a.py:2" in out and snapshot(src) == before, (out, snapshot(src)))
     out = run("@PROBE src:: /a.py | Lines | 1-3")
-    check("@PROBE in an attached folder prints the lines and leaves the folder unchanged", "the needle is here" in out and snapshot(src) == before and not os.path.exists(os.path.join(src, ".git")) and not os.path.exists(os.path.join(src, ".llm_harness")), (out, snapshot(src)))
+    check("@PROBE in an attached folder prints the lines and leaves the folder unchanged", "the needle is here" in out and snapshot(src) == before and not os.path.exists(os.path.join(src, ".git")) and not any(os.path.exists(os.path.join(src, n)) for n in (OLD_DIR, NEW_DIR)), (out, snapshot(src)))
     out = run("@GREP nowhere:: needle")
     check("an unknown folder name is refused", "[ATTACH REFUSED] no attached folder named 'nowhere'" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
