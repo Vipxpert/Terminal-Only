@@ -113,9 +113,16 @@ pub fn _session_dirty_count(paths: &[String]) -> usize {
     splitlines(&out).iter().filter(|l| !l.trim().is_empty()).count()
 }
 
+use crate::session::PortableSessionMode;
+
 /// Write a git-tracked portable session manifest (.llm_harness/sessions/<name>.json) carrying user-owned identity/brief/roles without machine-local locks, host IDs, or trust state.
 pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files: i64) {
     if name.is_empty() || !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" {
+        return;
+    }
+    // Comment (invariant): these files are committed, so the user's "Carry sessions" setting (on, redact, off) is obeyed at this one writer; it was read only by the separate native runner, and chats wrote briefs and links in full whatever it said (2026-12-22)
+    let mode = carry_mode();
+    if mode == PortableSessionMode::Off {
         return;
     }
     let pdir = portable_sessions_dir();
@@ -134,7 +141,7 @@ pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files
     let link = if valid_link(vget(rec, "link").as_str()) { rec["link"].clone() } else { json!("") };
     let created_by = if truthy(vget(rec, "created_by")) { rec["created_by"].clone() } else { json!(name) };
     let or_empty = |k: &str| if truthy(vget(rec, k)) { rec[k].clone() } else { json!("") };
-    let data = json!({
+    let mut data = json!({
         "name": name,
         "owner": owner.trim(),
         "machine": session_machine_id(),
@@ -151,7 +158,18 @@ pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files
         "dirty_files": dirty_files,
         "updated_at": now(),
     });
+    if mode == PortableSessionMode::Redact {
+        for k in ["machine", "link", "brief"] {
+            data[k] = json!("");
+        }
+    }
     let _ = save_json(Path::new(&portable_session_path(name)), &data);
+}
+
+/// The user's "Carry sessions" setting: this machine's own choice, else the project's, else on.
+fn carry_mode() -> PortableSessionMode {
+    let read = |p: &str, k: &str| serde_json::from_value::<PortableSessionMode>(vget(&load_json(Path::new(p), json!({})), k).clone()).ok();
+    read(&g(&STATE_PATH), "portable_sessions").or_else(|| read(".llm_harness/git.json", "portable_sessions")).unwrap_or(PortableSessionMode::On)
 }
 
 /// Delete a session's portable manifest when @SESSION_END closes it.

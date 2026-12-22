@@ -1788,7 +1788,58 @@ fn team_proposal_path(workspace: &Path) -> PathBuf {
 /// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
     let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
-    serde_json::from_str::<TeamProposal>(&raw).ok()
+    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let Some(props) = doc.get("proposals").and_then(|p| p.as_object()) else {
+        return serde_json::from_value(doc).ok();
+    };
+    let at = |p: &serde_json::Value| p["updated_at"].as_f64().or(p["created_at"].as_f64()).unwrap_or(0.0);
+    let open = |p: &serde_json::Value| p["status"] == "proposed";
+    let mut p = props
+        .values()
+        .filter(|p| p["mode"] == "team")
+        .max_by(|a, b| open(a).cmp(&open(b)).then(at(a).total_cmp(&at(b))))?
+        .clone();
+    if open(&p) {
+        p["status"] = "pending".into();
+    }
+    p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
+    if p.get("note").is_none() {
+        p["note"] = p["request"].as_str().unwrap_or("").into();
+    }
+    for m in p["members"].as_array_mut().into_iter().flatten() {
+        if m.get("files").is_none() && m["paths"].is_array() {
+            m["files"] = m["paths"].clone();
+        }
+    }
+    serde_json::from_value(p).ok()
+}
+
+/// team.json with prop put in the engine's form: every proposal under its id, "proposed" for a pending one, a member's files as "paths".
+// Comment (invariant): the engine and the page share this file; the page wrote one bare proposal, which the engine read as an empty record and then overwrote, and it could not show one a chat had made (2026-12-22)
+fn team_record_with(path: &Path, prop: &TeamProposal) -> Result<String, String> {
+    let mut doc = fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|d| d["proposals"].is_object())
+        .unwrap_or_else(|| serde_json::json!({"proposals": {}}));
+    let mut entry = doc["proposals"][&prop.id].take();
+    if !entry.is_object() {
+        entry = serde_json::json!({"request": prop.note, "reason": "", "reusable_chats": []});
+    }
+    let fields = serde_json::to_value(prop).map_err(|e| e.to_string())?;
+    for (k, v) in fields.as_object().into_iter().flatten() {
+        entry[k] = v.clone();
+    }
+    entry["mode"] = "team".into();
+    if prop.status == "pending" {
+        entry["status"] = "proposed".into();
+    }
+    entry["updated_at"] = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()).into();
+    for m in entry["members"].as_array_mut().into_iter().flatten() {
+        m["paths"] = m["files"].clone();
+    }
+    doc["proposals"][&prop.id] = entry;
+    serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
 }
 
 /// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
@@ -1842,11 +1893,10 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
         }
     }
     prop.members.retain(|m| !m.name.is_empty());
-    let txt = serde_json::to_string_pretty(&prop).map_err(|e| e.to_string())?;
     harness_git::shared_state::with_state_lock(
         dir,
         harness_git::shared_state::LOCK_WAIT,
-        || write_atomic(&path, txt.as_bytes()),
+        || write_atomic(&path, team_record_with(&path, &prop)?.as_bytes()),
     )?;
     Ok(prop)
 }
@@ -4679,7 +4729,7 @@ pub fn init_workspace_project(
     if !ws.is_dir() {
         return Err(format!("directory does not exist: {}", ws.display()));
     }
-    let store_dir = harness_core::storage::resolve_project_dir(&ws);
+    let store_dir = ws.join(".llm_harness"); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
     fs::create_dir_all(&store_dir)
         .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
     let git_json = store_dir.join("git.json");
@@ -4687,7 +4737,7 @@ pub fn init_workspace_project(
         write_atomic(&git_json, br#"{"version": 1, "work_mode": "solo"}"#)?;
     }
     if let Some(g) = goal.map(str::trim).filter(|s| !s.is_empty()) {
-        write_atomic(&store_dir.join("goal.txt"), format!("{g}\n").as_bytes())?;
+        write_atomic(&store_dir.join("goal.md"), format!("{g}\n").as_bytes())?;
     }
     if register_home {
         if let Some(home) = home_harness_dir() {
@@ -5470,7 +5520,29 @@ mod tests {
     }
 
     #[test]
-    fn workspace_init_creates_terminal_only_and_skips_foreign_legacy() {
+    fn a_chats_team_proposal_shows_on_the_page_and_saving_keeps_the_others() {
+        let dir = std::env::temp_dir().join(format!("web_team_shared_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "worker", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
+        fs::write(team_proposal_path(&dir), serde_json::json!({"proposals": {"t1": chat("t1", "proposed", 5.5), "t2": chat("t2", "approved", 9.5)}}).to_string()).unwrap();
+
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!((p.id.as_str(), p.status.as_str(), p.note.as_str()), ("t1", "pending", "split the port"));
+        assert_eq!(p.members[0].files, ["src/a.rs"]);
+
+        p.status = "approved".into();
+        save_team_proposal(&dir, p).unwrap();
+        let rec: serde_json::Value = serde_json::from_str(&fs::read_to_string(team_proposal_path(&dir)).unwrap()).unwrap();
+        assert_eq!(rec["proposals"]["t2"]["status"], "approved");
+        let t1 = &rec["proposals"]["t1"];
+        assert_eq!((&t1["status"], &t1["reason"], &t1["members"][0]["paths"][0]), (&"approved".into(), &"two areas".into(), &"src/a.rs".into()));
+        assert!(t1["updated_at"].as_f64().unwrap() > 9.5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_init_writes_where_chats_read_and_keeps_foreign_files() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -5481,8 +5553,8 @@ mod tests {
 
         let st = init_workspace_project(&dir.to_string_lossy(), Some("Build cleanly"), false)
             .expect("init workspace");
-        assert!(dir.join(".terminal-only").join("git.json").is_file());
-        assert!(dir.join(".terminal-only").join("goal.txt").is_file());
+        assert!(dir.join(".llm_harness").join("git.json").is_file());
+        assert_eq!(st.goal.trim(), "Build cleanly");
         assert!(dir.join(".llm_harness").join("foreign.yaml").is_file());
         assert_eq!(st.workspace, dir.to_string_lossy().to_string());
 

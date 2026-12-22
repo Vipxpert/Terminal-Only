@@ -145,7 +145,7 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
 - **Unattended / `"I'm going off"` routine & Web UI / HTML CLI polish**:
   - Built-in `[unattended]` layered case (`"I'm going off"` / `"I'm going to sleep"`) front-loads `--trust` and blocking preference decisions before you step away, holds commits/`--trust review` until the end, and logs all gaps/nuances.
   - Web UI / HTML CLI adds single-line right-fade horizontal scroll (replacing `...` truncation), a collapsible Session Tree header bar, an **Initialize project** modal with native OS folder picker (`/api/workspace/pick`, `/api/workspace/init`), and **Copy `@HANDSHAKE`** inside the `"You"` root node sidebar.
-- **Safe fingerprinted `.llm_harness` -> `.terminal-only` migration**:
+- **Safe fingerprinted `.llm_harness` -> `.terminal-only` migration** (library code only: nothing runs it yet, and every project still uses `.llm_harness`):
   - `harness_core::storage` validates Terminal-Only marker files (`git.json`, `tokens.json`, `verdicts.json`, `goal.txt`, `notes.md`, `sessions/*.json`) before migrating legacy `.llm_harness/` directories to `.terminal-only/`, skipping foreign or empty `.llm_harness/` directories untouched.
 - **Cached local dev loop & CI releases**:
   - `rust/dev.cmd` / `rust/dev.sh` run fast incremental builds via persistent named Docker volumes (`llm-harness-cargo-registry` + `llm-harness-cargo-target`), `rust/build.cmd` automatically falls back to Docker `x86_64-pc-windows-gnu` cross-compilation when `cargo` is not on Windows `PATH`, and `.github/workflows/rust-release.yml` runs Windows + Linux `cargo test` and publishes tagged `v*` binaries.
