@@ -4,7 +4,7 @@ import json, os, re, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
-from host_payload import ANTIGRAVITY_SHELL, call_form, fields, tool_decision
+from host_payload import ANTIGRAVITY_SHELL, call_form, fields, program_path, tool_decision
 
 HARNESS = os.environ.get("LLM_HARNESS_PATH") or os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
@@ -38,13 +38,25 @@ def allowed_command(cmd, prefix=""):
         cmd = cmd.lstrip()[len(prefix):]
     if os.name == "nt" and len(cmd) + cmd.count('"') > WINDOWS_CMD_MAX:
         return "the script is %d characters, too long for one Windows command line (the host cannot start a call past about %d): split it into scripts sent one after another, each under about 30,000 characters; their edits apply in order, and only the last needs the @RUN checks and the @GIT_COMMIT" % (len(cmd), WINDOWS_CMD_MAX)
-    m = re.fullmatch(r"\s*@'\r?\n(.*?)\r?\n'@[ \t]*\|[ \t]*(\S+)[ \t]+'([^'\r\n]+)'\s*", cmd, re.S)
+    m = re.fullmatch(r"\s*@'\r?\n(.*?)\r?\n'@[ \t]*\|[ \t]*([^\r\n]*?)\s*", cmd, re.S)
     if not m:
         return "the command is not one here-string piped into the harness"
-    body, exe, path = m.groups()
+    body, runner = m.groups()
     # Comment (invariant): a line starting with '@ ends a PowerShell here-string early, and whatever follows would run as a second command
     if any(line.lstrip("\r").startswith("'@") for line in body.split("\n")):
         return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write @@HSEND@@ at that line's start: the harness turns it back into '@)"
+    # Comment (decision): owner 2026-12-22: exactly two forms follow the pipe: the installed Rust program with --engine as its one argument, and python with the installed harness.py, which stays accepted for good since running chats and saved notes use it
+    rs = re.fullmatch(r"&[ \t]+'([^'\r\n]+)'[ \t]+--engine", runner)
+    if rs:
+        if os.path.normcase(os.path.abspath(rs.group(1))) != os.path.normcase(os.path.abspath(program_path(HARNESS))):
+            return "that is not the installed harness program"
+        return ""
+    if re.search(r"llm_harness(\.exe)?'?(?:[ \t]|$)", runner, re.I):
+        return "the Rust program takes a script only as  & '<its installed path>' --engine  (a pipe into it without --engine reaches a separate runner that keeps its own state)"
+    py = re.fullmatch(r"(\S+)[ \t]+'([^'\r\n]+)'", runner)
+    if not py:
+        return "the command is not one here-string piped into the harness"
+    exe, path = py.groups()
     if exe.lower() not in ("python", "python3"):
         return "Python must be named python (found on the PATH), not given by path"
     if os.path.normcase(os.path.abspath(path)) != os.path.normcase(os.path.abspath(HARNESS)):

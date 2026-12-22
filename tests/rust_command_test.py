@@ -1,6 +1,6 @@
 # /llm_harness/tests/rust_command_test.py
 """The harness call by the installed Rust program: '<home>/.llm_harness/bin/llm_harness(.exe) --engine' with the script piped in runs the same engine the launcher (harness.py) starts, with the same output, exit code and state files, also for non-ASCII text; the hooks name that form when the program is installed and the engine switch says rust, else the python form; the guards take exactly those two forms. Usage: python tests/rust_command_test.py [<rust target folder holding llm_harness and llm_harness_engine>]"""
-import os, re, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = ".exe" if os.name == "nt" else ""
@@ -128,7 +128,86 @@ def engine_equivalence():
         shutil.rmtree(d, ignore_errors=True)
 
 
+ADAPTER = os.path.join(ROOT, "adapters", "claude-code")
+
+
+def fake_install(base, program=True, switch="rust"):
+    """A harness folder with a harness.py that answers a prompt turn, and, as asked, the Rust program in bin and an engine switch."""
+    inst = os.path.join(base, "inst")
+    os.makedirs(os.path.join(inst, "bin"))
+    with open(os.path.join(inst, "harness.py"), "w", encoding="utf-8") as f:
+        f.write("print('AGENT TURN 1 starts | harness session: none yet')\n")
+    if program:
+        open(os.path.join(inst, "bin", "llm_harness" + EXE), "w").close()
+    if switch:
+        with open(os.path.join(inst, "engine.txt"), "w", encoding="utf-8") as f:
+            f.write(switch + "\n")
+    proj = os.path.join(base, "proj")
+    os.makedirs(os.path.join(proj, ".llm_harness"))
+    return os.path.join(inst, "harness.py"), os.path.join(inst, "bin", "llm_harness" + EXE), proj
+
+
+def run_hook(name, harness, proj, payload, env_extra=None, args=()):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS")}
+    env.update(LLM_HARNESS_PATH=harness, **(env_extra or {}))
+    payload = dict(payload, cwd=proj)
+    p = subprocess.run([sys.executable, os.path.join(ADAPTER, name)] + list(args), input=json.dumps(payload).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=proj, env=env, timeout=60)
+    return p.stdout.decode("utf-8", "replace")
+
+
+def guard(harness, proj, command):
+    out = run_hook("pretooluse_hook.py", harness, proj, {"tool_name": "PowerShell", "tool_input": {"command": command}, "hook_event_name": "PreToolUse"})
+    try:
+        return json.loads(out)["hookSpecificOutput"]["permissionDecision"], out
+    except (ValueError, KeyError, TypeError):
+        return "", out
+
+
+def hook_texts():
+    """The hooks name '& <program> --engine' when the Rust program is installed and switched on, the python call otherwise; the guard takes exactly those two forms."""
+    base = tempfile.mkdtemp(prefix="harness-rust-cmd-")
+    harness, exe, proj = fake_install(os.path.join(base, "on"))
+    rs_form = "& '%s' --engine" % exe
+    py_form = "python '%s'" % harness
+    turn = {"session_id": "s1", "prompt_id": "p1", "hook_event_name": "UserPromptSubmit", "prompt": "x"}
+    out = run_hook("new_turn_hook.py", harness, proj, turn)
+    check("the prompt briefing names the Rust program with --engine once it is installed and switched on", rs_form in out and "| python" not in out, out[-700:])
+    out = run_hook("compact_hook.py", harness, proj, {"session_id": "s1", "source": "compact"})
+    check("the compaction briefing names it too", rs_form in out, out[-700:])
+    out = run_hook("pretooluse_hook.py", harness, proj, {"tool_name": "Read", "tool_input": {"file_path": "a.txt"}})
+    check("a refused tool is told the same call", rs_form in out, out[-700:])
+    out = run_hook("new_turn_hook.py", harness, proj, turn, {"LLM_HARNESS_ENGINE": "python"})
+    check("LLM_HARNESS_ENGINE=python switches the text back to the python call", py_form in out and rs_form not in out, out[-700:])
+    h2, _, p2 = fake_install(os.path.join(base, "off"), switch="python")
+    out = run_hook("new_turn_hook.py", h2, p2, turn)
+    check("with engine.txt saying python the text names the python call", "python '%s'" % h2 in out and "--engine" not in out, out[-700:])
+    h3, _, p3 = fake_install(os.path.join(base, "none"), program=False)
+    out = run_hook("new_turn_hook.py", h3, p3, turn)
+    check("without the program in bin the text falls back to the python call", "python '%s'" % h3 in out and "--engine" not in out, out[-700:])
+    body = "@'\n@SCRIPT [P: x]\n@LIST_DIR /\n'@ | "
+    for runner, want, why in [
+        (py_form, "allow", "the old python call stays accepted"),
+        (rs_form, "allow", "the Rust program with --engine is accepted"),
+        ("& '%s'" % exe, "deny", "a bare pipe into the program (its native runner) is refused"),
+        ("'%s' --engine" % exe, "deny", "the program without the call operator is refused"),
+        ("& %s --engine" % exe, "deny", "the program's path unquoted is refused"),
+        ("& '%s' --engine --native" % exe, "deny", "another argument after --engine is refused"),
+        ("& '%s' --native" % exe, "deny", "--native in place of --engine is refused"),
+        ("& '%s' --engine; whoami" % exe, "deny", "a second command after the call is refused"),
+        ("& '%s' --engine" % os.path.join(base, "other", "bin", "llm_harness" + EXE), "deny", "a program of that name elsewhere is refused"),
+        ("& 'llm_harness%s' --engine" % EXE, "deny", "the program by name alone is refused"),
+        ("& '%s' --engine" % harness, "deny", "harness.py run with the call operator is refused"),
+        ("llm_harness%s --engine" % EXE, "deny", "the program on the PATH is refused"),
+    ]:
+        d, out = guard(harness, proj, body + runner)
+        check(why, d == want, out[-500:])
+        if want == "deny" and "llm_harness" in runner and "--engine" not in runner:
+            check("  and the refusal names the right form", rs_form in out, out[-500:])
+    shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
+    hook_texts()
     engine_equivalence()
     print("%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1

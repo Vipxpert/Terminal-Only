@@ -1,6 +1,6 @@
 # /llm_harness/adapters/claude-code/host_payload.py
 """The one place that knows each host's hook schema: fields() reads a hook's input into the names the shared hooks use, tool_decision() and prompt_context() write their answer in the host's shape, and call_form() gives the exact harness call the host's shell tool must send. Claude Code and Codex share one schema; Antigravity's (PreInvocation with conversationId, lastUserInput, cwd and workspacePaths; PreToolUse with toolCall.name and toolCall.args; answers as injectSteps and decision/reason) follows its hook docs as relayed and worked in a live Antigravity chat on Windows (2026-12-07)."""
-import hashlib
+import hashlib, os
 
 ANTIGRAVITY_SHELL = "run_command"
 
@@ -41,8 +41,36 @@ def prompt_block(agent, reason):
     return None
 
 
+def program_path(harness):
+    """Where the installed Rust program sits beside this harness.py (bin/llm_harness, .exe on Windows), whether or not it is there, written with the harness path's own slashes."""
+    exe = os.path.join(os.path.dirname(harness), "bin", "llm_harness" + (".exe" if os.name == "nt" else ""))
+    return exe.replace("\\", "/") if "\\" not in harness else exe
+
+
+def rust_program(harness):
+    """The installed Rust program when it is there and the engine switch says rust, else None."""
+    here = os.path.dirname(harness)
+    # Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside it, default python, so a user's '--engine python' sends chats back to the python call too
+    want = os.environ.get("LLM_HARNESS_ENGINE", "").strip().lower()
+    if not want:
+        try:
+            with open(os.path.join(here, "engine.txt"), encoding="utf-8") as f:
+                want = f.read().strip().lower()
+        except OSError:
+            want = ""
+    exe = program_path(harness)
+    return exe if want == "rust" and os.path.isfile(exe) else None
+
+
+def harness_runner(harness):
+    """What follows the pipe in the harness call: the installed Rust program with --engine, else python and harness.py."""
+    # Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is required, since a script piped into it without that word reaches its separate native runner, with its own messages, verdicts and history
+    exe = rust_program(harness)
+    return "& '%s' --engine" % exe if exe else "python '%s'" % harness
+
+
 def call_form(agent, sid, harness):
-    call = "@'<script>'@ | python '%s'" % harness
+    call = "@'<script>'@ | %s" % harness_runner(harness)
     if agent == "antigravity":
         # Comment (decision): no Antigravity variable is known that names the chat inside a shell command, and without one the harness would take the call for the user's own terminal; so the call sets the agent and the chat itself, and the tool guard allows it only with the hook's own conversation id
         return "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='%s'; " % sid + call
