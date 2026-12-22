@@ -61,6 +61,27 @@ pub fn doomed_repo_op(git: &[Value], settles: bool) -> String {
     String::new()
 }
 
+/// Whether a session on this checkout's list works in a folder of its own: a leader's list keeps its workers and the files they hold, though they change them in their own worktrees.
+fn works_elsewhere(rec: &Value, here: &std::path::Path) -> bool {
+    let real = |p: &std::path::Path| p.canonicalize().ok();
+    rec.get("swarm").and_then(|s| s.get("worktree")).and_then(Value::as_str).and_then(|w| real(std::path::Path::new(w))).is_some_and(|w| Some(w) != real(here))
+}
+
+#[cfg(test)]
+mod works_elsewhere_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_worker_with_another_folder_works_elsewhere() {
+        let (here, there) = (std::env::temp_dir(), std::env::current_dir().unwrap());
+        assert!(works_elsewhere(&json!({"swarm": {"worktree": there.to_str()}}), &here));
+        assert!(!works_elsewhere(&json!({"swarm": {"worktree": here.to_str()}}), &here));
+        assert!(!works_elsewhere(&json!({"swarm": {"worktree": "/no/such/folder"}}), &here), "an unknown folder still counts as this one");
+        assert!(!works_elsewhere(&json!({"swarm": {"leader": "lead"}, "scope": {"paths": ["a"]}}), &here));
+        assert!(!works_elsewhere(&json!({"scope": {"paths": ["a"]}}), &here));
+    }
+}
+
 /// The shared safety checks for operations that affect a whole checkout: no unfinished git operation, no local changes, no other active chat in this folder. '' when it is safe.
 pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
     let blockers = git_blockers();
@@ -96,6 +117,7 @@ pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
             m.iter()
                 .filter(|(nm, rec)| {
                     Some(nm.as_str()) != cs.as_deref()
+                        && !works_elsewhere(rec, std::path::Path::new("."))
                         && rec.get("lent").filter(|l| truthy(l)).and_then(|l| l.get("to")).and_then(Value::as_str) != cs.as_deref()
                         && (rec.get("scope").map_or(false, truthy) || (reading_counts && t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) < ACTIVE_S as f64))
                 })
