@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(install): an install no longer stops running harness commands, other chats' scripts, waits and worker watchers included; the running program is moved aside instead
+- feat(edit): `@TEXT_REPLACE` takes exact text of several lines, whose first and last may be part of a line
+- fix(help): `@HELP TEAM` and `@HELP DESK` print their syntax instead of "no directive named"
+
 - fix(swarm): a worker opens only when the user approved it by name, with no files beyond the approved ones (before, only the number of members was checked, and nothing without an approved team); a leader grows or changes an approved team with a review of just the added or changed members, and the approved team stays valid meanwhile
 
 - feat(sessions): `@PREFETCH <session> | <why>` passes read-only lines to a session that already runs, with a `@MESSAGE` or `@DELEGATE` or alone; they run once, when it acknowledges or answers that message, say who holds each file and whether the holder has newer changes, leave out lines it still has unchanged, and move no claim
