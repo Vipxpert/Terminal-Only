@@ -39,7 +39,7 @@ def main():
                 if want in text:
                     break
         results.append(want in text)
-        print("%s after %r: %s" % ("ok  " if want in text else "FAIL", keys, want if want in text else "no %r in %s" % (want, text[-900:])))
+        print("%s after %r: %s" % ("PASS" if want in text else "FAIL", keys, want if want in text else "no %r in %s" % (want, text[-900:])))
 
     try:
         press(b"", "> Waiting for you")
@@ -66,7 +66,7 @@ def main():
             code = None
         same = termios.tcgetattr(slave) == before
         results += [code == 0, same]
-        print("quit: exit %s, terminal restored: %s" % (code, same))
+        print("%s quit: exit %s, terminal restored: %s" % ("PASS" if code == 0 and same else "FAIL", code, same))
     finally:
         if p.poll() is None:
             p.kill()
