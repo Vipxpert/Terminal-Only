@@ -1,6 +1,7 @@
 # /llm_harness/tests/harness_source.py
 """The source a suite checks for printed text: harness.py itself, or the Rust engine's sources when the suites run against the Rust engine (tools/rust_suite.sh hands them its shim), so text checks keep guarding whichever engine runs."""
 import glob
+import json
 import os
 import re
 import sys
@@ -40,6 +41,14 @@ def directives(harness):
         return " ".join(re.findall(r'"([^"]*)"', m.group(1))).split() if m else []
     m = re.search(r'^DIRECTIVES = \(?((?:\s*"[^"]*"\s*)+)\)?', src, re.M)
     return " ".join(re.findall(r'"([^"]*)"', m.group(1))).split() if m else []
+
+
+def approve_team(proj, names, leader="lead"):
+    """Records a team the user approved, so a suite's leader may open these workers (each one needs the user's approval by name)."""
+    d = os.path.join(proj, ".git", "llm_harness")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "team.json"), "w", encoding="utf-8") as f:
+        json.dump({"proposals": {"T": {"leader": leader, "status": "approved", "updated_at": 1.0, "members": [{"name": n} for n in names]}}}, f)
 
 
 def move_on():

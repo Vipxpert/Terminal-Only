@@ -79,5 +79,14 @@ with tempfile.TemporaryDirectory() as base:
     out = send(q[0], user) if q else ""
     check("a y on the shown members approves them and names the next step", "[TEAM APPROVED]" in out and "@SPLIT" in out and json.load(open(record))["proposals"]["ren"]["status"] == "approved", out)
 
+    out = chat("@TEAM propose ren | one more worker", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**", "new docs-dev | writer | claude-code | write the docs | docs/**", "@END_TEAM")
+    props = json.load(open(record))["proposals"]
+    grown = props.get("ren-2", {})
+    check("growing an approved team is a review of its own, with only the added member", grown.get("status") == "proposed" and [m["name"] for m in grown.get("members", [])] == ["docs-dev"] and grown.get("extends") == "ren", out)
+    check("the approved team stays approved while the addition waits", props["ren"]["status"] == "approved" and [m["name"] for m in props["ren"]["members"]] == ["apps", "old-qa"], props)
+    check("the review names the team it adds to and who is in it", "adds to the approved team 'ren'" in out and "apps, old-qa" in out and "@TEAM approve ren-2" in out, out)
+    out = chat("@TEAM drop ren | apps") + chat("@TEAM swap ren | apps | reuse")
+    check("a leader cannot change an approved team without the user", out.count("[TEAM REFUSED] 'ren' is approved as it stands") == 2 and json.load(open(record))["proposals"]["ren"] == props["ren"], out)
+
 print("team proposal: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

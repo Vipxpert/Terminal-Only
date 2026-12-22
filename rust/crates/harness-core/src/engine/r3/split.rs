@@ -172,7 +172,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let mut wt: Option<Value> = None;
     if let Some(h) = &run_host {
-        let problem = swarm_gate(reg, me, h, &paths).or_else(|| run_model.as_deref().and_then(|m| swarm_model_problem(h, m)));
+        let problem = swarm_gate(reg, me, &name, h, &paths).or_else(|| run_model.as_deref().and_then(|m| swarm_model_problem(h, m)));
         let made = if problem.is_none() { Some(if reopen { swarm_reopen(me, &name) } else { swarm_worktree(me, &name) }) } else { None };
         match (problem, made) {
             (Some(p), _) | (None, Some(Err(p))) => {

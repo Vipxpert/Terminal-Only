@@ -1,7 +1,7 @@
 # /llm_harness/tests/swarm_worker_test.py
 """Swarm worker test (milestone 2, slice A): in auto-shell a trusted leader opens a worker with '@SPLIT <name> | <aim> | <paths> | <brief> | run <host>' and closes it with '@SESSION_END <name>'. Opening is refused for an untrusted chat, a host without a conformance PASS, a worker (depth 1), past the cap of 2, and for files with uncommitted changes; a plain @SPLIT stays refused in auto-shell. An open worker gets its own worktree and branch swarm/<leader>/<name>, an UNCLAIMED session in the worktree's registry, and a detached host run whose prompt carries the first script; the brief never carries the run part. Closing stops the run, frees the scope and keeps the branch, and leaves the leader's own session alone. A leader's '@BRAKE <worker> | <reason>' pauses a worker (run stopped, messages wait, nothing resumes it) and '@BRAKE <worker> | resume' resumes it; a brake on any other session stays refused in auto-shell; a paused worker can be closed; closing removes a worker's worktree and branch when they hold nothing new and keeps them when they hold a commit, and @SESSION_END on a worker closed before only tidies it; '| discard' drops a worker's work. A worker starts and resumes with no MCP server and lean settings, and --swarm-watch shows its scripts and the harness's answers. The host is a fake. Runs the given harness."""
 import json, os, subprocess, sys, tempfile, time
-from harness_source import project_dir
+from harness_source import approve_team, project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -85,7 +85,10 @@ def main():
     check("a worker cannot open a worker (depth 1)", "[WORKER REFUSED] w1" in out and "one level deep" in out, out)
     out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
     check("a trusted chat without the leader role cannot open a worker", "[WORKER REFUSED] w1" in out and "leader role" in out, out)
-    run(["@ROLE leader"])
+    subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader+worker"], cwd=proj, env=dict({k: v for k, v in os.environ.items() if k not in IDS}, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
+    check("a worker the user never approved is refused, with the way to propose it", "[WORKER REFUSED] w1" in out and "has not approved a worker named w1" in out and "@TEAM propose" in out, out)
+    approve_team(proj, ["w1", "w2", "w4"])
     out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
     check("a trusted leader opens a worker", "[WORKER OPENED] w1" in out, out)
     wt = os.path.join(base, "proj.swarm", "w1")
@@ -194,7 +197,7 @@ def main():
     check("the roster records it running", roster()["w1"]["state"] == "running" and alive(pid1), roster())
     out = run(["@SPLIT w2 | second | | do more | run claude-code"])
     out3 = run(["@SPLIT w3 | third | | do more | run claude-code"])
-    check("a second worker opens and a third is refused (cap 2)", "[WORKER OPENED] w2" in out and "[WORKER REFUSED] w3" in out3 and "already runs 2" in out3, out + out3)
+    check("a second approved worker opens and an unapproved third is refused", "[WORKER OPENED] w2" in out and "[WORKER REFUSED] w3" in out3 and "has not approved a worker named w3" in out3, out + out3)
     with open(os.path.join(wt, "w1.txt"), "w") as f:
         f.write("w1\n")
     for c in (["add", "w1.txt"], ["commit", "-q", "-m", "w1 work"]):
@@ -214,7 +217,7 @@ def main():
     run(["@SCOPE edit a | a.txt"])
     with open(os.path.join(proj, "a.txt"), "a") as f:
         f.write("two\n")
-    out = run(["@SPLIT w4 | take a | a.txt | edit a | run claude-code"])
+    out = run(["@SPLIT w4 | take a | a.txt | edit a | run claude-code", "@PREFETCH w4", "@END_PREFETCH"])
     check("files with uncommitted changes cannot go to a worker", "[WORKER REFUSED] w4" in out and "commit them first" in out, out)
     out = run(["@BRAKE w2 | stop for now"])
     out2 = run(["@SESSION_END w2"])

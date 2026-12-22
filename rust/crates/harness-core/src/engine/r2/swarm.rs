@@ -42,8 +42,8 @@ pub fn pid_stop(pid: i64) {
     }
 }
 
-/// Why this chat may not open a worker now, or None: depth 1, the user's trust, a host that passed conformance, the cap, and no uncommitted work in the files the worker takes.
-pub fn swarm_gate(reg: &Value, me: &str, host: &str, paths: &[String]) -> Option<String> {
+/// Why this chat may not open worker `name` now, or None: depth 1, the user's trust, a host that passed conformance, the leader role, the user's approval of that worker, and no uncommitted work in the files it takes.
+pub fn swarm_gate(reg: &Value, me: &str, name: &str, host: &str, paths: &[String]) -> Option<String> {
     if std::env::var("LLM_HARNESS_SWARM_WORKER").map(|v| !v.is_empty()).unwrap_or(false) {
         return Some("a swarm worker cannot open workers (the swarm is one level deep)".into());
     }
@@ -61,17 +61,17 @@ pub fn swarm_gate(reg: &Value, me: &str, host: &str, paths: &[String]) -> Option
     if verdict.as_str() != Some("PASS") {
         return Some(format!("{} has not passed the conformance check on this machine (verdict: {}): send the user '@DESK --swarm-hosts {}', which installs it if needed, opens its sign-in and runs that check", host, if truthy(verdict) { py_str(verdict) } else { "never run".to_string() }, host));
     }
-    let roster = load_json(Path::new(&swarm_path()), json!({}));
-    let live: Vec<String> = roster.as_object().map(|o| o.iter().filter(|(_, w)| vget(w, "leader").as_str() == Some(me) && vget(w, "state").as_str() == Some("running") && pid_alive(py_int(vget(w, "pid")))).map(|(n, _)| n.clone()).collect()).unwrap_or_default();
-    // Comment (decision): owner 2026-12-19 (docs/plan.md decision 3): the hardcoded cap of 2 workers is dropped; when an approved team proposal exists for this leader, its member count sets the limit
-    if let Some(limit) = super::team::team_approved_limit(me) {
-        if live.len() >= limit {
-            return Some(format!("this leader already runs {} worker(s) ({}), matching the approved team size ({limit}); close one with @SESSION_END <worker> or update the team proposal first", live.len(), live.join(", ")));
-        }
-    }
     // Comment (decision): owner 2026-12-12: only a session with the leader role opens swarm workers
     if !session_roles(vget(reg, me), Some(reg), Some(me)).iter().any(|r| r == "leader") {
         return Some(format!("only a session with the leader role opens workers, and that role is the user's to give: send '@DESK --session-role {me} leader' (the user answers y in the desk tab)"));
+    }
+    // Comment (decision): owner 2026-12-22: a team has no size limit, but every worker in it is one the owner approved; counting members (2026-12-19) let an unseen worker take a free place, and set no limit at all without an approved team
+    let Some(member) = super::team::approved_member(me, name) else {
+        return Some(format!("the user has not approved a worker named {name}: send '@TEAM propose <id> | <request>' with a line for it and @END_TEAM (to grow an approved team, its id and only the added members; the approved ones stay), then open it once the user approved"));
+    };
+    let extra = super::team::unapproved_files(&member, paths);
+    if !extra.is_empty() {
+        return Some(format!("the user approved {name} without {}: propose the team's id again with {name}'s changed line, then open it once the user approved", extra.join(", ")));
     }
     // Comment (invariant): the worker's worktree starts from the last commit, so uncommitted changes in the files it takes would stay behind in the leader's checkout, unseen by the worker
     // Comment (decision): git status, not the harness's own edit record, since a change made by any means (a tool, the user's editor) stays behind just the same

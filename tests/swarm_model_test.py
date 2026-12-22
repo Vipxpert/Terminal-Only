@@ -1,7 +1,7 @@
 # /llm_harness/tests/swarm_model_test.py
 """A swarm worker's model, on the Rust engine: '| run <host>:<model>' starts the host with it, a resume keeps it, '@BRAKE <worker> | model <model>' moves a running, paused or limit-stopped worker to another one on the same host session, and a model the host cannot take is refused before anything is made. The hosts are stand-ins named claude, codex and opencode on the path, so the flags are the real ones, but no real host has run them."""
 import glob
-from harness_source import project_dir
+from harness_source import approve_team, project_dir
 MEMORY_DIR = project_dir()
 import json
 import os
@@ -93,6 +93,7 @@ save(trust_p, {proj: {"session": "lead", "host_session_id": SID, "host": "claude
 save(os.path.join(home, "conformance.json"), {h: {"verdict": "PASS"} for h in ("claude-code", "codex", "opencode", "antigravity")})
 r = subprocess.run([ENGINE, "--workspace", proj, "--session-role", "lead", "leader"], cwd=proj, env={k: v for k, v in ENV.items() if k != "CLAUDE_CODE_SESSION_ID"}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
 out = r.stdout + r.stderr
+approve_team(proj, ["w0", "w1", "w2", "w3"])
 check("the session takes the leader role", "leader" in json.dumps(json.load(open(os.path.join(proj, ".git", "llm_harness", "sessions.json")))["lead"]), out)
 try:
     for spec, why in (("antigravity:some-model", "does not know how antigravity takes a model"), ("opencode:plain", "<provider>/<model>"), ("claude-code:--evil", "is not a model name"), ("claude-code:", "is not a model name")):

@@ -262,21 +262,55 @@ pub fn approve_team_proposal(proposal: &mut Value) -> Result<usize, String> {
     Ok(count)
 }
 
-/// Return the approved team size limit for `leader` from `team.json` (None when no approved proposal exists, replacing hardcoded SWARM_CAP=2).
-pub fn team_approved_limit(leader: &str) -> Option<usize> {
-    let rec = load_team_record();
-    let props = rec.get("proposals").and_then(Value::as_object)?;
-    let mut best: Option<(f64, usize)> = None;
-    for p in props.values() {
-        if vtext(vget(p, "leader")) == leader && vtext(vget(p, "status")) == "approved" {
-            let ts = py_float(vget(p, "updated_at"));
-            let n = p.get("members").and_then(Value::as_array).map_or(0, |a| a.len());
-            if best.map_or(true, |(bts, _)| ts >= bts) {
-                best = Some((ts, n));
-            }
-        }
+/// The files among `paths` that the user's approval of `member` does not cover; a record that lists no files at all (written before they were saved) covers any.
+pub fn unapproved_files(member: &Value, paths: &[String]) -> Vec<String> {
+    let norm = |p: &str| p.trim().replace('\\', "/").trim_start_matches('/').to_lowercase();
+    if member.get("paths").is_none() {
+        return Vec::new();
     }
-    best.map(|(_, n)| n)
+    let ok: Vec<String> = strs(vget(member, "paths")).iter().map(|p| norm(p)).collect();
+    let covers = |a: &String, q: &str| {
+        let base = a.trim_end_matches("**").trim_end_matches('/');
+        let whole_folder = a.ends_with("**") || a.ends_with('/');
+        a == q || q.starts_with(&format!("{a}#")) || (whole_folder && (base.is_empty() || q.starts_with(&format!("{base}/"))))
+    };
+    paths.iter().filter(|p| !ok.iter().any(|a| covers(a, &norm(p)))).cloned().collect()
+}
+
+/// What a proposal saves: its id, the members the user still has to answer, and, when it grows an approved team, that team's id and its approved names.
+#[derive(Debug, PartialEq)]
+struct Growth {
+    id: String,
+    members: Vec<Value>,
+    extends: Option<(String, Vec<String>)>,
+}
+
+/// Where `me`'s proposal `id` goes: over an open one of that id, or, when that team is approved, beside it with only the added or changed members.
+// Comment (decision): owner 2026-12-22: a leader grows its team for another review; writing over the approved proposal took the approval from the workers already open while the user had not answered yet
+fn team_growth(rec: &Value, me: &str, id: &str, members: Vec<Value>) -> Result<Growth, String> {
+    let props = vget(rec, "proposals");
+    let old = vget(props, id);
+    let (leader, status, parent) = (vtext(vget(old, "leader")), vtext(vget(old, "status")), vtext(vget(old, "extends")));
+    if !leader.is_empty() && leader != me {
+        return Err(format!("'{id}' is the team of session {leader}: use another id"));
+    }
+    if status != "approved" && parent.is_empty() {
+        return Ok(Growth { id: id.into(), members, extends: None });
+    }
+    let root = if parent.is_empty() { id.to_string() } else { parent };
+    let line = |m: &Value| member_lines(&json!({"members": [m]}));
+    let members: Vec<Value> = members.into_iter().filter(|m| approved_member_in(rec, me, &vtext(vget(m, "name"))).map_or(true, |a| line(&a) != line(m))).collect();
+    if members.is_empty() {
+        return Err(format!("every member of '{id}' is already approved as written, so there is nothing to review"));
+    }
+    let family = |k: &str, p: &Value| vtext(vget(p, "leader")) == me && (k == root || vtext(vget(p, "extends")) == root);
+    let all = props.as_object().cloned().unwrap_or_default();
+    let mut names: Vec<String> = all.iter().filter(|(k, p)| family(k, p) && vtext(vget(p, "status")) == "approved").flat_map(|(_, p)| vget(p, "members").as_array().cloned().unwrap_or_default()).map(|m| vtext(vget(&m, "name"))).collect();
+    names.sort();
+    names.dedup();
+    let open = all.iter().find(|(k, p)| **k != root && family(k, p) && vtext(vget(p, "status")) == "proposed").map(|(k, _)| k.clone());
+    let new_id = open.unwrap_or_else(|| (2..).map(|n| format!("{root}-{n}")).find(|k| !all.contains_key(k)).unwrap());
+    Ok(Growth { id: new_id, members, extends: Some((root, names)) })
 }
 
 /// The user's answers to `leader`'s proposals that it has not been told: (proposal id, what to tell it).
@@ -529,6 +563,13 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] a proposal needs its members, or the user has nothing to read, adjust and approve: under the @TEAM propose line write one line each, '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then @END_TEAM. Nothing was saved.");
                     continue;
                 }
+                let Growth { id, members, extends } = match team_growth(&load_team_record(), &me, &id, members) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        println!("  [TEAM REFUSED] {e}. Nothing was saved.");
+                        continue;
+                    }
+                };
                 let candidates = super::reuse::reuse_candidates(&me);
                 // Comment (decision): the owner had to ask twice which existing chats were looked at before new ones were proposed (2026-12-22), so the harness asks instead of a rule the leader may forget
                 let missed: Vec<String> = members.iter().filter(|m| m["mode"] == "new" && vtext(&m["why"]).is_empty()).filter_map(|m| {
@@ -547,6 +588,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 prop["leader_opens"] = json!(true);
                 prop["tell_leader"] = json!(true);
                 prop["reason"] = json!("proposed by the leader");
+                if let Some((root, names)) = &extends {
+                    prop["extends"] = json!(root);
+                    prop["reason"] = json!(format!("adds to the approved team '{root}', whose members stay as approved: {}", names.join(", ")));
+                }
                 println!("{}", format_team_preview(&prop));
                 if let Some(o) = rec.get_mut("proposals").and_then(Value::as_object_mut) {
                     o.insert(id.clone(), prop);
@@ -561,6 +606,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] no proposal '{id}' found");
                     continue;
                 };
+                if vtext(vget(prop, "status")) == "approved" {
+                    println!("  [TEAM REFUSED] '{id}' is approved as it stands, and only the user changes an approved team; a worker that is done is closed with '@SESSION_END {member}'");
+                    continue;
+                }
                 match drop_team_member(prop, &member) {
                     Ok(()) => {
                         let preview = format_team_preview(prop);
@@ -577,6 +626,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] no proposal '{id}' found");
                     continue;
                 };
+                if vtext(vget(prop, "status")) == "approved" {
+                    println!("  [TEAM REFUSED] '{id}' is approved as it stands: send '@TEAM propose {id} | <request>' with the changed member's line, which the user reviews while the approved team goes on");
+                    continue;
+                }
                 match swap_team_member_mode(prop, &member, &mode) {
                     Ok(()) => {
                         let preview = format_team_preview(prop);
@@ -635,6 +688,37 @@ mod approved_member_tests {
         let ids: Vec<String> = untold_answers(&rec, "lead").into_iter().map(|(id, _)| id).collect();
         assert_eq!(ids, ["A", "B"]);
         assert!(untold_answers(&json!({}), "lead").is_empty());
+    }
+
+    #[test]
+    fn a_grown_team_reviews_only_what_is_new_and_keeps_its_approval() {
+        let m = |name: &str, aim: &str| json!({"name": name, "mode": "new", "role": "worker", "host": "claude-code", "aim": aim, "paths": []});
+        let p = |status: &str, ms: Vec<Value>| json!({"leader": "lead", "status": status, "updated_at": 1.0, "members": ms});
+        let mut rec = json!({"proposals": {"T": p("approved", vec![m("w1", "a"), m("w2", "b")]), "O": p("proposed", vec![m("x", "a")])}});
+        let g = team_growth(&rec, "lead", "T", vec![m("w1", "a"), m("w2", "changed"), m("w3", "c")]).unwrap();
+        assert_eq!((g.id.as_str(), g.extends.clone()), ("T-2", Some(("T".to_string(), vec!["w1".to_string(), "w2".to_string()]))));
+        assert_eq!(g.members.iter().map(|m| vtext(&m["name"])).collect::<Vec<_>>(), ["w2", "w3"]);
+        rec["proposals"]["T-2"] = p("proposed", vec![m("w3", "c")]);
+        rec["proposals"]["T-2"]["extends"] = json!("T");
+        for id in ["T", "T-2"] {
+            assert_eq!(team_growth(&rec, "lead", id, vec![m("w3", "d")]).unwrap().id, "T-2", "an open addition is written over, not doubled");
+        }
+        rec["proposals"]["T-2"]["status"] = json!("approved");
+        let g = team_growth(&rec, "lead", "T", vec![m("w4", "d")]).unwrap();
+        assert_eq!((g.id.as_str(), g.extends.unwrap().1.len()), ("T-3", 3));
+        assert!(team_growth(&rec, "lead", "T", vec![m("w1", "a")]).unwrap_err().contains("already approved"));
+        assert!(team_growth(&rec, "other", "T", vec![m("w9", "a")]).unwrap_err().contains("session lead"));
+        assert_eq!(team_growth(&rec, "lead", "O", vec![m("y", "a")]).unwrap(), Growth { id: "O".into(), members: vec![m("y", "a")], extends: None });
+    }
+
+    #[test]
+    fn a_worker_gets_no_files_beyond_the_approved_ones() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let m = json!({"name": "w1", "paths": ["docs/**", "src/a.rs", "web/"]});
+        assert!(unapproved_files(&m, &s(&["/docs/x/y.md", "src/a.rs#run", "web\\i.css", "docs/**"])).is_empty());
+        assert_eq!(unapproved_files(&m, &s(&["src/a.rs", "src/b.rs", "docs2/x.md", "**"])), ["src/b.rs", "docs2/x.md", "**"]);
+        assert_eq!(unapproved_files(&json!({"paths": []}), &s(&["a.txt"])), ["a.txt"]);
+        assert!(unapproved_files(&json!({"name": "old"}), &s(&["a.txt"])).is_empty());
     }
 
     #[test]

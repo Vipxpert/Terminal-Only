@@ -69,7 +69,7 @@ First slice: the UI advisor, end to end, with the case above replayed as its tes
 
 - For each member: new or reuse, name, role, privileges, host, aim, files, what it reads first (prefetch), and the reason for new or reuse.
 - The prefetch in the approved proposal is what the worker receives. A later change to it is shown to the owner.
-- The desk tab's approval shows the same fields as the page.
+- The desk tab's approval shows the same fields as the page. A team has no size limit, but every change to it is the owner's (owner, 2026-12-22): a worker opens only when the owner approved it by name, and proposing an approved team's id again saves only the added or changed members as a review of their own (`<id>-2`), while the approved team stays valid. The leader cannot drop or swap a member of an approved team.
 
 ## 4. The preview on the page
 
