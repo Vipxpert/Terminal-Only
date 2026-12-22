@@ -139,6 +139,11 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
     let paths = path_list(&parts[2]);
+    // Comment (decision): the user had to ask whether two workers were prefetched, and they were not (2026-12-22): a worker starts at once, so a reminder after it opened would come too late, and the block is asked for before anything is made
+    if run_host.is_some() && !paths.is_empty() && !super::prefetch::prefetch_given(&name) {
+        println!("  [WORKER REFUSED] {name} was not opened: it takes files but no reads. Add '@PREFETCH {name}', the @PROBE/@GREP/@XREF lines you already know it needs, and '@END_PREFETCH' to this script (an empty block when there are none). Nothing changed.");
+        return;
+    }
     if let Some(raw) = &raw_role {
         let roles: serde_json::Map<String, Value> = l1_roles(None).into_iter().map(|(n, lim, b)| (n, json!([lim, b]))).collect();
         let mut cand = json!({"scope": {"paths": paths}, "territory": territory, "role": role, "roles": role_set, "advisor_watch": watch_only, "advisor_domain": adv_domain});

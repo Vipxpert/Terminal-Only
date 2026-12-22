@@ -31,8 +31,16 @@ pub fn prefetch_hold(p: &Value) {
     }
 }
 
-/// Put the lines held for session name on its record.
+/// Whether this script carries a prefetch block for session name; an empty one counts, as a choice to send no reads.
+pub fn prefetch_given(name: &str) -> bool {
+    WAITING.lock().unwrap().iter().any(|(n, _)| n == name)
+}
+
+/// Put the lines held for session name on its record; say so when a session with files gets no block at all.
 pub fn prefetch_store(name: &str, rec: &mut Value) {
+    if !prefetch_given(name) && rec["scope"]["paths"].as_array().is_some_and(|p| !p.is_empty()) {
+        println!("  [NO PREFETCH] {name} starts without the reads this chat already knows it needs: next time put '@PREFETCH {name}', @PROBE/@GREP/@XREF lines and '@END_PREFETCH' in the same script");
+    }
     let mut waiting = WAITING.lock().unwrap();
     let lines: Vec<String> = waiting.iter().filter(|(n, _)| n == name).flat_map(|(_, l)| l.clone()).collect();
     waiting.retain(|(n, _)| n != name);

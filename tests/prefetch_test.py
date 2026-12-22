@@ -46,6 +46,8 @@ def worker_case(brief):
     with open(os.path.join(home, "conformance.json"), "w") as f:
         json.dump({"claude-code": {"verdict": "PASS"}}, f)
     subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    out = send(proj, "lead", env, "@SPLIT w0 | w0 work | a.txt | %s | run claude-code" % brief)
+    check("a worker with files and no block is not opened, and the leader is told what to add", "[WORKER REFUSED] w0" in out and "@PREFETCH w0" in out and not os.path.exists(os.path.join(base, "proj.swarm", "w0")), out)
     out = send(proj, "lead", env, "@SPLIT w1 | w1 work | | %s | run claude-code" % brief, "@PREFETCH w1", "@PROBE /a.txt | Lines | 1-1", "@END_PREFETCH")
     wt = os.path.join(base, "proj.swarm", "w1")
     if not os.path.isdir(wt):
