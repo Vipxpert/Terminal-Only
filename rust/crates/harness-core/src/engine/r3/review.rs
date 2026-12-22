@@ -305,27 +305,36 @@ pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
     keep_and_trust_now(data, key, push, trust_again);
 }
 
-/// Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project, wait for it, up to two minutes.
-pub fn review_wait() {
+/// How long a review's mark counts at most, so a process id that Windows gave to another program never holds a chat for good.
+const REVIEW_MAX_S: f64 = 3600.0;
+
+/// Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project, wait until it ends; a script that only reads does not wait. -> whether the script may run.
+// Comment (decision): owner 2026-12-23: after two minutes the script went on without trust, so it asked the user for a y in the very tab whose keys the running review held; and a review of over ten minutes counted as ended
+pub fn review_wait(needs_trust: bool) -> bool {
     if !agent_mode() {
-        return;
+        return true;
     }
     let key = norm_real_path(".");
     let start = now();
     loop {
         let rec = vget(&load_json(Path::new(&review_busy_path()), json!({})), &key).clone();
-        if !truthy(&rec) || now() - py_float(vget(&rec, "since")) > 600.0 || !pid_alive(py_int(vget(&rec, "pid"))) {
+        if !truthy(&rec) || now() - py_float(vget(&rec, "since")) > REVIEW_MAX_S || !pid_alive(py_int(vget(&rec, "pid"))) {
             break;
         }
-        if now() - start > 120.0 {
-            crate::engine::common::print("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends: if this run says NOT TRUSTED, that is why; tell the user you wait for it, and send the script again after it");
-            return;
+        if !needs_trust {
+            crate::engine::common::print("  [REVIEW RUNNING] the user is keeping this chat's work in --trust review, which switches trust off only until it ends (so NOT TRUSTED below is temporary); this script only reads, so it did not wait");
+            return true;
+        }
+        if now() - start > env("LLM_HARNESS_REVIEW_WAIT").and_then(|v| v.parse().ok()).unwrap_or(REVIEW_MAX_S) {
+            crate::engine::common::print("  [REVIEW STILL RUNNING] the user is keeping this chat's work in --trust review and it has not ended, so nothing of this script ran and the user was not asked: send it again later; they have nothing to do");
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     if now() - start >= 0.5 {
         crate::engine::common::print(&format!("  [WAITED {}s] the user was keeping this chat's work in --trust review (c or p switch trust off for the merge, push and install, then on again); it has ended, so this script runs with trust as it stands now", (now() - start) as i64));
     }
+    true
 }
 
 /// Review choices c and p: keep the checkpoint, push the branch it merged into (p), then switch trust straight back on for the same chat with a new checkpoint.

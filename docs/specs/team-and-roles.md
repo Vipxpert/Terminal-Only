@@ -94,7 +94,9 @@ Owner, 2026-12-22: one session can pass prefetch to another, with claimed files 
 
 ## 4c. Groups
 
-Owner, 2026-12-22: groups, as in the prototype (docs/specs/web-ui.md, Groups), and possibly a representative. The page prototype has them; the real page and the engine do not. The rules below are PROPOSED.
+Owner, 2026-12-22: groups, as in the prototype (docs/specs/web-ui.md, Groups), and possibly a representative. The owner agreed to the rules below, with chats making and joining groups themselves. The engine has them since 2026-12-23 (`@GROUP`, r3/groups.rs, `@HELP GROUP`), and the page lists them above the tree with the user's own changes (`/api/groups`, `--group`); contours, drag to join and the group's chat are not built.
+
+- A chat makes, joins and leaves a group itself and tells the user each time. Only the user pins the representative, adds or removes another chat, or deletes a group.
 
 - **A team and a group are two things** (the owner asked, 2026-12-22, which fits what). A team says who works for whom: exactly one leader, a session works in one team at a time, and it ends when its work is merged; it serves to split work, claim, merge and review. A group says who shares a topic: no leader, a session may be in many, and it lasts until the owner removes it. Work to hand out and merge needs a team; several sessions to reach or ask together need a group.
 - A leader may join any group, as an ordinary member: leading a team gives no authority there.

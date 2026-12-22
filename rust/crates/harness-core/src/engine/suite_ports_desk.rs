@@ -1061,7 +1061,7 @@ fn desk_tui_suite() {
             body: b,
             out: (0..out_n).map(|i| format!("  {key} out {i}")).collect(),
             waiting,
-            running: false,
+            running: false, queued: false,
             item,
         }
     };
@@ -1498,6 +1498,17 @@ fn desk_tui_suite() {
     let mut lay9 = None;
     let fr3 = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
     assert!(plain(&fr3.bar).contains("y and n wait until it ends"));
+    let it4 = desk_queue("s9", "@SESSION s9 | next one\n@FILE /a.txt", &ws_s);
+    let k4 = format!("a:{}", it4["id"].as_str().unwrap());
+    let find4 = |es: &[DeskEntry]| es.iter().find(|e| e.key == k4).unwrap().clone();
+    let e4 = find4(&desk_entries("s9", &ws_s, &mut DeskCache::default()));
+    assert!(e4.queued && !e4.waiting && plain(&e4.title).contains("QUEUED behind") && !plain(&e4.title).contains("WAITS FOR YOU"), "behind a run it asks nothing of the user: {}", e4.title);
+    let claim3 = format!("{}.claim", desk_result_path(&it3));
+    std::fs::remove_file(&claim3).unwrap();
+    std::fs::remove_file(desk_live_path(&it3)).unwrap();
+    save_json(Path::new(&desk_result_path(&it3)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
+    let e4 = find4(&desk_entries("s9", &ws_s, &mut DeskCache::default()));
+    assert!(e4.waiting && !e4.queued && plain(&e4.title).contains("WAITS FOR YOU"), "once the run ended it waits for the user: {}", e4.title);
     let prev_sig = lay9.as_ref().unwrap().0;
     let _ = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
     assert_eq!(lay9.as_ref().unwrap().0, prev_sig, "layout cache signature stays identical when nothing changes");

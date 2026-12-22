@@ -485,7 +485,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             desk_log_line(&format!("[ignored {k}: {why}]"));
             continue;
         }
-        if running.is_some() && answer && waiting {
+        if running.is_some() && answer && (waiting || frame.shown.iter().any(|e| e.queued)) {
             st["note"] = json!(format!("{k} not taken: a run from this tab is still going; it is taken once the run ends"));
             desk_log_line(&format!("[ignored {k}: a run is going]"));
             continue;

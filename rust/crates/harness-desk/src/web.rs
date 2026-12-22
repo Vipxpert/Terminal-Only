@@ -249,6 +249,8 @@ pub struct UiState {
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
     pub team_proposal: Option<TeamProposal>,
+    /// The project's groups as the engine keeps them, each member with its checkout's folder name.
+    pub groups: Vec<serde_json::Value>,
     /// The card positions the user set by hand on this machine.
     pub page_layout: PageLayout,
     /// Per layout ("horizontal", "vertical"): every card's spot by page id when the user's own layout shows; empty when nothing was saved.
@@ -2110,6 +2112,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        groups: load_groups(workspace),
         page_layout,
         page_restored,
         project_dir: harness_core::storage::project_dir_name(workspace).to_string(),
@@ -2128,6 +2131,32 @@ fn team_proposal_path(workspace: &Path) -> PathBuf {
         Some(git.join(up.trim()))
     });
     common.unwrap_or(dot).join("llm_harness").join("team.json")
+}
+
+/// The groups in the shared `.git/llm_harness/groups.json`, which only the engine writes.
+fn load_groups(workspace: &Path) -> Vec<serde_json::Value> {
+    let raw = fs::read_to_string(team_proposal_path(workspace).with_file_name("groups.json")).unwrap_or_default();
+    let doc: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let mut groups: Vec<serde_json::Value> = doc.as_object().map(|o| o.values().cloned().collect()).unwrap_or_default();
+    for m in groups.iter_mut().filter_map(|g| g["members"].as_array_mut()).flatten() {
+        m["folder"] = Path::new(m["ws"].as_str().unwrap_or("")).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default().into();
+    }
+    groups
+}
+
+/// Pin, unpin, add, remove or delete in a group, through the engine, which knows every checkout's sessions.
+fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Value, String> {
+    let part = |s: &str| s.replace(['|', '\n', '\r'], " ").trim().to_string();
+    let entry = match req.action.as_str() {
+        "unpin" | "delete" => format!("{} {}", req.action, part(&req.group)),
+        "pin" | "add" | "remove" => format!("{} {} | {} | {}", req.action, part(&req.group), part(&req.session), part(&req.folder)),
+        _ => return Err("unknown group action".into()),
+    };
+    let text = run_engine_command(workspace, &["--group", &entry])?;
+    match text.split_once("[GROUP REFUSED] ") {
+        Some((_, why)) => Err(why.lines().next().unwrap_or("").to_string()),
+        None => Ok(serde_json::json!({"groups": load_groups(workspace)})),
+    }
 }
 
 /// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
@@ -2859,6 +2888,16 @@ pub struct UpdateSettingsRequest {
 #[derive(Debug, Deserialize)]
 struct KbSearchRequest {
     query: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroupRequest {
+    action: String,
+    group: String,
+    #[serde(default)]
+    session: String,
+    #[serde(default)]
+    folder: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4881,6 +4920,11 @@ pub fn handle_connection_with_mode(
                     }
                 }
                 ("GET", "/api/switches") => send_result(&mut stream, engine_switches(workspace)),
+                ("POST", "/api/groups") => {
+                    if let Some(req) = json_request::<GroupRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, change_group(workspace, &req));
+                    }
+                }
                 ("POST", "/api/switches") => {
                     if let Some(req) = json_request::<SwitchRequest>(&mut reader, content_len, &mut stream) {
                         send_result(&mut stream, set_engine_switch(workspace, &req));
@@ -5876,6 +5920,19 @@ mod tests {
         let err = approve_desk_item(&dir, &item.id, None, None).unwrap_err();
         assert!(err.0.starts_with("400") && err.1.contains("Nothing changed"), "{err:?}");
         assert_eq!(list_pending(&dir).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_reads_the_projects_groups_with_each_members_folder() {
+        let dir = std::env::temp_dir().join(format!("harness-groups-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        assert!(load_groups(&dir).is_empty());
+        fs::write(dir.join(".git/llm_harness/groups.json"), r#"{"web":{"name":"web","topic":"t","members":[{"session":"api","ws":"/x/app.lead"}],"rep":null}}"#).unwrap();
+        let got = build_ui_state(&dir).groups;
+        assert_eq!((got.len(), got[0]["members"][0]["folder"].as_str()), (1, Some("app.lead")));
+        assert!(change_group(&dir, &GroupRequest { action: "new".into(), group: "x".into(), session: String::new(), folder: String::new() }).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

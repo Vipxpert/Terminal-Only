@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskscreen.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskscreen.rs
 // harness.py 12266-12470: the desk tab's screen: the chat's state chip, the pinned header, one frame of the view with its bar, an entry as plain text, keys that move the view, decoding and assembling console keys, and the key log.
 
 use super::deskact::*;
@@ -383,7 +383,7 @@ mod tests {
     use super::*;
 
     fn entry(key: &str, at: f64, waiting: bool) -> DeskEntry {
-        DeskEntry { key: key.into(), kind: "ask", cat: "change".into(), at, title: format!("T{key}"), body: vec!["b".into()], out: vec![], waiting, running: false, item: Some(json!({"id": key, "script": ""})) }
+        DeskEntry { key: key.into(), kind: "ask", cat: "change".into(), at, title: format!("T{key}"), body: vec!["b".into()], out: vec![], waiting, running: false, queued: false, item: Some(json!({"id": key, "script": ""})) }
     }
 
     #[test]

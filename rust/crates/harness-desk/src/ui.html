@@ -17,7 +17,16 @@ body{font-family:var(--font-sans);background:var(--bg-canvas);color:var(--ink-st
 .kbd{margin-left:auto;font:500 10.5px var(--font-mono);padding:2px 6px;border-radius:5px;background:#fff;border:1px solid var(--hair);color:var(--ink-faint);white-space:nowrap}
 .live{flex-shrink:0;display:flex;align-items:center;gap:6px;font:600 12px var(--font-sans);color:var(--ink-muted);padding:5px 10px;border:1px solid var(--hair);border-radius:999px;background:#fff;white-space:nowrap}.live small{color:var(--ink-faint);font-weight:500}
 .dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block;background:#a1a1aa}.dot.running{background:#16a34a}.dot.running.pulse{animation:ping 2s var(--ease-soft) infinite}.dot.waiting{background:var(--gold)}.dot.sent{background:#3b82f6}.dot.unclaimed{background:#fff;box-shadow:inset 0 0 0 2px #8b5cf6}.dot.idle{background:#a1a1aa}.dot.stale{background:#fff;box-shadow:inset 0 0 0 1.5px #a1a1aa}
-.t-node.st-stale{opacity:.68}.t-node.st-unclaimed{border-style:dashed;border-color:#c4b5fd}.t-node.is-preview{border:1.5px dashed #d97706;background:rgba(255,251,235,0.66)}.t-node.is-preview:hover,.t-node.is-preview.sel{border-color:#b45309;background:rgba(255,251,235,0.82)}.tree-edges path.team-edge{stroke:#d97706;stroke-opacity:1;stroke-width:1.5;stroke-dasharray:5 4;opacity:.85}.team-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 11px;border-radius:9px;background:#fffbeb;border:1px dashed #d97706;font-size:12px;color:var(--ink-body)}.team-bar b{color:#92400e}.team-bar .tb-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.t-node.st-stale{opacity:.68}.t-node.st-unclaimed{border-style:dashed;border-color:#c4b5fd}.t-node.is-preview{border:1.5px dashed #d97706;background:rgba(255,251,235,0.66)}.t-node.is-preview:hover,.t-node.is-preview.sel{border-color:#b45309;background:rgba(255,251,235,0.82)}.tree-edges path.team-edge{stroke:#d97706;stroke-opacity:1;stroke-width:1.5;stroke-dasharray:5 4;opacity:.85}.team-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 11px;border-radius:9px;background:#fffbeb;border:1px dashed #d97706;font-size:12px;color:var(--ink-body)}.team-bar b{color:#92400e}
+#groupBar{display:flex;flex-direction:column;gap:6px}
+.group-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 11px;border-radius:9px;background:var(--bg-subtle);border:1px dashed #a1a1aa;font-size:12px;color:var(--ink-body)}
+.group-bar .tb-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.group-bar .g-mem{display:inline-flex;align-items:center;border:1px solid var(--hair);border-radius:999px;background:#fff;overflow:hidden}
+.group-bar .g-mem button{border:0;background:none;font:500 11.5px var(--font-sans);color:var(--ink-body);padding:3px 8px;cursor:pointer}
+.group-bar .g-mem button+button{padding-left:2px}
+.group-bar .g-mem button:disabled{cursor:not-allowed}
+.group-bar .g-mem.rep{border-color:#a78bfa;background:#f5f3ff}
+.group-bar select{font:500 12px var(--font-sans);padding:4px 6px;border:1px solid var(--hair);border-radius:7px;background:#fff;color:var(--ink-body)}.team-bar .tb-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
 .meta-sub{font:500 10.4px var(--font-mono);color:var(--ink-faint);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 16px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 16px),transparent)}
 .meta-sub::-webkit-scrollbar,.n-name::-webkit-scrollbar,.m-route::-webkit-scrollbar,.goal-pill span::-webkit-scrollbar{display:none}
 .note-det{margin-top:4px;font-size:11.4px;color:var(--ink-muted)}.note-det summary{cursor:pointer;font-weight:600;color:var(--ink-faint);user-select:none}
@@ -136,7 +145,7 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
   <section class="view" id="view-sessions">
    <div class="tree-head" id="treeHead">
     <div class="tree-bar"><button type="button" class="tree-title-btn" data-act="tog-head" id="headTog" title="Collapse Session tree header"><span class="ms">expand_less</span><h1>Session tree</h1></button><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button><button data-act="layout-restore" id="layRestore" title="Bring back the card positions you set by hand">My layout</button><button data-act="layout-earlier" id="layEarlier" title="Swap in the hand-placed layout you had before" style="display:none">Earlier</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
-    <div class="tree-extra-wrap"><div class="tree-extra-in"><div class="goal-pill"><b>Goal</b><span id="goalTop">No goal set</span></div><div id="teamBar"></div><div class="tree-filters" id="tFilters"></div></div></div>
+    <div class="tree-extra-wrap"><div class="tree-extra-in"><div class="goal-pill"><b>Goal</b><span id="goalTop">No goal set</span></div><div id="teamBar"></div><div id="groupBar"></div><div class="tree-filters" id="tFilters"></div></div></div>
    </div>
    <div class="tree-body"><div class="tree-vp" id="treeVp"><button type="button" class="head-expand-pill" data-act="tog-head" title="Expand session tree header"><span class="ms" style="font-size:15px">expand_more</span>Session tree</button><div class="tree-stage" id="treeStage"><svg class="tree-edges" id="treeSvg"></svg><div id="treeNodes"></div><div id="treeBubbles"></div><svg class="tree-dots" id="treeDots"></svg></div><div class="zoom-pill"><button type="button" data-act="zoom-out" title="Zoom out">&minus;</button><button type="button" class="zp-val" id="zoomPct" data-act="zoom-reset" title="Reset to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in">+</button><button type="button" data-act="zoom-fit" title="Fit all sessions into viewport">Fit</button></div></div><aside class="drawer" id="drawer"><div class="d-grip" id="dGrip" title="Drag to resize; double-click for the default width"></div><div class="d-in" id="dIn"></div></aside></div>
   </section>
@@ -405,7 +414,7 @@ function deskLive(id,what){var d=deskOf(id);return d?d.entries.filter(function(e
 function conLines(n){
  var d=deskOf(n.id),lines=[];
  if(d)d.entries.forEach(function(e){
-  lines.push('<span class="'+(e.waiting?'pr':'dir')+'">'+(e.waiting?'[waits for you] ':e.running?'[running] ':'')+sgrHtml(e.title)+'</span>');
+  lines.push('<span class="'+(e.waiting?'pr':'dir')+'">'+(e.waiting?'[waits for you] ':e.running?'[running] ':e.queued?'[queued] ':'')+sgrHtml(e.title)+'</span>');
   e.body.concat(e.out).forEach(function(l){lines.push(sgrHtml(l));});
  });
  else{
@@ -544,10 +553,31 @@ function renderTeamBar(){
  var dis=canWrite()?'':' disabled',nNew=tp.members.filter(function(m){return m.mode!=='reuse';}).length,nReuse=tp.members.length-nNew;
  tb.innerHTML='<div class="team-bar"><span class="ms" style="color:#d97706;font-size:17px">groups</span><span><b>Team proposal</b>'+(tp.leader?' by <code>'+esc(tp.leader)+'</code>':'')+' &middot; '+tp.members.length+' member(s) ('+nNew+' new, '+nReuse+' reused)'+(tp.note?' &mdash; '+esc(tp.note):'')+'</span><div class="tb-acts"><button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all</button><button type="button" class="btn" data-act="team-open"'+dis+'>+ Member</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject</button></div></div>';
 }
+// One row per group: a member's name makes it the representative (again: unpins it), its x removes it. Drawn only when it changed, so the 3s refresh never closes the open list.
+function renderGroupBar(){
+ var gb=document.getElementById('groupBar');if(!gb)return;
+ var dis=canWrite()?'':' disabled',ss=(STATE&&STATE.sessions)||[],home=((STATE&&STATE.workspace)||'').split(/[\\/]/).filter(Boolean).pop()||'';
+ var folderOf=function(s){return (s.checkout||'').split(/[\\/]/).filter(Boolean).pop()||home;};
+ var html=((STATE&&STATE.groups)||[]).map(function(g){
+  var at=' data-g="'+esc(g.name)+'"',ms=g.members||[];
+  var who=ms.map(function(m){
+   var rep=g.rep&&g.rep.session===m.session&&g.rep.ws===m.ws,d=at+' data-s="'+esc(m.session)+'" data-f="'+esc(m.folder)+'"'+dis,nm=esc(m.session)+(m.folder!==home?' <span style="color:var(--ink-faint)">'+esc(m.folder)+'</span>':'');
+   return '<span class="g-mem'+(rep?' rep':'')+'"><button type="button" data-act="grp-pin" data-on="'+(rep?1:0)+'"'+d+' title="'+(rep?'Representative: answers when nobody clearly owns a question. Click to unpin':'Make this chat the representative')+'">'+nm+(rep?' &middot; representative':'')+'</button><button type="button" data-act="grp-remove"'+d+' aria-label="Remove '+esc(m.session)+' from '+esc(g.name)+'" title="Remove from the group">&times;</button></span>';
+  }).join('');
+  var free=ss.filter(function(s){return !ms.some(function(m){return m.session===s.name&&m.folder===folderOf(s);});});
+  var add='<select data-grp-add="'+esc(g.name)+'" aria-label="Add a chat to '+esc(g.name)+'"'+dis+'><option value="">Add chat</option>'+free.map(function(s){return '<option value="'+esc(s.name)+'" data-f="'+esc(folderOf(s))+'">'+esc(s.name)+'</option>';}).join('')+'</select>';
+  return '<div class="group-bar"><span><b>Group '+esc(g.name)+'</b> &middot; '+esc(g.topic)+'</span>'+(who||'<span>no members</span>')+'<div class="tb-acts">'+add+'<button type="button" class="btn" data-act="grp-delete"'+at+dis+'>Delete group</button></div></div>';
+ }).join('');
+ if(gb._html!==html){gb._html=html;gb.innerHTML=html;}
+}
+function groupAct(action,g,s,f){
+ return apiCall('POST','/api/groups',{action:action,group:g,session:s||'',folder:f||''}).then(function(){showToast('Group '+g+' updated');return fetchState();}).catch(function(err){showToast(err.message,true);});
+}
 var SPACE_SHIFT={x:0,y:0};
 function renderTree(resetPos){
  document.getElementById('goalTop').textContent=(STATE&&STATE.goal)||'No goal set';
  renderTeamBar();
+ renderGroupBar();
  var ns=nodesList().filter(function(n){return n.preview||!HIDE||matchNode(n);});
  var host=document.getElementById('treeNodes'),tk=(STATE?STATE.workspace:'')+'|'+ns.map(function(n){return n.id+':'+(NODE_CONS[n.id]?1:0)+':'+(n.preview?(n.name+n.brief+n.host+n.scope_paths.join(',')):n.job+'/'+n.job_hint+'/'+JSON.stringify(n.duty||null));}).join(',');
  // Comment (invariant): keep existing on-canvas node positions (POS) sticky across 3s fetchState polls and background session changes; only assign default coordinates for newly seen nodes (shifted by SPACE_SHIFT and nudged clear of existing cards) or on explicit Reset layout / layout-axis switch (resetPos=true).
@@ -1766,6 +1796,9 @@ document.addEventListener('click',function(e){
   apiCall('POST','/api/team/save',tpD).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Dropped member from preview');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
  else if(act==='team-approve'){apiCall('POST','/api/team/approve',{}).then(function(r){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team approved ('+(r.actions?r.actions.length:0)+' action(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});}
+ else if(act==='grp-pin')groupAct(el.getAttribute('data-on')==='1'?'unpin':'pin',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
+ else if(act==='grp-remove')groupAct('remove',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
+ else if(act==='grp-delete'){if(window.confirm('Delete the group '+el.getAttribute('data-g')+'? Its chats stay as they are.'))groupAct('delete',el.getAttribute('data-g'));}
  else if(act==='team-reject'){apiCall('POST','/api/team/reject',{}).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team proposal rejected');return fetchState();}).catch(function(err){showToast(err.message,true);});}
  else if(act==='sess-copy-hs'){var hsN=nodeMap()[el.getAttribute('data-sess')];if(hsN)copyText(handshakeScript(hsN),'Copied @HANDSHAKE script for '+hsN.id);}
  else if(act==='sess-split-from'){SEL=el.getAttribute('data-sess')||'';DRAWER_MODE='new-sess';SEL_MSG='';SEL_REPLY='';DKEY='';renderDrawer();}
@@ -1795,6 +1828,8 @@ document.addEventListener('input',function(e){
  else if(e.target.id==='cmdField')renderCmd(e.target.value);
 });
 document.addEventListener('change',function(e){
+ var ga=e.target.getAttribute&&e.target.getAttribute('data-grp-add');
+ if(ga){var go=e.target.options[e.target.selectedIndex];if(go&&go.value)groupAct('add',ga,go.value,go.getAttribute('data-f'));return;}
  if(e.target.id==='pExQ'){XQ=e.target.checked;renderHome();}
  else if(e.target.id==='pExF'){XF=e.target.checked;renderHome();}
  else if(e.target.hasAttribute('data-tf-ex')){TF[e.target.getAttribute('data-tf-ex')].x=e.target.checked;FKEY='';renderTree(false);}

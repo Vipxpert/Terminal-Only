@@ -112,6 +112,8 @@ pub fn wait_inbox(me: &str, secs: f64) {
             let pstore = load_json(Path::new(&peer_messages_path()), json!({"seq": 0, "msgs": []}));
             waiting.extend(queued_peer_messages(&pstore, &here_norm, me));
         }
+        // Comment (decision): owner 2026-12-22: a copy of a question another group member answers asks for nothing, so it waits for this chat's next run instead of waking it
+        waiting.retain(|m| !vtext(vget(m, "text")).starts_with(crate::engine::r3::groups::GROUP_COPY));
         if now() - checked > 10.0 {
             let reg_now = load_json(Path::new(&sessions_path()), json!({}));
             let absent = truthy(&reg_now) && !has(&reg_now, me);

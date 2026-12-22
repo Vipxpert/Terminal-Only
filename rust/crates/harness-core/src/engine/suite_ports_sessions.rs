@@ -433,7 +433,7 @@ fn review_wait_suite() {
     let wait_once = || -> (String, f64) {
         let t0 = now();
         push_capture();
-        review_wait();
+        assert!(review_wait(true));
         (pop_capture(), now() - t0)
     };
 
@@ -451,6 +451,19 @@ fn review_wait_suite() {
     th.join().unwrap();
     assert!((1.0..5.0).contains(&took) && out.contains("[WAITED"), "waits while keep runs: took={took} out={out}");
 
+    save_json(Path::new(&busy_p), &json!({&key: {"since": now() - 900.0, "pid": std::process::id()}})).unwrap();
+    push_capture();
+    let reads = review_wait(false);
+    let out = pop_capture();
+    assert!(reads && out.contains("[REVIEW RUNNING]"), "a script that only reads goes on at once: {out}");
+    {
+        let _w = EnvGuard::set("LLM_HARNESS_REVIEW_WAIT", "0.6");
+        push_capture();
+        let may = review_wait(true);
+        let out = pop_capture();
+        assert!(!may && out.contains("nothing of this script ran and the user was not asked"), "a review of 15 minutes still counts as running, and the script never goes to the user: {out}");
+    }
+
     save_json(Path::new(&busy_p), &json!({&key: {"since": now(), "pid": 99999999}})).unwrap();
     let (out, took) = wait_once();
     assert!(took < 0.5 && out.is_empty(), "dead pid mark makes no wait: took={took} out={out}");
@@ -461,8 +474,8 @@ fn review_wait_suite() {
 
     let main_src = include_str!("r4b/mainrun.rs");
     assert!(
-        main_src.matches("review_wait()").count() == 1
-            && main_src.find("review_wait()").unwrap() < main_src.find("let trusted = trust_for(").unwrap(),
+        main_src.matches("review_wait(needs_trust)").count() == 1
+            && main_src.find("review_wait(needs_trust)").unwrap() < main_src.find("let trusted = trust_for(").unwrap(),
         "mainrun waits for keep once before reading trust"
     );
 
