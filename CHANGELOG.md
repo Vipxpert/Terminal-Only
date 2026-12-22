@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(swarm): `@SPLIT <name> | <aim> | <paths> | <brief> | reopen` brings a closed worker back in the chat and folder it had, moved up to the leader's commit; it refuses, and never opens an empty new chat, when that chat's history is gone or its branch or folder still holds work
+- fix(msg): messages follow a chat into its worktree also after its host continued it under a new id, once the old one has been quiet for half an hour
+- refactor(core): one function names a project's memory folder and tells ours from another tool's by files only the harness writes; the move to `.terminal-only` is written and tested but switched off until every part asks it
+
 - fix(desk): a desk tab that restarts while an install is still swapping the program keeps trying for a minute instead of dying after a second, and its log names the reason a start failed
 
 - fix(web): the page shown is the one built into the installed program, not the project folder's own `ui.html`, so a page opened on an older checkout no longer shows old labels; `LLM_HARNESS_LIVE_UI=1` reads the project's file while working on the page
