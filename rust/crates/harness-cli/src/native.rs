@@ -18,8 +18,12 @@ use harness_fs::edit::{apply_file_delete, apply_file_rename, apply_new_file_from
 use harness_fs::probe::{
     find_files, grep_files, list_dir, list_recursive, probe_lines, probe_scope, xref_symbol,
 };
-use harness_desk::queue::{enqueue_item, wait_for_inbox};
-use harness_desk::runner::{run_shell_capture_with_timeout, RunOutcome};
+use harness_desk::queue::{enqueue_item, try_launch_desk_tab, wait_for_inbox};
+use harness_desk::runner::{
+    run_block_capture_with_timeout, run_in_docker_sandbox, run_shell_capture_with_timeout,
+    RunOutcome,
+};
+use harness_desk::trust::TrustStore;
 use harness_desk::terminal::{drain_console_input, run_post_script_copy};
 use harness_fs::edit::{
     restore_undo_snapshot, save_undo_snapshot, UndoSnapshot,
@@ -314,6 +318,47 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
         let _ = write_atomic(&history_dir.join(format!("{script_num}.script")), payload.as_bytes());
     }
 
+    // Comment (invariant): untrusted auto-shell chats (LLM_HARNESS_AGENT set) must NEVER apply
+    // file mutations directly on main; queue the script to the desk tab and trigger the watcher.
+    let declared_session = script
+        .directives
+        .iter()
+        .find_map(|d| match d {
+            Directive::Session { name, .. } if !name.trim().is_empty() => Some(name.trim().to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| current_session.clone());
+    let is_auto_shell = std::env::var("LLM_HARNESS_AGENT")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let active_trust = TrustStore::load(&ws).active;
+    let session_is_trusted = active_trust
+        .as_ref()
+        .map(|t| t.session == declared_session)
+        .unwrap_or(false);
+    let has_mutations = script.directives.iter().any(|d| {
+        matches!(
+            d,
+            Directive::File(_)
+                | Directive::Hunk { .. }
+                | Directive::TextReplace { .. }
+                | Directive::NewFile { .. }
+                | Directive::NewFileFrom { .. }
+                | Directive::DeleteFile(_)
+                | Directive::Rename { .. }
+                | Directive::GitCommit { .. }
+        )
+    });
+    if is_auto_shell && has_mutations && !session_is_trusted {
+        let item = enqueue_item(&ws, &declared_session, payload, true)?;
+        let _ = try_launch_desk_tab(&ws, &declared_session);
+        out.push_str(&format!(
+            "  [DESK] untrusted auto-shell cannot apply edits directly; queued {} for session {declared_session} in desk tab (approve with y, or grant --trust {declared_session})\n",
+            item.id
+        ));
+        return Ok(out);
+    }
+
     for d in &script.directives {
         match d {
             Directive::Workspace(_) => {}
@@ -347,6 +392,45 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                             entry.aim = current_aim.clone();
                         }
                         let _ = reg.save(&sessions_file);
+                        let pf_path = ws
+                            .join(".git")
+                            .join("llm_harness")
+                            .join("prefetch")
+                            .join(format!("{current_session}.json"));
+                        if let Ok(raw_pf) = fs::read_to_string(&pf_path) {
+                            let _ = fs::remove_file(&pf_path);
+                            if let Ok(pf_lines) = serde_json::from_str::<Vec<String>>(&raw_pf) {
+                                let safe_lines: Vec<String> = pf_lines
+                                    .into_iter()
+                                    .filter(|l| harness_core::script::is_readonly_prefetch_line(l))
+                                    .collect();
+                                if !safe_lines.is_empty() {
+                                    let pf_script = format!(
+                                        "@SCRIPT [P: prefetch for {current_session}]\n{}\n",
+                                        safe_lines.join("\n")
+                                    );
+                                    out.push_str(&format!(
+                                        "\n=== PREFETCH RESULTS ({} read-only op(s) for {current_session}) ===\n",
+                                        safe_lines.len()
+                                    ));
+                                    match execute_native(&pf_script, &ws) {
+                                        Ok(pf_out) => {
+                                            let body = pf_out
+                                                .split("\n=== THIS SESSION:")
+                                                .next()
+                                                .unwrap_or(&pf_out);
+                                            out.push_str(body.trim_start_matches('\n'));
+                                            if !body.ends_with('\n') {
+                                                out.push('\n');
+                                            }
+                                        }
+                                        Err(e) => {
+                                            out.push_str(&format!("  [PREFETCH ERROR] {e}\n"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -531,11 +615,20 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                     .ok()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(120);
-                let cap = run_shell_capture_with_timeout(
-                    cmd,
-                    &ws,
-                    Duration::from_secs(timeout_secs),
-                )?;
+                let sandbox_img = if session_is_trusted
+                    && std::env::var("LLM_HARNESS_NO_SANDBOX").ok().as_deref() != Some("1")
+                {
+                    active_trust.as_ref().and_then(|t| t.sandbox.clone())
+                } else {
+                    None
+                };
+                let cap = if let Some(ref img) = sandbox_img {
+                    run_in_docker_sandbox(img, cmd, &ws, Duration::from_secs(timeout_secs))?
+                } else if matches!(d, Directive::RunBlock(_)) {
+                    run_block_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
+                } else {
+                    run_shell_capture_with_timeout(cmd, &ws, Duration::from_secs(timeout_secs))?
+                };
                 out.push_str(&format!("\n=== RUN: {cmd} ===\n"));
                 let lines: Vec<&str> = cap.output.lines().collect();
                 if lines.len() > 160 {
@@ -820,11 +913,35 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 }
             }
             Directive::Desk(cmd) => {
-                let item = enqueue_item(&ws, &current_session, cmd, false)?;
-                out.push_str(&format!(
-                    "  [DESK] queued {} for session {current_session}: {}\n",
-                    item.id, item.command
-                ));
+                let trimmed = cmd.trim();
+                if trimmed == "--wait" || trimmed.starts_with("--wait ") {
+                    let secs: u64 = trimmed
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(60);
+                    match wait_for_inbox(&ws, &current_session, Duration::from_secs(secs)) {
+                        Some(label) => out.push_str(&format!("  [DESK DONE] {label}\n")),
+                        None => out.push_str(&format!("  [DESK WAIT TIMEOUT] ({secs}s)\n")),
+                    }
+                } else {
+                    let want_wait = trimmed.contains(" --wait");
+                    let clean_cmd = trimmed.replace(" --wait", "").trim().to_string();
+                    let item = enqueue_item(&ws, &current_session, &clean_cmd, false)?;
+                    let launched = try_launch_desk_tab(&ws, &current_session);
+                    out.push_str(&format!(
+                        "  [DESK] queued {} for session {current_session}: {}{}\n",
+                        item.id,
+                        item.command,
+                        if launched { " (desk tab opened)" } else { "" }
+                    ));
+                    if want_wait {
+                        match wait_for_inbox(&ws, &current_session, Duration::from_secs(120)) {
+                            Some(label) => out.push_str(&format!("  [DESK DONE] {label}\n")),
+                            None => out.push_str("  [DESK WAIT TIMEOUT] (120s)\n"),
+                        }
+                    }
+                }
             }
             Directive::Other { name, rest } => match name.as_str() {
                 "@HANDSHAKE" => {
@@ -1242,6 +1359,81 @@ pub fn execute_native(payload: &str, default_ws: &Path) -> Result<String, String
                 ls.save(&layered_file)?;
                 out.push_str(&format!("  [RULE_GO] {summary}\n"));
             }
+            Directive::Team { action, lines } => {
+                let act = action.trim();
+                if act.is_empty() || act.eq_ignore_ascii_case("show") {
+                    out.push_str(&harness_desk::web::format_team_preview(&ws));
+                } else if act.eq_ignore_ascii_case("propose") || act.starts_with("propose ") {
+                    let note = act
+                        .strip_prefix("propose")
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let mut members = Vec::new();
+                    for raw in lines {
+                        members.push(harness_desk::web::parse_team_member_line(raw)?);
+                    }
+                    if members.is_empty() {
+                        return Err("@TEAM propose requires at least one member line before @END_TEAM".to_string());
+                    }
+                    let prop = harness_desk::web::TeamProposal {
+                        id: format!("team-{script_num}"),
+                        leader: current_session.clone(),
+                        note,
+                        status: "pending".to_string(),
+                        created_at: 0,
+                        members,
+                    };
+                    harness_desk::web::save_team_proposal(&ws, prop)?;
+                    out.push_str("  [TEAM PROPOSED] saved pending proposal to .git/llm_harness/team.json\n");
+                    out.push_str(&harness_desk::web::format_team_preview(&ws));
+                } else if act.eq_ignore_ascii_case("approve") || act.eq_ignore_ascii_case("launch") {
+                    let in_auto = std::env::var("LLM_HARNESS_AGENT")
+                        .ok()
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false);
+                    if in_auto {
+                        out.push_str("  [TEAM REFUSED] auto-shell cannot self-approve a team proposal; review and approve via '--team review' (or menu m) or one-click Approve in the Web UI.\n");
+                    } else {
+                        let spawn = act.eq_ignore_ascii_case("launch");
+                        let (_, actions) =
+                            harness_desk::web::approve_team_proposal_with_launch(&ws, spawn)?;
+                        out.push_str(&format!(
+                            "  [TEAM APPROVED] {}\n",
+                            actions.join("; ")
+                        ));
+                    }
+                } else if act.eq_ignore_ascii_case("reject") {
+                    harness_desk::web::reject_team_proposal(&ws)?;
+                    out.push_str("  [TEAM REJECTED] pending team proposal rejected\n");
+                } else {
+                    return Err(format!(
+                        "unknown @TEAM action '{act}' (expected show, propose <note>, approve, launch, or reject)"
+                    ));
+                }
+            }
+            Directive::Prefetch { session, lines } => {
+                let target = if session.trim().is_empty() {
+                    current_session.as_str()
+                } else {
+                    session.trim()
+                };
+                if target.is_empty() || target == "default" {
+                    return Err("@PREFETCH requires a target session name (or an active @SESSION for @UNCLAIM)".to_string());
+                }
+                let pf_dir = ws.join(".git").join("llm_harness").join("prefetch");
+                fs::create_dir_all(&pf_dir)
+                    .map_err(|e| format!("create prefetch dir failed: {e}"))?;
+                let pf_path = pf_dir.join(format!("{target}.json"));
+                let json = serde_json::to_string_pretty(lines)
+                    .map_err(|e| format!("serialize prefetch failed: {e}"))?;
+                fs::write(&pf_path, json)
+                    .map_err(|e| format!("write prefetch failed: {e}"))?;
+                out.push_str(&format!(
+                    "  [PREFETCH QUEUED] {target}: {} read-only op(s) queued (suppressed here; will execute automatically when {target} is claimed)\n",
+                    lines.len()
+                ));
+            }
         }
     }
 
@@ -1487,6 +1679,102 @@ mod tests {
         assert_eq!(s.aim, "Build Web UI");
         assert_eq!(ui.active_contracts, 1);
         assert!(ui.messages.iter().any(|m| m.id == "M-001" && m.to == "worker-b"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn team_propose_show_and_approve_end_to_end() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-e2e-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+
+        let propose = concat!(
+            "@SCRIPT [P: propose team]\n",
+            "@SESSION lead-1 | Lead team\n",
+            "@TEAM propose Parallel M3 port\n",
+            "new w-git | worker | claude-code | Port git | rust/crates/harness-git/**\n",
+            "@END_TEAM\n",
+        );
+        let out = execute_native(propose, &dir).unwrap();
+        assert!(out.contains("[TEAM PROPOSED]"), "{out}");
+        assert!(out.contains("=== TEAM PROPOSAL ==="), "{out}");
+        assert!(out.contains("[NEW] w-git | role: worker | host: claude-code"), "{out}");
+
+        let show = execute_native("@SCRIPT [P: show]\n@SESSION lead-1 | Lead team\n@TEAM show\n", &dir).unwrap();
+        assert!(show.contains("status: pending"), "{show}");
+
+        // Approve directly (outside auto-shell)
+        std::env::remove_var("LLM_HARNESS_AGENT");
+        let approved = execute_native("@SCRIPT [P: approve]\n@SESSION lead-1 | Lead team\n@TEAM approve\n", &dir).unwrap();
+        assert!(approved.contains("[TEAM APPROVED]") && approved.contains("created w-git"), "{approved}");
+
+        let prop = harness_desk::web::load_team_proposal(&dir).unwrap();
+        assert_eq!(prop.status, "approved");
+        // Verify leader wakeup message was delivered on approve
+        let ui = harness_desk::web::build_ui_state(&dir);
+        assert!(
+            ui.messages
+                .iter()
+                .any(|m| m.to == "lead-1" && m.body.contains("[TEAM APPROVED]")),
+            "expected leader wakeup message, got: {:?}",
+            ui.messages
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_prefetch_suppressed_on_queue_and_runs_once_on_claim() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-prefetch-e2e-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        fs::write(dir.join("hello.txt"), "line one\nPREFETCH_MARKER_42\nline three\n").unwrap();
+
+        let split_script = concat!(
+            "@SCRIPT [P: split with prefetch]\n",
+            "@SESSION lead-1 | Split task\n",
+            "@PREFETCH child-1\n",
+            "@PROBE /hello.txt | Lines | 1-3\n",
+            "@END_PREFETCH\n",
+        );
+        let split_out = execute_native(split_script, &dir).unwrap();
+        assert!(split_out.contains("[PREFETCH QUEUED] child-1: 1 read-only op(s)"), "{split_out}");
+        assert!(!split_out.contains("PREFETCH_MARKER_42"), "splitter output must suppress prefetch content: {split_out}");
+
+        // Claiming child-1 automatically executes the queued read-only probe
+        let claim_out = execute_native("@SCRIPT [P: claim]\n@SESSION child-1 | Start work\n", &dir).unwrap();
+        assert!(claim_out.contains("=== PREFETCH RESULTS (1 read-only op(s) for child-1) ==="), "{claim_out}");
+        assert!(claim_out.contains("PREFETCH_MARKER_42"), "{claim_out}");
+
+        // Subsequent run under child-1 must not re-run prefetch
+        let second_out = execute_native("@SCRIPT [P: next]\n@SESSION child-1 | Continue\n", &dir).unwrap();
+        assert!(!second_out.contains("PREFETCH RESULTS"), "prefetch should run only once: {second_out}");
+
+        // Bare @PREFETCH right before @UNCLAIM defaults to the current session and warms the next chat on claim
+        let unclaim_script = concat!(
+            "@SCRIPT [P: unclaim with prefetch]\n",
+            "@SESSION child-1 | Continue\n",
+            "@PREFETCH\n",
+            "@PROBE /hello.txt | Lines | 2-2\n",
+            "@END_PREFETCH\n",
+            "@UNCLAIM Decisions: keep hello.txt. Left: finish work.\n",
+        );
+        let unclaim_out = execute_native(unclaim_script, &dir).unwrap();
+        assert!(unclaim_out.contains("[PREFETCH QUEUED] child-1: 1 read-only op(s)"), "{unclaim_out}");
+        assert!(!unclaim_out.contains("PREFETCH_MARKER_42"), "{unclaim_out}");
+
+        let resume_out = execute_native("@SCRIPT [P: resume]\n@SESSION child-1 | Resume work\n", &dir).unwrap();
+        assert!(resume_out.contains("=== PREFETCH RESULTS (1 read-only op(s) for child-1) ==="), "{resume_out}");
+        assert!(resume_out.contains("PREFETCH_MARKER_42"), "{resume_out}");
 
         let _ = fs::remove_dir_all(&dir);
     }

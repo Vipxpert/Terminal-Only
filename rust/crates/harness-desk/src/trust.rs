@@ -310,7 +310,7 @@ pub fn apply_review_action(ws: &Path, action: ReviewAction) -> Result<String, St
     let Some(rec) = store.active.clone() else {
         return Err("no active trust checkpoint to review".to_string());
     };
-    match action {
+    let res = match action {
         ReviewAction::Quit => Ok("review cancelled; checkpoint unchanged".to_string()),
         ReviewAction::Keep => {
             run_git(ws, &["checkout", &rec.base_branch])?;
@@ -357,7 +357,21 @@ pub fn apply_review_action(ws: &Path, action: ReviewAction) -> Result<String, St
                 rec.branch, target_sha, backup
             ))
         }
+    };
+    if let Ok(ref msg) = res {
+        // Comment (invariant): emit --trust review completion to desk_done.jsonl so @WAIT_MSG inbox
+        // and @DESK --wait listeners wake automatically when the user answers k/c/d/r.
+        let approved = !matches!(action, ReviewAction::Discard | ReviewAction::Quit);
+        let _ = crate::queue::append_desk_done(
+            ws,
+            Some(&rec.session),
+            "trust-review",
+            &format!("--trust review ({msg})"),
+            approved,
+            0,
+        );
     }
+    res
 }
 
 /// Interactive `--trust review` loop over arbitrary I/O streams (unit-testable without a TTY).

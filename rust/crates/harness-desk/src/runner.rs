@@ -4,11 +4,23 @@
 //! subprocesses (`taskkill /T /F` on Windows, process-group kill on Unix) with
 //! zero orphaned processes.
 
+use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempScriptGuard(PathBuf);
+
+impl Drop for TempScriptGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunOutcome {
@@ -22,14 +34,96 @@ pub struct RunCaptured {
     pub output: String,
 }
 
+/// True when `cmd` is a dependency fetch/install command that requires network access inside the sandbox.
+pub fn is_dependency_fetch_cmd(cmd: &str) -> bool {
+    let t = cmd.trim().to_ascii_lowercase();
+    [
+        "cargo fetch",
+        "npm ci",
+        "npm install",
+        "pnpm install",
+        "pip install",
+        "go mod download",
+        "dotnet restore",
+        "bundle install",
+        "composer install",
+        "flutter pub get",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
+}
+
+/// Execute `cmd` inside the configured Docker sandbox image (workspace mounted at `/work`,
+/// `.git` read-only, no network except dependency fetch commands) with hard timeout cleanup.
+pub fn run_in_docker_sandbox(
+    image: &str,
+    cmd: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<RunCaptured, String> {
+    let mut c = Command::new("docker");
+    c.args(["run", "--rm", "-w", "/work"]);
+    if !is_dependency_fetch_cmd(cmd) {
+        c.args(["--network", "none"]);
+    }
+    c.arg("-v").arg(format!("{}:/work", cwd.display()));
+    let git_dir = cwd.join(".git");
+    if git_dir.is_dir() {
+        c.arg("-v").arg(format!("{}:/work/.git:ro", git_dir.display()));
+    }
+    c.arg(image).args(["sh", "-lc", cmd]);
+    run_command_capture_with_timeout(c, cwd, timeout)
+}
+
+// Comment (constraint): passing a long or multi-line @RUN_BLOCK directly on PowerShell's -Command line hits Windows WinError 206 and mangles quotes; writing it to a temp script file lifts the limit and removes it on exit/timeout via TempScriptGuard
+/// Execute a multi-line or long shell block from a temporary script file (`.ps1` on Windows,
+/// `.sh` on Unix) with hard timeout and process-tree cleanup.
+pub fn run_block_capture_with_timeout(
+    script_body: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<RunCaptured, String> {
+    let ext = if cfg!(windows) { "ps1" } else { "sh" };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "llm_harness_block_{}_{}_{}.{}",
+        std::process::id(),
+        nanos,
+        seq,
+        ext
+    ));
+    fs::write(&tmp_path, script_body.as_bytes())
+        .map_err(|e| format!("failed to write temp block script: {e}"))?;
+    let _guard = TempScriptGuard(tmp_path.clone());
+    let cmd = if cfg!(windows) {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
+        c.arg(&tmp_path);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.arg(&tmp_path);
+        c
+    };
+    run_command_capture_with_timeout(cmd, cwd, timeout)
+}
+
 /// Run a shell command with a hard timeout while capturing combined stdout+stderr;
 /// on timeout, terminates the entire child process tree cleanly.
+/// Multi-line or long (>4000 byte) commands automatically execute from a temp script file.
 pub fn run_shell_capture_with_timeout(
     cmd_str: &str,
     cwd: &Path,
     timeout: Duration,
 ) -> Result<RunCaptured, String> {
-    let mut cmd = if cfg!(windows) {
+    if cmd_str.contains('\n') || cmd_str.len() > 4000 {
+        return run_block_capture_with_timeout(cmd_str, cwd, timeout);
+    }
+    let cmd = if cfg!(windows) {
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-Command", cmd_str]);
         c
@@ -38,6 +132,14 @@ pub fn run_shell_capture_with_timeout(
         c.args(["-c", cmd_str]);
         c
     };
+    run_command_capture_with_timeout(cmd, cwd, timeout)
+}
+
+fn run_command_capture_with_timeout(
+    mut cmd: Command,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<RunCaptured, String> {
     cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -248,5 +350,23 @@ mod tests {
             "captured process-tree kill waited on orphaned grandchild pipe: {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn runs_large_multiline_block_via_temp_script_without_arg_limit() {
+        let cwd = std::env::temp_dir();
+        let mut body = String::new();
+        for i in 0..400 {
+            if cfg!(windows) {
+                body.push_str(&format!("# padding line {i} to exceed command line limit\r\n"));
+            } else {
+                body.push_str(&format!("# padding line {i} to exceed command line limit\n"));
+            }
+        }
+        body.push_str("echo large_block_ok\n");
+        assert!(body.len() > 12_000);
+        let cap = run_block_capture_with_timeout(&body, &cwd, Duration::from_secs(5)).unwrap();
+        assert_eq!(cap.outcome, RunOutcome::Exited(0));
+        assert!(cap.output.contains("large_block_ok"), "got: {}", cap.output);
     }
 }

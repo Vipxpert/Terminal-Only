@@ -252,6 +252,41 @@ pub fn wait_for_inbox(
     }
 }
 
+/// Best-effort trigger for a Windows Terminal desk watcher tab when an auto-shell chat
+/// queues a desk item. No-op in headless/non-Windows environments or when `LLM_HARNESS_NO_DESK_SPAWN=1`.
+pub fn try_launch_desk_tab(workspace: &Path, session: &str) -> bool {
+    if std::env::var("LLM_HARNESS_NO_DESK_SPAWN").ok().as_deref() == Some("1") {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "llm_harness".to_string());
+        let title = format!("chat {session}");
+        let ws = workspace.display().to_string();
+        return std::process::Command::new("wt.exe")
+            .args([
+                "-w",
+                "llm_harness",
+                "nt",
+                "--title",
+                &title,
+                &exe,
+                "--workspace",
+                &ws,
+                "--desk-watch",
+            ])
+            .spawn()
+            .is_ok();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (workspace, session);
+        false
+    }
+}
+
 /// Append a completed desk/user action to `.git/llm_harness/desk_done.jsonl` so any
 /// `@WAIT_MSG inbox` listener wakes up immediately via `inbox_should_wake()`.
 pub fn append_desk_done(

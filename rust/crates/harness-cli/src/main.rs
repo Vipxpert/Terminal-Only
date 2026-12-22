@@ -510,7 +510,11 @@ fn main() -> ExitCode {
             .as_str()
             .or_else(|| v["session_id"].as_str())
             .unwrap_or("local");
-        let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd_path = harness_desk::hooks::resolve_hook_workspace(&v, &fallback_cwd);
+        if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+            return ExitCode::SUCCESS;
+        }
         let cwd = cwd_path.display().to_string();
         let computed_turn: String;
         let turn_out = match v["turnOutput"].as_str() {
@@ -873,6 +877,96 @@ fn main() -> ExitCode {
             Err(e) => {
                 eprintln!("NATIVE ERROR: {e}");
                 return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--team") {
+        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut sub = "show".to_string();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--workspace" && i + 1 < args.len() {
+                ws = PathBuf::from(&args[i + 1]);
+                i += 2;
+            } else if args[i] == "--team" {
+                if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    sub = args[i + 1].clone();
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        match sub.as_str() {
+            "show" => {
+                print!("{}", harness_desk::web::format_team_preview(&ws));
+                return ExitCode::SUCCESS;
+            }
+            "approve" | "launch" => {
+                let spawn = sub == "launch";
+                match harness_desk::web::approve_team_proposal_with_launch(&ws, spawn) {
+                    Ok((_, actions)) => {
+                        println!("[TEAM APPROVED] {}", actions.join("; "));
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        eprintln!("[TEAM ERROR] {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "reject" => match harness_desk::web::reject_team_proposal(&ws) {
+                Ok(_) => {
+                    println!("[TEAM REJECTED]");
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("[TEAM ERROR] {e}");
+                    return ExitCode::from(1);
+                }
+            },
+            "review" => {
+                print!("{}", harness_desk::web::format_team_preview(&ws));
+                print!("Approve (y), Approve + launch worktrees (l), Reject (r), or Quit (q)? ");
+                let _ = std::io::Write::flush(&mut io::stdout());
+                let mut ans = String::new();
+                let _ = io::stdin().read_line(&mut ans);
+                match ans.trim().to_ascii_lowercase().as_str() {
+                    "y" | "yes" | "l" | "launch" => {
+                        let spawn = matches!(ans.trim().to_ascii_lowercase().as_str(), "l" | "launch");
+                        match harness_desk::web::approve_team_proposal_with_launch(&ws, spawn) {
+                            Ok((_, actions)) => {
+                                println!("[TEAM APPROVED] {}", actions.join("; "));
+                                return ExitCode::SUCCESS;
+                            }
+                            Err(e) => {
+                                eprintln!("[TEAM ERROR] {e}");
+                                return ExitCode::from(1);
+                            }
+                        }
+                    }
+                    "r" | "reject" => match harness_desk::web::reject_team_proposal(&ws) {
+                        Ok(_) => {
+                            println!("[TEAM REJECTED]");
+                            return ExitCode::SUCCESS;
+                        }
+                        Err(e) => {
+                            eprintln!("[TEAM ERROR] {e}");
+                            return ExitCode::from(1);
+                        }
+                    },
+                    _ => {
+                        println!("[TEAM] no change.");
+                        return ExitCode::SUCCESS;
+                    }
+                }
+            }
+            other => {
+                eprintln!("llm_harness: unknown --team subcommand '{other}' (expected show|review|approve|launch|reject)");
+                return ExitCode::from(2);
             }
         }
     }
