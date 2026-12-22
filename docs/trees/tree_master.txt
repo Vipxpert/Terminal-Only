@@ -669,9 +669,10 @@
                             └── tests() (L300-L330)
                                 ├── small_helpers() (L304-L310)
                                 └── incoming_message_req_tags_all_wait_states() (L313-L329)
-                        └── scopechange.rs
+                        ├── scopechange.rs
                             ├── por() (L20-L22)
                             ├── unpushed_commits_warning() (L25-L43)
+                            ├── role_refusal_recovery_hint() (L46-L58)
                             ├── partition() (L46-L51)
                             ├── push_event() (L54-L68)
                             ├── wake_waiters() (L71-L85)
@@ -681,7 +682,25 @@
                             ├── note_waiting() (L390-L411)
                             └── tests() (L414-L445)
                                 ├── helpers() (L418-L431)
-                                └── unpushed_commits_warning_cases() (L434-L444)
+                                ├── unpushed_commits_warning_cases() (L434-L444)
+                                └── role_refusal_recovery_hint_cases() (L466-L473)
+                        └── contracts.rs
+                            ├── contract_pin_outside() (L17-L35)
+                            ├── contracts_for() (L38-L63)
+                            ├── contract_line() (L66-L76)
+                            ├── base_set() (L78-L80)
+                            ├── contract_op() (L83-L152)
+                            ├── contract_directive() (L155-L167)
+                            ├── contract_close_cli() (L170-L190)
+                            ├── foot_contracts() (L193-L195)
+                            ├── foot_advisor() (L198-L200)
+                            ├── recent_milestones() (L202-L206)
+                            ├── session_describe() (L208-L253)
+                            ├── format_roles_with_write_perm() (L256-L265)
+                            └── tests() (L268-L302)
+                                ├── contract_line_text() (L272-L276)
+                                ├── contract_op_list_and_bad() (L279-L284)
+                                └── format_roles_with_write_perm_cases() (L287-L301)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src

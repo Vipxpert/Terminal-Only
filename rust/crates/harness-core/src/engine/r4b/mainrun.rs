@@ -595,11 +595,16 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     send_messages(&mut p)?;
     apply_msg_acks(&p)?;
     print_ping(&p);
+    // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
+    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
     if !vget(&p, "scope").is_null() {
         let mut q = p.clone();
         q["scope_end"] = json!(false);
         q["session_end"] = json!(false);
         apply_scope_change(&mut q)?;
+        if t(&q, "scope_refused") {
+            p["scope_refused"] = json!(true);
+        }
     }
     expand_rename_ops(&mut p);
     guard_attached_ops(&mut p);
@@ -617,7 +622,6 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "release") { release_directive(&p)?; }
     if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
     if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
-    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
     if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
     if t(&p, "attach") { attach_directive(&p); }

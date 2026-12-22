@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/footlines.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/footlines.rs
 // harness.py 7906-7990: the footer's session-group lines (Python's @footer_rule functions); register_footer_rules_r2 registers them in r1's FOOTER_RULES.
 
 use super::advisors::*;
@@ -142,8 +142,17 @@ pub fn _foot_delegated(_why: &str) -> Value {
 }
 
 pub fn _foot_advisor(_why: &str) -> Value {
-    let terr = advisor_territory(&foot_mine());
+    let mine = foot_mine();
+    let reg = foot_reg();
+    let me = foot_session();
+    let terr = advisor_territory(&mine);
     let tail = if terr.is_empty() { String::new() } else { format!(" | YOUR TERRITORY: {}; another advisor may hold another part, and a worker whose files lie in yours asks you", terr.join(", ")) };
+    // Comment (decision): pure [advisor] is read-only (allowed == []); only narrowed worker presets (ba/architect) or worker+advisor can claim/write docs/prototypes/
+    let read_only = session_write_limit(&mine, Some(&reg), me.as_deref()).map_or(false, |lim| lim.is_empty());
+    if read_only {
+        let who = me.as_deref().unwrap_or("<session>");
+        return json!(format!("YOU ARE THE PROJECT'S ADVISOR (read-only: you claim and edit no files; use @CONTRACT and @MESSAGE; to write mockups/specs under docs/, switch to 'ba' via --session-role {who} ba or @DESK --session-role {who} ba): frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled{tail}"));
+    }
     json!(format!("YOU ARE THE PROJECT'S ADVISOR: you change no code (your scope stays in docs/: plans, the tree, the backlog); frame requests, review proposals, plan, answer workers' questions yourself instead of passing them to the user (ask the user only what you cannot settle), and hand out work with @SPLIT whose brief states what is already settled; when a look, layout or feel is still open, build a self-contained HTML mockup (an Option A / B toggle) in docs/prototypes/, which is docs and yours to write, and give the user its file:/// link before writing specs for workers; while the user is still choosing (comparing options, thinking aloud), answer and ask before you send a script that acts on it; once a look is settled, collapse the mockup to that one version (no option switcher) and make it the worker's reference: the brief names that file as the implementation to match (exact CSS, timings, easing, shadows) and tells the worker to read it whole in one probe (@PROBE /<file> | Lines | all) before building, and whole again once it is no longer verbatim in context, never in parts across prompts, with the plan only for the why (change a mockup with @FILE hunks, never by sending the page again, and start a variant with @NEW_FILE /<new> from /<old>){tail}"))
 }
 
