@@ -92,6 +92,17 @@ fn main() {
         res.is_err() && untouched(&r) && fs::read_dir(r.join(NEW_DIR)).map(|d| d.count() == 0).unwrap_or(false) && text(&r.join(".gitignore")) == ".llm_harness/*\n",
         format!("{res:?}"));
 
+    #[cfg(unix)]
+    {
+        let r = project(&base, "danglinglink");
+        std::os::unix::fs::symlink(base.join("nowhere"), r.join(NEW_DIR)).unwrap();
+        fs::write(r.join(".gitignore"), ".llm_harness/*\n").unwrap();
+        let res = move_project_dir(&r);
+        check("a dangling link under the new name stops the move and changes nothing",
+            res.is_err() && untouched(&r) && fs::symlink_metadata(r.join(NEW_DIR)).is_ok() && text(&r.join(".gitignore")) == ".llm_harness/*\n",
+            format!("{res:?}, .gitignore now {:?}", text(&r.join(".gitignore"))));
+    }
+
     let r = base.join("home");
     let inst = r.join(OLD_DIR);
     fs::create_dir_all(inst.join("bin")).unwrap();
@@ -147,13 +158,25 @@ def main():
         shutil.copy(os.path.join(WORKSPACE, "Cargo.lock"), os.path.join(crate, "Cargo.lock"))
     with open(os.path.join(crate, "src", "main.rs"), "w") as f:
         f.write(PROBE)
-    env = dict(os.environ, CARGO_TARGET_DIR=os.environ.get("LLM_PROBE_TARGET") or os.path.join(WORKSPACE, "target"))
-    p = subprocess.run([cargo, "run", "--offline", "--quiet", "--manifest-path", os.path.join(crate, "Cargo.toml"), "--", work], capture_output=True, text=True, env=env, timeout=900)
+    target = os.environ.get("LLM_PROBE_TARGET") or os.path.join(WORKSPACE, "target")
+    b = subprocess.run([cargo, "build", "--offline", "--quiet", "--manifest-path", os.path.join(crate, "Cargo.toml")], capture_output=True, text=True, env=dict(os.environ, CARGO_TARGET_DIR=target), timeout=900)
+    exe = os.path.join(target, "debug", "storage_move_probe" + (".exe" if os.name == "nt" else ""))
+    if b.returncode != 0 or not os.path.isfile(exe):
+        print("FAIL the probe builds against %s\n    %s" % (CRATE, b.stderr[-1500:]))
+        shutil.rmtree(tmp, ignore_errors=True)
+        return 1
+    run = [shutil.copy(exe, os.path.join(tmp, os.path.basename(exe))), work]
+    # Comment (workaround): root writes a read-only file anyway, so in a root sandbox the probe runs as nobody, or the case of a git file that cannot be written would only ever be skipped
+    if getattr(os, "geteuid", lambda: 1)() == 0 and shutil.which("setpriv"):
+        for d in (tmp, work):
+            os.chmod(d, 0o777)
+        run = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] + run
+    p = subprocess.run(run, capture_output=True, text=True, timeout=300)
     shutil.rmtree(tmp, ignore_errors=True)
     print(p.stdout, end="")
     lines = [l for l in p.stdout.splitlines() if l.startswith(("PASS ", "FAIL "))]
     if p.returncode != 0 or not lines:
-        print("FAIL the probe builds and runs against %s\n    %s" % (CRATE, p.stderr[-1500:]))
+        print("FAIL the probe runs against %s\n    %s" % (CRATE, p.stderr[-1500:]))
         return 1
     return 1 if any(l.startswith("FAIL ") for l in lines) else 0
 
