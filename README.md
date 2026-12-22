@@ -450,6 +450,8 @@ Terminal-Only's rules, cases, expandable advice, knowledge and skills are one me
 - A case can name signals (`opens on: ...` in its line), and the harness opens it by itself, once per rules window, when one of them holds. For example, the coordination case opens when another chat hands you work or two chats deadlock, without waiting for the AI to recognise the situation.
 - The footer's lines are footer rules on registered signals, including the knowledge lines (`[KNOWLEDGE]`, `[KNOWLEDGE NEW]`), so every footer line has a reason the harness can name.
 
+An exit can also combine conditions with `all`, `any`, `none`, `xor` and `not`, in groups such as `(A or B) and C`, so what the chat reports waits for what the code checks: "the work is ready to close" and no unsaved changes. The harness notes the report, says what is still missing, and moves the rule itself once it holds (see [Combined exits](docs/spec-context-format.md)).
+
 Not built yet: the editor and its test mode (fact 11), and other systems reading the format.
 
 What was decided:

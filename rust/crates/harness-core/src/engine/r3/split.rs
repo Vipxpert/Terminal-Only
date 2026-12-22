@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/split.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/split.rs
 // harness.py 13977-14150: waking a worker whose run ended, routing leader/worker messages, @SPLIT (create_session), the handoff facts and giving back unfinished delegated work.
 
 use super::stubs::*;
@@ -52,7 +52,8 @@ pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>) -> bool {
         println!("  [WORKER NOT RESUMED] {name}: no resume command is known for {}", py_str(vget(&w, "host")));
         return false;
     }
-    let template = swarm_lean(&template, &host);
+    let model = vtext(vget(&w, "model"));
+    let template = swarm_lean(&swarm_with_model(template, &host, Some(model.as_str()).filter(|m| !m.is_empty()), over.is_none()), &host);
     let (new_sid, note) = swarm_compact(&mut w, &sid, None, Some(name));
     if new_sid != sid {
         swarm_compact_move(name, &w, &sid, &new_sid);
@@ -111,9 +112,10 @@ fn path_list(s: &str) -> Vec<String> {
 pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
     // Comment (decision): '| run <host>' as the last part opens the session as a swarm worker that host runs (decision 8 of docs/plan.md); it is taken off before the brief is joined, so it never reaches the worker's brief
-    let mut run_host: Option<String> = None;
+    let (mut run_host, mut run_model): (Option<String>, Option<String>) = (None, None);
     if parts.len() > 4 && RUN_PART.is_match(parts.last().unwrap()) {
-        run_host = parts.pop().unwrap().split_whitespace().nth(1).map(|h| h.to_lowercase());
+        let (h, m) = swarm_host_model(parts.pop().unwrap().split_whitespace().nth(1).unwrap_or(""));
+        (run_host, run_model) = (Some(h), m);
     }
     // Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
     let (mut role, mut role_set, mut worker_limit, mut territory, mut raw_role, mut lens_info, mut watch_only, mut adv_domain): (Option<String>, Value, Option<Vec<String>>, Vec<String>, Option<String>, Option<(String, String, String, String)>, bool, String) = (None, Value::Null, None, vec![], None, None, false, String::new());
@@ -154,7 +156,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let mut wt: Option<Value> = None;
     if let Some(h) = &run_host {
-        let problem = swarm_gate(reg, me, h, &paths);
+        let problem = swarm_gate(reg, me, h, &paths).or_else(|| run_model.as_deref().and_then(|m| swarm_model_problem(h, m)));
         let made = if problem.is_none() { Some(swarm_worktree(me, &name)) } else { None };
         match (problem, made) {
             (Some(p), _) | (None, Some(Err(p))) => {
@@ -215,7 +217,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     reg[&name]["owner"] = json!(session_owner_id());
     reg[&name]["last_machine"] = json!(session_machine_id());
     if let Some(w) = &wt {
-        swarm_launch(reg, me, &name, &aim, &brief, run_host.as_deref().unwrap_or(""), w);
+        swarm_launch(reg, me, &name, &aim, &brief, run_host.as_deref().unwrap_or(""), run_model.as_deref(), w);
         return;
     }
     write_portable_session(&name, &reg[&name], "unclaimed", _session_dirty_count(&paths) as i64);

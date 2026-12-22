@@ -35,10 +35,23 @@ An exit:
 
 | field | meaning |
 |---|---|
-| `when` | exactly one of `{"any": [signals]}` (one of them holds), `{"none": [signals]}` (none of them holds) or `{"words": "<a situation>"}` (the AI reports it) |
+| `when` | exactly one of `{"any": [signals]}` (one of them holds), `{"none": [signals]}` (none of them holds) or `{"words": "<a situation>"}` (the AI reports it), or a combination of them (see Combined exits) |
 | `go` | `next` (the following layer), `back` (the layer visited before this one), `first` (a full reset, retained layers included), `discard` (the rule is off for the rest of the session) or a layer's `id` |
 | `aspect` | optional (word exits only): one of the closed canonical aspects (`user-intent`, `ui-design`, `code-shape`, `failure-pattern`, `task-stage`); when `>= 2` waiting word exits share an aspect, `[L1-Layered]` groups them under `<aspect>: 1) ...; 2) ...` and `@RULE_GO <aspect> <n[, m, ...]> \| <why>` resolves all indices against the start-of-script snapshot before moving any cursor |
 | `also` | optional: list of single-hop fan-out targets (`<rule>#<layer>` same-skill, `<skill>/<rule>#<layer>` cross-skill, or `core/<case>#open`); `--context-import` hard-validates same-skill, core, and locally present external skills while warning (not failing) on not-yet-installed external skills; at runtime fan-out only opens core or approved active skills, skips targets whose `for`/`requires` preconditions fail, never resets a target already open past layer 0, and marks targets moved for the turn (no cascades) |
+
+**Combined exits** (since 2026-12-22, read by the Rust engine only: `harness.py` refuses them at import). `all`, `any`, `none` and `xor` (exactly one holds) take a list, `not` takes one part. A part is a signal, `{"words": ...}` or one more list, at most two lists deep:
+
+```json
+{"when": {"all": [{"words": "the work is ready to close"}, {"not": "dirty"}]}, "go": "next"}
+{"when": {"all": [{"any": ["failed", {"words": "the user reports a bug"}]}, "dirty"]}, "go": "next"}
+```
+
+- The second one is `(A or B) and C`. A deeper one, `((A or B) and C) or D`, is refused: write two exits to the same layer.
+- The AI sees only the words, each with a number that does not change while the exit waits.
+- A report is kept for the layer it was made on, and every move forgets it. While the rest does not hold, `@RULE_GO` answers `[RULE STAY] ... waiting on signal(dirty)=true` and the list shows the words as reported.
+- The harness moves the rule by itself on the first run where the rest holds, also when a commit later in the reporting script makes it hold.
+- Import refuses an unknown signal, deeper nesting, `not` inside `not`, and a condition that holds before anything was reported.
 
 The README's debugging rule, written in this format:
 

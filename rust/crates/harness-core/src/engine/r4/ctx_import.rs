@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/ctx_import.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/ctx_import.rs
 //! harness.py L21111-21290: reading a skill folder's layers.json, writing its SKILL.md, the --context-import command, and the advisory rules a chat or the user expanded or discarded.
 
 use super::context::{cli_workspace_dir, context_export, layer_skill_core, LAYERED_SKILL_FILE};
@@ -47,6 +47,7 @@ pub fn layer_exit_words(e: &Value) -> String {
     let (k, v) = e["when"].as_object().and_then(|m| m.iter().next()).map(|(k, v)| (k.clone(), v.clone())).unwrap();
     let names = |sep: &str| v.as_array().map_or(String::new(), |a| a.iter().map(py_str).collect::<Vec<_>>().join(sep));
     let cond = match k.as_str() {
+        _ if super::when::when_compound(&e["when"]) => format!("when {}", super::when::when_text(&e["when"])),
         "words" => format!("when \"{}\"", py_str(&v)),
         "any" => format!("when {} holds", names(" or ")),
         _ => format!("when none of {} holds", names(", ")),

@@ -1950,17 +1950,34 @@ fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
     }
 }
 
+/// The command for a team member's host, `<host>[:<model>]` as in `@SPLIT ... | run`; None when the host is unknown or does not take that model.
 fn headless_host_command(host: &str, prompt: &str) -> Option<(&'static str, Vec<String>)> {
-    match host.trim().to_ascii_lowercase().as_str() {
-        "claude" | "claude-code" => Some(("claude", vec!["-p".into(), prompt.into()])),
-        "codex" => Some(("codex", vec!["exec".into(), prompt.into()])),
-        "opencode" => Some((
+    let (host, model) = match host.trim().split_once(':') {
+        Some((h, m)) => (h, Some(m)),
+        None => (host.trim(), None),
+    };
+    let host = host.to_ascii_lowercase();
+    let (bin, args): (&'static str, Vec<String>) = match host.as_str() {
+        "claude" | "claude-code" => ("claude", vec!["-p".into(), prompt.into()]),
+        "codex" => ("codex", vec!["exec".into(), prompt.into()]),
+        "opencode" => (
             "opencode",
             vec!["run".into(), "--standalone".into(), prompt.into()],
-        )),
-        "agy" | "antigravity" => Some(("agy", vec!["-p".into(), prompt.into()])),
-        _ => None,
+        ),
+        "agy" | "antigravity" => ("agy", vec!["-p".into(), prompt.into()]),
+        _ => return None,
+    };
+    let Some(model) = model else {
+        return Some((bin, args));
+    };
+    use harness_core::engine::r2::swarm::{swarm_model_problem, swarm_with_model};
+    let host = if bin == "claude" { "claude-code" } else { host.as_str() };
+    if swarm_model_problem(host, model).is_some() {
+        return None;
     }
+    let whole = std::iter::once(bin.to_string()).chain(args).collect();
+    let mut cmd = swarm_with_model(whole, host, Some(model), true);
+    Some((bin, cmd.split_off(1)))
 }
 
 /// Approve the pending `.git/llm_harness/team.json` proposal in one step without
@@ -2076,8 +2093,9 @@ pub fn approve_team_proposal_with_launch(
                             }
                         } else {
                             actions.push(format!(
-                                "worktree ready for {session_name} at {}",
-                                wt_path.display()
+                                "worktree ready for {session_name} at {} (not launched: '{}' is not a host, or not a model it takes)",
+                                wt_path.display(),
+                                m.host
                             ));
                         }
                     }
@@ -4589,6 +4607,16 @@ mod tests {
         let mut resp = String::new();
         s.read_to_string(&mut resp).unwrap();
         resp
+    }
+
+    #[test]
+    fn team_member_host_may_name_a_model() {
+        let cmd = |h: &str| headless_host_command(h, "p").map(|(b, a)| format!("{b} {}", a.join(" ")));
+        assert_eq!(cmd("claude").as_deref(), Some("claude -p p"));
+        assert_eq!(cmd("Claude:Opus-X").as_deref(), Some("claude --model Opus-X -p p"));
+        assert_eq!(cmd("codex:gpt-x").as_deref(), Some("codex -c model=gpt-x exec p"));
+        assert_eq!(cmd("opencode:acme/m1").as_deref(), Some("opencode run --model acme/m1 --standalone p"));
+        assert_eq!((cmd("agy:x"), cmd("claude:--evil"), cmd("other")), (None, None, None));
     }
 
     #[test]

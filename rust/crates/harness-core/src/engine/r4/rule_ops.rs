@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/rule_ops.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/rule_ops.rs
 //! harness.py L21294-21533: the INSTALL STALE check, the advisory rules a session keeps expanded and @RULE_EXPAND/@RULE_DISCARD/@RULES, why a signal holds, the layered engine's brief decision, the built-in 'case' skill, the active layered skills, and where a session left each layered rule.
 
 use super::context::add_case_layer;
@@ -315,7 +315,7 @@ pub fn core_positions_save(rules: &[(String, String)], briefs: &HashMap<String, 
 }
 
 pub fn layer_words_list(words: &[Value]) -> String {
-    words.iter().enumerate().map(|(i, e)| format!("{}) {}", i + 1, py_str(&e["when"]["words"]))).collect::<Vec<_>>().join("; ")
+    words.iter().enumerate().map(|(i, e)| format!("{}) {}", i + 1, super::layered::layer_word_label(e))).collect::<Vec<_>>().join("; ")
 }
 
 #[cfg(test)]

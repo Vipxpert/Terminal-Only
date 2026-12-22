@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/swarmext.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/swarmext.rs
 // RUST-ONLY EXTENSION (not in harness.py; PM-043 and PM-048 from the user, 2026-12-20): what happens when a swarm worker's run ends without a done or blocked report.
 // (1) the leader's inbox gets '[WORKER ENDED] <name>: <reason from its log tail>' so its @WAIT_MSG wakes;
 // (2) a run a host usage limit stopped is resumed when the limit resets (a reset time in the host's text, agy usage --json, or a retry every 15 minutes), and the leader is woken then.
@@ -221,7 +221,8 @@ pub fn swarm_run_end(name: &str) -> Option<String> {
         RunEnd::Limit(at, text) => {
             roster[name]["resume_at"] = json!(at);
             let _ = save_json(Path::new(&swarm_path()), &roster);
-            post_to_leader(name, &w, &format!("[WORKER ENDED] {name}: its host's usage limit stopped it (\"{}\"); the harness resumes it at {} and tells you then", cprefix(&text, 160), strftime("%Y-%m-%d %H:%M", &localtime(at))));
+            let other = if swarm_model_problem(&vtext(vget(&w, "host")), "a/b").is_none() { format!("; to go on now on another model: '@BRAKE {name} | model <model>'") } else { String::new() };
+            post_to_leader(name, &w, &format!("[WORKER ENDED] {name}: its host's usage limit stopped it (\"{}\"); the harness resumes it at {} and tells you then{other}", cprefix(&text, 160), strftime("%Y-%m-%d %H:%M", &localtime(at))));
             "limit"
         }
         RunEnd::Ended(reason) => {

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/cases.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/cases.rs
 // harness.py 24107-24303: cases (the L1 Case lines, their signals and index), the syntax card cut into entries, a case's or a rule's named syntax, auto-opened cases, and @HELP.
 
 use super::stubs::*;
@@ -250,13 +250,13 @@ pub fn print_help(name: &str, shell: &str) {
     // Comment (decision): antigravity trial 2026-12-13: a chat asked for swarm help found no @SWARM directive and pieced the entry point together by guessing; the topic gives the leader's whole path
     if key == "@SWARM" {
         println!("\n=== HELP: SWARM (a leader chat opening headless workers; auto-shell, git mode) ===");
-        println!("  1. @ROLE leader                       once; a session that holds files cannot become the leader");
+        println!("  1. @DESK --session-role <this session> leader   the user answers y in the desk tab; a session that holds files cannot become the leader");
         println!("  2. @DESK --trust <this session>       the user answers y in the desk tab; workers run under that trust");
         println!("  3. the host must pass its check: @DESK --swarm-hosts <host> installs, signs in and checks it");
-        println!("  4. @SPLIT <worker> | <aim> | <paths, comma-separated, or empty> | <brief> | run <host>");
+        println!("  4. @SPLIT <worker> | <aim> | <paths, comma-separated, or empty> | <brief> | run <host>[:<model>]");
         println!("     hosts: {}; each worker gets its own worktree, branch and watcher window", CONFORMANCE_HOSTS.keys().cloned().collect::<Vec<_>>().join(", "));
         println!("  5. @MESSAGE <worker> | <text>         wakes a worker whose run has ended; @WAIT_MSG last | <secs> waits for its answer");
-        println!("  6. @BRAKE <worker> | <reason>         pauses it; @BRAKE <worker> | resume resumes it");
+        println!("  6. @BRAKE <worker> | <reason>         pauses it; @BRAKE <worker> | resume resumes it; @BRAKE <worker> | model <model> goes on with another model (default = the host's own; not for antigravity)");
         println!("  7. @SESSION_END <worker>              closes it (| discard drops what its branch holds)");
         println!("  a worker that died before claiming its session: the [WORKER NOT RESUMED] or [NOT SENT] line shows its log's last lines");
         return;

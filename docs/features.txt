@@ -21,6 +21,11 @@
         ├── codex: yes
         ├── antigravity: yes
         └── opencode: gap (no offline fixtures; live trials only)
+    ├── worker-model by host (a leader picks or switches the model a swarm worker runs on)
+        ├── claude-code: unknown (--model; tested with a stand-in program, not the real one)
+        ├── codex: unknown (-c model=; tested with a stand-in program, not the real one)
+        ├── antigravity: gap (how agy takes a model is not known)
+        └── opencode: unknown (run --model provider/model; tested with a stand-in program, not the real one)
     ├── layered-rule by kind (text shown one layer at a time, moved by the harness)
         ├── rule: yes
         ├── case: yes

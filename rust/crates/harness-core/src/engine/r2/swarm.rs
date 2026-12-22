@@ -71,7 +71,7 @@ pub fn swarm_gate(reg: &Value, me: &str, host: &str, paths: &[String]) -> Option
     }
     // Comment (decision): owner 2026-12-12: only a session with the leader role opens swarm workers
     if !session_roles(vget(reg, me), Some(reg), Some(me)).iter().any(|r| r == "leader") {
-        return Some("only a session with the leader role opens workers: '@ROLE leader' picks it once (a session with another role asks the user to change it)".into());
+        return Some(format!("only a session with the leader role opens workers, and that role is the user's to give: send '@DESK --session-role {me} leader' (the user answers y in the desk tab)"));
     }
     // Comment (invariant): the worker's worktree starts from the last commit, so uncommitted changes in the files it takes would stay behind in the leader's checkout, unseen by the worker
     // Comment (decision): git status, not the harness's own edit record, since a change made by any means (a tool, the user's editor) stays behind just the same
@@ -117,6 +117,54 @@ pub fn swarm_worktree_remove(wt: &Value) {
 
 // Comment (decision): from Claude Code's docs as relayed by the user (ChatGPT, 2026-12-09): a worker uses only its shell tool, so it starts with no MCP server (strict, empty config) and no claude.ai connector or bundled or synced skill; the settings travel as files, not JSON on the command line, since an npm .cmd shim would mangle the quotes
 pub static SWARM_LEAN: LazyLock<Value> = LazyLock::new(|| json!({"claude-code": {"mcp": {"mcpServers": {}}, "settings": {"disableClaudeAiConnectors": true, "disableBundledSkills": true, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false}}}));
+
+/// '<host>[:<model>]' as a leader writes it -> (the host in lower case, the model as written).
+pub fn swarm_host_model(spec: &str) -> (String, Option<String>) {
+    match spec.split_once(':') {
+        Some((h, m)) => (h.to_lowercase(), Some(m.to_string())),
+        None => (spec.to_lowercase(), None),
+    }
+}
+
+/// Where a host's command line takes a model and how: (position, flags).
+fn swarm_model_flags(host: &str, model: &str) -> Option<(usize, Vec<String>)> {
+    // Comment (constraint): the flags are from the hosts' own command-line docs, not yet run here with a worker; Codex takes it as a -c setting before exec, which covers exec resume as its other settings do. How agy takes a model is not known here, so antigravity has no row and a model is refused for it
+    match host {
+        "claude-code" => Some((1, vec!["--model".into(), model.into()])),
+        "codex" => Some((1, vec!["-c".into(), format!("model={model}")])),
+        "opencode" => Some((2, vec!["--model".into(), model.into()])),
+        _ => None,
+    }
+}
+
+/// Why this host cannot run a worker on this model, or None.
+pub fn swarm_model_problem(host: &str, model: &str) -> Option<String> {
+    // Comment (invariant): the model goes on a command line that a .cmd shim may pass through cmd.exe, so only characters neither treats specially, and never a leading dash
+    let ok = model.chars().next().map_or(false, |c| c.is_ascii_alphanumeric()) && model.chars().all(|c| c.is_ascii_alphanumeric() || "._:/@+-[]".contains(c));
+    if !ok {
+        return Some(format!("'{model}' is not a model name (letters, digits and . _ : / @ + - [ ])"));
+    }
+    if swarm_model_flags(host, model).is_none() {
+        return Some(format!("the harness does not know how {host} takes a model; leave ':{model}' out and it runs on its own default"));
+    }
+    if host == "opencode" && !model.contains('/') {
+        return Some(format!("opencode names a model as <provider>/<model>, not '{model}'"));
+    }
+    None
+}
+
+/// A host's command with the worker's model in it; a replaced command (own is false) gets it only where it says {model}.
+pub fn swarm_with_model(template: Vec<String>, host: &str, model: Option<&str>, own: bool) -> Vec<String> {
+    let mut cmd = template;
+    if !own {
+        return cmd.into_iter().map(|a| if a == "{model}" { model.unwrap_or("default").to_string() } else { a }).collect();
+    }
+    if let Some((at, flags)) = model.and_then(|m| swarm_model_flags(host, m)) {
+        let at = at.min(cmd.len());
+        cmd.splice(at..at, flags);
+    }
+    cmd
+}
 
 /// A worker's host command with the flags that keep unusable tools and skill lists out of its context, before the prompt. -> the new list.
 pub fn swarm_lean(template: &[String], host: &str) -> Vec<String> {

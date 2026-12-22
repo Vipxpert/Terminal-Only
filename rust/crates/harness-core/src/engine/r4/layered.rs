@@ -1,7 +1,8 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/layered.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/layered.rs
 //! harness.py L20685-20960: the layered-rule engine (README "Layered rules"): which signals a rule may wait on, whether a rule applies now, the authoring checks for rules and skills, and a rule's position, view, move and step.
 
 use super::signals::LAYER_SIGNALS;
+use super::when::{when_compound, when_eval, when_problems, when_signals, when_words, WHEN_KEYS};
 use super::stubs::*;
 use crate::engine::r1::truthy;
 use regex::Regex;
@@ -217,13 +218,15 @@ pub fn layer_rule_check(rule: &Value, r#where: &str) -> Vec<String> {
         };
         for e in &exits {
             let w = e.get("when").filter(|_| e.is_object());
-            let one = w.and_then(Value::as_object).filter(|m| m.len() == 1 && ["any", "none", "words"].contains(&m.keys().next().unwrap().as_str()));
+            let one = w.and_then(Value::as_object).filter(|m| m.len() == 1 && WHEN_KEYS.contains(&m.keys().next().unwrap().as_str()));
             let Some(w) = one else {
-                probs.push(format!("{}: an exit of {} needs exactly one of when.any or when.none (a list of signals) or when.words", at, owner));
+                probs.push(format!("{}: an exit of {} needs exactly one of when.any or when.none (a list of signals) or when.words, or a combination of them with when.all, when.xor or when.not", at, owner));
                 continue;
             };
             let (k, v) = w.iter().next().unwrap();
-            if k == "words" {
+            if when_compound(&e["when"]) {
+                probs.extend(when_problems(&e["when"]).into_iter().map(|p| format!("{}: an exit of {} {}", at, owner, p)));
+            } else if k == "words" {
                 if !v.as_str().map_or(false, |s| !s.trim().is_empty()) {
                     probs.push(format!("{}: an exit of {} has empty words", at, owner));
                 }
@@ -237,7 +240,7 @@ pub fn layer_rule_check(rule: &Value, r#where: &str) -> Vec<String> {
                 }
             }
             if let Some(aspect) = e.get("aspect").filter(|a| !a.is_null()) {
-                if k != "words" {
+                if when_words(&e["when"]).is_empty() {
                     probs.push(format!("{}: an exit of {} sets aspect on a non-word exit", at, owner));
                 } else if !aspect.as_str().map_or(false, |a| LAYER_ASPECTS.contains(&a)) {
                     probs.push(format!("{}: aspect {} is not one of the official aspects ({})", at, py_repr(aspect), LAYER_ASPECTS.join(", ")));
@@ -402,8 +405,38 @@ pub fn layer_view(rule: &Value, pos: Option<&Value>) -> (Vec<Value>, Vec<Value>)
     if cur.get("text").map_or(false, truthy) {
         texts.push(cur["text"].clone());
     }
-    let words = py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))).filter(|e| e["when"].get("words").is_some()).collect();
+    let said = said_of(&pos);
+    let mut words: Vec<Value> = Vec::new();
+    for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
+        if e["when"].get("words").is_some() {
+            words.push(e);
+            continue;
+        }
+        if !when_compound(&e["when"]) {
+            continue;
+        }
+        for t in when_words(&e["when"]) {
+            if words.iter().any(|x| x.get("exit").is_some() && x["when"]["words"] == json!(t)) {
+                continue;
+            }
+            let mut entry = e.clone();
+            entry["said"] = json!(said.contains(&t));
+            entry["when"] = json!({"words": t});
+            entry["exit"] = e.clone();
+            words.push(entry);
+        }
+    }
     (texts, words)
+}
+
+/// The situations the chat reported on this layer for exits that also wait for something else.
+pub fn said_of(pos: &Value) -> Vec<String> {
+    py_iter(pos.get("said")).iter().map(py_str).collect()
+}
+
+/// A word exit as the chat reads it: a report already taken keeps its number, so the numbers never shift while the exit waits.
+pub fn layer_word_label(e: &Value) -> String {
+    format!("{}{}", py_str(&e["when"]["words"]), if e.get("said").map_or(false, truthy) { " (reported; waiting on the rest)" } else { "" })
 }
 
 fn with(pos: &Value, pairs: Vec<(&str, Value)>) -> Value {
@@ -416,6 +449,12 @@ fn with(pos: &Value, pairs: Vec<(&str, Value)>) -> Value {
 
 /// pos after an exit to go: next (the following layer), back (the layer visited before this one), first (a full reset, retained layers included), discard (off for the session) or a layer's id (a layer already on the path cuts the path back to it).
 pub fn layer_move(rule: &Value, pos: &Value, go: &Value) -> Value {
+    // Comment (invariant): what the chat reported belongs to the layer it was read on, so every move, even one that ends where it began, forgets it; a kept report would fire the same exit again each turn
+    let mut pos = pos.clone();
+    if let Some(o) = pos.as_object_mut() {
+        o.remove("said");
+    }
+    let pos = &pos;
     let ids: Vec<Value> = rule["layers"].as_array().map_or(Vec::new(), |l| l.iter().map(|x| x["id"].clone()).collect());
     let path: Vec<Value> = match pos.get("path").filter(|p| truthy(p)) {
         Some(p) => py_iter(Some(p)),
@@ -461,25 +500,14 @@ pub fn layer_step(rule: &Value, pos: Option<&Value>, now: &[String], report: Opt
     let mut names: BTreeSet<String> = BTreeSet::new();
     for owner in layers.iter().chain(std::iter::once(rule)) {
         for e in py_iter(owner.get("exits")) {
-            for (k, v) in e["when"].as_object().cloned().unwrap_or_default() {
-                if k != "words" {
-                    names.extend(py_iter(Some(&v)).iter().map(py_str));
-                }
-            }
+            names.extend(when_signals(&e["when"]));
         }
     }
     let sig_now: Map<String, Value> = names.iter().map(|s| (s.clone(), json!(now.contains(s)))).collect();
     let sig_now = Value::Object(sig_now);
     let before = pos.get("sig").filter(|s| truthy(s)).cloned().unwrap_or(json!({}));
-    let holds = |e: &Value, sig: &Value| -> bool {
-        let (k, v) = e["when"].as_object().and_then(|m| m.iter().next()).map(|(k, v)| (k.clone(), v.clone())).unwrap();
-        let v = py_iter(Some(&v));
-        let on = |s: &Value| sig.get(py_str(s)).map_or(false, truthy);
-        if k == "any" {
-            return v.iter().any(on);
-        }
-        v.iter().all(|s| sig.get(py_str(s)).is_some()) && !v.iter().any(on)
-    };
+    let holds = |e: &Value, sig: &Value, said: &[String]| when_eval(&e["when"], &|s| sig.get(s).map(truthy), said) == Some(true);
+    let mut said = said_of(&pos);
     let mut fired: Option<Value> = None;
     if let Some(r) = report {
         let words = layer_view(rule, Some(&pos)).1;
@@ -489,12 +517,24 @@ pub fn layer_step(rule: &Value, pos: Option<&Value>, now: &[String], report: Opt
             _ => None,
         };
         if let Some(n) = n.filter(|&n| n >= 1 && n as usize <= words.len()) {
-            fired = Some(words[n as usize - 1].clone());
+            let w = &words[n as usize - 1];
+            if w.get("exit").is_none() {
+                fired = Some(w.clone());
+            } else {
+                let text = py_str(&w["when"]["words"]);
+                if !said.contains(&text) {
+                    said.push(text.clone());
+                    pos["said"] = json!(said);
+                }
+                let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
+                fired = py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))).find(|e| when_compound(&e["when"]) && when_words(&e["when"]).contains(&text) && holds(e, &sig_now, &said));
+            }
         }
     } else {
         let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
         for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
-            if e["when"].get("words").is_none() && holds(&e, &sig_now) && !holds(&e, &before) {
+            // Comment (decision): an exit that holds only thanks to a report fires whenever its signals agree, not only when they change: a commit in the reporting script itself can make them true again between two looks, and the move forgets the report, so it still fires once
+            if e["when"].get("words").is_none() && holds(&e, &sig_now, &said) && (!holds(&e, &sig_now, &[]) || !holds(&e, &before, &[])) {
                 fired = Some(e);
                 break;
             }
@@ -545,7 +585,9 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();
         let arr = |k: &str| d[k].as_array().unwrap().clone();
-        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/")).collect::<Vec<_>>()), want["check"], "check");
+        // Comment (constraint): harness.py is frozen (N035) and knows no combined conditions, so the words that name them are taken out before the comparison
+        let more = ", or a combination of them with when.all, when.xor or when.not";
+        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/").iter().map(|p| p.replace(more, "")).collect::<Vec<_>>()).collect::<Vec<_>>()), want["check"], "check");
         assert_eq!(json!(arr("rules").iter().filter(|r| r.is_object()).map(|r| layer_rest_problem(r, "")).collect::<Vec<_>>()), want["rest"], "rest");
         assert_eq!(json!(arr("skills").iter().map(|s| layer_skill_check(s, None, None)).collect::<Vec<_>>()), want["skill"], "skill");
         assert_eq!(json!(arr("gos").iter().map(|g| layer_move(&d["mrule"], &d["mpos"], g)).collect::<Vec<_>>()), want["move"], "move");

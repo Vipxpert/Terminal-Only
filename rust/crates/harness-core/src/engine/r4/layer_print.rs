@@ -1,7 +1,8 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/layer_print.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/layer_print.rs
 //! harness.py L21534-21755: which word exits wait across the active layered skills, single-hop fan-out, the layered rules of the rules print, @RULE_GO, and the footer's NUMBERS SKIPPED line.
 
-use super::layered::{layer_move, layer_rule_applies, layer_step, layer_view, py_str, LAYER_ASPECTS, LAYER_TARGET_RE};
+use super::layered::{layer_move, layer_rule_applies, layer_step, layer_view, layer_word_label, py_str, said_of, LAYER_ASPECTS, LAYER_TARGET_RE};
+use super::when::{when_compound, when_open, when_signals, when_text};
 use super::rule_ops::{layer_pos_for, layer_positions, layer_rule_key, layer_signal_reason, layer_skills_active, layer_words_list, _LAYER_MOVED};
 use super::signals::rule_catalog;
 use super::stubs::*;
@@ -121,11 +122,7 @@ fn signal_names(r: &Value) -> Vec<String> {
     let mut names = BTreeSet::new();
     for o in r["layers"].as_array().cloned().unwrap_or_default().iter().chain(std::iter::once(r)) {
         for e in o.get("exits").and_then(Value::as_array).cloned().unwrap_or_default() {
-            for (k, v) in e["when"].as_object().cloned().unwrap_or_default() {
-                if k != "words" {
-                    names.extend(v.as_array().cloned().unwrap_or_default().iter().map(py_str));
-                }
-            }
+            names.extend(when_signals(&e["when"]));
         }
     }
     names.into_iter().collect()
@@ -163,7 +160,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
                 if let Some(f) = fired {
                     let (k, v) = f["when"].as_object().and_then(|m| m.iter().next()).map(|(k, v)| (k.clone(), v.clone())).unwrap();
                     let v: Vec<String> = v.as_array().cloned().unwrap_or_default().iter().map(py_str).collect();
-                    n["why"] = json!(if k == "any" { v.iter().filter(|x| !cache[*x].is_empty()).map(|x| cache[x].clone()).collect::<Vec<_>>().join("; ") } else { format!("none of {} holds now", v.join(", ")) });
+                    n["why"] = json!(if when_compound(&f["when"]) { format!("now true: {}", when_text(&f["when"])) } else if k == "any" { v.iter().filter(|x| !cache[*x].is_empty()).map(|x| cache[x].clone()).collect::<Vec<_>>().join("; ") } else { format!("none of {} holds now", v.join(", ")) });
                     if f.get("also").map_or(false, truthy) {
                         layer_fan_out(Some(&f), &py_str(&sk["id"]), &py_str(&n["why"]));
                     }
@@ -183,7 +180,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
     let mut waiting: Vec<String> = Vec::new();
     for asp in LAYER_ASPECTS {
         if let Some((_, items)) = snap.aspect_groups.iter().find(|g| g.0 == *asp).filter(|g| !g.1.is_empty()) {
-            waiting.push(format!("{}: {}", asp, items.iter().enumerate().map(|(i, it)| format!("{}) {}", i + 1, py_str(&it.4["when"]["words"]))).collect::<Vec<_>>().join("; ")));
+            waiting.push(format!("{}: {}", asp, items.iter().enumerate().map(|(i, it)| format!("{}) {}", i + 1, layer_word_label(&it.4))).collect::<Vec<_>>().join("; ")));
         }
     }
     for sk in &sks {
@@ -198,7 +195,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
             }
             let (texts, words) = layer_view(&r, Some(&new));
             if texts.is_empty() {
-                let rem: Vec<String> = words.iter().enumerate().filter(|(i, _)| !snap.grouped_exits.contains(&(key.clone(), i + 1))).map(|(i, e)| format!("{}) {}", i + 1, py_str(&e["when"]["words"]))).collect();
+                let rem: Vec<String> = words.iter().enumerate().filter(|(i, _)| !snap.grouped_exits.contains(&(key.clone(), i + 1))).map(|(i, e)| format!("{}) {}", i + 1, layer_word_label(e))).collect();
                 if !rem.is_empty() {
                     waiting.push(format!("{}: {}", key, rem.join("; ")));
                 }
@@ -290,8 +287,18 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
         print(&format!("  [RULE ERROR] {} shows {} now. Nothing changed.", key, if words.is_empty() { "no exit a chat reports".to_string() } else { format!("these exits: {}", layer_words_list(&words)) }));
         return;
     }
-    let (mut new, fired) = layer_step(r, Some(&pos), &[], Some(&json!(n)));
+    let entry = &words[n as usize - 1];
+    let now: Vec<String> = if entry.get("exit").is_some() { signal_names(r).into_iter().filter(|s| !layer_signal_reason(s).is_empty()).collect() } else { Vec::new() };
+    let (mut new, fired) = layer_step(r, Some(&pos), &now, Some(&json!(n)));
     let why = py_str(&op["why"]);
+    if fired.is_none() {
+        // Comment (invariant): the rule is not marked moved, so the rules print of this same run still moves it when a later line of the script (a commit) makes the rest true
+        let mut upd = Map::new();
+        upd.insert(key.to_string(), new.clone());
+        layer_positions(Some(&upd));
+        print(&format!("  [RULE STAY] {}: '{}' is noted ({}) and stays noted on this layer; waiting on {}; the harness moves the rule by itself once that holds", key, py_str(&entry["when"]["words"]), why, when_open(&entry["exit"]["when"], true, &|s| Some(now.iter().any(|x| x == s)), &said_of(&new))));
+        return;
+    }
     new["why"] = json!(format!("moved by the chat: {}", why));
     let mut upd = Map::new();
     upd.insert(key.to_string(), new.clone());
@@ -299,7 +306,7 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
     _LAYER_MOVED.lock().unwrap().insert(key.to_string());
     let fired = fired.unwrap();
     let off = new.get("off").map_or(false, truthy);
-    print(&format!("  [RULE MOVED] {}: from layer {} to {}, on '{}' ({})", key, py_str(&pos["at"]), if off { "nothing: discarded for this session".to_string() } else { format!("layer {}", py_str(&new["at"])) }, py_str(&fired["when"]["words"]), why));
+    print(&format!("  [RULE MOVED] {}: from layer {} to {}, on '{}' ({})", key, py_str(&pos["at"]), if off { "nothing: discarded for this session".to_string() } else { format!("layer {}", py_str(&new["at"])) }, py_str(&entry["when"]["words"]), why));
     if fired.get("also").map_or(false, truthy) {
         layer_fan_out(Some(&fired), src_skill_id, &why);
     }

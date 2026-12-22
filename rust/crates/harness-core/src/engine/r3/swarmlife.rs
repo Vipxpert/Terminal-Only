@@ -38,7 +38,7 @@ pub fn seed_worktree_work_mode(src_ws: &Path, wt_ws: &Path) {
 }
 
 /// Start a worker: its session seeded UNCLAIMED in the worktree's own registry, the host CLI started detached in the worktree with the leader's task, its output in a log, and the worker added to the roster. Call inside state_lock, after create_session set up the session here.
-pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &str, host: &str, wt: &Value) {
+pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &str, host: &str, model: Option<&str>, wt: &Value) {
     let (wt_path, wt_git, wt_branch) = (vtext(vget(wt, "path")), vtext(vget(wt, "git_dir")), vtext(vget(wt, "branch")));
     seed_worktree_work_mode(Path::new("."), Path::new(&wt_path));
     let wreg_path = join(&[&wt_git, "llm_harness", "sessions.json"]);
@@ -63,7 +63,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
         Some(o) => shlex_split(o, true).unwrap_or_default(),
         None => CONFORMANCE_HOSTS.get(host).cloned().unwrap_or_default(),
     };
-    let template = swarm_lean(&base, host);
+    let template = swarm_lean(&swarm_with_model(base, host, model, over.is_none()), host);
     let exe = host_cli_path(&template[0]).unwrap_or_else(|| template[0].clone());
     let mut cmd: Vec<String> = std::iter::once(exe.clone()).chain(template[1..].iter().map(|a| if a == "{prompt}" { prompt.clone() } else { a.clone() })).collect();
     let mut env = swarm_env(me, name);
@@ -105,6 +105,9 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
     if let Some(hl) = &host_log {
         entry["host_log"] = json!(hl);
     }
+    if let Some(m) = model {
+        entry["model"] = json!(m);
+    }
     let (pid, err) = swarm_spawn_host(name, if over.is_some() { "" } else { host }, &cmd, &wt_path, &env, &log);
     match pid {
         Some(p) => {
@@ -132,15 +135,84 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
         println!("  [WORKER NOT STARTED] {name}: {exe} could not start ({}); its session, worktree and branch are set up: close it with @SESSION_END {name}", py_str(vget(&entry, "error")));
         return;
     }
-    println!("  [WORKER OPENED] {name} on {host} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; its output goes to {log}; close it with @SESSION_END {name}", py_int(&entry["pid"]));
+    println!("  [WORKER OPENED] {name} on {host}{} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; its output goes to {log}; close it with @SESSION_END {name}", model.map_or(String::new(), |m| format!(", model {m}")), py_int(&entry["pid"]));
     // Comment (workaround): Python names its own file (__file__); the Rust program names itself
     let me_file = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     println!("  [WATCH] {name}: {}{}", if truthy(vget(&entry, "watch_pid")) { "a window on the user's screen shows each script it sends and the harness's answer".to_string() } else { format!("the user can watch it with: python \"{me_file}\" --workspace \"{}\" --swarm-watch {name}", abspath(".")) },
         if truthy(vget(&entry, "watch_all_pid")) { "; with two or more workers open, one more window follows them all together" } else { "" });
 }
 
+/// '@BRAKE <worker> | model <model>' from its leader: the worker's run stops and its host session goes on with that model ('default' = the host's own), also when it was paused or a usage limit had stopped it. Call inside state_lock.
+fn swarm_model_switch(me: &str, name: &str, model: &str) {
+    let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+    let w = obj(vget(&roster, name).clone());
+    let host = vtext(vget(&w, "host"));
+    let new = Some(model).filter(|m| !m.eq_ignore_ascii_case("default"));
+    let key = norm_real_path(&vtext(vget(&w, "worktree")));
+    let has_session = truthy(vget(vget(&load_json(Path::new(&trust_path()), json!({})), &key), "host_session_id")) || swarm_host_conversation(&w).is_some();
+    let problem = if w["state"] != "running" && w["state"] != "paused" {
+        Some(format!("it is {}", py_str(vget(&w, "state"))))
+    } else if let Some(p) = new.and_then(|m| swarm_model_problem(&host, m)) {
+        Some(p)
+    } else if !has_session {
+        // Comment (invariant): checked before its run is stopped, since a worker with no host session yet could not be started again
+        Some("it has not sent its first harness script yet, so there is no host session to carry over".to_string())
+    } else {
+        None
+    };
+    if let Some(p) = problem {
+        println!("  [WORKER MODEL NOT CHANGED] {name}: {p}. Nothing changed.");
+        return;
+    }
+    let pid = py_int(vget(&w, "pid"));
+    if pid_alive(pid) {
+        pid_stop(pid);
+        for _ in 0..50 {
+            if !pid_alive(pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if pid_alive(pid) {
+            println!("  [WORKER MODEL NOT CHANGED] {name}: its run (process {pid}) did not stop within 5 s. Nothing changed; send it again.");
+            return;
+        }
+    }
+    let was = vtext(vget(&w, "model"));
+    if let Some(r) = roster[name].as_object_mut() {
+        r.remove("resume_at");
+        r.remove("model");
+        r.insert("state".into(), json!("running"));
+        r.insert("paused".into(), Value::Null);
+        if let Some(m) = new {
+            r.insert("model".into(), json!(m));
+        }
+    }
+    let _ = save_json(Path::new(&swarm_path()), &roster);
+    println!("  [WORKER MODEL] {name}: now {}, was {}", new.unwrap_or("the host's default"), if was.is_empty() { "the host's default" } else { &was });
+    let prompt = "Your swarm leader {leader} moved you to another model. Send a harness script as session {name} (for example @LIST_DIR /) to read any messages in its footer, then go on with your task where you stopped and report back with @MESSAGE {leader} | ... | wait none.";
+    if !swarm_wake(me, name, Some(prompt)) {
+        let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+        roster[name]["state"] = json!("paused");
+        let _ = save_json(Path::new(&swarm_path()), &roster);
+        println!("  [WORKER STILL PAUSED] {name} could not be resumed (see above); @SESSION_END {name} closes it");
+    }
+}
+
+/// The model in '@BRAKE <worker> | model <model>', which is exactly those two words, so a reason that only starts with "model" stays a reason.
+fn model_order(text: &str) -> Option<&str> {
+    let mut words = text.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some(k), Some(m), None) if k.eq_ignore_ascii_case("model") => Some(m),
+        _ => None,
+    }
+}
+
 /// @BRAKE <worker> | <reason> from its leader pauses the worker; '@BRAKE <worker> | resume' resumes its host session. Its session, trust, worktree and branch stay. Call inside state_lock.
 pub fn swarm_pause(me: &str, name: &str, text: &str) {
+    if let Some(m) = model_order(text) {
+        return swarm_model_switch(me, name, m);
+    }
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     if text.trim().to_lowercase() == "resume" {
         if roster[name]["state"] != "paused" {
