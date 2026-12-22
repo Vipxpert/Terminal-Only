@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-22: idea (owner, after @PREFETCH was built only in the unused native runner and the page fix was committed but not seen): one command that answers "where is this change?" for a feature, file or commit, each step with its proof: written in which code (and whether chats run that code), in which worktree and branch, committed, pushed, merged into main, installed, and loaded by the program now running. The first step that fails is the answer. Today the pieces are apart: INSTALL STALE, UNPUSHED (only after a day), PARKED, UNFINISHED WORK, one_engine_test.py; nothing covers a running page older than the install, or work that exists on one machine only (messages, scopes, worktrees and uncommitted files are not in git). Name and shape are open.
+
 - 2026-12-22: gap (trust in a review): `--trust review` answered c or p switches the leader's trust off and on again, and a swarm worker that edits in between is refused and stops; keep the workers' trust through the switch when the answer goes on trusting, or have the worker's refusal say to try again.
 - 2026-12-22: gap (two Rust runners): a script piped into `llm_harness` without `--engine`, and "Paste a script" in the menu, still run on the separate native runner (harness-cli native.rs, harness-core script.rs) with its own messages and verdicts; send both to the engine and remove the runner. Until then tests/one_engine_test.py holds its directives to the engine's.
 
