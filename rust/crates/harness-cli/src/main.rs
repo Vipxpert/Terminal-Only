@@ -44,7 +44,7 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "--engine") {
         // Comment (constraint): the engine refuses an option it does not know, and with a script on stdin --engine is the only one left
         *harness_core::engine::r2::pyutil::SYS_ARGV.lock().unwrap() = Some(env::args().take(1).chain(args.iter().skip(1).cloned()).collect());
-        return ExitCode::from(harness_core::engine::r4b::mainrun::main().clamp(0, 255) as u8);
+        return ExitCode::from(harness_core::engine::run_engine().clamp(0, 255) as u8);
     }
 
     if args.iter().any(|a| a == "--help" || a == "-h") {

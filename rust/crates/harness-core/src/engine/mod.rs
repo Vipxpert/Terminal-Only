@@ -25,3 +25,18 @@ pub use r2::*;
 pub use r3::*;
 pub use r4::*;
 pub use r4b::*;
+
+/// The engine as a process: the footer rules registered, then the __main__ block (r4b::entry). Returns the exit code.
+// Comment (invariant): llm_harness_engine and 'llm_harness --engine' both start here; calling mainrun::main alone left the footer rules unregistered, so every script panicked with 'KeyError: THIS SESSION' (exit 101) and skipped the user-run record and the timing log (2026-12-22)
+// Comment (order): Python registers its @footer_rule lines at import time in file order, so they are registered here once, in that order, before anything runs
+pub fn run_engine() -> i32 {
+    r2::register_footer_rules_r2();
+    r2::register_footer_rules_r2b();
+    r2::register_footer_rules_r2c();
+    r3::register_footer_rules_r3a();
+    r3::register_footer_rules_r3b();
+    r3::register_footer_rules_r3c();
+    r3::register_footer_rules_r3d();
+    r3::register_footer_rules_r3e();
+    r4b::entry()
+}
