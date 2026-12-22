@@ -360,6 +360,25 @@ fn sibling_checkouts() -> Vec<(String, String)> {
     out
 }
 
+/// How long another checkout's record must be quiet before a chat with a new host id counts as its continuation.
+const CONTINUED_QUIET_S: f64 = 1800.0;
+
+/// Whether the record another checkout keeps is this same chat: the same host id, or the same user's session on the same machine and host that went quiet there while it runs here.
+// Comment (decision): a host gives a continued chat a new id, and the owner's own chat got no redirect because the main folder still held the old one (2026-12-22); the quiet time keeps two live chats of one name apart, and the other one gets its messages back by running there again
+fn same_chat(theirs: &Value, own: &Value, now: f64) -> bool {
+    let (a, b) = (|k: &str| vtext(vget(theirs, k)), |k: &str| vtext(vget(own, k)));
+    if b("host_session_id").is_empty() {
+        return false;
+    }
+    if a("host_session_id") == b("host_session_id") {
+        return true;
+    }
+    !a("host_session_id").is_empty()
+        && ["owner", "last_machine", "host"].iter().all(|k| !a(k).is_empty() && a(k) == b(k))
+        && !truthy(vget(theirs, "unclaimed"))
+        && vget(theirs, "last_active").as_f64().is_some_and(|t| now - t > CONTINUED_QUIET_S)
+}
+
 /// The automatic redirect: another checkout of this repository whose record of `me` belongs to this same host chat sends its messages for `me` here from now on, and what waits there moves along once. Holds the state lock, which the common git folder keeps for every checkout.
 pub fn auto_redirect(me: &str) {
     if me.is_empty() {
@@ -394,7 +413,7 @@ pub fn auto_redirect(me: &str) {
         }
         let mut reg = load_json(Path::new(&sp), json!({}));
         let r = vget(&reg, me);
-        if !r.is_object() || vtext(vget(r, "host_session_id")) != host_id || _norm_ws(&vtext(vget(r, "mail_to"))) == _norm_ws(&here) || _norm_ws(&vtext(vget(r, "mail_to_off"))) == _norm_ws(&here) {
+        if !r.is_object() || !same_chat(r, vget(&own, me), now()) || _norm_ws(&vtext(vget(r, "mail_to"))) == _norm_ws(&here) || _norm_ws(&vtext(vget(r, "mail_to_off"))) == _norm_ws(&here) {
             continue;
         }
         if let Some(o) = reg[me].as_object_mut() {
@@ -416,7 +435,7 @@ fn clear_redirects_into_here(me: &str, host_id: &str) -> Vec<String> {
         let sp = join(&[&state, "sessions.json"]);
         let mut reg = load_json(Path::new(&sp), json!({}));
         let r = vget(&reg, me);
-        if !r.is_object() || host_id.is_empty() || vtext(vget(r, "host_session_id")) != host_id || _norm_ws(&vtext(vget(r, "mail_to"))) != here {
+        if !r.is_object() || host_id.is_empty() || (vtext(vget(r, "host_session_id")) != host_id && !truthy(vget(r, "mail_to_auto"))) || _norm_ws(&vtext(vget(r, "mail_to"))) != here {
             continue;
         }
         if let Some(o) = reg[me].as_object_mut() {

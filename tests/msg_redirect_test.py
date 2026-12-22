@@ -70,6 +70,21 @@ try:
     check("a message to a chat still in the main folder waits in its mailbox", "[SENT] message [M-001] to s1" in out, out)
     run(proj, "boss2", "@MESSAGE s1 | answer me later | wait reply 1")
 
+    regp = os.path.join(proj, ".git", "llm_harness", "sessions.json")
+    run(proj, "c1", chat=True)
+    run(proj, "lead", "@MESSAGE c1 | before the new id | wait none")
+    old_chat, CHAT["LLM_HARNESS_HOST_SESSION"] = CHAT["LLM_HARNESS_HOST_SESSION"], "chat-one-continued"
+    out = run(wt, "c1", chat=True)
+    check("another id under the same name takes nothing while the first chat was just active", "[REDIRECT AUTO]" not in out and not main_record("c1").get("mail_to"), out)
+    reg = json.load(open(regp))
+    reg["c1"]["last_active"] -= 7200
+    json.dump(reg, open(regp, "w"))
+    out = run(wt, "c1", chat=True)
+    check("a chat its host continued under a new id is followed, with what waited", "[REDIRECT AUTO]" in out and "before the new id" in out and main_record("c1").get("mail_to"), out)
+    out = run(wt, "c1", "@MSG_REDIRECT off", chat=True)
+    check("off clears that one too", not main_record("c1").get("mail_to"), out)
+    CHAT["LLM_HARNESS_HOST_SESSION"] = old_chat
+
     out = run(wt, "s1", chat=True)
     check("automatic: the same host chat under the same name in a worktree takes the main folder's messages", "[REDIRECT AUTO]" in out and os.path.realpath(main_record("s1").get("mail_to", "")) == os.path.realpath(wt), out)
     check("a queued message moves along and shows in the worktree in that same run", "M-001 -> PM-" in out and "first while away" in out.split("PEER MESSAGES FOR THIS SESSION", 1)[-1], out)
