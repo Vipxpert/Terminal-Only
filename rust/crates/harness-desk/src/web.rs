@@ -3,7 +3,7 @@
 //! Zero external HTTP crate dependencies: uses `std::net::TcpListener` bound to `127.0.0.1`
 //! by default (opt-in `--lan` -> `0.0.0.0`) with a per-run bearer token.
 
-use crate::queue::{append_desk_done, list_pending, queue_dir, DeskItem};
+use crate::queue::{append_desk_done, list_pending, own_state_dir, queue_dir, shared_state_dir, DeskItem};
 use crate::runner::{run_shell_capture_with_timeout, RunOutcome};
 use crate::trust::{
     apply_review_action, list_checkpoint_commits, start_trust, stop_trust, ReviewAction,
@@ -85,6 +85,7 @@ pub struct UiMessage {
     pub to: String,
     pub body: String,
     pub acked: bool,
+    pub stage: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,11 +217,24 @@ pub struct UiState {
     pub reusable_sessions: Vec<String>,
 }
 
+/// How far a message got, by its slowest reader: sent (nobody has read it), delivered (read, not answered), else that reader's answer (acked, accepted, rejected...).
+fn msg_stage<'a>(acked: bool, receipts: impl IntoIterator<Item = &'a serde_json::Value>) -> String {
+    let states: Vec<&str> = receipts.into_iter().map(|r| r.get("state").and_then(|s| s.as_str()).unwrap_or("queued")).collect();
+    let open = |s: &str| !acked && states.contains(&s);
+    if open("queued") || (states.is_empty() && !acked) {
+        return "sent".into();
+    }
+    if open("delivered") {
+        return "delivered".into();
+    }
+    match states.first() {
+        Some(s) if !["ack", "queued", "delivered"].contains(s) => s.to_string(),
+        _ => "acked".into(),
+    }
+}
+
 fn sessions_store_path(workspace: &Path) -> PathBuf {
-    workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("sessions.json")
+    own_state_dir(workspace).join("sessions.json")
 }
 
 fn messages_store_path(workspace: &Path) -> PathBuf {
@@ -539,10 +553,7 @@ fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
     let mut items: Vec<UiDeskDone> = Vec::new();
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
 
-    let jsonl_path = workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("desk_done.jsonl");
+    let jsonl_path = shared_state_dir(workspace).join("desk_done.jsonl");
     if let Ok(raw) = fs::read_to_string(&jsonl_path) {
         for line in raw.lines() {
             let t = line.trim();
@@ -558,7 +569,7 @@ fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
         }
     }
 
-    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let desk_dir = shared_state_dir(workspace).join("desk");
     if let Ok(rd) = fs::read_dir(&desk_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
@@ -785,6 +796,7 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
             to: m.to,
             body: m.body,
             acked: m.acked,
+            stage: msg_stage(m.acked, []),
         });
     }
 
@@ -857,7 +869,8 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
                                 .unwrap_or(false)
                         });
                     if !body.is_empty() {
-                        out.push(UiMessage { id, from, to, body, acked });
+                        let stage = msg_stage(acked, receipts_obj.into_iter().flat_map(|rc| rc.values()));
+                        out.push(UiMessage { id, from, to, body, acked, stage });
                     }
                 }
             }
@@ -920,7 +933,8 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
                                     .unwrap_or(false)
                             });
                         if !body.is_empty() {
-                            out.push(UiMessage { id, from, to, body, acked });
+                            let stage = msg_stage(acked, item.get("receipt"));
+                            out.push(UiMessage { id, from, to, body, acked, stage });
                         }
                     }
                 }
@@ -974,6 +988,7 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
                                     to,
                                     body,
                                     acked,
+                                    stage: if acked { "delivered" } else { "sent" }.to_string(),
                                 });
                             }
                         }
@@ -1301,7 +1316,7 @@ fn load_merged_sessions(
         );
     }
 
-    let py_sess_path = workspace.join(".git").join("llm_harness").join("sessions.json");
+    let py_sess_path = own_state_dir(workspace).join("sessions.json");
     if let Ok(raw) = fs::read_to_string(&py_sess_path) {
         if let Ok(serde_json::Value::Object(py_map)) = serde_json::from_str(&raw) {
             for (name, val) in py_map {
@@ -3399,7 +3414,7 @@ fn deny_desk_item(workspace: &Path, id: &str) -> Result<(), &'static str> {
         }
         return Ok(());
     }
-    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let desk_dir = shared_state_dir(workspace).join("desk");
     if let Ok(rd) = fs::read_dir(&desk_dir) {
         for entry in rd.flatten() {
             let path = entry.path();
@@ -3616,6 +3631,70 @@ fn json_request<T: serde::de::DeserializeOwned>(reader: &mut BufReader<TcpStream
     None
 }
 
+#[derive(Debug, Deserialize)]
+struct DeskConsoleRequest {
+    sessions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeskAnswerRequest {
+    session: String,
+    id: String,
+    key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeskTellRequest {
+    session: String,
+    text: String,
+}
+
+/// The engine's --desk-web: what the desk tab of a chat shows and what its keys do, as JSON.
+// Comment (constraint): a process of its own per call, since the engine keeps one project in its globals and this server answers for many at once
+fn desk_web(workspace: &Path, words: &[&str]) -> Result<serde_json::Value, String> {
+    if words[1..].iter().any(|w| w.is_empty() || w.starts_with('-')) {
+        return Err("a session, an id or a text is missing".into());
+    }
+    let bin = locate_rust_harness_bin(workspace).ok_or("the llm_harness program was not found")?;
+    let out = Command::new(&bin)
+        .args(["--engine", "--workspace"])
+        .arg(workspace)
+        .arg("--desk-web")
+        .args(words)
+        .current_dir(workspace)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let said = text.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok().filter(|v| v.is_object()));
+    let Some(v) = said else {
+        return Err(format!("the desk did not answer: {}", strip_ansi(&String::from_utf8_lossy(&out.stderr)).trim()));
+    };
+    match v.get("error").and_then(|e| e.as_str()) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(v),
+    }
+}
+
+/// Answer a request from the page: a run starts and is followed in its chat's console, so this returns at once.
+fn answer_desk(workspace: &Path, req: &DeskAnswerRequest) -> Result<serde_json::Value, String> {
+    if !valid_id(&req.id) {
+        return Err("invalid id".into());
+    }
+    // Comment: requests queued by the native runner are plain files the engine's desk does not know
+    if queue_dir(workspace).join(format!("{}.json", req.id)).is_file() {
+        return match req.key.as_str() {
+            "y" => approve_desk_item(workspace, &req.id, None, None).map(|(exit, output)| serde_json::json!({"state": "ran", "exit": exit, "output": output})).map_err(|(_, e)| e),
+            "n" => deny_desk_item(workspace, &req.id).map(|_| serde_json::json!({"state": "cancelled"})).map_err(|e| e.to_string()),
+            _ => Err("this request takes y or n".into()),
+        };
+    }
+    if req.key == "stop" {
+        return desk_web(workspace, &["stop", &req.session, &req.id]);
+    }
+    desk_web(workspace, &["answer", &req.session, &req.id, &req.key])
+}
+
 fn send_result(stream: &mut TcpStream, res: Result<serde_json::Value, String>) {
     match res {
         Ok(v) => send_json(stream, "200 OK", serde_json::json!({"ok": true, "result": v})),
@@ -3717,7 +3796,7 @@ fn approve_desk_item(
         return Ok((code, output));
     }
 
-    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let desk_dir = shared_state_dir(workspace).join("desk");
     if let Ok(rd) = fs::read_dir(&desk_dir) {
         for entry in rd.flatten() {
             let path = entry.path();
@@ -4300,6 +4379,23 @@ pub fn handle_connection_with_mode(
                 ("POST", "/api/allowlist") => {
                     if let Some(req) = json_request::<AllowlistRequest>(&mut reader, content_len, &mut stream) {
                         send_result(&mut stream, change_allowlist(workspace, &req));
+                    }
+                }
+                ("POST", "/api/desk/console") => {
+                    if let Some(req) = json_request::<DeskConsoleRequest>(&mut reader, content_len, &mut stream) {
+                        let words: Vec<&str> = std::iter::once("state").chain(req.sessions.iter().map(|s| s.as_str())).collect();
+                        send_result(&mut stream, desk_web(workspace, &words));
+                    }
+                }
+                ("POST", "/api/desk/answer") => {
+                    if let Some(req) = json_request::<DeskAnswerRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, answer_desk(workspace, &req));
+                    }
+                }
+                ("POST", "/api/desk/tell") => {
+                    if let Some(req) = json_request::<DeskTellRequest>(&mut reader, content_len, &mut stream) {
+                        // Comment: a space first, so a line that starts with a dash is text and never an option
+                        send_result(&mut stream, desk_web(workspace, &["tell", &req.session, &format!(" {}", req.text)]));
                     }
                 }
                 ("GET", "/api/switches") => send_result(&mut stream, engine_switches(workspace)),

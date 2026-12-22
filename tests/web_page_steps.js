@@ -15,6 +15,8 @@ var location={hash:'#settings',pathname:'/',search:''},history={replaceState:fun
 var setTimeout=function(){return 1;},clearTimeout=function(){},setInterval=function(f){POLL=f;return 1;},requestAnimationFrame=function(f){f(0);return 1;},cancelAnimationFrame=function(){};
 var PROJ={workspace:'/w/one',project:'one',branch:'main',sessions:[],notes:[],messages:[],waiting:[],contracts:[],desk_done:[],settings:{work_mode:'solo',portable_sessions:'on',steward:false},trust:{commits:[]},goal:'g',is_current:true};
 var SW={compact:'on',auto:'off',step:'off',experimental_context:'on',session_surgery:'shadow'},AL={own:[],defaults_on:true,defaults:['cargo  test *']};
+var CHAT={name:'worker',aim:'a',brief:'',host:'',status:'waiting',roles:['worker'],lens:'',dirty_files:[],scope_paths:[],contract_ids:[],unclaimed:false,unread_in:0,unread_out:0,last_active_ms:0,last_script:'S-1'};
+var ASK={key:'a:9-aaaaaa',id:'9-aaaaaa',kind:'ask',cat:'change',title:'\x1b[1;33mwaits\x1b[0m',waiting:true,running:false,console:false,review:false,choices:[],body:['\x1b[31mred <b>\x1b[0m plain'],out:[]},ENTRIES=[ASK];
 function answer(path,b){
  if(path==='/api/projects')return [PROJ];
  if(path==='/api/switches'){if(b)SW[b.name]=b.value;return {result:SW};}
@@ -22,6 +24,8 @@ function answer(path,b){
  if(path==='/api/kb/search')return {result:{found:1,hits:[{id:'k1',technology:'rust',symptom:'<b>sticks</b>',fix:'oil'}]}};
  if(path==='/api/tree-check')return {result:{missing:['/gone.txt'],undocumented:[],badly_formatted:2}};
  if(path==='/api/unfinished')return {result:'  worker | aim: <x>'};
+ if(path==='/api/desk/console')return {result:{desks:[{session:'worker',entries:ENTRIES}]}};
+ if(path==='/api/desk/answer')return {result:{state:'started'}};
  return {};
 }
 var fetch=function(path,o){
@@ -61,5 +65,38 @@ async function steps(){
  check('and then lists the work, escaped',EL.dIn.innerHTML.indexOf('aim: &lt;x&gt;')>0,EL.dIn.innerHTML);
  click('go',{'data-view':'sessions'});click('drawer-close');click('go',{'data-view':'trust'});click('go',{'data-view':'settings'});await settle();
  check('the other screens still draw',EL.trustGrid.innerHTML.length>100&&EL.settingsGrid.innerHTML.length>100&&!EL.drawer.classList.contains('open'));
+ function sent(line){return CALLS.indexOf(line)>=0;}
+ // Comment: the stand-in page keeps only whole draws, so closing and opening the console shows what an update in place would
+ async function con(){click('node-con',{'data-sess':'worker'});await settle();click('node-con',{'data-sess':'worker'});await settle();return EL.treeNodes.innerHTML;}
+ function typed(v){var i=mk('i');i.value=v;i.classList.add('n-con-in');i.getAttribute=function(){return 'worker';};HANDLERS.keydown.forEach(function(f){f({key:'Enter',target:i,preventDefault:function(){}});});return i;}
+ PROJ.sessions=[CHAT];PROJ.waiting=[{id:'9-aaaaaa',session:'worker',command:'@LIST_DIR /',is_script:true,created_ms:1}];
+ click('go',{'data-view':'sessions'});POLL();await settle();
+ check('a chat that asks gets its console opened and filled',sent('POST /api/desk/console {"sessions":["worker"]}')&&EL.treeNodes.innerHTML.indexOf('class="n-con"')>0,EL.treeNodes.innerHTML);
+ var h=await con();
+ check('its rows keep their colours and are escaped',h.indexOf('<span style="color:#fca5a5;">red &lt;b&gt;</span> plain')>0,h);
+ check('it asks, with both answers',h.indexOf('Approve? [y/n]')>0&&/data-key="y"[^>]*>Approve y</.test(h)&&/data-key="n"[^>]*>Deny n</.test(h),h);
+ var line=typed('look at b.txt');await settle();
+ check('a line typed there is told to the chat, and the field emptied',sent('POST /api/desk/tell {"session":"worker","text":"look at b.txt"}')&&line.value==='',CALLS.slice(-3));
+ typed('stop');typed('r 2x');await settle();
+ check('stop with nothing running asks nothing',!sent('POST /api/desk/answer {"session":"worker","id":"9-aaaaaa","key":"stop"}'),CALLS.slice(-3));
+ typed('Y');await settle();
+ check('y typed there answers the request',sent('POST /api/desk/answer {"session":"worker","id":"9-aaaaaa","key":"y"}'),CALLS.slice(-3));
+ h=await con();
+ check('an answered request offers no second answer',h.indexOf('approved: running...')>0&&h.indexOf('data-key="y"')<0,h);
+ ENTRIES=[{key:'a:8-bbbbbb',id:'8-bbbbbb',kind:'ask',cat:'change',title:'run',waiting:false,running:true,console:false,review:false,choices:[],body:['line 1'],out:[]}];
+ await con();h=await con();
+ check('a running one shows its output and can be stopped',h.indexOf('line 1')>0&&/data-key="stop"/.test(h),h);
+ ENTRIES=[{key:'a:7-cccccc',id:'7-cccccc',kind:'ask',cat:'change',title:'review',waiting:true,running:false,console:false,review:true,choices:[{key:'k',asks:false,what:'keep',recommended:false},{key:'p',asks:false,what:'push',recommended:true},{key:'r',asks:true,what:'back',recommended:false}],body:[],out:[]}];
+ await con();h=await con();
+ check('a review shows its choices, the recommended one marked',/class="con-btn ok"[^>]*data-key="p"/.test(h)&&/class="con-btn "[^>]*data-key="k"/.test(h)&&h.indexOf('Your choice? [k/p/r/n]')>0,h);
+ typed('r 2');await settle();
+ check('a choice with a number can be typed',sent('POST /api/desk/answer {"session":"worker","id":"7-cccccc","key":"r 2"}'),CALLS.slice(-3));
+ PROJ.messages=[{id:'M-001',from:'worker',to:'you',body:'one',acked:false,stage:'delivered'},{id:'M-002',from:'worker',to:'other',body:'two',acked:false,stage:'sent'},{id:'M-003',from:'other',to:'worker',body:'re M-002 ok',acked:true,stage:'accepted'}];
+ POLL();await settle();click('wait-open',{'data-sess':'worker'});await settle();
+ h=(EL.dIn.innerHTML.match(/<b>M-00\d<\/b>.*?<span class="m-st">[^<]*/g)||[]).map(function(x){return x.slice(3,8)+' '+x.split('>').pop();}).sort().join(', ');
+ check('each message says how far it got',h==='M-001 delivered, M-002 replied, M-003 accepted',h||EL.dIn.innerHTML);
+ PROJ.waiting=[{id:'6-dddddd',session:'worker',command:'x',is_script:true,created_ms:1}];POLL();await settle();
+ click('wait-deny',{'data-id':'6-dddddd','data-ws':'/w/two'});await settle();
+ check('the waiting box answers the same way',sent('POST /api/desk/answer {"session":"worker","id":"6-dddddd","key":"n"}')&&EL.wait.innerHTML.indexOf('denied: cancelled')>0,EL.wait.innerHTML);
 }
 steps().catch(function(e){check('the page script runs',false,e&&e.stack||e);}).then(function(){if(typeof console!=='undefined')console.log(OUT.join('\n'));});

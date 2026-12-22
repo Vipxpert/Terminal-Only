@@ -23,12 +23,32 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// A checkout's own harness state (its chats): <git folder>/llm_harness.
+// Comment (constraint): in a worktree .git is a file naming the real folder, so a path joined onto it never exists and the page showed no chats and no requests there
+pub fn own_state_dir(workspace: &Path) -> PathBuf {
+    git_folder(workspace).join("llm_harness")
+}
+
+/// The state every checkout of a repository shares (the desk): <common git folder>/llm_harness.
+pub fn shared_state_dir(workspace: &Path) -> PathBuf {
+    let own = git_folder(workspace);
+    match fs::read_to_string(own.join("commondir")) {
+        Ok(rel) => own.join(rel.trim()).join("llm_harness"),
+        Err(_) => own.join("llm_harness"),
+    }
+}
+
+fn git_folder(workspace: &Path) -> PathBuf {
+    let dot = workspace.join(".git");
+    let named = if dot.is_file() { fs::read_to_string(&dot).ok() } else { None };
+    match named.as_deref().and_then(|t| t.trim().strip_prefix("gitdir:")) {
+        Some(p) => workspace.join(p.trim()),
+        None => dot,
+    }
+}
+
 pub fn queue_dir(workspace: &Path) -> PathBuf {
-    workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("desk")
-        .join("queue")
+    shared_state_dir(workspace).join("desk").join("queue")
 }
 
 /// Enqueue a `@DESK` item on disk and return the saved `DeskItem`.
@@ -75,7 +95,7 @@ pub fn list_pending(workspace: &Path) -> Vec<DeskItem> {
             }
         }
     }
-    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let desk_dir = shared_state_dir(workspace).join("desk");
     if let Ok(rd) = fs::read_dir(&desk_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
@@ -150,12 +170,12 @@ pub fn live_argv(item: &serde_json::Value) -> Vec<String> {
 
 /// The harness options of the waiting item with this id, [] when it is a script or gone.
 pub fn queued_argv(workspace: &Path, session: &str, id: &str) -> Vec<String> {
-    let dir = workspace.join(".git").join("llm_harness").join("desk");
+    let dir = shared_state_dir(workspace).join("desk");
     [format!("{session}.{id}.json"), format!("{id}.json")].iter().find_map(|n| serde_json::from_str::<serde_json::Value>(&fs::read_to_string(dir.join(n)).ok()?).ok()).map(|v| live_argv(&v)).unwrap_or_default()
 }
 
 fn mark_live_desk_done(workspace: &Path, id: &str, approved: bool, exit_code: i32) {
-    let desk_dir = workspace.join(".git").join("llm_harness").join("desk");
+    let desk_dir = shared_state_dir(workspace).join("desk");
     let Ok(rd) = fs::read_dir(&desk_dir) else {
         return;
     };
@@ -246,7 +266,7 @@ pub fn wait_for_inbox(
     session: &str,
     timeout: std::time::Duration,
 ) -> Option<String> {
-    let done_path = workspace.join(".git").join("llm_harness").join("desk_done.jsonl");
+    let done_path = shared_state_dir(workspace).join("desk_done.jsonl");
     let baseline = fs::read_to_string(&done_path)
         .map(|s| s.lines().count())
         .unwrap_or(0);
@@ -326,7 +346,7 @@ pub fn append_desk_done(
     exit_code: i32,
 ) -> Result<(), String> {
     use std::io::Write;
-    let dir = workspace.join(".git").join("llm_harness");
+    let dir = shared_state_dir(workspace);
     fs::create_dir_all(&dir).map_err(|e| format!("create desk_done dir failed: {e}"))?;
     let path = dir.join("desk_done.jsonl");
     let rec = serde_json::json!({

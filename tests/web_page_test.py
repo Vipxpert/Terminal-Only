@@ -26,7 +26,7 @@ def main():
     out = r.stdout + r.stderr
     print(out.strip())
     passed = sum(1 for line in out.splitlines() if line.startswith("PASS "))
-    ok = r.returncode == 0 and "FAIL " not in out and passed >= 13
+    ok = r.returncode == 0 and "FAIL " not in out and passed >= 26
     if not ok:
         print("FAIL the page script: exit %s, %d checks passed" % (r.returncode, passed))
     return 0 if ok else 1

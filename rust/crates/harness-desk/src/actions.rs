@@ -45,7 +45,7 @@ pub const GROUPS: &[Group] = &[
 ];
 
 pub const ACTIONS: &[Action] = &[
-    Action { id: "desk", group: "waiting", label: "Answer requests", help: "Shows each script or command a chat sent, one at a time. y runs it, n refuses it, q stops here.", terminal: Yes, web: Yes, routes: &["/api/desk/approve", "/api/desk/deny"] },
+    Action { id: "desk", group: "waiting", label: "Answer requests", help: "Shows each script or command a chat sent, one at a time. y runs it, n refuses it, q stops here.", terminal: Yes, web: Yes, routes: &["/api/desk/approve", "/api/desk/deny", "/api/desk/console", "/api/desk/answer", "/api/desk/tell"] },
     Action { id: "trust-review", group: "waiting", label: "Review trusted work", help: "Lists what a trusted chat committed. You then keep, discard or roll it back; nothing changes until you choose.", terminal: Yes, web: Yes, routes: &["/api/trust/review"] },
     Action { id: "team", group: "waiting", label: "Team proposal", help: "Shows the team of chats a leader proposed, to approve or reject.", terminal: Yes, web: Yes, routes: &["/api/team/approve", "/api/team/reject"] },
     Action { id: "team-edit", group: "waiting", label: "Edit a team proposal", help: "Change the proposed members before approving.", terminal: Gap("only the web page has the member editor"), web: Yes, routes: &["/api/team/save"] },
