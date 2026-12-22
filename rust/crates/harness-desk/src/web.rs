@@ -230,7 +230,7 @@ fn messages_store_path(workspace: &Path) -> PathBuf {
         .join("messages_rs.json")
 }
 
-fn home_harness_dir() -> Option<PathBuf> {
+pub fn home_harness_dir() -> Option<PathBuf> {
     if let Some(custom) = std::env::var_os("LLM_HARNESS_HOME") {
         return Some(PathBuf::from(custom));
     }
@@ -2305,16 +2305,16 @@ struct EditNoteRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct CreateSessionRequest {
-    name: String,
+pub struct CreateSessionRequest {
+    pub name: String,
     #[serde(default)]
-    aim: String,
+    pub aim: String,
     #[serde(default)]
-    brief: String,
+    pub brief: String,
     #[serde(default)]
-    role: String,
+    pub role: String,
     #[serde(default)]
-    parent: String,
+    pub parent: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2334,16 +2334,58 @@ struct AddContractRequest {
     body: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct UpdateSettingsRequest {
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateSettingsRequest {
     #[serde(default)]
-    goal: Option<String>,
+    pub goal: Option<String>,
     #[serde(default)]
-    work_mode: Option<String>,
+    pub work_mode: Option<String>,
     #[serde(default)]
-    portable_sessions: Option<String>,
+    pub portable_sessions: Option<String>,
     #[serde(default)]
-    steward: Option<bool>,
+    pub steward: Option<bool>,
+}
+
+/// The projects this computer has used, newest first, straight from projects.json.
+// Comment (constraint): no folder is touched here, since a listed network or sleeping drive can hold a call for minutes; a folder is only checked once the user picks it
+pub fn registered_projects() -> Vec<(PathBuf, f64)> {
+    let doc = home_harness_dir()
+        .and_then(|h| fs::read_to_string(h.join("projects.json")).ok())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_default();
+    let mut out: Vec<(PathBuf, f64)> = doc
+        .get("projects")
+        .and_then(|p| p.as_object())
+        .map(|m| {
+            m.iter()
+                .filter(|(k, _)| !k.trim().is_empty() && !k.to_ascii_lowercase().contains(".swarm"))
+                .map(|(k, v)| (PathBuf::from(k.trim()), v.get("last_used").and_then(|x| x.as_f64()).unwrap_or(0.0)))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
+
+/// Install the native hooks of Claude Code and Antigravity in the user's home folder. -> one line per app.
+pub fn switch_host_hooks(workspace: &Path) -> Result<Vec<String>, String> {
+    let target_root = if std::env::var_os("LLM_HARNESS_HOME").is_some() || workspace.starts_with(std::env::temp_dir()) {
+        workspace.to_path_buf()
+    } else {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| workspace.to_path_buf())
+    };
+    let bin_path = locate_rust_harness_bin(workspace)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "llm_harness".to_string());
+    let mut installed = Vec::new();
+    for agent in ["antigravity", "claude-code"] {
+        let p = crate::hooks::install_host_hooks(&target_root, agent, &bin_path).map_err(|e| format!("{agent}: {e}"))?;
+        installed.push(format!("{agent} -> {}", p.display()));
+    }
+    Ok(installed)
 }
 
 fn allowed_local_workspaces(primary: &Path) -> Vec<PathBuf> {
@@ -2528,6 +2570,10 @@ pub fn ack_merged_message(workspace: &Path, id: &str) -> Result<bool, String> {
         Err(("404 Not Found", _)) => Ok(false),
         Err((_, e)) => Err(e.to_string()),
     }
+}
+
+pub fn delete_merged_message(workspace: &Path, id: &str) -> Result<(), String> {
+    ack_or_delete_message(workspace, id, true).map_err(|(_, e)| e.to_string())
 }
 
 fn ack_or_delete_message(
@@ -2864,7 +2910,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
     Ok(found)
 }
 
-fn create_unclaimed_session(
+pub fn create_unclaimed_session(
     workspace: &Path,
     req: CreateSessionRequest,
 ) -> Result<String, String> {
@@ -2975,7 +3021,7 @@ fn create_unclaimed_session(
     Ok(name.to_string())
 }
 
-fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static str, String)> {
+pub fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static str, String)> {
     let target = sess.trim();
     if !valid_id(target) {
         return Err(("400 Bad Request", "invalid session id".to_string()));
@@ -3082,7 +3128,7 @@ pub fn set_session_scope(
     Ok(claimed)
 }
 
-fn update_ui_settings(
+pub fn update_ui_settings(
     workspace: &Path,
     req: UpdateSettingsRequest,
 ) -> Result<UiSettings, String> {
@@ -4043,30 +4089,10 @@ pub fn handle_connection_with_mode(
                     }
                 }
                 ("POST", "/api/hooks/switch-rust") => {
-                    let target_root = if std::env::var_os("LLM_HARNESS_HOME").is_some()
-                        || workspace.starts_with(std::env::temp_dir())
-                    {
-                        workspace.to_path_buf()
-                    } else {
-                        std::env::var_os("HOME")
-                            .or_else(|| std::env::var_os("USERPROFILE"))
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| workspace.to_path_buf())
-                    };
-                    let bin_path = locate_rust_harness_bin(workspace)
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "llm_harness".to_string());
-                    let mut installed = Vec::new();
-                    for agent in ["antigravity", "claude-code"] {
-                        match crate::hooks::install_host_hooks(&target_root, agent, &bin_path) {
-                            Ok(p) => installed.push(format!("{agent} -> {}", p.display())),
-                            Err(e) => {
-                                send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": format!("{agent}: {e}")}));
-                                return;
-                            }
-                        }
+                    match switch_host_hooks(workspace) {
+                        Ok(installed) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "installed": installed})),
+                        Err(e) => send_json(&mut stream, "500 Internal Server Error", serde_json::json!({"ok": false, "error": e})),
                     }
-                    send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "installed": installed}));
                 }
                 ("POST", "/api/sessions/create") => {
                     let body = match read_json_body(&mut reader, content_len) {

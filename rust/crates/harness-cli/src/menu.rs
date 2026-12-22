@@ -1,244 +1,781 @@
 // /llm_harness/rust/crates/harness-cli/src/menu.rs
-//! Pure-Rust interactive Terminal CLI menu (`--menu` / `--launch`) with direct
-//! browser Web UI launcher (`w`), desk queue watcher (`d`), trust checkpoint review (`t`),
-//! static UI export (`e`), zero-Python hook installer (`s`), and native workspace tools (`1`-`6`, `u`).
+//! The terminal menu (`--menu`, `--launch`, or no arguments at a terminal): one arrow-key menu over the action list
+//! it shares with the web page (harness-desk `actions.rs`).
 
 use crate::native::execute_native;
+use crate::select::{Key, Pick, Row, Ui};
+use harness_core::engine;
 use harness_core::VERSION;
+use harness_desk::actions::{self, Support};
 use harness_desk::updater::{default_install_bin_path, run_self_update};
-use harness_rules::kb::search_kb;
-use harness_tree::check::check_tree;
-use std::io::{self, BufRead, Write};
+use harness_desk::web::{self, UiState};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-fn prompt_line<R: BufRead, W: Write>(input: &mut R, out: &mut W, label: &str) -> io::Result<Option<String>> {
-    write!(out, "{label}")?;
-    out.flush()?;
-    let mut line = String::new();
-    let n = input.read_line(&mut line)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    Ok(Some(line.trim().to_string()))
+const ROLES: &[(&str, &str)] = &[
+    ("worker+advisor", "Does the work and answers for its design. The usual choice."),
+    ("worker", "Edits files inside the scope it holds."),
+    ("advisor", "Sets contracts and reviews; leaves the editing to workers."),
+    ("leader", "Splits work between chats and merges it."),
+    ("ba", "Looks at requirements and user flows."),
+    ("architect", "Looks at structure and boundaries."),
+    ("qa", "Looks for bugs and missing tests."),
+    ("pm", "Looks at scope, order and progress."),
+];
+
+struct Menu<'a, R, W, F> {
+    ui: Ui<'a, R, W>,
+    ws: PathBuf,
+    open_ui: F,
+    quit: bool,
+    /// Whether the running action printed something to read before the list comes back.
+    paged: bool,
 }
 
-/// Run the pure-Rust interactive Terminal CLI menu against arbitrary I/O streams (unit-testable without a TTY).
-pub fn run_menu_with_io<R, W, FUi>(
-    ws: &Path,
-    input: &mut R,
-    out: &mut W,
-    mut open_ui: FUi,
-) -> Result<(), String>
+type Handler<'a, R, W, F> = fn(&mut Menu<'a, R, W, F>);
+
+fn ago(ms: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    if ms == 0 {
+        return String::new();
+    }
+    match now.saturating_sub(ms) / 60_000 {
+        0 => "now".into(),
+        m if m < 60 => format!("{m}m ago"),
+        m if m < 48 * 60 => format!("{}h ago", m / 60),
+        m => format!("{}d ago", m / 1440),
+    }
+}
+
+fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The chat trusted right now. The engine keeps the checkpoint without a session once trust is off, and the store then names it "trusted".
+fn trusted(st: &UiState) -> Option<&str> {
+    st.trust.active.as_ref().map(|t| t.session.as_str()).filter(|s| *s != "trusted")
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    norm(a) == norm(b)
+}
+
+fn is_project(ws: &Path) -> bool {
+    [".git", ".llm_harness", ".terminal-only"].iter().any(|d| ws.join(d).exists()) || web::registered_projects().iter().any(|(p, _)| same_folder(p, ws))
+}
+
+/// Run the menu over any streams. keys: None draws numbered lists answered by typed lines.
+pub fn run_menu_with_io<R, W, F>(ws: &Path, input: &mut R, out: &mut W, keys: Option<Box<dyn FnMut() -> Key>>, open_ui: F) -> Result<(), String>
 where
     R: BufRead,
     W: Write,
-    FUi: FnMut(&Path) -> Result<(), String>,
+    F: FnMut(&Path) -> Result<(), String>,
 {
-    loop {
-        writeln!(out, "\n=== Terminal-Only (llm_harness v{VERSION} | Pure Rust) ===").map_err(|e| e.to_string())?;
-        writeln!(out, "  Workspace: {}\n", ws.display()).map_err(|e| e.to_string())?;
-        writeln!(out, "  w) Launch Web UI (browser CLI)").map_err(|e| e.to_string())?;
-        writeln!(out, "  d) Desk watcher (approve queued agent requests)").map_err(|e| e.to_string())?;
-        writeln!(out, "  t) Trust checkpoint status / review").map_err(|e| e.to_string())?;
-        writeln!(out, "  m) Team proposal (preview / approve / reject)").map_err(|e| e.to_string())?;
-        writeln!(out, "  s) Switch host hooks to native Rust binary (zero-Python)").map_err(|e| e.to_string())?;
-        writeln!(out, "  1) Sessions (list active & unclaimed)").map_err(|e| e.to_string())?;
-        writeln!(out, "  2) Notes (list workspace notes)").map_err(|e| e.to_string())?;
-        writeln!(out, "  3) Check architecture tree").map_err(|e| e.to_string())?;
-        writeln!(out, "  4) Search shared knowledge (KB)").map_err(|e| e.to_string())?;
-        writeln!(out, "  5) Set session role / lens").map_err(|e| e.to_string())?;
-        writeln!(out, "  6) Paste & run @SCRIPT natively").map_err(|e| e.to_string())?;
-        writeln!(out, "  e) Export Phase 1 static Web UI bundle").map_err(|e| e.to_string())?;
-        writeln!(out, "  u) Update llm_harness binary (GitHub Releases)").map_err(|e| e.to_string())?;
-        writeln!(out, "  q) Quit\n").map_err(|e| e.to_string())?;
+    let ws = std::path::absolute(ws).unwrap_or_else(|_| ws.to_path_buf());
+    let known = is_project(&ws);
+    let mut m = Menu { ui: Ui { input, out, keys }, ws, open_ui, quit: false, paged: false };
+    if known || m.switch_project() {
+        m.top();
+    }
+    if m.ui.keys.is_some() {
+        let _ = write!(m.ui.out, "\x1b[2J\x1b[H");
+    }
+    m.ui.out.flush().map_err(|e| e.to_string())
+}
 
-        let Some(choice) = prompt_line(input, out, "choose: ").map_err(|e| e.to_string())? else {
-            return Ok(());
+impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R, W, F> {
+    fn page(&mut self, title: &str) {
+        self.paged = true;
+        self.ui.page(title);
+    }
+
+    fn pick(&mut self, title: &str, status: &str, rows: &[Row], start: usize) -> Option<usize> {
+        match self.ui.choose(title, status, rows, start) {
+            Pick::At(i) => Some(i),
+            Pick::Back => None,
+            Pick::Quit => {
+                self.quit = true;
+                None
+            }
+        }
+    }
+
+    fn tell<T, E: std::fmt::Display>(&mut self, done: &str, res: Result<T, E>) {
+        self.paged = true;
+        match res {
+            Ok(_) => self.ui.say(&format!("  {done}")),
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
+    fn state(&self) -> UiState {
+        web::build_ui_state(&self.ws)
+    }
+
+    /// Run part of the older engine in this project; it keeps its project in globals, so they are set first.
+    fn with_engine(&mut self, f: impl FnOnce()) {
+        let _ = self.ui.out.flush();
+        let err = engine::r4::workspace::enter_workspace(Some(&self.ws.to_string_lossy()));
+        if err.is_empty() {
+            f();
+        } else {
+            self.ui.say(&format!("  Not done: {err}"));
+        }
+    }
+
+    fn command(&mut self, cli: fn(), flag: &str, words: &[&str]) {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        self.with_engine(|| engine::r4b::menus::run_cli_as(cli, flag, &words));
+    }
+
+    fn title(&self) -> String {
+        self.ws.file_name().map_or_else(|| self.ws.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    fn note(st: &UiState, id: &str) -> String {
+        let commits = st.trust.commits.len();
+        let team = st.team_proposal.as_ref().is_some_and(|t| t.status == "pending");
+        let count = |n: usize, one: &str| if n == 0 { String::new() } else { plural(n, one) };
+        match id {
+            "waiting" => {
+                let n = st.waiting.len() + usize::from(commits > 0 && !st.waiting.iter().any(|w| w.command.starts_with("--trust review"))) + usize::from(team);
+                if n == 0 { "nothing".into() } else { format!("{n} waiting") }
+            }
+            "desk" => count(st.waiting.len(), "request"),
+            "trust-review" => count(commits, "commit"),
+            "team" => if team { "1 proposal".into() } else { String::new() },
+            "chats" | "sessions" => count(st.sessions.len(), "session"),
+            "messages" => count(st.messages.iter().filter(|m| !m.acked).count(), "unread"),
+            "notes" => count(st.notes.len(), "note"),
+            "contracts" => count(st.contracts.iter().filter(|c| c.active).count(), "active"),
+            "trust-start" | "trust-stop" => trusted(st).map_or(String::new(), |s| format!("now: {s}")),
+            _ => String::new(),
+        }
+        .replace("unreads", "unread")
+        .replace("actives", "active")
+    }
+
+    fn top(&mut self) {
+        let mut at = 0;
+        while !self.quit {
+            let st = self.state();
+            let tree = if st.dirty { format!("{} uncommitted", st.dirty_count) } else { "clean".into() };
+            let trust = trusted(&st).map_or("trust off".into(), |s| format!("trusted: {s}"));
+            let status = format!("{} ({tree}) | {trust}", if st.branch.is_empty() { "no git" } else { &st.branch });
+            let rows: Vec<Row> = actions::TOP
+                .iter()
+                .map(|id| {
+                    let (label, help) = actions::group(id).map(|g| (g.label, g.help)).or_else(|| actions::action(id).map(|a| (a.label, a.help))).unwrap_or((id, ""));
+                    Row::new(label, Self::note(&st, id), help)
+                })
+                .collect();
+            let title = self.title();
+            let Some(i) = self.pick(&title, &status, &rows, at) else { return };
+            at = i;
+            match actions::group(actions::TOP[i]) {
+                Some(g) => self.group(g),
+                None => self.run(actions::TOP[i]),
+            }
+        }
+    }
+
+    fn group(&mut self, g: &actions::Group) {
+        let list: Vec<_> = actions::ACTIONS.iter().filter(|a| a.group == g.id && a.terminal == Support::Yes).collect();
+        let mut at = 0;
+        while !self.quit {
+            let st = self.state();
+            let rows: Vec<Row> = list.iter().map(|a| Row::new(a.label, Self::note(&st, a.id), a.help)).collect();
+            let title = format!("{} > {}", self.title(), g.label);
+            let Some(i) = self.pick(&title, "", &rows, at) else { return };
+            at = i;
+            self.run(list[i].id);
+        }
+    }
+
+    fn run(&mut self, id: &str) {
+        self.paged = false;
+        if let Some(f) = Self::handler(id) {
+            f(self);
+        }
+        if self.paged && !self.quit {
+            self.ui.pause();
+        }
+    }
+
+    /// What each action does here; a test holds it to the action list.
+    fn handler(id: &str) -> Option<Handler<'a, R, W, F>> {
+        Some(match id {
+            "desk" => Self::desk,
+            "trust-review" => Self::trust_review,
+            "team" => Self::team,
+            "sessions" => Self::sessions,
+            "unfinished" => Self::unfinished,
+            "message" => Self::message,
+            "messages" => Self::messages,
+            "session-new" => Self::session_new,
+            "session-role" => Self::session_role,
+            "session-scope" => Self::session_scope,
+            "session-end" => Self::session_end,
+            "new-chat" => Self::new_chat,
+            "web-ui" => Self::web_ui,
+            "status" => Self::status,
+            "goal" => Self::goal,
+            "notes" => Self::notes,
+            "contracts" => Self::contracts,
+            "tree" => Self::tree,
+            "kb" => Self::kb,
+            "trust-start" => Self::trust_start,
+            "trust-stop" => Self::trust_stop,
+            "allowlist" => Self::allowlist,
+            "switches" => Self::switches,
+            "more-switches" => Self::more_switches,
+            "project-switch" => |m| {
+                m.switch_project();
+            },
+            "project-add" => |m| {
+                m.add_project();
+            },
+            "update" => Self::update,
+            "hooks" => Self::hooks,
+            "tools" => Self::tools,
+            "export" => Self::export,
+            "paste" => Self::paste,
+            _ => return None,
+        })
+    }
+
+    fn desk(&mut self) {
+        self.page("Requests from chats");
+        let ws = self.ws.clone();
+        let res = harness_desk::queue::process_pending_desk_with_io(&ws, self.ui.input, self.ui.out, |item| web::run_desk_script_or_cmd(&ws, item));
+        if let Err(e) = res {
+            self.ui.say(&format!("  Not done: {e}"));
+        }
+    }
+
+    fn trust_review(&mut self) {
+        self.page("Trusted work");
+        if let Err(e) = harness_desk::trust::run_trust_review_with_io(&self.ws, self.ui.input, self.ui.out) {
+            self.ui.say(&format!("  Not done: {e}"));
+        }
+    }
+
+    fn team(&mut self) {
+        self.page("Team proposal");
+        let text = web::format_team_preview(&self.ws);
+        self.ui.say(text.trim_end());
+        if !web::load_team_proposal(&self.ws).is_some_and(|t| t.status == "pending") {
+            return;
+        }
+        let ans = self.ui.ask("a = approve, l = approve and open the worktrees, r = reject, Enter = decide later: ").unwrap_or_default().to_lowercase();
+        match ans.as_str() {
+            "a" | "l" => match web::approve_team_proposal_with_launch(&self.ws, ans == "l") {
+                Ok((_, done)) => self.ui.say(&format!("  Approved. {}", done.join("; "))),
+                Err(e) => self.ui.say(&format!("  Not done: {e}")),
+            },
+            "r" => {
+                let res = web::reject_team_proposal(&self.ws);
+                self.tell("Rejected.", res);
+            }
+            _ => self.ui.say("  Still waiting."),
+        }
+    }
+
+    fn session_rows(st: &UiState) -> Vec<Row> {
+        st.sessions
+            .iter()
+            .map(|s| {
+                let aim = if s.aim.is_empty() { &s.brief } else { &s.aim };
+                let files = if s.scope_paths.is_empty() { "holds no files".into() } else { format!("holds {}", s.scope_paths.join(", ")) };
+                Row::new(&s.name, format!("{} | {} | {}", s.status, s.roles.join("+"), ago(s.last_active_ms)), format!("{}. {files}", if aim.is_empty() { "no aim" } else { aim }))
+            })
+            .collect()
+    }
+
+    fn pick_session(&mut self, title: &str) -> Option<String> {
+        let st = self.state();
+        if st.sessions.is_empty() {
+            self.page(title);
+            self.ui.say("  No sessions in this project yet.");
+            return None;
+        }
+        let i = self.pick(title, "", &Self::session_rows(&st), 0)?;
+        Some(st.sessions[i].name.clone())
+    }
+
+    fn sessions(&mut self) {
+        let Some(name) = self.pick_session("Sessions") else { return };
+        let st = self.state();
+        let Some(s) = st.sessions.iter().find(|s| s.name == name) else { return };
+        self.page(&s.name);
+        let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+        for (k, v) in [
+            ("Aim", s.aim.clone()),
+            ("Brief", s.brief.clone()),
+            ("State", s.status.clone()),
+            ("Role", s.roles.join("+")),
+            ("Holds", list(&s.scope_paths)),
+            ("Changed", list(&s.dirty_files)),
+            ("App", s.host.clone()),
+            ("Chat", s.chat_link.clone()),
+            ("Last", format!("{} {}", s.last_script, ago(s.last_active_ms))),
+        ] {
+            if !v.trim().is_empty() {
+                self.ui.say(&format!("  {k:<8} {v}"));
+            }
+        }
+    }
+
+    fn unfinished(&mut self) {
+        self.page("Unfinished work");
+        self.with_engine(|| {
+            engine::r4b::menus::menu_unfinished();
+        });
+    }
+
+    fn message(&mut self) {
+        let Some(to) = self.pick_session("Message which chat?") else { return };
+        self.page(&format!("Message {to}"));
+        if let Some(text) = self.ui.ask_text("message") {
+            let res = web::send_merged_message(&self.ws, "you", &to, &text);
+            self.tell("Sent. The chat sees it at its next step.", res);
+        }
+    }
+
+    fn messages(&mut self) {
+        while !self.quit {
+            let st = self.state();
+            let open: Vec<_> = st.messages.iter().filter(|m| !m.acked).collect();
+            if open.is_empty() {
+                self.page("Messages");
+                self.ui.say("  No unread messages.");
+                return;
+            }
+            let rows: Vec<Row> = open.iter().map(|m| Row::new(format!("{} > {}", m.from, m.to), &m.id, &m.body)).collect();
+            let Some(i) = self.pick("Messages", "", &rows, 0) else { return };
+            let id = open[i].id.clone();
+            self.page(&format!("{} to {}", open[i].from, open[i].to));
+            self.ui.say(&open[i].body);
+            match self.ui.ask("\nr = mark as read, d = delete, Enter = leave it: ").unwrap_or_default().to_lowercase().as_str() {
+                "r" => {
+                    let res = web::ack_merged_message(&self.ws, &id);
+                    self.tell("Marked as read.", res);
+                }
+                "d" => {
+                    let res = web::delete_merged_message(&self.ws, &id);
+                    self.tell("Deleted.", res);
+                }
+                _ => return self.paged = false,
+            }
+        }
+    }
+
+    fn pick_role(&mut self, title: &str) -> Option<&'static str> {
+        let rows: Vec<Row> = ROLES.iter().map(|(r, h)| Row::new(*r, "", *h)).collect();
+        self.pick(title, "", &rows, 0).map(|i| ROLES[i].0)
+    }
+
+    fn session_new(&mut self) {
+        let Some(role) = self.pick_role("Role of the new session") else { return };
+        self.page("Prepare a session");
+        let Some(name) = self.ui.ask_text("short name, such as login-fix") else { return };
+        let Some(aim) = self.ui.ask_text("what it should achieve") else { return };
+        let brief = self.ui.ask("anything the chat should know (Enter for nothing): ").unwrap_or_default();
+        let req = web::CreateSessionRequest { name, aim, brief, role: role.into(), parent: String::new() };
+        let res = web::create_unclaimed_session(&self.ws, req);
+        self.tell("Ready. Use 'Start a new chat' and tell the chat this session's name.", res);
+    }
+
+    fn session_role(&mut self) {
+        let Some(name) = self.pick_session("Whose role?") else { return };
+        let Some(role) = self.pick_role(&format!("Role of {name}")) else { return };
+        self.page(&name);
+        let res = web::set_session_role(&self.ws, &name, role);
+        self.tell(&format!("Role is now {role}."), res);
+    }
+
+    fn session_scope(&mut self) {
+        let Some(name) = self.pick_session("Whose files?") else { return };
+        let held = self.state().sessions.into_iter().find(|s| s.name == name).map(|s| s.scope_paths).unwrap_or_default();
+        self.page(&format!("Files {name} holds"));
+        self.ui.say(&format!("  now: {}", if held.is_empty() { "none".into() } else { held.join(", ") }));
+        let Some(ans) = self.ui.ask_text("new list, separated by commas; - releases them all") else { return };
+        if ans == "-" {
+            if self.ui.confirm("Release them all?") {
+                let res = web::set_session_scope(&self.ws, &name, "", &[]);
+                self.tell("Released.", res);
+            }
+            return;
+        }
+        let Some(aim) = self.ui.ask_text("what for") else { return };
+        let paths: Vec<String> = ans.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        let res = web::set_session_scope(&self.ws, &name, &aim, &paths);
+        self.tell("Set.", res);
+    }
+
+    fn session_end(&mut self) {
+        let Some(name) = self.pick_session("End which session?") else { return };
+        self.page(&format!("End {name}"));
+        if self.ui.confirm(&format!("End {name} for good?")) {
+            let res = web::end_session_clean(&self.ws, &name).map_err(|(_, e)| e);
+            self.tell("Ended.", res);
+        }
+    }
+
+    fn new_chat(&mut self) {
+        self.page("Paste this into a new chat");
+        self.with_engine(|| engine::r4b::menus::menu_handshake(if cfg!(windows) { "powershell" } else { "bash" }));
+    }
+
+    fn web_ui(&mut self) {
+        self.page("Web UI");
+        self.ui.say("  Opening your browser. Ctrl+C stops the web UI and closes this menu.");
+        let _ = self.ui.out.flush();
+        let ws = self.ws.clone();
+        if let Err(e) = (self.open_ui)(&ws) {
+            self.ui.say(&format!("  Not done: {e}"));
+        }
+    }
+
+    fn status(&mut self) {
+        let st = self.state();
+        self.page("Status");
+        let left = st.trust.active.as_ref().map_or(String::new(), |t| format!(", {} on {} to review", plural(st.trust.commits.len(), "commit"), t.branch));
+        let trust = format!("{}{left}", trusted(&st).unwrap_or("off"));
+        for (k, v) in [
+            ("Goal", if st.goal.is_empty() { "not set".into() } else { st.goal.clone() }),
+            ("Folder", self.ws.display().to_string()),
+            ("Branch", if st.branch.is_empty() { "no git".into() } else { st.branch.clone() }),
+            ("Changes", if st.dirty { plural(st.dirty_count, "uncommitted file") } else { "none".into() }),
+            ("Trust", trust),
+            ("Waiting", Self::note(&st, "waiting")),
+            ("Sessions", st.sessions.len().to_string()),
+            ("Harness", format!("v{VERSION}")),
+        ] {
+            self.ui.say(&format!("  {k:<9} {v}"));
+        }
+    }
+
+    fn goal(&mut self) {
+        let now = self.state().goal;
+        self.page("Goal");
+        self.ui.say(&format!("  now: {}", if now.is_empty() { "not set" } else { &now }));
+        if let Some(goal) = self.ui.ask_text("new goal") {
+            let res = web::update_ui_settings(&self.ws, web::UpdateSettingsRequest { goal: Some(goal), ..Default::default() });
+            self.tell("Saved.", res);
+        }
+    }
+
+    fn notes(&mut self) {
+        while !self.quit {
+            let st = self.state();
+            let mut rows = vec![Row::new("Add a note", "", "Write a new note. Every chat in this project is given it.")];
+            rows.extend(st.notes.iter().map(|n| Row::new(&n.id, &n.brief, &n.body)));
+            let Some(i) = self.pick("Notes", "", &rows, 0) else { return };
+            if i == 0 {
+                self.page("Add a note");
+                if let Some(text) = self.ui.ask_text("note") {
+                    let res = web::add_note_preserving_format(&self.ws, "", &text);
+                    self.tell("Added.", res);
+                }
+                return;
+            }
+            let id = st.notes[i - 1].id.clone();
+            self.page(&id);
+            self.ui.say(&st.notes[i - 1].body);
+            match self.ui.ask("\ne = write it anew, d = delete, Enter = back: ").unwrap_or_default().to_lowercase().as_str() {
+                "e" => {
+                    if let Some(text) = self.ui.ask_text("new text") {
+                        let res = web::edit_note_preserving_format(&self.ws, &id, &text);
+                        self.tell("Saved.", res);
+                    }
+                    return;
+                }
+                "d" => {
+                    if self.ui.confirm(&format!("Delete {id}?")) {
+                        let res = web::remove_note_preserving_format(&self.ws, &id);
+                        self.tell("Deleted.", res);
+                    }
+                    return;
+                }
+                _ => self.paged = false,
+            }
+        }
+    }
+
+    fn contracts(&mut self) {
+        let st = self.state();
+        let active: Vec<_> = st.contracts.iter().filter(|c| c.active).collect();
+        let mut rows = vec![Row::new("Add a contract", "", "Set a rule that binds every chat working on certain files.")];
+        rows.extend(active.iter().map(|c| Row::new(&c.id, c.paths.join(", "), &c.body)));
+        let Some(i) = self.pick("Contracts", "", &rows, 0) else { return };
+        if i == 0 {
+            self.page("Add a contract");
+            let Some(paths) = self.ui.ask_text("files it covers, such as src/api/**") else { return };
+            let Some(body) = self.ui.ask_text("the rule") else { return };
+            let res = web::add_standing_contract(&self.ws, "", &paths, &body);
+            self.tell("Added.", res);
+            return;
+        }
+        let c = active[i - 1];
+        self.page(&format!("{} by {}", c.id, c.advisor));
+        self.ui.say(&format!("{}\n\n{}", c.paths.join(", "), c.body));
+        if self.ui.confirm("\nClose this contract?") {
+            let res = web::close_contract_any(&self.ws, &c.id);
+            self.tell("Closed.", res);
+        }
+    }
+
+    fn tree(&mut self) {
+        self.page("Architecture tree");
+        match harness_tree::check::check_tree(&self.ws, "/docs/trees/tree_master.txt") {
+            Ok(r) => {
+                for (what, list) in [("in the tree but not on disk", &r.missing_on_disk), ("on disk but not in the tree", &r.undocumented)] {
+                    self.ui.say(&format!("  {} {what}", list.len()));
+                    for p in list.iter().take(20) {
+                        self.ui.say(&format!("    {p}"));
+                    }
+                }
+                self.ui.say(&format!("  {} badly formatted", plural(r.non_canonical_lines, "line")));
+            }
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
+    fn kb(&mut self) {
+        self.page("Search knowledge");
+        let Some(q) = self.ui.ask_text("technology or symptom") else { return };
+        let own = self.ws.join("knowledge");
+        let dir = if own.is_dir() { own } else { web::home_harness_dir().unwrap_or_default().join("knowledge") };
+        match harness_rules::kb::search_kb(&dir, &q) {
+            Ok(hits) => {
+                self.ui.say(&format!("  {} found", hits.len()));
+                for h in hits.iter().take(20) {
+                    self.ui.say(&format!("\n  {} ({})\n    {}", h.id, h.technology, h.fields.get("fix").map_or("", |s| s.as_str())));
+                }
+            }
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
+    fn trust_start(&mut self) {
+        let Some(name) = self.pick_session("Trust which chat?") else { return };
+        self.page(&format!("Trust {name}"));
+        self.ui.say("  It will edit and commit on a branch of its own until you switch trust off.");
+        let Some(hours) = self.ui.ask("for how many hours (Enter = no end time): ") else { return };
+        let fit = engine::r3::trustui::sandbox_hint(Some(&self.ws.to_string_lossy())).0;
+        let ask = match &fit {
+            Some(f) => format!("Docker image its commands run in (Enter = {f}, n = no sandbox): "),
+            None => "Docker image its commands run in (Enter = no sandbox): ".into(),
         };
-        match choice.to_ascii_lowercase().as_str() {
-            "q" | "quit" | "exit" => return Ok(()),
-            "w" | "ui" | "web" => {
-                if let Err(e) = open_ui(ws) {
-                    writeln!(out, "  [UI ERROR] {e}").map_err(|e| e.to_string())?;
-                }
-            }
-            "d" | "desk" => {
-                let res = harness_desk::queue::process_pending_desk_with_io(ws, input, out, |item| {
-                    harness_desk::web::run_desk_script_or_cmd(ws, item)
-                });
-                if let Err(e) = res {
-                    writeln!(out, "  [DESK ERROR] {e}").map_err(|e| e.to_string())?;
-                }
-            }
-            "t" | "trust" => {
-                if let Err(e) = harness_desk::trust::run_trust_review_with_io(ws, input, out) {
-                    writeln!(out, "  [TRUST ERROR] {e}").map_err(|e| e.to_string())?;
-                }
-            }
-            "s" | "switch" => {
-                let bin = std::env::current_exe()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|_| "llm_harness".to_string());
-                for agent in ["antigravity", "claude-code"] {
-                    match harness_desk::hooks::install_host_hooks(ws, agent, &bin) {
-                        Ok(p) => writeln!(out, "  [SWITCHED] {agent} -> {}", p.display()).map_err(|e| e.to_string())?,
-                        Err(e) => writeln!(out, "  [SWITCH ERROR] {agent}: {e}").map_err(|e| e.to_string())?,
-                    }
-                }
-            }
-            "1" => {
-                let st = harness_desk::web::build_ui_state(ws);
-                writeln!(out, "=== SESSIONS ({}) ===", st.sessions.len()).map_err(|e| e.to_string())?;
-                if st.sessions.is_empty() {
-                    writeln!(out, "  (no sessions registered yet)").map_err(|e| e.to_string())?;
-                }
-                for s in &st.sessions {
-                    let sc = if s.scope_paths.is_empty() {
-                        "none".to_string()
-                    } else {
-                        s.scope_paths.join(", ")
-                    };
-                    writeln!(
-                        out,
-                        "  {} [{} | {}] | aim: {} | scope: {sc}",
-                        s.name,
-                        s.roles.join("+"),
-                        s.status,
-                        if s.aim.is_empty() { &s.brief } else { &s.aim }
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-            }
-            "2" => {
-                let st = harness_desk::web::build_ui_state(ws);
-                writeln!(out, "=== NOTES ({}) ===", st.notes.len()).map_err(|e| e.to_string())?;
-                for n in &st.notes {
-                    if n.owner.is_empty() {
-                        writeln!(out, "  {}: {}", n.id, n.brief).map_err(|e| e.to_string())?;
-                    } else {
-                        writeln!(out, "  {} ({}): {}", n.id, n.owner, n.brief).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-            "3" => match check_tree(ws, "/docs/trees/tree_master.txt") {
-                Ok(rep) => {
-                    writeln!(
-                        out,
-                        "=== TREE CHECK (missing: {}, undocumented: {}, non-canonical: {}) ===",
-                        rep.missing_on_disk.len(),
-                        rep.undocumented.len(),
-                        rep.non_canonical_lines
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-                Err(e) => writeln!(out, "  [TREE ERROR] {e}").map_err(|e| e.to_string())?,
-            },
-            "4" => {
-                if let Some(q) = prompt_line(input, out, "KB query: ").map_err(|e| e.to_string())? {
-                    match search_kb(&ws.join("knowledge"), &q) {
-                        Ok(hits) => {
-                            writeln!(out, "=== KB ({} match(es)) ===", hits.len()).map_err(|e| e.to_string())?;
-                            for h in hits {
-                                writeln!(
-                                    out,
-                                    "  {} ({}): {}",
-                                    h.id,
-                                    h.technology,
-                                    h.fields.get("fix").map(|s| s.as_str()).unwrap_or("")
-                                )
-                                .map_err(|e| e.to_string())?;
-                            }
-                        }
-                        Err(e) => writeln!(out, "  [KB ERROR] {e}").map_err(|e| e.to_string())?,
-                    }
-                }
-            }
-            "5" => {
-                let sess = prompt_line(input, out, "Session name: ").map_err(|e| e.to_string())?.unwrap_or_default();
-                let role = prompt_line(input, out, "Role or lens (worker|advisor|leader|ba|architect|qa|pm): ")
-                    .map_err(|e| e.to_string())?
-                    .unwrap_or_default();
-                if !sess.is_empty() && !role.is_empty() {
-                    match harness_desk::web::set_session_role(ws, &sess, &role) {
-                        Ok(m) => writeln!(out, "  [ROLE SET] {m}").map_err(|e| e.to_string())?,
-                        Err(e) => writeln!(out, "  [ROLE REFUSED] {e}").map_err(|e| e.to_string())?,
-                    }
-                }
-            }
-            "6" => {
-                writeln!(out, "Paste @SCRIPT lines and finish with a single line containing END:").map_err(|e| e.to_string())?;
-                out.flush().map_err(|e| e.to_string())?;
-                let mut buf = String::new();
-                loop {
-                    let mut line = String::new();
-                    let n = input.read_line(&mut line).map_err(|e| e.to_string())?;
-                    if n == 0 || line.trim() == "END" {
-                        break;
-                    }
-                    buf.push_str(&line);
-                }
-                if !buf.trim().is_empty() {
-                    match execute_native(&buf, ws) {
-                        Ok(res) => writeln!(out, "{res}").map_err(|e| e.to_string())?,
-                        Err(e) => writeln!(out, "  [SCRIPT ERROR] {e}").map_err(|e| e.to_string())?,
-                    }
-                }
-            }
-            "m" | "team" => {
-                write!(out, "{}", harness_desk::web::format_team_preview(ws))
-                    .map_err(|e| e.to_string())?;
-                if let Some(tp) = harness_desk::web::load_team_proposal(ws) {
-                    if tp.status == "pending" {
-                        let ans = prompt_line(
-                            input,
-                            out,
-                            "Approve (y), Approve + launch worktrees (l), Reject (r), Enter = back: ",
-                        )
-                        .map_err(|e| e.to_string())?
-                        .unwrap_or_default();
-                        match ans.to_ascii_lowercase().as_str() {
-                            "y" | "yes" | "l" | "launch" => {
-                                let spawn = matches!(ans.to_ascii_lowercase().as_str(), "l" | "launch");
-                                match harness_desk::web::approve_team_proposal_with_launch(ws, spawn) {
-                                    Ok((_, actions)) => writeln!(out, "  [TEAM APPROVED] {}", actions.join("; "))
-                                        .map_err(|e| e.to_string())?,
-                                    Err(e) => writeln!(out, "  [TEAM ERROR] {e}")
-                                        .map_err(|e| e.to_string())?,
-                                }
-                            }
-                            "r" | "reject" => match harness_desk::web::reject_team_proposal(ws) {
-                                Ok(_) => writeln!(out, "  [TEAM REJECTED]").map_err(|e| e.to_string())?,
-                                Err(e) => writeln!(out, "  [TEAM ERROR] {e}").map_err(|e| e.to_string())?,
-                            },
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            "e" | "export" => {
-                let dir_in = prompt_line(input, out, "Export directory [ui_dist]: ")
-                    .map_err(|e| e.to_string())?
-                    .unwrap_or_default();
-                let out_dir = if dir_in.is_empty() {
-                    ws.join("ui_dist")
-                } else {
-                    PathBuf::from(dir_in)
-                };
-                match harness_desk::web::export_static_bundle(ws, &out_dir) {
-                    Ok(()) => writeln!(out, "  [EXPORTED] {}", out_dir.display()).map_err(|e| e.to_string())?,
-                    Err(e) => writeln!(out, "  [EXPORT ERROR] {e}").map_err(|e| e.to_string())?,
-                }
-            }
-            "u" => match default_install_bin_path().and_then(|dst| {
-                run_self_update("Vipxpert/Terminal-Only", &dst, None, false)
-            }) {
-                Ok(msg) => writeln!(out, "  [UPDATED] {msg}").map_err(|e| e.to_string())?,
-                Err(e) => writeln!(out, "  [UPDATE ERROR] {e}").map_err(|e| e.to_string())?,
-            },
+        let Some(image) = self.ui.ask(&ask) else { return };
+        if !self.ui.confirm(&format!("Trust {name}?")) {
+            return;
+        }
+        let mut words = vec![name.as_str()];
+        if !hours.is_empty() {
+            words.push(&hours);
+        }
+        match image.to_lowercase().as_str() {
+            "n" | "no" => words.push("--no-sandbox"),
+            "" if fit.is_none() => words.push("--no-sandbox"),
             "" => {}
-            other => {
-                writeln!(out, "  unknown choice '{other}' (use w, d, t, s, 1-6, e, u, or q)").map_err(|e| e.to_string())?;
+            _ => words.extend(["--sandbox", image.as_str()]),
+        }
+        self.command(engine::r3::trustcli::trust_cli, "--trust", &words);
+    }
+
+    fn trust_stop(&mut self) {
+        self.page("Turn trust off");
+        if self.ui.confirm("Turn trust off?") {
+            self.command(engine::r3::trustcli::trust_cli, "--trust", &["off"]);
+        }
+    }
+
+    fn allowlist(&mut self) {
+        let rows = [
+            Row::new("See the list", "", "The programs chats may run here without asking you."),
+            Row::new("Allow a program", "", "Add one program, with the arguments it may be given."),
+            Row::new("Clear the list", "", "Remove every program you allowed here."),
+        ];
+        let Some(i) = self.pick("Programs chats may run", "", &rows, 0) else { return };
+        self.page(&rows[i].label);
+        let cli = engine::r3::trustcli::agent_allow_cli;
+        match i {
+            0 => self.command(cli, "--agent-allow", &["list"]),
+            1 => {
+                let Some(exe) = self.ui.ask_text("program, such as pytest") else { return };
+                let Some(args) = self.ui.ask("arguments it may get, * matches anything (Enter = none): ") else { return };
+                let words = if args.is_empty() { vec![exe.as_str()] } else { vec![exe.as_str(), args.as_str()] };
+                self.command(cli, "--agent-allow", &words);
             }
+            _ => {
+                if self.ui.confirm("Clear the whole list?") {
+                    self.command(cli, "--agent-allow", &["clear"]);
+                }
+            }
+        }
+    }
+
+    fn switches(&mut self) {
+        let mut at = 0;
+        while !self.quit {
+            let s = self.state().settings;
+            let rows = [
+                Row::new("Work mode", &s.work_mode, "solo: only you, on one computer at a time. collab: others push here too, so the harness checks for their work more often. Enter changes it."),
+                Row::new("Carry sessions", &s.portable_sessions, "on: sessions travel with the repository to your other computers. redact: without private details. off: they stay here. Enter changes it."),
+                Row::new("Backlog rule", if s.steward { "on" } else { "off" }, "Chats keep docs/backlog.md and review their own work. Always on while that file exists. Enter changes it."),
+            ];
+            let Some(i) = self.pick("Project settings", "", &rows, at) else { return };
+            at = i;
+            let mut req = web::UpdateSettingsRequest::default();
+            match i {
+                0 => req.work_mode = Some(if s.work_mode == "solo" { "collab" } else { "solo" }.into()),
+                1 => req.portable_sessions = Some(match s.portable_sessions.as_str() { "on" => "redact", "redact" => "off", _ => "on" }.into()),
+                _ => req.steward = Some(!s.steward),
+            }
+            if let Err(e) = web::update_ui_settings(&self.ws, req) {
+                self.tell::<(), _>("", Err(e));
+                return;
+            }
+        }
+    }
+
+    fn more_switches(&mut self) {
+        use engine::r3::{glossary, swarmlife, switches};
+        let list: [(&str, &str, &str, fn(), fn() -> bool); 4] = [
+            ("Rule compaction", "--compact", "Chats are shown the standing rules once, then only what changed.", switches::compact_cli, switches::compact_on),
+            ("AUTO line", "--auto", "Shows the AUTO status line in each run.", switches::auto_cli, glossary::auto_on),
+            ("Step mode", "--step", "A chat stops after each request instead of going on through the backlog.", switches::step_cli, switches::step_on),
+            ("Experimental context", "--experimental-context", "For every project here: long outputs are kept under the app's limit and read on with @MORE.", engine::r2::experimental_context_cli, engine::r2::experimental_context),
+        ];
+        let mut at = 0;
+        while !self.quit {
+            let (mut on, mut surgery) = (Vec::new(), String::new());
+            self.with_engine(|| {
+                on = list.iter().map(|s| s.4()).collect();
+                surgery = swarmlife::session_surgery();
+            });
+            if on.is_empty() {
+                self.paged = true;
+                return;
+            }
+            let mut rows: Vec<Row> = list.iter().zip(&on).map(|(s, on)| Row::new(s.0, if *on { "on" } else { "off" }, format!("{} Enter changes it.", s.2))).collect();
+            rows.push(Row::new("Session surgery", &surgery, "For every project here. shadow only measures; on trims the session of a swarm worker that is woken again. Enter changes it."));
+            let Some(i) = self.pick("Advanced switches", "", &rows, at) else { return };
+            at = i;
+            match list.get(i) {
+                Some(s) => self.command(s.3, s.1, &[if on[i] { "off" } else { "on" }]),
+                None => self.command(swarmlife::session_surgery_cli, "--session-surgery", &[match surgery.as_str() { "off" => "shadow", "shadow" => "on", _ => "off" }]),
+            }
+        }
+    }
+
+    /// Pick a project this computer knows, or add one. -> whether a project is open now.
+    fn switch_project(&mut self) -> bool {
+        let known = web::registered_projects();
+        let mut rows: Vec<Row> = known
+            .iter()
+            .map(|(p, used)| Row::new(p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()), ago((*used * 1000.0) as u64), p.display().to_string()))
+            .collect();
+        rows.push(Row::new("Add a project", "", "Set up another folder for the harness."));
+        while !self.quit {
+            let Some(i) = self.pick("Projects", "", &rows, 0) else { return false };
+            let Some((path, _)) = known.get(i) else { return self.add_project() };
+            if path.is_dir() {
+                self.ws = path.clone();
+                return true;
+            }
+            self.ui.page("Projects");
+            self.ui.say(&format!("  {} cannot be reached right now.", path.display()));
+            self.ui.pause();
+        }
+        false
+    }
+
+    fn add_project(&mut self) -> bool {
+        self.page("Add a project");
+        let how = if cfg!(windows) { "folder (Enter opens a folder window): " } else { "folder: " };
+        let Some(typed) = self.ui.ask(how) else { return false };
+        let mut path = typed.trim_matches(|c| c == '"' || c == '\'').to_string();
+        if path.is_empty() && cfg!(windows) {
+            path = web::pick_workspace_folder().ok().flatten().unwrap_or_default();
+        }
+        if path.is_empty() {
+            return false;
+        }
+        let goal = self.ui.ask("goal of the project (Enter to set it later): ").unwrap_or_default();
+        match web::init_workspace_project(&path, Some(goal.as_str()).filter(|g| !g.is_empty()), true) {
+            Ok(_) => {
+                self.ws = std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path));
+                self.ui.say("  Ready.");
+                true
+            }
+            Err(e) => {
+                self.ui.say(&format!("  Not done: {e}"));
+                false
+            }
+        }
+    }
+
+    fn update(&mut self) {
+        self.page("Update the harness");
+        if !self.ui.confirm("Download the latest release and replace the installed program?") {
+            return;
+        }
+        match default_install_bin_path().and_then(|dst| run_self_update("Vipxpert/Terminal-Only", &dst, None, false)) {
+            Ok(m) => self.ui.say(&format!("  {m}")),
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
+    fn hooks(&mut self) {
+        self.page("Connect AI apps");
+        if !self.ui.confirm("Install the hooks for Claude Code and Antigravity on this computer?") {
+            return;
+        }
+        match web::switch_host_hooks(&self.ws) {
+            Ok(lines) => lines.iter().for_each(|l| self.ui.say(&format!("  {l}"))),
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
+    fn tools(&mut self) {
+        self.page("Optional tools");
+        self.with_engine(|| {
+            if let Some(line) = engine::r3::extras::setup_tools_menu() {
+                println!("  {line}");
+            }
+        });
+    }
+
+    fn export(&mut self) {
+        self.page("Export the web page");
+        let Some(dir) = self.ui.ask("folder (Enter = ui_dist in this project): ") else { return };
+        let out = if dir.is_empty() { self.ws.join("ui_dist") } else { PathBuf::from(dir) };
+        let res = web::export_static_bundle(&self.ws, &out);
+        self.tell(&format!("Written to {}", out.display()), res);
+    }
+
+    fn paste(&mut self) {
+        self.page("Paste a script");
+        self.ui.say("  Paste it, then type END on a line of its own.");
+        let _ = self.ui.out.flush();
+        let mut buf = String::new();
+        loop {
+            let mut line = String::new();
+            match self.ui.input.read_line(&mut line) {
+                Ok(n) if n > 0 && line.trim() != "END" => buf.push_str(&line),
+                _ => break,
+            }
+        }
+        if buf.trim().is_empty() {
+            return;
+        }
+        match execute_native(&buf, &self.ws) {
+            Ok(res) => self.ui.say(&res),
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
         }
     }
 }
@@ -249,28 +786,74 @@ mod tests {
     use std::fs;
     use std::io::Cursor;
 
-    #[test]
-    fn menu_dispatches_web_ui_native_sessions_and_trust_status() {
-        let dir = std::env::temp_dir().join(format!("harness-menu-test-{}", std::process::id()));
+    fn project(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("harness-menu-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
+        dir
+    }
 
-        let mut input = Cursor::new(b"w\n1\nt\nq\n".to_vec());
+    fn typed(dir: &Path, lines: &str) -> String {
         let mut out = Vec::new();
-        let mut ui_called = false;
+        run_menu_with_io(dir, &mut Cursor::new(lines.as_bytes().to_vec()), &mut out, None, |_| Ok(())).unwrap();
+        String::from_utf8(out).unwrap()
+    }
 
-        run_menu_with_io(&dir, &mut input, &mut out, |_| {
-            ui_called = true;
+    #[test]
+    fn every_terminal_action_has_a_handler_and_only_those() {
+        type M = Menu<'static, Cursor<Vec<u8>>, Vec<u8>, fn(&Path) -> Result<(), String>>;
+        for a in actions::ACTIONS {
+            assert_eq!(M::handler(a.id).is_some(), a.terminal == Support::Yes, "{}: the action list and the menu disagree", a.id);
+        }
+    }
+
+    #[test]
+    fn arrow_keys_open_the_web_ui_and_quit() {
+        let dir = project("keys");
+        let mut keys = [Key::Down, Key::Down, Key::Down, Key::Enter, Key::Quit].into_iter();
+        let (mut out, mut opened) = (Vec::new(), 0);
+        run_menu_with_io(&dir, &mut Cursor::new(b"\n".to_vec()), &mut out, Some(Box::new(move || keys.next().unwrap_or(Key::Quit))), |_| {
+            opened += 1;
             Ok(())
         })
         .unwrap();
-
         let text = String::from_utf8(out).unwrap();
-        assert!(ui_called, "w should invoke Web UI launcher");
-        assert!(text.contains("w) Launch Web UI (browser CLI)"));
-        assert!(text.contains("=== SESSIONS (0) ==="));
-        assert!(text.contains("No active trust checkpoint."));
-        assert!(!text.contains("harness.py"), "legacy Python menu item must be removed");
+        assert_eq!(opened, 1);
+        assert!(text.contains("> Open the web UI") && text.contains("Opens this project in your browser"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_numbers_reach_the_same_actions() {
+        let dir = project("typed");
+        let text = typed(&dir, "2\n1\nb\n5\n1\nb\n1\n2\nq\n");
+        for want in ["Open the web UI", "No sessions in this project yet.", "=== Status ===", "No active trust checkpoint."] {
+            assert!(text.contains(want), "{want} in {text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notes_goal_and_sessions_can_be_changed() {
+        let dir = project("edit");
+        typed(&dir, "5\n2\nShip it\n3\n1\nUse tabs\nq\n");
+        typed(&dir, "2\n5\n1\nlogin-fix\nfix the login\n\nq\n");
+        let st = web::build_ui_state(&dir);
+        assert_eq!(st.goal, "Ship it");
+        assert!(st.notes.iter().any(|n| n.body.contains("Use tabs")));
+        assert!(st.sessions.iter().any(|s| s.name == "login-fix" && s.aim == "fix the login"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ending_a_session_needs_a_yes() {
+        let dir = project("end");
+        typed(&dir, "2\n5\n1\nlogin-fix\nfix the login\n\nq\n");
+        typed(&dir, "2\n8\n1\n\nq\n");
+        assert_eq!(web::build_ui_state(&dir).sessions.len(), 1);
+        typed(&dir, "2\n8\n1\ny\nq\n");
+        assert!(!web::build_ui_state(&dir).sessions.iter().any(|s| s.name == "login-fix" && s.status != "ended"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -494,6 +494,13 @@ pub fn menu_project(path: &str, shell: &str) -> &'static str {
 
 /// The interactive menu: pick or paste a project, then work with it by number.
 pub fn menu_cli() -> i32 {
+    // Comment (decision): there is one menu for a person at a terminal, the arrow-key one in llm_harness; this one answers piped input and installs without that program
+    let newer = std::env::current_exe().ok().map(|p| p.with_file_name(if cfg!(windows) { "llm_harness.exe" } else { "llm_harness" })).filter(|p| p.is_file());
+    if let Some(bin) = newer.filter(|_| std::io::IsTerminal::is_terminal(&std::io::stdin())) {
+        if let Ok(st) = std::process::Command::new(bin).arg("--menu").status() {
+            return st.code().unwrap_or(0);
+        }
+    }
     if cfg!(windows) {
         // Comment (workaround): os.system("") starts cmd.exe once, which leaves the console processing ANSI colour codes
         let _ = std::process::Command::new("cmd").args(["/c", ""]).status();

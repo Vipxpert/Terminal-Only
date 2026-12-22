@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(menu): one arrow-key menu replaces the two lettered ones. Up/Down moves the pointer and the description below follows it, Enter opens, Esc goes back, q quits; over a pipe the same options come as a numbered list. It now also adds, edits and removes notes and contracts, prepares and ends sessions, changes held files, the goal and the settings, switches project and starts trust, as the web page does. Menu and page draw on one action list (`harness-desk/src/actions.rs`), and tests fail when either side lacks an action without a stated reason. `docs/features.txt` logs every feature that exists in several variants (by host, kind of layered text, interface or chat type) with yes, gap or unknown for each; a missing variant fails a test.
+
+- fix(trust): trust switched on from the web page now names the chat's own id, so the harness applies it; before, it applied to no chat.
+
 - fix(trust): approving a queued `--trust review` in the terminal menu, `--desk-watch` or the web page no longer keeps (merges) the work by itself; the review lists its commits and waits for keep, continue, discard or rollback, and an answer given anywhere clears it from the queue.
 
 - docs(rules): clarify `[handover]` `@PREFETCH` guidance in `workflow_commands.txt` and `README.md` so chats keep prefetch quick (only already-known context + obvious next-turn probes to save 1-2 warm-up turns, never spending extra turns exploring or planning probes before splitting).

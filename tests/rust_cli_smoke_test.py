@@ -272,9 +272,9 @@ def main():
         check("--native @REDO replays failed @HUNK scripts and defaults @TREE sync '/' target to tree_master.txt",
               p.returncode == 0 and "Synced /hello.py" in p.stdout, p.stdout[:1200] + p.stderr[:400])
 
-        p = subprocess.run([bin_path, "--menu", "--workspace", ws], input="1\nq\n", capture_output=True, text=True, env=env, timeout=15)
-        check("--menu shows Web UI launch option and runs native CLI menu actions",
-              p.returncode == 0 and "w) Launch Web UI" in p.stdout and "=== SESSIONS (" in p.stdout,
+        p = subprocess.run([bin_path, "--menu", "--workspace", ws], input="2\n1\nb\n2\nb\n6\n4\nb\nq\n", capture_output=True, text=True, env=env, timeout=15)
+        check("--menu over a pipe lists the actions by number and reaches the native and the engine ones",
+              p.returncode == 0 and "Open the web UI" in p.stdout and "=== Sessions " in p.stdout and "=== Unfinished work ===" in p.stdout and "Not done" not in p.stdout,
               p.stdout[:1200] + p.stderr[:400])
 
         s_edit = "@SCRIPT [C: edit shared]\n@SESSION holder1 | edit\n@WORKSPACE %s\n@SCOPE edit shared | /shared.txt\n@NEW_FILE /shared.txt\nv1\n@END_NEW_FILE\n@SCOPE move elsewhere | /other.txt\n" % ws
@@ -313,6 +313,10 @@ def main():
               p_sw.returncode == 0 and "[SWITCHED TO RUST] antigravity" in p_sw.stdout and "[SWITCHED TO RUST] claude-code" in p_sw.stdout,
               p_sw.stdout + p_sw.stderr)
 
+        qdir = os.path.join(ws, ".git", "llm_harness", "desk", "queue")
+        os.makedirs(qdir, exist_ok=True)
+        with open(os.path.join(qdir, "1-1.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"id": "1-1", "session": "tr1", "command": "--sessions", "is_script": false, "created_ms": 1}')
         p_dw = subprocess.run([bin_path, "--workspace", ws, "--desk-watch"], input="y\n", capture_output=True, text=True, env=env, timeout=15)
         check("--desk-watch approves queued desk items and writes desk_done.jsonl",
               p_dw.returncode == 0 and "[DESK DONE]" in p_dw.stdout and os.path.isfile(os.path.join(ws, ".git", "llm_harness", "desk_done.jsonl")),

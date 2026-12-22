@@ -3,5 +3,6 @@
 //! for `llm_harness` (M2a).
 
 pub mod check;
+pub mod features;
 pub mod parser;
 pub mod symbols;

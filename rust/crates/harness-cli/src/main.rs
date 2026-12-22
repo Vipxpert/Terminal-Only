@@ -7,6 +7,7 @@
 
 mod menu;
 mod native;
+mod select;
 
 use harness_core::engine::r4b::merges::merge_tokens_text;
 use harness_core::script::parse_script;
@@ -16,6 +17,20 @@ use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+/// Open the menu: arrow keys at a terminal, numbered lists over a pipe.
+// Comment (constraint): stdin is read through its own buffer and never locked for the menu's life, since the engine's questions read stdin themselves and would wait on that lock forever
+fn open_menu(ws: &std::path::Path) -> ExitCode {
+    let keys = (io::stdin().is_terminal() && io::stdout().is_terminal()).then(select::keyboard);
+    let mut reader = io::BufReader::new(io::stdin());
+    match menu::run_menu_with_io(ws, &mut reader, &mut io::stdout(), keys, |w| harness_desk::web::serve_ui(w, 0, false, true)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("MENU ERROR: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -613,20 +628,7 @@ fn main() -> ExitCode {
                 i += 1;
             }
         }
-        let stdin = io::stdin();
-        let mut reader = stdin.lock();
-        let mut stdout = io::stdout();
-        let res = menu::run_menu_with_io(
-            &ws,
-            &mut reader,
-            &mut stdout,
-            |w| harness_desk::web::serve_ui(w, 0, false, true),
-        );
-        if let Err(e) = res {
-            eprintln!("MENU ERROR: {e}");
-            return ExitCode::from(1);
-        }
-        return ExitCode::SUCCESS;
+        return open_menu(&ws);
     }
 
     if args.iter().any(|a| a == "--ui") {
@@ -1036,19 +1038,7 @@ fn main() -> ExitCode {
     // Comment (constraint): never call read_to_end() on an interactive TTY (e.g. --menu / --launch),
     // because stdin never sends EOF and blocks forever before the interactive menu opens.
     if io::stdin().is_terminal() {
-        let stdin = io::stdin();
-        let mut reader = stdin.lock();
-        let mut stdout = io::stdout();
-        if let Err(e) = menu::run_menu_with_io(
-            &ws,
-            &mut reader,
-            &mut stdout,
-            |w| harness_desk::web::serve_ui(w, 0, false, true),
-        ) {
-            eprintln!("MENU ERROR: {e}");
-            return ExitCode::from(1);
-        }
-        return ExitCode::SUCCESS;
+        return open_menu(&ws);
     }
 
     let mut buf = String::new();
