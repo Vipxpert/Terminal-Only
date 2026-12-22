@@ -490,7 +490,7 @@
                             ├── expect_replies() (L247-L268)
                             └── tests() (L271-L289)
                                 └── wait_text() (L275-L288)
-                        └── keep.rs
+                        ├── keep.rs
                             ├── tail300() (L12-L16)
                             ├── ppath() (L18-L20)
                             ├── norm_wt_path() (L22-L31)
@@ -505,6 +505,21 @@
                             └── tests() (L343-L403)
                                 ├── keep_bits() (L347-L355)
                                 └── worktree_holding_branch_cases() (L358-L402)
+                        └── roledirs.rs
+                            ├── roles_value() (L14-L16)
+                            ├── yes() (L18-L20)
+                            ├── clean() (L22-L25)
+                            ├── set_role() (L28-L48)
+                            ├── role_directive() (L51-L137)
+                            ├── session_role_cli() (L140-L180)
+                            ├── ago_text() (L182-L185)
+                            ├── takeover_directive() (L188-L215)
+                            ├── release_session_record() (L218-L231)
+                            ├── release_directive() (L234-L271)
+                            ├── steward_directive() (L274-L305)
+                            ├── merge_session_cli() (L308-L319)
+                            └── tests() (L322-L351)
+                                └── roledir_bits() (L326-L350)
                     └── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
