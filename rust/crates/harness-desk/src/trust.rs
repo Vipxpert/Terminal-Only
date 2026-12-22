@@ -164,7 +164,16 @@ fn sync_home_trust_record(ws: &Path, active: Option<&TrustRecord>) {
                     _ => None,
                 })
                 .unwrap_or_default();
+            if entry.get("session").and_then(|s| s.as_str()) != Some(rec.session.as_str()) {
+                entry.remove("host");
+                entry.remove("host_session_id");
+            }
             entry.insert("session".to_string(), serde_json::json!(rec.session));
+            // Comment (invariant): the engine trusts only the host chat named here, so trust switched on without it (from the web page) applied to no chat
+            if let Some((host, id)) = host_chat(ws, &rec.session) {
+                entry.insert("host".to_string(), serde_json::json!(host));
+                entry.insert("host_session_id".to_string(), serde_json::json!(id));
+            }
             entry.insert("since".to_string(), serde_json::json!(rec.started_at as f64));
             entry.insert("until".to_string(), serde_json::Value::Null);
             if let Some(ref sb) = rec.sandbox {
@@ -228,6 +237,15 @@ fn run_git(ws: &Path, args: &[&str]) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The app and the app's own chat id a session last ran from, as the session list records them.
+fn host_chat(ws: &Path, session: &str) -> Option<(String, String)> {
+    let raw = fs::read_to_string(ws.join(".git").join("llm_harness").join("sessions.json")).ok()?;
+    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let rec = doc.get(session)?;
+    let text = |k: &str| rec.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    Some((text("host").unwrap_or_else(|| "agent".into()), text("host_session_id")?))
 }
 
 fn now_secs() -> u64 {
@@ -433,6 +451,18 @@ pub fn run_trust_review_with_io<R: BufRead, W: Write>(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_session_names_its_host_chat() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_host_chat_{nanos}"));
+        let store = dir.join(".git").join("llm_harness");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("sessions.json"), r#"{"s1": {"host": "claude-code", "host_session_id": "c-1"}, "pasted": {"aim": "x"}}"#).unwrap();
+        assert_eq!(host_chat(&dir, "s1"), Some(("claude-code".to_string(), "c-1".to_string())));
+        assert_eq!(host_chat(&dir, "pasted"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn queued_review_needs_an_explicit_answer() {
