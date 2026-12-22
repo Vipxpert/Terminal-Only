@@ -138,6 +138,10 @@ pub fn _foot_delegated(_why: &str) -> Value {
             format!("{}{} has {} ({})", to, chat_link(&to), ps.join(", "), vstr(vget(d, "task")))
         })
         .collect();
+    if !crate::engine::r3::glossary::line_due("delegated", &items.join("; ")) {
+        let to: Vec<String> = vget(&foot_mine(), "delegated").as_array().cloned().unwrap_or_default().iter().map(|d| vstr(vget(d, "to"))).collect();
+        return json!(format!("DELEGATED: files are still with {} (unchanged, in full earlier)", to.join(", ")));
+    }
     json!(format!("DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): {}", items.join("; ")))
 }
 
@@ -172,8 +176,13 @@ pub fn _foot_split_from(_why: &str) -> Value {
 pub fn _foot_contracts(_why: &str) -> Value {
     let reg = foot_reg();
     let mut out = vec![json!("CONTRACTS (set by an advisor, not by the user: they bind your work on these files and you never change one; a note of the user's outranks them; one the code cannot meet goes to its advisor by @MESSAGE, or, once that advisor has ended, to the session that opened the work, then the user)")];
-    for (k, c) in foot_contracts() {
-        out.push(json!(format!("  {}", contract_line(&k, &c, &reg))));
+    let all = foot_contracts();
+    for (k, c) in &all {
+        out.push(json!(format!("  {}", contract_line(k, c, &reg))));
+    }
+    if !crate::engine::r3::glossary::line_due("contracts", &json!(out).to_string()) {
+        let ids: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
+        return json!(format!("CONTRACTS: {} still bind your work on their files (unchanged, in full earlier; @CONTRACTS prints them)", ids.join(", ")));
     }
     Value::Array(out)
 }

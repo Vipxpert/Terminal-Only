@@ -205,7 +205,12 @@ pub fn _foot_campaign(_why: &str) -> FootText {
         let n = vals.iter().filter(|v| v.get("campaign").and_then(Value::as_str) == Some(name.as_str())).count();
         let about = campaign_about(cv);
         let legend = legend_words(cv).iter().map(|(k, v)| format!("{} = {}", k, pystr(v))).collect::<Vec<_>>().join("; ");
-        format!("CAMPAIGN {} ({} area(s) with a verdict): {}{}", name, n, if about.is_empty() { String::new() } else { format!("{} | ", about) }, legend)
+        let what = format!("{}{}", if about.is_empty() { String::new() } else { format!("{} | ", about) }, legend);
+        // Comment (decision): the count moves with each verdict and stands in both forms, so it does not make the unchanged legend print again
+        if !crate::engine::r3::glossary::line_due(&format!("campaign {name}"), &what) {
+            return format!("CAMPAIGN {} ({} area(s) with a verdict): its legend is unchanged, in full earlier", name, n);
+        }
+        format!("CAMPAIGN {} ({} area(s) with a verdict): {}", name, n, what)
     }).collect())
 }
 

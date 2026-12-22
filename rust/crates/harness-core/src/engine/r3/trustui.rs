@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/trustui.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/trustui.rs
 // harness.py 19355-19490: how trust reads (what @RUN may run, the offer, a ready command, the sandbox image that fits, the end time), the trust and git footer lines, and the host chat a --trust names.
 
 use super::stubs::*;
@@ -153,7 +153,11 @@ pub fn _foot_checkpoint(_why: &str) -> Value {
 pub fn _foot_trusted(_why: &str) -> Value {
     let t = trust_for(&cur_session());
     let gl = if gloss_due("TRUSTED BY THE USER") { format!(" {}", vtext(&GLOSSARY["TRUSTED BY THE USER"])) } else { String::new() };
-    json!(format!("TRUSTED BY THE USER {}: apply this chat's own edits and commits yourself {}{gl}", trust_until_text(&t), trust_run_text(&t, false)))
+    let mut how = trust_run_text(&t, false);
+    if truthy(vget(&t, "sandbox")) && !line_due("trusted", &how) && gl.is_empty() {
+        how = "(@RUN runs any command inside the sandbox; its limits stand in full earlier)".into();
+    }
+    json!(format!("TRUSTED BY THE USER {}: apply this chat's own edits and commits yourself {how}{gl}", trust_until_text(&t)))
 }
 
 pub const TRUST_FOOTER: &[&str] = &["TRUST NOT CARRIED OVER", "NOT TRUSTED", "CHECKPOINT", "TRUSTED BY THE USER"];

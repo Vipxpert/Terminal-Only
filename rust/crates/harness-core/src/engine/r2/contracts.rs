@@ -217,7 +217,7 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
     let sc = vget(rec, "scope");
     let paths: Vec<String> = if truthy(sc) { vget(sc, "paths").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default() } else { vec![] };
     // Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
-    let short = own && !paths.is_empty() && !gloss_due(&format!("THIS SESSION scope {}", &sha256_hex(paths.join("\n").as_bytes())[..8]));
+    let short = own && !paths.is_empty() && !gloss_due(&format!("LINE scope#{}", &sha256_hex(paths.join("\n").as_bytes())[..8]));
     let aim = { let a = vtext(vget(sc, "aim")); if a.is_empty() { "no aim".to_string() } else { a } };
     let scope = if short {
         format!("{} ({} path{}, listed in full earlier in this rules window)", aim, paths.len(), if paths.len() == 1 { "" } else { "s" })

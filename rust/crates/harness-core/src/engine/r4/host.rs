@@ -512,6 +512,15 @@ pub fn agent_quiet(rules: &[(String, String)], briefs: &HashMap<String, Vec<Stri
     now.into_iter().filter(|(tag, v)| snap.get(tag) == Some(v)).map(|(tag, _)| tag).collect()
 }
 
+/// The user's current prompt in this auto-shell chat, as its turn number; '' in a manual chat, which has no turns.
+pub fn prompt_mark() -> String {
+    let hid = host_session_id();
+    if !agent_mode() || hid.is_empty() {
+        return String::new();
+    }
+    load_json(&agent_turn_path(), json!({})).get("hosts").and_then(|x| x.get(&hid)).and_then(|h| h.get("turn")).map(|t| t.to_string()).unwrap_or_default()
+}
+
 /// True when this auto-shell run is not the first of the user's current prompt in this session, so the footer's goal, notes and rules were printed already in this prompt. Marks the prompt as briefed.
 pub fn footer_repeat() -> bool {
     let hid = host_session_id();

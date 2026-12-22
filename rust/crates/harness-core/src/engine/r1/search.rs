@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/search.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/search.rs
 //! harness.py L4367-4547: '| depth N' and '| skip/only <words>' modifiers, verdict filters, @FIND and @GREP.
 
 use super::consts::*;
@@ -291,7 +291,9 @@ static LOOKS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\^|\$$|\.\*|\|
 /// Lines containing a text (case-insensitive) or matching a /regex/, optionally limited to paths after '| in'.
 pub fn run_grep(arg: &str) {
     let (arg, depth, vf) = split_search_modifiers(arg);
-    let (text, flt) = arg.rsplit_once(" | in ").unwrap_or((arg.as_str(), ""));
+    // Comment (decision): '@GREP text | /file', written like @PROBE, searched the whole project for the text 'text | /file'; a last part that is a file of this project is where to search
+    let named = || arg.rsplit_once(" | ").filter(|(_, f)| { let f = f.trim().trim_start_matches('/'); !f.is_empty() && std::path::Path::new(f).is_file() });
+    let (text, flt) = arg.rsplit_once(" | in ").or_else(named).unwrap_or((arg.as_str(), ""));
     let text = text.trim();
     print(&format!("\n=== GREP: {}{}{}{} ===", text, if flt.trim().is_empty() { String::new() } else { format!(" | in {}", flt.trim()) }, depth_label(depth), vf_label(vf.as_ref())));
     if text.is_empty() {

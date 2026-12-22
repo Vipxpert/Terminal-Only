@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/glossary.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/glossary.rs
 // harness.py 15731-15997: @MILESTONE, the handshake's states line, the AUTO switch, the L1 anchor and compact turns, the footer glossary (explain once per rules window), the working set and restore line, @HELP TAG, and --compacted.
 
 use super::stubs::*;
@@ -216,6 +216,31 @@ pub fn gloss_due(key: &str) -> bool {
     true
 }
 
+/// Set by a run that waited for messages: its output may sit unread in a background file.
+pub static LINES_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True when a long footer line must print in full: its first time in this prompt, whenever its text differs from the last full print, and after a compaction or @L1_REFRESH.
+pub fn line_due(rid: &str, text: &str) -> bool {
+    let mark = crate::engine::r4::host::prompt_mark();
+    gloss_due(&format!("LINE {rid}#{}", &sha256_hex(format!("{mark}|{text}").as_bytes())[..12]))
+}
+
+/// The keys kept after a run: a LINE key replaces the older one of the same line; with 'unread', the run's own LINE keys are left out.
+// Comment (invariant): only the newest full text of a line counts as shown, so a line that went from A to B and back to A prints in full again, instead of pointing the chat at B
+fn merge_keys(done: BTreeSet<String>, long: &[String], unread: bool) -> BTreeSet<String> {
+    let mut keys = done;
+    for k in long {
+        if let Some((line, _)) = k.strip_prefix("LINE ").and_then(|r| r.rsplit_once('#')) {
+            keys.retain(|o| o.strip_prefix("LINE ").and_then(|r| r.rsplit_once('#')).map_or(true, |(l, _)| l != line));
+            if unread {
+                continue;
+            }
+        }
+        keys.insert(k.clone());
+    }
+    keys
+}
+
 /// After the footer: keep which explanations this rules window has given, and which tags this run showed.
 // Comment (workaround): Python's state_lock raised out of this; r2's callers expect no result, so a lock that cannot be had keeps nothing
 pub fn glossary_commit() {
@@ -224,13 +249,16 @@ pub fn glossary_commit() {
     if run.seen.is_empty() || cs.is_empty() || g(&HARNESS_DIR).is_empty() {
         return;
     }
-    let (win, done) = run.win.clone();
+    let win = run.win.0.clone();
     let Ok(_lock) = state_lock("glossary_commit") else { return };
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
     let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return };
     let anc = vtext(vget(rec, "l1_anchor"));
     // Comment (invariant): explanations given before the anchor turned over in this run (a full print the earlier footer lines could not foresee) do not count for the new window
-    let keys: BTreeSet<String> = if !win.is_empty() && anc == win { done.into_iter().chain(run.long.iter().cloned()).collect() } else { run.long.iter().cloned().collect() };
+    // Comment (invariant): the kept keys are read again here, under the lock: a listener that ran for an hour held the keys of its start, and would put back lines other runs have replaced since
+    let gl = vget(rec, "glossary");
+    let done: BTreeSet<String> = if !win.is_empty() && anc == win && vget(gl, "anchor") == anc.as_str() { strs(vget(gl, "keys")).into_iter().collect() } else { BTreeSet::new() };
+    let keys = merge_keys(done, &run.long, LINES_UNREAD.load(std::sync::atomic::Ordering::SeqCst));
     let seen: BTreeSet<String> = run.seen.iter().cloned().collect();
     let gl = json!({"anchor": anc, "keys": keys.into_iter().collect::<Vec<_>>(), "last": seen.into_iter().collect::<Vec<_>>()});
     if rec.get("glossary") != Some(&gl) {

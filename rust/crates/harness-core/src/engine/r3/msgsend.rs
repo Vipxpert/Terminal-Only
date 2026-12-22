@@ -64,6 +64,8 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
         println!("  [WAIT_MSG REFUSED] @WAIT_MSG needs an @SESSION line.");
         return Ok(());
     }
+    // Comment (invariant): a waiting run mostly goes to the background, where the chat may never read its output, so nothing it prints counts as shown
+    crate::engine::r3::glossary::LINES_UNREAD.store(true, std::sync::atomic::Ordering::SeqCst);
     static SECS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\d+(?:\.\d+)?s?\s*$").unwrap());
     let inbox: Vec<String> = explicit.iter().filter(|x| x.split('|').next().unwrap_or("").trim().to_lowercase() == "inbox").cloned().collect();
     for x in inbox {

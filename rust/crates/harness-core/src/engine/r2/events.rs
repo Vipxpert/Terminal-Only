@@ -20,6 +20,14 @@ fn pget(v: &Value, k: &str, default: &str) -> String {
     }
 }
 
+/// A waiting message's text: whole once per prompt, then its first words, since it repeats on every run until it is acknowledged.
+fn text_once(id: &str, text: &str) -> String {
+    if text.chars().count() <= 160 || crate::engine::r3::glossary::line_due(&format!("message {id}"), text) {
+        return text.to_string();
+    }
+    format!("{}... (in full earlier; still waits for its @MSG_ACK or answer)", text.chars().take(80).collect::<String>().replace('\n', " "))
+}
+
 /// str(x or "").
 fn or_empty(v: &Value) -> String {
     if truthy(v) { py_str(v) } else { String::new() }
@@ -74,7 +82,7 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             let mid = py_str(vget(m, "id"));
             let sender = pget(m, "from", "?");
             let req = format_incoming_message_req(&reg, &mid, &sender, me);
-            println!("  [{mid}] {req} {} from {sender}: {}", pget(m, "kind", "message"), pget(m, "text", ""));
+            println!("  [{mid}] {req} {} from {sender}: {}", pget(m, "kind", "message"), text_once(&mid, &pget(m, "text", "")));
             ctx("message", &mid, "shown", &format!("from {sender}, {req}; repeated until @MSG_ACK"));
         }
         for e in &legacy {
@@ -95,7 +103,7 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             for m in &peer_pending {
                 let fa = vget(m, "from_alias");
                 let from_alias = _peer_alias_for_ws(&peers_doc, &_norm_ws(&or_empty(vget(m, "from_ws"))), &if truthy(fa) { py_str(fa) } else { "peer".to_string() });
-                println!("  [{}] from {}:{}: {}", py_str(vget(m, "id")), from_alias, pget(m, "from_session", "?"), pget(m, "text", ""));
+                println!("  [{}] from {}:{}: {}", py_str(vget(m, "id")), from_alias, pget(m, "from_session", "?"), text_once(&py_str(vget(m, "id")), &pget(m, "text", "")));
             }
         }
     }

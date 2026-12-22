@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/unfinished.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/unfinished.rs
 // harness.py 7380-7560: reply waits and deadlocks, the unfinished-work report, and the footer's session context.
 
 use super::pyutil::*;
@@ -241,7 +241,10 @@ pub fn print_unfinished_report() {
         println!("{tp}");
     }
     let r = unfinished_report(cur.as_deref());
-    if !r.is_empty() {
+    // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
+    if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {
+        println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
+    } else if !r.is_empty() {
         println!("{r}");
     }
 }
