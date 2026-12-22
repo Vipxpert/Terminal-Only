@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(worktree,wrapup): allow `@GIT_WORKTREE remove` in `r1/repo_ops.rs` (`worktree_dirty_non_tokens()`) to remove a worktree with `--force` when `.llm_harness/tokens.json` (or `<notes_dir>/tokens.json`) is the only dirty file, and emit `[UNPUSHED COMMITS]` / `[UNPUSHED BRANCH]` warnings on `@SESSION_END` in `r2/scopechange.rs` (`unpushed_commits_warning()`) when ending a session with local-only commits.
+
+- fix(trust): check `git worktree list --porcelain` before `trust_off()` in `r3/keep.rs::checkpoint_act()` (via `worktree_holding_branch()`) so `keep` and `discard` refuse cleanly with trust kept ON when the base branch is checked out in another worktree.
+
 - fix(messages): allow explicit `| wait reply|ack|both` on `re M-###` replies in `r3/waits.rs::_queue_auto_wait()` (while keeping plain replies no-wait by default so chats cannot deadlock in reply chains), and update `README.md` with the new `@TEAM`, messaging, shared-file, sandbox, and reliability updates.
 
 - fix(rust-runner): fix all 4 live `--switch-rust` frictions and `--trust review` wakeup — gate untrusted auto-shell writes to the desk tab in `harness-cli::native`, route trusted `@RUN`/`@RUN_BLOCK` into Docker (`run_in_docker_sandbox`), launch Windows Terminal desk tab on `@DESK` (`try_launch_desk_tab`) with `@DESK --wait` + `desk_done.jsonl` emission from `apply_review_action()`, resolve real hook workspaces in `resolve_hook_workspace()`, parse markdown `- **L1 Rule**` lines in `parse_standing_rules()`, and update `README.md` with v3.21 features.

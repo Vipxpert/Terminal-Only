@@ -244,6 +244,7 @@
                             ├── backup_ref() (L53-L55)
                             ├── tokens_path() (L57-L59)
                             ├── repo_op_branch() (L62-L100)
+                            ├── worktree_dirty_non_tokens() (L105-L119)
                             ├── repo_op_worktree() (L105-L179)
                             ├── repo_op_tag() (L185-L224)
                             ├── checkpoint_base_branch() (L229-L238)
@@ -260,7 +261,8 @@
                             ├── run_repo_ops() (L732-L753)
                             └── tests() (L756-L789)
                                 ├── remote_patterns_and_helpers() (L760-L772)
-                                └── parse_push_target_allows_only_current_tag_or_checkpoint_base() (L775-L788)
+                                ├── parse_push_target_allows_only_current_tag_or_checkpoint_base() (L775-L788)
+                                └── worktree_dirty_non_tokens_cases() (L820-L837)
                         ├── tree.rs
                             ├── not_comment() (L22-L25)
                             ├── style_flags() (L28-L39)
@@ -470,7 +472,7 @@
                             └── tests() (L509-L551)
                                 ├── sandbox_bits() (L513-L529)
                                 └── sandbox_cache_includes_cargo_and_busy_guard_tracks_pid() (L532-L550)
-                        └── waits.rs
+                        ├── waits.rs
                             ├── get_or() (L17-L22)
                             ├── _format_wait_requirements() (L24-L26)
                             ├── _format_wait_core() (L28-L40)
@@ -488,6 +490,21 @@
                             ├── expect_replies() (L247-L268)
                             └── tests() (L271-L289)
                                 └── wait_text() (L275-L288)
+                        └── keep.rs
+                            ├── tail300() (L12-L16)
+                            ├── ppath() (L18-L20)
+                            ├── norm_wt_path() (L22-L31)
+                            ├── worktree_holding_branch() (L34-L58)
+                            ├── checkpoint_return() (L61-L92)
+                            ├── checkpoint_cli() (L95-L100)
+                            ├── keep_check() (L103-L109)
+                            ├── merge_check() (L112-L176)
+                            ├── trust_off() (L179-L192)
+                            ├── remove_key() (L194-L199)
+                            ├── checkpoint_act() (L202-L340)
+                            └── tests() (L343-L403)
+                                ├── keep_bits() (L347-L355)
+                                └── worktree_holding_branch_cases() (L358-L402)
                     └── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -622,7 +639,7 @@
                             ├── swarm_run_text() (L349-L357)
                             └── tests() (L360-L375)
                                 └── helpers() (L364-L374)
-                        └── events.rs
+                        ├── events.rs
                             ├── pget() (L16-L21)
                             ├── or_empty() (L24-L26)
                             ├── events_of() (L28-L30)
@@ -637,6 +654,19 @@
                             └── tests() (L300-L330)
                                 ├── small_helpers() (L304-L310)
                                 └── incoming_message_req_tags_all_wait_states() (L313-L329)
+                        └── scopechange.rs
+                            ├── por() (L20-L22)
+                            ├── unpushed_commits_warning() (L25-L43)
+                            ├── partition() (L46-L51)
+                            ├── push_event() (L54-L68)
+                            ├── wake_waiters() (L71-L85)
+                            ├── session_end_other_refusal() (L87-L89)
+                            ├── is_my_worker() (L91-L93)
+                            ├── apply_scope_change() (L96-L387)
+                            ├── note_waiting() (L390-L411)
+                            └── tests() (L414-L445)
+                                ├── helpers() (L418-L431)
+                                └── unpushed_commits_warning_cases() (L434-L444)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
