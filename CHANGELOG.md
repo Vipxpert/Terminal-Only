@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- feat(groups): `@GROUP` lets chats that share a topic, also in other worktrees, form a group: `tell` all, `ask` one question and get one answer (from the member that holds the files named, else the representative; the others get a copy that wakes nobody), or `poll` everyone; only the user pins the representative, adds or removes another chat, or deletes a group
+- feat(groups): `@GROUP` lets chats that share a topic, also in other worktrees, form a group: `tell` all, `ask` one question and get one answer (from the member that holds the files named, else the representative; the others get a copy that wakes nobody), or `poll` everyone; only the user pins the representative, adds or removes another chat, or deletes a group, in the desk tab or on the web page
 - fix(desk): a chat's script sent while `--trust review` keeps its work waits for the review to end, however long, instead of asking the user; one that only reads does not wait; a request behind a running command says QUEUED and notifies only once the user can answer it
 
 - fix(install): an install no longer stops running harness commands, other chats' scripts, waits and worker watchers included; the running program is moved aside instead
