@@ -4,6 +4,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): session tree: card positions set by hand are kept per project across closing the page, restarts and a new port; My layout and Earlier bring them back after a preset; the clicked card stays in front
+- feat(desk): session tree: team preview cards take normal tree slots, show NEW or REUSE and draw a labelled reuse arrow; session cards show app, auto-shell or manual, machine, knowledge tags, job and skills
+- feat(desk): the page's right sidebar can be resized by dragging its left edge; the width is kept, and a double-click resets it
+- fix(desk): saving an edited team proposal on the page keeps the engine's member and proposal fields
+- feat(storage): a project whose memory folder is named .terminal-only is recognised by the menu, the hooks and guards, the OpenCode plugin and the setup scripts; .llm_harness keeps working
+- fix(desk): the Rust hooks no longer take every folder under your home folder for one Terminal-Only project because of the harness's own ~/.llm_harness
+- fix(setup): setup chooses the folder for tokens.json again after it pulls, so a pull that brings the memory folder's new name never writes it back under the old one
+
 - fix(team): approving or rejecting a team wakes the chat that proposed it wherever the user answers, also when that chat works in a worktree, and its next run says which proposal was answered, once; the line that says why a background `@WAIT_MSG inbox` ended is printed at last
 
 - feat(team): a worker opened for an approved member gets the reads the user approved in its first script, also when the leader writes no `@PREFETCH` block; reads the leader adds are named in the output, and the member's role and skills stay on the session's record (`job`, `skills`)
