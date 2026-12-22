@@ -1,5 +1,5 @@
 # /llm_harness/adapters/claude-code/harness_project.py
-"""Finds the Terminal-Only project a folder belongs to: the nearest folder at or above it that has the project's memory (.llm_harness/) or the harness's machine state (.git/llm_harness/). The harness's own install folder (~/.llm_harness, which holds harness.py) and the home folder itself never count, so a project that merely sits under the home folder is not mistaken for one."""
+"""Finds the Terminal-Only project a folder belongs to: the nearest folder at or above it that has the project's memory (under either name of MEMORY_DIRS) or the harness's machine state (.git/llm_harness/). The harness's own install folder (~/.llm_harness, which holds harness.py) and the home folder itself never count, so a project that merely sits under the home folder is not mistaken for one."""
 import os
 
 # Comment (invariant): the two names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them; the hooks run without the Rust program, so they keep this copy, and tests/memory_dir_names_test.py keeps it in step
