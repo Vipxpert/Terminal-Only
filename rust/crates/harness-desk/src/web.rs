@@ -65,6 +65,10 @@ pub struct UiSession {
     pub kind: String,
     /// The knowledge tags the session record keeps (its @SESSION line's '| tags:').
     pub tags: Vec<String>,
+    /// Its job in words (such as "page developer"), from the record of a worker an approved team opened; the record's role stays the privilege.
+    pub job: String,
+    /// The names of the skills it holds.
+    pub skills: Vec<String>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -1140,6 +1144,9 @@ fn est_card_h(s: &UiSession) -> i32 {
     if !s.tags.is_empty() {
         flags += 1;
     }
+    if !s.skills.is_empty() {
+        flags += 1;
+    }
     if !s.dirty_files.is_empty() {
         flags += 1;
     }
@@ -1176,7 +1183,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(), kind: String::new(), tags: Vec::new(),
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1519,7 +1526,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(), kind: String::new(), tags: Vec::new(),
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1643,6 +1650,12 @@ fn load_merged_sessions(
                     Some(serde_json::Value::String(s)) => s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
                     _ => Vec::new(),
                 };
+                let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let skills: Vec<String> = obj
+                    .get("skills")
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+                    .unwrap_or_default();
                 let session_key = name.clone();
 
                 if let Some(existing) = map.get_mut(&name) {
@@ -1698,7 +1711,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link, kind: String::new(), tags: Vec::new(),
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1711,6 +1724,8 @@ fn load_merged_sessions(
                 if let Some(s) = map.get_mut(&session_key) {
                     s.kind = kind;
                     s.tags = tags;
+                    s.job = job;
+                    s.skills = skills;
                 }
             }
         }
@@ -1805,7 +1820,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link, kind: String::new(), tags: Vec::new(),
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -5189,6 +5204,26 @@ mod tests {
         let old_only = dir.join("old");
         fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
         assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_shows_its_job_and_skills_only_when_the_record_has_them() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-job-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(
+            dir.join(".git/llm_harness/sessions.json"),
+            r#"{"w":{"aim":"A","role":"worker","job":"page developer","skills":["web-ui","rust"],"last_active":1797650000.0},"plain":{"aim":"B","role":"worker","last_active":1797640000.0}}"#,
+        )
+        .unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (w, plain) = (get("w"), get("plain"));
+        assert_eq!(w.job, "page developer");
+        assert_eq!(w.skills, vec!["web-ui", "rust"]);
+        assert!(w.roles.iter().any(|r| r == "worker"), "the privilege stays apart from the job");
+        assert!(plain.job.is_empty() && plain.skills.is_empty(), "no guess for a record without them");
         let _ = fs::remove_dir_all(&dir);
     }
 
