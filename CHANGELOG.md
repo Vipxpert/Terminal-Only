@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(privacy): chats obey the "Carry sessions" setting: `redact` leaves the brief, link and computer name out of the committed `.llm_harness/sessions` files and `off` writes none; before, only the unused native runner read it and chats always wrote everything
+- fix(web): a team proposal made by a chat with `@TEAM` shows on the page, and saving one there keeps the others, since both now use one record
+- fix(web): a project created on the page keeps its goal in `.llm_harness/goal.md`, where chats read it, instead of `.terminal-only/goal.txt`
+
 - feat(prefetch): a worker that takes files opens only when the leader's script carries its `@PREFETCH` block (an empty one says there is nothing to read), and a split or unclaimed session with files and no block says so
 
 - fix(git): a leader can merge a worker's branch while its workers run, since they change files only in their own worktrees; a chat holding files in the same folder still stops a merge
