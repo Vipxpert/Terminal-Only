@@ -246,7 +246,7 @@ fn main_run() -> Result<i32, String> {
         let blocked = ["@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"];
         let mut hit: Vec<String> = seen(&p).into_iter().filter(|d| blocked.contains(&d.as_str())).collect();
         // Comment (decision): the user asked that auto-shell chats never manage sessions (N011, S-431), and the swarm needs a leader that opens workers (decision 8 of docs/plan.md), so only '@SPLIT ... | run <host>' passes here; create_session's swarm_gate then refuses it unless this chat is trusted, is no worker itself, the host passed conformance and the cap allows
-        let run_tail = Regex::new(r"\|\s*run\s+\S+\s*$").unwrap();
+        let run_tail = Regex::new(r"(?i)\|\s*(run\s+\S+|reopen)\s*$").unwrap();
         if hit.iter().any(|h| h == "@SPLIT") && splitlines(&raw_txt).iter().filter(|l| l.trim().starts_with("@SPLIT")).all(|l| run_tail.is_match(l)) {
             hit.retain(|h| h != "@SPLIT");
         }

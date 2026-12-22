@@ -183,7 +183,7 @@ fn notes_in(d: &str) {
 /// In a user's checkout of the harness's repository (clone_role), the project memory lives in the harness home, so it is never committed there and the owner's tracked goal and notes are never shown as this user's; a contributor's checkout keeps .llm_harness as any project does (docs/plan-isolation.md).
 pub fn apply_clone_role() {
     if *CLONE_ROLE.lock().unwrap() == "user" {
-        notes_in(".llm_harness");
+        notes_in(crate::storage::project_dir_name(Path::new(".")));
     }
     CLONE_ROLE.lock().unwrap().clear();
     if !crate::engine::r1::consts::gv(&INSPECT_DIR).is_empty() || gv(&MODE) != "git" || !is_harness_clone(".") {

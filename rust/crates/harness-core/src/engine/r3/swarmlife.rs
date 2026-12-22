@@ -37,6 +37,81 @@ pub fn seed_worktree_work_mode(src_ws: &Path, wt_ws: &Path) {
     }
 }
 
+/// The host session a closed worker ran in: kept with its roster entry when it was closed, else in its worktree's own registry.
+pub fn closed_worker_chat(name: &str, w: &Value) -> String {
+    let sid = vtext(vget(w, "host_session_id"));
+    if !sid.is_empty() {
+        return sid;
+    }
+    let reg = load_json(Path::new(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "sessions.json"])), json!({}));
+    vtext(vget(vget(&reg, name), "host_session_id"))
+}
+
+/// Why a closed worker's chat cannot be resumed on this machine, or None.
+pub fn closed_worker_unreachable(name: &str, w: &Value) -> Option<String> {
+    let (host, sid) = (vtext(vget(w, "host")), closed_worker_chat(name, w));
+    if sid.is_empty() {
+        return Some("the chat it ran in was never recorded".into());
+    }
+    if std::env::var("LLM_HARNESS_SWARM_RESUME_CMD").is_ok_and(|v| !v.is_empty()) {
+        return None;
+    }
+    if !SWARM_RESUME.contains_key(host.as_str()) {
+        return Some(format!("no resume command is known for {host}"));
+    }
+    if host == "claude-code" && claude_session_file(&sid).is_none() {
+        return Some("Claude Code no longer keeps that chat's history on this machine".into());
+    }
+    None
+}
+
+/// The worktree of a closed worker, brought up to this checkout's commit, with the chat to resume in "resume"; Err says why it cannot be reopened, and then nothing changed.
+pub fn swarm_reopen(me: &str, name: &str) -> Result<Value, String> {
+    let roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+    let w = vget(&roster, name).clone();
+    if !truthy(&w) || w["state"] != "closed" {
+        return Err(if truthy(&w) { format!("it is {}, not closed", py_str(&w["state"])) } else { "no closed worker of that name is on record; a new one ends with '| run <host>'".into() });
+    }
+    if w["leader"] != me {
+        return Err(format!("it was {}'s worker", py_str(&w["leader"])));
+    }
+    if let Some(why) = closed_worker_unreachable(name, &w) {
+        return Err(format!("{why}; the user decides whether a new worker takes its place"));
+    }
+    let sid = closed_worker_chat(name, &w);
+    let (path, br) = (vtext(vget(&w, "worktree")), vtext(vget(&w, "branch")));
+    // Comment (constraint): a host finds a chat by the folder it ran in, so the worker gets the very same path back, also when its empty worktree was removed at the close
+    if !isdir(&path) {
+        run_git(&["worktree", "prune"]);
+        let mut wt = swarm_worktree(me, name)?;
+        wt["resume"] = json!(sid);
+        return Ok(wt);
+    }
+    let ahead = run_git(&["rev-list", "--count", &format!("HEAD..{br}")]);
+    if ahead.0 != 0 || ahead.1.trim() != "0" {
+        return Err(format!("its branch {br} holds {} commit(s) that are not merged here", ahead.1.trim()));
+    }
+    let git_there = |a: &[&str]| {
+        let mut c = std::process::Command::new("git");
+        c.args(["-C", &path]).args(a).stdin(std::process::Stdio::null());
+        run_timeout(&mut c, 60.0).map(|(st, o)| (st.success(), String::from_utf8_lossy(&o).into_owned())).unwrap_or((false, String::new()))
+    };
+    let dirty: Vec<String> = splitlines(&git_there(&["status", "--porcelain"]).1).into_iter().filter(|l| !l.trim().is_empty()).map(|l| rest3(&l)).collect();
+    let work: Vec<&String> = dirty.iter().filter(|p| !crate::storage::in_memory_dir(p) && p.as_str() != ".claude/settings.local.json").collect();
+    if !work.is_empty() {
+        return Err(format!("its worktree holds uncommitted work: {}", work.iter().take(6).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")));
+    }
+    // Comment (decision): the token counts a worker's own harness wrote there would stop the fast-forward, and they are no work, as swarm_tidy also holds
+    for p in dirty.iter().filter(|p| p.ends_with("/tokens.json")) {
+        git_there(&["checkout", "-q", "--", p]);
+    }
+    let head = run_git(&["rev-parse", "HEAD"]).1.trim().to_string();
+    if !git_there(&["merge", "-q", "--ff-only", &head]).0 {
+        return Err(format!("its worktree {path} could not be brought up to this checkout's commit"));
+    }
+    Ok(json!({"path": path, "branch": br, "git_dir": vget(&w, "git_dir"), "resume": sid}))
+}
+
 /// Start a worker: its session seeded UNCLAIMED in the worktree's own registry, the host CLI started detached in the worktree with the leader's task, its output in a log, and the worker added to the roster. Call inside state_lock, after create_session set up the session here.
 pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &str, host: &str, model: Option<&str>, wt: &Value) {
     let (wt_path, wt_git, wt_branch) = (vtext(vget(wt, "path")), vtext(vget(wt, "git_dir")), vtext(vget(wt, "branch")));
@@ -58,14 +133,16 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
     let script = first_script(Some(&shell), name, aim, &wt_path);
     let prompt = py_format(SWARM_PROMPT, &[("name", name), ("leader", me), ("branch", &wt_branch), ("aim", aim), ("brief", brief), ("script", &script)]);
     // Comment (decision): LLM_HARNESS_SWARM_HOST_CMD replaces the host's command line, as --host-cmd does for --conformance, so tests run a fake host
-    let over = std::env::var("LLM_HARNESS_SWARM_HOST_CMD").ok().filter(|v| !v.is_empty());
+    let resume = vtext(vget(wt, "resume"));
+    let over = std::env::var(if resume.is_empty() { "LLM_HARNESS_SWARM_HOST_CMD" } else { "LLM_HARNESS_SWARM_RESUME_CMD" }).ok().filter(|v| !v.is_empty());
     let base = match &over {
         Some(o) => shlex_split(o, true).unwrap_or_default(),
-        None => CONFORMANCE_HOSTS.get(host).cloned().unwrap_or_default(),
+        None if resume.is_empty() => CONFORMANCE_HOSTS.get(host).cloned().unwrap_or_default(),
+        None => SWARM_RESUME.get(host).map(|t| t.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
     };
     let template = swarm_lean(&swarm_with_model(base, host, model, over.is_none()), host);
     let exe = host_cli_path(&template[0]).unwrap_or_else(|| template[0].clone());
-    let mut cmd: Vec<String> = std::iter::once(exe.clone()).chain(template[1..].iter().map(|a| if a == "{prompt}" { prompt.clone() } else { a.clone() })).collect();
+    let mut cmd: Vec<String> = std::iter::once(exe.clone()).chain(template[1..].iter().map(|a| if a == "{prompt}" { prompt.clone() } else if a == "{session}" { resume.clone() } else { a.clone() })).collect();
     let mut env = swarm_env(me, name);
     let _ = host_context_trim(host, Some(&wt_path), None);
     if host == "antigravity" && over.is_none() {
@@ -135,7 +212,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
         println!("  [WORKER NOT STARTED] {name}: {exe} could not start ({}); its session, worktree and branch are set up: close it with @SESSION_END {name}", py_str(vget(&entry, "error")));
         return;
     }
-    println!("  [WORKER OPENED] {name} on {host}{} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; its output goes to {log}; close it with @SESSION_END {name}", model.map_or(String::new(), |m| format!(", model {m}")), py_int(&entry["pid"]));
+    println!("  [WORKER {}] {name} on {host}{}{} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; its output goes to {log}; close it with @SESSION_END {name}", if resume.is_empty() { "OPENED" } else { "REOPENED" }, model.map_or(String::new(), |m| format!(", model {m}")), if resume.is_empty() { "" } else { ", in the chat it had before" }, py_int(&entry["pid"]));
     // Comment (workaround): Python names its own file (__file__); the Rust program names itself
     let me_file = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     println!("  [WATCH] {name}: {}{}", if truthy(vget(&entry, "watch_pid")) { "a window on the user's screen shows each script it sends and the harness's answer".to_string() } else { format!("the user can watch it with: python \"{me_file}\" --workspace \"{}\" --swarm-watch {name}", abspath(".")) },
@@ -311,7 +388,12 @@ pub fn swarm_close(reg: &mut Value, me: &str, name: &str, discard: bool) {
     w["closed"] = json!(now());
     if truthy(vget(&w, "worktree")) {
         let wkey = norm_real_path(&vtext(&w["worktree"]));
-        let c = vtext(vget(vget(vget(&load_json(Path::new(&trust_path()), json!({})), &wkey), "sandbox"), "container"));
+        let tr = vget(&load_json(Path::new(&trust_path()), json!({})), &wkey).clone();
+        let sid = Some(vtext(vget(&tr, "host_session_id"))).filter(|s| !s.is_empty()).unwrap_or_else(|| closed_worker_chat(name, &w));
+        if !sid.is_empty() {
+            w["host_session_id"] = json!(sid);
+        }
+        let c = vtext(vget(vget(&tr, "sandbox"), "container"));
         save_trust(&wkey, None);
         if !c.is_empty() && c != sandbox_name() && docker_installed() {
             docker_run(&["rm", "-f", &c], 60.0);

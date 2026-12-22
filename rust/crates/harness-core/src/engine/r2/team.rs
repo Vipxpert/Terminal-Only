@@ -493,7 +493,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 }
                 let n = approve_team_proposal(prop)?;
                 save_team_record(&rec)?;
-                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s)): its leader opens each new member with '@SPLIT <name> | <aim> | <files> | <brief> | run <host>' and its @PREFETCH block, and tells each reused chat by @MESSAGE");
+                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s)): its leader opens each new member with '@SPLIT <name> | <aim> | <files> | <brief> | run <host>' and its @PREFETCH block, a closed worker with '| reopen' in place of the run part, and tells each reused chat by @MESSAGE");
             }
         }
     }

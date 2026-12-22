@@ -117,6 +117,13 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         let (h, m) = swarm_host_model(parts.pop().unwrap().split_whitespace().nth(1).unwrap_or(""));
         (run_host, run_model) = (Some(h), m);
     }
+    // Comment (decision): a closed worker comes back only by the word reopen, never by 'run' on its old name, so a leader that means the old chat can never open an empty one unnoticed (owner's team review, 2026-12-22)
+    let reopen = run_host.is_none() && parts.len() > 4 && parts.last().is_some_and(|p| p.eq_ignore_ascii_case("reopen"));
+    if reopen {
+        parts.pop();
+        let roster = obj(load_json(Path::new(&swarm_path()), json!({})));
+        run_host = Some(vtext(vget(vget(&roster, &parts[0]), "host"))).filter(|h| !h.is_empty()).or(Some("claude-code".into()));
+    }
     // Comment (decision): owner 2026-12-12: a split may give the new session its role, '<name> as <role>', so the chat that claims it starts as that role; changing it later is the user's
     let (mut role, mut role_set, mut worker_limit, mut territory, mut raw_role, mut lens_info, mut watch_only, mut adv_domain): (Option<String>, Value, Option<Vec<String>>, Vec<String>, Option<String>, Option<(String, String, String, String)>, bool, String) = (None, Value::Null, None, vec![], None, None, false, String::new());
     if let Some(m) = parts.first().and_then(|p| ROLE_PART.captures(p)).map(|c| (c[1].to_string(), c[2].to_lowercase(), c.get(3).map(|x| x.as_str().to_string()))) {
@@ -162,7 +169,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let mut wt: Option<Value> = None;
     if let Some(h) = &run_host {
         let problem = swarm_gate(reg, me, h, &paths).or_else(|| run_model.as_deref().and_then(|m| swarm_model_problem(h, m)));
-        let made = if problem.is_none() { Some(swarm_worktree(me, &name)) } else { None };
+        let made = if problem.is_none() { Some(if reopen { swarm_reopen(me, &name) } else { swarm_worktree(me, &name) }) } else { None };
         match (problem, made) {
             (Some(p), _) | (None, Some(Err(p))) => {
                 println!("  [WORKER REFUSED] {name} was not opened: {p}. Nothing changed.");
@@ -198,7 +205,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
         if !truthy(vget(&reg[&name], "inherited")) {
             reg.as_object_mut().unwrap().remove(&name);
-            if let Some(w) = &wt {
+            if let Some(w) = wt.as_ref().filter(|_| !reopen) {
                 swarm_worktree_remove(w);
             }
             println!("  [SPLIT REFUSED] {name} was not created, since the files could not move (see the line above)");
