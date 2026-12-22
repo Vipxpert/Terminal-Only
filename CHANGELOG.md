@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(team): a worker opened for an approved member gets the reads the user approved in its first script, also when the leader writes no `@PREFETCH` block; reads the leader adds are named in the output, and the member's role and skills stay on the session's record (`job`, `skills`)
+
 - feat(team): before a proposal the harness evaluates the sessions of every checkout and the closed workers, one line per chat (app, auto-shell or manual, machine, wakeable, free, last aim), and refuses a `new` member whose files a free chat already worked on unless its line gives `| why: <reason>`; a member line may also carry `| skills:` and `| prefetch:`
 - fix(core): the folder move (still off) changes nothing when a git file cannot be read or written, never touches the installed harness in the home folder, and follows ignore lines with a BOM, `**/` or `*`
 - feat(rules): a request that arrives while a chat is working joins its `Todo:` note and is taken in order afterwards, instead of pulling the chat off its current step; only stop, a correction, "now" or "first", a danger to data or a question answerable at once act immediately

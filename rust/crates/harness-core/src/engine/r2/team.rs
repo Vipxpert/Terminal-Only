@@ -279,6 +279,30 @@ pub fn team_approved_limit(leader: &str) -> Option<usize> {
     best.map(|(_, n)| n)
 }
 
+/// The member `name` of the newest approved proposal of `leader` in a team record that has one by that name.
+fn approved_member_in(rec: &Value, leader: &str, name: &str) -> Option<Value> {
+    let props = rec.get("proposals").and_then(Value::as_object)?;
+    let mine = props.values().filter(|p| vtext(vget(p, "leader")) == leader && vtext(vget(p, "status")) == "approved");
+    let found = mine.filter_map(|p| Some((py_float(vget(p, "updated_at")), p["members"].as_array()?.iter().find(|m| vtext(vget(m, "name")) == name)?.clone())));
+    found.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, m)| m)
+}
+
+/// What the user approved for the worker `leader` opens as `name`: its role, skills and first reads.
+pub fn approved_member(leader: &str, name: &str) -> Option<Value> {
+    approved_member_in(&load_team_record(), leader, name)
+}
+
+/// Put an approved member's role and skills on its session record; `job` holds the role's words, since the record's `role` is its privilege.
+pub fn member_facts(member: &Value, rec: &mut Value) {
+    let (job, skills) = (vtext(vget(member, "role")), strs(vget(member, "skills")));
+    if !job.is_empty() {
+        rec["job"] = json!(job);
+    }
+    if !skills.is_empty() {
+        rec["skills"] = json!(skills);
+    }
+}
+
 /// Render a human-readable preview of a team evaluation or proposal (shared by desk UI and manual terminal).
 pub fn format_team_preview(proposal: &Value) -> String {
     let mode = vtext(vget(proposal, "mode"));
@@ -554,6 +578,23 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod approved_member_tests {
+    use super::*;
+
+    #[test]
+    fn a_split_finds_the_newest_approved_member_of_its_own_leader() {
+        let p = |leader: &str, status: &str, at: f64, role: &str| json!({"leader": leader, "status": status, "updated_at": at, "members": [{"name": "w1", "role": role, "skills": ["web-ui"]}]});
+        let rec = json!({"proposals": {"A": p("lead", "approved", 1.0, "old"), "B": p("lead", "approved", 2.0, "page developer"), "C": p("lead", "proposed", 3.0, "unapproved"), "D": p("other", "approved", 4.0, "foreign")}});
+        let m = approved_member_in(&rec, "lead", "w1").unwrap();
+        assert_eq!(m["role"], "page developer");
+        assert!(approved_member_in(&rec, "lead", "w2").is_none() && approved_member_in(&json!({}), "lead", "w1").is_none());
+        let mut s = json!({"role": "worker"});
+        member_facts(&m, &mut s);
+        assert_eq!(s, json!({"role": "worker", "job": "page developer", "skills": ["web-ui"]}));
+    }
 }
 
 #[cfg(test)]

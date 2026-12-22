@@ -36,6 +36,22 @@ pub fn prefetch_given(name: &str) -> bool {
     WAITING.lock().unwrap().iter().any(|(n, _)| n == name)
 }
 
+/// Put the reads the user approved for session name before those of this script's own block, and say which ones the block adds to them.
+pub fn prefetch_approved(name: &str, approved: &[String]) {
+    // Comment (decision): the user approved these reads in the team preview, so the block a leader writes later can add to them but never drops one unseen (owner's team review, 2026-12-22)
+    let approved = read_only(approved.iter().map(String::as_str));
+    if approved.is_empty() {
+        return;
+    }
+    let mut waiting = WAITING.lock().unwrap();
+    let extra: Vec<String> = waiting.iter().filter(|(n, _)| n == name).flat_map(|(_, l)| l.clone()).filter(|l| !approved.contains(l)).collect();
+    waiting.retain(|(n, _)| n != name);
+    if !extra.is_empty() {
+        println!("  [PREFETCH ADDED] {name}: {} read(s) beyond the approved proposal: {}", extra.len(), extra.join("; "));
+    }
+    waiting.push((name.to_string(), approved.into_iter().chain(extra).collect()));
+}
+
 /// Put the lines held for session name on its record; say so when a session with files gets no block at all.
 pub fn prefetch_store(name: &str, rec: &mut Value) {
     if !prefetch_given(name) && rec["scope"]["paths"].as_array().is_some_and(|p| !p.is_empty()) {
@@ -95,6 +111,13 @@ mod tests {
         let mut mine = json!({});
         prefetch_store("me", &mut mine);
         assert_eq!(mine["prefetch"], json!(["@FIND b"]), "a bare block goes with @UNCLAIM");
+        prefetch_hold(&json!({"session": "lead", "unclaim": null, "msgs": [["split", "w2 | aim | a.rs | brief"]], "prefetch": [{"session": "", "lines": ["@FIND c", "@PROBE /a.rs | TOC"]}]}));
+        prefetch_approved("w2", &["@PROBE /a.rs | TOC".into(), "@GREP x | in src".into(), "@RUN rm x".into()]);
+        prefetch_approved("w3", &["@XREF f".into()]);
+        assert!(prefetch_given("w3"), "approved reads stand in for a block");
+        let mut both = json!({});
+        prefetch_store("w2", &mut both);
+        assert_eq!(both["prefetch"], json!(["@PROBE /a.rs | TOC", "@GREP x | in src", "@FIND c"]));
         let mut bad = json!({"prefetch": ["@RUN rm x"]});
         let mut q = json!({"runs": []});
         prefetch_run(&mut bad, &mut q);

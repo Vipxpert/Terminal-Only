@@ -146,6 +146,10 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
     let paths = path_list(&parts[2]);
+    let approved = run_host.as_ref().and_then(|_| crate::engine::r2::team::approved_member(me, &name));
+    if let Some(m) = &approved {
+        super::prefetch::prefetch_approved(&name, &strs(vget(m, "prefetch")));
+    }
     // Comment (decision): the user had to ask whether two workers were prefetched, and they were not (2026-12-22): a worker starts at once, so a reminder after it opened would come too late, and the block is asked for before anything is made
     if run_host.is_some() && !paths.is_empty() && !super::prefetch::prefetch_given(&name) {
         println!("  [WORKER REFUSED] {name} was not opened: it takes files but no reads. Add '@PREFETCH {name}', the @PROBE/@GREP/@XREF lines you already know it needs, and '@END_PREFETCH' to this script (an empty block when there are none). Nothing changed.");
@@ -181,6 +185,9 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let cur = CURRENT_SCRIPT.lock().unwrap().clone();
     reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur});
+    if let Some(m) = &approved {
+        crate::engine::r2::team::member_facts(m, &mut reg[&name]);
+    }
     if let Some(r) = &role {
         let rec = &mut reg[&name];
         rec["role"] = json!(r);
