@@ -1,0 +1,17 @@
+{
+ "name": "rust-infra",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "wrap up rust-infra session",
+ "brief": "Decisions: Rust-only fixes (N035), manual+desk parity (N031), @CONFIRM manual-chat only, Notes/Knowledge/Skills Web UI pages specified in docs/specs/web-ui-management-pages.md (C004). Done: 900s default desk wait + build.cmd :cli_aside (0c12ede), Web UI crisp zoom + multi-select dropdowns + clickable Session tree collapse (da110f5, 494bdfa), desk_open before desk_queue race fix (4e4510e), wait_inbox peer_messages.json wakeup (04378b5), Notes/Knowledge/Skills spec (5005340), manual-chat @CONFIRM directive (70de5aa), README & @PREFETCH rule surfacing (99d8982, cf96d7e). Left: implement Notes/Knowledge/Skills Web UI pages from docs/specs/web-ui-management-pages.md on current main (cli-redesign merged at a7db54e) and add deferred CHANGELOG.md entries.",
+ "created_by": "rust-infra",
+ "role": "",
+ "roles": [],
+ "lens": "",
+ "link": "",
+ "head": "21f08d11cd6568e4972494b5f254782f7ab8529d",
+ "branch": "main",
+ "dirty_files": 0,
+ "updated_at": 1797936343.8970568
+}
