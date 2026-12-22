@@ -1,6 +1,8 @@
 # /llm_harness/tests/auto_shell_launcher_test.py
 """Windows only: the real hook chain (auto_shell_hook.cmd, then auto_shell_hook.ps1, then the Python hook) denies a tool call from the home folder into a Terminal-Only project, blocks nothing in the home folder when Python is broken, in compaction mode never blocks, even with a broken Python, and Antigravity's hook, which runs in its hooks folder, reaches the project its input names."""
 import json, os, shutil, subprocess, sys, tempfile
+from harness_source import NEW_DIR, OLD_DIR, project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "harness.py"))
@@ -34,7 +36,7 @@ def main():
         return
     hh = os.path.join(home, ".llm_harness-data")
     proj = os.path.join(home, "work", "app")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     os.makedirs(hh)
     with open(os.path.join(hh, "projects.json"), "w", encoding="utf-8") as f:
         json.dump({"projects": {proj: {"last_used": 1}}}, f)
@@ -74,8 +76,8 @@ def clean_above(folder):
     """True when neither folder nor any folder above it has harness state (.llm_harness/ without harness.py, or .git/llm_harness/)."""
     cur = os.path.abspath(folder)
     while True:
-        mem = os.path.join(cur, ".llm_harness")
-        if (os.path.isdir(mem) and not os.path.isfile(os.path.join(mem, "harness.py"))) or os.path.isdir(os.path.join(cur, ".git", "llm_harness")):
+        mems = [os.path.join(cur, n) for n in (OLD_DIR, NEW_DIR)]
+        if any(os.path.isdir(m) and not os.path.isfile(os.path.join(m, "harness.py")) for m in mems) or os.path.isdir(os.path.join(cur, ".git", "llm_harness")):
             return False
         up = os.path.dirname(cur)
         if up == cur:

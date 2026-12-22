@@ -1,6 +1,8 @@
 # /llm_harness/tests/todo_drift_test.py
 """To-do drift test for llm_harness: a chat's own 'Todo:' note written under one session aim is named by [TODO BEHIND] on every run after the aim changes, until the chat edits it; a note from before the check, a note that is not a to-do and the user's notes never trigger it."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 DROP = ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")
@@ -40,7 +42,7 @@ def main():
     out = run("host on railway", "@NOTE_EDIT %s Todo: deploy to railway" % todo)
     check("editing the to-do brings it in step at once", not behind(out) and "[NOTE EDITED] " + todo in out, out)
     check("and it stays quiet afterwards", not behind(run("host on railway")))
-    path = os.path.join(WS, ".llm_harness", "sessions.json")
+    path = os.path.join(WS, MEMORY_DIR, "sessions.json")
     with open(path, encoding="utf-8") as f:
         reg = json.load(f)
     reg["alpha"].pop("todo_aim", None)

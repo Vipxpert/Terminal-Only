@@ -1,6 +1,8 @@
 # /llm_harness/tests/layered_boolean_exit_test.py
 """Combined exits of layered rules (all, any, none, xor, not over signals and words), on the Rust engine: a chat's report waits for what the code checks, says what is missing, keeps its number, moves the rule by itself once the rest holds (also when a commit in the same script makes it hold), and is forgotten after the move; a bad combination is refused at import."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import subprocess
 import sys
@@ -100,10 +102,10 @@ with open(os.path.join(INST, "workflow_commands.txt"), "w", encoding="utf-8") as
     f.write("- **L1 Rule - `[L1-Alpha]`:** `the full alpha rule with every detail`\n")
 for e in (ENV, AGENT):
     e["LLM_HARNESS_SELF"] = os.path.join(INST, "harness.py")
-os.makedirs(os.path.join(WS, ".llm_harness"))
+os.makedirs(os.path.join(WS, MEMORY_DIR))
 with open(os.path.join(WS, "a.txt"), "w") as f:
     f.write("# /ws/a.txt\none\n")
-with open(os.path.join(WS, ".llm_harness", "git.json"), "w") as f:
+with open(os.path.join(WS, MEMORY_DIR, "git.json"), "w") as f:
     f.write('{"version": 1, "work_mode": "solo"}\n')
 git("init", "-q", "-b", "main")
 bad = json.loads(json.dumps(SKILL))

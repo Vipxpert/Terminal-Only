@@ -1,6 +1,8 @@
 # /llm_harness/tests/text_replace_test.py
 """@TEXT_REPLACE test for llm_harness: exact, count-locked, single-line replacement in a file, a scope or a whole folder."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-text-")
@@ -71,7 +73,7 @@ def main():
     check("multi-line OLD TEXT is refused", "one line each" in out, out)
     before = read("notes.txt")
     run(*tr("/notes.txt", "Entry point (machine state", "Entry point (MACHINE state"))
-    hist = sorted(os.listdir(os.path.join(WS, ".llm_harness", "history")))
+    hist = sorted(os.listdir(os.path.join(WS, MEMORY_DIR, "history")))
     last = hist[-1].split("_")[0].lstrip("0")
     out = run("@UNDO " + last)
     check("undo restores a text replacement", read("notes.txt") == before, out)

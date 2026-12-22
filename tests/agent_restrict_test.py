@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/agent_restrict_test.py
+# /llm_harness/tests/agent_restrict_test.py
 """Agent-restriction test for llm_harness: in agent mode a terminal question gets no answer at once, @RUN runs only an allowlisted program with matching arguments and no shell (shell operators refused), and git changes are refused; the chat-browser flow runs @RUN through the shell as before."""
 import importlib.util, os, shutil, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 # Comment (constraint): trust is kept in the per-user home, so a standalone run gets a private one before any environment below is copied from os.environ
@@ -71,7 +73,7 @@ def main():
     git("commit", "-qm", "init")
     user_env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
     trust = lambda env, *a: subprocess.run([sys.executable, HARNESS, "--workspace", tw, "--trust"] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=env).stdout.decode("utf-8", "replace")
-    edit = lambda old, new: ["@SCOPE trust work | a.txt, .llm_harness/x.txt", "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", old, "=== NEW ===", new, "=== END ==="]
+    edit = lambda old, new: ["@SCOPE trust work | a.txt, %s/x.txt" % MEMORY_DIR, "@FILE /a.txt", "@HUNK TOP | e", "=== OLD ===", old, "=== NEW ===", new, "=== END ==="]
     read_a = lambda: open(os.path.join(tw, "a.txt")).read()
     run(tw, AGENT, "@GREP first line")
     base_br = git("rev-parse", "--abbrev-ref", "HEAD").strip()
@@ -98,8 +100,8 @@ def main():
     check("the next prompt no longer marks them new", "UNREVIEWED TRUSTED WORK" in o2 and "  NEW " not in o2, o2)
     out = run(tw, AGENT, "@GIT_PUSH")
     check("push still waits for the user", "only commits, folds and @GIT_PULL (a fast-forward, or a clean merge) run from this chat" in out, out)
-    out = run(tw, AGENT, "@NEW_FILE /.llm_harness/x.txt", "x", "@END_NEW_FILE")
-    check("a trusted chat cannot change the harness's own files", "may not change /.llm_harness/x.txt" in out and not os.path.exists(os.path.join(tw, ".llm_harness", "x.txt")), out)
+    out = run(tw, AGENT, "@NEW_FILE /%s/x.txt" % MEMORY_DIR, "x", "@END_NEW_FILE")
+    check("a trusted chat cannot change the harness's own files", ("may not change /%s/x.txt" % MEMORY_DIR) in out and not os.path.exists(os.path.join(tw, MEMORY_DIR, "x.txt")), out)
     out = run(tw, AGENT, "@TAKEOVER beta")
     check("@TAKEOVER is still refused", "[REFUSED] session operation @TAKEOVER" in out, out)
     img = os.environ.get("LLM_HARNESS_TEST_IMAGE", "python:3.12-slim")

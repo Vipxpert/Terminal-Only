@@ -1,6 +1,8 @@
 # /llm_harness/tests/carry_sessions_test.py
 """The "Carry sessions" setting (on, redact, off) decides what chats write into the committed .llm_harness/sessions files: the project's git.json, over it this machine's own state.json, in the main folder and in a worktree."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
@@ -31,7 +33,7 @@ def put(path, key, value):
 
 def carried(ws, name):
     out = send(ws, "@SPLIT %s | build it | | Decisions: SECRET-%s. Left: all." % (name, name))
-    path = os.path.join(ws, ".llm_harness", "sessions", name + ".json")
+    path = os.path.join(ws, MEMORY_DIR, "sessions", name + ".json")
     return (json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else None), out
 
 
@@ -46,7 +48,7 @@ def main():
         git("commit", "-m", "init")
         git("worktree", "add", wt, "-b", "side")
         send(ws, "@LIST_DIR /")
-        policy, local = os.path.join(ws, ".llm_harness", "git.json"), os.path.join(ws, ".git", "llm_harness", "state.json")
+        policy, local = os.path.join(ws, MEMORY_DIR, "git.json"), os.path.join(ws, ".git", "llm_harness", "state.json")
         m, out = carried(ws, "s-on")
         check("no setting: the session travels with its brief", m and "SECRET" in m["brief"] and m["machine"] == "work-pc", m or out)
         put(policy, "portable_sessions", "redact")

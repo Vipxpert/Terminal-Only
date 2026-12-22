@@ -1,6 +1,8 @@
 # /llm_harness/tests/swarm_model_test.py
 """A swarm worker's model, on the Rust engine: '| run <host>:<model>' starts the host with it, a resume keeps it, '@BRAKE <worker> | model <model>' moves a running, paused or limit-stopped worker to another one on the same host session, and a model the host cannot take is refused before anything is made. The hosts are stand-ins named claude, codex and opencode on the path, so the flags are the real ones, but no real host has run them."""
 import glob
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import json
 import os
 import signal
@@ -28,7 +30,7 @@ time.sleep(120)
 RESULTS = []
 base = os.path.realpath(tempfile.mkdtemp(prefix="swarm-model-"))
 home, proj, outdir, bindir = (os.path.join(base, n) for n in ("home", "proj", "out", "bin"))
-for d in (home, os.path.join(proj, ".llm_harness"), outdir, bindir):
+for d in (home, os.path.join(proj, MEMORY_DIR), outdir, bindir):
     os.makedirs(d)
 for n in ("claude", "codex", "opencode", "agy"):
     with open(os.path.join(bindir, n), "w") as f:
@@ -82,7 +84,7 @@ def alive(pid):
 
 with open(os.path.join(proj, "a.txt"), "w") as f:
     f.write("one\n")
-save(os.path.join(proj, ".llm_harness", "git.json"), {"version": 1, "work_mode": "solo"})
+save(os.path.join(proj, MEMORY_DIR, "git.json"), {"version": 1, "work_mode": "solo"})
 for c in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@t"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
     subprocess.run(["git"] + c, cwd=proj, check=True, capture_output=True)
 trust_p = os.path.join(home, "trust.json")

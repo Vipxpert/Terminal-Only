@@ -1,6 +1,8 @@
 # /llm_harness/tests/kb_add_test.py
 """Knowledge-add test for llm_harness: '@KB add <technology>', an entry and @END_KB add a checked entry to the inbox from any project, searchable at once; a repeated id or a missing field is refused with nothing written; it works in auto-shell; @HELP @KB shows the add form; '@KB add ...' without @END_KB stays a search; an entry the library already has drops out of the inbox."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -45,7 +47,7 @@ def main():
         f.write(LIB)
     env = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
     env.update(LLM_HARNESS_HOME=home, LLM_HARNESS_KNOWLEDGE=lib, LLM_HARNESS_KB_GLOBAL="0")
-    proj_kb = os.path.join(ws, ".llm_harness", "knowledge", "vite.txt")
+    proj_kb = os.path.join(ws, MEMORY_DIR, "knowledge", "vite.txt")
     inbox = os.path.join(home, "kb_inbox", "vite.txt")
     out = run(ws, env, "@KB add vite", ENTRY, "@END_KB", "@KB vite-env-prefix")
     check("an entry with every field is saved to project-local .llm_harness/knowledge and found by @KB in the same script", "[KB ADDED] vite-env-prefix" in out and os.path.isfile(proj_kb) and not os.path.exists(inbox) and "envPrefix" in out.split("[KB ADDED]")[1], out)

@@ -1,11 +1,14 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/harness_source.py
+# /llm_harness/tests/harness_source.py
 """The source a suite checks for printed text: harness.py itself, or the Rust engine's sources when the suites run against the Rust engine (tools/rust_suite.sh hands them its shim), so text checks keep guarding whichever engine runs."""
 import glob
 import os
 import re
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(ROOT, "rust", "crates", "harness-core", "src", "engine")
+STORAGE = os.path.join(ROOT, "rust", "crates", "harness-core", "src", "storage.rs")
+OLD_DIR, NEW_DIR = ".llm_harness", ".terminal-only"
 
 
 def is_rust(harness):
@@ -37,3 +40,23 @@ def directives(harness):
         return " ".join(re.findall(r'"([^"]*)"', m.group(1))).split() if m else []
     m = re.search(r'^DIRECTIVES = \(?((?:\s*"[^"]*"\s*)+)\)?', src, re.M)
     return " ".join(re.findall(r'"([^"]*)"', m.group(1))).split() if m else []
+
+
+def move_on():
+    """Whether the Rust engine gives a new project the new folder name: MOVE_ON in storage.rs, or LLM_MOVE_ON=1/0 for an engine built from a copy with it switched."""
+    env = os.environ.get("LLM_MOVE_ON")
+    if env in ("0", "1"):
+        return env == "1"
+    try:
+        with open(STORAGE, encoding="utf-8") as f:
+            return re.search(r"^pub const MOVE_ON: bool = true;", f.read(), re.M) is not None
+    except OSError:
+        return False
+
+
+def project_dir(harness=None):
+    """The name of a new project's memory folder (beside .git, never the home folder's ~/.llm_harness) for the harness a suite tests, by default the one named on its command line."""
+    if harness is None:
+        harness = sys.argv[1] if len(sys.argv) > 1 else ""
+    # Comment (invariant): harness.py is frozen (N035) and keeps the old name, so only the Rust engine follows MOVE_ON
+    return NEW_DIR if is_rust(harness) and move_on() else OLD_DIR

@@ -1,6 +1,8 @@
 # /llm_harness/tests/pull_tokens_test.py
 """Pull test for llm_harness: @GIT_PULL fast-forwards a checkout whose only local change is the harness's own tokens.json, even when the incoming commits changed tokens.json too (two machines pushing their token counts)."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -41,7 +43,7 @@ def main():
         git(repo, "config", "user.email", "t@example.com")
         git(repo, "config", "user.name", "T")
     write(os.path.join(a, "a.txt"), "x\n")
-    write(os.path.join(a, ".llm_harness", "tokens.json"), TOK(10))
+    write(os.path.join(a, MEMORY_DIR, "tokens.json"), TOK(10))
     git(a, "add", "-A")
     git(a, "commit", "-q", "-m", "init")
     git(a, "remote", "add", "origin", remote)
@@ -49,16 +51,16 @@ def main():
     git(root, "clone", "-q", remote, b)
     git(b, "config", "user.email", "t@example.com")
     git(b, "config", "user.name", "T")
-    write(os.path.join(b, ".llm_harness", "tokens.json"), TOK(40))
+    write(os.path.join(b, MEMORY_DIR, "tokens.json"), TOK(40))
     git(b, "commit", "-q", "-am", "other machine's token counts")
     git(b, "push", "-q", "origin", "main")
-    write(os.path.join(a, ".llm_harness", "tokens.json"), TOK(25))
+    write(os.path.join(a, MEMORY_DIR, "tokens.json"), TOK(25))
     text = "@SCRIPT [C: pull]\n@WORKSPACE %s\n@GIT_PULL\n" % a
     p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     out = p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== L1 CONTRACT")[0]
     check("@GIT_PULL fast-forwards although only tokens.json is modified locally and the incoming commit changed it too", git(a, "rev-parse", "HEAD") == git(b, "rev-parse", "HEAD"), out + "\n" + git(a, "status", "--short"))
     try:
-        with open(os.path.join(a, ".llm_harness", "tokens.json"), "r", encoding="utf-8") as f:
+        with open(os.path.join(a, MEMORY_DIR, "tokens.json"), "r", encoding="utf-8") as f:
             merged = json.load(f)["buckets"]["acct@m"]["tokens"]
     except (OSError, ValueError, KeyError) as exc:
         merged = repr(exc)

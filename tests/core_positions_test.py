@@ -1,6 +1,8 @@
 # /llm_harness/tests/core_positions_test.py
 """Standing rules on layer positions: where each rule of the rules print stands is kept as a layer position 'core/<tag>' (its layer, brief or full, its hash, and the anchor of the rules window it was printed in full in), not a separate list; a compact turn leaves out what is held under the current anchor, a refresh's new anchor makes them print again, and the user's --rules lists them."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -21,7 +23,7 @@ def run(ws, *lines):
 
 
 def rec(ws):
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), encoding="utf-8") as f:
         return json.load(f)["alpha"]
 
 

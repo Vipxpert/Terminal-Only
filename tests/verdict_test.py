@@ -1,6 +1,8 @@
 # /llm_harness/tests/verdict_test.py
 """Verdict test for llm_harness: recorded conclusions about folders, files and definitions, listed with tree descriptions, shown on reads, and marked stale by later changes."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-verdict-")
@@ -34,7 +36,7 @@ def main():
     write("pkg/sub/c.py", "def three():\n    return 3\n")
     write("docs/trees/tree_master.txt", "# /ws/docs/trees/tree_master.txt\n/ws (Root)\n\\-- /pkg (The package that holds the workers)\n    \\-- /sub (Helpers)\n")
     out = run("@VERDICT /pkg | done | nothing left to port", "@VERDICT /pkg/sub | done | same", "@VERDICT /pkg/sub/c.py | keep | must stay Python")
-    check("verdicts are recorded and fingerprinted", "[VERDICT] /pkg: done" in out and os.path.isfile(os.path.join(WS, ".llm_harness", "verdicts.json")), out)
+    check("verdicts are recorded and fingerprinted", "[VERDICT] /pkg: done" in out and os.path.isfile(os.path.join(WS, MEMORY_DIR, "verdicts.json")), out)
     out = run("@VERDICTS")
     check("the listing shows path, verdict and the tree's description", "/pkg/ [done] nothing left to port" in out and "tree: The package that holds the workers" in out, out)
     check("a child that says the same as its parent is hidden", "/pkg/sub/ [done]" not in out, out)

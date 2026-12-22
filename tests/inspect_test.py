@@ -1,6 +1,8 @@
 # /llm_harness/tests/inspect_test.py
 """Inspect-mode test: in a folder put in inspect mode a read leaves the project untouched and the state appears outside it; an edit and @RUN are refused; after --inspect off the harness writes its usual state in the project again. Runs on a fake home so the real inspect settings are untouched."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -39,7 +41,7 @@ def main():
     check("@RUN is refused", "[REFUSED] inspect mode" in out, out)
     cli("--inspect", "off", ws)
     out = run("@LIST_DIR /")
-    check("after --inspect off the harness writes its usual state in the project again", "INSPECT MODE" not in out and ".llm_harness" in os.listdir(ws), (out, os.listdir(ws)))
+    check("after --inspect off the harness writes its usual state in the project again", "INSPECT MODE" not in out and MEMORY_DIR in os.listdir(ws), (out, os.listdir(ws)))
     out = run("@RUN python harness.py --inspect on .")
     check("@RUN cannot run --inspect, so an AI cannot switch inspect mode on or off", "[REFUSED]" in out and "--inspect" in out and "user's own commands" in out, out)
     sys.exit(0 if all(RESULTS) else 1)

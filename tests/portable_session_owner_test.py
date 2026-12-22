@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/portable_session_owner_test.py
+# /llm_harness/tests/portable_session_owner_test.py
 """User-owned portable session manifests: @UNCLAIM/@SPLIT write .llm_harness/sessions/<name>.json keyed by user (owner) without machine-local locks; another machine for the same user sees and claims the session with a MOVED MACHINE notice; another user does not get it auto-offered as UNCLAIMED; @SESSION_END removes it."""
 import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
@@ -77,7 +79,7 @@ def main():
         with open(os.path.join(ws, "app.py"), "w", encoding="utf-8") as f:
             f.write("print('dirty')\n")
         out = run_inproc(hh, ws, "@SESSION feat-ui | build home view\n@WORKSPACE %s\n@UNCLAIM Goal: build home view. Decisions: use cards. Done: scaffold. Code: app.py. Left: finish layout.\n" % ws, env_a)
-        mp = os.path.join(ws, ".llm_harness", "sessions", "feat-ui.json")
+        mp = os.path.join(ws, MEMORY_DIR, "sessions", "feat-ui.json")
         check("@UNCLAIM writes portable manifest under .llm_harness/sessions/", os.path.isfile(mp), out[-800:])
         m = json.load(open(mp, encoding="utf-8"))
         check("portable manifest carries owner, machine, status=unclaimed, dirty_files=1, and no local scope/host keys",
@@ -122,7 +124,7 @@ def main():
 
         # 5) @SPLIT writes a portable unclaimed manifest
         out_sp = run_inproc(hh, ws, "@SESSION feat-ui | continue\n@WORKSPACE %s\n@SPLIT sub-task | build api | | Decisions: REST. Left: endpoints.\n" % ws, env_b)
-        sp_mp = os.path.join(ws, ".llm_harness", "sessions", "sub-task.json")
+        sp_mp = os.path.join(ws, MEMORY_DIR, "sessions", "sub-task.json")
         check("@SPLIT writes portable unclaimed manifest for the new session",
               os.path.isfile(sp_mp) and json.load(open(sp_mp, encoding="utf-8")).get("status") == "unclaimed", out_sp[:1500])
 

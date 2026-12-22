@@ -1,6 +1,8 @@
 # /llm_harness/tests/launcher_test.py
 """Launcher test (Windows) for the Claude Code auto-shell: the PowerShell launcher is silent in an ordinary folder (and prints how long that takes); in a Terminal-Only project it hands over to the Python guard (Read denied, the harness call allowed); with Python missing it blocks only the project (tools denied, prompts held back) and still leaves an ordinary folder alone."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 LAUNCHER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters", "claude-code", "auto_shell_hook.ps1")
@@ -32,7 +34,7 @@ def main():
     base = tempfile.mkdtemp(prefix="harness-launcher-")
     plain, proj = os.path.join(base, "plain"), os.path.join(base, "proj")
     os.makedirs(plain)
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     code, out, err, secs = launch("pretool", plain)
     print("  (ordinary-project overhead per tool call: %d ms)" % (secs * 1000))
     check("an ordinary folder gets no answer, without Python being started", code == 0 and not out.strip(), (out, err))

@@ -1,6 +1,8 @@
 # /llm_harness/tests/repo_ops_test.py
 """Repository-operation test for llm_harness: @GIT_BRANCH, @GIT_WORKTREE and @GIT_TAG go through one safety guard (no local changes, no unfinished git operation, no other active chat in the checkout) and the project's git.json policy."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 BASE = tempfile.mkdtemp(prefix="harness-repoops-")
@@ -40,8 +42,8 @@ def main():
     git("config", "user.name", "t")
     run(None, "@GIT_COMMIT chore: start", "/a.txt", "/.gitignore", "/.gitattributes", "@END_GIT_COMMIT")
     main_branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    write(os.path.join(".llm_harness", "git.json"), json.dumps({"version": 1, "branches": "^(feature|fix)/.+$", "tags_from": main_branch, "tag_changelog": True}))
-    git("add", ".llm_harness/git.json")
+    write(os.path.join(MEMORY_DIR, "git.json"), json.dumps({"version": 1, "branches": "^(feature|fix)/.+$", "tags_from": main_branch, "tag_changelog": True}))
+    git("add", MEMORY_DIR + "/git.json")
     git("commit", "-q", "-m", "chore: git policy")
     out = run(None, "@GIT_BRANCH feature/x")
     check("a new branch is created from the current one", "[BRANCH] now on feature/x (new, from %s)" % main_branch in out and git("rev-parse", "--abbrev-ref", "HEAD") == "feature/x", out)

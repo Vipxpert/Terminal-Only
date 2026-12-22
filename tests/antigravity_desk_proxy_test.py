@@ -2,6 +2,8 @@
 """Tests for the trusted Antigravity desk-tab proxy (Docker sandbox_run and checkpoint-branch git_commit)."""
 import os
 import shutil
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,7 @@ def run():
     tmp = tempfile.mkdtemp(prefix="ag_proxy_")
     home = os.path.join(tmp, "home")
     ws = os.path.join(tmp, "ws")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
     os.makedirs(home, exist_ok=True)
 
     old_cwd = os.getcwd()

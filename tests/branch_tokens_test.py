@@ -1,6 +1,8 @@
 # /llm_harness/tests/branch_tokens_test.py
 """Branch-switch test for llm_harness: @GIT_BRANCH switches to a branch whose committed tokens.json differs from this one's while the local tokens.json is modified (it changes with every paste and is never committed alone), and keeps the local counts, as @GIT_PULL does."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -30,7 +32,7 @@ def write(path, text):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-branchtok-")
-    tokens = os.path.join(ws, ".llm_harness", "tokens.json")
+    tokens = os.path.join(ws, MEMORY_DIR, "tokens.json")
     git(ws, "init", "-q")
     git(ws, "checkout", "-q", "-b", "main")
     git(ws, "config", "user.email", "t@example.com")

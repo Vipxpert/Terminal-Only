@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/manual_chat_host_switch_test.py
+# /llm_harness/tests/manual_chat_host_switch_test.py
 """Manual web chat claiming an unclaimed auto-shell session or setting @CHAT_LINK clears sticky host/mode metadata automatically."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import subprocess
 import sys
@@ -32,16 +34,16 @@ def run(ws, session, *lines):
 
 
 def reg(ws):
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-host-switch-")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
 
     # 1. Unclaimed session previously run in Claude Code -> claimed by manual chat clears host & uses chat mode (no R-output-limit, no auto-shell L1-Harness).
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
         json.dump({
             "proj-advisor": {
                 "aim": "advise",
@@ -59,7 +61,7 @@ def main():
           "You run the harness yourself through your shell tool" not in out and "this chat runs in Claude Code" not in out, out[-3000:])
 
     # 2. Setting @CHAT_LINK <web url> on an existing session with stale host="claude-code" clears sticky host and switches to manual chat mode.
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
         json.dump({
             "web-adv": {
                 "aim": "advise",

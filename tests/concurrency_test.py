@@ -1,6 +1,8 @@
 # /llm_harness/tests/concurrency_test.py
 """Concurrency test for llm_harness: many harness processes started at once must each get a unique script number."""
 import json, os, re, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 
 def read_json(path):
@@ -39,7 +41,7 @@ def main():
             numbers.append(int(m.group(1)))
         else:
             problems.append("script %d got no number; last line: %s" % (i, (out.strip().splitlines() or ["(no output)"])[-1]))
-    state_dir = os.path.join(ws, ".llm_harness")
+    state_dir = os.path.join(ws, MEMORY_DIR)
     state, sessions = read_json(os.path.join(state_dir, "state.json")), read_json(os.path.join(state_dir, "sessions.json"))
     changed = 0
     for i in range(1, n + 1):

@@ -1,6 +1,8 @@
 # /llm_harness/tests/line_edits_test.py
 """[LINE EDITS] test for llm_harness: a hunk whose OLD CODE matched may change its lines by their number inside that block."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-lines-")
@@ -57,7 +59,7 @@ def main():
     check("a block that does not match changes nothing", "MISMATCH" in out and body() == BODY, out)
     reset()
     run(*edit(block, ["1:     a = 100"]))
-    hist = sorted(os.listdir(os.path.join(WS, ".llm_harness", "history")))
+    hist = sorted(os.listdir(os.path.join(WS, MEMORY_DIR, "history")))
     out = run("@UNDO " + hist[-1].split("_")[0].lstrip("0"))
     check("undo restores a line-edit hunk", body().replace("# /" + os.path.basename(WS) + "/m.py\n", "") == BODY, out)
     print("test workspace: " + WS)

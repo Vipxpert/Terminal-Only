@@ -1,6 +1,8 @@
 # /llm_harness/tests/clone_role_test.py
 """Clone roles (docs/plan-isolation.md): in a user's clone of the harness's repository the harness keeps its memory in the harness home, commits nothing there and shows none of the owner's tracked goal and notes; a contributor's clone (origin under the pinned account, or memory of theirs on the upstream) keeps and commits it as any project does; --role overrides detection."""
 import glob, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -48,11 +50,11 @@ def main():
     subprocess.run(["git", "init", "-q", "-b", "main", seed])
     git(seed, "config", "user.email", "owner@x")
     git(seed, "config", "user.name", "owner")
-    open(os.path.join(seed, ".gitignore"), "w").write(".llm_harness/*\n!.llm_harness/goal.md\n!.llm_harness/notes.md\n")
+    open(os.path.join(seed, ".gitignore"), "w").write("{0}/*\n!{0}/goal.md\n!{0}/notes.md\n".format(MEMORY_DIR))
     git(seed, "add", "-A")
     git(seed, "commit", "-qm", "start")
     run(seed, os.path.join(base, "ownerhome"), 0, "@NOTE_ADD Owner-only note text")
-    open(os.path.join(seed, ".llm_harness", "goal.md"), "w").write("Owner goal text\n")
+    open(os.path.join(seed, MEMORY_DIR, "goal.md"), "w").write("Owner goal text\n")
     for rel, text in (("harness.py", "# stand-in\n"), ("workflow_commands.txt", "rules\n"), ("run.cmd", "rem\n"), ("run.sh", "#!/bin/sh\n"), ("knowledge/a.txt", "# tech: a\n")):
         os.makedirs(os.path.dirname(os.path.join(seed, rel)) or seed, exist_ok=True)
         open(os.path.join(seed, rel), "w").write(text)
@@ -69,7 +71,7 @@ def main():
 
     git(ws, "config", "credential.https://github.com.username", "owner")
     out = run(ws, home, 2, "@NOTE_ADD A contributor note")
-    check("origin under the pinned account makes a contributor, whose memory is committed as usual", "[MEMORY COMMITTED]" in out and "your own copy" not in out and "A contributor note" in open(os.path.join(ws, ".llm_harness", "notes.md")).read(), out)
+    check("origin under the pinned account makes a contributor, whose memory is committed as usual", "[MEMORY COMMITTED]" in out and "your own copy" not in out and "A contributor note" in open(os.path.join(ws, MEMORY_DIR, "notes.md")).read(), out)
 
     p = subprocess.run([sys.executable, HARNESS, "--role", "user", ws], env=env(home), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = run(ws, home, 3, "@GIT_STATUS")
@@ -88,7 +90,7 @@ def main():
     plain = os.path.join(base, "plain")
     subprocess.run(["git", "init", "-q", plain])
     out = run(plain, home, 6, "@NOTE_ADD An ordinary project note")
-    check("any other project keeps its memory in .llm_harness as before", os.path.isfile(os.path.join(plain, ".llm_harness", "notes.md")) and "your own copy" not in out, out)
+    check("any other project keeps its memory in .llm_harness as before", os.path.isfile(os.path.join(plain, MEMORY_DIR, "notes.md")) and "your own copy" not in out, out)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

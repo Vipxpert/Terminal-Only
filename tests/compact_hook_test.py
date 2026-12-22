@@ -1,6 +1,8 @@
 # /llm_harness/tests/compact_hook_test.py
 """Claude Code compaction hook test: SessionStart compact marks only the sessions of that host chat (another chat in the project keeps its anchor), returns the auto-shell context, and stays silent outside a Terminal-Only project."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters", "claude-code", "compact_hook.py")
@@ -31,7 +33,7 @@ def hook(cwd, sid):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-cphook-")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
     for s, h in (("alpha", "h-one"), ("beta", "h-two")):
         run(ws, s, h)
         run(ws, s, h)

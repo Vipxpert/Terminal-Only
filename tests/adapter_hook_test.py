@@ -1,6 +1,8 @@
 # /llm_harness/tests/adapter_hook_test.py
 """Adapter-hook test for llm_harness: the Claude Code UserPromptSubmit hook script, fed the hook's JSON, starts a harness turn for that host session, and the same prompt_id again does not start a second turn."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters", "claude-code", "new_turn_hook.py")
@@ -30,7 +32,7 @@ def context(out):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-hook-")
-    os.makedirs(os.path.join(ws, ".llm_harness"))
+    os.makedirs(os.path.join(ws, MEMORY_DIR))
     prompt = {"session_id": "s9", "prompt_id": "p1", "cwd": ws, "hook_event_name": "UserPromptSubmit", "prompt": "hello"}
     code, out, err = hook(prompt)
     ctx = context(out)

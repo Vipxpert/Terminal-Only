@@ -1,6 +1,8 @@
 # /llm_harness/tests/role_kernel_test.py
 """3-primitive role-set (worker, advisor, leader) and 2-scope (worker_scope, advisor_scope) kernel tests."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import subprocess
 import sys
@@ -26,7 +28,7 @@ def run(ws, session, *lines):
 
 
 def reg(ws):
-    with open(os.path.join(ws, ".llm_harness", "sessions.json"), encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), encoding="utf-8") as f:
         return json.load(f)
 
 

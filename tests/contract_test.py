@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/contract_test.py
+# /llm_harness/tests/contract_test.py
 """Contracts (owner, 2026-12-15): an advisor's '@CONTRACT [standing] <globs> | <text>' binds every session holding files under those globs without the user's y, labelled with the advisor and never as the user's; a pin must lie inside the advisor's territory, tests/<p> allowed when src/<p> is; only an advisor sets one; only its advisor, the session that opened the work or the user closes one; a delivery contract outlives its advisor and closes when the opening session ends; standing ones are capped per glob and kept in the project memory; ids are never reused."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.py")
 sys.path.insert(0, os.path.dirname(HARNESS))
@@ -64,7 +66,7 @@ def main():
     out = run(ws, "ui-dev", "@CONTRACT src/ui/** | mine")
     check("only an advisor sets a contract", "[CONTRACT REFUSED] only an advisor sets a contract, and this session holds [worker]" in out, out[:2000])
     out = run(ws, "ui-dev", "@CONTRACT_CLOSE C001")
-    check("a worker it binds cannot close it", "[CONTRACT REFUSED] C001 is ui-ba's" in out and "C001" in load(os.path.join(ws, ".llm_harness", "contracts.json")), out[:2000])
+    check("a worker it binds cannot close it", "[CONTRACT REFUSED] C001 is ui-ba's" in out and "C001" in load(os.path.join(ws, MEMORY_DIR, "contracts.json")), out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT standing src/ui/** | " + "x" * 700)
     check("a standing contract is set", "[CONTRACT SET] C002 (standing)" in out, out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT standing src/ui/** | " + "y" * 200)
@@ -75,16 +77,16 @@ def main():
     out = run(ws, "root", "@SESSION_END")
     run(ws, "root", "@LIST_DIR /src")
     out = run(ws, "ui-dev", "@CONTRACTS")
-    check("the delivery contract closes for good when the session that opened the work ends, even when a new session takes that name; the standing one stays", "CONTRACT C001" not in out and "CONTRACT C002" in out and "C001" not in load(os.path.join(ws, ".llm_harness", "contracts.json")), out[:2500])
+    check("the delivery contract closes for good when the session that opened the work ends, even when a new session takes that name; the standing one stays", "CONTRACT C001" not in out and "CONTRACT C002" in out and "C001" not in load(os.path.join(ws, MEMORY_DIR, "contracts.json")), out[:2500])
     cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--contract-close", "C002"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
     out = run(ws, "ui-dev", "@CONTRACTS", "@LIST_DIR /src")
     check("the user closes any contract", "CONTRACT CLOSED BY THE USER: C002" in cli and "no open contracts" in out, cli + out[:1500])
-    check("a closed contract's id is never given again", load(os.path.join(ws, ".llm_harness", "contracts_seq.json")).get("n") == 2, "")
+    check("a closed contract's id is never given again", load(os.path.join(ws, MEMORY_DIR, "contracts_seq.json")).get("n") == 2, "")
     ws2 = tempfile.mkdtemp(prefix="harness-contract-git-")
     subprocess.run(["git", "init", "-q", ws2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     run(ws2, "root", "@SPLIT ba as ba on src/** | x | | ba " + BRIEF)
     out = run(ws2, "ba", "@CONTRACT src/a/** | d1", "@CONTRACT standing src/b/** | s1")
-    standing, delivery = load(os.path.join(ws2, ".llm_harness", "contracts.json")), load(os.path.join(ws2, ".git", "llm_harness", "contracts.json"))
+    standing, delivery = load(os.path.join(ws2, MEMORY_DIR, "contracts.json")), load(os.path.join(ws2, ".git", "llm_harness", "contracts.json"))
     check("in git a standing contract goes in the project memory and a delivery one stays on this machine", list(standing) == ["C002"] and list(delivery) == ["C001"], [standing, delivery, out[:1500]])
     print("contracts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

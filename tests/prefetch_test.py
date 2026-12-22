@@ -1,6 +1,8 @@
 # /llm_harness/tests/prefetch_test.py
 """@PREFETCH, end to end: read-only lines sent with a @SPLIT or @UNCLAIM print nothing for the sender, run once in the first script of the chat that claims the session, and a block that would change something is refused."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -26,7 +28,7 @@ def worker_case(brief):
     sid = "11111111-2222-3333-4444-555555555555"
     home, base = tempfile.mkdtemp(prefix="harness-prefetch-home-"), os.path.realpath(tempfile.mkdtemp(prefix="harness-prefetch-swarm-"))
     proj = os.path.join(base, "proj")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     with open(os.path.join(proj, "a.txt"), "w") as f:
         f.write("WORKER-MARK\n")
     for c in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@t"], ["config", "commit.gpgsign", "false"], ["add", "-A"], ["commit", "-q", "-m", "start"]):

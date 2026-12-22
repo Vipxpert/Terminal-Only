@@ -1,6 +1,8 @@
 # /llm_harness/tests/empty_script_test.py
 """An empty script (a PowerShell here-string pasted into Git Bash) stops at once and shows the form that works in that shell."""
 import os
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import subprocess
 import sys
 import tempfile
@@ -26,7 +28,7 @@ def main():
     out, left = run({"MSYSTEM": "MINGW64"})
     check("EMPTY SCRIPT" in out and "<<'EOF'" in out and "Git Bash (MINGW64)" in out, "Git Bash gets the heredoc form")
     check("EXECUTING" not in out and "REFUSED" not in out, "an empty script runs nothing")
-    check(not [x for x in left if x != ".llm_harness"], "an empty script leaves nothing in the folder it ran in")
+    check(not [x for x in left if x != MEMORY_DIR], "an empty script leaves nothing in the folder it ran in")
     out, _ = run({"SHELL": "/bin/bash"})
     check("<<'EOF'" in out and "a POSIX shell" in out, "a POSIX shell gets the heredoc form")
     out, _ = run({})

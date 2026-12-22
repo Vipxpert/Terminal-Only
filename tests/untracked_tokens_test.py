@@ -1,6 +1,8 @@
 # /llm_harness/tests/untracked_tokens_test.py
 """Untracked-memory test for llm_harness: a git project whose only uncommitted item is an untracked .llm_harness folder holding just tokens.json keeps the git rule folded, because the token counts change on every paste and are never committed alone."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -32,8 +34,8 @@ def main():
         f.write("x\n")
     git(ws, "add", "a.txt")
     git(ws, "commit", "-q", "-m", "init")
-    os.makedirs(os.path.join(ws, ".llm_harness"))
-    with open(os.path.join(ws, ".llm_harness", "tokens.json"), "w", newline="\n") as f:
+    os.makedirs(os.path.join(ws, MEMORY_DIR))
+    with open(os.path.join(ws, MEMORY_DIR, "tokens.json"), "w", newline="\n") as f:
         f.write("{}\n")
     status = git(ws, "status", "--porcelain").stdout.decode("utf-8", "replace").strip()
     check("the scenario is real: git reports the untracked memory folder as the only change", status.startswith("??") and "a.txt" not in status, status)

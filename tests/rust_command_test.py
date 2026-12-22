@@ -1,6 +1,8 @@
 # /llm_harness/tests/rust_command_test.py
 """The harness call by the installed Rust program: '<home>/.llm_harness/bin/llm_harness(.exe) --engine' with the script piped in runs the same engine the launcher (harness.py) starts, with the same output, exit code and state files, also for non-ASCII text; the hooks name that form when the program is installed and the engine switch says rust, else the python form; the guards take exactly those two forms. Usage: python tests/rust_command_test.py [<rust target folder holding llm_harness and llm_harness_engine>]"""
 import json, os, re, shutil, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = ".exe" if os.name == "nt" else ""
@@ -45,7 +47,7 @@ INSTALLED = {"bin", "harness.py", "harness_core.py", "engine.txt", "workflow_com
 def state(base):
     """Every state file the runs wrote, by path relative to the scratch base, with its text normalized."""
     found = {}
-    for top in (os.path.join("proj", ".git", "llm_harness"), os.path.join("proj", ".llm_harness"), os.path.join("home", ".llm_harness")):
+    for top in (os.path.join("proj", ".git", "llm_harness"), os.path.join("proj", MEMORY_DIR), os.path.join("home", ".llm_harness")):
         start = os.path.join(base, top)
         for d, dirs, files in os.walk(start):
             if os.path.normcase(d) == os.path.normcase(start):
@@ -153,7 +155,7 @@ def fake_install(base, program=True, switch="rust"):
         with open(os.path.join(inst, "engine.txt"), "w", encoding="utf-8") as f:
             f.write(switch + "\n")
     proj = os.path.join(base, "proj")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     return os.path.join(inst, "harness.py"), os.path.join(inst, "bin", "llm_harness" + EXE), proj
 
 

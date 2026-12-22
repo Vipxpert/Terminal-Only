@@ -1,6 +1,8 @@
 # /llm_harness/tests/notes_scope_test.py
 """Scoped-notes test for llm_harness: a note can be aimed at particular chats or a name pattern; only those chats see it in their footers, listings show every note with its audience, and edits keep the audience unless a new one is given."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-notes-")
@@ -47,7 +49,7 @@ def main():
     run("beta | b", "@NOTE_EDIT N002 for beta | The test browser is at port 9444")
     out = footer(run("beta | b", "@GREP nothing here"))
     check("an edit can give a new audience", "pinned to this chat): The test browser is at port 9444" in out, out)
-    text = open(os.path.join(WS, ".llm_harness", "notes.md"), encoding="utf-8").read()
+    text = open(os.path.join(WS, MEMORY_DIR, "notes.md"), encoding="utf-8").read()
     check("the notes file stays plain and readable", "- [N002] [pin: beta] The test browser is at port 9444" in text and "- [N001] Every chat follows the monorepo layout" in text, text)
     run("beta | b", "@NOTE_ADD Bug: video playback freezes at a random frame")
     listing = lambda out: out.split("=== WORKSPACE NOTES")[-1].split("\n===")[0]

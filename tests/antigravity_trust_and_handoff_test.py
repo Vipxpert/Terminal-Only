@@ -3,6 +3,8 @@
 import io
 import os
 import shutil
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,7 @@ def run():
     tmp = tempfile.mkdtemp(prefix="ag_th_")
     home = os.path.join(tmp, "home")
     ws = os.path.join(tmp, "ws")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
     os.makedirs(home, exist_ok=True)
 
     old_cwd = os.getcwd()
@@ -102,7 +104,7 @@ def run():
 
         # 5. SINCE THE HANDOFF prints oneline commits inline
         git_ws = os.path.join(tmp, "gws")
-        os.makedirs(os.path.join(git_ws, ".llm_harness"), exist_ok=True)
+        os.makedirs(os.path.join(git_ws, MEMORY_DIR), exist_ok=True)
         subprocess.run(["git", "init"], cwd=git_ws, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=git_ws, check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=git_ws, check=True)

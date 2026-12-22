@@ -1,6 +1,8 @@
 # /llm_harness/tests/note_own_test.py
 """Own-note test for llm_harness: @NOTE_ADD own | <text> pins a to-do to the running chat and marks it as that chat's own; footers print it as the chat's own, never the user's, while pinned and plain notes stay the user's; @NOTE_LIST and notes.md show [own: <session>]; other chats do not see it; a plain edit keeps the mark; without a session it is refused."""
 import os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -30,7 +32,7 @@ def main():
           "(this chat's own to-do, written by the AI, not the user's): Todo: finish the alpha part" in out
           and "(the user's, pinned to this chat): Todo: the owner's pinned plan" in out
           and "(the user's): Todo: a note for every chat" in out, out)
-    with open(os.path.join(ws, ".llm_harness", "notes.md"), "r", encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "notes.md"), "r", encoding="utf-8") as f:
         stored = f.read()
     check("@NOTE_LIST and notes.md show [own: alpha]", "[own: alpha] Todo: finish the alpha part" in out and "[own: alpha] Todo: finish the alpha part" in stored and "[pin: alpha] Todo: the owner's pinned plan" in stored, (out, stored))
     other = run(ws, "@SESSION beta | beta work", "@LIST_DIR /")
@@ -38,7 +40,7 @@ def main():
     edited = run(ws, "@SESSION alpha | alpha work", "@NOTE_EDIT N001 Todo: alpha part half done")
     check("a plain edit keeps the own mark", "(this chat's own to-do, written by the AI, not the user's): Todo: alpha part half done" in edited, edited)
     lone = run(ws, "@NOTE_ADD own | Todo: nobody's")
-    with open(os.path.join(ws, ".llm_harness", "notes.md"), "r", encoding="utf-8") as f:
+    with open(os.path.join(ws, MEMORY_DIR, "notes.md"), "r", encoding="utf-8") as f:
         stored = f.read()
     check("without a session it is refused and nothing is stored", "[NOTE ERROR]" in lone and "nobody's" not in stored, (lone, stored))
     sys.exit(0 if all(RESULTS) else 1)

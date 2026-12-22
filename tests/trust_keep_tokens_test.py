@@ -1,6 +1,8 @@
 # /llm_harness/tests/trust_keep_tokens_test.py
 """Trust-keep test for llm_harness: a keep or a discard in --trust review switches back to the user's branch even when this checkout's .llm_harness/tokens.json is modified and the trusted commits changed it too (git refused that switch), and the local counts survive."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 os.environ.setdefault("LLM_HARNESS_HOME", tempfile.mkdtemp(prefix="harness-keep-home-"))
@@ -24,7 +26,7 @@ def main():
     for word, done in (("k", "KEPT:"), ("d", "DISCARDED")):
         tw = tempfile.mkdtemp(prefix="harness-keep-tokens-")
         git = lambda *a: subprocess.run(["git"] + list(a), cwd=tw, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
-        tok = os.path.join(tw, ".llm_harness", "tokens.json")
+        tok = os.path.join(tw, MEMORY_DIR, "tokens.json")
         git("init", "-q")
         git("config", "user.email", "t@example.com")
         git("config", "user.name", "t")
@@ -34,7 +36,7 @@ def main():
         with open(tok, "w") as f:
             f.write(tokens(10))
         git("add", "-A")
-        git("add", "-f", ".llm_harness/tokens.json")
+        git("add", "-f", MEMORY_DIR + "/tokens.json")
         git("commit", "-qm", "init")
         base = git("rev-parse", "--abbrev-ref", "HEAD").strip()
         subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [P: claim]\n@WORKSPACE %s\n@SESSION alpha | alpha\n@GREP line\n" % tw).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=AGENT)
@@ -44,7 +46,7 @@ def main():
             f.write(tokens(20))
         with open(os.path.join(tw, "a.txt"), "a") as f:
             f.write("trusted work\n")
-        git("add", "-f", ".llm_harness/tokens.json", "a.txt")
+        git("add", "-f", MEMORY_DIR + "/tokens.json", "a.txt")
         git("commit", "-qm", "fix: trusted work with a memory change")
         with open(tok, "w") as f:
             f.write(tokens(25))
