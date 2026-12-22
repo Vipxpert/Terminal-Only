@@ -68,7 +68,10 @@ fn footer(state: &Value) -> Result<i32, String> {
 /// The command-line program: dispatches the user's terminal commands, else runs one script from stdin. Returns the exit code.
 // Comment (workaround): Python's sys.exit(n) calls and uncaught exceptions become the returned code; an error a Rust helper reports (a state lock it could not take) is printed and gives exit 1, as Python's traceback did
 pub fn main() -> i32 {
-    match main_run() {
+    let done = main_run();
+    // Comment (order): a run that stopped on an error after its commit still owes the user the review
+    crate::engine::r2::deskopen::desk_review_flush();
+    match done {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
@@ -845,6 +848,11 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
             timed(&|| attached_read(&|a| run_probe(a), &pr));
         }
     }
+    // Comment (order): the review opened at the first commit, and the user's keep was refused because the script had not committed its shared files yet (2026-12-22): all of its commits come first, then the review, then any wait
+    ensure_merge_drivers();
+    auto_commit_memory(&p);
+    auto_commit_shared(&p, FAIL_KINDS.lock().unwrap().is_empty());
+    crate::engine::r2::deskopen::desk_review_flush();
     // Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
     wait_for_messages(&p)?;
     for a in arr(&p, "kb_adds") {
@@ -860,9 +868,6 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     for a in arr(&p, "verdict_lists") {
         list_verdicts(&py_str(&a));
     }
-    ensure_merge_drivers();
-    auto_commit_memory(&p);
-    auto_commit_shared(&p, FAIL_KINDS.lock().unwrap().is_empty());
     let sb = START_BRANCH.lock().unwrap().clone();
     let self_switched = arr(&p, "git").iter().any(|op| matches!(vget(op, "kind").as_str(), Some("branch" | "worktree")));
     if g(&MODE) == "git" && !sb.is_empty() && !self_switched {

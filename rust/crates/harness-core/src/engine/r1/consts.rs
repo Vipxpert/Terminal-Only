@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/consts.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/consts.rs
 //! harness.py L1-50: version, workspace paths, caps and the hunk marker spellings.
 
 use super::pyos::{os_path_abspath, os_path_dirname, os_path_join};
@@ -34,13 +34,49 @@ pub static GOAL_PATH: Global = LazyLock::new(|| RwLock::new(os_path_join(&[&gv(&
 // Comment (decision): the Rust program has no __file__; SELF_PATH is the running executable, and LLM_HARNESS_SELF (when set) names the file callers run instead, so workflow_commands.txt is found beside the install
 pub static SELF_PATH: LazyLock<String> = LazyLock::new(|| {
     std::env::var("LLM_HARNESS_SELF").ok().filter(|s| !s.is_empty()).map(|s| os_path_abspath(&s)).unwrap_or_else(|| {
-        std::env::current_exe().map(|p| os_path_abspath(&p.to_string_lossy())).unwrap_or_default()
+        let exe = std::env::current_exe().map(|p| os_path_abspath(&p.to_string_lossy())).unwrap_or_default();
+        installed_beside(&exe).map_or(exe, |x| x.0)
     })
 });
+
+/// The launcher and the code file of the install whose bin folder holds this program: (harness.py, harness_core.py).
+// Comment (decision): Windows Terminal starts a desk tab's engine without the launcher's LLM_HARNESS_SELF, so the tab took bin/ for the install: its code stamp never matched the chat's, every script called the tab older and could not open one (2026-12-22)
+fn installed_beside(exe: &str) -> Option<(String, String)> {
+    let bin = os_path_dirname(exe);
+    if std::path::Path::new(&bin).file_name()? != "bin" {
+        return None;
+    }
+    let dir = os_path_dirname(&bin);
+    let (launcher, core) = (os_path_join(&[&dir, "harness.py"]), os_path_join(&[&dir, "harness_core.py"]));
+    let is_file = |p: &str| std::path::Path::new(p).is_file();
+    is_file(&launcher).then(|| (launcher.clone(), if is_file(&core) { core } else { launcher }))
+}
+
+#[cfg(test)]
+#[test]
+fn an_installed_engine_names_its_launcher() {
+    let d = std::env::temp_dir().join(format!("harness-beside-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    let exe = d.join("bin").join("llm_harness_engine").to_string_lossy().into_owned();
+    assert_eq!(installed_beside(&exe), None, "no launcher beside bin");
+    let (launcher, core) = (d.join("harness.py"), d.join("harness_core.py"));
+    std::fs::write(&launcher, "").unwrap();
+    std::fs::write(&core, "").unwrap();
+    assert_eq!(installed_beside(&exe), Some((launcher.to_string_lossy().into_owned(), core.to_string_lossy().into_owned())));
+    assert_eq!(installed_beside(&d.join("debug").join("llm_harness_engine").to_string_lossy()), None, "a development build is no install");
+    let _ = std::fs::remove_dir_all(&d);
+}
 pub static SELF_DIR: LazyLock<String> = LazyLock::new(|| os_path_dirname(&SELF_PATH));
 // Comment (decision): installed, harness.py is the launcher (harness_launcher.py), which runs this code from harness_core.py in its own globals and names that file in HARNESS_CODE; SELF_PATH stays the file every caller runs, and CODE_PATH is the file holding this code, which install comparisons and the self-edit backup read
 // Comment (decision): the launcher that starts this engine sets LLM_HARNESS_CODE to the installed harness_core.py, as it hands Python HARNESS_CODE, so the install check compares the checkout's harness.py with that file and not with the launcher
-pub static CODE_PATH: LazyLock<String> = LazyLock::new(|| std::env::var("LLM_HARNESS_CODE").ok().filter(|s| !s.is_empty()).map(|s| os_path_abspath(&s)).unwrap_or_else(|| SELF_PATH.clone()));
+pub static CODE_PATH: LazyLock<String> = LazyLock::new(|| {
+    let set = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+    if let Some(s) = set("LLM_HARNESS_CODE") {
+        return os_path_abspath(&s);
+    }
+    let exe = std::env::current_exe().map(|p| os_path_abspath(&p.to_string_lossy())).unwrap_or_default();
+    installed_beside(&exe).filter(|_| set("LLM_HARNESS_SELF").is_none()).map_or_else(|| SELF_PATH.clone(), |x| x.1)
+});
 // Comment (decision): a development build runs from rust/target/<profile>/, where no workflow_commands.txt or knowledge folder sits beside it, so the run printed no standing rules and the test suites failed on that alone; up to three folders up, the first that holds workflow_commands.txt (the repository root) is taken, so a dev build reads the repository's rules as harness.py run from the repository does; an install keeps both beside the executable, which is checked first
 pub static RULES_DIR: LazyLock<String> = LazyLock::new(|| {
     let mut d = std::path::PathBuf::from(&*SELF_DIR);

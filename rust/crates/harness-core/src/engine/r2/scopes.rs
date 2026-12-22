@@ -189,6 +189,26 @@ pub fn is_shared_file(rel: &str) -> bool {
     is_shared_file_with(rel, &shared_file_patterns_from(&git_policy()))
 }
 
+/// The changed shared files whose uncommitted edits would conflict with what the upstream did to them.
+fn shared_clashes(changed: &[String]) -> Vec<String> {
+    let Some(st) = crate::engine::r1::footer_git::upstream_status() else { return vec![] };
+    let incoming: Vec<String> = vget(&st, "files").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
+    if !changed.iter().any(|c| incoming.contains(c)) {
+        return vec![];
+    }
+    // Comment (constraint): stash create only writes a commit of the working tree, so the trial merge sees the edits (and uses the merge drivers) while no branch, index or stash entry changes
+    let trial = run_git(&["stash", "create"]).1.trim().to_string();
+    if trial.is_empty() {
+        return vec![];
+    }
+    let (rc, out, _) = run_git(&["merge-tree", "--write-tree", "--name-only", &trial, &vstr(vget(&st, "up"))]);
+    if rc != 1 {
+        return vec![];
+    }
+    let hit: Vec<&str> = out.lines().skip(1).map(str::trim).take_while(|l| !l.is_empty()).collect();
+    changed.iter().filter(|c| hit.contains(&c.as_str())).cloned().collect()
+}
+
 /// Auto-commit shared project-wide files edited cleanly by this script and drop bare claims on them so other sessions are unblocked.
 pub fn auto_commit_shared(p: &Value, ops_ok: bool) {
     if g(&MODE) != "git" || !ops_ok {
@@ -218,6 +238,11 @@ pub fn auto_commit_shared(p: &Value, ops_ok: bool) {
     let branch = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
     let protected: Vec<String> = vget(&git_policy(), "protected").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
     if !blockers.is_empty() || branch == "HEAD" || protected.contains(&branch) {
+        return;
+    }
+    let clash = shared_clashes(&changed);
+    if !clash.is_empty() {
+        println!("\n  [SHARED CLASH] {} not committed: GitHub changed the same lines, so merging would conflict -> take this script's edit there back with @UNDO, and make it again after the user's review and a @GIT_PULL", clash.iter().map(|c| format!("/{c}")).collect::<Vec<_>>().join(", "));
         return;
     }
     let msg = format!("chore(shared): update {}", changed.iter().map(|c| basename(c).to_string()).collect::<Vec<_>>().join(", "));

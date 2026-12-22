@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/git_ops.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/git_ops.rs
 //! harness.py L3921 on: the project's git policy (git.json), conventional commit messages and run_git_ops (@GIT_COMMIT, @GIT_FOLD).
 
 use super::consts::*;
@@ -6,7 +6,7 @@ use super::git::{git_blockers, run_git, COMMIT_TYPES, MEMORY_FILES};
 use super::io::{load_json, safe_rel};
 use super::payload::truthy;
 use super::pyos::{os_path_isfile, os_path_join, py_splitlines};
-use super::stubs::{agent_mode, chat_link, checkpoint_commit_refusal, commit_check_problem, desk_proxy_call, desk_proxy_ready, desk_queue_review, desk_recommend, foreign_uncommitted, print, session_branch_mismatch, sessions_path, trusted, COMMIT_RECOMMEND, CURRENT_SESSION};
+use super::stubs::{agent_mode, chat_link, checkpoint_commit_refusal, commit_check_problem, desk_proxy_call, desk_proxy_ready, desk_recommend, foreign_uncommitted, print, session_branch_mismatch, sessions_path, trusted, COMMIT_RECOMMEND, CURRENT_SESSION};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -268,7 +268,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             if let Some((p, a)) = COMMIT_RECOMMEND.lock().unwrap().clone() {
                 desk_recommend(&p, &a);
             }
-            desk_queue_review();
+            crate::engine::r2::deskopen::desk_review_due();
         }
         if let Some(k) = KIND.captures(&msg) {
             let all_tests = paths.iter().all(|p| {

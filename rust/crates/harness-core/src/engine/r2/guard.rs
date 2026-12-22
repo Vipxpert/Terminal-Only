@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/guard.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/guard.rs
 // harness.py 8956-9169: [UNBLOCKED] notices, commit placement, the edit guard (guard_ops), unsettled clashes and the @RUN scope watch.
 
 use super::pyutil::*;
@@ -131,6 +131,16 @@ pub fn incoming_files() -> HashSet<String> {
     }
 }
 
+/// Whether an edit to a shared file may go ahead though the upstream changed that file too: on a trust checkpoint that holds commits, which cannot pull until the user reviews it.
+// Comment (decision): one upstream line in the tree file stopped a trusted chat's tree entries until the user came back (2026-12-22); two chats' entries in a shared file mostly merge by themselves, and auto_commit_shared keeps back the ones that would not
+fn shared_edit_ok(rel: &str) -> bool {
+    if !is_shared_file(rel) {
+        return false;
+    }
+    let base = crate::engine::r1::footer_git::checkpoint_upstream().0.map(|c| vstr(vget(&c, "base_sha"))).unwrap_or_default();
+    !base.is_empty() && !run_git(&["log", "-1", "--format=%h", &format!("{base}..HEAD")]).1.trim().is_empty()
+}
+
 /// Whether a delete may remove rel without this chat claiming it: an existing plain file that git does not track in a git project.
 pub fn stray_file(op: &Value, rel: &str) -> bool {
     // Comment (decision): a chat had to remove its own leftover result file with a raw rm (gone for good) because @DELETE_FILE, which keeps an undo copy, asked for a claim on a file no one owns
@@ -174,7 +184,7 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
         }
         for path in &paths {
             let hit = norm_v(path);
-            if !hit.is_empty() && incoming.contains(&hit) {
+            if !hit.is_empty() && incoming.contains(&hit) && !shared_edit_ok(&hit) {
                 p["ops"][i]["blocked"] = json!(format!("GitHub has newer changes to /{hit}: bring them in first with @GIT_PULL (@GIT_PULL merge when diverged), resolve any conflict, then resend"));
                 break;
             }

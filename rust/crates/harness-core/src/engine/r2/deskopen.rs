@@ -43,6 +43,20 @@ fn self_exe() -> String {
     std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+static REVIEW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This script committed trusted work: its review is queued by desk_review_flush, once the script has made its last commit.
+pub fn desk_review_due() {
+    REVIEW_DUE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Queue the review this script's commits asked for, if any.
+pub fn desk_review_flush() {
+    if REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        desk_queue_review();
+    }
+}
+
 /// After a trusted chat's commit: '--trust review' waits in its desk tab, queued once, with no wait.
 pub fn desk_queue_review() -> Option<Value> {
     // Comment (decision): trusted chats asked the owner before each commit, as the git rule says for every chat, and the owner wanted them to commit and leave a review for later (2026-12-11); the harness queues it, so no chat has to remember
