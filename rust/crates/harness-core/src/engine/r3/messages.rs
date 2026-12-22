@@ -322,6 +322,7 @@ fn move_queued_at(msgs_path: &str, here: &str, me: &str, to_ws: &str) -> Vec<(St
             r["state"] = json!("delivered");
             r["note"] = json!(format!("moved to {pm} in {to_ws}"));
             r["moved_to"] = json!(pm);
+            r["moved_ws"] = json!(to_ws);
             r["time"] = json!(now());
             moved.push((mid, pm));
         }
@@ -369,12 +370,23 @@ pub fn auto_redirect(me: &str) {
         return;
     }
     let Ok(_lock) = state_lock("auto_redirect") else { return };
-    let host_id = vtext(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), me), "host_session_id"));
+    let mut own = load_json(Path::new(&sessions_path()), json!({}));
+    let host_id = vtext(vget(vget(&own, me), "host_session_id"));
     // Comment (decision): the leader's brief (2026-12-22): only the same host chat under the same session name is the same chat; a manual chat has no host id, so it sets its redirect by hand with @MSG_REDIRECT
     if host_id.is_empty() {
         return;
     }
     let here = abspath(&cwd());
+    // Comment (invariant): a chat that went into a worktree and came back reads this folder's bus messages only, so the automatic redirect away from here ends when it runs here again; one set by hand stays until @MSG_REDIRECT off
+    let gone_to = vtext(vget(vget(&own, me), "mail_to"));
+    if !gone_to.is_empty() && truthy(vget(vget(&own, me), "mail_to_auto")) {
+        if let Some(o) = own[me].as_object_mut() {
+            o.remove("mail_to");
+            o.remove("mail_to_auto");
+        }
+        let _ = save_json(Path::new(&sessions_path()), &own);
+        println!("\n  [REDIRECT AUTO] this chat runs {me} here again, so messages sent to {me} from this folder stay here instead of going to {gone_to}");
+    }
     for (folder, state) in sibs {
         let sp = join(&[&state, "sessions.json"]);
         if !isfile(&sp) {
@@ -387,6 +399,7 @@ pub fn auto_redirect(me: &str) {
         }
         if let Some(o) = reg[me].as_object_mut() {
             o.insert("mail_to".into(), json!(here));
+            o.insert("mail_to_auto".into(), json!(true));
             o.remove("mail_to_off");
         }
         let _ = save_json(Path::new(&sp), &reg);
@@ -421,6 +434,7 @@ pub fn set_mail_to(reg: &mut Value, me: &str, target: &str) -> String {
     if let Some(o) = reg.get_mut(me).and_then(|r| r.as_object_mut()) {
         o.insert("mail_to".into(), json!(abspath(target)));
         o.remove("mail_to_off");
+        o.remove("mail_to_auto");
     }
     let _ = save_json(Path::new(&sessions_path()), reg);
     let moved = move_queued_messages(me, target);
