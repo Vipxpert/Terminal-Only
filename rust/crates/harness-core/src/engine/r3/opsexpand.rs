@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/opsexpand.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/opsexpand.rs
 // harness.py 17546-17798: pruning emptied folders, expanding folder @RENAME / @DELETE_FILE and @TEXT_REPLACE into per-file ops, @SIDE and read-only checks, @REDO, the saved runs, the state and goal, and the GOAL footer lines.
 
 use super::stubs::*;
@@ -292,7 +292,7 @@ fn changes(p: &Value) -> bool {
     let peer = vtext(vget(p, "peer"));
     let role = vget(p, "role");
     t("ops") || t("notes") || t("goal") || t("git") || t("undo") || t("git_init") || !vget(p, "scope").is_null() || t("scope_end") || t("session_end") || t("msgs") || t("brake_ack") || t("verdicts") || t("campaigns")
-        || (!peer.is_empty() && peer.to_lowercase() != "list") || t("steward") || t("takeover") || t("borrow") || t("reclaim") || t("unclaim") || !(role.is_null() || *role == "list") || t("milestone")
+        || (!peer.is_empty() && peer.to_lowercase() != "list") || t("steward") || t("takeover") || t("release") || t("borrow") || t("reclaim") || t("unclaim") || !(role.is_null() || *role == "list") || t("milestone")
 }
 
 /// A @SIDE script may only read, search and @RUN: no file, note, goal, git or undo actions.

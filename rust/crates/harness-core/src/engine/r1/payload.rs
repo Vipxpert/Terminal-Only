@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
-    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
+    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
 );
@@ -580,6 +580,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "TAKEOVER" => {
                 p.insert("takeover".into(), json!(arg));
             }
+            "RELEASE" => {
+                p.insert("release".into(), json!(arg));
+            }
             "BORROW" => {
                 p.insert("borrow".into(), json!(arg));
             }
@@ -794,7 +797,7 @@ mod tests {
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "");
                     }
                 }
             }

@@ -614,6 +614,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     }
     if t(&p, "steward") { steward_directive(&p); }
     if t(&p, "takeover") { takeover_directive(&p)?; }
+    if t(&p, "release") { release_directive(&p)?; }
     if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
     if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }

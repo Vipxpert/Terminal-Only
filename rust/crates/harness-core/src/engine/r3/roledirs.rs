@@ -214,6 +214,62 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove a session record from sessions.json and wake any sessions waiting on its scope. Returns Some(freed_paths) if found.
+pub fn release_session_record(sess: &str) -> Result<Option<Vec<String>>, String> {
+    let _lock = state_lock("release_session_record")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if reg.get(sess).is_none() {
+        return Ok(None);
+    }
+    let freed = strs(vget(vget(&reg[sess], "scope"), "paths"));
+    reg.as_object_mut().unwrap().remove(sess);
+    wake_waiters(&mut reg, sess, &freed);
+    remove_portable_session(sess);
+    let _ = save_json(Path::new(&sessions_path()), &reg);
+    log_event(json!({"session": sess, "kind": "session released by the user"}));
+    Ok(Some(freed))
+}
+
+/// @RELEASE <session>: ask the user to release a dead or stale session and free its scope (manual terminal confirmation; auto-shell uses @DESK --release <session>, N015/N031).
+pub fn release_directive(p: &Value) -> Result<(), String> {
+    let target = clean(&vtext(vget(p, "release")));
+    let me = vtext(vget(p, "session"));
+    if truthy(vget(p, "side")) || truthy(vget(p, "repeatable")) || me.is_empty() {
+        crate::engine::common::print("  [RELEASE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
+        return Ok(());
+    }
+    if target == me {
+        crate::engine::common::print("  [RELEASE REFUSED] to end your own session use @SESSION_END (or @SCOPE_END to free only your scope). Nothing changed.");
+        return Ok(());
+    }
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    if target.is_empty() || reg.get(&target).is_none() {
+        let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
+        names.sort();
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] expected @RELEASE <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+        return Ok(());
+    }
+    // Comment (decision): N031 dual auto-shell + manual parity: in auto-shell route through @DESK --release <session> instead of failing silently on non-TTY stdin
+    if agent_mode() {
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] auto-shell cannot release another session directly -> send '@DESK --release {target}' in a script so it opens in the user's desk tab for one y. Nothing changed."));
+        return Ok(());
+    }
+    let when = ago_text(py_float(vget(&reg[&target], "last_active")));
+    let paths = strs(vget(vget(&reg[&target], "scope"), "paths"));
+    let scope_desc = if paths.is_empty() { "no active scope".to_string() } else { format!("scope: {}", paths.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) };
+    let Some(ans) = ask_console(&format!("\nSession {me} asks to release session {target} ({scope_desc}; {target} was last active {when}).\n  What this is: releasing ends {target} and frees every file it holds so blocked chats can proceed; use it when that chat is finished or its lock is stale.\nPress Enter to release {target}, or type n to leave it as it is: "), true) else {
+        crate::engine::common::print(&format!("  [RELEASE NOT DONE] it needs you at a terminal to answer. Nothing changed; run: --release {target}"));
+        return Ok(());
+    };
+    if yes(&ans) {
+        let _ = release_session_record(&target)?;
+        crate::engine::common::print(&format!("  [RELEASED] session {target} ended and its scope freed (your answer at the terminal)"));
+    } else {
+        crate::engine::common::print(&format!("  [RELEASE NOT DONE] you answered no; {target} keeps its scope"));
+    }
+    Ok(())
+}
+
 /// @STEWARD [on | off]: the AI asks to switch the opt-in backlog-and-review rule; only the user's answer at the terminal changes it.
 pub fn steward_directive(p: &Value) {
     let word = vtext(vget(p, "steward")).to_lowercase();
@@ -276,5 +332,20 @@ mod tests {
         let out = pop_capture();
         assert!(out.contains("[STEWARD REFUSED] expected @STEWARD on"));
         assert_eq!(clean(" x y "), "x-y");
+
+        push_capture();
+        release_directive(&json!({"release": "old", "session": "me", "side": true})).unwrap();
+        let r1 = pop_capture();
+        assert!(r1.contains("[RELEASE REFUSED] it needs a numbered script"));
+
+        push_capture();
+        release_directive(&json!({"release": "me", "session": "me"})).unwrap();
+        let r2 = pop_capture();
+        assert!(r2.contains("[RELEASE REFUSED] to end your own session use @SESSION_END"));
+
+        push_capture();
+        release_directive(&json!({"release": "no-such-session-xyz", "session": "me"})).unwrap();
+        let r3 = pop_capture();
+        assert!(r3.contains("[RELEASE REFUSED] expected @RELEASE <another session>"));
     }
 }
