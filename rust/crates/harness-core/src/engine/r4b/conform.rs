@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/conform.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/conform.rs
 // harness.py 25644-25843: the swarm hosts' headless forms and the conformance check of their guard, the user's terminal help, and the replies to an empty or non-script input.
 
 use super::stubs::*;
@@ -284,7 +284,10 @@ pub fn empty_script_help() {
     if bash_like_shell() {
         let msys = env("MSYSTEM").filter(|s| !s.is_empty());
         println!("  This terminal is {}, where a PowerShell here-string (@'...'@ | python ...) never reaches python. Paste the script in this form instead:", match msys { Some(m) => format!("Git Bash ({m})"), None => "a POSIX shell".into() });
-        println!("    python '{me}' <<'EOF'");
+        match crate::engine::r2::delegate::rust_program(&me) {
+            Some(exe) => println!("    '{exe}' --engine <<'EOF'"),
+            None => println!("    python '{me}' <<'EOF'"),
+        }
         println!("    @SCRIPT [...]");
         println!("    ...the script's lines...");
         println!("    EOF");
@@ -294,7 +297,7 @@ pub fn empty_script_help() {
         println!("    @'");
         println!("    @SCRIPT [...]");
         println!("    ...the script's lines...");
-        println!("    '@ | python '{me}'");
+        println!("    '@ | {}", crate::engine::r2::delegate::harness_runner(&me));
     }
 }
 
