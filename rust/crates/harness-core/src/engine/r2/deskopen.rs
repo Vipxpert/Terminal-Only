@@ -211,8 +211,11 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
     // Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
     name_session(p);
     let ws = cwd();
+    // Comment (order): verify/open the desk tab BEFORE writing a fresh queue item; queuing first let an older-stamp tab grab and execute the script during desk_open()'s restart wait, after which desk_open() timed out and desk_send() returned false (emitting a false '[REFUSED] ... Nothing was run')
+    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+        return false;
+    }
     let existing = desk_queued_same(&session, &desk_script(raw_txt, &ws, &session));
-    let fresh = existing.is_none();
     let item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
@@ -228,12 +231,6 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
             i
         }
     };
-    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
-        if fresh {
-            let _ = std::fs::remove_file(desk_item_path(&item));
-        }
-        return false;
-    }
     print(&format!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session));
     // Comment (decision): owner 2026-12-22: 90s timed out before slow answers or Docker builds finished and dropped auto-wakeup; default to 900s (15 min), still overridable via LLM_HARNESS_DESK_WAIT
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
@@ -380,5 +377,14 @@ mod tests {
         assert!(busy.contains("older harness") && busy.contains("busy with item-1 (run)"));
         let stuck = stale_desk_message("s1", "old-stamp", "new-stamp", None);
         assert!(stuck.contains("older harness") && stuck.contains("old-stamp != new-stamp"));
+    }
+
+    #[test]
+    fn desk_send_opens_tab_before_queuing() {
+        let src = include_str!("deskopen.rs");
+        let body = src.split("pub fn desk_send(").nth(1).expect("desk_send defined");
+        let open_pos = body.find("desk_open(&session, &ws)").expect("desk_open call");
+        let queue_pos = body.find("desk_queue(&session, raw_txt, &ws)").expect("desk_queue call");
+        assert!(open_pos < queue_pos, "desk_open must run before desk_queue so an older tab cannot pick up a refused item");
     }
 }
