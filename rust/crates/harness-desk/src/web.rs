@@ -152,6 +152,10 @@ pub struct TeamMember {
     pub mode: String,
     #[serde(default)]
     pub reuse_session: Option<String>,
+    /// The engine's other member fields (why, skills, prefetch...), kept as they are.
+    // Comment (invariant): the engine compares what the owner was shown with what is approved, so a page save must hand back every field it does not edit.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_team_role() -> String {
@@ -180,6 +184,9 @@ pub struct TeamProposal {
     pub created_at: u64,
     #[serde(default)]
     pub members: Vec<TeamMember>,
+    /// The engine's other proposal fields (candidates...), passed to the page and kept on a save.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_team_id() -> String {
@@ -2026,6 +2033,7 @@ pub fn parse_team_member_line(line: &str) -> Result<TeamMember, String> {
         host,
         mode,
         reuse_session,
+        extra: Default::default(),
     })
 }
 
@@ -4942,6 +4950,33 @@ mod tests {
     }
 
     #[test]
+    fn a_page_save_keeps_the_engines_member_and_proposal_fields() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-team-keep-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let member = serde_json::json!({"name": "page-ui", "role": "UI developer", "aim": "Cards", "paths": ["a.rs"], "host": "claude-code", "mode": "new",
+            "why": "no free candidate shares a.rs", "skills": ["web-ui"], "prefetch": ["@PROBE /a.rs | Lines | all"]});
+        let cand = serde_json::json!({"session": "old", "also": [], "app": "claude-code", "kind": "manual", "machine": "", "wake": "owner", "usable": false, "busy": null, "aim": "x", "files": ["a.rs"], "closed_worker": true, "idle_hours": 3.5});
+        let rec = serde_json::json!({"proposals": {"t1": {"id": "t1", "mode": "team", "status": "proposed", "leader": "lead", "request": "Do it", "created_at": 5.5, "members": [member], "candidates": [cand.clone()]}}});
+        fs::write(team_proposal_path(&dir), rec.to_string()).unwrap();
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!(p.extra["candidates"][0], cand, "the page receives the candidates");
+        assert_eq!(p.members[0].extra["skills"], serde_json::json!(["web-ui"]));
+        p.members[0].aim = "Cards, edited".to_string();
+        save_team_proposal(&dir, p).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&fs::read_to_string(team_proposal_path(&dir)).unwrap()).unwrap();
+        let saved = &after["proposals"]["t1"];
+        assert_eq!(saved["members"][0]["aim"], "Cards, edited");
+        assert_eq!(saved["members"][0]["why"], "no free candidate shares a.rs");
+        assert_eq!(saved["members"][0]["prefetch"], serde_json::json!(["@PROBE /a.rs | Lines | all"]));
+        assert_eq!(saved["members"][0]["skills"], serde_json::json!(["web-ui"]));
+        assert_eq!(saved["members"][0]["paths"], serde_json::json!(["a.rs"]));
+        assert_eq!(saved["candidates"][0], cand);
+        assert_eq!(saved["status"], "proposed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn team_preview_cards_take_tree_slots_clear_of_real_cards() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-layout-{nanos}"));
@@ -4962,6 +4997,7 @@ mod tests {
             host: "claude-code".to_string(),
             mode: mode.to_string(),
             reuse_session: reuse.map(str::to_string),
+            extra: Default::default(),
         };
         let prop = TeamProposal {
             id: "team-layout".to_string(),
@@ -4969,6 +5005,7 @@ mod tests {
             note: String::new(),
             status: "pending".to_string(),
             created_at: 0,
+            extra: Default::default(),
             members: vec![member("fresh", "new", None), member("idle-chat", "reuse", Some("idle-chat")), member("fresh-2", "new", None)],
         };
         save_team_proposal(&dir, prop).unwrap();
@@ -5029,6 +5066,7 @@ mod tests {
             note: "Port remaining modules".to_string(),
             status: "pending".to_string(),
             created_at: 0,
+            extra: Default::default(),
             members: vec![
                 TeamMember {
                     name: "port-r3".to_string(),
@@ -5037,7 +5075,7 @@ mod tests {
                     files: vec!["rust/crates/harness-desk/src/terminal.rs".to_string()],
                     host: "claude-code".to_string(),
                     mode: "new".to_string(),
-                    reuse_session: None,
+                    reuse_session: None, extra: Default::default(),
                 },
                 TeamMember {
                     name: "qa-rev".to_string(),
@@ -5046,7 +5084,7 @@ mod tests {
                     files: vec!["tests/**".to_string()],
                     host: "manual".to_string(),
                     mode: "reuse".to_string(),
-                    reuse_session: Some("idle-chat".to_string()),
+                    reuse_session: Some("idle-chat".to_string()), extra: Default::default(),
                 },
             ],
         };

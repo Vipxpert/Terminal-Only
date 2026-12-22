@@ -1691,7 +1691,7 @@ document.addEventListener('click',function(e){
   var nmT=(document.getElementById('tmName').value||'').trim(),mdT=document.getElementById('tmMode').value||'new',rsT=document.getElementById('tmReuse').value||'';
   if(mdT==='reuse'&&!nmT&&rsT)nmT=rsT;
   if(!nmT){showToast('Member name is required',true);return;}
-  var mem={name:nmT,role:document.getElementById('tmRole').value||'worker',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null};
+  var mem=Object.assign({},(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])||{},{name:nmT,role:document.getElementById('tmRole').value||'worker',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null});
   if(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])tpCur.members[SEL_TEAM_IDX]=mem;else tpCur.members.push(mem);
   apiCall('POST','/api/team/save',tpCur).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Updated team preview ('+tpCur.members.length+' member(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
