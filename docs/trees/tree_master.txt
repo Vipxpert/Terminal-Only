@@ -1113,6 +1113,7 @@
                     ├── resolve_hook_workspace() (L310-L332)
                     ├── install_host_hooks() (L294-L344)
                     ├── is_llm_harness_hook_command() (L411-L420)
+                    ├── hook_item_is_llm_harness() (L424-L439)
                     ├── is_llm_harness_hook_entry() (L422-L439)
                     ├── merge_dedup_claude_hooks() (L443-L479)
                     └── tests() (L100-L133)
