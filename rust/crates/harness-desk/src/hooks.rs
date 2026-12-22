@@ -410,7 +410,9 @@ pub fn install_host_hooks(
 
 fn is_llm_harness_hook_command(cmd: &str) -> bool {
     let low = cmd.replace('\\', "/").to_ascii_lowercase();
-    low.contains("pretooluse_hook.py")
+    low.contains("auto_shell_hook.cmd")
+        || low.contains("auto_shell_hook.sh")
+        || low.contains("pretooluse_hook.py")
         || low.contains("sessionstart_hook.py")
         || low.contains("userpromptsubmit_hook.py")
         || low.contains("--hook-pretool")
@@ -419,19 +421,29 @@ fn is_llm_harness_hook_command(cmd: &str) -> bool {
         || low.contains("llm_harness")
 }
 
-fn is_llm_harness_hook_entry(entry: &Value) -> bool {
-    if let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) {
-        if is_llm_harness_hook_command(cmd) {
+fn hook_item_is_llm_harness(h: &Value) -> bool {
+    if h.get("command")
+        .and_then(|v| v.as_str())
+        .map(is_llm_harness_hook_command)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    // Comment (decision): legacy Windows Claude Code hooks use `"command": "cmd"` with `auto_shell_hook.cmd` inside `"args"`
+    if let Some(args) = h.get("args").and_then(|v| v.as_array()) {
+        if args.iter().any(|a| a.as_str().map(is_llm_harness_hook_command).unwrap_or(false)) {
             return true;
         }
     }
+    false
+}
+
+fn is_llm_harness_hook_entry(entry: &Value) -> bool {
+    if hook_item_is_llm_harness(entry) {
+        return true;
+    }
     if let Some(arr) = entry.get("hooks").and_then(|v| v.as_array()) {
-        if arr.iter().any(|h| {
-            h.get("command")
-                .and_then(|v| v.as_str())
-                .map(is_llm_harness_hook_command)
-                .unwrap_or(false)
-        }) {
+        if arr.iter().any(hook_item_is_llm_harness) {
             return true;
         }
     }
@@ -658,7 +670,10 @@ mod tests {
                     {"hooks": [{"type": "command", "command": "python C:/Users/Admin/.llm_harness/harness.py --new-turn claude-code"}]}
                 ],
                 "SessionStart": [
-                    {"hooks": [{"type": "command", "command": "python C:/Users/Admin/.llm_harness/sessionstart_hook.py"}]}
+                    {"matcher": "compact", "hooks": [{"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", "C:\\Users\\Admin\\.llm_harness\\auto_shell_hook.cmd", "compact"]}]}
+                ],
+                "Stop": [
+                    {"hooks": [{"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", "C:\\Users\\Admin\\.llm_harness\\auto_shell_hook.cmd", "stop"]}]}
                 ],
                 "Notification": [
                     {"hooks": [{"type": "command", "command": "notify-send done"}]}
@@ -676,6 +691,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         let hooks = saved["hooks"].as_object().unwrap();
         assert!(!hooks.contains_key("SessionStart"), "stale SessionStart hook should be removed");
+        assert!(!hooks.contains_key("Stop"), "stale Stop auto_shell_hook.cmd should be removed");
         assert!(hooks.contains_key("Notification"), "non-harness user hook should be preserved");
         let pre = hooks["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2, "expected user custom hook + 1 native PreToolUse hook, got {pre:?}");
