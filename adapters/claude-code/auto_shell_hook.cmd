@@ -13,6 +13,8 @@ set "DIR=%CD%"
 :walk
 if exist "%DIR%\.llm_harness\harness.py" goto :up
 if /i "%DIR%"=="%USERPROFILE%" goto :up
+rem Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
+if exist "%DIR%\.terminal-only\" goto :hand
 if exist "%DIR%\.llm_harness\" goto :hand
 if exist "%DIR%\.git\llm_harness\" goto :hand
 :up

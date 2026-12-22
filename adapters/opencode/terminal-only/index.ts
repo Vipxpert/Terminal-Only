@@ -68,12 +68,17 @@ function gitState(cur: string): boolean {
   }
 }
 
-// Comment (decision): the same rule as the Claude Code adapter: the nearest folder with .llm_harness/ (not the install folder, which holds harness.py) or the harness's git state (gitState), never the home folder
+// Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
+const MEMORY_DIRS = [".terminal-only", ".llm_harness"];
+
+// Comment (decision): the same rule as the Claude Code adapter: the nearest folder with a memory folder under either name (not the install folder, which holds harness.py) or the harness's git state (gitState), never the home folder
 function harnessRoot(start: string): string | null {
   let cur = path.resolve(start);
   while (true) {
-    const mem = path.join(cur, ".llm_harness");
-    const isMem = fs.existsSync(mem) && fs.statSync(mem).isDirectory() && !fs.existsSync(path.join(mem, "harness.py"));
+    const isMem = MEMORY_DIRS.some((n) => {
+      const mem = path.join(cur, n);
+      return fs.existsSync(mem) && fs.statSync(mem).isDirectory() && !fs.existsSync(path.join(mem, "harness.py"));
+    });
     const isState = gitState(cur);
     if ((isMem || isState) && cur.toLowerCase() !== HOME) return cur;
     const parent = path.dirname(cur);

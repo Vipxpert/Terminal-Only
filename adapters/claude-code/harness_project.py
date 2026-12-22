@@ -2,6 +2,9 @@
 """Finds the Terminal-Only project a folder belongs to: the nearest folder at or above it that has the project's memory (.llm_harness/) or the harness's machine state (.git/llm_harness/). The harness's own install folder (~/.llm_harness, which holds harness.py) and the home folder itself never count, so a project that merely sits under the home folder is not mistaken for one."""
 import os
 
+# Comment (invariant): the two names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them; the hooks run without the Rust program, so they keep this copy, and tests/memory_dir_names_test.py keeps it in step
+MEMORY_DIRS = (".terminal-only", ".llm_harness")
+
 
 def git_state(cur):
     """Whether the folder's git repository holds the harness's state: .git/llm_harness, or in a git worktree, where .git is a file naming the worktree's git folder, that folder's llm_harness or the main repository's."""
@@ -34,8 +37,7 @@ def harness_root(start):
         return None
     home = os.path.normcase(os.path.abspath(os.path.expanduser("~")))
     while True:
-        marker = os.path.join(cur, ".llm_harness")
-        memory = os.path.isdir(marker) and not os.path.isfile(os.path.join(marker, "harness.py"))
+        memory = any(os.path.isdir(os.path.join(cur, n)) and not os.path.isfile(os.path.join(cur, n, "harness.py")) for n in MEMORY_DIRS)
         state = git_state(cur)
         if (memory or state) and os.path.normcase(cur) != home:
             return cur
