@@ -4,6 +4,9 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-22: gap (audit of code beside the engine): when a scope claim or an edit is refused because another chat holds the file, the native runner (native.rs, CONFLICT NOTICE) messages the holder by itself; in the engine the blocked chat has to send @SCOPE_REQUEST. Port the notice before that runner is removed. The audit compared directives, printed status tags, both writers of shared files, harness.py (unchanged since the port) and unmerged branches; it did not compare every line of behaviour of the directives both have.
+- 2026-12-22: question (owner): the `.llm_harness` -> `.terminal-only` rename exists only as unused code (harness-core storage.rs): finish it in the engine, or drop it.
+
 - 2026-12-22: idea (owner, after @PREFETCH was built only in the unused native runner and the page fix was committed but not seen): one command that answers "where is this change?" for a feature, file or commit, each step with its proof: written in which code (and whether chats run that code), in which worktree and branch, committed, pushed, merged into main, installed, and loaded by the program now running. The first step that fails is the answer. Today the pieces are apart: INSTALL STALE, UNPUSHED (only after a day), PARKED, UNFINISHED WORK, one_engine_test.py; nothing covers a running page older than the install, or work that exists on one machine only (messages, scopes, worktrees and uncommitted files are not in git). Name and shape are open.
 
 - 2026-12-22: gap (trust in a review): `--trust review` answered c or p switches the leader's trust off and on again, and a swarm worker that edits in between is refused and stops; keep the workers' trust through the switch when the answer goes on trusting, or have the worker's refusal say to try again.
