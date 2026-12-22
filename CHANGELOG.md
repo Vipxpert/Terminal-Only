@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(context): `@MORE runs` lists a chat's finished runs and `@MORE S-<n>` prints what one printed, in parts when it is long, so a run the host moved to the background is read instead of run again
+
 - fix(desk): session tree: card positions set by hand are kept per project across closing the page, restarts and a new port; My layout and Earlier bring them back after a preset; the clicked card stays in front
 - feat(desk): session tree: team preview cards take normal tree slots, show NEW or REUSE and draw a labelled reuse arrow; session cards show app, auto-shell or manual, machine, knowledge tags, job and skills
 - feat(desk): the page's right sidebar can be resized by dragging its left edge; the width is kept, and a double-click resets it
