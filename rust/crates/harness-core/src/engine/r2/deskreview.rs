@@ -284,6 +284,10 @@ pub fn desk_recommend(p: &Value, args: &str) -> bool {
         return false;
     }
     save_recommendation(&trust_key(), &branch, &key, &why, &vtext(vget(p, "session")), &head);
+    // Comment (invariant): the line below tells the chat the review shows its words, so the review is opened when none waits
+    // Comment (order): a script that only recommends ends before the run sets its session, and the review's tab is named after it
+    crate::engine::r1::stubs::CURRENT_SESSION.lock().unwrap().get_or_insert_with(|| vtext(vget(p, "session")));
+    super::deskopen::desk_review_due();
     print(&format!("  [RECOMMENDED] the review of {} now shows '{}' as your recommendation{}; the user still chooses", branch, key, if why.is_empty() { String::new() } else { format!(": {why}") }));
     true
 }

@@ -631,6 +631,10 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     if rc == 0 {
         print(&format!("  [MERGED] merged {} into {}", reference, here));
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
+        // Comment (invariant): a merge puts work on the checkpoint just as a commit does, so it opens the review too; a leader that only merged its workers left the user waiting for a review that never came (2026-12-22)
+        if super::stubs::trusted() && super::stubs::agent_mode() {
+            crate::engine::r2::deskopen::desk_review_due();
+        }
         if !tokens_note.is_empty() {
             print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
         }
