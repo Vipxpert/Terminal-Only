@@ -267,7 +267,10 @@ pub fn desk_needs_console(cmd: &str) -> bool {
 /// Queue a script for the chat's desk tab, or find the same one already waiting, and make sure the tab is open. -> the item, or None when no tab could open.
 pub fn desk_put(session: &str, raw: &str, ws: &str, extra: Option<&Value>) -> Option<Value> {
     let existing = desk_queued_same(session, &desk_script(raw, ws, ""));
-    let fresh = existing.is_none();
+    // Comment (order): verify/open the desk tab before queuing a fresh item so an older-stamp tab cannot grab it during desk_open()'s restart wait
+    if !desk_open(session, ws).map(|v| truthy(&v)).unwrap_or(false) {
+        return None;
+    }
     let item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
@@ -284,12 +287,6 @@ pub fn desk_put(session: &str, raw: &str, ws: &str, extra: Option<&Value>) -> Op
             i
         }
     };
-    if !desk_open(session, ws).map(|v| truthy(&v)).unwrap_or(false) {
-        if fresh {
-            let _ = std::fs::remove_file(desk_item_path(&item));
-        }
-        return None;
-    }
     Some(item)
 }
 

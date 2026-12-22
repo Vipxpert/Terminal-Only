@@ -63,10 +63,19 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
 .tree-head{padding:10px 22px;background:#fff;border-bottom:1px solid var(--hair);display:flex;flex-direction:column;gap:0;flex:none}
 #view-sessions.head-col .tree-head{display:none}
 .head-expand-pill{display:none;position:absolute;top:12px;left:12px;z-index:22;align-items:center;gap:6px;padding:4px 10px;border-radius:9px;background:rgba(255,255,255,.94);border:1px solid var(--hair);box-shadow:0 4px 12px rgba(24,24,27,.08);backdrop-filter:blur(8px);font:600 12px var(--font-sans);color:var(--ink-strong);cursor:pointer}#view-sessions.head-col .head-expand-pill{display:inline-flex}.head-expand-pill:hover{border-color:#a1a1aa;background:#fff}
-.tree-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tree-bar h1{font:700 18px var(--font-display);letter-spacing:-0.02em}.hint{margin-left:auto;font-size:11.5px;color:var(--ink-faint)}
-.tree-extra-wrap{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .22s var(--ease-spring),opacity .18s ease}.tree-head.filt-col .tree-extra-wrap{grid-template-rows:0fr;opacity:0}.tree-extra-in{overflow:hidden;min-height:0;display:flex;flex-direction:column;gap:8px;padding-top:8px}.tree-head.filt-col .tree-extra-in{padding-top:0}
+.tree-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tree-bar h1{font:700 18px var(--font-display);letter-spacing:-0.02em;margin:0}.hint{margin-left:auto;font-size:11.5px;color:var(--ink-faint)}
+.tree-title-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;background:transparent;padding:2px 7px 2px 3px;margin-left:-4px;border-radius:8px;color:var(--ink-strong);cursor:pointer;transition:background-color .14s ease,border-color .14s ease}.tree-title-btn:hover{background:var(--bg-subtle);border-color:var(--hair)}.tree-title-btn .ms{font-size:18px;color:var(--ink-muted)}
+/* Comment (workaround): keep overflow visible when expanded so multi-select filter dropdowns are not clipped by the collapse wrapper */
+.tree-extra-wrap{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .22s var(--ease-spring),opacity .18s ease}.tree-head.filt-col .tree-extra-wrap{grid-template-rows:0fr;opacity:0}.tree-extra-in{overflow:hidden;min-height:0;display:flex;flex-direction:column;gap:8px;padding-top:8px}.tree-head:not(.filt-col) .tree-extra-in{overflow:visible}.tree-head.filt-col .tree-extra-in{padding-top:0}
 .goal-pill{max-width:960px;min-height:30px;border-radius:9px;background:var(--bg-subtle);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;padding:4px 11px;font-size:12px;color:var(--ink-body);line-height:1.4;min-width:0}.goal-pill b{font:700 10px var(--font-display);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-muted);flex:none}.goal-pill span{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent)}
 .tree-filters{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.ms-dd{position:relative;display:inline-flex;align-items:center}
+.dd-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;padding:1px 2px;font:500 12px var(--font-sans);color:var(--ink-body);cursor:pointer;white-space:nowrap}.dd-btn:hover{color:var(--ink-strong)}.dd-btn .ms{font-size:15px;color:var(--ink-faint);transition:transform .14s ease}.ms-dd.open .dd-btn .ms{transform:rotate(180deg)}
+.dd-sum{display:inline-flex;align-items:center;gap:4px;max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 11.2px var(--font-sans);padding:1px 7px;border-radius:999px;background:var(--bg-subtle);color:var(--ink-muted)}.dd-sum.on{background:#e4e4e7;color:var(--ink-strong)}.ft.excl .dd-sum.on{background:#fee2e2;color:#991b1b;text-decoration:line-through}
+.dd-menu{display:none;position:absolute;top:calc(100% + 7px);left:-10px;z-index:65;min-width:196px;max-height:260px;overflow-y:auto;padding:5px;background:#fff;border:1px solid var(--hair);border-radius:10px;box-shadow:0 10px 28px rgba(24,24,27,.14)}.ms-dd.open .dd-menu{display:flex;flex-direction:column;gap:2px}
+.dd-opt{display:flex;align-items:center;gap:7px;width:100%;border:0;background:transparent;padding:5px 8px;border-radius:7px;font:500 12px var(--font-sans);color:var(--ink-body);cursor:pointer;text-align:left;white-space:nowrap}.dd-opt:hover{background:var(--bg-subtle);color:var(--ink-strong)}.dd-opt.on{background:#f4f4f5;color:var(--ink-strong);font-weight:600}.ft.excl .dd-opt.on{background:#fef2f2;color:#991b1b;text-decoration:line-through}
+.dd-chk{width:14px;height:14px;border-radius:4px;border:1.5px solid var(--line);display:inline-flex;align-items:center;justify-content:center;flex:none;background:#fff}.dd-opt.on .dd-chk{background:#18181b;border-color:#18181b;color:#fff}.ft.excl .dd-opt.on .dd-chk{background:#dc2626;border-color:#dc2626}.dd-chk .ms{font-size:11px;line-height:1;color:inherit}
+.dd-opt i.sw{width:7px;height:7px;border-radius:50%;flex:none}.dd-opt .cnt{margin-left:auto;font:500 10.8px var(--font-mono);color:var(--ink-faint)}
 .tree-body{flex:1;min-height:0;display:flex}
 .tree-vp{flex:1;min-width:0;overflow:hidden;position:relative;cursor:grab;background-color:var(--bg-canvas);background-image:radial-gradient(#d4d7dd 1px,transparent 1px);background-size:18px 18px;user-select:none;touch-action:none}.tree-vp.panning{cursor:grabbing}
 /* Comment (workaround): omit will-change:transform and prefer native CSS zoom so zoomed-in session cards and SVG edges re-rasterize crisply instead of upscaling a 1x GPU texture */
@@ -126,7 +135,7 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
   </div></div></section>
   <section class="view" id="view-sessions">
    <div class="tree-head" id="treeHead">
-    <div class="tree-bar"><h1>Session tree</h1><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><button class="fc" type="button" data-act="tog-head" id="headTog" title="Collapse tree header bar"><span class="ms" style="font-size:14px">expand_less</span>Collapse</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
+    <div class="tree-bar"><button type="button" class="tree-title-btn" data-act="tog-head" id="headTog" title="Collapse Session tree header"><span class="ms">expand_less</span><h1>Session tree</h1></button><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
     <div class="tree-extra-wrap"><div class="tree-extra-in"><div class="goal-pill"><b>Goal</b><span id="goalTop">No goal set</span></div><div id="teamBar"></div><div class="tree-filters" id="tFilters"></div></div></div>
    </div>
    <div class="tree-body"><div class="tree-vp" id="treeVp"><button type="button" class="head-expand-pill" data-act="tog-head" title="Expand session tree header"><span class="ms" style="font-size:15px">expand_more</span>Session tree</button><div class="tree-stage" id="treeStage"><svg class="tree-edges" id="treeSvg"></svg><div id="treeNodes"></div><div id="treeBubbles"></div><svg class="tree-dots" id="treeDots"></svg></div><div class="zoom-pill"><button type="button" data-act="zoom-out" title="Zoom out">&minus;</button><button type="button" class="zp-val" id="zoomPct" data-act="zoom-reset" title="Reset to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in">+</button><button type="button" data-act="zoom-fit" title="Fit all sessions into viewport">Fit</button></div></div><aside class="drawer" id="drawer"><div class="d-in" id="dIn"></div></aside></div>
@@ -152,7 +161,7 @@ var LIVE=!!(API&&API.live&&API.token);
 var STATIC_DATA=Array.isArray(window.homeData)?window.homeData:[];
 var PROJECTS=[],ACTIVE_WS='',ACTIVE_IDX=0,STATE=null,LAST_FETCH=0;
 var VIEW='projects',LAYOUT='horizontal',Q='',XQ=false,SEL_F=[],XF=false,PEEK='';
-var POS={},CUSTOM={},MSG_POS={},MSG_CUSTOM={},NODE_CONS={},CON_LOGS={},SEL='',SEL_MSG='',SEL_REPLY='',DRAWER_MODE='',EDIT_NOTE='',SEL_TEAM_IDX=-1,SHOW_MSGS=true,FILT_COL=false,HEAD_COL=false,HIDE=false;
+var POS={},CUSTOM={},MSG_POS={},MSG_CUSTOM={},NODE_CONS={},CON_LOGS={},SEL='',SEL_MSG='',SEL_REPLY='',DRAWER_MODE='',EDIT_NOTE='',SEL_TEAM_IDX=-1,SHOW_MSGS=true,FILT_COL=false,HEAD_COL=false,HIDE=false,OPEN_DD='';
 var TF={q:{v:'',x:false},role:{v:[],x:false},lens:{v:[],x:false},work:{v:[],x:false}};
 var ZOOM=1,PAN_X=0,PAN_Y=0,DRAG_ACT=null,DRAG_RAF=0,DKEY='',TKEY='',FKEY='',LAST_POLL_ERR='';
 var COL={leader:'#d97706',advisor:'#8b5cf6',worker:'#3b82f6'};
@@ -337,7 +346,7 @@ function matchNode(n){
   if(k==='q'){var h=(n.name+' '+n.aim+' '+n.brief+' '+n.last_script+' '+n.host+' '+n.machine+' '+n.scope_paths.join(' ')+' '+n.dirty_files.join(' ')).toLowerCase();r=v.toLowerCase().split(/\s+/).filter(Boolean).every(function(t){return h.indexOf(t)>=0;});}
   else if(k==='role')r=n.roles.some(function(x){return v.indexOf(x)>=0;});
   else if(k==='lens')r=!!(n.lens&&v.indexOf(n.lens)>=0);
-  else if(k==='work')r=v.some(function(w){return w==='dirty'?n.dirty_files.length>0:w==='scope'?n.scope_paths.length>0:w==='unclaimed'?n.unclaimed:w==='stale'?n.status==='stale':n.status==='waiting';});
+  else if(k==='work')r=v.some(function(w){return w==='working'?n.status==='running':w==='waiting'?n.status==='waiting':w==='dirty'?n.dirty_files.length>0:w==='scope'?n.scope_paths.length>0:w==='unclaimed'?n.unclaimed:w==='idle'?n.status==='idle':w==='stale'?n.status==='stale':false;});
   return TF[k].x?!r:r;
  });
 }
@@ -345,15 +354,20 @@ function buildTreeFilters(){
  var kids=nodesList().filter(function(n){return !n.root;}),lenses=[];
  kids.forEach(function(n){if(n.lens&&lenses.indexOf(n.lens)<0)lenses.push(n.lens);});
  var cntSig=kids.map(function(n){return n.id+':'+n.status+':'+n.dirty_files.length+':'+n.scope_paths.length;}).join(',');
- var fk=(STATE?STATE.workspace:'')+'|'+cntSig+'|'+lenses.join(',')+'|'+HIDE+'|'+JSON.stringify({r:TF.role,l:TF.lens,w:TF.work,qx:TF.q.x});
+ var fk=(STATE?STATE.workspace:'')+'|'+cntSig+'|'+lenses.join(',')+'|'+HIDE+'|'+OPEN_DD+'|'+JSON.stringify({r:TF.role,l:TF.lens,w:TF.work,qx:TF.q.x});
  var el=document.getElementById('tFilters');if(!el||fk===FKEY)return;
  FKEY=fk;
  var rCnt=function(r){return kids.filter(function(n){return n.roles.indexOf(r)>=0;}).length;};
  var lCnt=function(l){return kids.filter(function(n){return n.lens===l;}).length;};
- var wCnt=function(w){return kids.filter(function(n){return w==='dirty'?n.dirty_files.length>0:w==='scope'?n.scope_paths.length>0:w==='unclaimed'?n.unclaimed:w==='stale'?n.status==='stale':n.status==='waiting';}).length;};
+ var wCnt=function(w){return kids.filter(function(n){return w==='working'?n.status==='running':w==='waiting'?n.status==='waiting':w==='dirty'?n.dirty_files.length>0:w==='scope'?n.scope_paths.length>0:w==='unclaimed'?n.unclaimed:w==='idle'?n.status==='idle':w==='stale'?n.status==='stale':false;}).length;};
  function grp(k,lbl,body){return '<div class="ft'+(TF[k].x?' excl':'')+'"><input type="checkbox" class="ex" data-tf-ex="'+k+'"'+(TF[k].x?' checked':'')+' title="Exclude"><span class="ft-l">'+lbl+'</span>'+body+'</div>';}
- function fcs(k,opts){return opts.map(function(o){var on=TF[k].v.indexOf(o[0])>=0;return '<button type="button" class="fc'+(on?' on':'')+'" data-act="tf-chip" data-k="'+k+'" data-v="'+esc(o[0])+'">'+(o[2]?'<i style="background:'+o[2]+'"></i>':'')+esc(o[1])+' <span class="cnt">'+o[3]+'</span></button>';}).join('');}
- el.innerHTML=grp('q','Search','<input type="text" id="fq" value="'+esc(TF.q.v)+'" placeholder="name, aim, file, host">')+grp('role','Role',fcs('role',[['leader','leader',COL.leader,rCnt('leader')],['advisor','advisor',COL.advisor,rCnt('advisor')],['worker','worker',COL.worker,rCnt('worker')]]))+(lenses.length?grp('lens','Lens',fcs('lens',lenses.map(function(l){return [l,l,'',lCnt(l)];}))):'')+grp('work','State',fcs('work',[['waiting','waiting','#d97706',wCnt('waiting')],['dirty','dirty','#a37e7e',wCnt('dirty')],['scope','holding scope','#768ba3',wCnt('scope')],['unclaimed','unclaimed','#8b5cf6',wCnt('unclaimed')],['stale','stale','#a1a1aa',wCnt('stale')]]))+'<button type="button" class="fc'+(HIDE?' on':'')+'" data-act="tog-hide">Hide unmatched</button><button type="button" class="clr" data-act="tf-clear">Clear</button>';
+ function dd(k,opts){
+  var sel=TF[k].v||[],labels=opts.filter(function(o){return sel.indexOf(o[0])>=0;}).map(function(o){return o[1];});
+  var sum=!labels.length?'All':(labels.length<=2?labels.join(', '):labels.length+' selected');
+  var menu=opts.map(function(o){var on=sel.indexOf(o[0])>=0;return '<button type="button" class="dd-opt'+(on?' on':'')+'" data-act="tf-chip" data-k="'+k+'" data-v="'+esc(o[0])+'"><span class="dd-chk">'+(on?'<span class="ms">check</span>':'')+'</span>'+(o[2]?'<i class="sw" style="background:'+o[2]+'"></i>':'')+'<span>'+esc(o[1])+'</span><span class="cnt">'+o[3]+'</span></button>';}).join('');
+  return '<div class="ms-dd'+(OPEN_DD===k?' open':'')+'"><button type="button" class="dd-btn" data-act="tf-dd-tog" data-k="'+k+'"><span class="dd-sum'+(labels.length?' on':'')+'">'+esc(sum)+'</span><span class="ms">expand_more</span></button><div class="dd-menu">'+menu+'</div></div>';
+ }
+ el.innerHTML=grp('q','Search','<input type="text" id="fq" value="'+esc(TF.q.v)+'" placeholder="name, aim, file, host">')+grp('role','Role',dd('role',[['leader','leader',COL.leader,rCnt('leader')],['advisor','advisor',COL.advisor,rCnt('advisor')],['worker','worker',COL.worker,rCnt('worker')]]))+(lenses.length?grp('lens','Lens',dd('lens',lenses.map(function(l){return [l,l,'',lCnt(l)];}))):'')+grp('work','State',dd('work',[['working','working','#16a34a',wCnt('working')],['waiting','waiting','#d97706',wCnt('waiting')],['dirty','dirty','#a37e7e',wCnt('dirty')],['scope','holding scope','#768ba3',wCnt('scope')],['unclaimed','unclaimed','#8b5cf6',wCnt('unclaimed')],['idle','idle','#71717a',wCnt('idle')],['stale','stale','#a1a1aa',wCnt('stale')]]))+'<button type="button" class="fc'+(HIDE?' on':'')+'" data-act="tog-hide">Hide unmatched</button><button type="button" class="clr" data-act="tf-clear">Clear</button>';
 }
 function msgBadgeHtml(n){
  var parts=[];if(n.unread_in)parts.push(n.unread_in+' in');if(n.unread_out)parts.push(n.unread_out+' out');
@@ -1474,6 +1488,7 @@ function selectProject(idx){
  updateTopBadge();renderHome();
 }
 document.addEventListener('click',function(e){
+ if(OPEN_DD&&!e.target.closest('.ms-dd')){OPEN_DD='';FKEY='';buildTreeFilters();}
  if(e.target.id==='cmdOverlay'){closeCmd();return;}
  var el=e.target.closest('[data-act]');if(!el)return;
  var act=el.getAttribute('data-act');
@@ -1494,8 +1509,8 @@ document.addEventListener('click',function(e){
  else if(act==='layout-reset'){CUSTOM={};MSG_CUSTOM={};MSG_POS={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='tog-msgs'){SHOW_MSGS=!SHOW_MSGS;el.classList.toggle('on',SHOW_MSGS);renderTree(false);}
  else if(act==='tog-cons'){var any=Object.keys(NODE_CONS).some(function(k){return NODE_CONS[k];});NODE_CONS={};if(!any&&STATE)(STATE.sessions||[]).forEach(function(s){NODE_CONS[s.name]=true;});TKEY='';renderTree(false);}
- else if(act==='tog-filts'){FILT_COL=!FILT_COL;document.getElementById('treeHead').classList.toggle('filt-col',FILT_COL);el.classList.toggle('on',!FILT_COL);}
- else if(act==='tog-head'){HEAD_COL=!HEAD_COL;document.getElementById('view-sessions').classList.toggle('head-col',HEAD_COL);try{localStorage.setItem('to_head_col',HEAD_COL?'1':'0');}catch(e){}}
+ else if(act==='tog-filts'){OPEN_DD='';FILT_COL=!FILT_COL;document.getElementById('treeHead').classList.toggle('filt-col',FILT_COL);el.classList.toggle('on',!FILT_COL);FKEY='';buildTreeFilters();}
+ else if(act==='tog-head'){OPEN_DD='';HEAD_COL=!HEAD_COL;document.getElementById('view-sessions').classList.toggle('head-col',HEAD_COL);try{localStorage.setItem('to_head_col',HEAD_COL?'1':'0');}catch(e){}}
  else if(act==='proj-init-open'){var io=document.getElementById('initProjOverlay');if(io){io.classList.add('open');var ip=document.getElementById('initPathIn');if(ip)ip.focus();}}
  else if(act==='proj-init-close'){var io2=document.getElementById('initProjOverlay');if(io2)io2.classList.remove('open');}
  else if(act==='proj-pick'){
@@ -1517,8 +1532,9 @@ document.addEventListener('click',function(e){
   copyText(handshakeScript({id:'worker',aim:yGoal}),'Copied @HANDSHAKE bootstrap script');
  }
  else if(act==='tog-hide'){HIDE=!HIDE;TKEY='';renderTree(false);}
+ else if(act==='tf-dd-tog'){var dk=el.getAttribute('data-k');OPEN_DD=OPEN_DD===dk?'':dk;FKEY='';buildTreeFilters();}
  else if(act==='tf-chip'){var tk=el.getAttribute('data-k'),tv=el.getAttribute('data-v'),arr=TF[tk].v,ix=arr.indexOf(tv);if(ix<0)arr.push(tv);else arr.splice(ix,1);renderTree(false);}
- else if(act==='tf-clear'){TF={q:{v:'',x:false},role:{v:[],x:false},lens:{v:[],x:false},work:{v:[],x:false}};HIDE=false;FKEY='';TKEY='';renderTree(false);}
+ else if(act==='tf-clear'){OPEN_DD='';TF={q:{v:'',x:false},role:{v:[],x:false},lens:{v:[],x:false},work:{v:[],x:false}};HIDE=false;FKEY='';TKEY='';renderTree(false);}
  else if(act==='zoom-in')zoomBy(1.15);
  else if(act==='zoom-out')zoomBy(1/1.15);
  else if(act==='zoom-reset'){ZOOM=1;PAN_X=0;PAN_Y=0;applyTransform();}
@@ -1595,7 +1611,7 @@ document.addEventListener('change',function(e){
 });
 document.addEventListener('keydown',function(e){
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCmd();}
- else if(e.key==='Escape'){closeCmd();if(document.activeElement)document.activeElement.blur();}
+ else if(e.key==='Escape'){if(OPEN_DD){OPEN_DD='';FKEY='';buildTreeFilters();}closeCmd();if(document.activeElement)document.activeElement.blur();}
  else if(e.key==='/'&&!isTyping()){e.preventDefault();var f=document.getElementById(VIEW==='sessions'?'fq':'pq');if(f)f.focus();}
  else if((e.key==='y'||e.key==='n')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isTyping()&&canWrite()){
   var ws=(STATE&&STATE.waiting)||[],target=PEEK?ws.find(function(w){return w.id===PEEK;}):(ws.length===1?ws[0]:null);
