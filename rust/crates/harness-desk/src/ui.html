@@ -125,7 +125,7 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
   </div></div></section>
   <section class="view" id="view-sessions">
    <div class="tree-head" id="treeHead">
-    <div class="tree-bar"><h1>Session tree</h1><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="fc" type="button" data-act="tog-head" id="headTog" title="Collapse tree header bar"><span class="ms" style="font-size:14px">expand_less</span>Collapse</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
+    <div class="tree-bar"><h1>Session tree</h1><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><button class="fc" type="button" data-act="tog-head" id="headTog" title="Collapse tree header bar"><span class="ms" style="font-size:14px">expand_less</span>Collapse</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
     <div class="tree-extra-wrap"><div class="tree-extra-in"><div class="goal-pill"><b>Goal</b><span id="goalTop">No goal set</span></div><div id="teamBar"></div><div class="tree-filters" id="tFilters"></div></div></div>
    </div>
    <div class="tree-body"><div class="tree-vp" id="treeVp"><button type="button" class="head-expand-pill" data-act="tog-head" title="Expand session tree header"><span class="ms" style="font-size:15px">expand_more</span>Session tree</button><div class="tree-stage" id="treeStage"><svg class="tree-edges" id="treeSvg"></svg><div id="treeNodes"></div><div id="treeBubbles"></div><svg class="tree-dots" id="treeDots"></svg></div><div class="zoom-pill"><button type="button" data-act="zoom-out" title="Zoom out">&minus;</button><button type="button" class="zp-val" id="zoomPct" data-act="zoom-reset" title="Reset to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in">+</button><button type="button" data-act="zoom-fit" title="Fit all sessions into viewport">Fit</button></div></div><aside class="drawer" id="drawer"><div class="d-in" id="dIn"></div></aside></div>
@@ -135,8 +135,8 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
    <div class="two-col" id="trustGrid"></div>
   </div></div></section>
   <section class="view" id="view-settings"><div class="scroll-pane"><div class="container">
-   <div class="hero-bar"><div><h1 class="hero-title">Settings</h1><p class="hero-sub">Workspace notes, server connection info, and CLI-managed switches</p></div></div>
-   <div class="two-col" id="settingsGrid"></div>
+   <div class="hero-bar"><div><h1 class="hero-title">Settings</h1><p class="hero-sub">Notes, goal, switches, allowed programs, and project lookups</p></div></div>
+   <div class="two-col" id="settingsGrid"></div><div class="two-col" id="toolsGrid" style="margin-top:14px"></div>
   </div></div></section>
  </div>
 </div>
@@ -200,7 +200,7 @@ function applyProjects(list){
   if(!isTyping())renderDrawer();
  }
  if(VIEW==='trust'&&!isTyping())renderTrust();
- if(VIEW==='settings'&&!isTyping())renderSettings();
+ if(VIEW==='settings'){if(!isTyping())renderSettings();loadTools(false);}
 }
 function fetchState(){
  if(!LIVE){if(STATIC_DATA.length)applyProjects(STATIC_DATA);else updateTopBadge();return Promise.resolve();}
@@ -225,7 +225,7 @@ function go(v){
  if(window.innerWidth<=760){document.getElementById('rail').classList.remove('mobile-open');document.getElementById('scrim').classList.remove('open');}
  if(v==='sessions')requestAnimationFrame(function(){var first=!Object.keys(POS).length;renderTree(first);if(first)fitViewport();renderDrawer();});
  if(v==='trust')renderTrust();
- if(v==='settings')renderSettings();
+ if(v==='settings'){renderSettings();loadTools(true);}
 }
 function moveGlider(){
  var el=document.querySelector('.r-item[data-view="'+VIEW+'"]'),top=document.getElementById('railTop'),g=document.getElementById('railGlider');
@@ -1326,6 +1326,11 @@ function renderDrawer(){
  var a=document.getElementById('drawer'),d=document.getElementById('dIn');if(!a||!d)return;
  if(!DRAWER_MODE||!STATE){a.classList.remove('open');DKEY='';return;}
  var dis=canWrite()?'':' disabled';
+ if(DRAWER_MODE==='unfinished'){
+  var dkU='UF|'+STATE.workspace+'|'+UNF.err+'|'+UNF.text;a.classList.add('open');if(dkU===DKEY)return;DKEY=dkU;
+  d.innerHTML='<div class="d-head"><span class="n-name" style="font-size:15.5px">Unfinished work</span><button type="button" class="ghost-btn" style="margin-left:auto" data-act="drawer-close">&times;</button></div><div class="val" id="unfText" style="white-space:pre-wrap">'+(UNF.err?toolErr(UNF.err):UNF.text===null?'Looking...':esc(UNF.text))+'</div><div style="margin-top:10px"><button type="button" class="btn" data-act="unf-open"'+dis+'>Look again</button></div>';
+  return;
+ }
  if(DRAWER_MODE==='team-new'||DRAWER_MODE==='team-member'){
   var tp=(STATE&&STATE.team_proposal&&STATE.team_proposal.status==='pending')?STATE.team_proposal:{id:'team-1',leader:'',note:'',status:'pending',members:[]};
   var isEd=DRAWER_MODE==='team-member'&&tp.members&&tp.members[SEL_TEAM_IDX];
@@ -1398,9 +1403,51 @@ function renderSettings(){
 }
 function openCmd(){document.getElementById('cmdOverlay').classList.add('open');var f=document.getElementById('cmdField');f.value='';renderCmd('');setTimeout(function(){f.focus();},30);}
 function closeCmd(){document.getElementById('cmdOverlay').classList.remove('open');}
+var SWITCHES=[
+ ['compact','Rule compaction','Chats are shown the standing rules once, then only what changed',['on','off']],
+ ['auto','AUTO line','Shows the AUTO status line in each run',['on','off']],
+ ['step','Step mode','A chat stops after each request instead of going on through the backlog',['on','off']],
+ ['experimental_context','Experimental context','For every project here: long outputs are kept under the app\'s limit and read on with @MORE',['on','off']],
+ ['session_surgery','Session surgery','For every project here: shadow only measures, on trims the session of a swarm worker that is woken again',['off','shadow','on']]
+];
+var UNF={text:null,err:''},TOOLS=freshTools('');
+function freshTools(ws){return {ws:ws,busy:{},sw:null,swErr:'',al:null,alErr:'',tr:null,trErr:'',kb:null,kbErr:''};}
+function toolErr(e){return '<div class="val" style="color:#b91c1c">'+esc(e)+'</div>';}
+function toolCall(key,method,path,body){
+ // Comment (invariant): the answer goes to the project it was asked for, also when another one is open by then
+ var t=TOOLS;t.busy[key]=true;renderTools();
+ return apiCall(method,path,body,t.ws).then(function(r){t[key]=r.result;t[key+'Err']='';return true;},function(e){t[key+'Err']=e.message;return false;}).then(function(ok){t.busy[key]=false;if(TOOLS===t)renderTools();return ok;});
+}
+function loadTools(again){
+ if(!STATE)return;
+ if(TOOLS.ws!==STATE.workspace)TOOLS=freshTools(STATE.workspace);else if(!again)return;
+ renderTools();
+ if(LIVE){toolCall('sw','GET','/api/switches');toolCall('al','GET','/api/allowlist');}
+}
+function loadUnfinished(){
+ var u=UNF={text:null,err:''};renderDrawer();
+ apiCall('GET','/api/unfinished').then(function(r){u.text=r.result;},function(e){u.err=e.message;}).then(function(){if(UNF===u)renderDrawer();});
+}
+// Comment (decision): these panels are drawn apart from renderSettings, which every poll redraws: a poll would close an open list and wipe a half-typed program name
+function renderTools(){
+ var g=document.getElementById('toolsGrid');if(!g)return;
+ var t=TOOLS,dis=canWrite()?'':' disabled',ids=['kbIn','alExe','alArgs'],keep={},act=document.activeElement&&document.activeElement.id;
+ ids.forEach(function(id){var i=document.getElementById(id);if(i)keep[id]=i.value;});
+ var head=function(icon,name){return '<h2><span class="ms" style="font-size:16px">'+icon+'</span>'+name+'<span class="ws-line"></span></h2>';};
+ var faint=function(s){return '<div class="val" style="color:var(--ink-faint)">'+s+'</div>';};
+ var list=function(name,rows){return '<details class="note-det" style="margin-top:6px"><summary>'+rows.length+' '+name+'</summary><div class="files" style="margin-top:4px">'+rows.slice(0,200).map(function(r){return '<div><code>'+esc(r)+'</code></div>';}).join('')+(rows.length>200?faint('and '+(rows.length-200)+' more'):'')+'</div></details>';};
+ var kb=t.kbErr?toolErr(t.kbErr):t.busy.kb?faint('Searching...'):!t.kb?'':(t.kb.found?faint(t.kb.found>t.kb.hits.length?'First '+t.kb.hits.length+' of '+t.kb.found:t.kb.found+' found'):faint('Nothing found.'))+t.kb.hits.map(function(h){return '<div class="row"><div style="flex:1;min-width:0"><b>'+esc(h.id)+' &middot; '+esc(h.technology)+'</b><span>'+esc(h.symptom)+'</span><details class="note-det"><summary>Fix</summary><div style="margin-top:3px">'+esc(h.fix)+'</div></details></div></div>';}).join('');
+ var tr=t.trErr?toolErr(t.trErr):t.busy.tr?faint('Checking...'):!t.tr?'':list('in the tree but not on disk',t.tr.missing)+list('on disk but not in the tree',t.tr.undocumented)+faint(t.tr.badly_formatted+' badly formatted line(s)');
+ var sw=(t.swErr?toolErr(t.swErr):'')+(t.sw?SWITCHES.map(function(s){return '<div class="row"><div style="flex:1;min-width:0"><b>'+s[1]+'</b><span>'+s[2]+'</span></div><div class="seg">'+s[3].map(function(v){return '<button type="button" class="'+(t.sw[s[0]]===v?'on':'')+'" data-act="sw-set" data-k="'+s[0]+'" data-v="'+v+'"'+(t.busy.sw?' disabled':dis)+'>'+v.charAt(0).toUpperCase()+v.slice(1)+'</button>';}).join('')+'</div></div>';}).join(''):t.busy.sw?faint('Loading...'):t.swErr?'':faint('Shown on the live page.'));
+ var al=(t.alErr?toolErr(t.alErr):'')+(t.al?(t.al.own.length?t.al.own.map(function(r){return '<div class="row"><code>'+esc(r)+'</code></div>';}).join(''):faint('No programs of your own yet.'))+(t.al.defaults_on?list('built-in entries for chats you have not trusted',t.al.defaults):faint('The built-in entries are off.')):t.busy.al?faint('Loading...'):t.alErr?'':faint('Shown on the live page.'));
+ g.innerHTML='<div style="display:flex;flex-direction:column;gap:14px"><div class="panel">'+head('menu_book','Search knowledge')+'<div class="input-row"><input id="kbIn" placeholder="Technology or symptom..."'+dis+'><button type="button" class="btn pri" data-act="kb-find"'+dis+'>Search</button></div>'+kb+'</div><div class="panel">'+head('account_tree','Architecture tree')+'<div class="row"><div style="flex:1;min-width:0"><span>Compare the documented tree with the files on disk. Changes nothing.</span></div><button type="button" class="btn" data-act="tree-run"'+dis+'>Check</button></div>'+tr+'</div></div><div style="display:flex;flex-direction:column;gap:14px"><div class="panel">'+head('toggle_on','Advanced switches')+sw+'</div><div class="panel">'+head('terminal','Programs chats may run')+al+'<div class="d-form" style="margin-top:8px"><label>Program<input id="alExe" placeholder="e.g. pytest"'+dis+'></label><label>Arguments it may get (* matches anything)<input id="alArgs" placeholder="Empty = none"'+dis+'></label><div style="display:flex;gap:6px"><button type="button" class="btn pri" data-act="al-add"'+dis+'>Allow</button><button type="button" class="btn no" data-act="al-clear"'+(t.al&&t.al.own.length?dis:' disabled')+'>Clear list</button></div></div></div></div>';
+ ids.forEach(function(id){var i=document.getElementById(id);if(i&&keep[id])i.value=keep[id];if(i&&act===id)i.focus();});
+}
+function findKnowledge(){toolCall('kb','POST','/api/kb/search',{query:document.getElementById('kbIn').value});}
+document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.id==='kbIn')findKnowledge();});
 function renderCmd(s){
  s=(s||'').toLowerCase().trim();
- var base=[{n:'Projects',d:'Overview & waiting queue',v:'projects',i:'home'},{n:'Sessions',d:'Tree, inline consoles & messages',v:'sessions',i:'account_tree'},{n:'Trust',d:'Checkpoints, contracts & history',v:'trust',i:'verified_user'},{n:'Settings',d:'Notes & connection info',v:'settings',i:'tune'}];
+ var base=[{n:'Projects',d:'Overview & waiting queue',v:'projects',i:'home'},{n:'Sessions',d:'Tree, inline consoles & messages',v:'sessions',i:'account_tree'},{n:'Trust',d:'Checkpoints, contracts & history',v:'trust',i:'verified_user'},{n:'Settings',d:'Notes, switches, allowed programs, knowledge search & tree check',v:'settings',i:'tune'}];
  var pItems=PROJECTS.map(function(p,idx){return {n:'Project: '+p.project,d:p.branch+' \u00b7 '+p.workspace,v:'sessions',pidx:idx,i:'folder_open'};});
  var sItems=((STATE&&STATE.sessions)||[]).map(function(x){return {n:x.name,d:(x.status?x.status+' \u00b7 ':'')+(x.aim||x.brief||'session'),v:'sessions',sid:x.name,i:'account_tree'};});
  var items=base.concat(pItems).concat(sItems).filter(function(x){return !s||x.n.toLowerCase().indexOf(s)>=0||x.d.toLowerCase().indexOf(s)>=0;});
@@ -1462,6 +1509,12 @@ document.addEventListener('click',function(e){
  else if(act==='zoom-out')zoomBy(1/1.15);
  else if(act==='zoom-reset'){ZOOM=1;PAN_X=0;PAN_Y=0;applyTransform();}
  else if(act==='zoom-fit')fitViewport();
+ else if(act==='unf-open'){DRAWER_MODE='unfinished';SEL='';SEL_MSG='';SEL_REPLY='';DKEY='';loadUnfinished();}
+ else if(act==='kb-find')findKnowledge();
+ else if(act==='tree-run')toolCall('tr','GET','/api/tree-check');
+ else if(act==='sw-set')toolCall('sw','POST','/api/switches',{name:el.getAttribute('data-k'),value:el.getAttribute('data-v')});
+ else if(act==='al-add'){var ax=document.getElementById('alExe').value.trim(),ag=document.getElementById('alArgs').value.trim();toolCall('al','POST','/api/allowlist',{action:'add',program:ax,args:ag}).then(function(ok){if(!ok)return;document.getElementById('alExe').value='';document.getElementById('alArgs').value='';showToast('Chats may now run '+ax);});}
+ else if(act==='al-clear'){if(window.confirm('Remove every program you allowed here?'))toolCall('al','POST','/api/allowlist',{action:'clear'}).then(function(ok){if(ok)showToast('List cleared');});}
  else if(act==='node-con'){var sn=el.getAttribute('data-sess');NODE_CONS[sn]=!NODE_CONS[sn];TKEY='';renderTree(false);}
  else if(act==='node-realign'){var sn=el.getAttribute('data-sess');delete CUSTOM[sn];var rn=nodeMap()[sn];if(rn){var rpn=LAYOUT==='horizontal'?rn.pos_h:rn.pos_v;POS[sn]={x:rpn.x+SPACE_SHIFT.x,y:rpn.y+SPACE_SHIFT.y};}else{delete POS[sn];}TKEY='';renderTree(false);}
  else if(act==='msg-realign'){var mid=el.getAttribute('data-mid');delete MSG_CUSTOM[mid];delete MSG_POS[mid];drawEdgesAndBubbles(visibleTreeNodes());}

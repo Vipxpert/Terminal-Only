@@ -29,7 +29,7 @@
         └── knowledge: unknown (exported in the layered format; whether a chat steps through an entry is not checked)
     ├── user-actions by interface (everything the user can do; each action's own status is in harness-desk actions.rs)
         ├── terminal: gap (editing a team proposal)
-        └── web: gap (unfinished work, tree check, knowledge search, allowlist, advanced switches, update, optional tools, export, paste)
+        └── web: gap (update, optional tools, export, paste)
     └── script-approval by chat (the user approves a change before it runs)
         ├── auto-shell: yes (the desk tab, the terminal menu or the web page)
         └── manual: yes (the user pastes the script themselves)

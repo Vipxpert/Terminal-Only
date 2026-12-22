@@ -40,6 +40,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // Comment (decision): the web page runs the engine's commands in a process of their own; this entry lets the one installed program do it, since a self-update may not have placed llm_harness_engine beside it
+    if args.first().is_some_and(|a| a == "--engine") {
+        return ExitCode::from(harness_core::engine::r4b::mainrun::main().clamp(0, 255) as u8);
+    }
+
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("llm_harness v{VERSION} (Pure-Rust CLI & Web UI)");
         println!("Commands (optional --workspace <dir> accepted on workspace commands):");

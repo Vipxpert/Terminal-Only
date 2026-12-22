@@ -76,6 +76,7 @@ dependencies = [
  "harness-core",
  "harness-git",
  "harness-rules",
+ "harness-tree",
  "regex",
  "serde",
  "serde_json",

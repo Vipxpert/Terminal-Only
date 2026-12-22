@@ -546,9 +546,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
     fn kb(&mut self) {
         self.page("Search knowledge");
         let Some(q) = self.ui.ask_text("technology or symptom") else { return };
-        let own = self.ws.join("knowledge");
-        let dir = if own.is_dir() { own } else { web::home_harness_dir().unwrap_or_default().join("knowledge") };
-        match harness_rules::kb::search_kb(&dir, &q) {
+        match harness_rules::kb::search_kb(&web::knowledge_dir(&self.ws), &q) {
             Ok(hits) => {
                 self.ui.say(&format!("  {} found", hits.len()));
                 for h in hits.iter().take(20) {

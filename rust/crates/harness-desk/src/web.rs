@@ -2346,6 +2346,32 @@ pub struct UpdateSettingsRequest {
     pub steward: Option<bool>,
 }
 
+#[derive(Debug, Deserialize)]
+struct KbSearchRequest {
+    query: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SwitchRequest {
+    name: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AllowlistRequest {
+    action: String,
+    #[serde(default)]
+    program: String,
+    #[serde(default)]
+    args: String,
+}
+
+/// The knowledge library a project's searches read: its own folder, else the installed one.
+pub fn knowledge_dir(workspace: &Path) -> PathBuf {
+    let own = workspace.join("knowledge");
+    if own.is_dir() { own } else { home_harness_dir().unwrap_or_default().join("knowledge") }
+}
+
 /// The projects this computer has used, newest first, straight from projects.json.
 // Comment (constraint): no folder is touched here, since a listed network or sleeping drive can hold a call for minutes; a folder is only checked once the user picks it
 pub fn registered_projects() -> Vec<(PathBuf, f64)> {
@@ -3450,6 +3476,128 @@ fn locate_rust_harness_bin(workspace: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Run one of the engine's own user commands for this project. -> what it printed; a refusal or a usage line is an error.
+// Comment (constraint): the engine keeps its project in globals and in the current folder, which this server's threads share, so each command gets a process of its own
+fn run_engine_command(workspace: &Path, words: &[&str]) -> Result<String, String> {
+    let bin = locate_rust_harness_bin(workspace).ok_or("the llm_harness program was not found")?;
+    let out = Command::new(&bin)
+        .args(["--engine", "--workspace"])
+        .arg(workspace)
+        .args(words)
+        .current_dir(workspace)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+    let text = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    if let Some(l) = text.lines().find(|l| l.contains("[REFUSED]") || l.starts_with("usage:")) {
+        return Err(l.trim().to_string());
+    }
+    if !out.status.success() {
+        return Err(format!("{} failed: {}", words[0], String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(text)
+}
+
+/// The switches the page offers: name, the engine's option, and its values.
+const ENGINE_SWITCHES: &[(&str, &str, &[&str])] = &[
+    ("compact", "--compact", &["on", "off"]),
+    ("auto", "--auto", &["on", "off"]),
+    ("step", "--step", &["on", "off"]),
+    ("experimental_context", "--experimental-context", &["on", "off"]),
+    ("session_surgery", "--session-surgery", &["off", "shadow", "on"]),
+];
+
+/// The value in a switch's own report, such as "STEP MODE IS OFF for".
+fn switch_value(report: &str, values: &[&str]) -> Option<String> {
+    let word = report.split_once(" IS ")?.1.split_whitespace().next()?.to_lowercase();
+    values.contains(&word.as_str()).then_some(word)
+}
+
+fn engine_switches(workspace: &Path) -> Result<serde_json::Value, String> {
+    let read = |s: &(&str, &str, &[&str])| -> Result<(String, serde_json::Value), String> {
+        let text = run_engine_command(workspace, &[s.1])?;
+        let v = switch_value(&text, s.2).ok_or_else(|| format!("{} gave no state", s.1))?;
+        Ok((s.0.to_string(), v.into()))
+    };
+    let all: Result<serde_json::Map<_, _>, String> = thread::scope(|t| {
+        let jobs: Vec<_> = ENGINE_SWITCHES.iter().map(|s| t.spawn(move || read(s))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("a switch could not be read".into()))).collect()
+    });
+    Ok(all?.into())
+}
+
+fn set_engine_switch(workspace: &Path, req: &SwitchRequest) -> Result<serde_json::Value, String> {
+    let s = ENGINE_SWITCHES.iter().find(|s| s.0 == req.name).ok_or("unknown switch")?;
+    if !s.2.contains(&req.value.as_str()) {
+        return Err(format!("{} takes: {}", s.0, s.2.join(", ")));
+    }
+    run_engine_command(workspace, &[s.1, &req.value])?;
+    engine_switches(workspace)
+}
+
+/// The engine's allowlist report as data: the user's own entries and the built-in ones.
+fn parse_allowlist(report: &str) -> serde_json::Value {
+    let (own, built_in) = report.split_once("BUILT-IN DEFAULTS").unwrap_or((report, ""));
+    let rows = |t: &str| -> Vec<String> { t.lines().skip(1).filter_map(|l| l.strip_prefix("  ")).filter(|l| !l.starts_with('(')).map(|l| l.trim_end().to_string()).collect() };
+    let built_in = rows(built_in);
+    serde_json::json!({"own": rows(own.trim_start()), "defaults_on": !built_in.is_empty(), "defaults": built_in})
+}
+
+fn change_allowlist(workspace: &Path, req: &AllowlistRequest) -> Result<serde_json::Value, String> {
+    let (program, args) = (req.program.trim(), req.args.trim());
+    let words: Vec<&str> = match req.action.as_str() {
+        "clear" => vec!["--agent-allow", "clear"],
+        "add" => {
+            // Comment (constraint): the engine reads the first word as list, clear or defaults before it reads it as a program
+            let reserved = matches!(program.to_lowercase().as_str(), "" | "list" | "clear" | "defaults");
+            if reserved || program.starts_with('-') || program.contains(char::is_whitespace) {
+                return Err("give one program by name, such as pytest".into());
+            }
+            if args == "--workspace" {
+                return Err("--workspace cannot be the whole argument pattern".into());
+            }
+            if args.is_empty() { vec!["--agent-allow", program] } else { vec!["--agent-allow", program, args] }
+        }
+        _ => return Err("unknown action".into()),
+    };
+    run_engine_command(workspace, &words).map(|t| parse_allowlist(&t))
+}
+
+fn tree_check(workspace: &Path) -> Result<serde_json::Value, String> {
+    let r = harness_tree::check::check_tree(workspace, "/docs/trees/tree_master.txt")?;
+    Ok(serde_json::json!({"missing": r.missing_on_disk, "undocumented": r.undocumented, "badly_formatted": r.non_canonical_lines}))
+}
+
+fn knowledge_search(workspace: &Path, query: &str) -> Result<serde_json::Value, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Err("type a technology or a symptom".into());
+    }
+    let hits = harness_rules::kb::search_kb(&knowledge_dir(workspace), q)?;
+    let field = |h: &harness_rules::kb::KbEntry, k: &str| h.fields.get(k).cloned().unwrap_or_default();
+    let shown: Vec<_> = hits.iter().take(20).map(|h| serde_json::json!({"id": h.id, "technology": h.technology, "symptom": field(h, "symptom"), "fix": field(h, "fix")})).collect();
+    Ok(serde_json::json!({"found": hits.len(), "hits": shown}))
+}
+
+/// Read a request's JSON body, answering the client itself when it cannot be used.
+fn json_request<T: serde::de::DeserializeOwned>(reader: &mut BufReader<TcpStream>, content_len: usize, stream: &mut TcpStream) -> Option<T> {
+    match read_json_body(reader, content_len) {
+        Ok(b) => match serde_json::from_slice(&b) {
+            Ok(req) => return Some(req),
+            Err(_) => send_json(stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"})),
+        },
+        Err((st, msg)) => send_http(stream, st, "application/json", msg),
+    }
+    None
+}
+
+fn send_result(stream: &mut TcpStream, res: Result<serde_json::Value, String>) {
+    match res {
+        Ok(v) => send_json(stream, "200 OK", serde_json::json!({"ok": true, "result": v})),
+        Err(e) => send_json(stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+    }
+}
+
 fn run_native_desk_script(workspace: &Path, script: &str) -> Result<(i32, String), String> {
     let rust_bin = locate_rust_harness_bin(workspace)
         .ok_or_else(|| "native llm_harness binary not found (build with rust/build.cmd or set LLM_HARNESS_BIN)".to_string())?;
@@ -4086,6 +4234,31 @@ pub fn handle_connection_with_mode(
                     match update_ui_settings(workspace, req) {
                         Ok(s) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "settings": s})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
+                ("GET", "/api/unfinished") => {
+                    let res = run_engine_command(workspace, &["--unfinished"]).map(|t| t.trim_end().into());
+                    send_result(&mut stream, res);
+                }
+                ("GET", "/api/tree-check") => send_result(&mut stream, tree_check(workspace)),
+                ("POST", "/api/kb/search") => {
+                    if let Some(req) = json_request::<KbSearchRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, knowledge_search(workspace, &req.query));
+                    }
+                }
+                ("GET", "/api/allowlist") => {
+                    let res = run_engine_command(workspace, &["--agent-allow", "list"]).map(|t| parse_allowlist(&t));
+                    send_result(&mut stream, res);
+                }
+                ("POST", "/api/allowlist") => {
+                    if let Some(req) = json_request::<AllowlistRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, change_allowlist(workspace, &req));
+                    }
+                }
+                ("GET", "/api/switches") => send_result(&mut stream, engine_switches(workspace)),
+                ("POST", "/api/switches") => {
+                    if let Some(req) = json_request::<SwitchRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, set_engine_switch(workspace, &req));
                     }
                 }
                 ("POST", "/api/hooks/switch-rust") => {

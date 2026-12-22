@@ -84,7 +84,7 @@ Prototypes:
 
 ## 6. Trust & Review (`#view-trust`) and Settings (`#view-settings`)
 - **Trust & Review**: Two-column layout with Checkpoint review (`Keep (k)`, `Keep & trust (c)`, `Keep & push (p)`, `Discard (d)`, `Rollback (r)`, `Trust off (o)`) and Grant card (`Trust` per session + sandbox spec).
-- **Settings**: Switches (`Compaction-aware standing rules`, 3-state `Session surgery: off -> shadow -> on`) and Allowlist pattern editor + Opt-in LAN / Tailscale bind toggle (`Off = 127.0.0.1 + token`).
+- **Settings**: Below the notes, goal and workflow switches, `#toolsGrid` holds knowledge search, the architecture tree check, the advanced switches (rule compaction, AUTO line, step mode, experimental context, 3-state `Session surgery: off / shadow / on`) and the allowlist (`Programs chats may run`: add, clear). It is drawn only when its own data changes, never by the state poll. `Unfinished work` in the Sessions toolbar opens its list in the drawer + Opt-in LAN / Tailscale bind toggle (`Off = 127.0.0.1 + token`).
 
 ## 7. Legacy Prototype Retirement Notes
 - Replaced legacy split prototypes (`web_home.html`, `session_tree_live.html`, `web_desk.html`, `web_trust.html`, `web_settings.html`) with the unified SPA (`app_preview.html` + `app_minimal.html`).
