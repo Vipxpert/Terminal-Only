@@ -69,7 +69,8 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
 .tree-filters{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .tree-body{flex:1;min-height:0;display:flex}
 .tree-vp{flex:1;min-width:0;overflow:hidden;position:relative;cursor:grab;background-color:var(--bg-canvas);background-image:radial-gradient(#d4d7dd 1px,transparent 1px);background-size:18px 18px;user-select:none;touch-action:none}.tree-vp.panning{cursor:grabbing}
-.tree-stage{position:relative;min-width:100%;min-height:100%;transform-origin:0 0;will-change:transform}
+/* Comment (workaround): omit will-change:transform and prefer native CSS zoom so zoomed-in session cards and SVG edges re-rasterize crisply instead of upscaling a 1x GPU texture */
+.tree-stage{position:relative;min-width:100%;min-height:100%;transform-origin:0 0}
 .tree-edges{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:1}.tree-edges path{fill:none;stroke:#000;stroke-opacity:.34;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.tree-edges path.msg-edge{stroke:#000;stroke-opacity:.4;stroke-width:1.45;stroke-dasharray:4 4;opacity:1}.tree-edges path.msg-edge.sel{stroke:var(--gold);stroke-opacity:1;stroke-width:2;opacity:1}.tree-dots{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:12}.port-dot,.port-tri{fill:#fff;stroke:#000;stroke-opacity:.34;stroke-width:1.6;stroke-linejoin:round}.port-dot.team,.port-tri.team{stroke:#d97706;stroke-opacity:1}.port-dot.msg,.port-tri.msg{stroke:#000;stroke-opacity:.53}.port-dot.msg.sel,.port-tri.msg.sel{stroke:var(--gold);stroke-opacity:1}
 .zoom-pill{position:absolute;bottom:12px;left:12px;z-index:20;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:9px;background:rgba(255,255,255,.92);border:1px solid var(--hair);box-shadow:0 4px 12px rgba(24,24,27,.08);backdrop-filter:blur(8px)}.zoom-pill button{border:0;background:transparent;color:var(--ink-muted);font:600 11px var(--font-mono);padding:3px 7px;border-radius:6px;cursor:pointer}.zoom-pill button:hover{background:var(--bg-subtle);color:var(--ink-strong)}.zoom-pill .zp-val{min-width:44px;text-align:center;color:var(--ink-strong)}
 .t-node{position:absolute;z-index:2;width:208px;background:rgba(255,255,255,.60);backdrop-filter:blur(1.5px);border:1px solid rgba(220,223,230,.85);border-radius:11px;padding:10px 12px 13px;box-shadow:var(--card-shadow);display:flex;flex-direction:column;gap:5px;cursor:grab;touch-action:none;transition:border-color .16s ease,box-shadow .18s var(--ease-spring),opacity .2s ease,background-color .16s ease}.t-node:hover{border-color:#a1a1aa;background:rgba(255,255,255,.76);box-shadow:var(--card-shadow-hover)}.t-node.sel{border-color:var(--ink-strong);background:rgba(255,255,255,.78);box-shadow:0 0 0 3px rgba(24,24,27,.08),var(--card-shadow-hover)}.t-node.dim{opacity:.32}.t-node.dragging{cursor:grabbing;z-index:15;box-shadow:0 16px 32px rgba(24,24,27,.16);border-color:var(--ink-strong)}.t-node.root{width:330px;text-align:center;align-items:center}.t-node.has-con{width:372px;z-index:4;border-color:#71717a}.t-node .chip,.t-node .c-badge,.t-node .g-flag{background:rgba(241,243,246,.62)}.t-node .n-con-btn:not(.on){background:rgba(255,255,255,.58)}
@@ -1238,9 +1239,22 @@ function fitViewport(){
  PAN_Y=Math.max(14,Math.round((vp.clientHeight-bh*ZOOM)/2-minY*ZOOM));
  applyTransform();
 }
+var USE_CSS_ZOOM=typeof CSS!=='undefined'&&CSS.supports&&CSS.supports('zoom','1.5');
 function applyTransform(){
  var vp=document.getElementById('treeVp'),st=document.getElementById('treeStage'),zp=document.getElementById('zoomPct');
- if(st)st.style.transform='translate('+Math.round(PAN_X)+'px,'+Math.round(PAN_Y)+'px) scale('+ZOOM+')';
+ if(st){
+  if(USE_CSS_ZOOM){
+   st.style.transform='';
+   st.style.zoom=String(ZOOM);
+   st.style.left=(PAN_X/ZOOM)+'px';
+   st.style.top=(PAN_Y/ZOOM)+'px';
+  }else{
+   st.style.zoom='';
+   st.style.left='';
+   st.style.top='';
+   st.style.transform='translate('+Math.round(PAN_X)+'px,'+Math.round(PAN_Y)+'px) scale('+ZOOM+')';
+  }
+ }
  if(vp){vp.style.backgroundPosition=Math.round(PAN_X)+'px '+Math.round(PAN_Y)+'px';vp.style.backgroundSize=Math.max(8,18*ZOOM)+'px '+Math.max(8,18*ZOOM)+'px';}
  if(zp)zp.textContent=Math.round(ZOOM*100)+'%';
 }

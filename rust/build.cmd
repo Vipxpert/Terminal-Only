@@ -1,4 +1,4 @@
-:: # /llm_harness.swarm-readme-intro-integrate/rust/build.cmd
+:: # /llm_harness/rust/build.cmd
 @echo off
 setlocal
 set "ROOT=%~dp0.."
@@ -24,7 +24,10 @@ if not errorlevel 1 (
         if not defined NO_PAUSE pause
         exit /b %errorlevel%
     )
-    if not defined ENGINE_ONLY copy /Y "%ROOT%\rust\target\release\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+    if not defined ENGINE_ONLY (
+        call :cli_aside
+        copy /Y "%ROOT%\rust\target\release\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+    )
     if errorlevel 1 goto :done
     call :engine_aside
     copy /Y "%ROOT%\rust\target\release\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
@@ -56,7 +59,10 @@ if errorlevel 1 (
     if not defined NO_PAUSE pause
     exit /b 1
 )
-if not defined ENGINE_ONLY copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+if not defined ENGINE_ONLY (
+    call :cli_aside
+    copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+)
 if errorlevel 1 goto :done
 call :engine_aside
 copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
@@ -75,6 +81,11 @@ if not defined NO_PAUSE pause
 exit /b 0
 
 :: Comment (workaround): Windows refuses to overwrite a running .exe but lets it be renamed, and the harness script that asked for this build is itself running the engine; so the old engine moves aside, and copies left from earlier builds are removed once nothing runs them
+:cli_aside
+del /q "%DEST%\llm_harness.*.old.exe" >nul 2>&1
+if exist "%DEST%\llm_harness.exe" move /Y "%DEST%\llm_harness.exe" "%DEST%\llm_harness.%RANDOM%.old.exe" >nul
+exit /b 0
+
 :engine_aside
 del /q "%DEST%\llm_harness_engine.*.old.exe" >nul 2>&1
 if exist "%DEST%\llm_harness_engine.exe" move /Y "%DEST%\llm_harness_engine.exe" "%DEST%\llm_harness_engine.%RANDOM%.old.exe" >nul

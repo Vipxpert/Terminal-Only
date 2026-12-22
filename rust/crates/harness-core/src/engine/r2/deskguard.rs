@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskguard.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskguard.rs
 // harness.py 10730-10985: the desk tab's close log, the answer-key guards (arm delay, key bursts, window in front) and the answer record, the console retry, PowerShell quoting refusals, console programs, queueing, take-back, @DESK --run and an off-list @RUN sent alone, and a cancel told to the chat.
 
 use super::desk::*;
@@ -365,7 +365,7 @@ pub fn desk_run_cmd(p: &mut Value, cmd: &str) -> bool {
         return false;
     };
     print(&format!("  [DESK] the command went to the tab 'chat {session}' of this project's desk window; on y it runs there as the user, at their console (outside any sandbox: it may ask them for a password and reaches their network), or n cancels it."));
-    match desk_wait(&item, env_f("LLM_HARNESS_DESK_WAIT").unwrap_or(90.0), Some(&ws)) {
+    match desk_wait(&item, env_f("LLM_HARNESS_DESK_WAIT").unwrap_or(900.0), Some(&ws)) {
         None => print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back)."),
         Some(r) if vget(&r, "state").as_str() == Some("ran") => print(&format!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" })),
         Some(_) => print("  [DESK] the user cancelled it with n."),
