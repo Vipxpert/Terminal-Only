@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(hooks): allow Claude Code's `PowerShell` (`PowerShell`/`powershell`/`pwsh`) tool in `harness-desk::hooks::evaluate_pretool()` when the command is strictly a harness script call, keep Antigravity's `.system_generated/steps` refusal hint Antigravity-only, resolve hook workspaces via `resolve_hook_workspace()` in `harness-cli --hook-pretool`, and deduplicate old Python/Rust `llm_harness` entries across hook events in `install_host_hooks()` (`merge_dedup_claude_hooks()`).
+
 - fix(worktree,wrapup): allow `@GIT_WORKTREE remove` in `r1/repo_ops.rs` (`worktree_dirty_non_tokens()`) to remove a worktree with `--force` when `.llm_harness/tokens.json` (or `<notes_dir>/tokens.json`) is the only dirty file, and emit `[UNPUSHED COMMITS]` / `[UNPUSHED BRANCH]` warnings on `@SESSION_END` in `r2/scopechange.rs` (`unpushed_commits_warning()`) when ending a session with local-only commits.
 
 - fix(trust): check `git worktree list --porcelain` before `trust_off()` in `r3/keep.rs::checkpoint_act()` (via `worktree_holding_branch()`) so `keep` and `discard` refuse cleanly with trust kept ON when the base branch is checked out in another worktree.
