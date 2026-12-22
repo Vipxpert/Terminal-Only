@@ -1,6 +1,6 @@
 # OpenCode adapter (auto-shell)
 
-OpenCode can do everything Claude Code does here; this adapter gives it the same auto-shell experience. In a Terminal-Only project (a folder with `.llm_harness/`) OpenCode pipes harness scripts through its shell tool, gets `MODE: auto-shell` and a briefing on each prompt, and may use only the harness; in every other project OpenCode works as usual. The chat-browser flow is unchanged.
+OpenCode can do everything Claude Code does here; this adapter gives it the same auto-shell experience. In a Terminal-Only project (a folder with `.terminal-only/`, or `.llm_harness/` under its older name) OpenCode pipes harness scripts through its shell tool, gets `MODE: auto-shell` and a briefing on each prompt, and may use only the harness; in every other project OpenCode works as usual. The chat-browser flow is unchanged.
 
 Written for OpenCode 2.4.1 (V2 plugin API) and validated live on Windows with OpenCode 2.4.0 and 2.4.1 (trials below); on a later version, run the trial once before relying on it.
 
@@ -12,7 +12,7 @@ Optionally, allow at your own terminal each command the AI may run through `@RUN
 
 ## What the plugin does
 
-- **Prompt hook:** reads the session's project folder, finds the Terminal-Only project from it (the nearest folder with `.llm_harness/`, never the install or home folder), and only there starts a harness turn with the message id, appends `MODE: auto-shell` and the briefing, and rejects the prompt if the turn cannot start.
+- **Prompt hook:** reads the session's project folder, finds the Terminal-Only project from it (the nearest folder with `.terminal-only/` (or `.llm_harness/`, its older name), never the install or home folder), and only there starts a harness turn with the message id, appends `MODE: auto-shell` and the briefing, and rejects the prompt if the turn cannot start.
 - **Tool hook (`execute.before`):** only in a Terminal-Only project, allows only the `shell` tool running exactly one single-quoted here-string piped into `python` and the installed `harness.py`, or into the installed Rust program as `& '<home>/.llm_harness/bin/llm_harness(.exe)' --engine` once it is installed and the engine switch says rust; every other tool, and every other command, is rejected with the way to do it through the harness. Subagents and child sessions run the same hook. If the session's folder cannot be read, nothing is blocked.
 - **Shell hook:** sets the auto-shell environment for the AI's shell commands.
 - In auto-shell the harness itself refuses terminal questions, any `@RUN` not on the allowlist, and every git change (file edits and commits too, unless you trusted that chat with `--trust`; see Trust while you are away in the main README); the AI asks you in its reply for anything that needs approval.
