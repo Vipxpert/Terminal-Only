@@ -164,6 +164,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Ideas
 
+- 2026-12-22: idea (swarm model routing): let a swarm leader specify or switch a worker's model per host CLI (e.g. `@SPLIT ... | run <host>[:<model>]`, `@TEAM` member `model` field, and mid-run model switch on spend/rate-limit signals in `r3/swarmext.rs`) instead of inheriting each host CLI's single default model in `r3/swarmlife.rs::swarm_launch()`.
+
 - 2026-12-15: idea: the live session tree page (docs/prototypes/session_tree_live.html) could replace the desk's Terminal tabs: one page that shows every chat live and takes the user's y/n on its scripts. The owner sees it as a big opportunity but too big for now; the tree design was settled first.
 
 - 2026-12-14 (owner, with ChatGPT; observed, not measured): rule drift. In chat msg-visibility (Claude Code, experimental context mode on) the AI stopped tagging claims [validated]/[optimal] for several replies after [L1-Evidence] was folded into the compact line, until the owner asked; its own untagged replies likely became the pattern it copied. Open question: does the experimental carry-over (rule text that did not fit moves to the start of the next run's output) keep adherence better than leaving unchanged rules in the earlier context until a compaction? Prompt caching reuses computation, not a decision about what a rule means, so the cache itself is not the suspect; distance and self-imitation are. Measure before deciding: count tagged replies per turn since the last full rules print in host transcripts, with carry-over on and off. Kept apart: enforcement (a host stop hook that checks rules a script can check, such as the tags) and a fixed rotation that spells out one or two folded rules per turn.
