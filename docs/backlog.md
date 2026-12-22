@@ -4,6 +4,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-22: unverified (roles page): the page's script parses and its card functions give the right HTML (run once in a JavaScript engine in the sandbox), but nobody has seen it in a browser: card heights and wrapping, the hand-over line, the Role, State and Waiting for me filters, Set role with a defined role and with own words, and that positions, previews and the sidebar still work. No suite runs the page's JavaScript; a small checker built on the boa_engine crate did it in about a minute and could become one.
+
 - 2026-12-22: queued (owner), after the roles work is on main: pass a prefetch to a running session, then groups with a representative: docs/specs/team-and-roles.md 4b and 4c. The rules there are proposed and wait for the owner.
 - 2026-12-22: idea (owner asks whether more workers on one file speed work up): scopes can already be one definition (file#symbol), so two workers can hold parts of one file; each has its own branch, so the parts still meet at the merge. Measured once, on the roles team: rename-qa spent about 16.5 of its first 20 minutes inside harness runs, mostly builds and tests; page-ui-dev about 5 of 9. Compare one worker with two on a real task before changing the advice.
 
