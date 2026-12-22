@@ -670,7 +670,7 @@ pub fn _wait_idle_note(w: &Value) -> String {
         // Comment (decision): a peer wait stores the awaited folder as to_ws; its session list is .git/llm_harness/sessions.json in a git project and .llm_harness/sessions.json otherwise, and it is only read, never written
         let ws = vtext(vget(w, "to_ws"));
         let mut preg = json!({});
-        for p in [join(&[&ws, ".git", "llm_harness", "sessions.json"]), join(&[&ws, ".llm_harness", "sessions.json"])] {
+        for p in [join(&[&ws, ".git", "llm_harness", "sessions.json"]), join(&[&ws, crate::storage::project_dir_name(Path::new(&ws)), "sessions.json"])] {
             if isfile(&p) {
                 preg = load_json(Path::new(&p), json!({}));
                 break;

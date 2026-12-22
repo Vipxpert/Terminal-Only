@@ -169,7 +169,7 @@ pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files
 /// The user's "Carry sessions" setting: this machine's own choice, else the project's, else on.
 fn carry_mode() -> PortableSessionMode {
     let read = |p: &str, k: &str| serde_json::from_value::<PortableSessionMode>(vget(&load_json(Path::new(p), json!({})), k).clone()).ok();
-    read(&g(&STATE_PATH), "portable_sessions").or_else(|| read(".llm_harness/git.json", "portable_sessions")).unwrap_or(PortableSessionMode::On)
+    read(&g(&STATE_PATH), "portable_sessions").or_else(|| read(&format!("{}/git.json", crate::storage::project_dir_name(Path::new("."))), "portable_sessions")).unwrap_or(PortableSessionMode::On)
 }
 
 /// Delete a session's portable manifest when @SESSION_END closes it.

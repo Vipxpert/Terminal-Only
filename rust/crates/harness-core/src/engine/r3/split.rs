@@ -267,7 +267,7 @@ pub fn handoff_facts(rec: &Value, src: &str, paths: &[String]) -> Value {
             .split('\n')
             .filter(|l| l.chars().count() > 3)
             .map(|l| l.chars().skip(3).collect::<String>().split(" -> ").last().unwrap_or("").trim_matches('"').to_string())
-            .filter(|p| !p.starts_with(".llm_harness/") && (paths.is_empty() || paths.iter().any(|x| p == x || p.starts_with(&format!("{}/", x.trim_end_matches('/'))) || scope_path_covers(p, x))))
+            .filter(|p| !crate::storage::in_memory_dir(p) && (paths.is_empty() || paths.iter().any(|x| p == x || p.starts_with(&format!("{}/", x.trim_end_matches('/'))) || scope_path_covers(p, x))))
             .collect();
         let more = if dirty.len() > 10 { format!(" and {} more", dirty.len() - 10) } else { String::new() };
         facts.push(format!("uncommitted{}: {}", if paths.is_empty() { "" } else { " in its paths" }, if dirty.is_empty() { "none".to_string() } else { dirty[..dirty.len().min(10)].join(", ") + &more }));

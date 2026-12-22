@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/trustbits.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/trustbits.rs
 // harness.py 17803-17980: the GOAL line, own to-do checks and the footer notes, agent mode and audience, the trust file (path, key, guarded paths, save), a checkpoint's commit refusal, the trust state, the TRUST NOT CARRIED OVER line, and a swarm worker's trust.
 
 use super::stubs::*;
@@ -177,7 +177,7 @@ pub fn agent_allow_path() -> String {
 }
 
 pub const TRUST_GIT_KINDS: &[&str] = &["commit", "fold"];
-pub const TRUST_GUARDED: &[&str] = &[".git", ".llm_harness", ".claude", ".opencode", ".codex", ".agents"];
+pub const TRUST_GUARDED: &[&str] = &[".git", crate::storage::NEW_DIR, crate::storage::OLD_DIR, ".claude", ".opencode", ".codex", ".agents"];
 
 /// The user's trust switches, kept per user outside every project, so no chat can edit its own.
 pub fn trust_path() -> String {

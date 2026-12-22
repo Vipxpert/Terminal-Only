@@ -155,7 +155,7 @@ pub fn checkpoint_unreviewed(src: &str, cp: &Value) -> Option<Vec<String>> {
         let p = l.get(3..).unwrap_or("").trim().trim_matches('"');
         let p = p.rsplit(" -> ").next().unwrap_or("").replace('\\', "/");
         // Comment (constraint): in a user's own clone of the harness WORKSPACE_NOTES_DIR points to the memory kept outside it, so the folder's own .llm_harness (tokens.json) is named literally
-        if p.is_empty() || p.starts_with(".llm_harness/") || p.starts_with(&format!("{notes_dir}/")) {
+        if p.is_empty() || crate::storage::in_memory_dir(&p) || p.starts_with(&format!("{notes_dir}/")) {
             continue;
         }
         let h = std::fs::read(join(&[src, &p])).map(|b| sha256_hex(&b)).unwrap_or_default();

@@ -2,7 +2,7 @@
 //! harness.py L3921 on: the project's git policy (git.json), conventional commit messages and run_git_ops (@GIT_COMMIT, @GIT_FOLD).
 
 use super::consts::*;
-use super::git::{git_blockers, run_git, COMMIT_TYPES, MEMORY_FILES};
+use super::git::{git_blockers, is_memory_file, run_git, COMMIT_TYPES};
 use super::io::{load_json, safe_rel};
 use super::payload::truthy;
 use super::pyos::{os_path_isfile, os_path_join, py_splitlines};
@@ -53,7 +53,7 @@ pub fn commit_message_problem(msg: &str, policy: &Value) -> String {
 fn commit_rel(p: &str) -> Option<String> {
     let key = p.trim().replace('\\', "/");
     let key = key.trim_start_matches('/');
-    if MEMORY_FILES.contains(&key) {
+    if is_memory_file(key) {
         return Some(key.to_string());
     }
     safe_rel(p, false)

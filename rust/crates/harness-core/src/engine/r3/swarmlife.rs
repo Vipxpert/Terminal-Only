@@ -353,7 +353,7 @@ pub fn swarm_tidy(w: &mut Value, discard: bool) -> String {
         c.args(["-C", &path, "status", "--porcelain"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         let st = run_timeout(&mut c, 60.0).map(|(_, o)| String::from_utf8_lossy(&o).into_owned()).unwrap_or_default();
         // Comment (decision): the worker's harness keeps its own memory (.llm_harness, token counts) in the worktree; that is not work for the merge
-        dirty = splitlines(&st).into_iter().filter(|l| !l.trim().is_empty() && !rest3(l).starts_with(".llm_harness/") && rest3(l) != ".claude/settings.local.json").map(String::from).collect();
+        dirty = splitlines(&st).into_iter().filter(|l| !l.trim().is_empty() && !crate::storage::in_memory_dir(&rest3(l)) && rest3(l) != ".claude/settings.local.json").map(String::from).collect();
     }
     let mut why: Vec<String> = vec![];
     if ahead != "0" {

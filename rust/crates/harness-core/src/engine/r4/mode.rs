@@ -167,7 +167,7 @@ pub fn clone_role(root: &str) -> String {
     let email = Regex::new(r"<([^>]*)>").unwrap().captures(&ident).map_or(String::new(), |c| c[1].trim().to_string());
     // Comment (decision): only memory the upstream already has counts, so a user whose harness committed memory locally (the failure this fixes) is not taken for a contributor
     // Comment (workaround): checked against @{u} alone, a contributor on a branch with no upstream (every trust checkpoint branch) was taken for a user from 2026-12-12 to 12-13, so the chats there silently lost the committed notes and tree hashes; any remote-tracking branch counts
-    if !email.is_empty() && !run_git(&["log", "-1", "--format=%H", &format!("--author=<{}>", email), "--remotes", "--", ".llm_harness"]).1.trim().is_empty() {
+    if !email.is_empty() && !run_git(&["log", "-1", "--format=%H", &format!("--author=<{}>", email), "--remotes", "--", crate::storage::NEW_DIR, crate::storage::OLD_DIR]).1.trim().is_empty() {
         return "contributor".into();
     }
     "user".into()

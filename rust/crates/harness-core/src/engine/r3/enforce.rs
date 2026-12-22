@@ -362,7 +362,7 @@ pub fn content_fingerprint() -> Option<String> {
     // Comment (decision): a private index kept between runs, so git re-hashes only changed files; the real index and HEAD are never touched
     let hd = g(&HARNESS_DIR);
     let index = abspath(&join(&[&hd, "fingerprint.index"]));
-    let mut excl = vec![":(exclude).llm_harness".to_string()];
+    let mut excl: Vec<String> = crate::storage::MEMORY_DIRS.iter().map(|d| format!(":(exclude){d}")).collect();
     excl.extend(exempt_globs(&git_policy()).iter().map(|gl| format!(":(exclude,glob){gl}")));
     makedirs(&hd);
     // Comment (workaround): run_timeout inherits stderr unless redirected, so 'git add -A' on Windows leaked 'LF will be replaced by CRLF' ahead of the held harness header in agent mode (2026-12-21).
@@ -385,7 +385,7 @@ pub fn content_fingerprint() -> Option<String> {
 pub fn check_exempt(path: &str, policy: &Value) -> bool {
     let p = path.trim().replace('\\', "/");
     let p = p.trim_start_matches('/');
-    p.starts_with(".llm_harness/") || exempt_globs(policy).iter().any(|gl| fnmatch(p, gl) || (gl.starts_with("**/") && fnmatch(p, &gl[3..])))
+    crate::storage::in_memory_dir(p) || exempt_globs(policy).iter().any(|gl| fnmatch(p, gl) || (gl.starts_with("**/") && fnmatch(p, &gl[3..])))
 }
 
 /// Why git.json's require_check refuses this commit, or ''.

@@ -67,7 +67,7 @@ pub fn resolve_portable_mode(project: &ProjectPolicy, local: &LocalOverrides) ->
 
 /// Path to the git-tracked project policy file (`.llm_harness/git.json`).
 pub fn git_policy_path(workspace: &Path) -> PathBuf {
-    workspace.join(".llm_harness").join("git.json")
+    workspace.join(crate::storage::project_dir_name(workspace)).join("git.json")
 }
 
 /// Read-modify-write `.llm_harness/git.json`, keeping `"version": 1` and all
@@ -167,7 +167,7 @@ pub struct PortableSessionManifest {
 }
 
 pub fn portable_sessions_dir(workspace: &Path) -> PathBuf {
-    workspace.join(".llm_harness").join("sessions")
+    workspace.join(crate::storage::project_dir_name(workspace)).join("sessions")
 }
 
 pub fn safe_session_filename(name: &str) -> String {

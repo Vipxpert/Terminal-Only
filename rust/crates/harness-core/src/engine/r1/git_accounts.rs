@@ -92,7 +92,7 @@ pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
         let st = run_git(&["status", "--porcelain"]).1;
         // Comment (decision): the harness's own project memory (.llm_harness/: notes, verdicts, git.json) changes outside commits; git itself refuses a switch that would overwrite it
         // Comment (decision): in a user's clone of the harness WORKSPACE_NOTES_DIR is a folder in the harness home, so the checkout's own tracked .llm_harness (tokens.json) blocked @GIT_BRANCH from the owner's desk (2026-12-13); both count as the harness's memory
-        let mut mem_dirs = vec![gv(&WORKSPACE_NOTES_DIR), ".llm_harness".to_string()];
+        let mut mem_dirs = vec![gv(&WORKSPACE_NOTES_DIR), crate::storage::OLD_DIR.to_string(), crate::storage::NEW_DIR.to_string()];
         mem_dirs.dedup();
         let mem: Vec<String> = mem_dirs.iter().map(|p| format!("{}/", p.replace('\\', "/").trim_end_matches('/'))).collect();
         let dirty: Vec<String> = lines(&st)

@@ -119,7 +119,7 @@ pub fn writes_log_path() -> String {
 /// Record that the harness itself wrote a file (path, content hash, time, session), so a @RUN scope alert can tell another session's own edit from a change the command made.
 pub fn log_harness_write(rel: &str, data: &[u8]) {
     let path = rel.replace('\\', "/").trim_start_matches('/').to_string();
-    if path.starts_with(".llm_harness/") || path.starts_with(".git/") {
+    if crate::storage::in_memory_dir(&path) || path.starts_with(".git/") {
         return;
     }
     let _ = (|| -> std::io::Result<()> {

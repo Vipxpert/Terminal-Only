@@ -302,6 +302,10 @@ mod tests {
         for p in [".llm_harness/notes.md", "/.terminal-only/git.json", "./.llm_harness", ".terminal-only\\x", "\".llm_harness/a b\"", ".LLM_Harness/x"] {
             assert!(in_memory_dir(p), "{p}");
         }
+        for p in [".terminal-only/git.json", ".LLM_HARNESS\\notes.md"] {
+            assert!(crate::engine::r3::trustbits::trust_guarded(p), "a trusted chat must not edit {p}");
+        }
+        assert!(crate::engine::r1::git::is_memory_file(".terminal-only/notes.md") && crate::engine::r1::git::is_memory_file(".llm_harness/notes.md") && !crate::engine::r1::git::is_memory_file(".terminal-only-x/notes.md"));
         for p in [".llm_harness-backup/x", "src/.llm_harness/x", "docs/terminal-only.md", ""] {
             assert!(!in_memory_dir(p), "{p}");
         }

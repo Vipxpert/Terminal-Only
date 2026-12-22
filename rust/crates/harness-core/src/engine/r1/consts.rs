@@ -20,7 +20,7 @@ pub fn gset(g: &Global, v: &str) {
 pub static RUN_MARKS: LazyLock<Mutex<serde_json::Map<String, serde_json::Value>>> = LazyLock::new(|| Mutex::new(serde_json::Map::from_iter([("import".to_string(), serde_json::json!(super::super::common::now()))])));
 
 pub const VERSION: &str = "3.21";
-pub static WORKSPACE_NOTES_DIR: Global = LazyLock::new(|| RwLock::new(".llm_harness".into()));
+pub static WORKSPACE_NOTES_DIR: Global = LazyLock::new(|| RwLock::new(crate::storage::project_dir_name(std::path::Path::new(".")).into()));
 pub static MODE: Global = LazyLock::new(|| RwLock::new("git".into()));
 pub static HARNESS_DIR: Global = LazyLock::new(|| RwLock::new(os_path_join(&[".git", "llm_harness"])));
 pub static SHARED_DIR: Global = LazyLock::new(|| RwLock::new(gv(&HARNESS_DIR)));
@@ -100,7 +100,7 @@ pub const GREP_CAP: usize = 150;
 pub const RUN_HEAD: usize = 40;
 pub const RUN_TAIL: usize = 120;
 pub const RUN_TIMEOUT: u64 = 300;
-pub const SKIP_DIRS: &[&str] = &[".git", ".llm_harness", "venv", ".venv", "node_modules", "__pycache__", "dist", "build", "target", ".next"];
+pub const SKIP_DIRS: &[&str] = &[".git", crate::storage::NEW_DIR, crate::storage::OLD_DIR, "venv", ".venv", "node_modules", "__pycache__", "dist", "build", "target", ".next"];
 pub const BT3: &str = "```";
 // Comment (constraint): spelled in pieces, as harness.py does, so a harness payload carrying this source never decodes the token itself
 pub const SENT_BT3: &str = concat!("@@", "BT3", "@@");
@@ -141,4 +141,4 @@ mod tests {
 }
 
 // Comment: harness.py L5498; reassigned by apply_clone_role (r4)
-pub static TREE_HASHES_PATH: Global = LazyLock::new(|| RwLock::new(os_path_join(&[".llm_harness", "tree_hashes.json"])));
+pub static TREE_HASHES_PATH: Global = LazyLock::new(|| RwLock::new(os_path_join(&[crate::storage::project_dir_name(std::path::Path::new(".")), "tree_hashes.json"])));

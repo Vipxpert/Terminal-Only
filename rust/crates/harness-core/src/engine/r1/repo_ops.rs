@@ -103,9 +103,9 @@ static WT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.\-]+").unwr
 
 /// Return porcelain status lines from a worktree that are NOT solely the auto-updated tokens.json file.
 pub fn worktree_dirty_non_tokens(porcelain: &str, notes_dir: &str) -> Vec<String> {
-    let mut tok_paths = vec![".llm_harness/tokens.json".to_string()];
+    let mut tok_paths: Vec<String> = crate::storage::MEMORY_DIRS.iter().map(|d| format!("{d}/tokens.json")).collect();
     let nd = notes_dir.replace('\\', "/").trim_end_matches('/').to_string();
-    if !nd.is_empty() && nd != ".llm_harness" {
+    if !nd.is_empty() && !crate::storage::MEMORY_DIRS.contains(&nd.as_str()) {
         tok_paths.push(format!("{nd}/tokens.json"));
     }
     lines(porcelain)

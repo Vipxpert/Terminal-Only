@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/tree_check.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/tree_check.rs
 //! harness.py L5498-5786: tree node hashes, the tree drift check (@PROBE ... | Check) and the unused-definition check (@PROBE ... | Unused).
 
 use super::graph::{cbm_clean, ensure_graph_index, find_cbm, print_coverage_note, run_cbm, CODE_EXTS};
@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 pub fn tree_hashes_path() -> String {
-    os_path_join(&[".llm_harness", "tree_hashes.json"])
+    os_path_join(&[crate::storage::project_dir_name(std::path::Path::new(".")), "tree_hashes.json"])
 }
 
 static ANCHOR_LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*").unwrap());
@@ -85,7 +85,7 @@ pub fn tree_hash_report(rel: &str, current: &[(String, String)], action: &str, d
         for (k, v) in &picked {
             nodes.insert(k.clone(), record(v, k));
         }
-        let _ = std::fs::create_dir_all(".llm_harness");
+        let _ = std::fs::create_dir_all(crate::storage::project_dir_name(std::path::Path::new(".")));
         save_json(&tree_hashes_path(), &json!({"nodes": nodes}));
         print(&format!("  [CONFIRMED] {} node(s) recorded as reviewed against their current code", picked.len()));
         return;
@@ -109,7 +109,7 @@ pub fn tree_hash_report(rel: &str, current: &[(String, String)], action: &str, d
     }
     if refreshed > 0 {
         if !no_memory_writes() {
-            let _ = std::fs::create_dir_all(".llm_harness");
+            let _ = std::fs::create_dir_all(crate::storage::project_dir_name(std::path::Path::new(".")));
             save_json(&tree_hashes_path(), &json!({"nodes": stored}));
         }
         print(&format!("  [REFRESHED] {} node(s): the description was edited since it was confirmed, so it counts as reviewed against the current code", refreshed));

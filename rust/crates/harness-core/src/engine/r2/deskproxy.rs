@@ -224,7 +224,7 @@ fn serve_one(session: &str, busy_p: &str, res_p: &str) -> Result<(), String> {
             }
             let paths: Vec<Option<String>> = vget(&req, "paths").as_array().cloned().unwrap_or_default().iter().map(|p| {
                 let k = py_str(p).trim().replace('\\', "/").trim_start_matches('/').to_string();
-                MEMORY_FILES.contains(&k.as_str()).then(|| k.clone()).or_else(|| safe_rel(&py_str(p), false))
+                crate::engine::r1::git::is_memory_file(&k).then(|| k.clone()).or_else(|| safe_rel(&py_str(p), false))
             }).collect();
             let m = vget(&req, "msg");
             let msg = if truthy(m) { py_str(m).trim().to_string() } else { String::new() };

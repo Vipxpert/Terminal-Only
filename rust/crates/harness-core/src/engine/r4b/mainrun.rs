@@ -295,7 +295,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     // Comment (decision): a new chat's first script was refused for a missing @WORKSPACE though its host already runs it inside the project (backlog, 2026-12-04); an auto-shell run takes the nearest folder up from where it runs that holds .llm_harness or .git
     if place.is_none() && agent_mode() && !host_session_id().is_empty() {
         let mut d = abspath(".");
-        while !d.is_empty() && !(isdir(&join(&[&d, ".llm_harness"])) || Path::new(&join(&[&d, ".git"])).exists()) {
+        while !d.is_empty() && !(isdir(&join(&[&d, crate::storage::project_dir_name(Path::new(&d))])) || Path::new(&join(&[&d, ".git"])).exists()) {
             d = if dirname(&d) != d { dirname(&d) } else { String::new() };
         }
         if !d.is_empty() && !is_install_home(&d) {

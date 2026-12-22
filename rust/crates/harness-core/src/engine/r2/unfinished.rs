@@ -135,7 +135,7 @@ pub fn unfinished_work_lines(reg: &Value, current: Option<&str>) -> Vec<String> 
             let tail = l.get(3..).unwrap_or("");
             let p = tail.split(" -> ").last().unwrap_or("").trim().trim_matches('"').to_string();
             // Comment (decision): the harness's own memory and the host trim file change on their own and are no session's work
-            if !p.is_empty() && !p.starts_with(".llm_harness/") && p != ".claude/settings.local.json" {
+            if !p.is_empty() && !crate::storage::in_memory_dir(&p) && p != ".claude/settings.local.json" {
                 dirty.push(p);
             }
         }

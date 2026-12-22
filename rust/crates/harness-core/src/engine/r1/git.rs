@@ -145,11 +145,11 @@ pub fn git_init(ident: Option<&str>) {
     }
     print(&format!("  {}", out.trim()));
     if !Path::new(".gitignore").exists() {
-        std::fs::write(".gitignore", GITIGNORE_DEFAULT).unwrap_or_else(|e| panic!("OSError: {}", e));
+        std::fs::write(".gitignore", GITIGNORE_DEFAULT.replace(crate::storage::OLD_DIR, crate::storage::project_dir_name(std::path::Path::new(".")))).unwrap_or_else(|e| panic!("OSError: {}", e));
         print("  wrote .gitignore (machine state ignored; goal.md and notes.md tracked)");
     }
     if !Path::new(".gitattributes").exists() {
-        std::fs::write(".gitattributes", GITATTRIBUTES_DEFAULT).unwrap_or_else(|e| panic!("OSError: {}", e));
+        std::fs::write(".gitattributes", GITATTRIBUTES_DEFAULT.replace(crate::storage::OLD_DIR, crate::storage::project_dir_name(std::path::Path::new(".")))).unwrap_or_else(|e| panic!("OSError: {}", e));
         print("  wrote .gitattributes (the harness's merge rules for notes and verdicts); commit it with .gitignore in the first commit");
     }
     let old = gv(&HARNESS_DIR);
@@ -429,7 +429,13 @@ pub fn git_status_report() {
     }
 }
 
-/// MEMORY_FILES: Python builds it at import from WORKSPACE_NOTES_DIR's first value, so it keeps that value.
+/// Whether a path is one of the harness's own memory files, under either name of the memory folder.
+pub fn is_memory_file(key: &str) -> bool {
+    let old = key.strip_prefix(crate::storage::NEW_DIR).filter(|r| r.starts_with('/')).map(|r| format!("{}{r}", crate::storage::OLD_DIR));
+    MEMORY_FILES.contains(&old.as_deref().unwrap_or(key))
+}
+
+/// MEMORY_FILES: Python builds it at import from WORKSPACE_NOTES_DIR's first value, so it keeps that value; is_memory_file covers the new name.
 pub const MEMORY_FILES: &[&str] = &[".llm_harness/goal.md", ".llm_harness/notes.md", ".llm_harness/verdicts.json", ".llm_harness/tree_hashes.json", ".llm_harness/tokens.json", ".llm_harness/git.json", ".llm_harness/contracts.json", ".gitignore"];
 
 pub const COMMIT_TYPES: &[&str] = &["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"];
