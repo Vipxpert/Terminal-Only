@@ -375,7 +375,7 @@
                             ├── check_files() (L89-L186)
                             └── tests() (L189-L203)
                                 └── tools() (L193-L202)
-                        └── payload.rs
+                        ├── payload.rs
                             ├── # Stage: Functionality & Prerequisite Checklist (L22-L23)
                             ├── # Stage: Eliminated Approaches & Touched Scopes (L25-L26)
                             ├── # Stage: Isolation & Telemetry Plan (L28-L806)
@@ -391,6 +391,14 @@
                             └── tests() (L700-L806)
                                 ├── sample() (L703-L771)
                                 └── parse_matches_python() (L774-L805)
+                        └── consts.rs
+                            ├── Global() (L8-L8)
+                            ├── gv() (L10-L12)
+                            ├── gset() (L14-L16)
+                            ├── installed_beside() (L44-L53)
+                            ├── an_installed_engine_names_its_launcher() (L57-L68)
+                            └── tests() (L131-L141)
+                                └── workspace_paths() (L135-L140)
                     ├── /r3
                         ├── roles.rs
                             ├── rules_text_or_file() (L16-L21)
@@ -584,6 +592,8 @@
                             ├── cwd() (L34-L36)
                             ├── env_is() (L38-L40)
                             ├── self_exe() (L42-L44)
+                            ├── desk_review_due() (L49-L51)
+                            ├── desk_review_flush() (L54-L58)
                             ├── desk_queue_review() (L47-L64)
                             ├── desk_crash_path() (L66-L68)
                             ├── desk_crash_show() (L71-L84)
@@ -622,6 +632,7 @@
                             ├── shared_file_patterns_from() (L171-L179)
                             ├── is_shared_file_with() (L182-L185)
                             ├── is_shared_file() (L188-L190)
+                            ├── shared_clashes() (L193-L210)
                             ├── auto_commit_shared() (L193-L259)
                             ├── auto_commit_memory() (L261-L341)
                             ├── spaced_entry_problem() (L344-L353)
@@ -714,7 +725,7 @@
                                 ├── helpers() (L418-L431)
                                 ├── unpushed_commits_warning_cases() (L434-L444)
                                 └── role_refusal_recovery_hint_cases() (L466-L473)
-                        └── contracts.rs
+                        ├── contracts.rs
                             ├── contract_pin_outside() (L17-L35)
                             ├── contracts_for() (L38-L63)
                             ├── contract_line() (L66-L76)
@@ -731,6 +742,29 @@
                                 ├── contract_line_text() (L272-L276)
                                 ├── contract_op_list_and_bad() (L279-L284)
                                 └── format_roles_with_write_perm_cases() (L287-L301)
+                        └── guard.rs
+                            ├── check_waiting() (L18-L56)
+                            ├── own_scope_covers() (L59-L63)
+                            ├── _is_doc_commit_path() (L66-L70)
+                            ├── norm_v() (L72-L74)
+                            ├── commit_order_warning() (L77-L115)
+                            ├── incoming_files() (L118-L132)
+                            ├── shared_edit_ok() (L136-L142)
+                            ├── stray_file() (L145-L148)
+                            ├── setdefault_blocked() (L150-L154)
+                            ├── guard_ops() (L157-L244)
+                            ├── unsettled_clashes() (L250-L281)
+                            ├── unsettled_clashes_v() (L283-L285)
+                            ├── _foot_unsettled_clash() (L287-L289)
+                            ├── register_footer_rules_r2c() (L292-L294)
+                            ├── ScopeWatch() (L297-L302)
+                            ├── stat_of() (L304-L311)
+                            ├── watch_other_scopes() (L313-L337)
+                            ├── report_scope_changes() (L340-L370)
+                            └── tests() (L373-L400)
+                                ├── doc_paths_and_norm() (L377-L384)
+                                ├── commit_order_without_edits_is_untouched() (L387-L391)
+                                └── guard_refused_scope_blocks_all() (L394-L399)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
@@ -3400,6 +3434,7 @@
         └── dup_before() (Copies a described tree line as a bare line-range duplicate just above it)
     ├── rust_menu_keys_test.py (The Rust menu in a pseudo-terminal: arrow keys, Enter, Esc and q.)
     └── install_after_keep_test.py
+    └── shared_behind_test.py (a trusted chat's edits to shared files the upstream changed too: committed before the review, kept back when they would conflict)
         ├── check() (L17-L21)
         └── keep() (L34-L44)
             └── changes() (L37-L39)
