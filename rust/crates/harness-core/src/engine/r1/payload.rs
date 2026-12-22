@@ -14,7 +14,7 @@ pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
-    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO"
+    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @CONFIRM"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -672,6 +672,26 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
                 i = if closed { j } else { j - 1 };
             }
+            "CONFIRM" => {
+                // Comment (decision): owner 2026-12-22: manual-chat scripts can append @CONFIRM <reason> ... @END_CONFIRM so the user reads the script output and confirms follow-up actions (e.g. @GIT_PUSH) with y/N in the same run without burning an extra AI turn
+                let mut j = i + 1;
+                while j < n && lines[j].trim_end() != "@END_CONFIRM" {
+                    j += 1;
+                }
+                let closed = j < n && lines[j].trim_end() == "@END_CONFIRM";
+                if !closed {
+                    warn(&mut p, format!("@CONFIRM at payload line {} had no @END_CONFIRM -> end every confirmation block with @END_CONFIRM", i + 1));
+                }
+                let body = lines[i + 1..j].join("\n").trim().to_string();
+                if arg.is_empty() {
+                    warn(&mut p, format!("@CONFIRM at payload line {} has no reason -> write '@CONFIRM <reason>' so the user can read why before confirming y/N", i + 1));
+                } else if body.is_empty() {
+                    warn(&mut p, format!("@CONFIRM at payload line {} has no commands before @END_CONFIRM; ignored", i + 1));
+                } else {
+                    push(&mut p, "confirms", json!({"reason": arg, "body": body}));
+                }
+                i = if closed { j } else { j - 1 };
+            }
             _ => warn(&mut p, format!("unknown directive @{} at payload line {} was ignored -> valid directives: {}", d, i + 1, DIRECTIVES)),
         }
         i += 1;
@@ -774,6 +794,31 @@ mod tests {
     }
 
     #[test]
+    fn parse_confirm_block_preserves_nested_directives_and_warns_when_invalid() {
+        let txt = [
+            "@SCRIPT [CRG: test confirm]",
+            "@CONFIRM Push verified fix to origin/main",
+            "@GIT_COMMIT fix(x): test",
+            "/a.rs",
+            "@END_GIT_COMMIT",
+            "@GIT_PUSH",
+            "@END_CONFIRM",
+        ]
+        .join("\n");
+        let p = parse_payload(&txt);
+        assert!(p["warnings"].as_array().unwrap().is_empty(), "unexpected warnings: {:?}", p["warnings"]);
+        let cs = p["confirms"].as_array().expect("confirms array");
+        assert_eq!(cs.len(), 1);
+        assert_eq!(cs[0]["reason"], "Push verified fix to origin/main");
+        assert!(cs[0]["body"].as_str().unwrap().contains("@GIT_COMMIT fix(x): test"));
+        assert!(cs[0]["body"].as_str().unwrap().contains("@GIT_PUSH"));
+
+        let bad = parse_payload("@CONFIRM\n@GIT_PUSH\n@END_CONFIRM");
+        assert!(bad.get("confirms").is_none());
+        assert!(bad["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap_or("").contains("has no reason")));
+    }
+
+    #[test]
     fn parse_matches_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
@@ -797,7 +842,7 @@ mod tests {
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "").replace(" @CONFIRM", "");
                     }
                 }
             }

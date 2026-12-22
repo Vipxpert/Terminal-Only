@@ -787,6 +787,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         }
         println!("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and {}, so nothing was committed -> fix it and send the commit again with the fix.", if !git_ok { "an earlier commit failed" } else if !runs_ok { "a run failed or was skipped" } else { "an edit did not apply" });
     }
+    if t(&p, "confirms") {
+        let prior_ok = !prior_failed && runs_ok && git_ok && !RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst);
+        run_confirm_blocks(&arr(&p, "confirms"), &p, &run_shell, &mut state, is_git, prior_ok)?;
+    }
     // Comment (order): @SCOPE_END and @SESSION_END check for uncommitted work, so they must run after deferred_git (commits moved after edits or placed after @RUN); running them earlier refused release even when the same script committed the file right afterward
     if t(&p, "scope_end") || t(&p, "session_end") {
         _DIRTY.lock().unwrap().clear();
@@ -998,6 +1002,118 @@ pub fn entry() -> i32 {
     code
 }
 
+/// Manual-chat-only confirmation gate for appended `@CONFIRM <reason> ... @END_CONFIRM` blocks.
+fn run_confirm_blocks_with(
+    blocks: &[Value],
+    is_agent: bool,
+    prior_ok: bool,
+    ask: &mut dyn FnMut(&str) -> Option<String>,
+    exec: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if is_agent {
+        println!("\n  [CONFIRM SKIPPED] @CONFIRM is for manual chat only (auto-shell confirms actions via @DESK / desk tab).");
+        return Ok(());
+    }
+    for blk in blocks {
+        let reason = py_str(vget(blk, "reason"));
+        let body = py_str(vget(blk, "body"));
+        if !prior_ok {
+            println!("\n  [CONFIRM SKIPPED] '{reason}' -- skipped because an earlier edit, @RUN, or git step in this script failed.");
+            continue;
+        }
+        println!("\n=== CONFIRMATION ===");
+        println!("  Reason: {reason}");
+        println!("  Will run:");
+        for ln in body.lines() {
+            println!("    {ln}");
+        }
+        match ask("  Proceed? [y/N]: ") {
+            None => println!("  [CONFIRM SKIPPED] non-interactive terminal; '{reason}' was not run."),
+            Some(ans) if !matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes") => println!("  [CONFIRM DECLINED] you answered no to '{reason}'; nothing inside @CONFIRM ran."),
+            Some(_) => {
+                println!("  [CONFIRMED] running '{reason}'...");
+                exec(&body)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_confirm_blocks(
+    blocks: &[Value],
+    parent: &Value,
+    run_shell: &str,
+    state: &mut Value,
+    is_git: bool,
+    prior_ok: bool,
+) -> Result<(), String> {
+    let mut ask = |prompt: &str| crate::engine::ask_console(prompt, false);
+    let mut exec = |body: &str| -> Result<(), String> {
+        let mut sub = Value::Object(parse_payload(body));
+        if vget(&sub, "session").is_null() {
+            sub["session"] = vget(parent, "session").clone();
+        }
+        if t(&sub, "confirms") {
+            println!("  [CONFIRM SKIPPED] nested @CONFIRM blocks are not supported.");
+        }
+        if t(&sub, "scope") {
+            apply_scope_change(&mut sub)?;
+        }
+        let mut ok = true;
+        if t(&sub, "ops") {
+            let (hlog, flog) = execute_ops(&mut arr(&sub, "ops"));
+            if !flog.is_empty() {
+                save_history(sub.as_object().unwrap_or(&serde_json::Map::new()), body, hlog, flog);
+            }
+            if RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
+                ok = false;
+            }
+        }
+        if t(&sub, "notes") {
+            execute_note_ops(&arr(&sub, "notes"));
+        }
+        for r in arr(&sub, "runs") {
+            let cmd = py_str(vget(&r, "cmd"));
+            if !ok && !t(&r, "always") {
+                println!("  [SKIPPED] @RUN inside @CONFIRM because an earlier edit failed");
+                continue;
+            }
+            let explicit = vget(&r, "explicit").as_bool().unwrap_or(true);
+            ok = matches!(run_command(&cmd, vget(&r, "timeout").as_f64().map(|t| t as u64), run_shell, explicit), Some(crate::engine::r1::run::RunCode::Exit(0))) && ok;
+        }
+        if is_git && t(&sub, "git") {
+            let gits = arr(&sub, "git");
+            let is_repo = |op: &Value| matches!(vget(op, "kind").as_str().unwrap_or(""), "branch" | "worktree" | "pull" | "push" | "merge");
+            let git_ops: Vec<Value> = gits.iter().filter(|op| !is_repo(op)).cloned().collect();
+            let repo_ops: Vec<Value> = gits.iter().filter(|op| is_repo(op)).cloned().collect();
+            if ok && !git_ops.is_empty() {
+                ok = run_git_ops(&git_ops);
+                if ok {
+                    let num = py_int(vget(parent, "num"));
+                    state["committed_through"] = json!(num);
+                }
+            }
+            if ok && !repo_ops.is_empty() {
+                ok = run_repo_ops(&repo_ops);
+            }
+            if !ok {
+                FAIL_KINDS.lock().unwrap().insert("git".into());
+            }
+        }
+        if ok && (t(&sub, "scope_end") || t(&sub, "session_end")) {
+            _DIRTY.lock().unwrap().clear();
+            let mut q = sub.clone();
+            q["scope"] = Value::Null;
+            apply_scope_change(&mut q)?;
+        }
+        if ok && t(&sub, "role") {
+            role_directive(&sub)?;
+        }
+        Ok(())
+    };
+    run_confirm_blocks_with(blocks, agent_mode(), prior_ok, &mut ask, &mut exec)
+}
+
 // Comment (order): @REDO re-parses the saved script after the initial auto_tree pass, so run the same resolver again after expand_redo to fill op["file"] instead of refusing empty paths as '/'.
 fn resolve_auto_tree_ops_with(p: &mut Value, find: &dyn Fn(&str) -> Option<String>) {
     if let Some(ops) = p.get_mut("ops").and_then(Value::as_array_mut) {
@@ -1082,6 +1198,32 @@ fn sys_exit(code: i32) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirm_blocks_respect_manual_only_prior_ok_and_user_choice() {
+        let blocks = vec![json!({"reason": "Push verified fix", "body": "@GIT_PUSH"})];
+        let ran = std::cell::Cell::new(0usize);
+        let mut exec = |_body: &str| -> Result<(), String> {
+            ran.set(ran.get() + 1);
+            Ok(())
+        };
+        // Auto-shell skips @CONFIRM without prompting.
+        run_confirm_blocks_with(&blocks, true, true, &mut |_| Some("y".into()), &mut exec).unwrap();
+        assert_eq!(ran.get(), 0);
+        // Prior failure skips @CONFIRM without prompting.
+        run_confirm_blocks_with(&blocks, false, false, &mut |_| Some("y".into()), &mut exec).unwrap();
+        assert_eq!(ran.get(), 0);
+        // Declining (n or empty default) does not run inner directives.
+        run_confirm_blocks_with(&blocks, false, true, &mut |_| Some("n".into()), &mut exec).unwrap();
+        run_confirm_blocks_with(&blocks, false, true, &mut |_| Some(String::new()), &mut exec).unwrap();
+        assert_eq!(ran.get(), 0);
+        // Non-interactive stdin (None) skips safely.
+        run_confirm_blocks_with(&blocks, false, true, &mut |_| None, &mut exec).unwrap();
+        assert_eq!(ran.get(), 0);
+        // Manual chat + prior_ok + user 'y' executes the block.
+        run_confirm_blocks_with(&blocks, false, true, &mut |_| Some("y".into()), &mut exec).unwrap();
+        assert_eq!(ran.get(), 1);
+    }
 
     #[test]
     fn main_bits() {
