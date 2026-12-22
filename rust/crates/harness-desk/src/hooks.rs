@@ -318,8 +318,37 @@ pub fn is_terminal_only_project(dir: &Path) -> bool {
 
 /// Walk `dir` and its ancestors to find the nearest Terminal-Only project root.
 pub fn find_terminal_only_root(dir: &Path) -> Option<PathBuf> {
+    root_below(dir, user_home().as_deref())
+}
+
+fn user_home() -> Option<PathBuf> {
+    ["USERPROFILE", "HOME"].iter().filter_map(std::env::var_os).find(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Whether a memory-named folder is an install of the harness: it holds harness.py or the installed program in bin/.
+// Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without this every folder under home was one project rooted at home; the Python, PowerShell and TypeScript finders leave it out the same way (harness_core::storage::is_install on the leader's branch says the same, and can replace this at the merge)
+fn is_install_dir(mem: &Path) -> bool {
+    mem.join("harness.py").is_file() || mem.join("bin").join("llm_harness").is_file() || mem.join("bin").join("llm_harness.exe").is_file()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+/// The nearest folder at or above dir with a memory folder under either name, leaving out the home folder itself and an install.
+fn root_below(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
     for anc in dir.ancestors() {
-        if harness_core::storage::MEMORY_DIRS.iter().any(|n| anc.join(n).is_dir()) {
+        if home.is_some_and(|h| same_dir(anc, h)) {
+            continue;
+        }
+        if harness_core::storage::MEMORY_DIRS.iter().any(|n| {
+            let mem = anc.join(n);
+            mem.is_dir() && !is_install_dir(&mem)
+        }) {
             return Some(anc.to_path_buf());
         }
     }
@@ -611,6 +640,32 @@ mod tests {
             fs::remove_dir_all(dir.join(n)).unwrap();
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn home_and_install_folders_are_never_a_project() {
+        let base = std::env::temp_dir().join(format!("lh_hooks_home_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        fs::create_dir_all(home.join(".llm_harness").join("bin")).unwrap();
+        fs::write(home.join(".llm_harness").join("harness.py"), "").unwrap();
+        let plain = home.join("work").join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        assert_eq!(root_below(&plain, Some(&home)), None, "a plain folder below a home with ~/.llm_harness is no project");
+        fs::remove_file(home.join(".llm_harness").join("harness.py")).unwrap();
+        assert_eq!(root_below(&plain, Some(&home)), None, "the home folder itself is never a project");
+        let proj = home.join("work").join("proj");
+        fs::create_dir_all(proj.join("src")).unwrap();
+        for n in harness_core::storage::MEMORY_DIRS {
+            fs::create_dir_all(proj.join(n)).unwrap();
+            assert_eq!(root_below(&proj.join("src"), Some(&home)).as_deref(), Some(proj.as_path()), "{n}");
+            fs::remove_dir_all(proj.join(n)).unwrap();
+        }
+        let inst = base.join("inst");
+        fs::create_dir_all(inst.join(".terminal-only").join("bin")).unwrap();
+        fs::write(inst.join(".terminal-only").join("bin").join("llm_harness"), "").unwrap();
+        assert_eq!(root_below(&inst, None), None, "a folder holding the installed program is an install");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
