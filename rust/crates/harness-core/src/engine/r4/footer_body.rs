@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/footer_body.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/footer_body.rs
 //! harness.py L21718-21928: the footer body every run ends with: the next script number, the goal and notes, the standing rules for this mode and role (compact L1, briefs, proof codes) and the library lines.
 
 use super::host::{agent_quiet, footer_repeat, rules_seen, rules_seen_peek};
@@ -190,6 +190,10 @@ pub fn print_footer_body(state: Option<&Value>) {
         footer_rules_print(&["GIT ACCOUNT"]);
     }
     footer_rules_print(&["LOOP CHECK"]);
+    // Comment (decision): owner 2026-12-22: Docker/Rust filled disk to 8 KB and deadlocked Terminal-Only; warn at <= 0.8 GB on every run (even quiet turns) so the AI plans cleanup before exhaustion
+    if let Some(disk_warn) = crate::engine::r3::extras::check_low_disk_warning() {
+        print(&disk_warn);
+    }
     let l1_refresh = L1_REFRESH.lock().unwrap().clone();
     let refresh = l1_refresh;
     // Comment (decision): auto-shell runs many scripts per prompt, and the goal, notes and unchanged standing rules were reprinted after each one, filling the AI's context with copies; after a prompt's first run they print again only when a rule changed, the run failed or @L1_REFRESH asks
