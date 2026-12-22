@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(messages): messages follow a chat into its git worktree: the same host chat under the same session name in another checkout gets that checkout's messages (queued ones move along once, and coming back ends it), replies go back to the sender's folder and end its wait, `@MSG_REDIRECT <folder | off>` sets and clears it by hand in auto-shell and manual chat alike, and a redirect to a folder that is gone says so and keeps the message
+- feat(hooks): once `bin/llm_harness(.exe)` is installed and the engine switch says rust, chats are told to pipe scripts into `& '<path>' --engine` instead of `python harness.py`; the python call stays accepted, and the guards take exactly these two forms
+- fix(engine): `llm_harness --engine` starts the engine exactly as `llm_harness_engine` does; it crashed with `KeyError: THIS SESSION`
+
 - fix(privacy): chats obey the "Carry sessions" setting: `redact` leaves the brief, link and computer name out of the committed `.llm_harness/sessions` files and `off` writes none; before, only the unused native runner read it and chats always wrote everything
 - fix(web): a team proposal made by a chat with `@TEAM` shows on the page, and saving one there keeps the others, since both now use one record
 - fix(web): a project created on the page keeps its goal in `.llm_harness/goal.md`, where chats read it, instead of `.terminal-only/goal.txt`
