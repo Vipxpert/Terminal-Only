@@ -2649,6 +2649,16 @@ mod spa_source_tests {
         assert!(spa_html(&ws, "t", true).contains("OLD PAGE"));
         let _ = fs::remove_dir_all(&ws);
     }
+
+    #[test]
+    fn the_page_keys_kept_card_spots_as_the_server_does() {
+        // Comment (invariant): build_ui_state keys kept spots as goal, <name>|<checkout> and team:<member name>; the page's layKey must give the same strings, or a restore finds nothing and fails silently.
+        let lay_key = EMBEDDED_SPA.lines().find(|l| l.starts_with("function layKey(")).expect("ui.html has layKey");
+        for form in ["'goal'", "'team:'+((n.teamMember&&n.teamMember.name)||'')", "n.id+'|'+(n.checkout||'')"] {
+            assert!(lay_key.contains(form), "layKey lost {form}");
+        }
+        assert!(EMBEDDED_SPA.contains("id:'goal',root:true") && EMBEDDED_SPA.contains("id:s.name,") && EMBEDDED_SPA.contains("id:'team:'+idx,"));
+    }
 }
 
 #[derive(Debug, Deserialize)]
