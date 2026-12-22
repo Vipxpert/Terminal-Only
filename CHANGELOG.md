@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(git): a leader can merge a worker's branch while its workers run, since they change files only in their own worktrees; a chat holding files in the same folder still stops a merge
+
 - fix(web): the page of any checkout shows the sessions of the main folder and every worktree in one tree, so a leader's workers stand under it, and ends, scopes or changes the role of each where it lives
 
 - fix(prefetch): `@PREFETCH` works in the engine chats use (it was only in the separate native runner, so a split ignored it): the reads run in the first script of the chat that claims the session, a worker's own worktree included
