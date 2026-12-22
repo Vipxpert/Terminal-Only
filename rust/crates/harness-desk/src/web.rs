@@ -201,6 +201,12 @@ fn default_team_status() -> String {
     "pending".to_string()
 }
 
+/// The project's memory folder (goal, notes, contracts, git.json, portable sessions), by the name the engine uses for it.
+// Comment (invariant): harness_core::storage names the folder in one place (.llm_harness, or .terminal-only once moved); the home ~/.llm_harness and .git/llm_harness keep their names.
+fn mem_dir(ws: &Path) -> PathBuf {
+    ws.join(harness_core::storage::project_dir_name(ws))
+}
+
 /// Where the page draws one member of the pending team proposal, laid out with the real sessions.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UiTeamPos {
@@ -235,6 +241,8 @@ pub struct UiState {
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
     pub team_proposal: Option<TeamProposal>,
+    /// The project's memory folder name, for the page's own wording.
+    pub project_dir: String,
     /// One slot per member of a pending proposal, in member order; empty otherwise.
     pub team_positions: Vec<UiTeamPos>,
     pub reusable_sessions: Vec<String>,
@@ -335,7 +343,7 @@ fn normalize_note_entry(id: String, raw_owner: String, raw_body: String) -> UiNo
 }
 
 pub fn add_note_preserving_format(workspace: &Path, owner: &str, body: &str) -> Result<UiNote, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let existing = fs::read_to_string(&path).unwrap_or_default();
     let re_counter = Regex::new(r"<!--\s*llm_harness_notes_next_id:\s*(\d+)\s*-->").unwrap();
     if let Some(cap) = re_counter.captures(&existing) {
@@ -386,7 +394,7 @@ pub fn edit_note_preserving_format(
     if clean_body.is_empty() {
         return Err("note body cannot be empty".to_string());
     }
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let Ok(existing) = fs::read_to_string(&path) else {
         return Ok(None);
     };
@@ -447,7 +455,7 @@ pub fn edit_note_preserving_format(
 }
 
 pub fn remove_note_preserving_format(workspace: &Path, id: &str) -> Result<bool, String> {
-    let path = workspace.join(".llm_harness").join("notes.md");
+    let path = mem_dir(workspace).join("notes.md");
     let Ok(existing) = fs::read_to_string(&path) else {
         return Ok(false);
     };
@@ -501,7 +509,7 @@ fn glob_matches_path(pattern: &str, candidate: &str) -> bool {
 }
 
 fn load_notes(workspace: &Path) -> Vec<UiNote> {
-    let raw = fs::read_to_string(workspace.join(".llm_harness").join("notes.md"))
+    let raw = fs::read_to_string(mem_dir(workspace).join("notes.md"))
         .unwrap_or_default();
     if raw.trim().is_empty() {
         return Vec::new();
@@ -726,7 +734,7 @@ fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
 
 fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
     let mut by_id: BTreeMap<String, UiContract> = BTreeMap::new();
-    let rs_store = ContractStore::load(&workspace.join(".llm_harness").join("contracts_rs.json"));
+    let rs_store = ContractStore::load(&mem_dir(workspace).join("contracts_rs.json"));
     for c in rs_store.contracts {
         let paths: Vec<String> = c
             .target_glob
@@ -747,7 +755,7 @@ fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
         );
     }
 
-    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    let py_path = mem_dir(workspace).join("contracts.json");
     if let Ok(raw) = fs::read_to_string(&py_path) {
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw) {
             for (id, val) in map {
@@ -1037,7 +1045,7 @@ fn load_merged_trust(workspace: &Path) -> UiTrust {
 }
 
 fn load_ui_settings(workspace: &Path) -> UiSettings {
-    let proj_path = workspace.join(".llm_harness").join("git.json");
+    let proj_path = mem_dir(workspace).join("git.json");
     let loc_path = workspace.join(".git").join("llm_harness").join("state.json");
     let proj: ProjectPolicy = fs::read_to_string(&proj_path)
         .ok()
@@ -1594,7 +1602,7 @@ fn load_merged_sessions(
         }
     }
 
-    let portable_dir = workspace.join(".llm_harness").join("sessions");
+    let portable_dir = mem_dir(workspace).join("sessions");
     if let Ok(rd) = fs::read_dir(&portable_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
@@ -1776,7 +1784,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         .and_then(|s| s.to_str())
         .unwrap_or("project")
         .to_string();
-    let goal = fs::read_to_string(workspace.join(".llm_harness").join("goal.md"))
+    let goal = fs::read_to_string(mem_dir(workspace).join("goal.md"))
         .unwrap_or_default()
         .trim()
         .to_string();
@@ -1786,7 +1794,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let real_dirty_paths: Vec<String> = status
         .into_iter()
         .map(|e| norm_rel_path(&e.path))
-        .filter(|p| !p.is_empty() && p != ".llm_harness" && !p.starts_with(".llm_harness/"))
+        .filter(|p| !p.is_empty() && !harness_core::storage::in_memory_dir(p))
         .collect();
     let dirty_count = real_dirty_paths.len();
 
@@ -1870,6 +1878,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        project_dir: harness_core::storage::project_dir_name(workspace).to_string(),
         team_positions,
         reusable_sessions,
     }
@@ -2134,7 +2143,7 @@ fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
         _ => None,
     };
     if let Some(mode) = wm {
-        let wt_policy_path = wt_path.join(".llm_harness").join("git.json");
+        let wt_policy_path = mem_dir(&wt_path).join("git.json");
         let mut wt_proj: ProjectPolicy = fs::read_to_string(&wt_policy_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -2389,7 +2398,7 @@ pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
             continue;
         }
         if !p.join(".git").exists()
-            && !p.join(".llm_harness").exists()
+            && !harness_core::storage::MEMORY_DIRS.iter().any(|d| p.join(d).exists())
             && !p.join(".terminal-only").exists()
         {
             continue;
@@ -2695,7 +2704,7 @@ fn allowed_local_workspaces(primary: &Path) -> Vec<PathBuf> {
             continue;
         }
         let p = PathBuf::from(trimmed);
-        if seen.insert(norm_ws_key(&p)) && (p.join(".git").exists() || p.join(".llm_harness").exists()) {
+        if seen.insert(norm_ws_key(&p)) && (p.join(".git").exists() || harness_core::storage::MEMORY_DIRS.iter().any(|d| p.join(d).exists())) {
             out.push(p);
         }
     }
@@ -3073,7 +3082,7 @@ pub fn add_standing_contract(
         .and_then(|v| v.get("n").and_then(|x| x.as_u64()))
         .unwrap_or(0) as u32;
 
-    let py_path = workspace.join(".llm_harness").join("contracts.json");
+    let py_path = mem_dir(workspace).join("contracts.json");
     let mut py_map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&py_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -3084,7 +3093,7 @@ pub fn add_standing_contract(
         .max()
         .unwrap_or(0);
 
-    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    let rs_path = mem_dir(workspace).join("contracts_rs.json");
     let mut rs_store = ContractStore::load(&rs_path);
     let max_rs = rs_store
         .contracts
@@ -3155,7 +3164,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
     }
     let mut found = false;
 
-    let rs_path = workspace.join(".llm_harness").join("contracts_rs.json");
+    let rs_path = mem_dir(workspace).join("contracts_rs.json");
     if rs_path.is_file() {
         let mut rs_store = ContractStore::load(&rs_path);
         for c in &mut rs_store.contracts {
@@ -3170,7 +3179,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
     }
 
     for py_path in [
-        workspace.join(".llm_harness").join("contracts.json"),
+        mem_dir(workspace).join("contracts.json"),
         workspace.join(".git").join("llm_harness").join("contracts.json"),
     ] {
         if let Ok(raw) = fs::read_to_string(&py_path) {
@@ -3278,7 +3287,7 @@ pub fn create_unclaimed_session(
     );
 
     if st_now.settings.portable_sessions != "off" {
-        let pdir = workspace.join(".llm_harness").join("sessions");
+        let pdir = mem_dir(workspace).join("sessions");
         let _ = fs::create_dir_all(&pdir);
         let portable_doc = serde_json::json!({
             "name": name,
@@ -3343,8 +3352,7 @@ pub fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static s
         }
     }
 
-    let portable_file = workspace
-        .join(".llm_harness")
+    let portable_file = mem_dir(workspace)
         .join("sessions")
         .join(format!("{target}.json"));
     if portable_file.is_file() {
@@ -3419,7 +3427,7 @@ pub fn update_ui_settings(
     req: UpdateSettingsRequest,
 ) -> Result<UiSettings, String> {
     if let Some(goal) = req.goal {
-        let gdir = workspace.join(".llm_harness");
+        let gdir = mem_dir(workspace);
         fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
         let trimmed = goal.trim();
         let content = if trimmed.is_empty() {
@@ -4868,7 +4876,7 @@ pub fn init_workspace_project(
     if !ws.is_dir() {
         return Err(format!("directory does not exist: {}", ws.display()));
     }
-    let store_dir = ws.join(".llm_harness"); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
+    let store_dir = mem_dir(&ws); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
     fs::create_dir_all(&store_dir)
         .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
     let git_json = store_dir.join("git.json");
@@ -4971,6 +4979,23 @@ mod tests {
         assert_eq!(cmd("codex:gpt-x").as_deref(), Some("codex -c model=gpt-x exec p"));
         assert_eq!(cmd("opencode:acme/m1").as_deref(), Some("opencode run --model acme/m1 --standalone p"));
         assert_eq!((cmd("agy:x"), cmd("claude:--evil"), cmd("other")), (None, None, None));
+    }
+
+    #[test]
+    fn the_page_reads_a_project_whose_memory_folder_has_the_new_name() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-new-dir-{nanos}"));
+        let new = dir.join(harness_core::storage::NEW_DIR);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("notes.md"), "<!-- llm_harness_notes_next_id: 1 -->\n").unwrap();
+        fs::write(new.join("goal.md"), "Goal in the new folder\n").unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.project_dir, harness_core::storage::NEW_DIR);
+        assert_eq!(st.goal, "Goal in the new folder");
+        let old_only = dir.join("old");
+        fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
+        assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
