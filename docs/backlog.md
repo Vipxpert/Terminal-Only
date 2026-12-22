@@ -30,7 +30,6 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - 2026-12-22: gap (menu and web page, cli-redesign): in a git worktree `.git` is a file, and the Rust menu and web page read their state from the folder `.git/llm_harness` (about 40 places in harness-desk and harness-cli), so sessions, messages and the queue of a worktree do not show there. Give them one state-folder function that follows the file.
 - 2026-12-22: gap (web page parity, cli-redesign): the page lacks unfinished work, the tree check, the knowledge search, the allowlist and the advanced switches; each has its reason in `harness-desk/src/actions.rs`.
 - 2026-12-22: gap (tests, cli-redesign): `tests/rust_cli_smoke_test.py` fails 2 of 35 checks on main too: the --help wording, and LLM_HARNESS_NATIVE=off, which expects the removed Python fallback.
-- 2026-12-22: todo (cli-redesign): once origin/main is merged in, add docs/features.txt to tree_master.txt and run @TREE sync for the menu, actions, trust and web files.
 - 2026-12-19: unverified on Windows: run_capped (git network calls stopped with their child processes) and the 60-second STILL RUNNING note are tested only in the Linux sandbox; the stuck replay in halagames-tools was not reproduced, so the hang note is what tells the next one apart.
 - 2026-12-21: gap: `tests/verdict_provenance_test.py` hardcodes `@RUN python --version` (exits 127 in `rust:1` where only `python3` exists); update it to use `python3` when `python` is absent once the `r1/checks.rs` Windows Store stub fix is installed.
 
