@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): an exit of a layered rule can combine signals and what the chat reports with all, any, none, xor and not; a report waits, says what is missing (`[RULE STAY]`), and the harness moves the rule once the rest holds
+
+- feat(swarm): a leader picks a worker's model with `| run <host>:<model>` and moves a running, paused or limit-stopped worker to another with `@BRAKE <worker> | model <model>`; a team member's host takes the same form
+
 - feat(web): the page now lists unfinished work, checks the architecture tree, searches the knowledge library, and shows and changes the programs chats may run and the advanced switches, as the terminal menu does
 
 - fix(desk): a desk tab opened by Windows Terminal knows its install, so it is no longer called older than the chat and refused; a script's review waits until all of its commits are made, so a keep is not refused over its shared files; on a checkpoint that holds commits, a shared file the upstream also changed stays editable, and an edit that would conflict is kept back
