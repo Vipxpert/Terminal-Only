@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(roles): `--session-role <session> "<your own words>"` and Set role on a card accept a role the harness does not define; it changes the role's name only, never the privileges
+- feat(desk): a card's state shows the result and acceptance its chat reported, marked as not confirmed by the owner; Set role suggests the roles the engine defines instead of the roles other cards already hold
+- fix(sessions): a session that holds files is told when another session releases files next to or inside its own; the release notice named no files, so it was always filtered out
+
 - feat(roles): a role says what it delivers and when it ends, apart from the worker, advisor and leader privileges; `@DUTY` reports it as waiting, delivered, handed over or ended, a result the user must accept needs their words, and a role that was handed over takes no new files until the user gives the session a role again; new roles ui-advisor, po and developer
 - feat(context): `@MORE runs` lists a chat's finished runs and `@MORE S-<n>` prints what one printed, in parts when it is long, so a run the host moved to the background is read instead of run again
 
