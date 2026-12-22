@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(steps): `@SCOPE_END`, `@SESSION_END` and `@MESSAGE` take a condition, `| if ok`, `failed`, `committed` or `pushed`, so a script can commit, push and close its scope in one turn; a step whose condition was not reached is skipped and says why
+
 - feat(rules): an exit of a layered rule can combine signals and what the chat reports with all, any, none, xor and not; a report waits, says what is missing (`[RULE STAY]`), and the harness moves the rule once the rest holds
 
 - feat(swarm): a leader picks a worker's model with `| run <host>:<model>` and moves a running, paused or limit-stopped worker to another with `@BRAKE <worker> | model <model>`; a team member's host takes the same form
