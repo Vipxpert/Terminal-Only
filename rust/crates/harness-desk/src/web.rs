@@ -1782,7 +1782,14 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
 }
 
 fn team_proposal_path(workspace: &Path) -> PathBuf {
-    workspace.join(".git").join("llm_harness").join("team.json")
+    // Comment (invariant): the engine keeps one record per project, in the main folder's .git; in a worktree .git is a file that leads there
+    let dot = workspace.join(".git");
+    let common = fs::read_to_string(&dot).ok().and_then(|s| {
+        let git = workspace.join(s.trim().strip_prefix("gitdir:")?.trim());
+        let up = fs::read_to_string(git.join("commondir")).ok()?;
+        Some(git.join(up.trim()))
+    });
+    common.unwrap_or(dot).join("llm_harness").join("team.json")
 }
 
 /// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
@@ -2108,6 +2115,20 @@ pub fn approve_team_proposal_with_launch(
         prop.leader.trim().to_string()
     };
     let mut actions = Vec::new();
+    // Comment (decision): the chat that proposed the team opens its workers, each with what it must read first (@PREFETCH); a session made here would take the worker's name and start with nothing read
+    let leader_opens = fs::read_to_string(team_proposal_path(workspace))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .is_some_and(|d| d["proposals"][&prop.id]["leader_opens"] == true);
+    if leader_opens {
+        prop.status = "approved".to_string();
+        let id = prop.id.clone();
+        let saved = save_team_proposal(workspace, prop)?;
+        let msg = format!("[TEAM APPROVED] {id}: the user approved it on the web page and may have changed it there, so read '@TEAM show {id}' first, then open each new member with @SPLIT and its @PREFETCH block");
+        send_merged_message(workspace, "user", &leader, &msg)?;
+        actions.push(format!("{leader} was told to open the {} member(s)", saved.members.len()));
+        return Ok((saved, actions));
+    }
     for m in &prop.members {
         if m.mode == "reuse" {
             let target = m.reuse_session.as_deref().unwrap_or(m.name.as_str()).trim();
@@ -5173,6 +5194,30 @@ mod tests {
 
         handle.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn approving_a_chats_team_leaves_opening_the_workers_to_that_chat() {
+        let root = std::env::temp_dir().join(format!("harness-team-leader-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (main, wt) = (root.join("app"), root.join("app.lead"));
+        let git = main.join(".git/worktrees/lead");
+        for d in [main.join(".git/llm_harness"), git.clone(), wt.clone()] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(git.join("commondir"), main.join(".git").display().to_string()).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"Lead","roles":["leader"],"last_active":1797650000.0}}"#).unwrap();
+        let m = serde_json::json!({"name": "w1", "mode": "new", "role": "worker", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
+        let rec = serde_json::json!({"proposals": {"t": {"id": "t", "leader": "lead", "request": "r", "mode": "team", "status": "proposed", "leader_opens": true, "members": [m], "created_at": 1.5, "updated_at": 1.5}}});
+        fs::write(main.join(".git/llm_harness/team.json"), rec.to_string()).unwrap();
+        assert_eq!(load_team_proposal(&wt).expect("seen from the worktree").members[0].aim, "Port it");
+        let (done, actions) = approve_team_proposal_with_launch(&main, true).unwrap();
+        assert!(done.status == "approved" && actions[0].contains("lead was told"), "{actions:?}");
+        let st = build_ui_state(&main);
+        assert!(!st.sessions.iter().any(|s| s.name == "w1"), "no session takes the worker's name");
+        assert!(st.messages.iter().any(|m| m.to == "lead" && m.body.contains("@TEAM show t")));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -13,8 +13,63 @@ use std::path::Path;
 pub const TEAM_IDLE_SECS: f64 = 1800.0;
 
 /// Path of the single project team record (`team.json`), shared by leader proposals and user CLI adjustments.
+// Comment (invariant): in the shared folder, since a leader works in a worktree while the user's page is open on the main folder; one file per worktree kept the proposal from the page
 pub fn team_path() -> String {
-    join(&[&g(&HARNESS_DIR), "team.json"])
+    join(&[&g(&crate::engine::SHARED_DIR), "team.json"])
+}
+
+/// The member lines under an '@TEAM propose' or '@TEAM approve' line.
+fn team_block(raw: &str) -> Vec<String> {
+    raw.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+}
+
+/// One member line: '<new|reuse> <name> | <role> | <host> | <aim> | <file, file>'.
+fn parse_member_line(line: &str) -> Result<Value, String> {
+    let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    let (mode, name) = parts[0].split_once(char::is_whitespace).map(|(a, b)| (a.to_lowercase(), b.trim())).unwrap_or_default();
+    let at = |i: usize| parts.get(i).copied().unwrap_or("");
+    if !["new", "reuse"].contains(&mode.as_str()) || name.is_empty() || name.contains(char::is_whitespace) || at(3).is_empty() || parts.len() > 5 {
+        return Err(format!("member line '{line}' is not '<new|reuse> <name> | <role> | <host> | <aim> | <files>'"));
+    }
+    let files = split_paths(at(4));
+    let or = |v: &str, d: &str| if v.is_empty() { d.to_string() } else { v.to_string() };
+    Ok(json!({"name": name, "mode": mode, "role": or(at(1), "worker"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
+        "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }}))
+}
+
+/// The proposal's members written as member lines, as the desk tab shows them and as the user's y answers them.
+fn member_lines(prop: &Value) -> Vec<String> {
+    let one = |v: String| v.replace(['|', '\n', '\r'], " ").trim().to_string();
+    vget(prop, "members").as_array().cloned().unwrap_or_default().iter().map(|m| {
+        let mode = if vtext(vget(m, "mode")) == "reuse" { "reuse" } else { "new" };
+        format!("{mode} {} | {} | {} | {} | {}", one(vtext(vget(m, "name"))), one(vtext(vget(m, "role"))), one(vtext(vget(m, "host"))), one(vtext(vget(m, "aim"))), strs(vget(m, "paths")).join(", "))
+    }).collect()
+}
+
+/// A script that approves a team, with the proposal's current members written under its '@TEAM approve' line, so the desk tab shows who is approved.
+pub fn with_team_layout(raw: &str) -> String {
+    let rec = load_team_record();
+    let mut out: Vec<String> = Vec::new();
+    let mut in_old = false;
+    for l in raw.lines() {
+        let t = l.trim();
+        // Comment (invariant): member lines the chat wrote under its approve line are dropped: only the saved proposal says who is approved
+        if in_old && (t == "@END_TEAM" || !t.starts_with('@')) {
+            in_old = t != "@END_TEAM";
+            continue;
+        }
+        in_old = false;
+        out.push(l.to_string());
+        let words: Vec<&str> = t.split_whitespace().collect();
+        if words.len() == 3 && words[0] == "@TEAM" && words[1].eq_ignore_ascii_case("approve") {
+            if let Some(prop) = vget(&rec, "proposals").get(words[2]) {
+                out.extend(member_lines(prop));
+                out.push("@END_TEAM".into());
+                in_old = true;
+            }
+        }
+    }
+    out.join("\n") + "\n"
 }
 
 pub fn load_team_record_at(path: &Path) -> Value {
@@ -314,7 +369,8 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
     println!("\n=== TEAM ===");
     for raw_v in entries {
         let raw = vtext(&raw_v);
-        let cmd = match parse_team_cmd(&raw) {
+        let block = team_block(&raw);
+        let cmd = match parse_team_cmd(raw.lines().next().unwrap_or("")) {
             Ok(c) => c,
             Err(e) => {
                 println!("  [TEAM REFUSED] {e}");
@@ -349,16 +405,30 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 println!("{}", format_team_preview(&prop));
             }
             TeamCmd::Propose { id, request, paths } => {
+                let members = match block.iter().map(|l| parse_member_line(l)).collect::<Result<Vec<Value>, String>>() {
+                    Ok(m) => m,
+                    Err(e) => {
+                        println!("  [TEAM REFUSED] {e}. Nothing was saved.");
+                        continue;
+                    }
+                };
+                if members.is_empty() {
+                    println!("  [TEAM REFUSED] a proposal needs its members, or the user has nothing to read, adjust and approve: under the @TEAM propose line write one line each, '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then @END_TEAM. Nothing was saved.");
+                    continue;
+                }
                 let _lock = crate::engine::state_lock("team_propose")?;
                 let mut rec = load_team_record();
                 let reusable = current_reusable(&me);
-                let prop = build_team_proposal(&id, &me, &request, &paths, Vec::new(), reusable, now());
+                let mut prop = build_team_proposal(&id, &me, &request, &paths, members, reusable, now());
+                // Comment (decision): a chat that proposed a team opens its workers itself, each with its @PREFETCH block, so the page's approval only tells it to; the page's own launch starts a worker with nothing read
+                prop["leader_opens"] = json!(true);
+                prop["reason"] = json!("proposed by the leader");
                 println!("{}", format_team_preview(&prop));
                 if let Some(o) = rec.get_mut("proposals").and_then(Value::as_object_mut) {
                     o.insert(id.clone(), prop);
                 }
                 save_team_record(&rec)?;
-                println!("  [TEAM SAVED] proposal '{id}' recorded in team.json");
+                println!("  [TEAM SAVED] proposal '{id}': the web page shows it on the session tree, where the user can edit, approve or reject it; without the page, send '@TEAM approve {id}' alone in a script, which shows its members in the desk tab for the user's y. Open no worker before the approval");
             }
             TeamCmd::Drop { id, member } => {
                 let _lock = crate::engine::state_lock("team_drop")?;
@@ -404,6 +474,16 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     continue;
                 };
                 println!("{}", format_team_preview(prop));
+                let status = vtext(vget(prop, "status"));
+                if status != "proposed" {
+                    println!("  [TEAM REFUSED] proposal '{id}' is {status}, so there is nothing to approve");
+                    continue;
+                }
+                // Comment (invariant): the user's y covers the members they were shown; an edit on the page in between is never approved unseen
+                if !block.is_empty() && block != member_lines(prop) {
+                    println!("  [TEAM REFUSED] proposal '{id}' was changed after this approval was shown (its members now stand above), so nothing was approved: send '@TEAM approve {id}' again");
+                    continue;
+                }
                 if std::io::stdin().is_terminal() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
                     let ans = super::stubs::ask_line(&format!("Approve team proposal '{id}'? [y/N]: ")).unwrap_or_default();
                     if !["y", "yes"].contains(&ans.trim().to_lowercase().as_str()) {
@@ -413,7 +493,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 }
                 let n = approve_team_proposal(prop)?;
                 save_team_record(&rec)?;
-                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s))");
+                println!("  [TEAM APPROVED] '{id}' approved ({n} member(s)): its leader opens each new member with '@SPLIT <name> | <aim> | <files> | <brief> | run <host>' and its @PREFETCH block, and tells each reused chat by @MESSAGE");
             }
         }
     }

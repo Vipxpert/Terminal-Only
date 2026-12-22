@@ -621,7 +621,25 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 p.insert("unclaim".into(), json!(arg));
             }
             "TEAM" => {
-                push(&mut p, "team", json!(if arg.is_empty() { "list" } else { &arg }));
+                let mut entry = if arg.is_empty() { "list".to_string() } else { arg.to_string() };
+                let verb = arg.split_whitespace().next().unwrap_or("").to_lowercase();
+                if verb == "propose" || verb == "approve" {
+                    let mut j = i + 1;
+                    while j < n && !lines[j].trim().starts_with('@') {
+                        j += 1;
+                    }
+                    let body: Vec<String> = (i + 1..j).map(|k| lines[k].trim().to_string()).filter(|l| !l.is_empty()).collect();
+                    if j < n && lines[j].trim() == "@END_TEAM" {
+                        for l in body {
+                            entry.push('\n');
+                            entry.push_str(&l);
+                        }
+                        i = j;
+                    } else if body.iter().any(|l| l.starts_with("new ") || l.starts_with("reuse ")) {
+                        warn(&mut p, "[MALFORMED] the member lines of @TEAM need @END_TEAM after them, so they were dropped".to_string());
+                    }
+                }
+                push(&mut p, "team", json!(entry));
             }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);

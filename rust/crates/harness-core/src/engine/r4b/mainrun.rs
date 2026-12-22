@@ -433,7 +433,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             return footer(&state);
         }
     }
-    if for_desk && desk_send(&mut p, &raw_txt) {
+    let desk_txt = if team_approve { crate::engine::r2::team::with_team_layout(&raw_txt) } else { raw_txt.clone() };
+    if for_desk && desk_send(&mut p, &desk_txt) {
         return footer(&state);
     }
     if agent_mode() && t(&p, "desk") {
