@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a review shows the chat's recommendation from its first showing: the harness's own commit of the changelog, trees or backlog no longer hides it, a trusted `@GIT_MERGE` must carry one as a commit does, a waiting review is drawn again when the recommendation changes, and one without any says so
+
 - fix(team): `@TEAM propose` takes one line per member (name, role, host, aim, files) and saves them where the web page reads them, also from a worktree, so the user can read, edit and approve a chat's team there; `@TEAM approve` shows the members in the desk tab and refuses when they changed after they were shown; the proposing chat then opens its workers itself
 
 - perf(footer): contracts, the sandbox's limits, a campaign's legend, handed-out files, unfinished work and waiting messages print in full once per prompt, and again when they change or after a compaction, else as one short line; only the newest full text counts as shown, and nothing a waiting run printed does
