@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a desk tab that restarts while an install is still swapping the program keeps trying for a minute instead of dying after a second, and its log names the reason a start failed
+
 - fix(web): the page shown is the one built into the installed program, not the project folder's own `ui.html`, so a page opened on an older checkout no longer shows old labels; `LLM_HARNESS_LIVE_UI=1` reads the project's file while working on the page
 - feat(web): the aim of a team member and of a new session is edited in a box of several lines that scrolls
 - docs(team): a leader evaluates existing sessions for reuse by default (app, machine, wakeable, free, relevant); requirements in docs/specs/team-and-roles.md
