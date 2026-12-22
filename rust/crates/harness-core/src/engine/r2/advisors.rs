@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/advisors.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/advisors.rs
 // harness.py 7560-7759: advisor territories and session-tree links, the @WAIT_MSG inbox listener, and the contract files.
 
 use super::desk::*;
@@ -97,6 +97,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
         return;
     }
     beat(&beat_path);
+    let here_norm = _norm_ws(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     let mut waiting: Vec<Value>;
     loop {
         let store = load_json(Path::new(&messages_path()), json!({"seq": 0, "msgs": []}));
@@ -104,6 +105,11 @@ pub fn wait_inbox(me: &str, secs: f64) {
             .as_array()
             .map(|a| a.iter().filter(|m| vget(vget(vget(m, "receipts"), me), "state").as_str() == Some("queued")).cloned().collect())
             .unwrap_or_default();
+        // Comment (decision): cross-worktree redirected messages and peer messages land in peer_messages.json, not workspace messages.json; poll queued peer messages for (here_norm, me) so @WAIT_MSG inbox wakes immediately on redirected replies
+        if isfile(&peer_messages_path()) {
+            let pstore = load_json(Path::new(&peer_messages_path()), json!({"seq": 0, "msgs": []}));
+            waiting.extend(queued_peer_messages(&pstore, &here_norm, me));
+        }
         if now() - checked > 10.0 {
             let reg_now = load_json(Path::new(&sessions_path()), json!({}));
             let absent = truthy(&reg_now) && !has(&reg_now, me);
@@ -197,7 +203,11 @@ pub fn wait_inbox(me: &str, secs: f64) {
     } else if !met.is_empty() && waiting.is_empty() {
         format!("the wait on {} is met (its own condition: an ack, a done or a reply), so the wait ends; this chat's next run settles it", met.join(", "))
     } else if !waiting.is_empty() {
-        let mut froms: Vec<String> = waiting.iter().map(|m| { let f = vtext(vget(m, "from")); if f.is_empty() { "?".to_string() } else { f } }).collect();
+        let mut froms: Vec<String> = waiting.iter().map(|m| {
+            let f = vtext(vget(m, "from"));
+            let f = if f.is_empty() { vtext(vget(m, "from_session")) } else { f };
+            if f.is_empty() { "?".to_string() } else { f }
+        }).collect();
         froms.sort();
         froms.dedup();
         format!("{} message(s) for {} from {}: delivered in this run's footer below", waiting.len(), me, froms.join(", "))
@@ -347,9 +357,42 @@ pub fn held_paths(rec: &Value) -> Vec<String> {
     out
 }
 
+/// Queued peer/redirected messages in peer_messages.json addressed to (here_norm, me).
+pub fn queued_peer_messages(pstore: &Value, here_norm: &str, me: &str) -> Vec<Value> {
+    vget(pstore, "msgs")
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|m| {
+                    _norm_ws(&vtext(vget(m, "to_ws"))) == here_norm
+                        && vtext(vget(m, "to_session")).eq_ignore_ascii_case(me)
+                        && vget(vget(m, "receipt"), "state").as_str() == Some("queued")
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_peer_messages_matches_only_queued_for_workspace_and_session() {
+        let ws = _norm_ws("D:/Work/Web/project/llm_harness");
+        let pstore = json!({
+            "msgs": [
+                {"id": "PM-1", "to_ws": "D:/Work/Web/project/llm_harness", "to_session": "rust-infra", "from_session": "cli-redesign", "receipt": {"state": "queued"}},
+                {"id": "PM-2", "to_ws": "D:/Work/Web/project/llm_harness", "to_session": "RUST-INFRA", "from_session": "cli-redesign", "receipt": {"state": "delivered"}},
+                {"id": "PM-3", "to_ws": "D:/Work/Web/project/other", "to_session": "rust-infra", "from_session": "cli-redesign", "receipt": {"state": "queued"}},
+                {"id": "PM-4", "to_ws": "D:/Work/Web/project/llm_harness", "to_session": "other-sess", "from_session": "cli-redesign", "receipt": {"state": "queued"}}
+            ]
+        });
+        let got = queued_peer_messages(&pstore, &ws, "rust-infra");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["id"], "PM-1");
+    }
 
     #[test]
     fn fmt_g_like_python() {
