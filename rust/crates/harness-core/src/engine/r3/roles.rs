@@ -310,12 +310,13 @@ pub fn role_problem(reg: &Value, name: &str, rec: &Value, want: &str, roles: &Va
     }
     let allowed: Option<Vec<String>> = match worker_limit {
         Some(w) => Some(w.to_vec()),
-        None => if !rs.iter().any(|r| r == "worker") { Some(vec![]) } else { limit_paths(&lim) },
+        // Comment (decision): 'no files' is the pure leader's; in a set with worker it would also refuse the files that worker part may hold (leader+worker+advisor, 2026-12-22)
+        None => if !rs.iter().any(|r| r == "worker") { Some(vec![]) } else if rs.len() > 1 { None } else { limit_paths(&lim) },
     };
     let out = outside_paths(&strs(vget(vget(rec, "scope"), "paths")), allowed.as_deref());
     let held = |out: &[String]| out.iter().take(4).map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ");
     if !out.is_empty() && allowed.as_deref() == Some(&[][..]) {
-        return Some(format!("{name} holds files ({}), and the {want} holds none, its workers change them: commit and release them, or hand them over, first", held(&out)));
+        return Some(format!("{name} holds files ({}), and the {want} holds none, its workers change them: commit and release them, or hand them over, first, or take {}+worker, which keeps them", held(&out), rs.join("+")));
     }
     if !out.is_empty() {
         let al = allowed.unwrap_or_default();
@@ -403,6 +404,23 @@ pub fn role_grant_problem(reg: &Value, me: &str, role: &str, own: bool, role_set
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lead_keeps_its_files_only_with_the_worker_role() {
+        let reg = json!({"c": {"scope": {"paths": ["src/a.rs"]}}});
+        let roles = json!({"worker": ["", "w"], "advisor": ["", "a"], "leader": ["no files; no reads", "l"]});
+        let ask = |spec: &str| {
+            let (want, set, limit, _) = parse_role_spec(spec, Some(&roles));
+            role_problem(&reg, "c", &reg["c"], &want.unwrap(), &roles, &set, limit.as_deref(), role_spec_flags(spec).0, "")
+        };
+        for spec in ["leader", "leader+advisor"] {
+            let why = ask(spec).unwrap_or_default();
+            assert!(why.contains("holds files (/src/a.rs)") && why.contains(&format!("take {spec}+worker")), "{spec}: {why}");
+        }
+        for spec in ["leader+worker", "leader+worker+advisor"] {
+            assert_eq!(ask(spec), None, "{spec}");
+        }
+    }
 
     #[test]
     fn role_bits() {
