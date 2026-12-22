@@ -1,6 +1,8 @@
 # /llm_harness/tests/desk_friction_test.py
 """What a chat meets around approvals, on the Rust engine: another chat's activity no longer blocks a merge once its files are released, a merge that can only be refused never reaches the user, an approved script reports its failed step, git's line-ending warnings and the repeated unread notice stay out of outputs, and an install says when it goes back."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import shutil
 import subprocess
@@ -55,8 +57,8 @@ try:
     subprocess.run(["git", "init", "-q", "-b", "main", proj], check=True, env=ENV)
     for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
         git("config", "--global", k, v)
-    os.makedirs(os.path.join(proj, ".llm_harness"))
-    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, ".llm_harness", "git.json"), "w"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
+    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, MEMORY_DIR, "git.json"), "w"))
     write("a.txt", "one\n")
     write("b.txt", "one\n")
     commit("chore: start")

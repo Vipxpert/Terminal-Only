@@ -1,6 +1,8 @@
 # /llm_harness/tests/evidence_gate_test.py
 """Evidence gate test for llm_harness: with "require_check" in .llm_harness/git.json a commit is refused until a passing @RUN of a matching command ran on the files exactly as they are; a later code edit, a failed check and a check of another command do not count, an edit to an exempt Markdown file keeps the check valid, and a commit of only exempt files needs none; temp git repo."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-gate-")
@@ -38,8 +40,8 @@ def main():
         f.write("seed\n")
     subprocess.run(["git", "-C", WS, "add", "-A"], check=True, env=ENV)
     subprocess.run(["git", "-C", WS, "commit", "-q", "-m", "chore: seed"], check=True, env=ENV)
-    os.makedirs(os.path.join(WS, ".llm_harness"), exist_ok=True)
-    with open(os.path.join(WS, ".llm_harness", "git.json"), "w") as f:
+    os.makedirs(os.path.join(WS, MEMORY_DIR), exist_ok=True)
+    with open(os.path.join(WS, MEMORY_DIR, "git.json"), "w") as f:
         json.dump({"version": 1, "require_check": "echo gate-ok"}, f)
     run("@SCOPE gate | a.txt, notes.md", "@NEW_FILE /a.txt", "one", "@END_NEW_FILE")
     out = commit("a.txt", "feat: add a")

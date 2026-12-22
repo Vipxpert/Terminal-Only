@@ -1,6 +1,8 @@
 # /llm_harness/tests/desk_answer_engine_test.py
 """A chat's request answered in the menu or --desk-watch runs on the engine, as in the desk tab: engine-only steps work, a queued harness command is listed and runs, and the chat's agent variables are dropped. A desk tab closes itself when the harness asks that very process."""
 import json
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import os
 import shutil
 import subprocess
@@ -37,8 +39,8 @@ def check(name, ok, out=""):
 
 
 subprocess.run(["git", "init", "-q", "-b", "main", proj], check=True, env=ENV)
-os.makedirs(os.path.join(proj, ".llm_harness"))
-json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, ".llm_harness", "git.json"), "w"))
+os.makedirs(os.path.join(proj, MEMORY_DIR))
+json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(proj, MEMORY_DIR, "git.json"), "w"))
 desk = os.path.join(proj, ".git", "llm_harness", "desk")
 os.makedirs(desk)
 

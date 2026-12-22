@@ -1,6 +1,8 @@
 # /llm_harness/tests/git_push_test.py
 """Push test for llm_harness: @GIT_PUSH publishes the current branch (setting its upstream the first time) or one tag to a remote; it is never forced, never takes a protected branch, reports a rejected push without overriding it, and a raw git push through @RUN is still refused."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 BASE = tempfile.mkdtemp(prefix="harness-push-")
@@ -64,8 +66,8 @@ def main():
     put(proj, "d.txt")
     git(proj, "add", ".")
     git(proj, "commit", "-q", "-m", "feat(d): direct on main")
-    os.makedirs(os.path.join(proj, ".llm_harness"), exist_ok=True)
-    with open(os.path.join(proj, ".llm_harness", "git.json"), "w") as f:
+    os.makedirs(os.path.join(proj, MEMORY_DIR), exist_ok=True)
+    with open(os.path.join(proj, MEMORY_DIR, "git.json"), "w") as f:
         json.dump({"version": 1, "protected": ["main"]}, f)
     out = run(proj, "@GIT_PUSH")
     check("a protected branch is not pushed", "[PUSH REFUSED]" in out and "protected branch" in out and "feat(d)" not in git(origin, "log", "--oneline", "main"), out)

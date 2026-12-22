@@ -1,6 +1,8 @@
 # /llm_harness/tests/host_trim_test.py
 """Host trim test: a new turn in a Terminal-Only project adds to Claude Code's local project settings (.claude/settings.local.json) what keeps unusable tools and skill lists out of the chat's context: MCP tools denied and deferred, claude.ai connectors and bundled or synced skills off. The user's own values and rules stay, git ignores the file, a later turn changes nothing, LLM_HARNESS_HOST_TRIM=0 takes back exactly what was added, a file that is not JSON is left alone, and a host with no entry gets nothing. OpenCode gets deny policies for MCP and skills (never plugins, since the guard is one), Codex a marked block in .codex/config.toml, a file git tracks is left alone, and Antigravity gets nothing. Runs the given harness."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 RESULTS = []
@@ -15,7 +17,7 @@ def check(name, ok, detail=""):
 
 def project(base, name):
     p = os.path.join(base, name)
-    os.makedirs(os.path.join(p, ".llm_harness"))
+    os.makedirs(os.path.join(p, MEMORY_DIR))
     subprocess.run(["git", "init", "-q", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return p
 

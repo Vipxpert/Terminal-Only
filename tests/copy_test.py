@@ -1,6 +1,8 @@
 # /llm_harness/tests/copy_test.py
 """Copy test for llm_harness: at a real terminal the harness waits for a key after a run: C or Enter copies the whole output to the clipboard through the system's tool (checked here with a stand-in xclip), X skips, other keys are ignored; nothing waits when the output is captured."""
 import importlib.util, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-copy-")
@@ -85,7 +87,7 @@ def main():
             old_cwd = os.getcwd()
             try:
                 os.chdir(ws)
-                os.makedirs(".llm_harness", exist_ok=True)
+                os.makedirs(MEMORY_DIR, exist_ok=True)
                 r_a = hh.record_copied_tokens("x" * 400, replay=False, bucket_key="alice@laptop", session="s1")
                 r_b = hh.record_copied_tokens("y" * 200, replay=False, bucket_key="alice@laptop", session="s2")
                 r_rep = hh.record_copied_tokens("z" * 280, replay=True, bucket_key="alice@laptop", session="s2")

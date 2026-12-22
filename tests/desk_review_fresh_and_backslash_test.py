@@ -1,6 +1,8 @@
 # /llm_harness/tests/desk_review_fresh_and_backslash_test.py
 """Tests that a waiting --trust review reloads when new commits land on HEAD, and that @DESK preserves Windows backslashes in arguments."""
 import os
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 import shutil
 import subprocess
 import sys
@@ -15,7 +17,7 @@ def run():
     tmp = tempfile.mkdtemp(prefix="desk_rev_")
     home = os.path.join(tmp, "home")
     ws = os.path.join(tmp, "ws")
-    os.makedirs(os.path.join(ws, ".llm_harness"), exist_ok=True)
+    os.makedirs(os.path.join(ws, MEMORY_DIR), exist_ok=True)
     os.makedirs(home, exist_ok=True)
 
     old_cwd = os.getcwd()

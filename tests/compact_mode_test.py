@@ -1,6 +1,8 @@
 # /llm_harness/tests/compact_mode_test.py
 """Compaction-mode test: the host comes from the chat address and its mode from the compactor knowledge. A claude.ai chat starts proof mode (a code ends each rule in the full print), a short turn asks for one rule's code, a script title without it prints the full rules again with [L1-PROOF FAILED], the right code passes; a gemini.google.com chat keeps the anchor mode with no codes and no quiz."""
 import json, os, re, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 ENV = {k: v for k, v in os.environ.items() if k not in ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
@@ -21,7 +23,7 @@ def run(ws, title):
 
 
 def sessions(ws):
-    p = os.path.join(ws, ".llm_harness", "sessions.json")
+    p = os.path.join(ws, MEMORY_DIR, "sessions.json")
     return p, json.load(open(p, encoding="utf-8"))
 
 
