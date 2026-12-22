@@ -123,7 +123,7 @@ mod tests {
         assert!(t.contains("@RELEASE"));
         // Comment (decision): and by +52 for a swarm worker's model in @SPLIT and @BRAKE (2026-12-22)
         assert!(t.contains("run <host>[:<model>]") && t.contains("'| model <model>'"));
-        assert_eq!(t.chars().count(), 781 + 22177 + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
+        assert_eq!(t.chars().count(), 781 + 22177 + 111 /* the conditions of @SCOPE_END, @SESSION_END and @MESSAGE (2026-12-22) */ + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
         assert_eq!(py_unescape(r"a\nb\\c\x"), "a\nb\\c\\x");
         assert_eq!(rules_for_mode("x\n`[L1-Harness]` (chat) y\nz", true), "x\nz");
     }

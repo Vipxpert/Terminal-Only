@@ -116,6 +116,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
         };
         let d = m[1].to_string();
         let arg = m.get(2).map_or("", |x| x.as_str()).trim().to_string();
+        let (arg, step_if) = crate::engine::r4b::steps::split_condition(&d, &arg);
         {
             let seen = p.entry("seen").or_insert_with(|| json!([]));
             let tag = json!(format!("@{}", d));
@@ -160,6 +161,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "SCOPE_END" => {
                 p.insert("scope_end".into(), if arg.is_empty() { json!(true) } else { json!(arg) });
+                if let Some(s) = step_if {
+                    push(&mut p, "scope_end_if", json!(s));
+                }
             }
             "SESSION_END" => {
                 // Comment (workaround): a leader's script with '@SESSION_END swarm_smoke_w12 | discard' and '@SESSION_END speed_probe' kept only the last line, which named no worker of it, so it ended the leader's own session (2026-12-14); the earlier lines are kept and each is applied
@@ -168,6 +172,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     push(&mut p, "session_end_more", prev);
                 }
                 p.insert("session_end".into(), if arg.is_empty() { json!(true) } else { json!(arg) });
+                if let Some(s) = step_if {
+                    push(&mut p, "session_end_if", json!(s));
+                }
             }
             "CHAT_LINK" => {
                 p.insert("chat_link".into(), json!(arg));
@@ -184,7 +191,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     "RETURN" => "return",
                     _ => "split",
                 };
-                push(&mut p, "msgs", json!([kind, arg]));
+                push(&mut p, "msgs", step_if.map_or_else(|| json!([kind, arg]), |s| json!([kind, arg, s])));
             }
             "VERDICT" => push(&mut p, "verdicts", json!(arg)),
             "VERDICTS" => push(&mut p, "verdict_lists", json!(arg)),

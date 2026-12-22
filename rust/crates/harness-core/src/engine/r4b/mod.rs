@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r4b/mod.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/mod.rs
 //! harness.py lines 24107-26514 (l1_cases ... main and after), ported by worker port-r2 (readme-intro PM-048); port-r1 keeps r4 lines 21534-24106 in engine/r4.
 //!
 //! Module globals Python reassigns at run time, first assigned in this range: _JUST_INSTALLED, PUSH_PENDING, _LAUNCH_WATCH, _UNREACHABLE (Mutex statics in their modules).
@@ -36,5 +36,6 @@ pub mod merges;
 pub use merges::*;
 pub mod conform;
 pub use conform::*;
+pub mod steps;
 pub mod mainrun;
 pub use mainrun::*;

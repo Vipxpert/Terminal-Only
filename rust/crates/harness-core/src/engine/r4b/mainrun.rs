@@ -589,6 +589,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);
     let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "msgs", "msg_acks", "wait_msgs"].iter().any(|k| t(&p, k));
     *PING_ONLY.lock().unwrap() = t(&p, "ping") && !busy;
+    // Comment (order): the auto-shell guards above read every message, so the waiting ones leave the list only here
+    let waiting_msgs = super::steps::take_waiting_messages(&mut p);
+    let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
     unsend_messages(&mut p)?;
     enforce_session_wait(&mut p)?;
     enforce_brake(&mut p)?;
@@ -687,6 +690,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             p["late_push"] = json!(late_push);
             let git_rest: Vec<Value> = gits.iter().filter(|op| !is_repo(op) && !t(op, "after_run")).cloned().collect();
             git_ok = if git_rest.is_empty() { true } else { run_git_ops(&git_rest) };
+            reached.committed = git_ok && gits.iter().any(|op| kind(op) == "commit");
             if git_ok && !git_rest.is_empty() {
                 let num = py_int(vget(&p, "num"));
                 state["committed_through"] = json!(if t(&p, "ops") { num - 1 } else { num });
@@ -694,6 +698,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             if git_ok && !repo_ops.is_empty() {
                 // Comment (constraint): a trusted chat's repo ops are only pulls and clean @GIT_MERGE <branch>es (the gate above); only a pull goes through trusted_pull, which moves the checkpoint's base, while a merged branch stays in the review as the chat's work
                 git_ok = if truthy(&trusted) && agent_mode() && kind(&repo_ops[0]) == "pull" { let mut tr = trusted.clone(); trusted_pull(&mut tr, &argl(&repo_ops[0])) } else { run_repo_ops(&repo_ops) };
+                reached.pushed = git_ok && repo_ops.iter().any(|op| kind(op) == "push");
             }
         }
         if t(&p, "undo") {
@@ -775,13 +780,18 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
                 if t(&p, "late_push") {
                     println!("\n  [PUSH HELD] the @GIT_PUSH waits for the pull/merge before it, which did not finish, so nothing was pushed");
                 }
-            } else if t(&p, "late_push") && !run_repo_ops(&arr(&p, "late_push")) {
-                FAIL_KINDS.lock().unwrap().insert("git".into());
+            } else if t(&p, "late_push") {
+                reached.pushed = run_repo_ops(&arr(&p, "late_push"));
+                if !reached.pushed {
+                    FAIL_KINDS.lock().unwrap().insert("git".into());
+                }
             }
         } else {
+            reached.committed = false;
             FAIL_KINDS.lock().unwrap().insert("git".into());
         }
     } else if !late.is_empty() {
+        reached.committed = false;
         if !late_repo.is_empty() {
             println!("\n  [REPO HELD] the @GIT_PULL/@GIT_MERGE waits for the @GIT_COMMIT before it, which did not commit, so nothing ran");
         }
@@ -789,6 +799,15 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             println!("\n  [PUSH HELD] the @GIT_PUSH waits for the @GIT_COMMIT before it, which did not commit, so nothing was pushed");
         }
         println!("\n  [COMMIT HELD] the @GIT_COMMIT after the @RUN lines commits only when every edit applied and every run passed, and {}, so nothing was committed -> fix it and send the commit again with the fix.", if !git_ok { "an earlier commit failed" } else if !runs_ok { "a run failed or was skipped" } else { "an edit did not apply" });
+    }
+    reached.ok = reached.ok && git_ok && runs_ok && !t(&p, "scope_refused") && !RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) && FAIL_KINDS.lock().unwrap().is_empty();
+    let send_now = super::steps::settle_steps(&mut p, waiting_msgs, &reached);
+    if !send_now.is_empty() {
+        let mut sent = arr(&p, "msgs");
+        p["msgs"] = json!(send_now);
+        send_messages(&mut p)?;
+        sent.extend(send_now);
+        p["msgs"] = json!(sent);
     }
     // Comment (order): @SCOPE_END and @SESSION_END check for uncommitted work, so they must run after deferred_git (commits moved after edits or placed after @RUN); running them earlier refused release even when the same script committed the file right afterward
     if t(&p, "scope_end") || t(&p, "session_end") {
