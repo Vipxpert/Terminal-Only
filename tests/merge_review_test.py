@@ -63,10 +63,18 @@ def run(answer):
             out = chat("@DESK --recommend p | tested")
             check("a recommendation opens the review it speaks of", "[RECOMMENDED]" in out and reviews(base) == 1, out)
             return
+        listing = lambda: subprocess.run([ENGINE, "--workspace", ws, "--trust", "review"], cwd=ws, env=dict(env, LLM_HARNESS_NO_PROMPT="1"), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60).stdout
         out = chat("@GIT_MERGE side")
-        check("a merge opens the review", "[MERGED]" in out and "now waits in the tab" in out and reviews(base) == 1, out)
+        check("a merge without a recommendation is refused, with the line to add", "[MERGE REFUSED]" in out and "--recommend" in out and reviews(base) == 0, out)
+        out = chat("@DESK --recommend c | merged work", "@GIT_MERGE side")
+        check("a merge saves its recommendation, then opens the review", "[MERGED]" in out and -1 < out.find("[RECOMMENDED]") < out.find("now waits in the tab") and reviews(base) == 1, out)
+        check("the review shows it", "RECOMMENDED by chat lead: c | merged work" in listing(), listing())
         out = chat("@DESK --recommend p | tested")
-        check("a recommendation after it opens no second one", "[RECOMMENDED]" in out and reviews(base) == 1, out)
+        check("a new recommendation opens no second review and replaces the first", "[RECOMMENDED]" in out and reviews(base) == 1 and "lead: p | tested" in listing(), out)
+        chat("@SCOPE more | c.txt, CHANGELOG.md", "@NEW_FILE /c.txt", "three", "@END_NEW_FILE")
+        out = chat("@NEW_FILE /CHANGELOG.md", "## Unreleased", "@END_NEW_FILE", "@DESK --recommend k | third step", "@GIT_COMMIT feat: c", "/c.txt", "@END_GIT_COMMIT")
+        check("the harness's own commit of a shared file comes after the chat's", "[COMMITTED]" in out and "[SHARED COMMITTED]" in out, out)
+        check("the recommendation still shows after it", "lead: k | third step" in listing(), listing())
 
 
 for a in (False, True):

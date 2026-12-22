@@ -257,7 +257,7 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
         let iws = if truthy(iws) { py_str(iws) } else { ws.to_string() };
         let mut rev_head = None;
         if review {
-            let h = git_head_stamp(&iws);
+            let h = crate::engine::r2::deskreview::review_stamp(&iws);
             if cache.rows.contains_key(&key) && cache.rev_head.get(&key) != Some(&h) {
                 cache.rows.remove(&key);
             }

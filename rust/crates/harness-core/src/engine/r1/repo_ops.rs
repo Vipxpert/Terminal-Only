@@ -561,6 +561,19 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
     true
 }
 
+/// After a trusted chat's merge: keep its recommendation and open the review.
+// Comment (invariant): a merge puts work on the checkpoint just as a commit does, so it opens the review too; a leader that only merged its workers left the user waiting for a review that never came (2026-12-22)
+fn review_after_merge() {
+    if !(super::stubs::trusted() && super::stubs::agent_mode()) {
+        return;
+    }
+    let rec = super::stubs::COMMIT_RECOMMEND.lock().unwrap().clone();
+    if let Some((p, a)) = rec {
+        super::stubs::desk_recommend(&p, &a);
+    }
+    crate::engine::r2::deskopen::desk_review_due();
+}
+
 /// @GIT_MERGE [<ref> | --continue | --abort]: another branch in, after the project's check passes on a trial merge.
 pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     let arg = op_str(op, "arg").trim().to_string();
@@ -577,6 +590,11 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         }
         print("  [MERGE ABORTED] restored pre-merge state");
         return true;
+    }
+    // Comment (invariant): a merge opens the review as a commit does, so it too carries the chat's recommendation, saved before the review opens
+    if super::stubs::trusted() && super::stubs::agent_mode() && super::stubs::COMMIT_RECOMMEND.lock().unwrap().is_none() {
+        print("  [MERGE REFUSED] a trusted chat's merge opens a --trust review, so the same script says which answer fits: add the line '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard) and send the merge again. Nothing changed.");
+        return false;
     }
     if arg == "--continue" {
         let unmerged = unmerged_paths();
@@ -601,6 +619,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
             return false;
         }
         print(&format!("  [MERGED] merge commit completed on {}", here));
+        review_after_merge();
         return true;
     }
     let mut reference = arg;
@@ -631,10 +650,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     if rc == 0 {
         print(&format!("  [MERGED] merged {} into {}", reference, here));
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
-        // Comment (invariant): a merge puts work on the checkpoint just as a commit does, so it opens the review too; a leader that only merged its workers left the user waiting for a review that never came (2026-12-22)
-        if super::stubs::trusted() && super::stubs::agent_mode() {
-            crate::engine::r2::deskopen::desk_review_due();
-        }
+        review_after_merge();
         if !tokens_note.is_empty() {
             print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
         }

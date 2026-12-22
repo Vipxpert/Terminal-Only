@@ -577,6 +577,15 @@ fn commit_recommend_suite() {
         "later memory-only commit keeps recommendation"
     );
 
+    std::fs::write(repo.join("CHANGELOG.md"), "c\n").unwrap();
+    assert_eq!(git_run(&repo, &["add", "CHANGELOG.md"], None).0, 0);
+    assert_eq!(git_run(&repo, &["commit", "-qm", "chore(shared): update CHANGELOG.md"], None).0, 0);
+    assert_eq!(
+        crate::engine::r2::deskreview::review_recommendation("k", "trust/x").and_then(|v| v["key"].as_str().map(String::from)).as_deref(),
+        Some("p"),
+        "the harness's shared-file commit keeps recommendation"
+    );
+
     std::fs::write(repo.join("a.txt"), "3\n").unwrap();
     assert_eq!(git_run(&repo, &["commit", "-qam", "fix(x): more"], None).0, 0);
     assert!(

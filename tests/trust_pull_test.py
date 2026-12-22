@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/trust_pull_test.py
+# /llm_harness/tests/trust_pull_test.py
 """Trusted-pull test for llm_harness: a trusted auto-shell chat brings in the user's own pushed commits with a plain @GIT_PULL, fast-forwarding its empty checkpoint branch and the user's branch it started from, so the review still lists only the chat's own work; a merge or rebase pull is refused, and so is a plain one once the checkpoint holds commits of its own, with nothing changed."""
 import os, subprocess, sys, tempfile
 from harness_source import is_rust
@@ -123,13 +123,13 @@ def main():
             git(wt, "commit", "-qm", "feat: " + name)
         before = open(os.path.join(tw, "a.txt")).read()
         merge_lines = lambda text: "\n".join(l for l in text.splitlines() if "PULL" not in l and any(k in l for k in ("MERG", "REFUSED", "CONFLICT", "[OK", "FAIL", "DESK"))) or "\n".join(text.splitlines()[:14])
-        out = run(tw, "@GIT_MERGE side")
+        out = run(tw, "@DESK --recommend k | tested\n@GIT_MERGE side")
         check("a trusted chat merges a local branch that merges cleanly", "[MERGED]" in out and os.path.exists(os.path.join(tw, "e.txt")), merge_lines(out))
         put(os.path.join(tw, "a.txt"), "chat side\n")
         out = run(tw, "@GIT_COMMIT fix: chat side", "/a.txt", "@END_GIT_COMMIT", "@DESK --recommend k | test")
         check("the chat commits its own change to a.txt", git(tw, "log", "-1", "--format=%s").strip() == "fix: chat side", merge_lines(out))
         before = open(os.path.join(tw, "a.txt")).read()
-        out = run(tw, "@GIT_MERGE side2")
+        out = run(tw, "@DESK --recommend k | tested\n@GIT_MERGE side2")
         check("a merge that would conflict still waits for the user", "[REFUSED]" in out and "a conflicting merge" in out and open(os.path.join(tw, "a.txt")).read() == before, merge_lines(out))
     trust(tw, "", "off")
     print("trusted pull: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))

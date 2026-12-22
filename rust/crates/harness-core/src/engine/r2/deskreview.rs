@@ -255,12 +255,18 @@ pub fn review_recommendation(tkey: &str, branch: &str) -> Option<Value> {
     if !truthy(rh) || rh.as_str() == Some(head.as_str()) {
         return Some(rec);
     }
-    // Comment (decision): the harness's own memory commit (notes, tokens) lands after the chat's commit in the same script; work the chat saw is unchanged, so its recommendation still holds
+    // Comment (decision): the harness's own commits (notes, tokens; the changelog, trees and backlog it commits as shared files) land after the chat's commit; work the chat saw is unchanged, so its recommendation still holds. Without the shared files here, two reviews on 2026-12-22 showed no recommendation though the chat had given one
     let rhs = py_str(rh);
     let (rc, names, _) = run_git(&["diff", "--name-only", &rhs, &head]);
     let pre = format!("{}/", g(&WORKSPACE_NOTES_DIR));
     let names: Vec<&str> = names.split_whitespace().collect();
-    if rc == 0 && !names.is_empty() && names.iter().all(|n| n.starts_with(&pre)) { Some(rec) } else { None }
+    if rc == 0 && !names.is_empty() && names.iter().all(|n| n.starts_with(&pre) || super::scopes::is_shared_file(n)) { Some(rec) } else { None }
+}
+
+/// What a waiting review shows, as a fingerprint: the branch's commit and the saved recommendations, so the tab draws it again when either changes.
+pub fn review_stamp(ws: &str) -> String {
+    let rec = std::fs::metadata(recommend_path()).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    format!("{} {rec:?}", git_head_stamp(ws))
 }
 
 /// @DESK --recommend <k|c|p|d> | <why>: the chat says which answer it recommends for the waiting --trust review. Nothing is queued.
@@ -304,8 +310,12 @@ pub static DESK_REC: LazyLock<Mutex<HashMap<String, Option<(String, String)>>>> 
 /// The bottom bar's words for a waiting review: its keys, and the chat's recommended one when it gave one.
 pub fn desk_review_hint(item: &Value) -> String {
     // Comment (decision): the owner asked for the recommendation in the bottom bar too (2026-12-13), the line the eye lands on before pressing a key
-    let rec = DESK_REC.lock().unwrap().get(&py_str(vget(item, "id"))).cloned().flatten();
-    format!("k, c, p or d answers it here, y opens the whole review{}", rec.map(|r| format!(" | THE CHAT RECOMMENDS {}", r.0)).unwrap_or_default())
+    let rec = match DESK_REC.lock().unwrap().get(&py_str(vget(item, "id"))) {
+        Some(Some(r)) => format!(" | THE CHAT RECOMMENDS {}", r.0),
+        Some(None) => " | the chat gave no recommendation".to_string(),
+        None => String::new(),
+    };
+    format!("k, c, p or d answers it here, y opens the whole review{rec}")
 }
 
 static CHOOSE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)to choose: (.*)$"));
@@ -419,6 +429,8 @@ pub fn desk_review_rows(item: &Value) -> Vec<String> {
     rows.push(paint("  ANSWER HERE WITH ONE KEY (no y first):", "1;33"));
     if let Some((k, why)) = &rec {
         rows.push(paint(&format!("  the chat recommends {}{}", k, if why.is_empty() { String::new() } else { format!(": {why}") }), "1;33"));
+    } else {
+        rows.push(paint("  the chat gave no recommendation for this work", "2"));
     }
     DESK_REC.lock().unwrap().insert(py_str(vget(item, "id")), rec.clone());
     for (k, what) in choices {

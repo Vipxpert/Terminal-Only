@@ -377,7 +377,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         }
         for args in strs(vget(&p, "desk_cmds")) {
             // Comment (order): a recommendation sent before the commit saved the old head, so the review hid it as given for other work; with a commit in the script it waits for that commit (run_git_ops)
-            if truthy(&trusted) && args.split_whitespace().next() == Some("--recommend") && arr(&p, "git").iter().any(|g| vget(g, "kind").as_str() == Some("commit")) {
+            if truthy(&trusted) && args.split_whitespace().next() == Some("--recommend") && arr(&p, "git").iter().any(|g| matches!(vget(g, "kind").as_str(), Some("commit" | "merge"))) {
                 *COMMIT_RECOMMEND.lock().unwrap() = Some((p.clone(), args));
                 continue;
             }
