@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(web): the page of any checkout shows the sessions of the main folder and every worktree in one tree, so a leader's workers stand under it, and ends, scopes or changes the role of each where it lives
+
+- fix(prefetch): `@PREFETCH` works in the engine chats use (it was only in the separate native runner, so a split ignored it): the reads run in the first script of the chat that claims the session, a worker's own worktree included
+
 - feat(web): a chat's console on the page is its desk tab: the script that waits with its preview, `y`/`n` or a review's choices, the run's output as it comes, stop, and a line that takes the same keys or tells the chat something; a chat that asks opens its console by itself, and a worktree's page shows its chats and requests
 
 - fix(web): a message shows how far it got (sent, delivered, acked, accepted, replied) instead of `unread` until someone handled it
