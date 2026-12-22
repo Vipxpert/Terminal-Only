@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/contracts.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/contracts.rs
 // harness.py 7792-7905: contract pins and binding, @CONTRACT / @CONTRACT_CLOSE / @CONTRACTS, --contract-close, and the session line text.
 
 use super::advisors::*;
@@ -227,7 +227,8 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
         "none".to_string()
     };
     let rs = session_roles(rec, reg, name);
-    let rtxt = if rs.is_empty() { String::new() } else { format!(" | roles: {}", rs.join(", ")) };
+    let wlim = session_write_limit(rec, reg, name);
+    let rtxt = format_roles_with_write_perm(&rs, wlim.as_deref());
     let brake = if truthy(vget(rec, "brake")) { format!(" | BRAKED by {}", vstr(vget(vget(rec, "brake"), "from"))) } else { String::new() };
     let (me_owner, me_machine) = (session_owner_id(), session_machine_id());
     let owner = vtext(vget(rec, "owner"));
@@ -251,6 +252,18 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
     format!("{}aim: {}{}{}{} | write scope: {} | last {}, {}{}{}", head, raim, rtxt, own_txt, mach_txt, scope, vget_or(rec, "last_script", "?"), when, brake, link)
 }
 
+/// Format `| roles: ...` for `THIS SESSION:` with an explicit write-permission suffix when restricted (stays visible even under compact L1).
+pub fn format_roles_with_write_perm(roles: &[String], write_limit: Option<&[String]>) -> String {
+    if roles.is_empty() {
+        return String::new();
+    }
+    match write_limit {
+        Some(lim) if lim.is_empty() => format!(" | roles: {} (read-only)", roles.join(", ")),
+        Some(lim) => format!(" | roles: {} ({} only)", roles.join(", "), lim.join(", ")),
+        None => format!(" | roles: {}", roles.join(", ")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +281,22 @@ mod tests {
         assert_eq!(contract_op(&json!({}), &mut cs, Some("x"), &json!({"action": "list"})), "\n=== CONTRACTS (set by advisors; a note of the user's outranks any) ===\n  no open contracts");
         assert!(contract_op(&json!({}), &mut cs, Some("x"), &json!({"action": "bad"})).starts_with("  [CONTRACT REFUSED] the form"));
         assert_eq!(contract_op(&json!({}), &mut cs, Some("x"), &json!({"action": "close", "id": "C009"})), "  [CONTRACT REFUSED] no open contract C009. Nothing changed.");
+    }
+
+    #[test]
+    fn format_roles_with_write_perm_cases() {
+        assert_eq!(format_roles_with_write_perm(&[], None), "");
+        assert_eq!(
+            format_roles_with_write_perm(&["worker".into(), "advisor".into()], None),
+            " | roles: worker, advisor"
+        );
+        assert_eq!(
+            format_roles_with_write_perm(&["advisor".into()], Some(&[])),
+            " | roles: advisor (read-only)"
+        );
+        assert_eq!(
+            format_roles_with_write_perm(&["advisor".into(), "worker".into()], Some(&["docs/".into()])),
+            " | roles: advisor, worker (docs/ only)"
+        );
     }
 }

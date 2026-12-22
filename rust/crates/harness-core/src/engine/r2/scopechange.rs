@@ -42,6 +42,21 @@ pub fn unpushed_commits_warning(mode: &str, branch: &str, rc_up: i32, ahead_line
     None
 }
 
+/// Build an actionable one-line recovery hint when @SCOPE is refused by role restrictions.
+pub fn role_refusal_recovery_hint(me: &str, ws: &str, allowed: &[String], rejected: &[String], is_agent: bool) -> String {
+    let all_docs = !rejected.is_empty() && rejected.iter().all(|p| {
+        let q = p.replace('\\', "/");
+        let q = q.trim_start_matches('/');
+        q == "docs" || q.starts_with("docs/")
+    });
+    let suggest = if allowed.is_empty() && all_docs { "ba" } else { "worker" };
+    if is_agent {
+        format!("  -> to change role: send '@DESK --session-role {me} {suggest}' in a script (opens in your desk tab for one y)")
+    } else {
+        format!("  -> to change role: put '@ROLE {suggest}' above @SCOPE in this script (confirms [y/N] at the terminal), or run: python \"$HOME\\.llm_harness\\harness.py\" --workspace \"{ws}\" --session-role {me} {suggest}")
+    }
+}
+
 /// Python's str.partition(sep) without the separator.
 fn partition<'a>(s: &'a str, sep: &str) -> (&'a str, &'a str) {
     match s.find(sep) {
@@ -259,7 +274,11 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 } else {
                     format!("may claim only {}", a.join(", "))
                 };
-                println!("  [REFUSED] this session holds [{}]: it {}, not {}. Scopes are unchanged.", rlabel, what, code.iter().take(4).cloned().collect::<Vec<_>>().join(", "));
+                // Comment (decision): set scope_refused so downstream @FILE ops do not emit a contradictory "claim it with @SCOPE" hint underneath a role refusal
+                p["scope_refused"] = json!(true);
+                println!("  [REFUSED] this session holds [{}]: it {}, not {}. Scopes are unchanged, and no file change in this script was applied.", rlabel, what, code.iter().take(4).cloned().collect::<Vec<_>>().join(", "));
+                let ws = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|_| ".".to_string());
+                println!("{}", role_refusal_recovery_hint(&me, &ws, &a, &code, agent_mode()));
                 return Ok(());
             }
             if let Some(s0) = paths.iter().find(|x| spaced_entry_problem(&scope_item(x).0)) {
@@ -441,5 +460,15 @@ mod tests {
         assert!(w2.contains("[UNPUSHED BRANCH]") && w2.contains("feat/x") && w2.contains("4 unpushed commit(s)") && w2.contains("+1 more"));
         assert!(unpushed_commits_warning("git", "feat/x", 128, &[], &[], true).is_none());
         assert!(unpushed_commits_warning("git", "feat/x", 128, &[], &["111 a".into()], false).is_none());
+    }
+
+    #[test]
+    fn role_refusal_recovery_hint_cases() {
+        let h1 = role_refusal_recovery_hint("ui-advisor", "D:\\proj", &[], &["docs/prototypes/a.html".into()], false);
+        assert!(h1.contains("'@ROLE ba'") && h1.contains("--workspace \"D:\\proj\" --session-role ui-advisor ba"), "{h1}");
+        let h2 = role_refusal_recovery_hint("ui-advisor", "D:\\proj", &[], &["src/app.rs".into()], false);
+        assert!(h2.contains("--session-role ui-advisor worker"), "{h2}");
+        let h3 = role_refusal_recovery_hint("ui-advisor", "D:\\proj", &[], &["docs/specs/x.md".into()], true);
+        assert!(h3.contains("@DESK --session-role ui-advisor ba"), "{h3}");
     }
 }

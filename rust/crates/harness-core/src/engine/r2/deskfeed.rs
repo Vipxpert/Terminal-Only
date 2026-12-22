@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskfeed.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskfeed.rs
 // harness.py 11552-11795: colour state and line wrapping for the desk's view, the queued items, a chat's own script as rows, the feed of entries (scripts sent for an answer and the chat's own runs), what a script does, which view shows an entry, and the drawn rows.
 
 use super::desk::*;
@@ -344,7 +344,7 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
 }
 
 static DIRECTIVE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*@(\w+)").unwrap());
-const DESK_CHANGE_WORDS: [&str; 18] = ["FILE", "NEW_FILE", "DELETE_FILE", "RENAME", "TEXT_REPLACE", "SPLIT", "BORROW", "RECLAIM", "UNCLAIM", "TAKEOVER", "CHAT_LINK", "ROLE", "DELEGATE", "SCOPE_REQUEST", "MESSAGE", "RETURN", "BRAKE", "BRAKE_ACK"];
+const DESK_CHANGE_WORDS: [&str; 19] = ["FILE", "NEW_FILE", "DELETE_FILE", "RENAME", "TEXT_REPLACE", "SPLIT", "BORROW", "RECLAIM", "UNCLAIM", "TAKEOVER", "RELEASE", "CHAT_LINK", "ROLE", "DELEGATE", "SCOPE_REQUEST", "MESSAGE", "RETURN", "BRAKE", "BRAKE_ACK"];
 
 /// What a script does, for the desk's views: "change" when it holds what an untrusted chat needs the user's approval for, else "read".
 // Comment (workaround): Python's DESK_CHANGE_RE excludes GIT_STATUS with a lookahead, which Rust's regex lacks; each directive word is checked by hand (a listed word, SIDE, or GIT_ plus capitals other than GIT_STATUS)
