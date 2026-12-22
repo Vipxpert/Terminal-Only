@@ -310,7 +310,7 @@ pub fn evaluate_new_turn_hook(
     }
 }
 
-/// True when `dir` (or any ancestor) is a Terminal-Only project (contains `.terminal-only/` or `.llm_harness/`).
+/// True when `dir` (or any ancestor) is a Terminal-Only project (holds a memory folder under either name of harness_core::storage::MEMORY_DIRS).
 /// Non-Terminal-Only projects must always pass through untouched when user-level hooks are installed.
 pub fn is_terminal_only_project(dir: &Path) -> bool {
     find_terminal_only_root(dir).is_some()
@@ -319,7 +319,7 @@ pub fn is_terminal_only_project(dir: &Path) -> bool {
 /// Walk `dir` and its ancestors to find the nearest Terminal-Only project root.
 pub fn find_terminal_only_root(dir: &Path) -> Option<PathBuf> {
     for anc in dir.ancestors() {
-        if anc.join(".terminal-only").is_dir() || anc.join(".llm_harness").is_dir() {
+        if harness_core::storage::MEMORY_DIRS.iter().any(|n| anc.join(n).is_dir()) {
             return Some(anc.to_path_buf());
         }
     }
@@ -604,8 +604,12 @@ mod tests {
         assert!(ag_raw.contains("\"llm-harness\"") && ag_raw.contains("PreInvocation") && ag_raw.contains("--hook-pretool antigravity"));
 
         assert!(!is_terminal_only_project(&dir));
-        fs::create_dir_all(dir.join(".llm_harness")).unwrap();
-        assert!(is_terminal_only_project(&dir));
+        for n in harness_core::storage::MEMORY_DIRS {
+            fs::create_dir_all(dir.join(n)).unwrap();
+            assert!(is_terminal_only_project(&dir), "{n}");
+            assert_eq!(find_terminal_only_root(&dir.join(n)).as_deref(), Some(dir.as_path()), "{n}");
+            fs::remove_dir_all(dir.join(n)).unwrap();
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
