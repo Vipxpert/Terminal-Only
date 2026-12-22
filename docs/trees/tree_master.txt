@@ -1736,6 +1736,9 @@
                     ├── generate_token() (L119-L127)
                     ├── inject_bootstrap() (L265-L277)
                     ├── load_spa_html() (L129-L147)
+                    ├── spa_html() (L2382-L2389)
+                    ├── spa_source_tests() (L2392-L2406)
+                        └── a_projects_old_page_is_shown_only_when_asked_for() (L2396-L2405)
                     ├── -> IdRequest (L289-L291)
                     ├── -> SendMessageRequest (L294-L299)
                     ├── -> TrustStartRequest (L302-L306)
@@ -2215,6 +2218,7 @@
             ├── script() (L120-L127)
             └── go() (L121-L125)
     └── /specs
+        ├── team-and-roles.md (Requirements for teams: privileges, roles and names, the reuse check, what a proposal carries, and its preview on the page.)
         └── web-ui.md (Authoritative web UI application flow, interaction, and visual specification for Rust Phase 1/2 implementation.)
 ├── .gitattributes (The harness's merge rules for its committed notes, verdicts, and tokens: notes by note id, verdicts by key, tokens by <account>@<machine> bucket, run by git through a merge driver the harness registers in each clone)
 ├── .gitignore (Keeps machine-local harness state out of git; .llm_harness/goal.md, notes.md, verdicts.json, and tokens.json stay tracked)

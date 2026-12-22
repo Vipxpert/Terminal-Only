@@ -2373,13 +2373,36 @@ fn inject_bootstrap(html: &str, token: &str) -> String {
     format!("{bootstrap}\n{html}")
 }
 
-// Comment (decision): serve rust-owned ui.html (reading from workspace first for hot edits in this repo, then falling back to the compiled-in SPA in external workspaces) while leaving docs/prototypes/ as reference.
+// Comment (decision): the page served is the one built into this program, so the page and its server always fit; reading the project's ui.html first showed the owner main's old page for hours after a newer one was installed (message states, 2026-12-22). LLM_HARNESS_LIVE_UI=1 reads the project's file, for work on the page itself.
 fn load_spa_html(workspace: &Path, token: &str) -> String {
-    let live_ui = workspace.join("rust/crates/harness-desk/src/ui.html");
-    if let Ok(html) = fs::read_to_string(&live_ui) {
-        return inject_bootstrap(&html, token);
+    let live = std::env::var("LLM_HARNESS_LIVE_UI").is_ok_and(|v| v == "1");
+    spa_html(workspace, token, live)
+}
+
+fn spa_html(workspace: &Path, token: &str, live: bool) -> String {
+    if live {
+        if let Ok(html) = fs::read_to_string(workspace.join("rust/crates/harness-desk/src/ui.html")) {
+            return inject_bootstrap(&html, token);
+        }
     }
     inject_bootstrap(EMBEDDED_SPA, token)
+}
+
+#[cfg(test)]
+mod spa_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_projects_old_page_is_shown_only_when_asked_for() {
+        let ws = std::env::temp_dir().join(format!("spa_source_{}", std::process::id()));
+        let dir = ws.join("rust/crates/harness-desk/src");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ui.html"), "<html><head></head>OLD PAGE</html>").unwrap();
+        let shown = spa_html(&ws, "t", false);
+        assert!(!shown.contains("OLD PAGE") && shown.contains("msgStage"));
+        assert!(spa_html(&ws, "t", true).contains("OLD PAGE"));
+        let _ = fs::remove_dir_all(&ws);
+    }
 }
 
 #[derive(Debug, Deserialize)]

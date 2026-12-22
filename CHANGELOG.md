@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(web): the page shown is the one built into the installed program, not the project folder's own `ui.html`, so a page opened on an older checkout no longer shows old labels; `LLM_HARNESS_LIVE_UI=1` reads the project's file while working on the page
+- feat(web): the aim of a team member and of a new session is edited in a box of several lines that scrolls
+- docs(team): a leader evaluates existing sessions for reuse by default (app, machine, wakeable, free, relevant); requirements in docs/specs/team-and-roles.md
+
 - fix(desk): a review shows the chat's recommendation from its first showing: the harness's own commit of the changelog, trees or backlog no longer hides it, a trusted `@GIT_MERGE` must carry one as a commit does, a waiting review is drawn again when the recommendation changes, and one without any says so
 
 - fix(team): `@TEAM propose` takes one line per member (name, role, host, aim, files) and saves them where the web page reads them, also from a worktree, so the user can read, edit and approve a chat's team there; `@TEAM approve` shows the members in the desk tab and refuses when they changed after they were shown; the proposing chat then opens its workers itself
