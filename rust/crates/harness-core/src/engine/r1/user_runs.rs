@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/user_runs.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/user_runs.rs
 //! harness.py L2783-3000: the runs and messages the user makes at their own terminal, kept per project in the harness
 //! home and shown once in a chat's footer (record_user_run, user_runs_line, desk_deliver_done_runs, show_user_runs,
 //! USER_RUNS_ROOM, user_runs_fit).
@@ -81,7 +81,7 @@ pub fn record_user_run() {
     let text = stdout_text();
     // Comment (constraint): a git project keeps no state folder in the project itself, so the project is the one the run entered (a script's @WORKSPACE) or named (--workspace), never just the current folder
     let where_ = Some(RUN_WORKSPACE.lock().unwrap().clone()).filter(|w| !w.is_empty()).or_else(|| arg_value("--workspace"));
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().collect();
     // Comment (decision): the push of a keep runs in a child harness (push_after_keep), whose output belongs to the review's record; recorded on its own it showed as a '--push-kept' run the user seemed to have typed (2026-12-09)
     if agent_mode() {
         return;

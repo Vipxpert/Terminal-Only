@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/skills_cli.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/skills_cli.rs
 //! harness.py L23996-24106: --skills, @SESSIONS and @HISTORY.
 
 use super::layered::py_str;
@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// --skills [<project folder>] [off|on <global skill name>|personal|harness]: the owner's per-project switches (docs/plan-library.md decision 8), kept in the project's harness memory (skills.json), then the skills the project sees with their layer, check notes and the hidden ones.
 pub fn skills_cli() -> i32 {
-    let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--skills").collect();
+    let mut args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).filter(|a| a != "--skills").collect();
     let folder = if args.first().map_or(false, |a| Path::new(a).is_dir()) { args.remove(0) } else { cwd() };
     let err = enter_workspace(Some(&folder));
     if !err.is_empty() {

@@ -239,7 +239,7 @@ pub fn context_import(doc: &Value, check_only: bool) -> (Vec<String>, Vec<String
 
 /// --context-import <file> [--dry-run]: context_import() on a JSON file, saying what each layered skill becomes; --dry-run only says it (--check is the check-command switch). Exit 1 when anything is refused, and then nothing is written.
 pub fn context_import_cli() -> i32 {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = a.iter().position(|x| x == "--context-import").unwrap_or_else(|| panic!("ValueError: '--context-import' is not in list"));
     let path = a.get(i + 1).filter(|p| !p.starts_with("--")).cloned().unwrap_or_default();
     let check = a.iter().any(|x| x == "--dry-run");

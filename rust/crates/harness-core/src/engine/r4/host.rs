@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/host.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/host.rs
 //! harness.py L19908-20253: the host's project settings trimmed for a Terminal-Only project (HOST TRIM), the --new-turn and --turn-end hook commands, and which standing rules a prompt turn already briefed.
 
 use super::stubs::*;
@@ -366,7 +366,7 @@ fn _ensure_antigravity_desk(sess: Option<&str>) {
 
 /// Host-hook command: harness.py --workspace <folder> --new-turn [<event id>]. Starts a new prompt turn, so the next harness run in agent mode briefs the full standing rules once; the same event id twice counts once, so a retried hook never starts two turns.
 pub fn new_turn_cli() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let Some(i) = args.iter().position(|a| a == "--new-turn") else { return };
     let event = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
     let err = enter_workspace(arg_value("--workspace").as_deref());
