@@ -127,7 +127,7 @@ mod tests {
         assert!(t.contains("'| reopen' instead brings a closed worker back"));
         // Comment (decision): and by +277 for the @CONFIRM line (2026-12-22)
         assert!(t.contains("\n  @CONFIRM <reason> ... @END_CONFIRM"));
-        assert_eq!(t.chars().count(), 781 + 22177 + 99 + 277 + 332 /* the @PREFETCH line (2026-12-22) */ + 111 /* the conditions of @SCOPE_END, @SESSION_END and @MESSAGE (2026-12-22) */ + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
+        assert_eq!(t.chars().count(), 781 + 22177 + 99 + 277 + 332 /* the @PREFETCH line (2026-12-22) */ + "; '@MORE runs' lists this chat's finished runs and '@MORE S-<n> [| <part>]' prints what one printed, such as a run the host moved to the background".len() + 111 /* the conditions of @SCOPE_END, @SESSION_END and @MESSAGE (2026-12-22) */ + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
         assert_eq!(py_unescape(r"a\nb\\c\x"), "a\nb\\c\\x");
         assert_eq!(rules_for_mode("x\n`[L1-Harness]` (chat) y\nz", true), "x\nz");
     }

@@ -583,7 +583,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "L1_REFRESH" => {
                 p.insert("l1_refresh".into(), if arg.is_empty() { json!(true) } else { json!(arg) });
             }
-            "HANDSHAKE" | "CONTEXT" | "MORE" | "PING" | "GIT_STATUS" | "SIDE" => {
+            "MORE" => {
+                p.insert("more".into(), if arg.trim().is_empty() { json!(true) } else { json!(arg.trim()) });
+            }
+            "HANDSHAKE" | "CONTEXT" | "PING" | "GIT_STATUS" | "SIDE" => {
                 p.insert(d.to_lowercase(), json!(true));
             }
             "UNSEND" => push(&mut p, "unsends", json!(if arg.is_empty() { "last" } else { &arg })),

@@ -909,7 +909,10 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         kb_add(Some(&py_str(vget(&a, "tech"))), &py_str(vget(&a, "text")));
     }
     if t(&p, "more") {
-        print_more();
+        match vget(&p, "more").as_str() {
+            Some(which) => crate::engine::r3::opsexpand::print_saved_run(which, &session_of(&p)),
+            None => print_more(),
+        }
     }
     let st_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
     for h in strs(vget(&p, "helps")) {

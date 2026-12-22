@@ -387,6 +387,71 @@ pub fn find_run(num: i64) -> Option<Value> {
     found.first().map(|f| load_json(Path::new(f), Value::Null)).filter(|v| !v.is_null())
 }
 
+/// The session a saved script ran under, and its first line that does something.
+fn saved_script(payload: &str) -> (String, String) {
+    let line = |d: &str| payload.lines().find_map(|l| l.trim().strip_prefix(d).map(|r| r.trim().to_string()));
+    let me = line("@SESSION ").and_then(|r| r.split('|').next().map(|n| n.trim().to_string())).unwrap_or_default();
+    let does = payload.lines().map(str::trim).find(|l| l.starts_with('@') && !["@SCRIPT", "@SESSION", "@WORKSPACE", "@SCOPE", "@NOTE_", "@MSG_ACK"].iter().any(|d| l.starts_with(d)));
+    (me, cprefix(does.unwrap_or("(nothing but its header)"), 110).to_string())
+}
+
+/// The part of a saved output that @MORE S-<n> | <part> asks for, cut at lines. -> (text, number of parts), or None past the end.
+fn saved_part(text: &str, part: usize, size: usize) -> Option<(String, usize)> {
+    let (mut parts, mut cur, mut len) = (Vec::new(), String::new(), 0);
+    for l in splitlines_keep(text.trim_matches('\n'), true) {
+        let n = clen(l);
+        if len > 0 && len + n > size {
+            parts.push(std::mem::take(&mut cur));
+            len = 0;
+        }
+        cur.push_str(l);
+        len += n;
+    }
+    parts.push(cur);
+    let all = parts.len();
+    (part >= 1 && part <= all).then(|| (parts.swap_remove(part - 1), all))
+}
+
+/// @MORE runs | @MORE S-<n> [| <part>]: this chat's finished runs, or what one of them printed.
+// Comment (decision): 2026-12-22: a host moves a slow run to the background and keeps its output in a file the guard refuses, so a chat ran its tests again or guessed; the harness already saved every finished run for @REDO and replay, which auto-shell never reached
+pub fn print_saved_run(which: &str, me: &str) {
+    let (name, part) = which.split_once('|').map_or((which.trim(), "1"), |(n, p)| (n.trim(), p.trim()));
+    if name.eq_ignore_ascii_case("runs") {
+        let mut files = py_glob(&join(&[&runs_dir(), "[0-9]*_*.json"]));
+        files.sort();
+        let mine: Vec<String> = files.iter().rev().filter_map(|f| {
+            let r = load_json(Path::new(f), Value::Null);
+            let (who, does) = saved_script(&vtext(vget(&r, "payload")));
+            if who != me {
+                return None;
+            }
+            let ago = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_secs() / 60);
+            let num = basename(f).split('_').next().and_then(|n| n.parse::<i64>().ok())?;
+            Some(format!("  S-{num} | ended {ago}m ago | {} characters | {does}", clen(&vtext(vget(&r, "output")))))
+        }).take(12).collect();
+        println!("\n=== RUNS OF THIS CHAT THAT ENDED (newest first; @MORE S-<n> prints what one printed; a run still going or stopped is not here) ===");
+        println!("{}", if mine.is_empty() { "  none saved".to_string() } else { mine.join("\n") });
+        return;
+    }
+    let num = name.trim_start_matches(['S', 's']).trim_start_matches('-').parse::<i64>();
+    let (Ok(num), Ok(part)) = (num, part.parse::<usize>()) else {
+        println!("\n=== MORE: '{which}' is neither 'runs' nor a run such as S-6519, with '| 2' for its second part ===");
+        return;
+    };
+    let Some(run) = find_run(num) else {
+        println!("\n=== MORE: no saved output for S-{num}: it is still running, was stopped, went to the desk tab, or is older than the newest {RUNS_KEEP} runs; @MORE runs lists this chat's ===");
+        return;
+    };
+    let text = vtext(vget(&run, "output"));
+    match saved_part(&text, part, crate::engine::r2::output::MORE_PART) {
+        Some((t, all)) => {
+            println!("\n=== OUTPUT OF S-{num}, as it ended (part {part} of {all}{}) ===", if part < all { format!("; @MORE S-{num} | {} for the next", part + 1) } else { String::new() });
+            println!("{}", t.trim_end_matches('\n'));
+        }
+        None => println!("\n=== MORE: S-{num} has no part {part} ==="),
+    }
+}
+
 pub const LOOP_AT: i64 = 3;
 
 /// True for a script that did and read nothing: no changes, no searches, no probes, no help.
@@ -441,6 +506,30 @@ pub fn _foot_goal(_why: &str) -> Value {
 
 pub fn _foot_goal_missing(_why: &str) -> Value {
     json!("GOAL: not set -> pin the user's long-term goal with @GOAL <text> in the next script")
+}
+
+#[cfg(test)]
+mod saved_run_tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_output_comes_whole_in_parts_cut_at_lines() {
+        let text: String = (0..90).map(|i| format!("line {i:02}\n")).collect();
+        let (first, all) = saved_part(&text, 1, 100).unwrap();
+        assert!(all > 1 && clen(&first) <= 100 && first.ends_with('\n'));
+        assert_eq!((1..=all).map(|n| saved_part(&text, n, 100).unwrap().0).collect::<String>(), text.trim_end(), "nothing but the last line end is lost");
+        assert!(saved_part(&text, all + 1, 100).is_none() && saved_part(&text, 0, 100).is_none());
+        let long = "x".repeat(300);
+        assert_eq!(saved_part(&long, 1, 100), Some((long.clone(), 1)), "one line longer than a part is not cut");
+        assert_eq!(saved_part("", 1, 100), Some((String::new(), 1)));
+    }
+
+    #[test]
+    fn a_saved_script_names_its_chat_and_what_it_did() {
+        let s = "@SESSION me | an aim | tags: rust\n@WORKSPACE /x\n@MSG_ACK PM-1\n@RUN cargo test\n";
+        assert_eq!(saved_script(s), ("me".to_string(), "@RUN cargo test".to_string()));
+        assert_eq!(saved_script("@SESSION me\n").1, "(nothing but its header)");
+    }
 }
 
 #[cfg(test)]
