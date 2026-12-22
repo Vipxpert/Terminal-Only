@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4b/install.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4b/install.rs
 // harness.py 24446-24710: what an install ships and would change, the trust checkpoint check that blocks it, the update and the install after a keep, the push of a keep in the freshly installed harness, the launcher's entry, and home_dir.
 
 use super::stubs::*;
@@ -207,7 +207,7 @@ pub fn install_source() -> String {
 }
 
 /// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
-pub fn install_run(src: &str) -> i32 {
+pub fn install_run(src: &str, as_is: bool) -> i32 {
     let script = join(&[src, launcher_name()]);
     let mut c = if cfg!(windows) {
         let mut c = Command::new("cmd.exe");
@@ -219,6 +219,9 @@ pub fn install_run(src: &str) -> i32 {
         c
     };
     c.env("LLM_HARNESS_INSTALLING", "1").env("NO_PAUSE", "1").env_remove("LLM_SETUP_PULLED");
+    if as_is {
+        c.env("LLM_INSTALL_ONLY", "1");
+    }
     // Comment (workaround): subprocess.call raises when the program cannot start; here that is exit 1
     c.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
 }
@@ -226,8 +229,9 @@ pub fn install_run(src: &str) -> i32 {
 /// The command that runs this harness again with these arguments.
 // Comment (workaround): Python ran [sys.executable, __file__] + args; the Rust harness is its own executable
 pub fn self_command(args: &[&str]) -> Command {
-    let mut c = Command::new(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| SELF_PATH.clone()));
-    c.args(args);
+    let cmd = crate::engine::r2::pyutil::engine_cmd();
+    let mut c = Command::new(&cmd[0]);
+    c.args(&cmd[1..]).args(args);
     c
 }
 
@@ -254,23 +258,39 @@ pub fn update_install(ask: bool) -> i32 {
         println!("{r}");
         return 1;
     }
-    install_run(&src)
+    install_run(&src, !ask)
+}
+
+/// Whether here is another worktree of the harness folder src's repository that already holds everything src has.
+fn worktree_ahead(src: &str, here: &str) -> bool {
+    use crate::engine::r1::git::run_git;
+    let of = |d: &str, a: &[&str]| { let r = run_git(&[&["-C", d], a].concat()); if r.0 == 0 { r.1.trim().to_string() } else { String::new() } };
+    let common = |d: &str| normcase(&real_path(&of(d, &["rev-parse", "--path-format=absolute", "--git-common-dir"])));
+    let head = of(src, &["rev-parse", "HEAD"]);
+    !head.is_empty() && common(src) == common(here) && run_git(&["-C", here, "merge-base", "--is-ancestor", &head, "HEAD"]).0 == 0
 }
 
 /// After the user keeps trusted work in the folder the installed harness comes from, install what they just kept.
 pub fn install_after_keep() {
-    let src = install_source();
+    let mut src = install_source();
     let here = normcase(&real_path("."));
     let inst = dirname(&SELF_PATH);
-    if src.is_empty() || normcase(&real_path(&src)) != here || here == normcase(&real_path(&inst)) {
+    if src.is_empty() || here == normcase(&real_path(&inst)) {
         return;
+    }
+    if normcase(&real_path(&src)) != here {
+        // Comment (decision): the owner kept work in a second worktree and had to paste the install by hand (2026-12-22); one that lacks a commit of the folder the install came from is left alone, since installing it would take that commit's change away
+        if !worktree_ahead(&src, &real_path(".")) {
+            return;
+        }
+        src = real_path(".");
     }
     if !isfile(&join(&[&src, launcher_name()])) || install_changes(&src, &inst).is_empty() || install_blocked(&src).is_some() {
         return;
     }
     // Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
     println!("  installing the kept harness (this folder is where the installed harness comes from)...");
-    let rc = install_run(&src);
+    let rc = install_run(&src, true);
     // Comment (decision): 2026-12-19: five keeps in a row printed INSTALLED while the installed harness stayed older than the kept code (one run.cmd --install-only at the user's console then installed it), and run.cmd's own output never reaches the keep's, so success is judged by the installed files themselves
     let left = if rc == 0 { install_changes(&src, &inst) } else { vec![] };
     if rc == 0 && left.is_empty() {

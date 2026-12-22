@@ -187,13 +187,12 @@ pub fn desk_act(item: &Value, key: &str, stdout_piped: bool, choice: Option<&str
         }
         // Comment (decision): a run that leaves the tab's full screen and hands the console over froze in the owner's tab (2026-12-10), so scripts and one-key review answers run with their output captured (stdout=PIPE) and shown inside the tab; only a harness command with questions of its own gets the console, unbuffered so its prompts show
         env.insert("PYTHONUNBUFFERED".into(), "1".into());
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let (cmd, data): (Vec<String>, Option<Vec<u8>>) = if truthy(argv) {
-            let mut c = vec![exe, "--workspace".into(), ws.clone()];
+            let mut c = [engine_cmd(), vec!["--workspace".into(), ws.clone()]].concat();
             c.extend(strs(argv));
             (c, None)
         } else {
-            (vec![exe], Some(script.clone().into_bytes()))
+            (engine_cmd(), Some(script.clone().into_bytes()))
         };
         let res: std::io::Result<i64> = if stdout_piped {
             // Comment (decision): a keep's push waited on a sign-in while the tab showed only "running", so the owner took it for a hang and closed the window (2026-12-10); a captured run is read line by line and each line reaches progress as it comes

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk,install): after an update a chat's desk tab renews itself, so nobody has to close it; an install from a branch other than main asks nothing, and one the harness starts no longer opens the menu instead; requests answered in the menu, `--desk-watch` or the web page run on the engine like those of the desk tab, and a queued harness command is listed there instead of being reported as run
+
 - feat(steps): `@SCOPE_END`, `@SESSION_END` and `@MESSAGE` take a condition, `| if ok`, `failed`, `committed` or `pushed`, so a script can commit, push and close its scope in one turn; a step whose condition was not reached is skipped and says why
 
 - feat(rules): an exit of a layered rule can combine signals and what the chat reports with all, any, none, xor and not; a report waits, says what is missing (`[RULE STAY]`), and the harness moves the rule once the rest holds

@@ -3440,14 +3440,21 @@ fn deny_desk_item(workspace: &Path, id: &str) -> Result<(), &'static str> {
 
 /// Execute a non-review `DeskItem` (`--run <cmd>` or `@SCRIPT` payload) from CLI `--desk-watch` or `--menu`.
 pub fn run_desk_script_or_cmd(workspace: &Path, item: &DeskItem) -> Result<i32, String> {
+    let argv = crate::queue::queued_argv(workspace, &item.session, &item.id);
+    if !argv.is_empty() {
+        // The command keeps this terminal: its own questions are the user's to answer
+        let st = desk_engine(workspace, &item.session, &item.id)?.arg("--workspace").arg(workspace).args(&argv).status().map_err(|e| format!("could not start the harness: {e}"))?;
+        return Ok(st.code().unwrap_or(1));
+    }
     if let Some(cmd) = item.command.strip_prefix("--run ") {
-        let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))?;
+        let cap = run_shell_capture_with_timeout(cmd, workspace, DESK_RUN_LIMIT)?;
         Ok(match cap.outcome {
             RunOutcome::Exited(c) => c,
             RunOutcome::TimedOutKilled => 124,
         })
     } else if item.is_script || item.command.trim_start().starts_with("@SCRIPT") {
-        let (code, _) = run_native_desk_script(workspace, &item.command)?;
+        let (code, out) = run_desk_script(workspace, &item.session, &item.id, &item.command)?;
+        print!("{out}");
         Ok(code)
     } else {
         Ok(0)
@@ -3616,19 +3623,36 @@ fn send_result(stream: &mut TcpStream, res: Result<serde_json::Value, String>) {
     }
 }
 
-fn run_native_desk_script(workspace: &Path, script: &str) -> Result<(i32, String), String> {
-    let rust_bin = locate_rust_harness_bin(workspace)
-        .ok_or_else(|| "native llm_harness binary not found (build with rust/build.cmd or set LLM_HARNESS_BIN)".to_string())?;
-    let mut child = Command::new(&rust_bin)
-        .arg("--native")
-        .arg("--workspace")
-        .arg(workspace)
-        .current_dir(workspace)
+/// How long an approved command may take: an install that builds the programs needs minutes.
+const DESK_RUN_LIMIT: Duration = Duration::from_secs(1200);
+
+/// The engine, started as the user for a chat's request they answered with yes.
+// Comment (invariant): the chat wrote its script for the engine; the --native runner knows only some directives and has no Windows shell, so an approved install ended with 'cmd.exe: not found' (2026-12-22)
+fn desk_engine(workspace: &Path, session: &str, id: &str) -> Result<Command, String> {
+    let bin = locate_rust_harness_bin(workspace).ok_or("the llm_harness program was not found (build it with rust/build.cmd or set LLM_HARNESS_BIN)")?;
+    let engine = bin.with_file_name(if cfg!(windows) { "llm_harness_engine.exe" } else { "llm_harness_engine" });
+    let mut c = if engine.is_file() {
+        Command::new(engine)
+    } else {
+        let mut c = Command::new(bin);
+        c.arg("--engine");
+        c
+    };
+    for k in harness_core::engine::r2::desk::DESK_AGENT_ENV {
+        c.env_remove(k);
+    }
+    c.current_dir(workspace).env("LLM_HARNESS_NO_COPY", "1").env("LLM_HARNESS_DESK_SESSION", session).env("LLM_HARNESS_DESK_APPROVED", "1").env("LLM_HARNESS_RUN_LABEL", format!("the chat's script {id}, approved with y in the menu or on the web page"));
+    Ok(c)
+}
+
+fn run_desk_script(workspace: &Path, session: &str, id: &str, script: &str) -> Result<(i32, String), String> {
+    // Comment (constraint): with --workspace on its command line the engine prints its handshake and never reads the script, which names its own workspace
+    let mut child = desk_engine(workspace, session, id)?
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("failed to spawn {}: {e}", rust_bin.display()))?;
+        .map_err(|e| format!("could not start the harness: {e}"))?;
     if let Some(mut sin) = child.stdin.take() {
         let _ = sin.write_all(script.as_bytes());
     }
@@ -3674,7 +3698,7 @@ fn approve_desk_item(
                 .map_err(|e| ("400 Bad Request", e))?;
             return Ok((0, msg));
         } else if let Some(cmd) = item.command.strip_prefix("--run ") {
-            let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
+            let cap = run_shell_capture_with_timeout(cmd, workspace, DESK_RUN_LIMIT)
                 .map_err(|e| ("500 Internal Server Error", e))?;
             let exit_code = match cap.outcome {
                 RunOutcome::Exited(c) => c,
@@ -3682,7 +3706,7 @@ fn approve_desk_item(
             };
             (exit_code, cap.output)
         } else if item.is_script || item.command.trim_start().starts_with("@SCRIPT") {
-            run_native_desk_script(workspace, &item.command)
+            run_desk_script(workspace, &item.session, &item.id, &item.command)
                 .map_err(|e| ("500 Internal Server Error", e))?
         } else {
             (0, String::new())
@@ -3721,9 +3745,14 @@ fn approve_desk_item(
                 .map(|s| s.to_string())
                 .or_else(|| stem.split_once('.').map(|(s, _)| s.to_string()))
                 .unwrap_or_else(|| "session".to_string());
+            let argv = crate::queue::live_argv(&val);
+            if !argv.is_empty() {
+                let what = if argv.starts_with(&["--trust".to_string(), "review".to_string()]) { "choose Keep, Keep & continue, Discard or Rollback on the trust checkpoint panel" } else { "this command asks its questions at a terminal: answer it in the chat's desk tab or in the run.cmd menu (Answer requests)" };
+                return Err(("400 Bad Request", format!("Nothing ran: {what}")));
+            }
             let (code, output, label) = if let Some(sc) = val.get("script").and_then(|x| x.as_str()) {
                 let lbl = summarize_script_label(sc);
-                let (c, out) = run_native_desk_script(workspace, sc)
+                let (c, out) = run_desk_script(workspace, &sess, id, sc)
                     .map_err(|e| ("500 Internal Server Error", e))?;
                 (c, out, lbl)
             } else if let Some(cmd) = val
@@ -3731,7 +3760,7 @@ fn approve_desk_item(
                 .and_then(|x| x.as_str())
                 .and_then(|c| c.strip_prefix("--run "))
             {
-                let cap = run_shell_capture_with_timeout(cmd, workspace, Duration::from_secs(120))
+                let cap = run_shell_capture_with_timeout(cmd, workspace, DESK_RUN_LIMIT)
                     .map_err(|e| ("500 Internal Server Error", e))?;
                 let c = match cap.outcome {
                     RunOutcome::Exited(ec) => ec,

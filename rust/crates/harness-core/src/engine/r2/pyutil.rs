@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/pyutil.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/pyutil.rs
 // Python-semantics helpers for range r2: str lengths and slices in characters, truthiness of JSON values, os.path pieces.
 #![allow(dead_code)]
 
@@ -613,6 +613,18 @@ pub static SYS_ARGV: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::n
 
 /// sys.argv: the arguments run_cli_as put in place, else the process's own.
 // Comment (workaround): Python's menu reassigns sys.argv around a CLI call (run_cli_as); a Rust process cannot change its own arguments, so every CLI reads them through this
+/// The command that starts this engine in a new process.
+// Comment (invariant): llm_harness (the menu and the web page) runs engine code too, and started without --engine it reads a script with its own small runner, so an install the user had approved ended with 'cmd.exe: not found' (2026-12-22)
+pub fn engine_cmd() -> Vec<String> {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    if exe.file_stem().map_or(true, |s| !s.eq_ignore_ascii_case("llm_harness")) {
+        return vec![text(&exe)];
+    }
+    let engine = exe.with_file_name(if cfg!(windows) { "llm_harness_engine.exe" } else { "llm_harness_engine" });
+    if engine.is_file() { vec![text(&engine)] } else { vec![text(&exe), "--engine".into()] }
+}
+
 pub fn sys_argv() -> Vec<String> {
     if let Some(v) = SYS_ARGV.lock().unwrap().clone() {
         return v;

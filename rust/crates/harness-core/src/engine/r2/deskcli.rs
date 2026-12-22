@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/deskcli.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskcli.rs
 // harness.py 12873-13038 and 13078-13262: the desk tab's entry point (--desk), and the swarm watcher window (--swarm-watch) with its pinned label and status row and what it has shown of each worker.
 
 use super::deskact::*;
@@ -107,8 +107,8 @@ pub fn desk_cli() {
                     sleep_s(0.5);
                 }
                 t0 = now();
-                let exe = std::env::current_exe().unwrap_or_default();
-                rc = match std::process::Command::new(exe).args(&args).env("LLM_HARNESS_DESK_PARENT", pid.to_string()).status() {
+                let cmd = engine_cmd();
+                rc = match std::process::Command::new(&cmd[0]).args(&cmd[1..]).args(&args).env("LLM_HARNESS_DESK_PARENT", pid.to_string()).status() {
                     Ok(s) => exit_code(&s),
                     Err(_) => 1,
                 };

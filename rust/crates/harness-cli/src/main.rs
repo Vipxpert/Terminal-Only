@@ -42,6 +42,8 @@ fn main() -> ExitCode {
 
     // Comment (decision): the web page runs the engine's commands in a process of their own; this entry lets the one installed program do it, since a self-update may not have placed llm_harness_engine beside it
     if args.first().is_some_and(|a| a == "--engine") {
+        // Comment (constraint): the engine refuses an option it does not know, and with a script on stdin --engine is the only one left
+        *harness_core::engine::r2::pyutil::SYS_ARGV.lock().unwrap() = Some(env::args().take(1).chain(args.iter().skip(1).cloned()).collect());
         return ExitCode::from(harness_core::engine::r4b::mainrun::main().clamp(0, 255) as u8);
     }
 

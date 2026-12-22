@@ -15,7 +15,8 @@ elif [ -x "$HOME/.llm_harness/bin/llm_harness" ]; then
 elif [ -x "$SELF_DIR/rust/dist/linux-x86_64/llm_harness" ]; then
     RUST_BIN="$SELF_DIR/rust/dist/linux-x86_64/llm_harness"
 fi
-if [ -n "$RUST_BIN" ] && [ "${LLM_INSTALL_ONLY:-0}" != "1" ]; then
+# Comment (constraint): the installed harness runs this file to install (LLM_HARNESS_INSTALLING); without that test a keep's install opened the installed menu instead and reported success (2026-12-22)
+if [ -n "$RUST_BIN" ] && [ "${LLM_INSTALL_ONLY:-0}" != "1" ] && [ "${LLM_HARNESS_INSTALLING:-0}" != "1" ]; then
     if [ "$#" -eq 0 ]; then
         exec "$RUST_BIN" --menu
     else
@@ -78,7 +79,13 @@ sync_rust_bin() {
 
 SOURCE_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 # Comment (order): pull before anything is staged, then start this script again from the top, because the pull may have replaced this very file and a shell reads a script as it runs; LLM_SETUP_PULLED stops the second run from pulling again
-if [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+# Comment (decision): a chat's or a keep's install from a work branch asked to switch to main and then called a good install NOT updated (2026-12-22); it installs that branch as it is, and only the menu's u asks and pulls there
+AS_IS=0
+if [ "${LLM_INSTALL_ONLY:-0}" = "1" ] && command -v git >/dev/null 2>&1; then
+    AS_BRANCH=$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    case "$AS_BRANCH" in ""|main|master) ;; *) AS_IS=1; echo "Installing branch $AS_BRANCH as it is, without a pull." ;; esac
+fi
+if [ "$AS_IS" = "0" ] && [ "${LLM_SETUP_PULLED:-0}" != "1" ] && [ -e "$SOURCE_DIR/.git" ] && command -v git >/dev/null 2>&1; then
     if [ -f "$SOURCE_DIR/.git/MERGE_HEAD" ]; then
         echo "WARNING: a git merge is in progress in $SOURCE_DIR. Skipping git pull; finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort."
         PULL_FAILED=1

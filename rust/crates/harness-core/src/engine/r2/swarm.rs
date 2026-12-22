@@ -360,8 +360,7 @@ pub fn _watch_spawn(name: Option<&str>, ws: &str) -> Option<Launch> {
     }
     let name = name.filter(|n| !n.is_empty());
     // Comment (workaround): Python runs [sys.executable, harness.py, ...]; the Rust harness is its own executable
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut cmd = vec![exe, "--workspace".to_string(), ws.to_string(), "--swarm-watch".to_string()];
+    let mut cmd = [engine_cmd(), vec!["--workspace".to_string(), ws.to_string(), "--swarm-watch".to_string()]].concat();
     cmd.extend(name.map(String::from));
     // Comment (decision): the owner asked for every worker's watcher grouped in one window, as their own run.cmd groups its services with 'wt -w <window> new-tab --title', and the all-workers view kept apart (2026-12-09); the window name is per project, so two projects' swarms do not share a window
     let group = format!("llm-swarm-{}{}", &sha1_hex(normcase(&abspath(ws)).as_bytes())[..8], if name.is_some() { "" } else { "-all" });

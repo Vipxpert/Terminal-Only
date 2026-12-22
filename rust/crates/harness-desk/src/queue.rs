@@ -111,10 +111,12 @@ pub fn list_pending(workspace: &Path) -> Vec<DeskItem> {
                 .and_then(|x| x.as_str())
                 .unwrap_or("session")
                 .to_string();
-            let script = val.get("script").and_then(|x| x.as_str());
+            let script = val.get("script").and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty());
+            // Comment (decision): a queued harness command (@DESK --trust <session>) is kept as argv, which the menu and the page skipped, so the user could answer it only in the desk tab (2026-12-22)
+            let argv = live_argv(&val).join(" ");
             let command = script
                 .or_else(|| val.get("command").and_then(|x| x.as_str()))
-                .unwrap_or("")
+                .unwrap_or(&argv)
                 .trim()
                 .to_string();
             if command.is_empty() {
@@ -139,6 +141,17 @@ pub fn list_pending(workspace: &Path) -> Vec<DeskItem> {
     }
     items.sort_by_key(|i| i.created_ms);
     items
+}
+
+/// The harness options a chat queued with @DESK, [] for a script.
+pub fn live_argv(item: &serde_json::Value) -> Vec<String> {
+    item.get("argv").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The harness options of the waiting item with this id, [] when it is a script or gone.
+pub fn queued_argv(workspace: &Path, session: &str, id: &str) -> Vec<String> {
+    let dir = workspace.join(".git").join("llm_harness").join("desk");
+    [format!("{session}.{id}.json"), format!("{id}.json")].iter().find_map(|n| serde_json::from_str::<serde_json::Value>(&fs::read_to_string(dir.join(n)).ok()?).ok()).map(|v| live_argv(&v)).unwrap_or_default()
 }
 
 fn mark_live_desk_done(workspace: &Path, id: &str, approved: bool, exit_code: i32) {

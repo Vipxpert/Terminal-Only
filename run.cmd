@@ -12,7 +12,8 @@ set "RUST_BIN="
 if exist "%~dp0bin\llm_harness.exe" set "RUST_BIN=%~dp0bin\llm_harness.exe"
 if not defined RUST_BIN if exist "%USERPROFILE%\.llm_harness\bin\llm_harness.exe" set "RUST_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness.exe"
 if not defined RUST_BIN if exist "%~dp0rust\dist\windows-x86_64\llm_harness.exe" set "RUST_BIN=%~dp0rust\dist\windows-x86_64\llm_harness.exe"
-if defined RUST_BIN if not defined LLM_INSTALL_ONLY (
+:: Comment (constraint): the installed harness runs this file to install (LLM_HARNESS_INSTALLING); without that test a keep's install opened the installed menu instead and reported success (2026-12-22)
+if defined RUST_BIN if not defined LLM_INSTALL_ONLY if not defined LLM_HARNESS_INSTALLING (
     if "%~1"=="" (
         "%RUST_BIN%" --menu
     ) else (
@@ -48,6 +49,13 @@ if defined LLM_SETUP_PULLED goto :start
 if not exist "%~dp0.git" goto :start
 where git >nul 2>&1
 if errorlevel 1 goto :start
+:: Comment (decision): a chat's or a keep's install from a work branch asked to switch to main and then called a good install NOT updated (2026-12-22); it installs that branch as it is, and only the menu's u asks and pulls there
+set "CUR_BRANCH="
+for /f "delims=" %%B in ('git -C "%~dp0." rev-parse --abbrev-ref HEAD 2^>nul') do set "CUR_BRANCH=%%B"
+if defined LLM_INSTALL_ONLY if defined CUR_BRANCH if /i not "%CUR_BRANCH%"=="main" if /i not "%CUR_BRANCH%"=="master" (
+    echo Installing branch %CUR_BRANCH% as it is, without a pull.
+    goto :start
+)
 if exist "%~dp0.git\MERGE_HEAD" (
     echo WARNING: a git merge is in progress in %~dp0. Skipping git pull; finish it with @GIT_MERGE --continue or undo with @GIT_MERGE --abort.
     set "PULL_FAILED=1"

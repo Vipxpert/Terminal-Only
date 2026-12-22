@@ -39,9 +39,6 @@ fn env_is(k: &str, v: &str) -> bool {
     std::env::var(k).map(|x| x == v).unwrap_or(false)
 }
 
-fn self_exe() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
-}
 
 static REVIEW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -137,7 +134,39 @@ pub fn stale_desk_message(session: &str, old_code: &str, new_code: &str, busy_la
     if let Some(label) = busy_label {
         return format!("  [DESK] the desk tab of chat {session} runs an older harness and is busy with {label}, so it will restart when that ends (close it only if stuck)");
     }
-    format!("  [DESK] the desk tab of chat {session} runs an older harness (stamp {old_code} != {new_code}) and did not restart by itself: ask the user to close it; the next script opens a new one")
+    format!("  [DESK] the desk tab of chat {session} runs an older harness (stamp {old_code} != {new_code}) and has not answered yet, so it is probably busy with a run in its own window: it renews itself when that ends. Go on with other work and send this again later; never ask the user to close the tab")
+}
+
+fn desk_close_path(session: &str) -> String {
+    join(&[&desk_dir(), &format!("_close_{}", desk_name(session))])
+}
+
+/// The tab's side: whether the harness asked this very process to close, so that a new tab can take its place.
+pub fn desk_close_asked(session: &str) -> bool {
+    let p = desk_close_path(session);
+    let mine = std::fs::read_to_string(&p).map(|s| s.trim() == std::process::id().to_string()).unwrap_or(false);
+    if mine {
+        let _ = std::fs::remove_file(&p);
+    }
+    mine
+}
+
+/// Ask the tab with this process id to close, and wait until it has. -> False when it did not answer.
+// Comment (invariant): the tab closes itself between two keys and is never stopped from outside: a run at its own console (ssh, a review) has no claim the harness could see, and stopping the tab would cut it off
+fn desk_ask_close(session: &str, pid: i64, wait: f64) -> bool {
+    let p = desk_close_path(session);
+    if std::fs::write(&p, pid.to_string()).is_err() {
+        return false;
+    }
+    let end = now() + wait;
+    while now() < end {
+        if !pid_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let _ = std::fs::remove_file(&p);
+    !pid_alive(pid)
 }
 
 #[cfg(test)]
@@ -160,6 +189,12 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
         if vget(&rec, "code") == &want || env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
             return Some(rec["pid"].clone());
         }
+        // Comment (decision): a tab this same program opened as the replacement runs this program whatever stamp it computed; without this, a stamp that never matches refused every script and had the owner close tabs for nothing (2026-12-22)
+        let renewed_path = join(&[&desk_dir(), &format!("_renewed_{}.json", desk_name(session))]);
+        let renewed = obj(load_json(Path::new(&renewed_path), json!({})));
+        if vget(&renewed, "code") == &want && py_float(vget(&rec, "at")) >= py_float(vget(&renewed, "at")) {
+            return Some(rec["pid"].clone());
+        }
         // Comment (decision): a tab opened before the user's keep installed new code ran the old desk, which took a '@DESK --trust' it did not know as an empty script and reported it run (seen 2026-12-10); an idle tab now restarts itself when the harness changes, and a tab that does not (older, or busy with a run) is never handed a script
         let wait = std::env::var("LLM_HARNESS_DESK_RESTART_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(10.0);
         let end = now() + wait;
@@ -174,8 +209,14 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
             }
         }
         let busy = desk_running_label(session);
-        println!("{}", stale_desk_message(session, &last_code, &vtext(&want), busy.as_deref()));
-        return None;
+        let rec = obj(load_json(Path::new(&tab), json!({})));
+        let can_open = !no_real_tabs() && !env_is("LLM_HARNESS_AGENT", "antigravity");
+        if busy.is_some() || !can_open || !desk_ask_close(session, py_int(vget(&rec, "pid")), wait.min(5.0)) {
+            println!("{}", stale_desk_message(session, &last_code, &vtext(&want), busy.as_deref()));
+            return None;
+        }
+        let _ = save_json(Path::new(&renewed_path), &json!({"code": want, "at": now()}));
+        println!("  [DESK] the desk tab of chat {session} ran an older harness, so it closed and a new one opens in its place");
     }
     if env_is("LLM_HARNESS_DESK_TEST_TAB", "1") {
         return Some(json!("test"));
@@ -189,7 +230,7 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
         return None;
     }
     // Comment (workaround): Python runs [sys.executable, harness.py, ...]; the Rust harness is its own executable
-    let cmd = vec![self_exe(), "--workspace".to_string(), ws.to_string(), "--desk".to_string(), session.to_string()];
+    let cmd = [engine_cmd(), vec!["--workspace".to_string(), ws.to_string(), "--desk".to_string(), session.to_string()]].concat();
     let env: HashMap<String, String> = std::env::vars().filter(|(k, _)| !DESK_AGENT_ENV.contains(&k.as_str())).collect();
     let wait_tab = |timeout: f64, proc: Option<&mut Child>| -> Option<u32> {
         // Comment (order): wt returns before the tab runs, so the tab counts as open only once its process has written its record; this wait also keeps a second 'wt -w <name>' from opening a second window before the first has taken the name
@@ -319,7 +360,7 @@ pub fn desk_record_halt(item: &Value, word: &str, head: &str) {
 pub fn desk_spawn_run(item: &Value, choice: Option<&str>) -> bool {
     // Comment (decision): the owner wanted a run's output appended under its script while the tab stays usable, and a run that a closed tab does not cut off (2026-12-10); the tab only follows the live file
     // Comment (decision): a fully detached runner (DETACHED_PROCESS) has no console, so every console program it started (the harness, git, docker) opened an empty black window of its own (seen 2026-12-10); CREATE_NO_WINDOW gives it a hidden console of its own, which its programs share and which a closed tab does not end
-    let mut cmd = vec![self_exe(), "--desk-run".to_string(), abspath(&desk_item_path(item))];
+    let mut cmd = [engine_cmd(), vec!["--desk-run".to_string(), abspath(&desk_item_path(item))]].concat();
     cmd.extend(choice.filter(|c| !c.is_empty()).map(String::from));
     let ws = vget(item, "ws");
     let mut c = Command::new(&cmd[0]);
@@ -388,11 +429,32 @@ mod tests {
         assert!(desk_runs_in_view(&json!({})));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_tab_closes_itself_when_asked_and_is_never_stopped() {
+        makedirs(&desk_dir());
+        let p = desk_close_path("closer");
+        let mut tab = Command::new("sh").args(["-c", "while [ \"$(cat \"$0\" 2>/dev/null)\" != \"$$\" ]; do sleep 0.05; done", &p]).spawn().unwrap();
+        let pid = tab.id() as i64;
+        let reap = std::thread::spawn(move || tab.wait().unwrap());
+        assert!(desk_ask_close("closer", pid, 10.0));
+        assert!(reap.join().unwrap().success());
+        let mut busy = Command::new("sleep").arg("30").spawn().unwrap();
+        assert!(!desk_ask_close("closer", busy.id() as i64, 0.5), "a tab that does not answer is reported");
+        assert!(busy.try_wait().unwrap().is_none() && !Path::new(&p).exists(), "and left running, with the request withdrawn");
+        busy.kill().unwrap();
+        let _ = busy.wait();
+        std::fs::write(&p, "1").unwrap();
+        assert!(!desk_close_asked("closer") && Path::new(&p).exists(), "a request to another process is not this tab's");
+        std::fs::write(&p, std::process::id().to_string()).unwrap();
+        assert!(desk_close_asked("closer") && !desk_close_asked("closer"));
+    }
+
     #[test]
     fn stale_desk_message_distinguishes_busy_and_stamp_mismatch() {
         let busy = stale_desk_message("s1", "old", "new", Some("item-1 (run)"));
         assert!(busy.contains("older harness") && busy.contains("busy with item-1 (run)"));
         let stuck = stale_desk_message("s1", "old-stamp", "new-stamp", None);
-        assert!(stuck.contains("older harness") && stuck.contains("old-stamp != new-stamp"));
+        assert!(stuck.contains("older harness") && stuck.contains("old-stamp != new-stamp") && stuck.contains("never ask the user to close"));
     }
 }

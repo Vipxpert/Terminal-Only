@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/desktui.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/desktui.rs
 // harness.py 12473-12880 and 13041-13075: reading one desk key from the console, the one-time Pygments offer, the desk tab's full-screen loop (desk_tui), and the Windows console mode snapshot it takes around a console run.
 
 use super::deskact::*;
@@ -337,6 +337,9 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             // Comment (decision): leaving the full screen before the new code takes it again flashed the tab black (2026-12-10); a restart keeps it
             restart = true;
             break "restart";
+        }
+        if real && super::deskopen::desk_close_asked(session) {
+            break "quit";
         }
         let guide_now = desk_guide_open(Some(&mut cache));
         if !st["guide"].is_null() && st["guide"] != json!(guide_now) {

@@ -1242,6 +1242,16 @@ fn desk_tui_suite() {
         let got = desk_open("s2", &ws_s);
         let out = pop_capture();
         assert!(got.is_none() && out.contains("older harness"), "live tab on older code is refused: {got:?} {out}");
+        let renewed = desk_tab_path("s2").replace(crate::engine::r2::pyutil::basename(&desk_tab_path("s2")), "_renewed_s2.json");
+        save_json(Path::new(&renewed), &json!({"code": desk_code_stamp(), "at": 100.0})).unwrap();
+        save_json(Path::new(&desk_tab_path("s2")), &json!({"pid": std::process::id(), "code": "never matches", "at": 101.0})).unwrap();
+        assert_eq!(desk_open("s2", &ws_s), Some(json!(std::process::id())), "the tab this program opened as the replacement is used, whatever its stamp");
+        save_json(Path::new(&desk_tab_path("s2")), &json!({"pid": std::process::id(), "code": "never matches", "at": 99.0})).unwrap();
+        push_capture();
+        let older = desk_open("s2", &ws_s);
+        pop_capture();
+        assert!(older.is_none(), "a tab from before the replacement is not");
+        std::fs::remove_file(&renewed).unwrap();
 
         save_json(Path::new(&desk_tab_path("s2")), &json!({"pid": std::process::id(), "code": desk_code_stamp()})).unwrap();
         assert_eq!(desk_open("s2", &ws_s), Some(json!(std::process::id())), "live tab on current code is reused");

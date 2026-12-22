@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskreview.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskreview.rs
 // harness.py 10388-10727: a script's not-applied state and gray rows, colouring harness output for the desk, a queued item's summary, the review recommendation, the --trust review listing with its one-key choices, and @DESK <harness options>.
 
 use super::desk::*;
@@ -383,8 +383,7 @@ pub fn desk_review_rows(item: &Value) -> Vec<String> {
     for (k, v) in [("LLM_HARNESS_NO_PROMPT", "1"), ("LLM_HARNESS_NO_COPY", "1"), ("LLM_HARNESS_NO_RECORD", "1"), ("PYTHONIOENCODING", "utf-8")] {
         env.insert(k.into(), v.into());
     }
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let args = vec![exe, "--workspace".into(), ws.clone(), "--trust".into(), "review".into()];
+    let args = [engine_cmd(), vec!["--workspace".into(), ws.clone(), "--trust".into(), "review".into()]].concat();
     // Comment (workaround): the error text imitates Python's TimeoutExpired; an OSError shows Rust's io::Error text
     let text = match run_merged_in(&args, 60.0, Some(&env), Some(&ws)) {
         Ok(Some((_, out))) => String::from_utf8_lossy(&out).into_owned(),
