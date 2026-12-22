@@ -42,7 +42,11 @@ pub fn evaluate_pretool(
     // Comment (constraint): fail-closed grammar check; NEVER use substring matching like
     // `cmd.contains("llm_harness")` because comments or chained commands (`rm foo; # llm_harness`)
     // would smuggle arbitrary shell operations past auto-approval.
-    let is_shell = matches!(t, "run_command" | "Bash" | "bash" | "shell");
+    // Comment (decision): Claude Code on Windows invokes PowerShell as tool `PowerShell` (while Bash/Codex use `Bash` and Antigravity uses `run_command`)
+    let is_shell = matches!(
+        t,
+        "run_command" | "Bash" | "bash" | "shell" | "PowerShell" | "powershell" | "pwsh"
+    );
     if is_shell {
         let cmd = command_line.unwrap_or("");
         if agent == "antigravity" && conversation_id.is_empty() {
@@ -54,9 +58,14 @@ pub fn evaluate_pretool(
         }
     }
 
-    HookDecision::Deny(format!(
-        "Tool '{t}' is disabled in a Terminal-Only project; use a harness script (or view_file on .system_generated/steps/<N>/output.txt)."
-    ))
+    let msg = if agent == "antigravity" {
+        format!(
+            "Tool '{t}' is disabled in a Terminal-Only project; use a harness script (or view_file on .system_generated/steps/<N>/output.txt)."
+        )
+    } else {
+        format!("Tool '{t}' is disabled in a Terminal-Only project; use a harness script.")
+    };
+    HookDecision::Deny(msg)
 }
 
 fn is_safe_path_token(raw: &str) -> bool {
@@ -165,6 +174,10 @@ pub fn validate_harness_shell_command(
                 "Only harness script calls starting with `{expected}` are allowed in this Terminal-Only project."
             ));
         };
+        rest = after.trim_start();
+    } else if let Some(after) = rest
+        .strip_prefix("$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);")
+    {
         rest = after.trim_start();
     }
 
@@ -381,7 +394,10 @@ pub fn install_host_hooks(
     } else {
         json!({})
     };
-    if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
+    let is_claude = matches!(agent.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude");
+    if is_claude {
+        merge_dedup_claude_hooks(&mut existing, &pretool_cmd, &turn_cmd);
+    } else if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
         for (k, v) in src_obj {
             dst_obj.insert(k.clone(), v.clone());
         }
@@ -390,6 +406,76 @@ pub fn install_host_hooks(
         .map_err(|e| format!("serialize hooks JSON failed: {e}"))?;
     write_atomic(&target, body.as_bytes())?;
     Ok(target)
+}
+
+fn is_llm_harness_hook_command(cmd: &str) -> bool {
+    let low = cmd.replace('\\', "/").to_ascii_lowercase();
+    low.contains("pretooluse_hook.py")
+        || low.contains("sessionstart_hook.py")
+        || low.contains("userpromptsubmit_hook.py")
+        || low.contains("--hook-pretool")
+        || low.contains("--hook-turn")
+        || low.contains("harness.py")
+        || low.contains("llm_harness")
+}
+
+fn is_llm_harness_hook_entry(entry: &Value) -> bool {
+    if let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) {
+        if is_llm_harness_hook_command(cmd) {
+            return true;
+        }
+    }
+    if let Some(arr) = entry.get("hooks").and_then(|v| v.as_array()) {
+        if arr.iter().any(|h| {
+            h.get("command")
+                .and_then(|v| v.as_str())
+                .map(is_llm_harness_hook_command)
+                .unwrap_or(false)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Replace any existing Python or Rust llm_harness hook entries in Claude Code `settings.json`
+/// with a single native Rust PreToolUse + UserPromptSubmit pair, preserving non-harness hooks.
+fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &str) {
+    if !existing.is_object() {
+        *existing = json!({});
+    }
+    let root = existing.as_object_mut().unwrap();
+    let hooks_val = root.entry("hooks").or_insert_with(|| json!({}));
+    if !hooks_val.is_object() {
+        *hooks_val = json!({});
+    }
+    let hooks_obj = hooks_val.as_object_mut().unwrap();
+    let mut empty_events: Vec<String> = Vec::new();
+    for (event, entries) in hooks_obj.iter_mut() {
+        if let Some(arr) = entries.as_array_mut() {
+            arr.retain(|el| !is_llm_harness_hook_entry(el));
+            if arr.is_empty() {
+                empty_events.push(event.clone());
+            }
+        }
+    }
+    for ev in empty_events {
+        hooks_obj.remove(&ev);
+    }
+    let pre = hooks_obj
+        .entry("PreToolUse")
+        .or_insert_with(|| json!([]))
+        .as_array_mut();
+    if let Some(arr) = pre {
+        arr.push(json!({"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}));
+    }
+    let turn = hooks_obj
+        .entry("UserPromptSubmit")
+        .or_insert_with(|| json!([]))
+        .as_array_mut();
+    if let Some(arr) = turn {
+        arr.push(json!({"hooks": [{"type": "command", "command": turn_cmd}]}));
+    }
 }
 
 #[cfg(test)]
@@ -519,5 +605,83 @@ mod tests {
             evaluate_pretool("antigravity", "c1", "view_file", None, Some("D:/proj/src/main.rs")),
             HookDecision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn claude_code_powershell_payload_allows_exact_harness_and_denies_rest() {
+        let real_ps = "@'\n@SESSION cli-redesign | redesign the terminal menu\n@GREP /is disabled in a Terminal-Only project/\n'@ | python 'C:\\Users\\Admin\\.llm_harness\\harness.py'";
+        let dec = evaluate_pretool("claude-code", "cc-1", "PowerShell", Some(real_ps), None);
+        assert_eq!(dec, HookDecision::AutoApprove);
+        let out = format_hook_json("claude-code", &dec);
+        assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "allow");
+
+        let real_ps_utf8 = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'\n@PING\n'@ | 'C:\\Users\\Admin\\.llm_harness\\bin\\llm_harness.exe'";
+        assert_eq!(
+            evaluate_pretool("claude-code", "cc-1", "PowerShell", Some(real_ps_utf8), None),
+            HookDecision::AutoApprove
+        );
+
+        assert!(matches!(
+            evaluate_pretool("claude-code", "cc-1", "PowerShell", Some("Get-ChildItem"), None),
+            HookDecision::Deny(_)
+        ));
+        let smuggled = format!("{real_ps}; whoami");
+        assert!(matches!(
+            evaluate_pretool("claude-code", "cc-1", "PowerShell", Some(&smuggled), None),
+            HookDecision::Deny(_)
+        ));
+        match evaluate_pretool("claude-code", "cc-1", "Read", None, Some("D:/proj/a.rs")) {
+            HookDecision::Deny(reason) => {
+                assert!(reason.contains("Tool 'Read' is disabled"));
+                assert!(!reason.contains(".system_generated/steps"), "Claude Code refusal must not cite Antigravity path: {reason}");
+            }
+            other => panic!("expected Deny for Read, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn install_host_hooks_deduplicates_old_and_repeated_claude_hooks() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("lh_hooks_dedup_{nanos}"));
+        fs::create_dir_all(dir.join(".claude")).unwrap();
+        let existing = json!({
+            "permissions": {"allow": ["Read"]},
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "*", "hooks": [{"type": "command", "command": "python C:/Users/Admin/.llm_harness/pretooluse_hook.py claude-code"}]},
+                    {"matcher": "WebFetch", "hooks": [{"type": "command", "command": "my-custom-guard"}]}
+                ],
+                "UserPromptSubmit": [
+                    {"hooks": [{"type": "command", "command": "python C:/Users/Admin/.llm_harness/harness.py --new-turn claude-code"}]}
+                ],
+                "SessionStart": [
+                    {"hooks": [{"type": "command", "command": "python C:/Users/Admin/.llm_harness/sessionstart_hook.py"}]}
+                ],
+                "Notification": [
+                    {"hooks": [{"type": "command", "command": "notify-send done"}]}
+                ]
+            }
+        });
+        fs::write(
+            dir.join(".claude").join("settings.json"),
+            serde_json::to_string_pretty(&existing).unwrap(),
+        )
+        .unwrap();
+
+        let p = install_host_hooks(&dir, "claude-code", "C:/Users/Admin/.llm_harness/bin/llm_harness.exe").unwrap();
+        let _ = install_host_hooks(&dir, "claude-code", "C:/Users/Admin/.llm_harness/bin/llm_harness.exe").unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+        let hooks = saved["hooks"].as_object().unwrap();
+        assert!(!hooks.contains_key("SessionStart"), "stale SessionStart hook should be removed");
+        assert!(hooks.contains_key("Notification"), "non-harness user hook should be preserved");
+        let pre = hooks["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2, "expected user custom hook + 1 native PreToolUse hook, got {pre:?}");
+        let turn = hooks["UserPromptSubmit"].as_array().unwrap();
+        assert_eq!(turn.len(), 1, "expected exactly 1 UserPromptSubmit hook, got {turn:?}");
+        assert!(turn[0].to_string().contains("--hook-turn claude-code"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

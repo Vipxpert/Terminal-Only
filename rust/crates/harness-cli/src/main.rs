@@ -571,7 +571,8 @@ fn main() -> ExitCode {
         let _ = io::stdin().read_to_string(&mut raw);
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
         let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+        let ws_path = harness_desk::hooks::resolve_hook_workspace(&v, &cwd_path);
+        if !harness_desk::hooks::is_terminal_only_project(&ws_path) {
             println!("{{}}");
             return ExitCode::SUCCESS;
         }
