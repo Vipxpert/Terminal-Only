@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(footer): contracts, the sandbox's limits, a campaign's legend, handed-out files, unfinished work and waiting messages print in full once per prompt, and again when they change or after a compaction, else as one short line; only the newest full text counts as shown, and nothing a waiting run printed does
+- fix(search): `@GREP text | /file` searches that file, instead of the whole project for the text with the bar in it
+
 - fix(desk): a trusted chat's `@GIT_MERGE` opens the `--trust review` by itself, as its commits do, and `@DESK --recommend` opens one when none waits instead of only saying the review shows it
 
 - feat(messages): messages follow a chat into its git worktree: the same host chat under the same session name in another checkout gets that checkout's messages (queued ones move along once, and coming back ends it), replies go back to the sender's folder and end its wait, `@MSG_REDIRECT <folder | off>` sets and clears it by hand in auto-shell and manual chat alike, and a redirect to a folder that is gone says so and keeps the message
