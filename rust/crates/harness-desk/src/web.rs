@@ -69,6 +69,10 @@ pub struct UiSession {
     pub job: String,
     /// The names of the skills it holds.
     pub skills: Vec<String>,
+    /// The harness's suggestion for a session without a job; never the role itself.
+    pub job_hint: String,
+    /// What the role owes and how far it is (working, waiting, delivered, handed, ended); None when the record has none.
+    pub duty: Option<UiDuty>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -1156,7 +1160,9 @@ fn est_card_h(s: &UiSession) -> i32 {
     if s.unclaimed {
         flags += 1;
     }
-    138 + 26 * ((flags + 1) / 2).min(3)
+    // Comment (invariant): every card now leads with its role line, plus a second line when it owes something or was handed over; the page draws both above the name.
+    let owes = s.duty.as_ref().is_some_and(|d| !d.owes.is_empty() || (d.state == "handed" && !d.to.is_empty()));
+    160 + if owes { 16 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -1183,7 +1189,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1198,6 +1204,53 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
         .map(|s| UiTeamPos { parent: s.parent, pos_h: s.pos_h, pos_v: s.pos_v })
         .collect();
     (goal_h, goal_v, slots)
+}
+
+/// A session's duty as its record keeps it (docs/specs/team-and-roles.md 1b): a missing field stays empty, so the page shows it as unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiDuty {
+    pub owes: String,
+    pub state: String,
+    pub to: String,
+    pub why: String,
+    pub accepted: String,
+    pub at: String,
+}
+
+fn read_duty(v: Option<&serde_json::Value>) -> Option<UiDuty> {
+    let d = v?.as_object()?;
+    let t = |k: &str| d.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let at = match d.get("at") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(o) => o.to_string(),
+    };
+    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), at })
+}
+
+/// The words of the engine's own --session-role command that sets a session's role.
+fn session_job_words(sess: &str, job: &str) -> Result<Vec<String>, String> {
+    let (sess, job) = (sess.trim(), job.trim());
+    if !valid_id(sess) {
+        return Err("a valid session name is required".into());
+    }
+    if job.is_empty() || job.chars().count() > 60 || job.starts_with('-') || job.chars().any(|c| c.is_control()) {
+        return Err("a role of 1 to 60 characters is required".into());
+    }
+    Ok(vec!["--session-role".into(), sess.into(), job.into()])
+}
+
+/// Sets a session's role from its card.
+// Comment (decision): the owner's change goes through the engine's --session-role command, which checks it, never through a write to the session record here (owner, 2026-12-22).
+pub fn set_session_job(workspace: &Path, sess: &str, job: &str) -> Result<String, String> {
+    let words = session_job_words(sess, job)?;
+    let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
+    let out = run_engine_command(&session_home(workspace, sess.trim()), &refs)?;
+    if let Some(l) = out.lines().find(|l| l.contains("NOT CHANGED")) {
+        return Err(l.trim().to_string());
+    }
+    Ok(out.lines().find(|l| l.trim_start().starts_with("SESSION ROLE")).unwrap_or("role set").trim().to_string())
 }
 
 /// The card positions the user set by hand, per layout, and the set they had before (dragging while a preset shows starts a new set).
@@ -1526,7 +1579,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1651,6 +1704,8 @@ fn load_merged_sessions(
                     _ => Vec::new(),
                 };
                 let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let job_hint = obj.get("job_hint").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let duty = read_duty(obj.get("duty"));
                 let skills: Vec<String> = obj
                     .get("skills")
                     .and_then(|x| x.as_array())
@@ -1711,7 +1766,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1726,6 +1781,8 @@ fn load_merged_sessions(
                     s.tags = tags;
                     s.job = job;
                     s.skills = skills;
+                    s.job_hint = job_hint;
+                    s.duty = duty;
                 }
             }
         }
@@ -1820,7 +1877,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(),
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -4852,6 +4909,23 @@ pub fn handle_connection_with_mode(
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
+                ("POST", "/api/sessions/job") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<SetRoleRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
+                        return;
+                    };
+                    match set_session_job(workspace, &req.session, &req.role) {
+                        Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 ("POST", "/api/sessions/role") => {
                     let body = match read_json_body(&mut reader, content_len) {
                         Ok(b) => b,
@@ -5214,6 +5288,35 @@ mod tests {
         let old_only = dir.join("old");
         fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
         assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_reads_role_duty_and_hint_and_sets_a_role_only_through_the_engine() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-duty-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let recs = r#"{
+            "adv":{"aim":"A","role":"advisor","job":"ui-advisor","duty":{"owes":"the page design","state":"handed","to":"dev","accepted":"owner M-12: looks right","at":1797650000.5},"last_active":1797650000.0},
+            "dev":{"aim":"B","role":"worker","job":"developer","last_active":1797640000.0},
+            "new":{"aim":"C","role":"worker","job_hint":"qa","duty":{"state":"waiting"},"last_active":1797630000.0}
+        }"#;
+        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (adv, dev, new) = (get("adv"), get("dev"), get("new"));
+        let d = adv.duty.clone().unwrap();
+        assert_eq!((d.owes.as_str(), d.state.as_str(), d.to.as_str()), ("the page design", "handed", "dev"));
+        assert_eq!(d.at, "1797650000.5");
+        assert!(dev.duty.is_none() && dev.job == "developer", "no duty stays none; the page counts a job without one as working");
+        assert!(new.job.is_empty() && new.job_hint == "qa", "a hint is never the role");
+        assert_eq!(new.duty.unwrap().owes, "", "a missing field stays empty");
+        assert!(est_card_h(&adv) > est_card_h(&dev), "a handed-over card has its owes line");
+        assert_eq!(session_job_words(" adv ", "ui-advisor").unwrap(), vec!["--session-role", "adv", "ui-advisor"]);
+        assert!(session_job_words("", "qa").is_err() && session_job_words("adv", " ").is_err() && session_job_words("adv", "--grant").is_err());
+        let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
+        let _ = set_session_job(&dir, "dev", "page developer");
+        assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the role into the record itself");
         let _ = fs::remove_dir_all(&dir);
     }
 
