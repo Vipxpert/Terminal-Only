@@ -1,0 +1,35 @@
+# /llm_harness/docs/trees/tree_features.txt
+/features (features that exist in several variants, with a status for each one: yes, gap (why) or unknown (what is unproven). A feature with one form needs no entry. A missing variant fails the test in harness-tree features.rs)
+├── /axes (what a feature can vary by, and every variant)
+    ├── host = claude-code, codex, antigravity, opencode
+    ├── kind = rule, case, note, skill, knowledge
+    ├── interface = terminal, web
+    └── chat = auto-shell, manual
+└── /log
+    ├── auto-shell by host (the host runs the harness itself and its other tools are refused)
+        ├── claude-code: yes (hooks; edit, notebook, MCP and web refusals not yet proven live)
+        ├── codex: unknown (hooks are installed; see the table in docs/auto-shell.md for what a live trial showed)
+        ├── antigravity: yes (hooks, plus sandbox Allow rules for the harness folder)
+        └── opencode: yes (plugin; live on 2.4.0 and 2.4.1, later versions untried)
+    ├── native-hooks by host (the Rust program installs and answers the host's hooks, without Python)
+        ├── claude-code: yes
+        ├── codex: gap (install_host_hooks knows only Claude Code and Antigravity)
+        ├── antigravity: yes
+        └── opencode: gap (it uses the TypeScript plugin)
+    ├── guard-test by host (tests/adapter_conformance_test.py feeds the host's own hook input to the guard)
+        ├── claude-code: yes
+        ├── codex: yes
+        ├── antigravity: yes
+        └── opencode: gap (no offline fixtures; live trials only)
+    ├── layered-rule by kind (text shown one layer at a time, moved by the harness)
+        ├── rule: yes
+        ├── case: yes
+        ├── note: yes (brief first, whole on @RULE_GO)
+        ├── skill: yes (layers.json in the skill folder)
+        └── knowledge: unknown (exported in the layered format; whether a chat steps through an entry is not checked)
+    ├── user-actions by interface (everything the user can do; each action's own status is in harness-desk actions.rs)
+        ├── terminal: gap (editing a team proposal)
+        └── web: gap (unfinished work, tree check, knowledge search, allowlist, advanced switches, update, optional tools, export, paste)
+    └── script-approval by chat (the user approves a change before it runs)
+        ├── auto-shell: yes (the desk tab, the terminal menu or the web page)
+        └── manual: yes (the user pastes the script themselves)
