@@ -1,6 +1,8 @@
 # /llm_harness/tests/codex_adapter_test.py
 """Codex adapter test: the installer writes the three hooks once (regex matchers that Codex accepts, a cmd line that survives spaces, the same bytes on every run), keeps other hooks and uninstalls only its own; the shared hooks, given the agent codex, allow only the harness call as a Bash call and deny other commands, apply_patch and MCP tools, also when a call names a working folder outside the project; the prompt hook takes Codex's turn_id; the harness names a Codex session and says loudly when its hooks are not running."""
 import json, os, re, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "harness.py"))
@@ -74,7 +76,7 @@ def main():
     installer(base)
     proj = os.path.join(base, "proj")
     plain = os.path.join(base, "plain")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     os.makedirs(plain)
     call = "@'\n@SCRIPT [P: x]\n@LIST_DIR /\n'@ | python '%s'" % HARNESS.replace("\\", "/")
     ask = lambda tool, tin, cwd=proj, where=proj: hook("pretooluse_hook.py", {"session_id": "cx1", "turn_id": "t1", "cwd": cwd, "tool_name": tool, "tool_input": tin, "hook_event_name": "PreToolUse"}, where)[1].get("permissionDecision")

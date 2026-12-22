@@ -1,6 +1,8 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/case_open_test.py
+# /llm_harness/tests/case_open_test.py
 """Cases the harness opens by itself: a case line may name signals ('(top; opens on: <signal>, ...)'), and while one holds the footer opens that case, once per rules window, as @HELP CASE would; the AI no longer has to notice the trigger."""
 import importlib.util, json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "harness.py")
@@ -41,7 +43,7 @@ def main():
         run(ws, "alpha", "@LIST_DIR /")
         out = run(ws, "beta", "@LIST_DIR /")
         check("no case opens while none of its signals holds", "[CASE OPENED]" not in out, out[-2500:])
-        path = os.path.join(ws, ".llm_harness", "sessions.json")
+        path = os.path.join(ws, MEMORY_DIR, "sessions.json")
         with open(path, encoding="utf-8") as f:
             reg = json.load(f)
         reg["beta"]["inherited"] = [{"paths": ["/x.txt"], "task": "fix x", "from": "alpha"}]

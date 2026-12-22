@@ -1,6 +1,8 @@
 # /llm_harness/tests/commit_policy_test.py
 """Commit-policy test for llm_harness: @GIT_COMMIT messages must be type(scope): subject with a conventional type; an optional .llm_harness/git.json refuses commits on protected branches, limits header length and warns about branch names."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-commitpolicy-")
@@ -43,7 +45,7 @@ def main():
     out = commit("feat(core): add a", 3)
     check("a conventional message commits", "[COMMITTED]" in out, out)
     main_branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    with open(os.path.join(WS, ".llm_harness", "git.json"), "w") as f:
+    with open(os.path.join(WS, MEMORY_DIR, "git.json"), "w") as f:
         json.dump({"version": 1, "protected": [main_branch], "branches": "^(feature|fix)/.+$", "header_max": 30}, f)
     out = commit("fix: on the protected branch", 4)
     check("a commit on a protected branch is refused", "is a protected branch" in out and "[COMMITTED]" not in out, out)
@@ -56,7 +58,7 @@ def main():
     git("checkout", "-q", "-b", "wip")
     out = commit("fix: on wip", 7)
     check("a branch name outside the pattern is warned about, not refused", "[BRANCH NAME] wip" in out and "[COMMITTED]" in out, out)
-    with open(os.path.join(WS, ".llm_harness", "git.json"), "w") as f:
+    with open(os.path.join(WS, MEMORY_DIR, "git.json"), "w") as f:
         f.write("{\"protected\": [\"wip\"]}")
     out = commit("fix: policy without a version", 8)
     check("a policy file without a version is ignored, with a note", "is ignored" in out and "[COMMITTED]" in out, out)

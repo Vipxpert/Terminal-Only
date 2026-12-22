@@ -1,6 +1,8 @@
 # /llm_harness/tests/adapter_conformance_test.py
 """Adapter conformance test for llm_harness: one list of escape routes (another command, a chained command, a here-string that ends early, python by path, another shell tool, read, search, edit, write, notebook edit, MCP, subagent, web, a tool nobody knows yet) is written in each host's own hook input and fed to the real tool guard in a Terminal-Only project; every route must be blocked and the harness call allowed. adapters/capabilities.json declares, per host and route, whether the hook sees it; a route declared hook with no fixture, a fixture whose route is not declared hook, or any LEAK fails. Prints the route-by-host table. Offline only: it proves what the guard decides for each input, not that the real host routes every call through the hook (that is the live trial)."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,7 +74,7 @@ def routes(proj, call):
 def main():
     base = tempfile.mkdtemp(prefix="harness-conformance-")
     proj, home = os.path.join(base, "proj"), os.path.join(base, "home")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     os.makedirs(home)
     with open(os.path.join(proj, "a.txt"), "w") as fh:
         fh.write("a\n")

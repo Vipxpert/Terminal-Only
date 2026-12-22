@@ -1,6 +1,8 @@
 # /llm_harness/tests/clash_again_test.py
 """Unsettled-clash test: in the manual chat flow, blocked work or a deadlock still waiting after the user relayed two more scripts of the same session prints UNSETTLED CLASH, which says to settle it with the holder by @MESSAGE while the holder is active and to open every reply with one very short sentence once it is idle; the clash itself, one further script, an identical repaste and auto-shell chats never get it."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-clash-")
@@ -40,7 +42,7 @@ def main():
     check("one further script is normal progress, not yet unsettled", "WAITING ON" in one and "UNSETTLED CLASH" not in one, one)
     second = run("alpha", "@GREP x")
     check("two relayed scripts past it, with an active holder, say to settle it by @MESSAGE", "UNSETTLED CLASH" in second and "@MESSAGE beta" in second and "is active" in second, second)
-    path = os.path.join(WS, ".llm_harness", "sessions.json")
+    path = os.path.join(WS, MEMORY_DIR, "sessions.json")
     with open(path) as f:
         reg = json.load(f)
     reg["beta"]["last_active"] = time.time() - 3 * 3600

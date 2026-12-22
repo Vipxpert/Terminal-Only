@@ -1,6 +1,8 @@
 # /llm_harness/tests/cmd_front_test.py
 """Cmd-front test (Windows) for the Claude Code auto-shell hooks: an ordinary folder is answered at once with nothing (the time is printed); a Terminal-Only project is guarded from its root and from a nested folder; when the working folder falls back to the home folder while the real cwd was a deleted folder inside a project, it is still guarded; a folder holding the harness install is no project."""
 import json, os, subprocess, sys, tempfile, time
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 FRONT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters", "claude-code", "auto_shell_hook.cmd")
@@ -30,7 +32,7 @@ def main():
     base = tempfile.mkdtemp(prefix="harness-front-")
     plain, proj, home, inst = (os.path.join(base, n) for n in ("plain", "proj", "home", "inst"))
     nested = os.path.join(proj, "src", "a", "b")
-    for d in (plain, nested, home, os.path.join(proj, ".llm_harness"), os.path.join(inst, ".llm_harness")):
+    for d in (plain, nested, home, os.path.join(proj, MEMORY_DIR), os.path.join(inst, ".llm_harness")):
         os.makedirs(d, exist_ok=True)
     open(os.path.join(inst, ".llm_harness", "harness.py"), "w").close()
     runs = [front(plain) for _ in range(3)]

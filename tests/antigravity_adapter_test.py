@@ -1,6 +1,8 @@
 # /llm_harness/tests/antigravity_adapter_test.py
 """Antigravity adapter test: the installer writes one llm-harness entry (a prompt hook and a tool hook on every tool, a cmd line that survives spaces, the same bytes on every run), keeps other entries and uninstalls only its own; the shared hooks, given the agent antigravity, read Antigravity's input, allow only run_command carrying the harness call that names this conversation, deny other commands and tools and calls into a project from outside it, answer as decision/reason and injectSteps, and brief once per user prompt; the harness names an Antigravity session from the call's own variables."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "harness.py"))
@@ -82,7 +84,7 @@ def main():
     installer(base)
     proj = os.path.join(base, "proj")
     plain = os.path.join(base, "plain")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     os.makedirs(plain)
     body = "@'\n@SCRIPT [P: x]\n@LIST_DIR /\n'@ | python '%s'" % HARNESS.replace("\\", "/")
     opening = "$env:LLM_HARNESS_AGENT='antigravity'; $env:LLM_HARNESS_HOST_SESSION='%s'; "

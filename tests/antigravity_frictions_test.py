@@ -1,6 +1,8 @@
 # /llm_harness/tests/antigravity_frictions_test.py
 """Antigravity's first-turn frictions (Gemini, 2026-12-12): setup writes the sandbox Allow rule for the harness folder into the Antigravity CLI's settings.json (once, keeping the rest, removed on uninstall); the tool guard lets update_steps through, and a viewing tool on a clipped output's saved copy under ~/.gemini, but no other read and no write there; the turn briefing names the Errno 13 fix."""
 import json, os, subprocess, sys, tempfile
+from harness_source import project_dir
+MEMORY_DIR = project_dir()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "harness.py"))
@@ -51,7 +53,7 @@ def main():
     s3 = json.load(open(settings, encoding="utf-8"))
     check("uninstall takes only that rule out", s3.get("permissions", {}).get("allow") == ["read_file(/x)"] and s3.get("theme") == "dark", s3)
     proj = os.path.join(base, "proj")
-    os.makedirs(os.path.join(proj, ".llm_harness"))
+    os.makedirs(os.path.join(proj, MEMORY_DIR))
     home = {"HOME": base, "USERPROFILE": base}
     tool = lambda name, args: hook("pretooluse_hook.py", {"conversationId": "ag1", "cwd": proj, "toolCall": {"name": name, "args": args}}, proj, **home)
     up = tool("update_steps", {"Steps": ["a"]})
