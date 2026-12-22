@@ -53,6 +53,30 @@ fn set_role(rec: &mut Value, want: &str, role_set: &Value, worker_limit: &Option
     }
 }
 
+/// The role name in words the harness does not define, or None when they cannot be one ('+' joins privileges, so an unknown part there is a mistake, never a name).
+fn own_wording(spec: &str) -> Option<String> {
+    let s = spec.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ok = !s.is_empty() && s.chars().count() <= 60 && !s.starts_with('-') && !s.contains('+') && !s.chars().any(|c| c.is_control()) && s.chars().any(|c| c.is_alphabetic());
+    ok.then_some(s)
+}
+
+/// Gives a session a role by name alone: its privileges and file limits stay.
+fn set_job_only(rec: &mut Value, job: &str) {
+    // Comment (invariant): a qa or pm lens also makes the advisor part watch-only, so that is kept on its own key before the lens name goes, or naming a role would widen what the session may do
+    let watch = session_is_watch_advisor(rec);
+    if !rec.is_object() {
+        *rec = json!({});
+    }
+    let o = rec.as_object_mut().unwrap();
+    for k in ["duty", "job_hint", "lens"] {
+        o.remove(k);
+    }
+    if watch {
+        o.insert("advisor_watch".into(), json!(true));
+    }
+    o.insert("job".into(), json!(job));
+}
+
 /// @ROLE <name or a+b>: this session picks its role set, once; @ROLE list describes them. Changing a picked role is the user's.
 pub fn role_directive(p: &Value) -> Result<(), String> {
     // Comment (decision): owner 2026-12-12 & 2026-12-16: 3 orthogonal primitives (worker, advisor, leader) + 2 scopes (worker_scope, advisor_scope); a default session holds [worker, advisor] until narrowed
@@ -157,6 +181,24 @@ pub fn session_role_cli() -> Result<(), String> {
     let raw_want = if rest.len() == 2 { rest[1].to_lowercase() } else { String::new() };
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
     let (watch_only, adv_domain) = role_spec_flags(&raw_want);
+    let own = if want.is_none() && err.is_empty() && rest.len() == 2 { own_wording(&rest[1]) } else { None };
+    if let Some(job) = own {
+        let name = &rest[0];
+        let _lock = state_lock("session_role_cli")?;
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(name).is_none() {
+            let mut names: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+            names.sort();
+            println!("SESSION ROLE NOT CHANGED: no session named {name} here; sessions: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+            return Ok(());
+        }
+        let keeps = session_roles(&reg[name.as_str()], Some(&reg), Some(name)).join("+");
+        set_job_only(&mut reg[name.as_str()], &job);
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        let defined: Vec<String> = l1_lenses(None).into_iter().map(|l| l.0).collect();
+        println!("SESSION ROLE: {name} is now '{job}', a role in your own words; its privileges stay [{keeps}] (roles the harness defines: {})", defined.join(", "));
+        return Ok(());
+    }
     let Some(want) = want.filter(|_| err.is_empty()) else {
         let names: Vec<String> = roles.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
         let lenses: Vec<String> = l1_lenses(None).into_iter().map(|l| l.0).collect();
@@ -332,6 +374,18 @@ pub fn merge_session_cli() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_role_in_the_owners_words_changes_the_name_only() {
+        assert_eq!(own_wording("  UI   developer ").as_deref(), Some("UI developer"));
+        for bad in ["", "--x", "leader+boss", "123", &"x".repeat(61)] {
+            assert_eq!(own_wording(bad), None, "{bad}");
+        }
+        let mut rec = json!({"role": "advisor", "roles": ["advisor", "worker"], "worker_limit": ["tests/"], "lens": "qa", "job": "qa", "job_hint": "qa", "duty": {"state": "handed"}});
+        set_job_only(&mut rec, "UI developer");
+        assert_eq!(rec, json!({"role": "advisor", "roles": ["advisor", "worker"], "worker_limit": ["tests/"], "advisor_watch": true, "job": "UI developer"}));
+        assert!(!duty_closed(&rec), "a new role starts open");
+    }
 
     #[test]
     fn roledir_bits() {

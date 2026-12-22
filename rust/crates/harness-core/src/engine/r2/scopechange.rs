@@ -198,7 +198,8 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             if !pending.is_empty() {
                 kind += &format!("; uncommitted work handed over: {}", pending.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
             }
-            event = json!({"session": me, "kind": kind, "aim": "", "paths": []});
+            // Comment (invariant): the event names the freed files, since a session that holds a scope is shown only events whose paths touch its own; without them it never heard of a release (scopes_test, 2026-12-22)
+            event = json!({"session": me, "kind": kind, "aim": "", "paths": freed});
             release_unfinished(&mut reg, &me);
             if truthy(&se) {
                 // Comment (decision): this run's footer still speaks to the chat that sent the script, so a session a host registered keeps the auto-shell audience after its record is removed

@@ -150,7 +150,8 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             println!("\n=== SCOPE CHANGES FROM OTHER SESSIONS (shown once) ===");
             for e in &shown {
                 let ps = strs(vget(e, "paths"));
-                let tail = if ps.is_empty() { String::new() } else { format!(": {} | {}", py_str(vget(e, "aim")), ps.join(", ")) };
+                let aim = or_empty(vget(e, "aim"));
+                let tail = if ps.is_empty() { String::new() } else if aim.is_empty() { format!(": {}", ps.join(", ")) } else { format!(": {aim} | {}", ps.join(", ")) };
                 println!("  {} {}{}", py_str(vget(e, "session")), py_str(vget(e, "kind")), tail);
             }
             if hidden > 0 {

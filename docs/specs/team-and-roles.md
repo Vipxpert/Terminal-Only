@@ -83,6 +83,25 @@ First slice: the UI advisor, end to end, with the case above replayed as its tes
 - **Placement**: preview cards go through the same layout as real ones. Today the page puts them in a separate row under everything, so lines run through other cards.
 - **Desk view**: compare the page's waiting list and card consoles with app_preview.html in a real browser, and list what differs before changing anything.
 
+## 4b. Passing reads to a running session
+
+Owner, 2026-12-22: one session can pass prefetch to another, with claimed files taken into account. The rules below are PROPOSED.
+
+- Today a prefetch travels only with a session being split off or unclaimed. New: any session can attach one to a message to a running session; the reads run once, with the receiver's next script.
+- Reading needs no claim, so a pass never grants, moves or widens one. Only read-only lines are accepted, checked again when they run.
+- Each read says which session holds the file, and warns when that session has changes the receiver's folder does not have (uncommitted, or on an unmerged branch), since the receiver would read an older copy.
+- The receiver sees who sent the reads and why. Reads it already has unchanged are left out, and the total stays under the host's output limit.
+
+## 4c. Groups
+
+Owner, 2026-12-22: groups, as in the prototype (docs/specs/web-ui.md, Groups), and possibly a representative. The page prototype has them; the real page and the engine do not. The rules below are PROPOSED.
+
+- A group is a named set of sessions. It gives no privilege and holds no files. It serves to message all members at once, to filter and move them together, and to ask one question and get one answer.
+- A question to a group goes to the member whose files or role it concerns. The others answer only when they disagree, with a reason.
+- **Representative**: a label for the default answer when nobody clearly owns the question, members disagree, or an answer is needed at once. It gives no extra weight: evidence beats the default, and the answer names who gave it and which members disagreed.
+- It never decides what is the owner's, gives no approval, and settles only what can be undone.
+- The owner picks it. With no pick, it is the leader when the leader is a member, else the member whose files or role fit most of the group's work, shown as a suggestion.
+
 ## 5. Done when
 
 - A closed, merged worker that shares files with a new part is offered for reuse, and can be reopened.
