@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(rules): a request that arrives while a chat is working joins its `Todo:` note and is taken in order afterwards, instead of pulling the chat off its current step; only stop, a correction, "now" or "first", a danger to data or a question answerable at once act immediately
 - feat(swarm): `@SPLIT <name> | <aim> | <paths> | <brief> | reopen` brings a closed worker back in the chat and folder it had, moved up to the leader's commit; it refuses, and never opens an empty new chat, when that chat's history is gone or its branch or folder still holds work
 - fix(msg): messages follow a chat into its worktree also after its host continued it under a new id, once the old one has been quiet for half an hour
 - refactor(core): one function names a project's memory folder and tells ours from another tool's by files only the harness writes; the move to `.terminal-only` is written and tested but switched off until every part asks it
