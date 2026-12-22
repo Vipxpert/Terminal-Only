@@ -241,6 +241,10 @@ pub struct UiState {
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
     pub team_proposal: Option<TeamProposal>,
+    /// The card positions the user set by hand on this machine.
+    pub page_layout: PageLayout,
+    /// Per layout ("horizontal", "vertical"): every card's spot by page id when the user's own layout shows; empty when nothing was saved.
+    pub page_restored: BTreeMap<String, BTreeMap<String, UiPoint>>,
     /// The project's memory folder name, for the page's own wording.
     pub project_dir: String,
     /// One slot per member of a pending proposal, in member order; empty otherwise.
@@ -1128,7 +1132,14 @@ fn status_rank(st: &str) -> u8 {
 
 /// The height the page's card for this session takes, by how many flag rows it shows.
 fn est_card_h(s: &UiSession) -> i32 {
-    let mut flags = 0i32;
+    // Comment (invariant): count every chip the page's nodeFlagsHtml draws (the app chip always, machine and tags when shown), about two to a row, or the layout puts cards on top of each other.
+    let mut flags = 1i32;
+    if !s.machine.is_empty() && s.kind != "manual" {
+        flags += 1;
+    }
+    if !s.tags.is_empty() {
+        flags += 1;
+    }
     if !s.dirty_files.is_empty() {
         flags += 1;
     }
@@ -1138,16 +1149,7 @@ fn est_card_h(s: &UiSession) -> i32 {
     if s.unclaimed {
         flags += 1;
     }
-    if !s.host.is_empty() || !s.machine.is_empty() {
-        flags += 1;
-    }
-    138 + if flags >= 3 {
-        52
-    } else if flags >= 1 {
-        26
-    } else {
-        0
-    }
+    138 + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -1189,6 +1191,118 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
         .map(|s| UiTeamPos { parent: s.parent, pos_h: s.pos_h, pos_v: s.pos_v })
         .collect();
     (goal_h, goal_v, slots)
+}
+
+/// The card positions the user set by hand, per layout, and the set they had before (dragging while a preset shows starts a new set).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLayout {
+    #[serde(default)]
+    pub horizontal: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub vertical: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub earlier_horizontal: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub earlier_vertical: BTreeMap<String, UiPoint>,
+}
+
+/// One change to the kept layout: spots to set, keys to drop, a new set (the old becomes the earlier one), or the two sets swapped.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LayoutSaveRequest {
+    pub layout: String,
+    #[serde(default)]
+    pub spots: BTreeMap<String, UiPoint>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+    #[serde(default)]
+    pub start_new: bool,
+    #[serde(default)]
+    pub swap_earlier: bool,
+}
+
+fn page_layout_path(workspace: &Path) -> PathBuf {
+    // Comment (decision): kept on this machine beside team.json, per project: browser storage belongs to one address and port, so a new port lost it, and the project's memory folder is committed, so every drag would be a commit.
+    if workspace.join(".git").exists() {
+        team_proposal_path(workspace).with_file_name("page_layout.json")
+    } else {
+        mem_dir(workspace).join("page_layout.json")
+    }
+}
+
+pub fn load_page_layout(workspace: &Path) -> PageLayout {
+    fs::read_to_string(page_layout_path(workspace)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Applies one change to the kept layout and writes it; a saved card whose session is gone keeps its spot, so it returns there.
+pub fn save_page_layout(workspace: &Path, req: &LayoutSaveRequest) -> Result<PageLayout, String> {
+    let mut l = load_page_layout(workspace);
+    let (cur, earlier) = match req.layout.as_str() {
+        "horizontal" => (&mut l.horizontal, &mut l.earlier_horizontal),
+        "vertical" => (&mut l.vertical, &mut l.earlier_vertical),
+        other => return Err(format!("unknown layout {other:?}")),
+    };
+    if req.swap_earlier {
+        std::mem::swap(cur, earlier);
+    }
+    if req.start_new && !cur.is_empty() {
+        *earlier = std::mem::take(cur);
+    }
+    for (k, p) in &req.spots {
+        if k.is_empty() || k.len() > 300 {
+            return Err("invalid card key".into());
+        }
+        cur.insert(k.clone(), *p);
+    }
+    for k in &req.remove {
+        cur.remove(k);
+    }
+    let path = page_layout_path(workspace);
+    let dir = path.parent().unwrap_or(workspace).to_path_buf();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?;
+    harness_git::shared_state::with_state_lock(&dir, harness_git::shared_state::LOCK_WAIT, || write_atomic(&path, text.as_bytes()))?;
+    Ok(l)
+}
+
+/// A card the layout keeper places: its page id, its kept key (name|checkout, goal, team:<member name>), its slot in the normal layout and its size.
+struct LayoutCard {
+    id: String,
+    key: String,
+    slot: UiPoint,
+    w: i32,
+    h: i32,
+}
+
+/// Each card's spot when the user's own layout shows: a saved card where it was put, any other at its normal slot moved along the layout's axis until it overlaps no card; empty when nothing was saved.
+fn restore_layout(saved: &BTreeMap<String, UiPoint>, cards: &[LayoutCard], vertical: bool) -> BTreeMap<String, UiPoint> {
+    let mut out = BTreeMap::new();
+    if saved.is_empty() {
+        return out;
+    }
+    let mut placed: Vec<(UiPoint, i32, i32)> = Vec::new();
+    for c in cards {
+        if let Some(p) = saved.get(&c.key) {
+            out.insert(c.id.clone(), *p);
+            placed.push((*p, c.w, c.h));
+        }
+    }
+    for c in cards.iter().filter(|c| !saved.contains_key(&c.key)) {
+        let mut p = c.slot;
+        for _ in 0..2000 {
+            let hit = placed.iter().any(|(q, w, h)| p.x < q.x + w + 24 && p.x + c.w + 24 > q.x && p.y < q.y + h + 24 && p.y + c.h + 24 > q.y);
+            if !hit {
+                break;
+            }
+            if vertical {
+                p.y += 24;
+            } else {
+                p.x += 24;
+            }
+        }
+        out.insert(c.id.clone(), p);
+        placed.push((p, c.w, c.h));
+    }
+    out
 }
 
 fn compute_tree_positions(sessions: &mut [UiSession]) -> (UiPoint, UiPoint) {
@@ -1830,6 +1944,17 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         }
         None => Vec::new(),
     };
+    let page_layout = load_page_layout(workspace);
+    let mut page_restored = BTreeMap::new();
+    for (axis, vertical, saved) in [("horizontal", false, &page_layout.horizontal), ("vertical", true, &page_layout.vertical)] {
+        let pick = |h: UiPoint, v: UiPoint| if vertical { v } else { h };
+        let mut cards = vec![LayoutCard { id: "goal".into(), key: "goal".into(), slot: pick(goal_pos_h, goal_pos_v), w: 330, h: 108 }];
+        cards.extend(sessions.iter().map(|s| LayoutCard { id: s.name.clone(), key: format!("{}|{}", s.name, s.checkout), slot: pick(s.pos_h, s.pos_v), w: 208, h: est_card_h(s) }));
+        if let Some(tp) = team_proposal.as_ref().filter(|_| !team_positions.is_empty()) {
+            cards.extend(tp.members.iter().zip(&team_positions).enumerate().map(|(i, (m, p))| LayoutCard { id: format!("team:{i}"), key: format!("team:{}", m.name), slot: pick(p.pos_h, p.pos_v), w: 208, h: 190 }));
+        }
+        page_restored.insert(axis.to_string(), restore_layout(saved, &cards, vertical));
+    }
     let trust_review_sess = trust
         .active
         .as_ref()
@@ -1878,6 +2003,8 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        page_layout,
+        page_restored,
         project_dir: harness_core::storage::project_dir_name(workspace).to_string(),
         team_positions,
         reusable_sessions,
@@ -4743,6 +4870,23 @@ pub fn handle_connection_with_mode(
                     }
                     send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "session": sess}));
                 }
+                ("POST", "/api/layout/save") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let Ok(req) = serde_json::from_slice::<LayoutSaveRequest>(&body) else {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid layout json"}));
+                        return;
+                    };
+                    match save_page_layout(workspace, &req) {
+                        Ok(l) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "page_layout": l})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 ("POST", "/api/team/save") => {
                     let body = match read_json_body(&mut reader, content_len) {
                         Ok(b) => b,
@@ -4979,6 +5123,56 @@ mod tests {
         assert_eq!(cmd("codex:gpt-x").as_deref(), Some("codex -c model=gpt-x exec p"));
         assert_eq!(cmd("opencode:acme/m1").as_deref(), Some("opencode run --model acme/m1 --standalone p"));
         assert_eq!((cmd("agy:x"), cmd("claude:--evil"), cmd("other")), (None, None, None));
+    }
+
+    #[test]
+    fn saved_card_spots_come_back_and_new_cards_find_a_free_spot() {
+        let card = |id: &str, key: &str, x: i32, y: i32| LayoutCard { id: id.into(), key: key.into(), slot: UiPoint { x, y }, w: 208, h: 164 };
+        let mut saved = BTreeMap::new();
+        saved.insert("a|".to_string(), UiPoint { x: 600, y: 400 });
+        saved.insert("gone|".to_string(), UiPoint { x: 900, y: 900 });
+        for vertical in [false, true] {
+            let cards = vec![card("a", "a|", 48, 186), card("b", "b|", 600, 400), card("team:0", "team:fresh", 48, 186)];
+            let out = restore_layout(&saved, &cards, vertical);
+            assert_eq!(out["a"], UiPoint { x: 600, y: 400 });
+            assert_eq!(out.len(), 3, "a saved card whose session is gone breaks nothing");
+            let r: Vec<UiPoint> = ["a", "b", "team:0"].iter().map(|k| out[*k]).collect();
+            for i in 0..3 {
+                for j in i + 1..3 {
+                    let (p, q) = (r[i], r[j]);
+                    assert!(p.x + 208 <= q.x || q.x + 208 <= p.x || p.y + 164 <= q.y || q.y + 164 <= p.y, "{p:?} and {q:?} overlap (vertical: {vertical})");
+                }
+            }
+        }
+        assert!(restore_layout(&BTreeMap::new(), &[card("a", "a|", 1, 1)], false).is_empty());
+    }
+
+    #[test]
+    fn a_layout_save_keeps_the_earlier_custom_layout_and_missing_cards() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-layout-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
+        let fresh = TeamMember { name: "fresh".into(), role: "worker".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
+        let prop = TeamProposal { id: "t".into(), leader: "s1".into(), note: String::new(), status: "pending".into(), created_at: 0, members: vec![fresh], extra: Default::default() };
+        save_team_proposal(&dir, prop).unwrap();
+        let spots = |pairs: &[(&str, i32, i32)]| pairs.iter().map(|(k, x, y)| (k.to_string(), UiPoint { x: *x, y: *y })).collect::<BTreeMap<_, _>>();
+        let h = |sp: BTreeMap<String, UiPoint>| LayoutSaveRequest { layout: "horizontal".into(), spots: sp, ..Default::default() };
+        save_page_layout(&dir, &h(spots(&[("s1|", 700, 500), ("gone|", 1, 1)]))).unwrap();
+        let st = build_ui_state(&dir);
+        assert_eq!(st.page_restored["horizontal"]["s1"], UiPoint { x: 700, y: 500 });
+        assert!(st.page_restored["vertical"].is_empty(), "the other layout is untouched");
+        assert!(st.page_layout.horizontal.contains_key("gone|"));
+        let l = save_page_layout(&dir, &LayoutSaveRequest { start_new: true, ..h(spots(&[("team:fresh", 900, 600)])) }).unwrap();
+        assert_eq!(l.horizontal.len(), 1);
+        assert!(l.earlier_horizontal.contains_key("s1|"), "a drag over a preset keeps the earlier layout");
+        assert_eq!(build_ui_state(&dir).page_restored["horizontal"]["team:0"], UiPoint { x: 900, y: 600 });
+        let l = save_page_layout(&dir, &LayoutSaveRequest { swap_earlier: true, ..h(BTreeMap::new()) }).unwrap();
+        assert!(l.horizontal.contains_key("s1|") && l.earlier_horizontal.contains_key("team:fresh"));
+        let l = save_page_layout(&dir, &LayoutSaveRequest { remove: vec!["s1|".into()], ..h(BTreeMap::new()) }).unwrap();
+        assert!(!l.horizontal.contains_key("s1|") && l.horizontal.contains_key("gone|"));
+        assert!(save_page_layout(&dir, &LayoutSaveRequest { layout: "diagonal".into(), ..Default::default() }).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
