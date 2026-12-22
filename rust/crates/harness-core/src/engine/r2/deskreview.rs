@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskreview.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskreview.rs
 // harness.py 10388-10727: a script's not-applied state and gray rows, colouring harness output for the desk, a queued item's summary, the review recommendation, the --trust review listing with its one-key choices, and @DESK <harness options>.
 
 use super::desk::*;
@@ -469,7 +469,7 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
         return false;
     }
     print(&format!("  [DESK] the harness command '{args}' went to the tab 'chat {session}' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console."));
-    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(90.0);
+    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
     match desk_wait(&item, wait, Some(&ws)) {
         None => print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back)."),
         Some(r) if vget(&r, "state").as_str() == Some("ran") => print(&format!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" })),
