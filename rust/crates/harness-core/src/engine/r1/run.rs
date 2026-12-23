@@ -59,47 +59,17 @@ pub fn git_write_hit(cmd: &str) -> Option<String> {
     })
 }
 
-// Comment (decision): PM-133 (2026-12-23): a chat testing git itself (a scratch repository to commit and merge in) was refused even in the sandbox's /tmp; there the project's .git is mounted read-only, so only its working tree is at stake, and a command that provably runs in /tmp cannot reach it: one line, starting 'cd /tmp/<dir> && ' so a failed cd runs nothing, with no ';', '||', '&', other cd, -C, --git-dir, --work-tree, GIT_DIR, '..', '/work', '$(' or backtick that could move it
-static TMP_CD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*cd\s+/tmp/[A-Za-z0-9_./-]+\s+&&\s+(.+)$").unwrap());
-static TMP_ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bcd\b|\bpushd\b|\bpopd\b|\s-C\b|--git-dir|--work-tree|GIT_DIR|GIT_WORK_TREE|\.\.|/work\b|\$\(|`|;|\|\|").unwrap());
-
-/// Whether cmd provably runs in a folder under /tmp, so its git cannot touch the project.
-pub fn stays_in_tmp(cmd: &str) -> bool {
-    if cmd.contains('\n') || cmd.contains('\r') {
-        return false;
-    }
-    let Some(c) = TMP_CD.captures(cmd) else { return false };
-    let head = cmd.split("&&").next().unwrap_or("");
-    let rest = &c[1];
-    !head.contains("..") && !TMP_ESCAPE.is_match(rest) && !rest.replace("&&", "").contains('&')
-}
-
+// Comment (decision): PM-133 (2026-12-23): git in a /tmp scratch repository stays refused: the sandbox mounts the project writable at /work in one long-lived container, and a text check cannot prove a command stays in /tmp (-c core.worktree=/work, a 'git config core.worktree' set in an earlier run, or a /tmp symlink to /work all pass one); allowing it needs a run with the project mounted read-only
 #[cfg(test)]
-mod tmp_git_tests {
+mod git_hit_tests {
     use super::*;
 
     #[test]
-    fn git_in_a_tmp_scratch_repo_is_told_apart_from_git_that_could_reach_the_project() {
+    fn a_refused_run_names_the_git_command_it_matched() {
         assert_eq!(git_write_hit("cd /tmp/x && git -c user.name=t commit -m x").as_deref(), Some("git -c user.name=t commit"));
         assert_eq!(git_write_hit("ls; /usr/bin/git push origin").as_deref(), Some("/usr/bin/git push"));
+        assert_eq!(git_write_hit("cd /tmp/x && git -c core.worktree=/work checkout -f HEAD").as_deref(), Some("git -c core.worktree=/work checkout"));
         assert_eq!(git_write_hit("git status && git log"), None);
-        assert!(stays_in_tmp("cd /tmp/x/g && git -c user.email=t@t commit --allow-empty -m x && git log --oneline | head -1"));
-        for bad in [
-            "cd /tmp/x; git commit -m x",
-            "cd /tmp/x && true || git reset --hard",
-            "cd /tmp/x && cd /work && git checkout -- a",
-            "cd /tmp/x && git -C /work reset --hard",
-            "cd /tmp/x && git --work-tree=/work checkout .",
-            "cd /tmp/../work && git reset --hard",
-            "cd /tmp/x && GIT_DIR=/work/.git git reset",
-            "cd /tmp/x && git commit & git reset --hard",
-            "cd /tmp/x && $(echo git) reset",
-            "cd /tmp/x && git commit\ngit reset --hard",
-            "git commit -m x",
-            "cd /work/tmp/x && git commit",
-        ] {
-            assert!(!stays_in_tmp(bad), "{bad}");
-        }
     }
 }
 
@@ -265,12 +235,9 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     }
     // Comment (decision): PM-133 (2026-12-23): a refused @RUN named no command and the script still ended as passed, so a commit after it landed and the chat guessed which line was meant; the refusal names what it matched and fails the run
     if let Some(hit) = git_write_hit(cmd) {
-        let in_sandbox = agent_mode() && trusted_sandbox().filter(truthy).is_some();
-        if !(in_sandbox && stays_in_tmp(cmd)) {
-            print(&format!("  [REFUSED] '{hit}': git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD, and publishing goes through @GIT_PUSH; nothing was run{}", if in_sandbox { ". A scratch repository under /tmp is the exception: one line starting 'cd /tmp/<dir> && ', with no ';', '||', '&', other cd, -C, --git-dir, '..' or /work" } else { "" }));
-            RUN_FAILED.store(true, Ordering::SeqCst);
-            return None;
-        }
+        print(&format!("  [REFUSED] '{hit}': git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD, and publishing goes through @GIT_PUSH; nothing was run, also not in a scratch repository under /tmp (the project is writable from there)"));
+        RUN_FAILED.store(true, Ordering::SeqCst);
+        return None;
     }
     let wrote = run_source_writes(cmd);
     if !wrote.is_empty() {
