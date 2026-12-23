@@ -52,6 +52,9 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
     let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
     let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(budget)) };
+    if let Some(m) = &more {
+        crate::engine::r3::glossary::lines_cut(m);
+    }
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
     let pending = if force { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
@@ -163,15 +166,21 @@ impl OutputTee {
 
     /// Write held output once, paged by page_output: the parts a new chat only needs once (syntax card, workflow) move to a spool when the whole would pass the limit, and the spool's next part rides on a later run that has room.
     pub fn release(&self) {
-        let mut st = self.st.lock().unwrap();
-        if !st.locked {
-            return;
+        {
+            let mut st = self.st.lock().unwrap();
+            if !st.locked {
+                return;
+            }
+            if st.held {
+                st.held = false;
+                // Comment (decision): 2026-12-23 (PM-157): with a short hold every run spills once, so a part rode on no run and standing rules a cut moved to the spool never came; page_output measures its room against the budget left, which already counts what a spill wrote
+                self._page(&mut st, false, true);
+            }
         }
-        if st.held {
-            st.held = false;
-            // Comment (decision): 2026-12-23 (PM-157): with a short hold every run spills once, so a part rode on no run and standing rules a cut moved to the spool never came; page_output measures its room against the budget left, which already counts what a spill wrote
-            self._page(&mut st, false, true);
-        }
+        // Comment (order): only now is it known what the cuts kept from the chat: the footer marks were saved before the output was paged, and the messages it showed wait to be marked delivered
+        let cut = crate::engine::r3::glossary::settle_cut_lines();
+        crate::engine::r3::messages::settle_deliveries(&cut);
+        crate::engine::r3::peermsg::settle_peer_deliveries(&cut);
     }
 
     fn _page(&self, st: &mut TeeState, force: bool, part: bool) {
@@ -228,6 +237,7 @@ fn save_more(rest: &str, first: bool) {
     if rest.is_empty() {
         return;
     }
+    crate::engine::r3::glossary::lines_cut(rest);
     let _ = std::panic::catch_unwind(|| {
         let path = spool_path();
         let mut data = load_json(&path, json!({}));
@@ -319,6 +329,14 @@ pub fn tee_hold() {
     if let Some(t) = current_tee() {
         t.hold(None);
     }
+}
+
+/// Whether stdout is a tee still holding the run's output (agent mode, before release()).
+pub fn tee_held() -> bool {
+    current_tee().is_some_and(|t| {
+        let st = t.st.lock().unwrap();
+        st.locked && st.held
+    })
 }
 
 /// sys.stdout.release() when stdout is the tee.

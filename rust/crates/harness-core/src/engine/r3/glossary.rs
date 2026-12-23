@@ -222,7 +222,68 @@ pub static LINES_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// True when a long footer line must print in full: its first time in this prompt, whenever its text differs from the last full print, and after a compaction or @L1_REFRESH.
 pub fn line_due(rid: &str, text: &str) -> bool {
     let mark = crate::engine::r4::host::prompt_mark();
-    gloss_due(&format!("LINE {rid}#{}", &sha256_hex(format!("{mark}|{text}").as_bytes())[..12]))
+    let key = format!("LINE {rid}#{}", &sha256_hex(format!("{mark}|{text}").as_bytes())[..12]);
+    let due = gloss_due(&key);
+    if due {
+        LINE_TEXTS.lock().unwrap().push((key, text.to_string()));
+    }
+    due
+}
+
+// Comment (invariant): PM-184 (2026-12-23): a long line counts as shown only once its output reached the chat; a cut sends part of a run to @MORE, and a message printed in full there came back on every later run as its first words only
+static LINE_TEXTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+static CUT_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Output a cut kept from the chat (it waits for @MORE): the long lines this run printed in full in it count as not shown, so the next run prints them whole again.
+pub fn lines_cut(rest: &str) {
+    let keys: Vec<String> = LINE_TEXTS.lock().unwrap().iter().filter(|(_, t)| cut_off(t, rest)).map(|(k, _)| k.clone()).collect();
+    if keys.is_empty() {
+        return;
+    }
+    if let Some(r) = _GLOSSARY_RUN.lock().unwrap().as_mut() {
+        r.long.retain(|k| !keys.contains(k));
+    }
+    CUT_KEYS.lock().unwrap().extend(keys);
+}
+
+/// Whether a line's text went, whole or in part, into what a cut kept back.
+fn cut_off(text: &str, rest: &str) -> bool {
+    let lines: Vec<String> = text.lines().map(str::trim).filter(|l| l.chars().count() >= 20).map(|l| l.chars().take(80).collect()).collect();
+    if lines.is_empty() {
+        return !text.trim().is_empty() && rest.contains(text.trim());
+    }
+    lines.iter().any(|l| rest.contains(l.as_str()))
+}
+
+/// After the run's output went out: the lines a cut kept back leave the session's saved window, which glossary_commit wrote before the output was paged. -> the keys taken back.
+pub fn settle_cut_lines() -> Vec<String> {
+    let keys = std::mem::take(&mut *CUT_KEYS.lock().unwrap());
+    LINE_TEXTS.lock().unwrap().clear();
+    let cs = cur_session();
+    if keys.is_empty() || cs.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return keys;
+    }
+    let Ok(_lock) = state_lock("settle_cut_lines") else { return keys };
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) {
+        if drop_saved_keys(rec, &keys) {
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
+    keys
+}
+
+fn drop_saved_keys(rec: &mut Value, keys: &[String]) -> bool {
+    let Some(have) = rec.get_mut("glossary").and_then(|g| g.get_mut("keys")).and_then(Value::as_array_mut) else { return false };
+    let n = have.len();
+    have.retain(|k| !k.as_str().is_some_and(|k| keys.iter().any(|c| c == k)));
+    have.len() != n
+}
+
+/// Whether a cut kept a message's full text from the chat: its line key ('message <id>') is among the cut ones.
+pub fn kept_back(id: &str, cut: &[String]) -> bool {
+    let head = format!("LINE message {id}#");
+    cut.iter().any(|k| k.starts_with(&head))
 }
 
 /// The keys kept after a run: a LINE key replaces the older one of the same line; with 'unread', the run's own LINE keys are left out.
@@ -455,5 +516,25 @@ mod tests {
         let a = std::panic::catch_unwind(compact_max_turns);
         std::env::remove_var("LLM_HARNESS_COMPACT_MAX_TURNS");
         let _ = a;
+    }
+
+    #[test]
+    fn a_long_line_a_cut_kept_from_the_chat_prints_in_full_again() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        *_GLOSSARY_RUN.lock().unwrap() = None;
+        let (kept, shown) = ("A long message printed in full in this run\nand then cut to @MORE before the chat saw it", "Another message, which reached the chat whole, every word of it");
+        assert!(line_due("message PM-1", kept) && line_due("message PM-2", shown));
+        assert!(!line_due("message PM-1", kept), "a run prints a line in full once");
+        lines_cut(&format!("results\n  [PM-1] from lead:x: {kept}\n"));
+        assert!(line_due("message PM-1", kept), "a line a cut kept back prints in full again");
+        assert!(!line_due("message PM-2", shown), "a line that went out stays shown");
+        let cut = settle_cut_lines();
+        assert!(kept_back("PM-1", &cut) && !kept_back("PM-2", &cut) && !kept_back("PM-1", &[]));
+        let mut rec = json!({"glossary": {"keys": ["LINE message PM-1#abc", "OTHER"]}});
+        assert!(drop_saved_keys(&mut rec, &["LINE message PM-1#abc".to_string()]));
+        assert_eq!(rec["glossary"]["keys"], json!(["OTHER"]));
+        assert!(!drop_saved_keys(&mut json!({}), &["x".to_string()]));
+        assert!(cut_off("short one", "a short one here") && !cut_off("short one", "nothing"));
+        *_GLOSSARY_RUN.lock().unwrap() = None;
     }
 }

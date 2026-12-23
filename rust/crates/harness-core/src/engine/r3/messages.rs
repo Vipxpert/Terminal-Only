@@ -40,6 +40,32 @@ pub fn mark_messages_delivered(me: &str, ids: &[String]) {
     if me.is_empty() || ids.is_empty() {
         return;
     }
+    // Comment (invariant): PM-184 (2026-12-23): a held run's output may be cut before it reaches the chat, so a message shown in it is delivered once the output went out (settle_deliveries), and one a cut kept back stays queued
+    if crate::engine::r1::tee::tee_held() {
+        DUE.lock().unwrap().extend(ids.iter().map(|i| (me.to_string(), i.clone())));
+        return;
+    }
+    mark_now(me, ids);
+}
+
+static DUE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// After the run's output went out: the held messages it showed are delivered, but for those a cut kept from the chat.
+pub fn settle_deliveries(cut: &[String]) {
+    let due = std::mem::take(&mut *DUE.lock().unwrap());
+    let mut by: Vec<(String, Vec<String>)> = vec![];
+    for (me, id) in due.into_iter().filter(|(_, id)| !crate::engine::r3::glossary::kept_back(id, cut)) {
+        match by.iter_mut().find(|(m, _)| *m == me) {
+            Some((_, ids)) => ids.push(id),
+            None => by.push((me, vec![id])),
+        }
+    }
+    for (me, ids) in by {
+        mark_now(&me, &ids);
+    }
+}
+
+fn mark_now(me: &str, ids: &[String]) {
     let Ok(_lock) = state_lock("mark_messages_delivered") else { return };
     let mut store = load_json(Path::new(&messages_path()), json!({"seq": 0, "msgs": []}));
     let mut changed = false;
