@@ -282,7 +282,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     for b in &bad {
                         warn(&mut p, format!("[PREFETCH LINE DROPPED] @PREFETCH at payload line {}: '{b}' is not read-only, so only that line was left out and the block's other lines wait as sent (a prefetch holds {})", at + 1, crate::engine::r3::prefetch::PREFETCH_READS));
                     }
-                    push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": keep}));
+                    // Comment (decision): an empty block is a choice to send no reads (prefetch_given), so a block that only lost lines to the drop above is not stored, and the [NO PREFETCH] note still says what is missing
+                    if !keep.is_empty() || bad.is_empty() {
+                        push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": keep}));
+                    }
                 }
             }
             "FIND" => push(&mut p, "finds", json!(arg)),
@@ -867,6 +870,9 @@ mod tests {
         assert!(empty(&bad, "runs") && empty(&bad, "probes") && !malformed(&bad));
         assert!(bad["warnings"].as_array().is_some_and(|a| a.iter().any(|w| w.as_str().is_some_and(|s| s.contains("[PREFETCH LINE DROPPED]") && s.contains("'@RUN rm -rf x'")))), "{:?}", bad.get("warnings"));
         assert_eq!(bad["greps"], json!(["after"]));
+        let all_bad = parse_payload("@PREFETCH w1\n@RUN rm -rf x\n@END_PREFETCH");
+        assert!(all_bad.get("prefetch").is_none(), "a block whose every line was dropped is not a choice of no reads");
+        assert_eq!(parse_payload("@PREFETCH w1\n@END_PREFETCH")["prefetch"], json!([{"session": "w1", "lines": []}]), "an empty block still is");
         let open = parse_payload("@PREFETCH\n@PROBE /a.rs | TOC");
         assert!(open.get("prefetch").is_none() && empty(&open, "probes") && malformed(&open));
     }
