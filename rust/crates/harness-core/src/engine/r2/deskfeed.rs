@@ -346,7 +346,10 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
     if let Some(busy) = out.iter().find(|e| e.running).map(|e| cprefix(&desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null)), 60).to_string()) {
         for e in out.iter_mut().filter(|e| e.waiting) {
             (e.waiting, e.queued) = (false, true);
-            e.title = paint(&format!("-- {}  QUEUED behind {busy}, nothing for you to do yet  {} ", hms(e.at), desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null))), "2");
+            let item = e.item.clone().unwrap_or(Value::Null);
+            e.title = paint(&format!("-- {}  QUEUED behind {busy}, nothing for you to do yet  {} ", hms(e.at), desk_item_summary(&item)), "2");
+            // Comment (decision): owner 2026-12-23: a queued request also names the keys it will take, greyed out, so the user can decide before it asks
+            e.body.insert(0, paint(&format!("  it will ask: {}", crate::engine::r2::deskreview::desk_keys_hint(&item)), "2"));
         }
     }
     out

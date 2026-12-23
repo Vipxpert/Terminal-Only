@@ -435,13 +435,14 @@ function conPrompt(n){
  return n.status==='running'?'active':'ready';
 }
 function conActs(n){
- var dis=canWrite()?'':' disabled',w=deskLive(n.id,'waiting'),r=deskLive(n.id,'running');
+ var dis=canWrite()?'':' disabled',r=deskLive(n.id,'running'),q=deskLive(n.id,'queued'),w=deskLive(n.id,'waiting');
  function b(e,key,cls,lbl,tip){return '<button type="button" class="con-btn '+cls+'" data-act="desk-key" data-sess="'+esc(n.id)+'" data-id="'+esc(e.id)+'" data-key="'+key+'" title="'+esc(tip||lbl)+'"'+dis+'>'+lbl+'</button>';}
- if(r)return b(r,'stop','no','Stop','Stop this run');
- if(!w||ANSWERED[w.id])return '';
+ var stop=r?b(r,'stop','no','Stop','Stop this run'):'';
+ if(r){if(!q)return stop;w=q;dis=' disabled style="opacity:.4"';}
+ if(!w||ANSWERED[w.id])return stop;
  var names={k:'Keep',c:'Keep & go on',p:'Keep & push',d:'Discard'},no=b(w,'n','no',w.review?'Drop n':'Deny n');
- if(w.review)return w.choices.filter(function(c){return !c.asks&&names[c.key];}).map(function(c){return b(w,c.key,c.recommended?'ok':'',esc(names[c.key])+' '+c.key,c.what+(c.recommended?' (the chat recommends this)':''));}).join('')+no;
- return (w.console?'':b(w,'y','ok','Approve y'))+no;
+ if(w.review)return stop+w.choices.filter(function(c){return !c.asks&&names[c.key];}).map(function(c){return b(w,c.key,c.recommended?'ok':'',esc(names[c.key])+' '+c.key,c.what+(c.recommended?' (the chat recommends this)':''));}).join('')+no;
+ return stop+(w.console?'':b(w,'y','ok','Approve y'))+no;
 }
 function conPre(n,lines){return lines.join('\n')+(lines.length?'\n':'')+'<span class="pr">'+esc(conPrompt(n))+' <i class="cur"></i></span>';}
 function nodeConHtml(n){

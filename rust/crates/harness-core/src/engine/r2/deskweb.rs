@@ -49,7 +49,7 @@ pub fn desk_web_state(session: &str, ws: &str) -> Value {
     let entries: Vec<Value> = all[all.len().saturating_sub(WEB_ENTRIES.max(open))..].iter().map(|e| {
         let item = e.item.clone().unwrap_or(Value::Null);
         let live = e.waiting || e.running || e.queued;
-        let review = e.waiting && desk_is_review(&item);
+        let review = (e.waiting || e.queued) && desk_is_review(&item);
         json!({
             "key": e.key, "kind": e.kind, "cat": e.cat, "at": e.at, "title": e.title, "waiting": e.waiting, "running": e.running, "queued": e.queued,
             "id": vtext(vget(&item, "id")), "console": truthy(vget(&item, "console")), "review": review,

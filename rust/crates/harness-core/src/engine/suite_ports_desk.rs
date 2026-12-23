@@ -1503,12 +1503,15 @@ fn desk_tui_suite() {
     let find4 = |es: &[DeskEntry]| es.iter().find(|e| e.key == k4).unwrap().clone();
     let e4 = find4(&desk_entries("s9", &ws_s, &mut DeskCache::default()));
     assert!(e4.queued && !e4.waiting && plain(&e4.title).contains("QUEUED behind") && !plain(&e4.title).contains("WAITS FOR YOU"), "behind a run it asks nothing of the user: {}", e4.title);
+    assert_eq!(plain(&e4.body[0]).trim(), "it will ask: y runs it as you | n cancels it");
+    assert!(e4.body[0].starts_with("\x1b[2m"), "greyed out: {:?}", e4.body[0]);
     let claim3 = format!("{}.claim", desk_result_path(&it3));
     std::fs::remove_file(&claim3).unwrap();
     std::fs::remove_file(desk_live_path(&it3)).unwrap();
     save_json(Path::new(&desk_result_path(&it3)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
     let e4 = find4(&desk_entries("s9", &ws_s, &mut DeskCache::default()));
     assert!(e4.waiting && !e4.queued && plain(&e4.title).contains("WAITS FOR YOU"), "once the run ended it waits for the user: {}", e4.title);
+    assert!(!e4.body.iter().any(|l| plain(l).contains("it will ask")), "then the bar names the keys, not a greyed line");
     let prev_sig = lay9.as_ref().unwrap().0;
     let _ = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
     assert_eq!(lay9.as_ref().unwrap().0, prev_sig, "layout cache signature stays identical when nothing changes");

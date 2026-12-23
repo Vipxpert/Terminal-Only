@@ -210,7 +210,7 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
         paint(&format!(" RUNNING {}: its output is added under it as it comes (End follows it); e stops it; y and n wait until it ends ", cprefix(&desk_item_summary(&item_of(r)), 60)), "1;7;36")
     } else if let Some(t) = &target {
         let it = item_of(t);
-        paint(&format!(" {} waits for you: {} | n cancels it{} ", cprefix(&desk_item_summary(&it), 70), if desk_is_review(&it) { desk_review_hint(&it) } else { "y runs it as you".to_string() }, if waiting.len() > 1 { format!(" | {} more wait", waiting.len() - 1) } else { String::new() }), "1;7;33")
+        paint(&format!(" {} waits for you: {}{} ", cprefix(&desk_item_summary(&it), 70), crate::engine::r2::deskreview::desk_keys_hint(&it), if waiting.len() > 1 { format!(" | {} more wait", waiting.len() - 1) } else { String::new() }), "1;7;33")
     } else if !waiting.is_empty() {
         paint(&format!(" {} script(s) wait for you (off-screen) \u{2014} press g to jump to it ", waiting.len()), "1;7;33")
     } else if truthy(vget(st, "note")) {

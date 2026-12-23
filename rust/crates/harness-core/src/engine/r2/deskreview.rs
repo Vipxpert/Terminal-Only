@@ -318,6 +318,11 @@ pub fn desk_review_hint(item: &Value) -> String {
     format!("k, c, p or d answers it here, y opens the whole review{rec}")
 }
 
+/// The keys that answer a request and what each does: the bottom bar shows them for the one waiting, a queued one shows them greyed out.
+pub fn desk_keys_hint(item: &Value) -> String {
+    format!("{} | n cancels it", if desk_is_review(item) { desk_review_hint(item) } else { "y runs it as you".to_string() })
+}
+
 static CHOOSE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)to choose: (.*)$"));
 static CHOICE_KEY_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[kcpd]|[rmx] b?<n>) "));
 
