@@ -5,8 +5,12 @@ from harness_source import project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
-sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+# Comment (decision): every check runs the program except the limit parser (limit_paths, outside_paths) and the grant matrix with agent_mode replaced (role_grant_problem); those load harness.py only when it is the program under test
+if os.path.basename(HARNESS) == "harness.py":
+    sys.path.insert(0, os.path.dirname(HARNESS))
+    import harness as hh  # noqa: E402
+else:
+    hh = None
 
 RESULTS = []
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
@@ -31,11 +35,22 @@ def reg(ws):
 
 
 def main():
-    roles = {n: lim for n, lim, _ in hh.l1_roles()}
-    check("workflow_commands.txt defines 3 primitives: worker, advisor (one per territory; no files; without l1-debug, l1-git gate), leader (no files; no reads)", list(roles) == ["worker", "advisor", "leader"] and "one per territory" in roles["advisor"] and "no files" in roles["advisor"] and "without l1-debug" in roles["advisor"] and "no reads" in roles["leader"], roles)
-    check("a stored 'guide' reads as advisor, and no role is a worker", hh.session_role({"role": "guide"}) == "advisor" and hh.session_role({}) == "worker", "")
     ws = tempfile.mkdtemp(prefix="harness-role-")
     out = run(ws, "alpha", "@ROLE list")
+    listed = out[out.find("[ROLES]"):]
+    roles = dict(re.findall(r"^\s{4}(worker|advisor|leader)(?: \(([^)]*)\))?:", listed, re.M))
+    check("workflow_commands.txt defines 3 primitives: worker, advisor (one per territory; no files; without l1-debug, l1-git gate), leader (no files; no reads)", list(roles) == ["worker", "advisor", "leader"] and "one per territory" in roles["advisor"] and "no files" in roles["advisor"] and "without l1-debug" in roles["advisor"] and "no reads" in roles["leader"], (roles, listed[:1500]))
+    # Comment: a session stored with the old 'guide' role is read as an advisor; one with no role shows as a worker in the tree
+    wsg = tempfile.mkdtemp(prefix="harness-role-guide-")
+    run(wsg, "plain", "@LIST_DIR /")
+    sessions = reg(wsg)
+    sessions["g"] = {"aim": "old guide", "role": "guide"}
+    with open(os.path.join(wsg, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
+        json.dump(sessions, f)
+    guide = run(wsg, "g", "@LIST_DIR /")
+    tree = run(wsg, "plain", "@SESSIONS tree")
+    check("a stored 'guide' reads as advisor, and no role is a worker", "=== THIS SESSION: g | aim: role test | roles: advisor" in guide and re.search(r"[|`]- plain  \w+  \[worker\]", tree), (guide[-1500:], tree[tree.find("SESSION TREE"):][:800]))
+    # Comment (constraint): the same script again would be a replay, so the first @ROLE list's output serves these checks too
     check("@ROLE list describes each role with its limits", "[ROLES]" in out and "advisor (one per territory; no files; without l1-debug, l1-git gate):" in out and "    leader (no files; no reads; without l1-debug, l1-script, l1-git gate):" in out and "lens qa = advisor+worker" in out, out[:2500])
     check("a session with no role is told its default role set [worker+advisor] and how to narrow it", "[L1-Role] default role set [worker+advisor]" in out and "@ROLE" in out, out[-3000:])
     out = run(ws, "alpha", "@ROLE leader")
@@ -65,11 +80,16 @@ def main():
     check("work cannot be handed to the leader", "[DELEGATE REFUSED] session boss holds [leader], which holds no files" in out, out[:2000])
     out = run(ws2, "boss", "@L1_REFRESH test | High")
     check("the leader's rules print leaves out the rules for changing work", "[L1-Role] you hold [leader]" in out and "\n[L1-Debug]" not in out and "\n[L1-Script]" not in out and "\n[L1-Scope]" in out, out[-3000:])
-    check("limits read as folders: none, no files, docs/ only, only <folders>", hh.limit_paths("") is None and hh.limit_paths("no files; without l1-debug") == [] and hh.limit_paths("one per project; docs/ only") == ["docs/"] and hh.limit_paths("only tests/, docs/") == ["tests/", "docs/"], "")
-    outside = hh.outside_paths(["tests/a_test.py", "tests", "src/a.py", "**/*.py"], ["tests/", "docs/"])
-    check("a path or glob outside a role's folders is outside them", outside == ["src/a.py", "**/*.py"], outside)
-    lenses = {n: (r, t) for n, r, t, _ in hh.l1_lenses()}
-    check("workflow_commands.txt defines the qa, ba, architect and pm lenses on the 3 primitives", lenses == {"qa": ("advisor", "testing"), "ba": ("advisor", "planning"), "architect": ("advisor", "review"), "pm": ("leader", "planning")} and hh.lens_role("ba") == "advisor" and hh.lens_role("qa") == "advisor", lenses)
+    if hh is None:
+        print("SKIP limits read as folders: none, no files, docs/ only, only <folders> (in-process: limit_paths; needs harness.py)")
+        print("SKIP a path or glob outside a role's folders is outside them (in-process: outside_paths; needs harness.py)")
+    else:
+        check("limits read as folders: none, no files, docs/ only, only <folders>", hh.limit_paths("") is None and hh.limit_paths("no files; without l1-debug") == [] and hh.limit_paths("one per project; docs/ only") == ["docs/"] and hh.limit_paths("only tests/, docs/") == ["tests/", "docs/"], "")
+        outside = hh.outside_paths(["tests/a_test.py", "tests", "src/a.py", "**/*.py"], ["tests/", "docs/"])
+        check("a path or glob outside a role's folders is outside them", outside == ["src/a.py", "**/*.py"], outside)
+    lenses = {n: (r.split("+")[0], t.split(";")[0]) for n, r, t in re.findall(r"^\s{4}lens (\w+) = ([\w+]+) \(([^)]*)\):", listed, re.M)}
+    four = {k: lenses.get(k) for k in ("qa", "ba", "architect", "pm")}
+    check("workflow_commands.txt defines the qa, ba, architect and pm lenses on the 3 primitives", four == {"qa": ("advisor", "testing"), "ba": ("advisor", "planning"), "architect": ("advisor", "review"), "pm": ("leader", "planning")}, (lenses, [l for l in listed.splitlines() if "lens " in l][:8]))
     ws3 = tempfile.mkdtemp(prefix="harness-role-qa-")
     for p in ("tests/t_test.py", "src/a.py"):
         os.makedirs(os.path.dirname(os.path.join(ws3, p)), exist_ok=True)
@@ -89,12 +109,21 @@ def main():
     data_path = os.path.join(ws3, MEMORY_DIR, "session_tree_data.js")
     data = open(data_path, encoding="utf-8").read() if os.path.exists(data_path) else ""
     check("each registry save rewrites the page's data beside it", "checker" in data and "thinker" in data and '"advisor"' in data and data.startswith("treeData("), data[:1500])
+    # Comment: a registry written as earlier runs would have left it (a creator that ended, a loop of creators), then drawn by @SESSIONS tree and its page
+    ws6 = tempfile.mkdtemp(prefix="harness-role-tree-")
+    run(ws6, "viewer", "@LIST_DIR /")
     fake = {"root": {"aim": "a <b>", "last_active": 3}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}
-    tree = [(d, n, note) for d, n, _, note in hh.session_tree(fake)]
-    check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", [(d, n) for d, n, _ in tree] == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in tree[2][2], tree)
-    page = hh.session_tree_html(fake)
-    js = hh.session_tree_data_js(fake, 100)
-    check("the page holds no data and reads it live, with no reload", page == hh.session_tree_html({}) and "session_tree_data.js" in page and "http-equiv" not in page and "setInterval(poll,2000)" in page, page[-800:])
+    sessions = reg(ws6)
+    sessions.update(fake)
+    with open(os.path.join(ws6, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
+        json.dump(sessions, f)
+    out = run(ws6, "viewer", "@SESSIONS tree")
+    drawn = [(len(ind) // 3, n) for ind, n in re.findall(r"^  ((?:[| ]  )*)[|`]- (\S+)  ", out, re.M) if n != "viewer"]
+    orphan = run(ws6, "viewer", "@SESSIONS tree orphan")
+    check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", drawn == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in orphan, (drawn, orphan[:1200]))
+    page = open(os.path.join(ws6, MEMORY_DIR, "session_tree.html"), encoding="utf-8").read()
+    js = open(os.path.join(ws6, MEMORY_DIR, "session_tree_data.js"), encoding="utf-8").read()
+    check("the page holds no data and reads it live, with no reload", page == open(page_path, encoding="utf-8").read() and "session_tree_data.js" in page and "http-equiv" not in page and "setInterval(poll,2000)" in page, page[-800:])
     check("the data carries the chat address and escapes text", "https://example.com/c/1" in js and "a \\u003cb>" in js and "a <b>" not in js, js[:800])
     ws4 = tempfile.mkdtemp(prefix="harness-role-territory-")
     for p in ("src/ui/a.py", "src/api/b.py"):
@@ -122,7 +151,9 @@ def main():
     run(ws4, "root", "@SPLIT dev2 | help | | dev brief; Decisions: none yet; Left: all")
     run(ws4, "root", "@DELEGATE ui-dev | src/api/b.py | wire the api")
     run(ws4, "ui-dev", "@DELEGATE dev2 | src/api/b.py | you take the api")
-    check("a file handed on by the session it was handed to leaves that session, so it sits in one card", "src/api/b.py" not in hh.held_paths(reg(ws4).get("ui-dev")) and "src/api/b.py" in hh.held_paths(reg(ws4).get("dev2")), json.dumps(reg(ws4).get("ui-dev")))
+    card_from = run(ws4, "root", "@SESSIONS tree ui-dev")
+    card_to = run(ws4, "root", "@SESSIONS tree dev2")
+    check("a file handed on by the session it was handed to leaves that session, so it sits in one card", "src/api/b.py" not in card_from.split("=== THIS SESSION")[0] and "src/api/b.py" in card_to.split("=== THIS SESSION")[0], (card_from[:1200], card_to[:1200]))
     ws5 = tempfile.mkdtemp(prefix="harness-role-loose-")
     with open(os.path.join(ws5, "a.py"), "w") as f:
         f.write("x = 1\n")
@@ -135,6 +166,11 @@ def main():
     check("a leader cannot borrow work, since it holds no files", "[BORROW REFUSED] this session holds [leader]" in out and "a.py" in str(reg(ws5)["coder"].get("scope")), out[:2000])
     out = run(ws5, "plain", "@BORROW coder")
     check("a ba cannot borrow code outside docs/", "[BORROW REFUSED] this session holds [advisor+worker]" in out and "/a.py" in out, out[:2000])
+    if hh is None:
+        print("SKIP a run the user started may give any role (in-process: role_grant_problem; needs harness.py)")
+        print("SKIP in a chat anyone spawns a worker, only a leader gives another role, and no chat makes itself the leader (in-process: role_grant_problem with agent_mode replaced; needs harness.py)")
+        print("roles: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+        sys.exit(0 if all(RESULTS) else 1)
     reg5 = {"w": {"role": "worker"}, "lead": {"role": "leader"}}
     check("a run the user started may give any role", not hh.role_grant_problem(reg5, "w", "advisor") and not hh.role_grant_problem(reg5, "w", "leader", own=True), "")
     real = hh.agent_mode

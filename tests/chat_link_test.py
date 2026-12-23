@@ -2,6 +2,9 @@
 """Chat-address test for llm_harness: a session can carry its chat's address, which the session list and every refusal involving that session show, so the user can find the other chat again."""
 import os, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tty_answer as T  # noqa: E402
+
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 WS = tempfile.mkdtemp(prefix="harness-link-")
 RESULTS = []
@@ -22,36 +25,14 @@ def user(*args):
     return p.stdout.decode("utf-8", "replace")
 
 
-def run_tty(text, keys, limit=20):
-    """Run the harness with the script on stdin and a pseudo-terminal for its questions; each line of keys answers the next question once it appears; killed after limit seconds."""
-    import pty, select, signal, time
-    path = os.path.join(tempfile.mkdtemp(), "payload.txt")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.dup2(os.open(path, os.O_RDONLY), 0)
-        os.execve(sys.executable, [sys.executable, HARNESS], dict(os.environ, LLM_HARNESS_NO_COPY="1"))
-    answers = keys.split("\n")[:-1] if keys else []
-    out, mark, end = b"", 0, time.time() + limit
-    while time.time() < end:
-        r, _, _ = select.select([fd], [], [], 0.3)
-        if r:
-            try:
-                chunk = os.read(fd, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            out += chunk
-        tail = out[mark:].decode("utf-8", "replace").rstrip(" ")
-        if answers and (tail.endswith(">") or tail.endswith("(y/n)") or tail.endswith("bar:") or tail.endswith("again:") or tail.endswith("one):") or tail.endswith("address:") or tail.endswith("):") or tail.endswith("skip:") or tail.endswith("cancel:")):
-            os.write(fd, (answers.pop(0) + "\n").encode())
-            mark = len(out)
-    else:
-        os.kill(pid, signal.SIGKILL)
-    os.waitpid(pid, 0)
-    return out.decode("utf-8", "replace").replace("\r", "")
+# Comment: the URL question is what these checks answer, so it is left out of the questions tty_answer answers on any run
+NO_URL = tuple(s for s in T.STANDING if s[0] != "needs its URL")
+
+
+def run_tty(text, keys, env=None):
+    """Run the harness with the script on stdin at a pseudo-terminal; each key answers the next URL question once it shows (every form of it ends 'type n to skip' or 'type n to cancel'). Returns the output and whether the run ended by itself with each key typed."""
+    rc, out, given = T.run_answering([sys.executable, HARNESS], text.encode("utf-8"), [("type n to", k) for k in keys], env or dict(os.environ), timeout=60, standing=NO_URL)
+    return out, rc == 0 and given == len(keys)
 
 
 def check(name, ok, out=""):
@@ -76,19 +57,21 @@ def main():
     out = run("beta | other work", "@SCOPE overlap | a.txt")
     check("a refused scope shows the other chat's address", "[SCOPE REFUSED]" in out and "(chat: %s)" % link in out, out)
     check("the session list shows the address", "chat: %s" % link in out, out)
-    if os.name == "nt":
-        print("SKIP terminal checks: they need a POSIX pseudo-terminal; on Windows try it by hand")
+    first_tty = ["at a terminal a new session is asked once for its chat address", "the address is kept and not asked for again", "an answer that is not a web address is not saved", "after an invalid answer the question comes again"]
+    if not T.AVAILABLE:
+        for name in first_tty:
+            T.no_terminal(name)
     else:
         script = lambda n: "\n".join(["@SCRIPT [P: look %d]" % n, "@SESSION gamma | g", "@WORKSPACE " + WS, "@GREP first line", ""])
-        out = run_tty(script(1), link.replace("alpha-123", "gamma") + "\n")
-        check("at a terminal a new session is asked once for its chat address", "needs its URL" in out, out)
-        out = run_tty(script(2), "")
-        check("the address is kept and not asked for again", "needs its URL" not in out and "chat: " + link.replace("alpha-123", "gamma") in out, out)
+        out, done = run_tty(script(1), [link.replace("alpha-123", "gamma")])
+        check(first_tty[0], done and out.count("needs its URL") == 1, out)
+        out, done = run_tty(script(2), [])
+        check(first_tty[1], done and "needs its URL" not in out and "chat: " + link.replace("alpha-123", "gamma") in out, out)
         delta = lambda n: "\n".join(["@SCRIPT [P: delta %d]" % n, "@SESSION delta | d", "@WORKSPACE " + WS, "@GREP first line", ""])
-        out = run_tty(delta(1), "not an address\n" * 5)
-        check("an answer that is not a web address is not saved", "[NOT SAVED]" in out and "chat: not an address" not in out, out)
-        out = run_tty(delta(2), "\n" * 5)
-        check("after an invalid answer the question comes again", "needs its URL" in out, out)
+        out, done = run_tty(delta(1), ["not an address"] * 5)
+        check(first_tty[2], done and "[NOT SAVED]" in out and "chat: not an address" not in out, out)
+        out, done = run_tty(delta(2), [""] * 5)
+        check(first_tty[3], done and "needs its URL" in out, out)
     out = run("alpha | work on a", "@CHAT_LINK https://chat.example/c/alpha-NEW")
     check("@CHAT_LINK replaces a wrong address and says what it replaced", "[CHAT LINK] alpha -> https://chat.example/c/alpha-NEW" in out and "(was %s)" % LINK in out, out)
     out = run("beta | other work", "@SCOPE overlap two | a.txt")
@@ -101,34 +84,33 @@ def main():
     p = subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [C: step %d]\n@WORKSPACE %s\n@CHAT_LINK https://chat.example/c/x\n" % (STEP[0], WS)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = p.stdout.decode("utf-8", "replace")
     check("@CHAT_LINK needs a session", "needs an @SESSION line" in text, text)
-    if os.name != "nt":
+    second_tty = ["at a terminal the address cannot be skipped: Enter and a wrong answer ask again", "once given it is kept", "a bare @CHAT_LINK at a terminal asks for the new address", "a bare @CHAT_LINK retries an invalid address and saves the valid one"]
+    if not T.AVAILABLE:
+        for name in second_tty:
+            T.no_terminal(name)
+    else:
         scr = lambda n, *extra: "\n".join(["@SCRIPT [P: look %d]" % n, "@SESSION delta | d", "@WORKSPACE " + WS] + list(extra) + ["@GREP first line", ""])
-        out = run_tty(scr(10), "\nnope\nhttps://chat.example/c/delta\n")
-        check("at a terminal the address cannot be skipped: Enter and a wrong answer ask again", out.count("That is not a URL") >= 2 and "needs its URL" in out, out)
-        out = run_tty(scr(11), "")
-        check("once given it is kept", "needs its URL" not in out and "chat: https://chat.example/c/delta" in out, out)
-        out = run_tty(scr(12, "@CHAT_LINK"), "https://chat.example/c/delta2\n")
-        check("a bare @CHAT_LINK at a terminal asks for the new address", "[CHAT LINK] delta -> https://chat.example/c/delta2" in out, out)
-        out = run_tty(scr(13, "@CHAT_LINK"), "bad-url\nhttps://chat.example/c/delta3\n")
-        check("a bare @CHAT_LINK retries an invalid address and saves the valid one", "That is not a URL" in out and "[CHAT LINK] delta -> https://chat.example/c/delta3" in out, out)
+        out, done = run_tty(scr(10), ["", "nope", "https://chat.example/c/delta"])
+        check(second_tty[0], done and out.count("That is not a URL") >= 2 and "needs its URL" in out, out)
+        out, done = run_tty(scr(11), [])
+        check(second_tty[1], done and "needs its URL" not in out and "chat: https://chat.example/c/delta" in out, out)
+        out, done = run_tty(scr(12, "@CHAT_LINK"), ["https://chat.example/c/delta2"])
+        check(second_tty[2], done and "[CHAT LINK] delta -> https://chat.example/c/delta2" in out, out)
+        out, done = run_tty(scr(13, "@CHAT_LINK"), ["bad-url", "https://chat.example/c/delta3"])
+        check(second_tty[3], done and "That is not a URL" in out and "[CHAT LINK] delta -> https://chat.example/c/delta3" in out, out)
     STEP[0] += 1
     subprocess.run([sys.executable, HARNESS], input=("@SCRIPT [P: host %d]\n@SESSION hosted | h\n@WORKSPACE %s\n@GREP first line\n" % (STEP[0], WS)).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, CLAUDE_CODE_SESSION_ID="host-abc"))
-    import importlib.util
-    try:
-        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-        h = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(h)
-    except (ImportError, FileNotFoundError):
-        h = None
-        print("SKIP chat link in-process checks (the Rust test suite_ports_skills::chat_link_suite has these checks)")
-    if h is not None:
-        h.enter_workspace(WS)
-        asked = []
-        h.ask_console = lambda prompt, *a, **k: asked.append(prompt) or "n"
-        h.ask_chat_link("hosted")
-        check("a chat a host app runs is never asked for its URL", not asked, str(asked))
-        h.ask_chat_link("beta")
-        check("a chat with no host is still asked", len(asked) == 1, str(asked))
+    host_tty = ["a chat a host app runs is never asked for its URL", "a chat with no host is still asked"]
+    if not T.AVAILABLE:
+        T.no_terminal(host_tty[0], "it shows a question not asked at a terminal, where it would be asked if it were")
+        T.no_terminal(host_tty[1])
+    else:
+        # Comment: the user runs a host chat's script at the terminal (no host in this run's environment); the session's record names its host, and that alone keeps the question away
+        look = lambda n, who: "\n".join(["@SCRIPT [P: host look %d]" % n, "@SESSION %s" % who, "@WORKSPACE " + WS, "@GREP first line", ""])
+        out, done = run_tty(look(1, "hosted"), [])
+        check(host_tty[0], done and "needs its URL" not in out and "first line here" in out, out)
+        out, done = run_tty(look(2, "beta"), ["n"])
+        check(host_tty[1], done and out.count("needs its URL") == 1, out)
     print("test workspace: " + WS)
     sys.exit(0 if all(RESULTS) else 1)
 
