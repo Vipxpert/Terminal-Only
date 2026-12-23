@@ -5,6 +5,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- refactor(cli): one runner: a script piped into `llm_harness` without `--engine` and the menu's "Paste a script" run on the engine that chats use; the separate native runner, `--native` and `--parse-check` are gone
+- feat(scopes): a chat whose uncommitted changes block another chat's edit or commit is told, and the blocked chat hears when the file is free
 - fix(page): the web page and the menu show and save a git worktree's own messages, contracts and settings, and a project without git keeps its state in its memory folder; one pair of functions in harness-core names both state folders
 - fix(git): `@GIT_MERGE` says when there was nothing to merge, and names the review that still holds the branch's work; it waits while the user's c or p on that branch runs
 - fix(rules): one action is confirmed once, in one place: a chat sends what the user already agreed to without `@CONFIRM`, and does not ask in words what a prompt will ask anyway; a script whose `@CONFIRM` has nothing before it to judge says so
