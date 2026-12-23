@@ -1,0 +1,66 @@
+# /llm_harness/tests/tty_answer.py
+"""Runs the harness the way a user at a terminal does, so a suite checks a question the harness asks (a loan, a takeover, an undo) from outside: the script goes in on stdin, the output and the question come out on a pseudo-terminal, and each answer is typed only once its question shows. POSIX only."""
+import os
+import re
+import subprocess
+import time
+
+AVAILABLE = os.name != "nt"
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# Comment (constraint): the harness asks nobody when one of these is set (agent mode, or prompts off), so a test that kept one would see every question go unasked
+QUIET = ("LLM_HARNESS_NO_PROMPT", "LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "LLM_HARNESS_DESK_APPROVED")
+
+
+# Comment (constraint): a session's first run at a terminal asks for the chat's URL before anything else (n skips it), and every run at a terminal ends offering to copy its output (x skips it); questions that may come on any run are answered without counting toward the ones a check expects
+STANDING = (("needs its URL", "n"), ("to copy this output to the clipboard", "x"))
+
+
+def terminal_env(base):
+    return {k: v for k, v in base.items() if k not in QUIET}
+
+
+def run_answering(cmd, data, answers, env, timeout=180, standing=STANDING):
+    """Run cmd with data on stdin at a pseudo-terminal; answers is a list of (text the question shows, reply typed then). Returns (exit code, output with \\r and colours removed, how many answers were typed)."""
+    import fcntl
+    import pty
+    import select
+    import termios
+    master, slave = pty.openpty()
+
+    def own_terminal():
+        # Comment (constraint): the harness reads its answer from /dev/tty, which opens only in a process whose controlling terminal is this pty; start_new_session makes the new session, and this claims the pty for it
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=slave, stderr=slave, env=terminal_env(env), start_new_session=True, preexec_fn=own_terminal, pass_fds=(slave,))
+    os.close(slave)
+    p.stdin.write(data)
+    p.stdin.close()
+    text, seen, given, end = "", 0, 0, time.time() + timeout
+    pending = list(answers)
+    while time.time() < end:
+        ready = select.select([master], [], [], 0.1)[0]
+        if ready:
+            try:
+                chunk = os.read(master, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            text += ANSI.sub("", chunk.decode("utf-8", "replace")).replace("\r", "")
+            continue
+        hit = next((reply for ask, reply in standing if ask in text[seen:]), None)
+        if hit is not None:
+            seen = len(text)
+            os.write(master, hit.encode("utf-8") + b"\r")
+        elif pending and pending[0][0] in text[seen:]:
+            # Comment (order): the harness empties the terminal's input just before it prints its question, so a reply typed before the question shows is thrown away
+            seen = len(text)
+            os.write(master, pending.pop(0)[1].encode("utf-8") + b"\r")
+            given += 1
+        elif p.poll() is not None:
+            break
+    if p.poll() is None:
+        p.kill()
+    p.wait()
+    os.close(master)
+    return p.returncode, text, given
