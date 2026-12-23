@@ -17,7 +17,8 @@ def check(name, ok, out=""):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-attnor-ws-")
-    nor = tempfile.mkdtemp(prefix="harness-attnor-nor-")
+    # Comment (constraint): the escape check looks for x.txt in the attached folder's parent, so that parent is a folder of this run's own; the shared temp folder may hold an x.txt from another suite (cli-redesign, PM-254)
+    nor = tempfile.mkdtemp(prefix="harness-attnor-nor-", dir=tempfile.mkdtemp(prefix="harness-attnor-parent-"))
     peers = tempfile.mkdtemp(prefix="harness-attnor-peers-")
     with open(os.path.join(nor, "a.txt"), "w", encoding="utf-8") as f:
         f.write("one\ntwo\n")

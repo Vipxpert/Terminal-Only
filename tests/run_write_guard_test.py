@@ -42,8 +42,9 @@ cases = [
 ]
 for cmd, want in cases:
     # Comment: each command runs in an empty project of its own, so an allowed one finds nothing to act on and a refused one leaves nothing behind
+    # Comment (constraint): an allowed command really runs, so its temp output goes to a temp folder of its own, never straight into the shared one, where another suite looks for such files (cli-redesign, PM-254)
     ws = tempfile.mkdtemp(prefix="run-write-ws-")
-    out = run(ws, ("@RUN %s\n" % cmd).encode("utf-8"))
+    out = run(ws, ("@RUN %s\n" % cmd.replace("/tmp/", tempfile.mkdtemp(prefix="run-write-tmp-") + "/")).encode("utf-8"))
     if want:
         ok = ("%s (%s)" % (REFUSAL, ", ".join(want))) in out and not any(os.path.exists(os.path.join(ws, p)) for p in want)
     else:
