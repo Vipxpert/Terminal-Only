@@ -39,7 +39,8 @@ def main():
     check("@MESSAGE assigns a stable M-### ID", bool(mid) and "[SENT] message [%s] to beta: please review" % mid in sent, sent)
 
     deliv = run(ws, "beta", CHAT, "@LIST_DIR /")
-    check("recipient sees [M-###] message and marks it delivered", ("[%s] message from alpha: please review" % mid) in deliv, deliv)
+    # Comment (decision): the engine tags each incoming message with what it asks of the reader (README, Messages); a '| wait none' message is '[FYI -- @MSG_ACK only]', which harness.py, frozen before the tag, leaves out
+    check("recipient sees [M-###] message and marks it delivered", re.search(r"\[%s\] (\[FYI -- @MSG_ACK only\] )?message from alpha: please review" % re.escape(mid), deliv) is not None, deliv)
 
     ack = run(ws, "beta", CHAT, "@MSG_ACK %s | accept | on it" % mid)
     check("@MSG_ACK transitions state to accepted with note", "[MSG_ACK] %s -> accepted (by beta): on it" % mid in ack, ack)
