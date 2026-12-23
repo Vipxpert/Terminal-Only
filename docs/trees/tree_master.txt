@@ -906,7 +906,7 @@
                             ├── compacted_cli() (L381-L438)
                             └── tests() (L441-L458)
                                 └── glossary_bits() (L445-L457)
-                        └── opsexpand.rs
+                        ├── opsexpand.rs
                             ├── prune_emptied_parents() (L16-L46)
                             ├── report_pruned() (L48-L67)
                             ├── walk() (L70-L94)
@@ -936,6 +936,29 @@
                             ├── _foot_goal_missing() (L507-L509)
                             └── tests() (L512-L538)
                                 └── ops_bits() (L516-L537)
+                        └── review.rs
+                            ├── tail300() (L15-L19)
+                            ├── sha7() (L21-L23)
+                            ├── checkpoint_start() (L26-L62)
+                            ├── checkpoint_highlight() (L65-L93)
+                            ├── trust_old_branches() (L96-L111)
+                            ├── trust_old_act() (L114-L145)
+                            ├── trust_live() (L147-L149)
+                            ├── checkpoint_review() (L152-L274)
+                            ├── review_busy_path() (L276-L278)
+                            ├── KeepAndTrustHook() (L281-L281)
+                            ├── keep_and_trust() (L286-L311)
+                                ├── -> ClearMark (L288-L288)
+                                └── Drop() (L289-L297)
+                                    └── drop() (L290-L296)
+                            ├── mark_runs() (L316-L318)
+                            ├── names_branch() (L320-L322)
+                            ├── merge_wait() (L326-L335)
+                            ├── unreviewed_for() (L338-L349)
+                            ├── review_wait() (L353-L387)
+                            ├── keep_and_trust_now() (L390-L424)
+                            └── tests() (L427-L436)
+                                └── review_bits() (L431-L435)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -1548,7 +1571,7 @@
                         └── git() (L40-L43)
                     ├── read() (L46-L48)
                     └── trust_is_back_while_the_kept_commit_installs() (L51-L96)
-                └── team_moves_machine.rs
+                ├── team_moves_machine.rs
                     ├── -> Pc (L12-L16)
                     ├── Pc() (L18-L41)
                         ├── engine() (L19-L28)
@@ -1558,6 +1581,12 @@
                     ├── load() (L48-L50)
                     ├── save() (L52-L55)
                     └── a_team_goes_home_through_git() (L58-L140)
+                └── merge_waits_for_review.rs
+                    ├── git() (L13-L16)
+                    ├── start() (L18-L28)
+                    ├── end() (L30-L33)
+                    ├── save() (L35-L37)
+                    └── a_merge_says_what_it_brought_and_waits_for_the_keep() (L40-L76)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
