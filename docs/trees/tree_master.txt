@@ -1781,10 +1781,11 @@
                         ├── suite_ports_desk() (L15-L15)
                         ├── suite_ports_sandbox() (L17-L17)
                         ├── suite_ports_sessions() (L19-L19)
+                        ├── suite_ports_short() (L21-L21)
                         ├── suite_ports_skills() (L21-L21)
                         ├── run_engine() (L32-L42)
                         └── register_footer_rules() (L39-L51)
-                    └── common.rs
+                    ├── common.rs
                         ├── py_float() (L15-L36)
                         ├── py_str() (L38-L59)
                         ├── py_json() (L61-L121)
@@ -1838,6 +1839,19 @@
                         ├── set_tee() (L920-L922)
                         └── print_layer_tests() (L925-L947)
                             └── capture_and_tee() (L930-L946)
+                    └── suite_ports_short.rs
+                        ├── -> Place (L21-L25)
+                        ├── Place() (L27-L41)
+                            └── new() (L28-L40)
+                        ├── put() (L43-L48)
+                        ├── Drop() (L50-L60)
+                            └── drop() (L51-L59)
+                        ├── git() (L62-L66)
+                        ├── real() (L68-L70)
+                        ├── desk_front() (L74-L80)
+                        ├── user_runs_room() (L84-L102)
+                        ├── worktree_gitfile() (L106-L134)
+                        └── friction_1215() (L138-L169)
             └── /tests
                 ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)
