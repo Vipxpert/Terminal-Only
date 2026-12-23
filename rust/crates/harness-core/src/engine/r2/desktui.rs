@@ -132,28 +132,34 @@ fn byte_char(b: u8) -> Option<char> {
     (b < 0x80).then_some(b as char)
 }
 
+/// The character after first in one console key, or None when none comes within wait seconds; ready and read are _kbhit and _getwch.
+// Comment (constraint): an arrow or function key comes as two characters, \0 or \u{e0} and a code, and the C runtime keeps the code for the next _getwch where _kbhit does not see it; asking _kbhit first lost the code, which then came back as a letter of its own: Up as H, Down as P, which is a desk key that keeps and pushes (owner, 2026-12-23)
+// Comment (decision): a typed U+00E0 looks the same as the prefix, so it waits for the next key and takes it along; that loses a key at worst and never makes one up
+pub fn next_of_key(first: char, wait: f64, ready: &mut dyn FnMut() -> bool, read: &mut dyn FnMut() -> char) -> Option<char> {
+    if !matches!(first, '\0' | '\u{e0}') {
+        let stop = now() + wait;
+        while !ready() {
+            if now() >= stop {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    Some(read())
+}
+
 /// One key for the desk within timeout seconds (desk_key_decode), or None.
 pub fn desk_read_key(timeout: f64, raw: bool) -> Option<String> {
     #[cfg(windows)]
     {
         let end = now() + timeout;
         let getwch = || char::from_u32(unsafe { win::_getwch() } as u32).unwrap_or('\u{fffd}');
-        let mut nxt = |wait: f64| -> Option<char> {
-            let stop = now() + wait;
-            while unsafe { win::_kbhit() } == 0 {
-                if now() >= stop {
-                    return None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            Some(getwch())
-        };
         // Comment (constraint): the console is asked at least once, so a timeout of 0 reads a key that is already waiting (the desk takes queued scroll keys together)
         // Comment (decision): ssh.exe on Windows can leave ENABLE_VIRTUAL_TERMINAL_INPUT on CONIN$, turning arrow keys into ESC[A instead of 0xE0 pairs (2026-12-11); VT sequences are read here too, whole (desk_key_assemble)
         loop {
             if unsafe { win::_kbhit() } != 0 {
                 let first = getwch();
-                let seq = desk_key_assemble(first, &mut nxt);
+                let seq = desk_key_assemble(first, &mut |wait| next_of_key(first, wait, &mut || unsafe { win::_kbhit() } != 0, &mut || getwch()));
                 let key = desk_key_decode(&seq);
                 desk_note_raw(&seq, key.as_deref(), None);
                 return key.or_else(|| raw.then(|| "any".to_string()));
