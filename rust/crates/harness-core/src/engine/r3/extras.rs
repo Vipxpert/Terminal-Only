@@ -336,8 +336,16 @@ pub fn path_disk_free(path: &str) -> Option<f64> {
     }
 }
 
+/// Tests: the free bytes the system drive is said to have.
+#[cfg(test)]
+pub static TEST_DISK_FREE: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+
 /// Free bytes on the system drive, where Docker Desktop installs and its installer unpacks; None when it cannot be read.
 pub fn docker_disk_free() -> Option<f64> {
+    #[cfg(test)]
+    if let Some(free) = *TEST_DISK_FREE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return Some(free);
+    }
     #[cfg(windows)]
     {
         let root = format!("{}\\", env("SystemDrive").filter(|v| !v.is_empty()).unwrap_or_else(|| "C:".into()));
