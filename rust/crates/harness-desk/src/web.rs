@@ -2149,19 +2149,17 @@ fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Valu
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
     let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
     let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    // Comment (decision): owner N046: a proposal leaves the page once it is answered, withdrawn or anything else but open, or has no members left
     let Some(props) = doc.get("proposals").and_then(|p| p.as_object()) else {
-        return serde_json::from_value(doc).ok();
+        return serde_json::from_value::<TeamProposal>(doc).ok().filter(|p| p.status == "pending" && !p.members.is_empty());
     };
     let at = |p: &serde_json::Value| p["updated_at"].as_f64().or(p["created_at"].as_f64()).unwrap_or(0.0);
-    let open = |p: &serde_json::Value| p["status"] == "proposed";
     let mut p = props
         .values()
-        .filter(|p| p["mode"] == "team")
-        .max_by(|a, b| open(a).cmp(&open(b)).then(at(a).total_cmp(&at(b))))?
+        .filter(|p| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .max_by(|a, b| at(a).total_cmp(&at(b)))?
         .clone();
-    if open(&p) {
-        p["status"] = "pending".into();
-    }
+    p["status"] = "pending".into();
     p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
     if p.get("note").is_none() {
         p["note"] = p["request"].as_str().unwrap_or("").into();
@@ -2250,6 +2248,14 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
                 .as_ref()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+        }
+        // Comment (invariant): owner N050: a member's prefetch runs in its new chat's first script, so a save keeps only what the engine's @PREFETCH filter calls read-only
+        if let Some(pf) = m.extra.get_mut("prefetch") {
+            let lines: Vec<String> = pf.as_array().map(|a| a.iter().filter_map(|l| l.as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+            if let Some(bad) = lines.iter().find(|l| !harness_core::engine::r3::prefetch::is_readonly_prefetch_line(l)) {
+                return Err(format!("{}: '{bad}' is not a read-only @PREFETCH line (@PROBE, @GREP, @FIND, @LIST_DIR, @XREF, @KB, @GIT_STATUS)", m.name));
+            }
+            *pf = serde_json::json!(lines);
         }
     }
     prop.members.retain(|m| !m.name.is_empty());
@@ -2767,6 +2773,15 @@ mod spa_source_tests {
         assert!(home.contains(" waiting for you: show next") && home.contains("data-act=\"wait-open\""));
         assert!(!EMBEDDED_SPA.contains("act==='wait-approve'") && !EMBEDDED_SPA.contains("PEEK"));
         assert!(EMBEDDED_SPA.contains("showCard(sn)") && spa_fn("showCard").contains("CH_FOUND=id") && spa_fn("showNextWait").contains("showCard(id)"));
+    }
+
+    #[test]
+    fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
+        assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
+        assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
+        assert!(EMBEDDED_SPA.contains("' (as proposed)</option>'"), "a reuse chat that is not idle now still shows as the member's own");
+        assert!(EMBEDDED_SPA.contains("id=\"tmPrefetch\"") && EMBEDDED_SPA.contains("prefetch:(document.getElementById('tmPrefetch').value||'')"));
+        assert!(EMBEDDED_SPA.contains("<summary class=\"g-flag\">Prefetch: '"), "a proposed member's prefetch opens on its card");
     }
 }
 
@@ -6295,6 +6310,28 @@ mod tests {
         let t1 = &rec["proposals"]["t1"];
         assert_eq!((&t1["status"], &t1["reason"], &t1["members"][0]["paths"][0]), (&"approved".into(), &"two areas".into(), &"src/a.rs".into()));
         assert!(t1["updated_at"].as_f64().unwrap() > 9.5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_open_proposal_with_members_shows_and_its_prefetch_stays_read_only() {
+        let dir = std::env::temp_dir().join(format!("web_team_gone_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        let chat = |status: &str, members: serde_json::Value| serde_json::json!({"proposals": {"t1": {"id": "t1", "leader": "lead", "mode": "team", "status": status, "members": members, "created_at": 1.0}}});
+        let one = serde_json::json!([{"name": "w1", "mode": "reuse", "role": "page developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"], "reuse_session": "w1", "prefetch": ["@PROBE /src/a.rs | Lines | 1-40"]}]);
+        for (status, members) in [("approved", one.clone()), ("rejected", one.clone()), ("withdrawn", one.clone()), ("proposed", serde_json::json!([]))] {
+            fs::write(team_proposal_path(&dir), chat(status, members).to_string()).unwrap();
+            assert!(load_team_proposal(&dir).is_none(), "a {status} proposal leaves the page");
+        }
+        fs::write(team_proposal_path(&dir), chat("proposed", one).to_string()).unwrap();
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!((p.members[0].role.as_str(), p.members[0].reuse_session.as_deref()), ("page developer", Some("w1")), "the form gets the member's own role and chat");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  ", "@RUN rm -rf src"]));
+        assert!(save_team_proposal(&dir, p.clone()).unwrap_err().contains("@RUN rm -rf src"), "a line that is not read-only is refused");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  "]));
+        save_team_proposal(&dir, p).unwrap();
+        assert_eq!(load_team_proposal(&dir).unwrap().members[0].extra["prefetch"], serde_json::json!(["@GREP nodesList | in src/**"]));
         let _ = fs::remove_dir_all(&dir);
     }
 
