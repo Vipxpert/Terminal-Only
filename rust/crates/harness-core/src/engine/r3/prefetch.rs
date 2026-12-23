@@ -2,7 +2,13 @@
 //! @PREFETCH: read-only lines a chat attaches to a @SPLIT or @UNCLAIM. They wait on that session's record and join the first script of the chat that claims it. A block for a session already running goes to passreads.
 
 use crate::engine::r1::payload::parse_payload;
-use crate::script::is_readonly_prefetch_line;
+
+/// Whether a line may stand in a @PREFETCH: it only reads.
+pub fn is_readonly_prefetch_line(line: &str) -> bool {
+    let t = line.trim();
+    t == "@GIT_STATUS" || ["@PROBE ", "@GREP ", "@FIND ", "@LIST_DIR ", "@LIST_RECURSIVE ", "@XREF ", "@KB ", "@TREE check"].iter().any(|d| t.starts_with(d))
+}
+
 use serde_json::{json, Value};
 use std::sync::Mutex;
 

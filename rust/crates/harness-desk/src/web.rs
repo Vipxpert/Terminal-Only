@@ -4179,7 +4179,7 @@ fn answer_desk(workspace: &Path, req: &DeskAnswerRequest) -> Result<serde_json::
     if !valid_id(&req.id) {
         return Err("invalid id".into());
     }
-    // Comment: requests queued by the native runner are plain files the engine's desk does not know
+    // Comment: requests queued by the page or by its own trust command are plain files the engine's desk does not know
     if queue_dir(workspace).join(format!("{}.json", req.id)).is_file() {
         return match req.key.as_str() {
             "y" => approve_desk_item(workspace, &req.id, None, None).map(|(exit, output)| serde_json::json!({"state": "ran", "exit": exit, "output": output})).map_err(|(_, e)| e),
@@ -4204,7 +4204,6 @@ fn send_result(stream: &mut TcpStream, res: Result<serde_json::Value, String>) {
 const DESK_RUN_LIMIT: Duration = Duration::from_secs(1200);
 
 /// The engine, started as the user for a chat's request they answered with yes.
-// Comment (invariant): the chat wrote its script for the engine; the --native runner knows only some directives and has no Windows shell, so an approved install ended with 'cmd.exe: not found' (2026-12-22)
 fn desk_engine(workspace: &Path, session: &str, id: &str) -> Result<Command, String> {
     let bin = locate_rust_harness_bin(workspace).ok_or("the llm_harness program was not found (build it with rust/build.cmd or set LLM_HARNESS_BIN)")?;
     let engine = bin.with_file_name(if cfg!(windows) { "llm_harness_engine.exe" } else { "llm_harness_engine" });

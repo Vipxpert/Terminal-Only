@@ -6,11 +6,9 @@
 //! management, trust checkpoints, and zero-Python host agent hooks natively in Rust.
 
 mod menu;
-mod native;
 mod select;
 
 use harness_core::engine::r4b::merges::merge_tokens_text;
-use harness_core::script::parse_script;
 use harness_core::VERSION;
 use std::env;
 use std::fs;
@@ -32,6 +30,12 @@ fn open_menu(ws: &std::path::Path) -> ExitCode {
     }
 }
 
+/// Run the engine in this process, with the script (if any) on stdin.
+fn engine(words: &[String]) -> ExitCode {
+    *harness_core::engine::r2::pyutil::SYS_ARGV.lock().unwrap() = Some(env::args().take(1).chain(words.iter().cloned()).collect());
+    ExitCode::from(harness_core::engine::run_engine().clamp(0, 255) as u8)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
 
@@ -43,8 +47,7 @@ fn main() -> ExitCode {
     // Comment (decision): the web page runs the engine's commands in a process of their own; this entry lets the one installed program do it, since a self-update may not have placed llm_harness_engine beside it
     if args.first().is_some_and(|a| a == "--engine") {
         // Comment (constraint): the engine refuses an option it does not know, and with a script on stdin --engine is the only one left
-        *harness_core::engine::r2::pyutil::SYS_ARGV.lock().unwrap() = Some(env::args().take(1).chain(args.iter().skip(1).cloned()).collect());
-        return ExitCode::from(harness_core::engine::run_engine().clamp(0, 255) as u8);
+        return engine(&args[1..]);
     }
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -70,13 +73,12 @@ fn main() -> ExitCode {
         println!("  --new-turn [<event>] [--last-only] Advance host prompt turn counter");
         println!("  --kb <query>                       Search shared knowledge/*.txt");
         println!("  --check-tree [path]                Check docs/trees/tree_master.txt");
-        println!("  --native                           Execute @SCRIPT payload on stdin in Rust");
-        println!("  --parse-check                      Parse a @SCRIPT payload on stdin and print summary");
         println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
         println!("  --release-asset                    Print GitHub Release binary filename for this OS/arch");
         println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Self-update binary");
         println!("  --version                          Print harness version");
-        println!("Piping stdin without flags (or with --workspace <dir>) executes @SCRIPT payloads natively in Rust.");
+        println!("  --engine [options]                 Run the harness engine: a script on stdin, or one of its options");
+        println!("A script piped in without options (or with --workspace <dir>) runs on that same engine.");
         return ExitCode::SUCCESS;
     }
 
@@ -856,34 +858,6 @@ fn main() -> ExitCode {
         }
     }
 
-    if args.iter().any(|a| a == "--native") {
-        let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let mut i = 0;
-        while i < args.len() {
-            if args[i] == "--workspace" && i + 1 < args.len() {
-                ws = PathBuf::from(&args[i + 1]);
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        let mut buf = String::new();
-        if let Err(e) = io::stdin().read_to_string(&mut buf) {
-            eprintln!("llm_harness: stdin read error: {e}");
-            return ExitCode::from(1);
-        }
-        match native::execute_native(&buf, &ws) {
-            Ok(out) => {
-                print!("{out}");
-                return ExitCode::SUCCESS;
-            }
-            Err(e) => {
-                eprintln!("NATIVE ERROR: {e}");
-                return ExitCode::from(1);
-            }
-        }
-    }
-
     if args.iter().any(|a| a == "--team") {
         let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut sub = "show".to_string();
@@ -996,31 +970,7 @@ fn main() -> ExitCode {
         }
     }
 
-    if args.len() == 1 && args[0] == "--parse-check" {
-        let mut buf = String::new();
-        if let Err(e) = io::stdin().read_to_string(&mut buf) {
-            eprintln!("llm_harness: stdin read error: {e}");
-            return ExitCode::from(1);
-        }
-        match parse_script(&buf) {
-            Ok(script) => {
-                let title = script
-                    .header
-                    .as_ref()
-                    .map(|h| format!("[{}: {}]", h.action_letters, h.title))
-                    .unwrap_or_else(|| "(no header)".to_string());
-                println!("OK {title} ({} directive(s))", script.directives.len());
-                return ExitCode::SUCCESS;
-            }
-            Err(e) => {
-                eprintln!("PARSE ERROR: {e}");
-                return ExitCode::from(1);
-            }
-        }
-    }
-
-    // Bare call or `--workspace <dir>` alone: open native Rust menu on an interactive TTY,
-    // or execute the piped @SCRIPT payload directly in Rust when stdin is piped.
+    // No option, or only --workspace <dir>: the menu at a terminal, the engine for a piped script.
     let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut unknown: Vec<String> = Vec::new();
     let mut i = 0;
@@ -1048,22 +998,10 @@ fn main() -> ExitCode {
         return open_menu(&ws);
     }
 
-    let mut buf = String::new();
-    if let Err(e) = io::stdin().read_to_string(&mut buf) {
-        eprintln!("llm_harness: stdin read error: {e}");
+    // Comment (constraint): the engine answers --workspace without another option with its card and never reads stdin, so the folder is entered instead; the script's own @WORKSPACE still wins
+    if let Err(e) = env::set_current_dir(&ws) {
+        eprintln!("llm_harness: {}: {e}", ws.display());
         return ExitCode::from(1);
     }
-    if buf.trim().is_empty() {
-        return ExitCode::SUCCESS;
-    }
-    match native::execute_native(&buf, &ws) {
-        Ok(out) => {
-            print!("{out}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("NATIVE ERROR: {e}");
-            ExitCode::from(1)
-        }
-    }
+    engine(&[])
 }

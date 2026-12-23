@@ -3,7 +3,6 @@
 
 pub mod engine;
 pub mod hunk;
-pub mod script;
 pub mod session;
 pub mod state;
 pub mod storage;

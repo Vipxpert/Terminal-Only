@@ -29,7 +29,8 @@ pub fn check_waiting(me: &str, ack: bool) -> Result<(), String> {
         for w in vget(&rec, "waiting").as_array().cloned().unwrap_or_default() {
             let sc = vget(vget(&reg, &vstr(vget(&w, "owner"))), "scope").clone();
             let wp = vstr(vget(&w, "path"));
-            let held = truthy(&sc) && !granted(Some(me), &literal_base(&scope_item(&wp).0)) && !scope_overlap(&[wp.clone()], &strs(vget(&sc, "paths"))).is_empty();
+            // Comment (invariant): a file blocked by uncommitted changes may lie outside its holder's scope, so the scope alone would call it free at once
+            let held = truthy(vget(&w, "dirty")) && foreign_uncommitted(&wp).contains(&vstr(vget(&w, "owner"))) || !truthy(vget(&w, "dirty")) && truthy(&sc) && !granted(Some(me), &literal_base(&scope_item(&wp).0)) && !scope_overlap(&[wp.clone()], &strs(vget(&sc, "paths"))).is_empty();
             if held { still.push(w) } else { newly.push(w) }
         }
         let before = rec.get("freed").cloned().unwrap_or(json!([]));
@@ -220,6 +221,7 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
             if !others.is_empty() {
                 let who = others.join(", ");
                 if warned.insert(rel.clone()) {
+                    note_uncommitted(sess.as_deref().unwrap_or(""), &others.iter().map(|o| (rel.clone(), o.clone())).collect::<Vec<_>>());
                     println!("  [SHARED FILE] /{rel} holds uncommitted changes from session {who}: editing it in the same checkout deadlocks commits (use @GIT_WORKTREE add <branch> for parallel work, or wait until they commit, hand it over, or the user runs --release).");
                 }
                 p["ops"][i]["blocked"] = json!(format!("holds uncommitted changes from session {who}: editing it in the same checkout deadlocks commits; use @GIT_WORKTREE add <branch> for parallel work, or wait until they commit, hand it over, or the user runs --release"));

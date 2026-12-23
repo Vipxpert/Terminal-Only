@@ -2,7 +2,6 @@
 //! The terminal menu (`--menu`, `--launch`, or no arguments at a terminal): one arrow-key menu over the action list
 //! it shares with the web page (harness-desk `actions.rs`).
 
-use crate::native::execute_native;
 use crate::select::{Key, Pick, Row, Ui};
 use harness_core::engine;
 use harness_core::VERSION;
@@ -11,6 +10,7 @@ use harness_desk::updater::{default_install_bin_path, run_self_update};
 use harness_desk::web::{self, UiState};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const ROLES: &[(&str, &str)] = &[
     ("worker+advisor", "Does the work and answers for its design. The usual choice."),
@@ -771,9 +771,17 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
         if buf.trim().is_empty() {
             return;
         }
-        match execute_native(&buf, &self.ws) {
-            Ok(res) => self.ui.say(&res),
-            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        // Comment (constraint): the engine reads its script from stdin, which here is the menu's own, and keeps one run in its globals, so the script gets a process of its own
+        let run = std::env::current_exe()
+            .and_then(|exe| Command::new(exe).arg("--engine").current_dir(&self.ws).stdin(Stdio::piped()).spawn())
+            .and_then(|mut c| {
+                if let Some(mut i) = c.stdin.take() {
+                    i.write_all(buf.as_bytes())?;
+                }
+                c.wait()
+            });
+        if let Err(e) = run {
+            self.ui.say(&format!("  Not done: {e}"));
         }
     }
 }

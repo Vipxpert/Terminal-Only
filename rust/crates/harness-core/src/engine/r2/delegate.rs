@@ -192,7 +192,7 @@ pub fn rust_program(harness: &str) -> Option<String> {
 }
 
 /// What follows the pipe in a chat's harness call: the installed Rust program with --engine, else python and harness.py.
-// Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is required, since a script piped into it without that word reaches its separate native runner, with its own messages, verdicts and history
+// Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is part of it, since the host guards accept that one form
 pub fn harness_runner(harness: &str) -> String {
     match rust_program(harness) {
         Some(exe) => format!("& '{exe}' --engine"),

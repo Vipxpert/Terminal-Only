@@ -159,6 +159,8 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             }
         }
         if !foreign.is_empty() {
+            let items: Vec<(String, String)> = foreign.iter().flat_map(|(rel, who)| who.iter().map(move |o| (rel.clone(), o.clone()))).collect();
+            crate::engine::r2::scopechange::note_uncommitted(cs.as_deref().unwrap_or(""), &items);
             print(&format!("  [COMMIT REFUSED] these paths hold uncommitted changes from other active sessions, and committing them would take that work along: {} (they commit theirs, hand it over, or the user runs --release). Nothing was committed.", foreign_text(&foreign)));
             return false;
         }

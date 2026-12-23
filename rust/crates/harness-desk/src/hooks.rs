@@ -145,16 +145,16 @@ fn is_strict_harness_runner(runner: &str, powershell: bool) -> bool {
     }
     let norm = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
     let first = norm(&tokens[0]);
-    // Case 1: `python` / `python3` <path/to/harness.py> [--native]
+    // Case 1: `python` / `python3` <path/to/harness.py>
     if first == "python" || first == "python3" || first.ends_with("/python.exe") || first.ends_with("/python3") {
-        if call_op || (tokens.len() != 2 && !(tokens.len() == 3 && tokens[2] == "--native")) {
+        if call_op || tokens.len() != 2 {
             return false;
         }
         let script = norm(&tokens[1]);
         return is_safe_path_token(&tokens[1]) && (script == "harness.py" || script.ends_with("/harness.py"));
     }
     // Case 2: the installed Rust program `[& ]'<home>/.llm_harness/bin/llm_harness[.exe]' --engine` (the call operator in PowerShell, none in a POSIX heredoc)
-    // Comment (invariant): without --engine a piped script reaches the program's separate native runner, which keeps its own messages, verdicts and history, so a bare pipe into it is refused
+    // Comment (invariant): one accepted form keeps this guard and its look-alike tests simple, so a bare pipe into the program is refused although it reaches the same engine
     let installed = norm(&harness_core::engine::r2::delegate::program_path(&harness_core::engine::r2::delegate::installed_harness()));
     tokens.len() == 2 && tokens[1] == "--engine" && call_op == powershell && is_safe_path_token(&tokens[0]) && first == installed
 }
@@ -584,7 +584,7 @@ mod tests {
             format!("{pfx} @\"\n$(evil)\n\"@ | llm_harness.exe"),
             "llm_harness <<EOF\n$(evil)\nEOF".to_string(),
             "llm_harness <<'EOF'\n@PING\nEOF\nrm -rf /".to_string(),
-            // The Rust program without --engine reaches its separate native runner, so every look-alike of the one accepted form is refused.
+            // Every look-alike of the one accepted form is refused.
             format!("{pfx} @'\n@PING\n'@ | '{prog}'"),
             format!("{pfx} @'\n@PING\n'@ | & '{prog}'"),
             format!("{pfx} @'\n@PING\n'@ | & '{prog}' --native"),

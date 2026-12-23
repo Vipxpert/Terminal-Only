@@ -413,6 +413,19 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
 
 /// Remember work session me could not do because another session holds it, and (once per item) tell the holder; call inside state_lock.
 pub fn note_waiting(reg: &mut Value, me: &str, items: &[(String, String)], notify: bool) {
+    note_blocked(reg, me, items, notify, false)
+}
+
+/// The same for files that hold another session's uncommitted changes, whether or not its scope covers them: that session is told, and [UNBLOCKED] comes once it commits or hands them over. Takes the state lock itself.
+pub fn note_uncommitted(me: &str, items: &[(String, String)]) {
+    let Ok(_lock) = state_lock("note_uncommitted") else { return };
+    let sp = sessions_path();
+    let mut reg = load_json(Path::new(&sp), json!({}));
+    note_blocked(&mut reg, me, items, true, true);
+    let _ = save_json(Path::new(&sp), &reg);
+}
+
+fn note_blocked(reg: &mut Value, me: &str, items: &[(String, String)], notify: bool, dirty: bool) {
     reg.as_object_mut().unwrap().entry(me.to_string()).or_insert(json!({}));
     let mut have: HashSet<(String, String)> = vget(&reg[me], "waiting").as_array().map(|a| a.iter().map(|w| (vstr(vget(w, "path")), vstr(vget(w, "owner")))).collect()).unwrap_or_default();
     for (path, owner) in items {
@@ -422,7 +435,10 @@ pub fn note_waiting(reg: &mut Value, me: &str, items: &[(String, String)], notif
         have.insert((path.clone(), owner.clone()));
         // Comment (decision): runs0 is the session's script count when the item was first blocked, so the footer can tell how many scripts the user relayed past it without settling it (unsettled_clash_lines)
         let runs0 = reg[me].get("runs").cloned().unwrap_or(json!(0));
-        let entry = json!({"path": path, "owner": owner, "script": CURRENT_SCRIPT.lock().unwrap().clone(), "time": now(), "runs0": runs0});
+        let mut entry = json!({"path": path, "owner": owner, "script": CURRENT_SCRIPT.lock().unwrap().clone(), "time": now(), "runs0": runs0});
+        if dirty {
+            entry["dirty"] = json!(true);
+        }
         if reg[me].get("waiting").is_none() {
             reg[me]["waiting"] = json!([]);
         }
@@ -430,7 +446,8 @@ pub fn note_waiting(reg: &mut Value, me: &str, items: &[(String, String)], notif
             a.push(entry);
         }
         if notify && has(reg, owner) {
-            log_event(json!({"session": me, "kind": "message", "to": owner, "text": format!("session {me} is blocked by your scope on {path}{}: finish and release it, or hand it over (sent by the harness)", chat_link(me))}));
+            let why = if dirty { format!("your uncommitted changes in {path}{}: commit them, or hand them over", chat_link(me)) } else { format!("your scope on {path}{}: finish and release it, or hand it over", chat_link(me)) };
+            log_event(json!({"session": me, "kind": "message", "to": owner, "text": format!("session {me} is blocked by {why} (sent by the harness)")}));
         }
     }
 }

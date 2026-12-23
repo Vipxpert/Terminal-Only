@@ -276,7 +276,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 // Comment (decision): the leader's request (2026-12-22): the block's lines run later, for the chat that claims the split, never in the sending script, so they are only stored here, and only when every one is read-only
                 if i >= n {
                     warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} is missing @END_PREFETCH, so its prefetch was dropped and the lines after it did not run", at + 1));
-                } else if let Some(bad) = body.iter().find(|l| !crate::script::is_readonly_prefetch_line(l)) {
+                } else if let Some(bad) = body.iter().find(|l| !crate::engine::r3::prefetch::is_readonly_prefetch_line(l)) {
                     warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} holds a line that is not read-only ({bad}), so its prefetch was dropped (only @PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @GIT_STATUS, @KB and @TREE check)", at + 1));
                 } else {
                     push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": body}));
