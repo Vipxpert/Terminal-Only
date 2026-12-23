@@ -5283,7 +5283,9 @@ mod tests {
         assert_eq!(st.project_dir, harness_core::storage::NEW_DIR);
         assert_eq!(st.goal, "Goal in the new folder");
         let old_only = dir.join("old");
+        // Comment (constraint): with the move on, an old folder counts only when it holds what the harness writes (storage::is_ours)
         fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
+        fs::write(old_only.join(".llm_harness/notes.md"), "<!-- llm_harness_notes_next_id: 2 -->\n - [N001] x\n").unwrap();
         assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -5535,6 +5537,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".llm_harness")).unwrap();
         fs::write(dir.join(".llm_harness/goal.md"), "Ship Rust Web UI\n").unwrap();
+        fs::write(dir.join(".llm_harness/notes.md"), "<!-- llm_harness_notes_next_id: 2 -->\n - [N001] x\n").unwrap();
 
         let out_dir = dir.join("dist_ui");
         export_static_bundle(&dir, &out_dir).unwrap();
@@ -6152,7 +6155,7 @@ mod tests {
             &format!("POST /api/settings HTTP/1.1\r\nHost: localhost\r\nX-Harness-Token: tok-mcli\r\nContent-Length: {}\r\n\r\n{b_set}", b_set.len()),
         );
         assert!(r_set.starts_with("HTTP/1.1 200") && r_set.contains("\"steward\":true"), "got: {r_set}");
-        let gp_doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(".llm_harness/git.json")).unwrap()).unwrap();
+        let gp_doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(harness_core::storage::project_dir_name(&dir)).join("git.json")).unwrap()).unwrap();
         assert_eq!(gp_doc["version"], serde_json::json!(1));
         assert_eq!(gp_doc["work_mode"], serde_json::json!("solo"));
         assert!(!dir.join(".git/llm_harness/solo.json").exists(), "solo.json mirror must not be written");
@@ -6247,9 +6250,14 @@ mod tests {
 
         let st = init_workspace_project(&dir.to_string_lossy(), Some("Build cleanly"), false)
             .expect("init workspace");
-        assert!(dir.join(".llm_harness").join("git.json").is_file());
+        assert!(dir.join(harness_core::storage::project_dir_name(&dir)).join("git.json").is_file());
         assert_eq!(st.goal.trim(), "Build cleanly");
         assert!(dir.join(".llm_harness").join("foreign.yaml").is_file());
+        // Comment (invariant): with the move on, a foreign .llm_harness is never written to: the project gets .terminal-only beside it
+        if harness_core::storage::MOVE_ON {
+            assert!(!dir.join(".llm_harness").join("git.json").exists());
+            assert_eq!(harness_core::storage::project_dir_name(&dir), harness_core::storage::NEW_DIR);
+        }
         assert_eq!(st.workspace, dir.to_string_lossy().to_string());
 
         let _ = fs::remove_dir_all(&dir);

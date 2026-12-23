@@ -11,8 +11,8 @@ pub const NEW_DIR: &str = ".terminal-only";
 /// Both names, for guards and filters: neither is ever a place for a chat's own edits.
 pub const MEMORY_DIRS: [&str; 2] = [NEW_DIR, OLD_DIR];
 /// Whether projects are moved to the new name.
-// Comment (invariant): false until the menu, the page, the hooks, the guards and the tests all ask project_dir_name; a folder moved before that is a project whose notes the rest of the program cannot find
-pub const MOVE_ON: bool = false;
+// Comment (invariant): on only once the menu, the page, the hooks, the guards and the tests all ask project_dir_name (or accept both names); a folder moved before that is a project whose notes the rest of the program cannot find
+pub const MOVE_ON: bool = true;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moved {
