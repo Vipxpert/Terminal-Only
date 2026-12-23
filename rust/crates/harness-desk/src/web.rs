@@ -248,7 +248,10 @@ pub struct UiState {
     pub messages: Vec<UiMessage>,
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
+    /// The open proposal the page shows: the one its 'N open: next' chose, else the newest.
     pub team_proposal: Option<TeamProposal>,
+    /// Every open proposal, newest first: id, leader, note, member count, and why it is outdated (null while it can be approved).
+    pub team_open: Vec<serde_json::Value>,
     /// The project's groups as the engine keeps them, each member with its checkout's folder name.
     pub groups: Vec<serde_json::Value>,
     /// The card positions the user set by hand on this machine.
@@ -2036,7 +2039,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let desk_done = load_desk_done(workspace);
     let notes = load_notes(workspace);
     let settings = load_ui_settings(workspace);
-    let team_proposal = load_team_proposal(workspace);
+    let (team_proposal, team_open) = page_team(workspace);
     let team_positions = match team_proposal.as_ref().filter(|tp| tp.status == "pending" && !tp.members.is_empty()) {
         Some(tp) => {
             let (gh, gv, slots) = layout_with_team_preview(&mut sessions, tp);
@@ -2105,6 +2108,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        team_open,
         groups: load_groups(workspace),
         page_layout,
         page_restored,
@@ -2145,31 +2149,83 @@ fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Valu
     }
 }
 
-/// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
+/// Load the newest open proposal of the shared `.git/llm_harness/team.json` (if present and valid).
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
-    let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
-    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    load_team_proposals(workspace).into_iter().next()
+}
+
+/// Every open proposal of the shared `.git/llm_harness/team.json`, newest first, in the page's form.
+pub fn load_team_proposals(workspace: &Path) -> Vec<TeamProposal> {
+    let Some(doc) = fs::read_to_string(team_proposal_path(workspace)).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) else {
+        return Vec::new();
+    };
     // Comment (decision): owner N046: a proposal leaves the page once it is answered, withdrawn or anything else but open, or has no members left
     let Some(props) = doc.get("proposals").and_then(|p| p.as_object()) else {
-        return serde_json::from_value::<TeamProposal>(doc).ok().filter(|p| p.status == "pending" && !p.members.is_empty());
+        return serde_json::from_value::<TeamProposal>(doc).ok().filter(|p| p.status == "pending" && !p.members.is_empty()).into_iter().collect();
     };
     let at = |p: &serde_json::Value| p["updated_at"].as_f64().or(p["created_at"].as_f64()).unwrap_or(0.0);
-    let mut p = props
-        .values()
-        .filter(|p| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
-        .max_by(|a, b| at(a).total_cmp(&at(b)))?
-        .clone();
-    p["status"] = "pending".into();
-    p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
-    if p.get("note").is_none() {
-        p["note"] = p["request"].as_str().unwrap_or("").into();
+    let mut open: Vec<(&String, &serde_json::Value)> = props
+        .iter()
+        .filter(|(_, p)| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .collect();
+    open.sort_by(|a, b| at(b.1).total_cmp(&at(a.1)));
+    open.into_iter()
+        .filter_map(|(id, p)| {
+            let mut p = p.clone();
+            p["id"] = id.as_str().into();
+            p["status"] = "pending".into();
+            p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
+            if p.get("note").is_none() {
+                p["note"] = p["request"].as_str().unwrap_or("").into();
+            }
+            for m in p["members"].as_array_mut().into_iter().flatten() {
+                if m.get("files").is_none() && m["paths"].is_array() {
+                    m["files"] = m["paths"].clone();
+                }
+            }
+            serde_json::from_value(p).ok()
+        })
+        .collect()
+}
+
+/// Open proposal `id`, or the newest open one when no id is given; an id that is no longer open is refused, never swapped for another.
+fn open_team_proposal(workspace: &Path, id: Option<&str>) -> Result<TeamProposal, String> {
+    let open = load_team_proposals(workspace);
+    match id.filter(|i| !i.is_empty()) {
+        None => open.into_iter().next().ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string()),
+        Some(i) => open.into_iter().find(|p| p.id == i).ok_or_else(|| format!("team proposal '{i}' is no longer open: it was answered or withdrawn elsewhere")),
     }
-    for m in p["members"].as_array_mut().into_iter().flatten() {
-        if m.get("files").is_none() && m["paths"].is_array() {
-            m["files"] = m["paths"].clone();
+}
+
+/// Which open proposal the page shows, as its 'N open: next' last chose; the newest when none was chosen or that one is no longer open.
+static TEAM_SHOWN: std::sync::LazyLock<std::sync::Mutex<Option<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Keep the proposal a poll names ('team' query parameter) as the one the page shows.
+fn remember_team_shown(query: &str) {
+    if let Some(id) = query_param(query, "team").filter(|i| valid_id(i)) {
+        if let Ok(mut s) = TEAM_SHOWN.lock() {
+            *s = Some(id.to_string());
         }
     }
-    serde_json::from_value(p).ok()
+}
+
+/// The open proposal the page shows and every open one, newest first, as the page lists them, each marked by the engine when outdated.
+// Comment (constraint): only the engine knows the chats of every checkout, so the outdated mark comes from it, and it is asked only while a proposal is open
+fn page_team(workspace: &Path) -> (Option<TeamProposal>, Vec<serde_json::Value>) {
+    let open = load_team_proposals(workspace);
+    if open.is_empty() {
+        return (None, Vec::new());
+    }
+    let marks = desk_web(workspace, &["team"]).ok();
+    let mark = |id: &str| marks.as_ref().and_then(|v| v["proposals"].as_array()?.iter().find(|p| p["id"] == id)?["outdated"].as_str().map(String::from));
+    let shown = TEAM_SHOWN.lock().ok().and_then(|s| s.clone());
+    let mut tp = shown.and_then(|id| open.iter().find(|p| p.id == id)).unwrap_or(&open[0]).clone();
+    tp.extra.remove("outdated");
+    if let Some(why) = mark(&tp.id) {
+        tp.extra.insert("outdated".into(), why.into());
+    }
+    let list = open.iter().map(|p| serde_json::json!({"id": p.id, "leader": p.leader, "note": p.note, "members": p.members.len(), "outdated": mark(&p.id)})).collect();
+    (Some(tp), list)
 }
 
 /// team.json with prop put in the engine's form: every proposal under its id, "proposed" for a pending one, a member's files as "paths".
@@ -2209,6 +2265,14 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     }
     if prop.status.trim().is_empty() {
         prop.status = "pending".to_string();
+    }
+    // Comment (invariant): a save writes only an open proposal: one answered elsewhere stays answered, and a new one from the page (created_at 0) takes a free id rather than write over it
+    let rec: serde_json::Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if rec["proposals"].get(&prop.id).is_some_and(|p| p["status"] != "proposed") {
+        if prop.created_at != 0 {
+            return Err(format!("team proposal '{}' was already answered or withdrawn, so it is not saved", prop.id));
+        }
+        prop.id = (2..).map(|n| format!("team-{n}")).find(|k| rec["proposals"].get(k).is_none()).unwrap_or_default();
     }
     if prop.created_at == 0 {
         prop.created_at = SystemTime::now()
@@ -2404,8 +2468,17 @@ pub fn approve_team_proposal_with_launch(
     workspace: &Path,
     spawn_workers: bool,
 ) -> Result<(TeamProposal, Vec<String>), String> {
-    let mut prop = load_team_proposal(workspace)
-        .ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string())?;
+    approve_team_proposal_id(workspace, None, spawn_workers)
+}
+
+/// Approve open proposal `id` (the newest open one when None), as approve_team_proposal_with_launch does.
+// Comment (invariant): the page sends the id it shows, so with several open proposals the owner's approval never lands on another one
+pub fn approve_team_proposal_id(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Result<(TeamProposal, Vec<String>), String> {
+    let mut prop = open_team_proposal(workspace, id)?;
+    // Comment (invariant): the terminal's --team approve and the menu approve through here as well, so an outdated proposal is refused on every path, not only on the page
+    if let Ok(Some(why)) = team_outdated(workspace, &prop.id) {
+        return Err(format!("team proposal '{}' is outdated: {why}. Its leader proposes it again", prop.id));
+    }
     if prop.status != "pending" {
         return Err(format!("team proposal is already {}", prop.status));
     }
@@ -2542,8 +2615,12 @@ pub fn approve_team_proposal_with_launch(
 
 /// Reject the pending `.git/llm_harness/team.json` proposal and notify the leader.
 pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
-    let mut prop = load_team_proposal(workspace)
-        .ok_or_else(|| "no team proposal found".to_string())?;
+    reject_team_proposal_id(workspace, None)
+}
+
+/// Reject open proposal `id` (the newest open one when None).
+pub fn reject_team_proposal_id(workspace: &Path, id: Option<&str>) -> Result<TeamProposal, String> {
+    let mut prop = open_team_proposal(workspace, id)?;
     prop.status = "rejected".to_string();
     let leader_notify = prop.leader.trim().to_string();
     let prop_id = prop.id.clone();
@@ -2784,6 +2861,13 @@ mod spa_source_tests {
         for line in include_str!("web.rs").lines().filter(|l| l.contains(needle)) {
             assert!(line.trim_end().ends_with(".unwrap();"), "outside a test: {}", line.trim());
         }
+    }
+
+    #[test]
+    fn every_open_proposal_is_one_next_away_and_answers_name_it() {
+        assert!(EMBEDDED_SPA.contains("data-act=\"team-next\"") && EMBEDDED_SPA.contains("act==='team-next'"));
+        assert!(EMBEDDED_SPA.contains("'/api/team/approve',{id:") && EMBEDDED_SPA.contains("'/api/team/reject',{id:"));
+        assert!(EMBEDDED_SPA.contains("'/api/projects'+teamQ()"), "each poll names the proposal shown");
     }
 
     #[test]
@@ -4584,18 +4668,13 @@ pub fn handle_connection_with_mode(
 
             match (method, path) {
                 ("GET", "/api/state") => {
-                    let mut st = build_ui_state(workspace);
-                    // Comment (constraint): only the engine knows the chats of every checkout, so whether an open proposal is outdated comes from it, and only while one is open
-                    if let Some(tp) = st.team_proposal.as_mut() {
-                        tp.extra.remove("outdated");
-                        if let Ok(Some(why)) = team_outdated(workspace, &tp.id) {
-                            tp.extra.insert("outdated".into(), why.into());
-                        }
-                    }
+                    remember_team_shown(query);
+                    let st = build_ui_state(workspace);
                     let body = serde_json::to_vec(&st).unwrap_or_else(|_| b"{}".to_vec());
                     send_http(&mut stream, "200 OK", "application/json", &body);
                 }
                 ("GET", "/api/projects") => {
+                    remember_team_shown(query);
                     let projects = discover_projects(primary_ws);
                     let body = serde_json::to_vec(&projects).unwrap_or_else(|_| b"[]".to_vec());
                     send_http(&mut stream, "200 OK", "application/json", &body);
@@ -5107,12 +5186,11 @@ pub fn handle_connection_with_mode(
                 }
                 ("POST", "/api/team/approve") => {
                     let body = read_json_body(&mut reader, content_len).unwrap_or_default();
-                    let launch = serde_json::from_slice::<serde_json::Value>(&body)
-                        .ok()
-                        .and_then(|v| v.get("launch").and_then(|b| b.as_bool()))
-                        .unwrap_or(false);
+                    let req = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+                    let launch = req["launch"].as_bool().unwrap_or(false);
+                    let id = req["id"].as_str().filter(|i| !i.is_empty()).map(String::from);
                     // Comment (invariant): an outdated proposal takes no approval; a check that cannot run refuses too, since the owner's y must not pass unchecked
-                    let refused = match team_outdated(workspace, &load_team_proposal(workspace).map(|p| p.id).unwrap_or_default()) {
+                    let refused = match team_outdated(workspace, &id.clone().or_else(|| load_team_proposal(workspace).map(|p| p.id)).unwrap_or_default()) {
                         Ok(None) => None,
                         Ok(Some(why)) => Some(format!("this proposal is outdated: {why}. Its leader proposes it again")),
                         Err(e) => Some(format!("whether this proposal is still current could not be checked: {e}")),
@@ -5121,13 +5199,15 @@ pub fn handle_connection_with_mode(
                         send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e}));
                         return;
                     }
-                    match approve_team_proposal_with_launch(workspace, launch) {
+                    match approve_team_proposal_id(workspace, id.as_deref(), launch) {
                         Ok((saved, actions)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved, "actions": actions})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
                 ("POST", "/api/team/reject") => {
-                    match reject_team_proposal(workspace) {
+                    let body = read_json_body(&mut reader, content_len).unwrap_or_default();
+                    let id = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["id"].as_str().filter(|i| !i.is_empty()).map(String::from));
+                    match reject_team_proposal_id(workspace, id.as_deref()) {
                         Ok(saved) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
@@ -5487,6 +5567,28 @@ mod tests {
         assert_eq!(hand.tags, vec!["docs", "review"]);
         assert_eq!(bare.kind, "", "unknown stays unknown");
         assert!(bare.tags.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_open_proposal_is_reachable_newest_first_and_answers_go_by_id() {
+        let dir = std::env::temp_dir().join(format!("harness-team-open-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let p = |status: &str, at: f64| serde_json::json!({"mode": "team", "status": status, "leader": "", "request": "r", "updated_at": at, "created_at": at, "members": [{"name": "w1", "paths": ["a.txt"]}]});
+        let rec = serde_json::json!({"proposals": {"A": p("proposed", 1.0), "B": p("proposed", 2.0), "team-1": p("approved", 3.0)}});
+        fs::write(team_proposal_path(&dir), rec.to_string()).unwrap();
+        let ids = |d: &Path| load_team_proposals(d).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(&dir), ["B", "A"]);
+        reject_team_proposal_id(&dir, Some("A")).unwrap();
+        assert_eq!(ids(&dir), ["B"], "the older one was answered and the newer one stays open");
+        assert!(reject_team_proposal_id(&dir, Some("A")).unwrap_err().contains("no longer open"));
+        let mut old: TeamProposal = serde_json::from_value(serde_json::json!({"id": "A", "created_at": 1, "members": [{"name": "w1"}]})).unwrap();
+        assert!(save_team_proposal(&dir, old.clone()).unwrap_err().contains("already answered"));
+        old.id = "team-1".into();
+        old.created_at = 0;
+        assert_eq!(save_team_proposal(&dir, old).unwrap().id, "team-2", "a new proposal from the page never writes over an answered one");
+        assert_eq!(ids(&dir), ["team-2", "B"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

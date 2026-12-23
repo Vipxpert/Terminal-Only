@@ -199,7 +199,7 @@ function isTyping(){var a=document.activeElement;return !!(a&&(a.tagName==='INPU
 function apiCall(method,path,body,wsOverride){
  if(!LIVE)return Promise.reject(new Error('Static Phase 1 bundle is read-only. Launch with --ui for live actions.'));
  var opts={method:method,headers:{'X-Harness-Token':API.token}};
- var targetWs=wsOverride||(path!=='/api/projects'&&STATE&&STATE.workspace?STATE.workspace:'');
+ var targetWs=wsOverride||(path.split('?')[0]!=='/api/projects'&&STATE&&STATE.workspace?STATE.workspace:'');
  if(targetWs)opts.headers['X-Harness-Workspace']=targetWs;
  if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
  return fetch(path,opts).then(function(r){return r.text().then(function(txt){var data={};try{data=txt?JSON.parse(txt):{};}catch(e){data={raw:txt};}if(!r.ok)throw new Error(data.error||('HTTP '+r.status));return data;});});
@@ -222,9 +222,16 @@ function applyProjects(list){
  if(VIEW==='trust'&&!isTyping())renderTrust();
  if(VIEW==='settings'){if(!isTyping())renderSettings();loadTools(false);}
 }
+// Comment (invariant): each poll names the open proposal the page shows, so the server lays out that one's preview cards; one no longer open falls back to the newest
+var TEAM_SHOW='';
+function teamQ(){return TEAM_SHOW?'?team='+encodeURIComponent(TEAM_SHOW):'';}
+function showNextTeam(){
+ var l=(STATE&&STATE.team_open)||[],tp=STATE&&STATE.team_proposal;if(l.length<2)return;
+ TEAM_SHOW=l[(l.map(function(p){return p.id;}).indexOf(tp?tp.id:'')+1)%l.length].id;DKEY='';TKEY='';fetchState();
+}
 function fetchState(){
  if(!LIVE){if(STATIC_DATA.length)applyProjects(STATIC_DATA);else updateTopBadge();return Promise.resolve();}
- return apiCall('GET','/api/projects').catch(function(){return apiCall('GET','/api/state').then(function(st){return [st];});}).then(function(list){LAST_POLL_ERR='';applyProjects(list);}).catch(function(e){LAST_POLL_ERR=e.message;updateTopBadge();});
+ return apiCall('GET','/api/projects'+teamQ()).catch(function(){return apiCall('GET','/api/state'+teamQ()).then(function(st){return [st];});}).then(function(list){LAST_POLL_ERR='';applyProjects(list);}).catch(function(e){LAST_POLL_ERR=e.message;updateTopBadge();});
 }
 function updateTopBadge(){
  var b=document.getElementById('modeBadge'),u=document.getElementById('upd');if(!b)return;
@@ -673,7 +680,7 @@ function renderTeamBar(){
  var tp=STATE&&STATE.team_proposal;
  if(!tp||tp.status!=='pending'||!tp.members||!tp.members.length){tb.innerHTML='';return;}
  var dis=canWrite()?'':' disabled',nNew=tp.members.filter(function(m){return m.mode!=='reuse';}).length,nReuse=tp.members.length-nNew;
- tb.innerHTML='<div class="team-bar"><span class="ms" style="color:#d97706;font-size:17px">groups</span><span><b>Team proposal</b>'+(tp.leader?' by <code>'+esc(tp.leader)+'</code>':'')+' &middot; '+tp.members.length+' member(s) ('+nNew+' new, '+nReuse+' reused)'+(tp.note?' &mdash; '+esc(tp.note):'')+'</span><div class="tb-acts">'+(tp.outdated?'<span class="g-flag dirty" title="'+esc(tp.outdated)+'">outdated: '+esc(tp.outdated)+'. The leader proposes it again</span>':'<button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all</button>')+'<button type="button" class="btn" data-act="team-open"'+dis+'>+ Member</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject</button></div></div>';
+ tb.innerHTML='<div class="team-bar"><span class="ms" style="color:#d97706;font-size:17px">groups</span><span><b>Team proposal</b>'+(tp.leader?' by <code>'+esc(tp.leader)+'</code>':'')+' &middot; '+tp.members.length+' member(s) ('+nNew+' new, '+nReuse+' reused)'+(tp.note?' &mdash; '+esc(tp.note):'')+'</span><div class="tb-acts">'+(tp.outdated?'<span class="g-flag dirty" title="'+esc(tp.outdated)+'">outdated: '+esc(tp.outdated)+'. The leader proposes it again</span>':'<button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all</button>')+''+(((STATE.team_open||[]).length>1)?'<button type="button" class="btn" data-act="team-next">'+STATE.team_open.length+' open: next</button>':'')+'<button type="button" class="btn" data-act="team-open"'+dis+'>+ Member</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject</button></div></div>';
 }
 // One row per group: a member's name makes it the representative (again: unpins it), its x removes it. Drawn only when it changed, so the 3s refresh never closes the open list.
 function renderGroupBar(){
@@ -1918,11 +1925,12 @@ document.addEventListener('click',function(e){
   tpD.members.splice(SEL_TEAM_IDX,1);
   apiCall('POST','/api/team/save',tpD).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Dropped member from preview');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
- else if(act==='team-approve'){apiCall('POST','/api/team/approve',{}).then(function(r){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team approved ('+(r.actions?r.actions.length:0)+' action(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});}
+ else if(act==='team-next')showNextTeam();
+ else if(act==='team-approve'){apiCall('POST','/api/team/approve',{id:STATE.team_proposal?STATE.team_proposal.id:''}).then(function(r){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team approved ('+(r.actions?r.actions.length:0)+' action(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});}
  else if(act==='grp-pin')groupAct(el.getAttribute('data-on')==='1'?'unpin':'pin',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
  else if(act==='grp-remove')groupAct('remove',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
  else if(act==='grp-delete'){if(window.confirm('Delete the group '+el.getAttribute('data-g')+'? Its chats stay as they are.'))groupAct('delete',el.getAttribute('data-g'));}
- else if(act==='team-reject'){apiCall('POST','/api/team/reject',{}).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team proposal rejected');return fetchState();}).catch(function(err){showToast(err.message,true);});}
+ else if(act==='team-reject'){apiCall('POST','/api/team/reject',{id:STATE.team_proposal?STATE.team_proposal.id:''}).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team proposal rejected');return fetchState();}).catch(function(err){showToast(err.message,true);});}
  else if(act==='sess-copy-hs'){var hsN=nodeMap()[el.getAttribute('data-sess')];if(hsN)copyText(handshakeScript(hsN),'Copied @HANDSHAKE script for '+hsN.id);}
  else if(act==='sess-split-from'){SEL=el.getAttribute('data-sess')||'';DRAWER_MODE='new-sess';SEL_MSG='';SEL_REPLY='';DKEY='';renderDrawer();}
  else if(act==='sess-create-sub'){var nm=document.getElementById('nsName').value.trim(),rl=document.getElementById('nsRole').value,pr=document.getElementById('nsParent').value,am=document.getElementById('nsAim').value.replace(/\s+/g,' ').trim(),br=document.getElementById('nsBrief').value.trim();if(!nm||!am){showToast('Session name and aim are required',true);return;}apiCall('POST','/api/sessions/create',{name:nm,role:rl,parent:pr,aim:am,brief:br}).then(function(r){SEL=r.session||nm;DRAWER_MODE='node';DKEY='';TKEY='';showToast('Created session '+SEL);return fetchState();}).catch(function(err){showToast(err.message,true);});}
