@@ -166,6 +166,16 @@ fn brief_size_held_output() {
     tee.release();
     assert!(clen(&seen()) <= OUTPUT_BUDGET && seen().ends_with(FOOT) && spool()["more"].as_str().unwrap_or("").starts_with("result line"), "too much output arrives cut, footer whole, the rest saved");
 
+    std::env::set_var("LLM_HARNESS_HOST_SESSION", "few-test");
+    let rules: String = (0..40).map(|i| format!("[L1-R{i}] {}\n", "r".repeat(1000))).collect();
+    let (tee, seen) = held(60.0);
+    tee.write(HEAD);
+    tee.write(&format!("=== THIS SESSION: s ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n{rules}=== UNFINISHED WORK: none ===\n"));
+    tee.release();
+    let v = seen();
+    assert!(clen(&v) <= OUTPUT_BUDGET && v.starts_with(HEAD) && !v.contains("=== OUTPUT CUT") && v.contains("=== RULES CONTINUED"), "small results stay, and the rules give way: {v}");
+    assert!(spool()["text"].as_str().unwrap_or("").contains("[L1-R39]") && spool()["more"].is_null(), "the rules that did not fit wait for the next run");
+
     std::env::set_var("LLM_HARNESS_HOST_SESSION", "more-test");
     let more = results();
     std::fs::create_dir_all(Path::new(&spool_path()).parent().unwrap()).unwrap();
