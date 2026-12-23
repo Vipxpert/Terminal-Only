@@ -430,9 +430,8 @@ mod tests {
 
     #[test]
     fn a_keep_waits_for_another_commands_index_lock_and_never_deletes_it() {
-        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let back = std::env::current_dir().unwrap();
         let d = repo("lock");
+        let dir = d.to_string_lossy().to_string();
         let lock = d.join(".git/index.lock");
         std::fs::write(&lock, "").unwrap();
         let held = lock.clone();
@@ -440,18 +439,16 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1200));
             std::fs::remove_file(held).unwrap();
         });
-        std::env::set_current_dir(&d).unwrap();
         let t0 = std::time::Instant::now();
-        let first = git_change(&["commit", "--allow-empty", "-q", "-m", "two"]);
+        let first = git_change(&["-C", &dir, "commit", "--allow-empty", "-q", "-m", "two"]);
         let waited = t0.elapsed().as_secs_f64();
         freer.join().unwrap();
         std::fs::write(&lock, "").unwrap();
         push_capture();
         let t1 = std::time::Instant::now();
-        let second = git_change(&["commit", "--allow-empty", "-q", "-m", "three"]);
+        let second = git_change(&["-C", &dir, "commit", "--allow-empty", "-q", "-m", "three"]);
         let gave_up = t1.elapsed().as_secs_f64();
         let out = pop_capture();
-        std::env::set_current_dir(&back).unwrap();
         assert_eq!(first.0, 0, "the commit went through once the lock was free: {first:?}");
         assert!(waited >= 1.0, "it waited for the lock ({waited}s)");
         assert_ne!(second.0, 0);
@@ -463,16 +460,10 @@ mod tests {
 
     #[test]
     fn a_keep_whose_merge_fails_gives_the_trust_back_and_can_be_answered_again() {
-        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let back = std::env::current_dir().unwrap();
+        // Comment (constraint): checkpoint_act works in the cwd and keeps trust in the harness home, both process-wide; changed inside this process they broke 6 tests running alongside, so the keep runs in a child copy of this test binary with its own folder and home
         let home = std::env::temp_dir().join(format!("keep-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
-        #[allow(unused_unsafe)]
-        unsafe {
-            std::env::set_var("LLM_HARNESS_HOME", &home);
-        }
         let d = repo("merge");
         let base_sha = git_in(&d, &["rev-parse", "HEAD"]);
         git_in(&d, &["switch", "-q", "-c", "trust/w"]);
@@ -482,9 +473,26 @@ mod tests {
         std::fs::write(d.join("a.txt"), "3\n").unwrap();
         git_in(&d, &["commit", "-q", "-am", "owner"]);
         git_in(&d, &["switch", "-q", "trust/w"]);
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "engine::r3::keep::tests::failed_merge_keep_in_this_folder", "--nocapture", "--test-threads=1"])
+            .current_dir(&d)
+            .env("LLM_HARNESS_HOME", &home)
+            .env("KEEP_TEST_BASE", &base_sha)
+            .output()
+            .unwrap();
+        let shown = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(o.status.success() && shown.contains("1 passed"), "{shown}");
+    }
+
+    #[test]
+    #[ignore = "run by a_keep_whose_merge_fails_gives_the_trust_back_and_can_be_answered_again, in its own folder and home"]
+    fn failed_merge_keep_in_this_folder() {
+        let Ok(base_sha) = std::env::var("KEEP_TEST_BASE") else { return };
+        let d = std::env::current_dir().unwrap();
         let t = json!({"session": "w", "until": null, "checkpoint": {"branch": "trust/w", "base_branch": "main", "base_sha": base_sha}});
         let mut data = json!({"k": t.clone()});
-        std::env::set_current_dir(&d).unwrap();
         push_capture();
         checkpoint_act(&mut data, "k", "keep", &[]);
         let out1 = pop_capture();
@@ -494,22 +502,12 @@ mod tests {
         push_capture();
         checkpoint_act(&mut data, "k", "keep", &[]);
         let out2 = pop_capture();
-        std::env::set_current_dir(&back).unwrap();
-        #[allow(unused_unsafe)]
-        unsafe {
-            match &old_home {
-                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
-                None => std::env::remove_var("LLM_HARNESS_HOME"),
-            }
-        }
         assert!(out1.contains("[TRUST OFF]") && out1.contains("[MERGE FAILED]") && out1.contains("[TRUST ON]"), "{out1}");
         assert_eq!(data["k"], t, "the trust from before the keep");
         assert_eq!(saved["k"], t, "and in trust.json");
         assert_eq!(branch, "trust/w", "back on the checkpoint branch");
         assert_eq!(status, "", "no merge left behind");
         assert!(out2.contains("[MERGE FAILED]") && out2.contains("[TRUST ON]"), "the review can be answered again: {out2}");
-        let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
