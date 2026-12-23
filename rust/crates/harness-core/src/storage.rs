@@ -140,6 +140,13 @@ pub fn renamed_lines(text: &str) -> String {
     format!("{bom}{}", out.join("\n"))
 }
 
+/// The lock every run takes before it moves this project's memory folder: in the git folder all checkouts share, else beside the memory folder, never inside it.
+// Comment (decision): 2026-12-23: a lock in the harness home let runs from two homes move one project at once, and the loser put back the old .gitignore, leaving the moved folder not ignored (rename-qa, 2 of 4 rounds); the project is what both runs share
+// Comment (constraint): without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it
+pub fn move_lock_path(root: &Path) -> PathBuf {
+    common_git_folder(root).map_or_else(|| root.join(format!("{NEW_DIR}.move.lock")), |g| g.join("llm_harness").join("memory_move.lock"))
+}
+
 /// Put back the files a failed move changed, but not one somebody changed since.
 fn put_back(done: &[(std::path::PathBuf, String, String)]) {
     for (p, was, wrote) in done {
@@ -180,11 +187,19 @@ pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
             return Err(format!("{} could not be written ({e}); nothing changed", p.display()));
         }
     }
+    // Comment (invariant): when another run moved the folder meanwhile, the lines written here are the ones the moved folder needs, so they stay
+    let moved_by_another = || !old.exists() && new.is_dir();
     if new.exists() {
+        if moved_by_another() {
+            return Ok(Moved::Nothing);
+        }
         put_back(&plan);
         return Err(format!("{NEW_DIR} appeared during the move; nothing changed"));
     }
     if let Err(e) = fs::rename(&old, &new) {
+        if moved_by_another() {
+            return Ok(Moved::Nothing);
+        }
         put_back(&plan);
         return Err(format!("{OLD_DIR} could not be renamed ({e}); nothing changed"));
     }
@@ -206,6 +221,40 @@ mod tests {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn runs_moving_at_once_leave_the_moved_folder_ignored() {
+        for round in 0..30 {
+            let r = project(&format!("race{round}"));
+            put(&r, ".llm_harness/git.json", r#"{"version": 1, "work_mode": "solo"}"#);
+            put(&r, ".gitignore", ".llm_harness/\n");
+            let start = std::sync::Arc::new(std::sync::Barrier::new(6));
+            let runs: Vec<_> = (0..6)
+                .map(|_| {
+                    let (r, start) = (r.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        move_project_dir(&r)
+                    })
+                })
+                .collect();
+            let got: Vec<_> = runs.into_iter().map(|t| t.join().unwrap()).collect();
+            assert!(got.iter().all(Result::is_ok), "round {round}: {got:?}");
+            assert_eq!(got.iter().filter(|g| **g == Ok(Moved::Moved)).count(), 1, "round {round}: {got:?}");
+            assert!(r.join(NEW_DIR).is_dir() && !r.join(OLD_DIR).exists());
+            assert_eq!(fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/\n.terminal-only/\n", "round {round}");
+            let _ = fs::remove_dir_all(&r);
+        }
+    }
+
+    #[test]
+    fn the_move_lock_is_in_the_project() {
+        let r = project("movelock");
+        assert_eq!(move_lock_path(&r), r.join(".terminal-only.move.lock"));
+        put(&r, ".git/HEAD", "ref: refs/heads/main\n");
+        assert_eq!(move_lock_path(&r), r.join(".git").join("llm_harness").join("memory_move.lock"));
+        let _ = fs::remove_dir_all(&r);
     }
 
     #[test]

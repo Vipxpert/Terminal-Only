@@ -190,12 +190,7 @@ pub fn move_memory_folder() {
     if !Path::new(crate::storage::OLD_DIR).is_dir() && !(gv(&MODE) == "git" && move_uncommitted(Path::new("."))) {
         return;
     }
-    // Comment (constraint): the lock sits in the harness home, since without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it; file_lock cannot make the home, and a first run on a machine without it waited 30s and skipped the move
-    let _ = std::fs::create_dir_all(home_dir());
-    let (moved, lines) = match crate::engine::r2::state::file_lock(&os_path_join(&[&home_dir(), "memory_move.lock"]), "memory folder move") {
-        Ok(_held) => move_memory_folder_in(Path::new("."), gv(&MODE) == "git"),
-        Err(e) => (false, vec![format!("  [MEMORY FOLDER] {} was not moved: {e}", crate::storage::OLD_DIR)]),
-    };
+    let (moved, lines) = move_locked(Path::new("."), gv(&MODE) == "git");
     for l in &lines {
         print(l);
     }
@@ -209,6 +204,19 @@ pub fn move_memory_folder() {
 
 fn git_in(root: &Path, args: &[&str]) -> (i32, String, String) {
     std::process::Command::new("git").arg("-C").arg(root).args(args).output().map_or((-1, String::new(), String::new()), |o| (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string(), String::from_utf8_lossy(&o.stderr).trim().to_string()))
+}
+
+/// Move the memory folder at root under the project's move lock (storage::move_lock_path).
+fn move_locked(root: &Path, git: bool) -> (bool, Vec<String>) {
+    let lock = crate::storage::move_lock_path(root);
+    // Comment (constraint): the lock is never inside the folder being renamed, since Windows refuses to rename a folder with a file open in it; file_lock cannot make the folder its lock is in, and a first run on a machine without it waited 30s and skipped the move
+    if let Some(d) = lock.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match crate::engine::r2::state::file_lock(&lock.to_string_lossy(), "memory folder move") {
+        Ok(_held) => move_memory_folder_in(root, git),
+        Err(e) => (false, vec![format!("  [MEMORY FOLDER] {} was not moved: {e}", crate::storage::OLD_DIR)]),
+    }
 }
 
 /// A move made but not committed: the new folder is here while git still tracks paths of the old one.
@@ -391,6 +399,34 @@ mod tests {
         let (moved, lines) = move_memory_folder_in(&r, true);
         assert!(!moved && lines.len() == 1 && lines[0].contains("older install"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn locked_runs_at_once_move_one_git_project_once_and_keep_it_ignored() {
+        for round in 0..10 {
+            let r = std::env::temp_dir().join(format!("mode_move_race_{round}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&r);
+            std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+            std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
+            std::fs::write(r.join(".gitignore"), ".llm_harness/\n").unwrap();
+            assert_eq!(git_in(&r, &["init", "-q"]).0, 0);
+            let start = std::sync::Arc::new(std::sync::Barrier::new(4));
+            let runs: Vec<_> = (0..4)
+                .map(|_| {
+                    let (r, start) = (r.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        move_locked(&r, true)
+                    })
+                })
+                .collect();
+            let got: Vec<_> = runs.into_iter().map(|t| t.join().unwrap()).collect();
+            assert_eq!(got.iter().filter(|g| g.0).count(), 1, "round {round}: {got:?}");
+            assert!(r.join(".git/llm_harness/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
+            assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/\n.terminal-only/\n", "round {round}");
+            assert_eq!(git_in(&r, &["check-ignore", ".terminal-only/git.json"]).0, 0, "round {round}: the moved folder is ignored");
+            let _ = std::fs::remove_dir_all(&r);
+        }
     }
 
     #[test]
