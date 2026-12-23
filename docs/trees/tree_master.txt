@@ -2565,7 +2565,7 @@
             ├── style() (L9-L63)
             ├── script() (L120-L127)
             └── go() (L121-L125)
-        └── desk_channels.html
+        ├── desk_channels.html
             ├── style() (L5-L21)
             ├── esc() (L34-L34)
             ├── draw() (L35-L50)
@@ -2573,6 +2573,18 @@
             ├── end() (L52-L52)
             ├── drop() (L53-L53)
             └── start() (L66-L66)
+        └── tree_channels.html
+            ├── style() (L4-L20)
+            ├── script() (L23-L82)
+            ├── esc() (L33-L33)
+            ├── node() (L34-L34)
+            ├── waits() (L35-L35)
+            ├── chHtml() (L36-L40)
+            ├── nodeHtml() (L41-L48)
+            ├── edges() (L49-L52)
+            ├── draw() (L53-L57)
+            ├── finish() (L58-L63)
+            └── start() (L80-L80)
     └── /specs
         ├── layered-writing.md (Proposed: the name layered content, the two texts on following and writing it, and todos that end by themselves.)
         ├── team-and-roles.md (Requirements for teams: privileges, roles and names, the reuse check, what a proposal carries, and its preview on the page.)
