@@ -929,6 +929,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     for a in arr(&p, "kb_adds") {
         kb_add(Some(&py_str(vget(&a, "tech"))), &py_str(vget(&a, "text")));
     }
+    crate::engine::r3::swarmlife::refresh_worker_scopes(&session_of(&p));
     if t(&p, "more") {
         match vget(&p, "more").as_str() {
             Some(which) => crate::engine::r3::opsexpand::print_saved_run(which, &session_of(&p)),
