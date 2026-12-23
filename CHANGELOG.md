@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): a save Windows refuses for a moment is tried again for up to a second, then written straight to its file, instead of holding the prompt back at once; one that still fails names the file or folder
+- fix(desk): a waiting prompt's title names what its script does (merges a branch, hands files over, sends a message, or the directive itself) and says "reads only" only when nothing else is in it
+- docs(rules): a leader runs the whole approved team at full pace and never pauses a worker to save usage; the knowledge library also takes a cause that fell steeply even once
 - feat(storage): a project's memory folder `.llm_harness` becomes `.terminal-only` on its first run with this version, once: `.gitignore`, `.gitattributes` and `info/exclude` gain a line for the new name beside each old one, and a tracked folder is moved in one commit of its own. A folder the harness did not make is never touched. A move git refused, or that a killed run left half committed, is finished by a later run; a rename Windows refuses changes nothing and is tried again. An old folder that comes back holding only run state is merged into the new one and kept as a backup in the harness home; one with anything else in it is refused with a message
 - perf(trust): keeping a review with c or p goes on with the running sandbox (its `/tmp` and builds stay) when it still fits the same chat, image and mounts; a keep of only docs, notes or Markdown rebuilds nothing, and each keep prints the seconds of its steps
 - fix(trust): a trusted `@RUN` never runs in, or restarts, a sandbox whose read-only folders no longer fit, such as one started before the memory folder's move: a fresh sandbox takes its place
