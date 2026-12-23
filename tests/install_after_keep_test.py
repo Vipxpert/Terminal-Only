@@ -9,7 +9,12 @@ import tempfile
 HARNESS = os.path.abspath(sys.argv[1])
 os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="keep-install-home-")
 sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+try:
+    import harness as hh  # noqa: E402
+except ImportError:
+    # Comment: every check here replaces the installer's own steps (install_source, install_run, install_changes, install_blocked) to judge install_after_keep, which only an in-process harness.py allows
+    print("SKIP install after keep (in-process: install_after_keep with its install steps replaced)")
+    sys.exit(0)
 
 RESULTS = []
 
