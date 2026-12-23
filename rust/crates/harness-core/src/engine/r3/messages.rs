@@ -721,7 +721,8 @@ mod tests {
         assert_eq!(ack_state(&["M-1".into()]), ("ack".to_string(), String::new()));
         let d = std::env::temp_dir().join(format!("r3wait-{}", super::super::util::uuid4_hex()));
         std::fs::create_dir_all(d.join(".llm_harness")).unwrap();
-        std::fs::write(d.join(".llm_harness/sessions.json"), json!({"a": {"last_active": now() - 1250.0}, "c": {"last_active": now()}}).to_string()).unwrap();
+        // Comment (constraint): with the move on, a folder counts as the memory folder only when it holds what the harness writes (storage::is_ours), here a session with last_active and last_script
+        std::fs::write(d.join(".llm_harness/sessions.json"), json!({"a": {"last_active": now() - 1250.0, "last_script": "S-1"}, "c": {"last_active": now(), "last_script": "S-2"}}).to_string()).unwrap();
         let w = json!({"peer": true, "to_ws": d.to_string_lossy(), "targets": ["a", "b", "c"]});
         assert_eq!(_wait_idle_note(&w), " | NOTE: a has not run a script for 20m; b is not a known session in that folder (only BREAK ends this wait, or @UNSEND <id> while its message is unread)");
         let (wt, gd) = (d.join("wt"), d.join("main.git/worktrees/wt"));

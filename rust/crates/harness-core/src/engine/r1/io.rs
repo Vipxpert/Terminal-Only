@@ -234,7 +234,8 @@ pub fn safe_rel(p: &str, allow_root: bool) -> Option<String> {
     }
     let rel = os_path_relpath(&full, &root).replace('\\', "/");
     let wnd = gv(&WORKSPACE_NOTES_DIR);
-    if rel == ".git" || rel == wnd || rel.starts_with(".git/") || rel.starts_with(&format!("{}/", wnd)) {
+    // Comment (invariant): the memory folder is refused under either name, since a project can hold both (an older install made the old one again) and either may be the one in use
+    if rel == ".git" || rel == wnd || rel.starts_with(".git/") || rel.starts_with(&format!("{}/", wnd)) || crate::storage::in_memory_dir(&rel) {
         return None;
     }
     Some(rel)
@@ -313,6 +314,7 @@ mod tests {
         assert_eq!(safe_rel("../x", false), None);
         assert_eq!(safe_rel(".git/config", false), None);
         assert_eq!(safe_rel(".llm_harness", false), None);
+        assert_eq!(safe_rel(".terminal-only/notes.md", false), None);
         assert_eq!(safe_rel("", true).as_deref(), Some("."));
         assert_eq!(safe_rel("", false), None);
         assert_eq!(sha_bytes(Some(b"abc")).unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");

@@ -321,8 +321,8 @@ mod tests {
 
         let tmp = std::env::temp_dir().join(format!("harness-wm-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join(".llm_harness")).unwrap();
         let gp = git_policy_path(&tmp);
+        fs::create_dir_all(std::path::Path::new(&gp).parent().unwrap()).unwrap();
         fs::write(&gp, r#"{"version":1,"protected":["main"],"header_max":72}"#).unwrap();
         write_work_mode(&tmp, WorkMode::Solo).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(&gp).unwrap()).unwrap();
