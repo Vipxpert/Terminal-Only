@@ -1,21 +1,15 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/redo_markers_test.py
-"""2026-12-19: two chats guessed @REDO's closing marker, since the refusals offering @REDO named only its first two. The documented markers still work, a guessed '=== [END REDO] ===' closes a correction too, the hunk's own '=== END ===' inside corrected text never does, and a broken correction shows the whole shape. Imports the given harness."""
+# /llm_harness/tests/redo_markers_test.py
+"""2026-12-19: two chats guessed @REDO's closing marker, since the refusals offering @REDO named only its first two. The documented markers still work, a guessed '=== [END REDO] ===' closes a correction too, the hunk's own '=== END ===' inside corrected text never does, and a broken correction shows the whole shape. Runs the given program: a manual chat's script fails on a wrong OLD line, then '@REDO <its number>' corrects it and the file is read back."""
 import os
+import re
+import subprocess
 import sys
 import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
-os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="redo-markers-home-")
-sys.path.insert(0, os.path.dirname(HARNESS))
-try:
-    import harness as hh  # noqa: E402
-except ImportError:
-    print("SKIP redo markers (in-process; the Rust test suite_ports::redo_markers has these checks)")
-    sys.exit(0)
-
-g = hh.run_git.__globals__
-SAVED = "@FILE /a.py\n@HUNK f | x\n=== OLD ===\n    a = 1\n=== NEW ===\n    a = 2\n=== END ===\n@RUN python3 a.py"
-g["find_run"] = lambda n: {"payload": SAVED}
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="redo-markers-home-"), LLM_SKIP_DOCKER="1")
+SAVED = ["@SCOPE redo | a.py", "@FILE /a.py", "@HUNK f | x", "=== OLD ===", "    a = 1", "=== NEW ===", "    a = 2", "=== END ==="]
 RESULTS = []
 
 
@@ -26,17 +20,31 @@ def check(name, ok, out=""):
         print("    " + str(out)[-900:])
 
 
-def redo(*corr):
-    return g["expand_redo"]("@REDO 7\n" + "\n".join(corr))
+def run(ws, lines):
+    text = "@WORKSPACE %s\n@SESSION s | redo markers\n%s\n" % (ws, "\n".join(lines))
+    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV, timeout=120)
+    return p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== THIS SESSION")[0]
 
 
-txt, err = redo("--- [OLD TEXT] ---", "    a = 2", "+++ [NEW TEXT] +++", "    a = 3", "=== [END TEXT] ===")
-check("the documented markers correct the saved script", err is None and "    a = 3" in txt and "    a = 2" not in txt, (txt, err))
-txt, err = redo("--- [OLD TEXT] ---", "    a = 2", "+++ [NEW TEXT] +++", "    a = 3", "=== [END REDO] ===")
-check("a guessed '=== [END REDO] ===' closes a correction too", err is None and "    a = 3" in txt, (txt, err))
-txt, err = redo("--- [OLD TEXT] ---", "    a = 1", "=== NEW ===", "    a = 2", "=== END ===", "+++ [NEW TEXT] +++", "    a = 5", "=== NEW ===", "    a = 2", "=== END ===", "=== [END TEXT] ===")
-check("a hunk's own markers inside the corrected text stay text", err is None and "    a = 5" in txt and txt.count("=== END ===") == 1, (txt, err))
-txt, err = redo("--- [OLD TEXT] ---", "    a = 2", "=== NEW ===", "    a = 3", "=== END ===")
-check("a correction with no NEW TEXT marker is refused with the whole shape", err is not None and "=== [END TEXT] ===" in err and "the new text" in err, err)
+def redo(value, *corr):
+    """A project whose a.py holds 'a = <value>', where the saved script (OLD 'a = 1') failed; returns (a.py after '@REDO <n>' with corr, its output)."""
+    ws = tempfile.mkdtemp(prefix="redo-markers-ws-")
+    path = os.path.join(ws, "a.py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("def f():\n    a = %d\n" % value)
+    first = run(ws, SAVED)
+    num = re.search(r"\[ASSIGNED\] [A-Z]+-(\d+)", first)
+    out = run(ws, ["@REDO %s" % (num.group(1) if num else "?")] + list(corr))
+    return open(path, encoding="utf-8").read(), out
+
+
+body, out = redo(0, "--- [OLD TEXT] ---", "    a = 1", "+++ [NEW TEXT] +++", "    a = 0", "=== [END TEXT] ===")
+check("the documented markers correct the saved script", body.endswith("    a = 2\n"), (body, out[-900:]))
+body, out = redo(0, "--- [OLD TEXT] ---", "    a = 1", "+++ [NEW TEXT] +++", "    a = 0", "=== [END REDO] ===")
+check("a guessed '=== [END REDO] ===' closes a correction too", body.endswith("    a = 2\n"), (body, out[-900:]))
+body, out = redo(5, "--- [OLD TEXT] ---", "    a = 1", "=== NEW ===", "    a = 2", "=== END ===", "+++ [NEW TEXT] +++", "    a = 5", "=== NEW ===", "    a = 6", "=== END ===", "=== [END TEXT] ===")
+check("a hunk's own markers inside the corrected text stay text", body.endswith("    a = 6\n"), (body, out[-900:]))
+body, out = redo(0, "--- [OLD TEXT] ---", "    a = 1", "=== NEW ===", "    a = 3", "=== END ===")
+check("a correction with no NEW TEXT marker is refused with the whole shape", body.endswith("    a = 0\n") and "=== [END TEXT] ===" in out and "the new text" in out, (body, out[-900:]))
 print("redo markers: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
