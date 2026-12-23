@@ -5,6 +5,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- fix(menu): on Windows the arrow keys move the pointer again instead of jumping to the option that starts with H or P; the desk tab reads its keys the same way now, so Down can no longer arrive there as `p`
+- fix(menu): "Start a new chat" prints its text again instead of stopping with `KeyError: GOAL`
 - fix(cli): options only the engine knows (`--merge`, `--context-export`, `--context-import`, `--swarm-watch` and others) work again without `--engine` in front
 - fix(desk): a review whose files the chat is editing again shows as queued, with the file named, until the chat commits, instead of taking a `p` that is then refused
 - feat(desk): a swarm worker's window and the all-workers window use the desk tab's own screen: coloured code and diffs, pinned lines with scrolling that stays in place, views, outputs on or off, selection and copy; they stay read-only
