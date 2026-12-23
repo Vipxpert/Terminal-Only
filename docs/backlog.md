@@ -11,6 +11,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-23: gap (output, from rename-qa): with the experimental context mode on, a chat's first run in a fresh project shows none of its own results: they go to `@MORE` while the full rules take the room, though the rules are cut anyway, and the next cut run replaces what `@MORE` holds. tests/brief_size_test.py (0814cb0) fails on it.
 - 2026-12-23: idea (review keys, from cli-redesign, not asked for by the owner): k, c, p, d, r have to be learned, and nothing says what a key sets off before it is pressed. Suggested, for the desk tab and the page alike: words first and the letter second ("Keep and go on"), the recommended answer on top as the default, one line under each answer saying what happens next (merges where, installs or not, pushes or not, trust on or off, roughly how long from the last keep's own times), whether it can be undone and how, and the rare answers (roll back, discard) behind "other choices" with a confirmation.
 - 2026-12-23: unverified (the rename to `.terminal-only`): tested in the Linux sandbox only. Not yet seen on Windows: the move while a sandbox or another program has the folder open, and the kept sandbox after a c with real Docker (look for `[SANDBOX KEPT]` and `[KEEP TIMES]`).
 - 2026-12-23: gap (unit tests): with the suites running beside them, five ports once started in a folder another test had deleted (`current_dir()` failed); not reproduced in two more full runs, the test that does it is not found.
