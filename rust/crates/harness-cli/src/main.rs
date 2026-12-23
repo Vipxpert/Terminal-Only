@@ -972,24 +972,21 @@ fn main() -> ExitCode {
 
     // No option, or only --workspace <dir>: the menu at a terminal, the engine for a piped script.
     let mut ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut unknown: Vec<String> = Vec::new();
+    let mut others = false;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--workspace" && i + 1 < args.len() {
             ws = PathBuf::from(&args[i + 1]);
             i += 2;
         } else {
-            unknown.push(args[i].clone());
+            others = true;
             i += 1;
         }
     }
 
-    if !unknown.is_empty() {
-        eprintln!(
-            "llm_harness: unknown option(s): {} (run 'llm_harness --help' for native Rust commands)",
-            unknown.join(" ")
-        );
-        return ExitCode::from(2);
+    // Comment (decision): the engine knows more options than this file (--merge, --swarm-watch, --context-export), and refusing them here broke those (2026-12-23); it names an option nobody knows and lists the real ones
+    if others {
+        return engine(&args);
     }
 
     // Comment (constraint): never call read_to_end() on an interactive TTY (e.g. --menu / --launch),

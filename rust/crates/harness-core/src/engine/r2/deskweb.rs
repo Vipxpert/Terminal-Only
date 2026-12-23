@@ -94,9 +94,14 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
         if words.len() != if asks { 2 } else { 1 } || (asks && !words[1].trim_start_matches('b').chars().all(|c| c.is_ascii_digit())) {
             return Err(format!("{first} {}", if asks { "needs a number from the list" } else { "takes nothing after it" }));
         }
+        if let Some(h) = review_held(&vtext(vget(&item, "ws")), now()).filter(|_| ["k", "c", "p"].contains(&first)) {
+            return Err(format!("this review waits for {h}: it can be kept once the chat has committed them"));
+        }
         Some(words.join(" "))
     } else if key != "y" {
         return Err("this request takes y or n".into());
+    } else if merge_behind_review(&item, &desk_items(session).into_iter().filter(|i| desk_is_review(i) && vtext(vget(vget(i, "_result"), "state")).is_empty()).collect::<Vec<_>>()) {
+        return Err("this merge needs the --trust review that waits above it: answer that one first".into());
     } else {
         None
     };
