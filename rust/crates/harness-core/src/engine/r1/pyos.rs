@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/pyos.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/pyos.rs
 //! The os.path pieces r1 needs (posixpath on Linux and macOS, ntpath on Windows), kept to the behaviour harness.py relies on.
 //! Comment (decision): engine::common has no os.path layer; these stay r1's own (pub(crate)) until the leader moves them there.
 
@@ -194,7 +194,7 @@ pub fn os_path_getsize(p: &str) -> std::io::Result<u64> {
 
 /// os.makedirs(p, exist_ok=True); like Python it fails on "".
 pub fn makedirs(p: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(p)
+    crate::storage::make_dirs(p)
 }
 
 /// What a file opened in Python's text mode without newline= writes for this text: os.linesep for each "\n".

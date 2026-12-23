@@ -78,7 +78,7 @@ where
 {
     let path = git_policy_path(workspace);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        crate::storage::make_dirs(parent)?;
     }
     let mut doc = fs::read_to_string(&path)
         .ok()
@@ -208,7 +208,7 @@ pub fn write_portable_session(
         out.brief.clear();
     }
     let dir = portable_sessions_dir(workspace);
-    fs::create_dir_all(&dir)?;
+    crate::storage::make_dirs(&dir)?;
     let path = portable_session_path(workspace, &out.name);
     let mut text = serde_json::to_string_pretty(&out)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -322,7 +322,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("harness-wm-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let gp = git_policy_path(&tmp);
-        fs::create_dir_all(std::path::Path::new(&gp).parent().unwrap()).unwrap();
+        crate::storage::make_dirs(std::path::Path::new(&gp).parent().unwrap()).unwrap();
         fs::write(&gp, r#"{"version":1,"protected":["main"],"header_max":72}"#).unwrap();
         write_work_mode(&tmp, WorkMode::Solo).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(&gp).unwrap()).unwrap();
@@ -340,7 +340,7 @@ mod tests {
     fn write_load_redact_off_and_owner_filter() {
         let tmp = std::env::temp_dir().join(format!("harness-sess-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        crate::storage::make_dirs(&tmp).unwrap();
 
         let m = sample_manifest();
         // Off writes nothing

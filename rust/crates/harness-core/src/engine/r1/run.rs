@@ -47,7 +47,30 @@ fn git_write_follow(c: &Captures, cmd: &str) -> bool {
 
 /// GIT_WRITE_RE.search(cmd): a git command that changes history or the working tree.
 pub fn git_write_search(cmd: &str) -> bool {
-    GIT_WRITE_RE.captures_iter(cmd).any(|c| git_write_follow(&c, cmd))
+    git_write_hit(cmd).is_some()
+}
+
+/// The first git command in cmd that changes history or the working tree, as written up to its subcommand.
+pub fn git_write_hit(cmd: &str) -> Option<String> {
+    GIT_WRITE_RE.captures_iter(cmd).find(|c| git_write_follow(c, cmd)).map(|c| {
+        let all = c.get(0).unwrap();
+        let start = c.get(1).map_or(all.start(), |m| m.end());
+        cmd[start..c.get(3).unwrap().end()].trim().to_string()
+    })
+}
+
+// Comment (decision): PM-133 (2026-12-23): git in a /tmp scratch repository stays refused: the sandbox mounts the project writable at /work in one long-lived container, and a text check cannot prove a command stays in /tmp (-c core.worktree=/work, a 'git config core.worktree' set in an earlier run, or a /tmp symlink to /work all pass one); allowing it needs a run with the project mounted read-only
+#[cfg(test)]
+mod git_hit_tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_run_names_the_git_command_it_matched() {
+        assert_eq!(git_write_hit("cd /tmp/x && git -c user.name=t commit -m x").as_deref(), Some("git -c user.name=t commit"));
+        assert_eq!(git_write_hit("ls; /usr/bin/git push origin").as_deref(), Some("/usr/bin/git push"));
+        assert_eq!(git_write_hit("cd /tmp/x && git -c core.worktree=/work checkout -f HEAD").as_deref(), Some("git -c core.worktree=/work checkout"));
+        assert_eq!(git_write_hit("git status && git log"), None);
+    }
 }
 
 /// Stop a command and every process it started.
@@ -210,8 +233,10 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     if NESTED_SH.is_match(cmd) {
         print("  [QUOTING] this command already runs through a shell, so the $ inside the double-quoted sh -c \"...\" is expanded by that outer shell first ($? and variables set inside become 0 or empty, so an exit $e exits with the wrong status): drop the sh -c wrapper, or put its command in single quotes");
     }
-    if git_write_search(cmd) {
-        print("  [REFUSED] git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD; publishing goes through @GIT_PUSH.");
+    // Comment (decision): PM-133 (2026-12-23): a refused @RUN named no command and the script still ended as passed, so a commit after it landed and the chat guessed which line was meant; the refusal names what it matched and fails the run
+    if let Some(hit) = git_write_hit(cmd) {
+        print(&format!("  [REFUSED] '{hit}': git commands that change history or the working tree go through @GIT_COMMIT / @GIT_FOLD, and publishing goes through @GIT_PUSH; nothing was run, also not in a scratch repository under /tmp (the project is writable from there)"));
+        RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
     let wrote = run_source_writes(cmd);
@@ -226,10 +251,12 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     let ps_bad = if cfg!(windows) && !agent_mode() && (shell == "powershell" || run_bash().is_none()) { ps_quote_problem(cmd) } else { None };
     if let Some(b) = ps_bad.filter(|b| !b.is_empty()) {
         print(&format!("  [REFUSED] {}", b));
+        RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
     if USER_FLAGS.is_match(cmd) {
         print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.");
+        RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
     // Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine

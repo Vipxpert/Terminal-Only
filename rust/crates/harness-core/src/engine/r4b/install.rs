@@ -276,7 +276,7 @@ mod docs_keep_tests {
         let _ = std::fs::remove_dir_all(&inst);
         let put = |rel: &str, t: &str| {
             let p = src.join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::storage::make_dirs(p.parent().unwrap()).unwrap();
             std::fs::write(p, t).unwrap();
         };
         let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&src).args(a).output().unwrap().status.success(), "{a:?}");
@@ -292,7 +292,7 @@ mod docs_keep_tests {
         let i = inst.to_string_lossy().to_string();
         for (from, rel) in install_shipped(&s) {
             if isfile(&from) {
-                std::fs::create_dir_all(inst.join(&rel).parent().unwrap()).unwrap();
+                crate::storage::make_dirs(inst.join(&rel).parent().unwrap()).unwrap();
                 std::fs::copy(&from, inst.join(&rel)).unwrap();
             }
         }
@@ -435,7 +435,7 @@ impl Drop for InstallTurn {
 fn install_turn() -> InstallTurn {
     use std::io::Write;
     let path = join(&[&home_dir(), "install_busy.lock"]);
-    let _ = std::fs::create_dir_all(home_dir());
+    let _ = crate::storage::make_dirs(home_dir());
     let mut said = false;
     loop {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -686,8 +686,8 @@ mod tests {
     fn kept_copy_holds_the_commit_and_no_later_edit() {
         let d = std::env::temp_dir().join(format!("r4b-copy-{}", std::process::id()));
         let (src, home) = (d.join("src"), d.join("home"));
-        std::fs::create_dir_all(&src).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&src).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let s = src.to_string_lossy().into_owned();
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let old = std::env::var("LLM_HARNESS_HOME").ok();
@@ -728,7 +728,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("r4b-inst-{}", std::process::id()));
         let (src, tgt) = (d.join("src"), d.join("tgt"));
         for p in [src.join("knowledge").join("a"), tgt.join("knowledge")] {
-            std::fs::create_dir_all(p).unwrap();
+            crate::storage::make_dirs(p).unwrap();
         }
         let (s, t) = (src.to_string_lossy().into_owned(), tgt.to_string_lossy().into_owned());
         std::fs::write(src.join("harness.py"), "x").unwrap();

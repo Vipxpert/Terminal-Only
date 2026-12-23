@@ -57,7 +57,7 @@ pub fn record_project(path: &str) {
     if now() - seen < 60.0 {
         return;
     }
-    if std::fs::create_dir_all(home_dir()).is_err() {
+    if crate::storage::make_dirs(home_dir()).is_err() {
         return;
     }
     if !data["projects"].is_object() {
@@ -279,7 +279,7 @@ pub fn pipeline_adapter_cli() {
         outs.push(String::from_utf8_lossy(&run_self_script(s, &DESK_AGENT_ENV, true)).replace("\r\n", "\n"));
     }
     let text = outs.join("\n");
-    let _ = std::fs::create_dir_all(home_dir());
+    let _ = crate::storage::make_dirs(home_dir());
     data[&chat] = json!({"last": digest, "at": now()});
     let _ = save_json(Path::new(&path), &data);
     answer(json!({"action": "send", "kind": kind, "scripts": scripts.len(), "loop_check": text.contains("=== LOOP CHECK:"), "text": text}));

@@ -510,7 +510,7 @@ mod tests {
         // Verify merge_memory_cli handles changelog and backlog end-to-end on temp files.
         let tmp = std::env::temp_dir().join(format!("lh-merge-cli-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
+        crate::storage::make_dirs(&tmp).unwrap();
         let (fb, fo, ft) = (tmp.join("b.txt"), tmp.join("o.txt"), tmp.join("t.txt"));
         std::fs::write(&fb, cl_b).unwrap();
         std::fs::write(&fo, cl_o).unwrap();

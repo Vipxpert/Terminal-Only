@@ -28,7 +28,7 @@ fn attached_state_dir(target: &str) -> String {
     static NON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
     let base = NON.replace_all(basename(target), "-").to_string();
     let d = join(&[&peer_dir(), "inspect", &format!("{}-{}", cprefix(&base, 30), &sha1_hex(normcase(target).as_bytes())[..10])]);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::storage::make_dirs(&d);
     d
 }
 
@@ -71,13 +71,23 @@ pub fn attached_read(f: &dyn Fn(&str), arg: &str) {
     let folders = attached_folders();
     let key = folder_key(&folders, &name);
     let ok = key.as_ref().map(|k| isdir(vget(vget(&folders, k), "path").as_str().unwrap_or(""))).unwrap_or(false);
-    if !ok {
+    // Comment (decision): PM-133 (2026-12-23): a leader reviewing a worker's change had to ask the worker to print its files, since the worker's worktree is outside the leader's folder; its own workers' worktrees read as '<worker>::/path' without an attach, read-only like an inspect folder
+    let me = CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    let worker = if ok { None } else { worker_tree(&load_json(Path::new(&swarm_path()), json!({})), &me, &name).filter(|(_, t)| isdir(t)) };
+    if !ok && worker.is_none() {
         println!("\n=== ATTACHED FOLDER: {name} (REFUSED) ===");
-        println!("  [ATTACH REFUSED] no attached folder named '{name}' (see @ATTACH list; only the user's answer at the terminal attaches one)");
+        println!("  [ATTACH REFUSED] no attached folder named '{name}', nor a swarm worker of this session (see @ATTACH list; only the user's answer at the terminal attaches one)");
         return;
     }
-    let key = key.unwrap();
-    let target = abspath(vget(vget(&folders, &key), "path").as_str().unwrap_or(""));
+    let (key, target, mode) = match worker {
+        Some((k, t)) => (k, abspath(&t), "this leader's worker, read-only".to_string()),
+        None => {
+            let k = key.unwrap();
+            let t = abspath(vget(vget(&folders, &k), "path").as_str().unwrap_or(""));
+            let md = py_str(vget(vget(&folders, &k), "mode"));
+            (k, t, md)
+        }
+    };
     let names: [Glob; 11] = [&MODE, &HARNESS_DIR, &SHARED_DIR, &HISTORY_DIR, &STATE_PATH, &CONFIG_PATH, &GRAPH_PATH, &WORKSPACE_NOTES_DIR, &WORKSPACE_NOTES_PATH, &GOAL_PATH, &INSPECT_DIR];
     let saved: Vec<(Glob, String)> = names.iter().map(|gl| (*gl, g(gl))).collect();
     // Comment (constraint): harness state paths are relative to the current folder, so reading inside an attached folder must first point every state path at a folder outside it, or the inspection log and the lock would create .git/llm_harness there
@@ -97,8 +107,34 @@ pub fn attached_read(f: &dyn Fn(&str), arg: &str) {
     set(&WORKSPACE_NOTES_PATH, &join(&[&d, "notes.md"]));
     set(&GOAL_PATH, &join(&[&d, "goal.md"]));
     std::env::set_var("GIT_OPTIONAL_LOCKS", "0");
-    println!("\n=== ATTACHED FOLDER: {} ({}) -> {} ===", key, py_str(vget(vget(&folders, &key), "mode")), target);
+    println!("\n=== ATTACHED FOLDER: {} ({}) -> {} ===", key, mode, target);
     f(&rest);
+}
+
+/// The swarm worker of `me` named `name` (any case): its roster name and worktree, while it is not closed.
+fn worker_tree(roster: &Value, me: &str, name: &str) -> Option<(String, String)> {
+    let (k, w) = roster.as_object()?.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))?;
+    if me.is_empty() || w["leader"] != me || w["state"] == "closed" {
+        return None;
+    }
+    let t = vtext(vget(w, "worktree"));
+    (!t.is_empty()).then(|| (k.clone(), t))
+}
+
+#[cfg(test)]
+mod worker_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_leader_reads_only_its_own_open_workers_worktrees() {
+        let r = json!({"Dev": {"leader": "lead", "state": "running", "worktree": "/w/dev"}, "old": {"leader": "lead", "state": "closed", "worktree": "/w/old"}, "x": {"leader": "other", "state": "running", "worktree": "/w/x"}, "nowt": {"leader": "lead", "state": "running"}});
+        assert_eq!(worker_tree(&r, "lead", "dev"), Some(("Dev".to_string(), "/w/dev".to_string())));
+        assert_eq!(worker_tree(&r, "lead", "old"), None, "a closed worker");
+        assert_eq!(worker_tree(&r, "lead", "x"), None, "another leader's worker");
+        assert_eq!(worker_tree(&r, "", "dev"), None, "no session");
+        assert_eq!(worker_tree(&r, "lead", "nowt"), None, "no worktree");
+        assert_eq!(worker_tree(&r, "lead", "none"), None);
+    }
 }
 
 /// Run edits inside an attached folder: change into it and point the undo journal and the other state paths at a folder outside it, then restore everything.

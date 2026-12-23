@@ -379,6 +379,49 @@ pub fn save_run(p: &Value, raw_txt: &str, body: &str) {
     prune_runs(&d, "[0-9]*_*.json", false);
 }
 
+static MSG_ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^p?m-\d+$").unwrap());
+
+/// The message @MORE <id> reprints: (its header, its text), only one sent to or by this session.
+fn find_message(local: &Value, peer: &Value, id: &str, me: &str) -> Option<(String, String)> {
+    let want = id.to_uppercase();
+    let all = |s: &Value| vget(s, "msgs").as_array().cloned().unwrap_or_default();
+    let low = me.to_lowercase();
+    if want.starts_with("PM-") {
+        let m = all(peer).into_iter().find(|m| vtext(vget(m, "id")).to_uppercase() == want)?;
+        let (from, to) = (vtext(vget(&m, "from_session")), vtext(vget(&m, "to_session")));
+        if from.to_lowercase() != low && to.to_lowercase() != low {
+            return None;
+        }
+        return Some((format!("{want} from {from} to {to} ({})", vtext(vget(vget(&m, "receipt"), "state"))), vtext(vget(&m, "text"))));
+    }
+    let m = all(local).into_iter().find(|m| vtext(vget(m, "id")).to_uppercase() == want)?;
+    let from = vtext(vget(&m, "from"));
+    let to: Vec<String> = vget(&m, "receipts").as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    if from != me && !to.iter().any(|t| t == me) {
+        return None;
+    }
+    let state = vtext(vget(vget(vget(&m, "receipts"), me), "state"));
+    Some((format!("{want} from {from} to {}{}", to.join(", "), if state.is_empty() { String::new() } else { format!(" ({state})") }), vtext(vget(&m, "text"))))
+}
+
+#[cfg(test)]
+mod message_more_tests {
+    use super::*;
+
+    #[test]
+    fn more_with_a_message_id_prints_that_message_whole_to_its_own_sessions_only() {
+        let local = serde_json::json!({"msgs": [{"id": "M-007", "from": "lead", "text": "full text", "receipts": {"dev": {"state": "delivered"}}}]});
+        let peer = serde_json::json!({"msgs": [{"id": "PM-184", "from_session": "cli-redesign", "to_session": "rust-direct", "text": "whole\ntext", "receipt": {"state": "queued"}}]});
+        assert_eq!(find_message(&local, &peer, "pm-184", "RUST-DIRECT"), Some(("PM-184 from cli-redesign to rust-direct (queued)".to_string(), "whole\ntext".to_string())));
+        assert_eq!(find_message(&local, &peer, "M-007", "dev").map(|m| m.0), Some("M-007 from lead to dev (delivered)".to_string()));
+        assert_eq!(find_message(&local, &peer, "M-007", "lead").map(|m| m.1), Some("full text".to_string()));
+        assert_eq!(find_message(&local, &peer, "M-007", "other"), None);
+        assert_eq!(find_message(&local, &peer, "PM-184", "other"), None);
+        assert_eq!(find_message(&local, &peer, "PM-999", "rust-direct"), None);
+        assert!(MSG_ID.is_match("PM-184") && MSG_ID.is_match("m-7") && !MSG_ID.is_match("S-7") && !MSG_ID.is_match("runs"));
+    }
+}
+
 pub fn find_run(num: i64) -> Option<Value> {
     let found = py_glob(&join(&[&runs_dir(), &format!("{num:06}_*.json")]));
     found.first().map(|f| load_json(Path::new(f), Value::Null)).filter(|v| !v.is_null())
@@ -430,9 +473,22 @@ pub fn print_saved_run(which: &str, me: &str) {
         println!("{}", if mine.is_empty() { "  none saved".to_string() } else { mine.join("\n") });
         return;
     }
+    // Comment (decision): PM-184 (2026-12-23): a message printed in full in a run whose output never reached the chat came back as its first words only; @MORE <id> prints it whole again
+    if MSG_ID.is_match(name) {
+        let local = load_json(Path::new(&crate::engine::r3::peers::messages_path()), serde_json::json!({}));
+        let peer = load_json(Path::new(&crate::engine::r3::peers::peer_messages_path()), serde_json::json!({}));
+        match find_message(&local, &peer, name, me) {
+            Some((head, text)) => {
+                println!("\n=== MESSAGE {head}, in full ===");
+                println!("{}", text.trim_end_matches('\n'));
+            }
+            None => println!("\n=== MORE: no message {} sent to or by this session ===", name.to_uppercase()),
+        }
+        return;
+    }
     let num = name.trim_start_matches(['S', 's']).trim_start_matches('-').parse::<i64>();
     let (Ok(num), Ok(part)) = (num, part.parse::<usize>()) else {
-        println!("\n=== MORE: '{which}' is neither 'runs' nor a run such as S-6519, with '| 2' for its second part ===");
+        println!("\n=== MORE: '{which}' is neither 'runs', a run such as S-6519 (with '| 2' for its second part), nor a message such as PM-184 or M-012 ===");
         return;
     };
     let Some(run) = find_run(num) else {
@@ -538,10 +594,11 @@ mod tests {
         let p = json!({"ops": [], "notes": [], "scope": null, "runs": [], "role": "list", "peer": "LIST"});
         assert!(side_allowed(&p) && read_only(&p) && idle_script(&p));
         assert!(!read_only(&json!({"runs": ["x"], "scope": null})));
+        assert!(!read_only(&json!({"borrow": "owner", "scope": null})) && !read_only(&json!({"reclaim": true, "scope": null})));
         assert!(!side_allowed(&json!({"scope": {"aim": "x"}})));
         assert!(!idle_script(&json!({"scope": null, "greps": ["x"]})));
         let d = std::env::temp_dir().join(format!("r3prune-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(d.join("a/b/__pycache__")).unwrap();
+        crate::storage::make_dirs(d.join("a/b/__pycache__")).unwrap();
         let base = d.to_string_lossy().into_owned();
         let (gone, kept) = prune_emptied_parents(&[format!("{base}/a/b/f.txt")]);
         assert!(kept.is_empty());
@@ -549,7 +606,7 @@ mod tests {
         assert!(!d.join("a").exists());
         let _ = std::fs::remove_dir_all(&d);
         let w = std::env::temp_dir().join(format!("r3walk-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(w.join("x/y")).unwrap();
+        crate::storage::make_dirs(w.join("x/y")).unwrap();
         std::fs::write(w.join("x/y/z.txt"), "1").unwrap();
         std::fs::write(w.join("top.txt"), "1").unwrap();
         let n: usize = walk(&w.to_string_lossy()).iter().map(|(_, _, f)| f.len()).sum();

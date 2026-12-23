@@ -36,7 +36,7 @@ pub fn skills_cli() -> i32 {
         cfg[key] = json!(got);
         let p = skills_config_path();
         let d = os_path_dirname(&p);
-        let _ = std::fs::create_dir_all(if d.is_empty() { "." } else { &d });
+        let _ = crate::storage::make_dirs(if d.is_empty() { "." } else { &d });
         save_json(&p, &cfg);
         print(&format!("  [SKILLS] {} {} for this project", if key == "layers_off" { format!("the {} layer", what) } else { what.clone() }, if off { "switched off" } else { "switched on" }));
     } else if args.len() == 2 && (a0 == "approve" || a0 == "revoke") {
@@ -168,8 +168,8 @@ mod tests {
     fn source_parse_and_license_match_python() {
         let base = std::env::temp_dir().join("r4_skills_ui");
         let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("a")).unwrap();
-        std::fs::create_dir_all(base.join("b")).unwrap();
+        crate::storage::make_dirs(base.join("a")).unwrap();
+        crate::storage::make_dirs(base.join("b")).unwrap();
         std::fs::write(base.join("a/LICENSE.md"), "\n\n# MIT License\nPermission\n").unwrap();
         std::fs::write(base.join("b/COPYING"), "   \n").unwrap();
         let srcs = json!(["https://github.com/o/r", "https://github.com/o/r.git", "https://github.com/o/r/tree/main/skills/x/", "https://github.com/o/r/tree/v1#abc", " https://github.com/o/r#dev ", "git@host:o/r.git#t1", "./local/folder", "https://gitlab.com/o/r"]);

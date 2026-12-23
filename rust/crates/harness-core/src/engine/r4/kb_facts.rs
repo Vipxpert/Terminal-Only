@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/kb_facts.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/kb_facts.rs
 //! harness.py L22851-22965: what a project says it uses (a bounded walk for extensions, file names, manifests and import lines), the library parsed once per run, and where project and inbox knowledge live.
 
 use super::knowledge::kb_entries;
@@ -169,7 +169,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let w = |p: &str, t: &str| {
             let f = base.join(p);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            crate::storage::make_dirs(f.parent().unwrap()).unwrap();
             std::fs::write(f, t).unwrap();
         };
         w("a.py", "import os\nfrom x import y\n  X = 1\nconst z = require('q')\n");

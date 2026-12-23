@@ -157,6 +157,25 @@ pub fn mark_peer_message_delivered(ids: &[String]) {
     if ids.is_empty() {
         return;
     }
+    // Comment (invariant): as mark_messages_delivered: a held run marks its messages once its output went out, and one a cut kept back stays queued
+    if crate::engine::r1::tee::tee_held() {
+        PEER_DUE.lock().unwrap().extend(ids.iter().cloned());
+        return;
+    }
+    mark_peer_now(ids);
+}
+
+static PEER_DUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// After the run's output went out: the held peer messages it showed are delivered, but for those a cut kept from the chat.
+pub fn settle_peer_deliveries(cut: &[String]) {
+    let due: Vec<String> = std::mem::take(&mut *PEER_DUE.lock().unwrap()).into_iter().filter(|id| !crate::engine::r3::glossary::kept_back(id, cut)).collect();
+    if !due.is_empty() {
+        mark_peer_now(&due);
+    }
+}
+
+fn mark_peer_now(ids: &[String]) {
     let want: HashSet<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_uppercase()).collect();
     // Comment (workaround): Python's file_lock raised here; a lock that cannot be had leaves the receipts as they are
     let Ok(_lock) = peer_bus_lock() else { return };
@@ -238,7 +257,7 @@ mod tests {
         assert!(same_message("the range r3 is finished now", "the range r3 is finished now."));
         assert!(!same_message("r3 done", "blocked on r4"));
         let d = std::env::temp_dir().join(format!("r3pm-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(&d).unwrap();
+        crate::storage::make_dirs(&d).unwrap();
         std::env::set_var("LLM_HARNESS_PEER_DIR", &d);
         let here = std::env::current_dir().unwrap().to_string_lossy().into_owned();
         let doc = json!({"seq": 2, "msgs": [

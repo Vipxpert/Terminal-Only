@@ -384,6 +384,87 @@ pub fn swarm_tidy(w: &mut Value, discard: bool) -> String {
 }
 
 /// @SESSION_END <worker> from its leader: stop the worker's run, free its scope and end its session here; its worktree and branch go when they hold nothing new (swarm_tidy). A worker closed before is only tidied. Call inside state_lock.
+/// The leader's records of its live workers' files (their sessions and its DELEGATED entries), brought up to the scope each worker now holds in its own worktree. -> whether anything changed
+// Comment (decision): PM-133 (2026-12-23): a worker that gave files up with @SCOPE in its worktree was still shown in its leader's footer with the files it was handed, since each folder keeps its own registry; the leader reads the worker's and writes only its own
+pub fn sync_worker_scopes(reg: &mut Value, me: &str, roster: &Value, read: &dyn Fn(&Value) -> Value) -> bool {
+    let mut changed = false;
+    let Some(o) = roster.as_object() else { return false };
+    for (name, w) in o {
+        if w["leader"] != me || !(w["state"] == "running" || w["state"] == "paused") || !truthy(vget(w, "git_dir")) {
+            continue;
+        }
+        let own = read(w);
+        let rec = vget(&own, name);
+        if !truthy(rec) {
+            continue;
+        }
+        let paths = json!(strs(vget(vget(rec, "scope"), "paths")));
+        if reg.get(name).is_some_and(|r| truthy(vget(r, "scope"))) && reg[name.as_str()]["scope"]["paths"] != paths {
+            reg[name.as_str()]["scope"]["paths"] = paths.clone();
+            changed = true;
+        }
+        if let Some(ds) = reg.get_mut(me).and_then(|r| r.get_mut("delegated")).and_then(Value::as_array_mut) {
+            for d in ds.iter_mut().filter(|d| d["to"] == name.as_str()) {
+                if d["paths"] != paths {
+                    d["paths"] = paths.clone();
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// sync_worker_scopes on this folder's registry, for a leader with workers.
+pub fn refresh_worker_scopes(me: &str) {
+    if me.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return;
+    }
+    let roster = load_json(Path::new(&swarm_path()), json!({}));
+    if !roster.as_object().is_some_and(|o| o.values().any(|w| w["leader"] == me)) {
+        return;
+    }
+    let Ok(_lock) = state_lock("refresh_worker_scopes") else { return };
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    let read = |w: &Value| load_json(Path::new(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "sessions.json"])), json!({}));
+    if sync_worker_scopes(&mut reg, me, &roster, &read) {
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+    }
+}
+
+#[cfg(test)]
+mod worker_scope_tests {
+    use super::*;
+
+    #[test]
+    fn the_leader_shows_the_files_a_worker_now_holds_not_the_ones_it_was_handed() {
+        let roster = json!({
+            "dev": {"leader": "lead", "state": "running", "git_dir": "/g/dev"},
+            "new": {"leader": "lead", "state": "running", "git_dir": "/g/new"},
+            "gone": {"leader": "lead", "state": "closed", "git_dir": "/g/gone"},
+            "theirs": {"leader": "other", "state": "running", "git_dir": "/g/theirs"}
+        });
+        let mut reg = json!({
+            "lead": {"delegated": [{"to": "dev", "paths": ["a.rs", "web.rs"]}, {"to": "gone", "paths": ["g.rs"]}, {"to": "theirs", "paths": ["t.rs"]}]},
+            "dev": {"scope": {"aim": "x", "paths": ["a.rs", "web.rs"]}},
+            "new": {"scope": {"aim": "y", "paths": ["n.rs"]}}
+        });
+        let read = |w: &Value| match w["git_dir"].as_str() {
+            Some("/g/dev") => json!({"dev": {"scope": {"paths": ["a.rs", "b.rs"]}}}),
+            Some("/g/gone") => json!({"gone": {"scope": null}}),
+            Some("/g/theirs") => json!({"theirs": {"scope": null}}),
+            _ => json!({}),
+        };
+        assert!(sync_worker_scopes(&mut reg, "lead", &roster, &read));
+        assert_eq!(reg["lead"]["delegated"][0]["paths"], json!(["a.rs", "b.rs"]), "web.rs given up, b.rs added");
+        assert_eq!(reg["dev"]["scope"]["paths"], json!(["a.rs", "b.rs"]));
+        assert_eq!(reg["lead"]["delegated"][1]["paths"], json!(["g.rs"]), "a closed worker is left as it was");
+        assert_eq!(reg["lead"]["delegated"][2]["paths"], json!(["t.rs"]), "another leader's worker is not this leader's");
+        assert_eq!(reg["new"]["scope"]["paths"], json!(["n.rs"]), "a worker that has not claimed its session yet keeps its brief's files");
+        assert!(!sync_worker_scopes(&mut reg, "lead", &roster, &read), "nothing changes the second time");
+    }
+}
+
 pub fn swarm_close(reg: &mut Value, me: &str, name: &str, discard: bool) {
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     let mut w = roster[name].clone();
