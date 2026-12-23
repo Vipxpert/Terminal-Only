@@ -1348,7 +1348,7 @@ pub fn save_page_layout(workspace: &Path, req: &LayoutSaveRequest) -> Result<Pag
     }
     let path = page_layout_path(workspace);
     let dir = path.parent().unwrap_or(workspace).to_path_buf();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    harness_core::storage::make_dirs(&dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?;
     harness_git::shared_state::with_state_lock(&dir, harness_git::shared_state::LOCK_WAIT, || write_atomic(&path, text.as_bytes()))?;
     Ok(l)
@@ -2348,7 +2348,7 @@ fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
         if wt_proj.work_mode.is_none() {
             wt_proj.work_mode = Some(mode);
             if let Some(parent) = wt_policy_path.parent() {
-                let _ = fs::create_dir_all(parent);
+                let _ = harness_core::storage::make_dirs(parent);
             }
             if let Ok(text) = serde_json::to_string_pretty(&wt_proj) {
                 let _ = fs::write(&wt_policy_path, text);
@@ -2615,7 +2615,7 @@ pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
 
 /// Phase 1 static bundle exporter: writes `projects.json`, `homeData.js`, `index.html`, and `assets/logo.png` into `out_dir`.
 pub fn export_static_bundle(workspace: &Path, out_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(out_dir).map_err(|e| format!("create export dir failed: {e}"))?;
+    harness_core::storage::make_dirs(out_dir).map_err(|e| format!("create export dir failed: {e}"))?;
     let states = discover_projects(workspace);
     let projects_json = serde_json::to_string_pretty(&states)
         .map_err(|e| format!("serialize projects.json failed: {e}"))?;
@@ -2625,7 +2625,7 @@ pub fn export_static_bundle(workspace: &Path, out_dir: &Path) -> Result<(), Stri
     write_atomic(&out_dir.join("homeData.js"), home_js.as_bytes())?;
 
     let assets_dir = out_dir.join("assets");
-    fs::create_dir_all(&assets_dir).map_err(|e| format!("create export assets dir failed: {e}"))?;
+    harness_core::storage::make_dirs(&assets_dir).map_err(|e| format!("create export assets dir failed: {e}"))?;
     let logo_disk = workspace.join("docs/assets/logo.png");
     let logo_bytes = fs::read(&logo_disk).unwrap_or_else(|_| EMBEDDED_LOGO.to_vec());
     write_atomic(&assets_dir.join("logo.png"), &logo_bytes)?;
@@ -2773,6 +2773,15 @@ mod spa_source_tests {
         assert!(home.contains(" waiting for you: show next") && home.contains("data-act=\"wait-open\""));
         assert!(!EMBEDDED_SPA.contains("act==='wait-approve'") && !EMBEDDED_SPA.contains("PEEK"));
         assert!(EMBEDDED_SPA.contains("showCard(sn)") && spa_fn("showCard").contains("CH_FOUND=id") && spa_fn("showNextWait").contains("showCard(id)"));
+    }
+
+    #[test]
+    fn the_page_server_makes_folders_only_through_make_dirs() {
+        // Comment (constraint): on an SSHFS drive a folder that already exists answers access denied and create_dir_all fails, so the page's own code goes through harness_core::storage::make_dirs; only test setup may call create_dir_all
+        let needle = concat!("create_", "dir_all(");
+        for line in include_str!("web.rs").lines().filter(|l| l.contains(needle)) {
+            assert!(line.trim_end().ends_with(".unwrap();"), "outside a test: {}", line.trim());
+        }
     }
 
     #[test]
@@ -3063,7 +3072,7 @@ pub fn send_merged_message(
 ) -> Result<harness_git::messages::Message, String> {
     let mpath = messages_store_path(workspace);
     if let Some(parent) = mpath.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(parent).map_err(|e| e.to_string())?;
     }
     let py_path = own_state_dir(workspace).join("messages.json");
     let mut py_doc: serde_json::Value = fs::read_to_string(&py_path)
@@ -3400,7 +3409,7 @@ pub fn add_standing_contract(
         .unwrap_or(0.0);
 
     if let Some(p) = seq_path.parent() {
-        let _ = fs::create_dir_all(p);
+        let _ = harness_core::storage::make_dirs(p);
     }
     let _ = write_atomic(
         &seq_path,
@@ -3419,7 +3428,7 @@ pub fn add_standing_contract(
         }),
     );
     if let Some(p) = py_path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let py_txt = serde_json::to_string_pretty(&serde_json::Value::Object(py_map))
         .map_err(|e| e.to_string())?;
@@ -3522,7 +3531,7 @@ pub fn create_unclaimed_session(
 
     let sfile = sessions_store_path(workspace);
     if let Some(p) = sfile.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     reg.sessions.insert(
@@ -3577,7 +3586,7 @@ pub fn create_unclaimed_session(
 
     if st_now.settings.portable_sessions != "off" {
         let pdir = mem_dir(workspace).join("sessions");
-        let _ = fs::create_dir_all(&pdir);
+        let _ = harness_core::storage::make_dirs(&pdir);
         let portable_doc = serde_json::json!({
             "name": name,
             "machine": if st_now.settings.portable_sessions == "redact" { "" } else { machine.as_str() },
@@ -3668,7 +3677,7 @@ pub fn set_session_scope(
     let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(p) = sfile.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     let st_now = build_ui_state(workspace);
@@ -3714,7 +3723,7 @@ pub fn update_ui_settings(
 ) -> Result<UiSettings, String> {
     if let Some(goal) = req.goal {
         let gdir = mem_dir(workspace);
-        fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(&gdir).map_err(|e| e.to_string())?;
         let trimmed = goal.trim();
         let content = if trimmed.is_empty() {
             String::new()
@@ -3760,7 +3769,7 @@ pub fn update_ui_settings(
     if let Some(on) = req.steward {
         let st_path = own_state_dir(workspace).join("steward.json");
         if let Some(p) = st_path.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
         }
         let txt = serde_json::json!({ "on": on }).to_string();
         write_atomic(&st_path, txt.as_bytes())?;
@@ -3879,7 +3888,7 @@ pub fn set_session_role(workspace: &Path, sess: &str, role: &str) -> Result<Stri
     let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(parent) = sfile.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(parent).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     if !reg.sessions.contains_key(sess) {
@@ -5198,7 +5207,7 @@ pub fn init_workspace_project(
         return Err(format!("directory does not exist: {}", ws.display()));
     }
     let store_dir = mem_dir(&ws); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
-    fs::create_dir_all(&store_dir)
+    harness_core::storage::make_dirs(&store_dir)
         .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
     let git_json = store_dir.join("git.json");
     if !git_json.exists() {
@@ -5209,7 +5218,7 @@ pub fn init_workspace_project(
     }
     if register_home {
         if let Some(home) = home_harness_dir() {
-            let _ = fs::create_dir_all(&home);
+            let _ = harness_core::storage::make_dirs(&home);
             let reg_path = home.join("projects.json");
             let mut root = fs::read_to_string(&reg_path)
                 .ok()
