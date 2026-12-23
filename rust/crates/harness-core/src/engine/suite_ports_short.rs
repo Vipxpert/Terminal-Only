@@ -1,60 +1,93 @@
 // /llm_harness/rust/crates/harness-core/src/engine/suite_ports_short.rs
-//! Rust unit-test ports of short suites that checked harness.py's own functions in-process: desk_front, user_runs_room, worktree_gitfile, friction_1215.
+//! Rust unit-test ports of short suites that checked harness.py's own functions in-process. A test that needs a project, a home or the working folder of its own runs in a process of its own (alone), so it holds up no other test.
 
-use super::suite_ports::SERIAL;
-use crate::engine::common::{load_json, now, pop_capture, push_capture};
+use crate::engine::common::{load_json, now, pop_capture, push_capture, save_json};
 use crate::engine::r1::consts::{gv, HARNESS_DIR, SHARED_DIR};
+use crate::engine::r1::footer_git::user_runs_path;
 use crate::engine::r1::user_runs::{show_user_runs, USER_RUNS_ROOM};
+use crate::engine::r2::advisors::{inbox_listener_path, inbox_woke_take, wait_inbox};
+use crate::engine::r2::desk::{desk_dir, desk_item_path, desk_name, desk_result_path};
+use crate::engine::r2::deskfeed::{desk_entries, DeskCache};
 use crate::engine::r2::deskguard::desk_front_is_mine;
+use crate::engine::r2::deskopen::{desk_live_path, desk_stop_run};
 use crate::engine::r2::scopes::scope_lapsed;
 use crate::engine::r2::sessions::sessions_path;
+use crate::engine::r2::state::{file_lock, lock_times_path};
+use crate::engine::r2::swarm::swarm_path;
+use crate::engine::r2::swarmwatch::swarm_pace_line;
+use crate::engine::r2::treepage::request_session_tree;
 use crate::engine::r2::CURRENT_SESSION;
+use crate::engine::r3::msgsend::print_ping;
+use crate::engine::r3::peermsg::{mark_peer_message_delivered, record_peer_message};
+use crate::engine::r3::peers::messages_path;
 use crate::engine::r3::review::checkpoint_review;
 use crate::engine::r3::trustbits::trust_path;
 use crate::engine::r4::mode::{gitfile_dirs, set_mode};
 use crate::engine::r4::workspace::enter_workspace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-/// A folder of its own for one test, with the working folder and the named variables put back when it ends.
+/// This test binary, set to run only the named test of this file.
+fn rerun(test: &str) -> Command {
+    let module = module_path!().split_once("::").unwrap().1;
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", &format!("{module}::{test}"), "--nocapture", "--test-threads=1"]);
+    c
+}
+
+/// Whether this process is the test's own: when not, the test is run in one and must pass there, and the caller returns.
+fn alone(test: &str) -> bool {
+    if std::env::var("LH_TEST_ALONE").as_deref() == Ok(test) {
+        return true;
+    }
+    let mut c = rerun(test);
+    for k in ["LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "LLM_HARNESS_PEER_DIR"] {
+        c.env_remove(k);
+    }
+    let o = c.env("LH_TEST_ALONE", test).stdin(Stdio::null()).output().unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.contains("1 passed"), "{test} in its own process:\n{out}");
+    false
+}
+
+/// A folder of its own for one test, removed when it ends, with a harness home in it.
 struct Place {
     dir: PathBuf,
     cwd: PathBuf,
-    env: Vec<(&'static str, Option<String>)>,
 }
 
 impl Place {
-    fn new(tag: &str, env: &[(&'static str, Option<&str>)]) -> Self {
+    fn new(tag: &str, env: &[(&str, &str)]) -> Self {
         let dir = std::env::temp_dir().join(format!("lh short {tag} {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
-        let mut kept = vec![("LLM_HARNESS_HOME", std::env::var("LLM_HARNESS_HOME").ok())];
+        let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
         std::env::set_var("LLM_HARNESS_HOME", dir.join("home"));
         for (k, v) in env {
-            kept.push((*k, std::env::var(k).ok()));
-            put(k, *v);
+            std::env::set_var(k, v);
         }
-        Self { dir, cwd: std::env::current_dir().unwrap(), env: kept }
+        Self { dir, cwd: std::env::current_dir().unwrap() }
     }
-}
 
-fn put(key: &str, val: Option<&str>) {
-    match val {
-        Some(v) => std::env::set_var(key, v),
-        None => std::env::remove_var(key),
+    /// A git project of its own, entered.
+    fn project(tag: &str) -> Self {
+        let p = Self::new(tag, &[]);
+        let ws = p.dir.join("project");
+        std::fs::create_dir_all(&ws).unwrap();
+        git(&ws, &["init", "-q"]);
+        assert_eq!(enter_workspace(Some(&ws.to_string_lossy())), "");
+        set_mode("git");
+        std::fs::create_dir_all(desk_dir()).unwrap();
+        p
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.cwd);
-        for (k, v) in &self.env {
-            put(k, v.as_deref());
-        }
-        *CURRENT_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *USER_RUNS_ROOM.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -82,7 +115,9 @@ fn desk_front() {
 /// tests/user_runs_room_test.py
 #[test]
 fn user_runs_room() {
-    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    if !alone("user_runs_room") {
+        return;
+    }
     let _p = Place::new("room", &[]);
     let show = |runs: &mut [Value]| {
         push_capture();
@@ -104,7 +139,9 @@ fn user_runs_room() {
 /// tests/worktree_gitfile_test.py
 #[test]
 fn worktree_gitfile() {
-    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    if !alone("worktree_gitfile") {
+        return;
+    }
     let p = Place::new("gitfile", &[]);
     let (repo, wt) = (p.dir.join("main repo"), p.dir.join("the worker"));
     std::fs::create_dir_all(&repo).unwrap();
@@ -136,8 +173,10 @@ fn worktree_gitfile() {
 /// tests/friction_1215_test.py
 #[test]
 fn friction_1215() {
-    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let p = Place::new("friction", &[("LLM_HARNESS_AGENT", Some("claude-code")), ("LLM_HARNESS_HOST_SESSION", Some("H1")), ("CLAUDE_CODE_SESSION_ID", None), ("LLM_HARNESS_REVIEW_CHOICE", Some("q"))]);
+    if !alone("friction_1215") {
+        return;
+    }
+    let p = Place::new("friction", &[("LLM_HARNESS_AGENT", "claude-code"), ("LLM_HARNESS_HOST_SESSION", "H1"), ("LLM_HARNESS_REVIEW_CHOICE", "q")]);
     let src = p.dir.join("src");
     std::fs::create_dir_all(&src).unwrap();
     git(&src, &["init", "-q"]);
@@ -165,5 +204,268 @@ fn friction_1215() {
     let out = pop_capture();
     let saved = load_json(Path::new(&trust_path()), json!({}));
     assert!(saved["k"].is_object() && saved["k"].get("checkpoint").is_none(), "a review of a gone checkpoint branch clears its record: {saved} {out}");
-    set_mode("nogit");
+}
+
+/// A process that only waits, at the head of its own process group as a desk run is.
+fn sleeper(secs: u32) -> Child {
+    let mut c = if cfg!(windows) { Command::new("ping") } else { Command::new("sleep") };
+    if cfg!(windows) {
+        c.args(["-n", &(secs + 1).to_string(), "127.0.0.1"]);
+    } else {
+        c.arg(secs.to_string());
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap()
+}
+
+/// The pid of a process that has ended.
+fn dead_pid() -> u32 {
+    let mut c = sleeper(0);
+    c.wait().unwrap();
+    c.id()
+}
+
+fn captured(f: impl FnOnce()) -> String {
+    push_capture();
+    f();
+    pop_capture()
+}
+
+/// tests/desk_stop_test.py
+#[test]
+fn desk_stop() {
+    if !alone("desk_stop") {
+        return;
+    }
+    let p = Place::project("desk stop");
+    let ws = p.dir.join("project").to_string_lossy().into_owned();
+    let item = json!({"id": "123-abcdef", "session": "s1", "ws": ws, "script": "@LIST_DIR /"});
+    save_json(Path::new(&desk_item_path(&item)), &item).unwrap();
+    let (result, claim) = (desk_result_path(&item), format!("{}.claim", desk_result_path(&item)));
+    let note = desk_stop_run(&item);
+    assert!(note.contains("still starting") && !Path::new(&result).exists(), "a run with no claim yet is left alone: {note}");
+
+    let mut run = sleeper(60);
+    std::fs::write(&claim, run.id().to_string()).unwrap();
+    std::fs::write(desk_live_path(&item), "line one\nline two\n").unwrap();
+    let note = desk_stop_run(&item);
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut ended = false;
+    while !ended && Instant::now() < end {
+        ended = run.try_wait().unwrap().is_some();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = run.kill();
+    assert!(ended, "e ends the runner's process: {note}");
+    let res = load_json(Path::new(&result), json!({}));
+    assert!(res["state"] == "ran" && res["exit"] == "stopped" && res["output"][0].as_str().unwrap().starts_with("[STOPPED]"), "the chat gets a result: {res}");
+    assert!(res["output"].as_array().unwrap().contains(&json!("line two")), "with the output so far: {res}");
+    assert!(!Path::new(&claim).exists() && note.starts_with("stopped 123-abcdef"), "the claim is gone and the tab says so: {note}");
+    let runs = load_json(Path::new(&user_runs_path()), json!({}));
+    let told = runs.as_object().unwrap().values().flat_map(|v| v.as_array().unwrap()).any(|r| r["what"].as_str().unwrap().contains("stopped by the user") && r["lines"][0].as_str().unwrap().contains("[STOPPED]"));
+    assert!(told, "the stop reaches the chat's footer record: {runs}");
+    assert!(desk_stop_run(&item).contains("already ended"), "a second e finds nothing to stop");
+    std::fs::remove_file(desk_item_path(&item)).unwrap();
+    std::fs::remove_file(&result).unwrap();
+
+    let item = json!({"id": "456-abcdef", "session": "s1", "ws": ws, "script": "@LIST_DIR /"});
+    save_json(Path::new(&desk_item_path(&item)), &item).unwrap();
+    let claim = format!("{}.claim", desk_result_path(&item));
+    std::fs::write(&claim, dead_pid().to_string()).unwrap();
+    std::fs::write(desk_live_path(&item), "half way\n").unwrap();
+    let entries = desk_entries("s1", &ws, &mut DeskCache::default());
+    let res = load_json(Path::new(&desk_result_path(&item)), json!({}));
+    assert!(res["exit"] == "interrupted" && res["output"][0].as_str().unwrap().starts_with("[INTERRUPTED]"), "a died run is recorded as interrupted: {res}");
+    assert!(!entries.is_empty() && !entries.iter().any(|e| e.waiting), "and not offered again for y");
+    assert!(!Path::new(&claim).exists(), "its stale claim is dropped");
+}
+
+/// Holds a lock for state_lock, in a process of its own; nothing to do in a normal run.
+#[test]
+fn lock_holder() {
+    let Ok(lock) = std::env::var("LH_HOLD_LOCK") else { return };
+    let _held = file_lock(&lock, "holder").unwrap();
+    std::fs::write(std::env::var("LH_HOLD_READY").unwrap(), "").unwrap();
+    std::thread::sleep(Duration::from_millis(std::env::var("LH_HOLD_MS").unwrap().parse().unwrap()));
+}
+
+/// tests/state_lock_test.py
+#[test]
+fn state_lock_suite() {
+    if !alone("state_lock_suite") {
+        return;
+    }
+    let p = Place::project("lock");
+    let lock = p.dir.join("state.lock").to_string_lossy().into_owned();
+    let hold = |tag: &str, ms: u32| {
+        let ready = p.dir.join(tag);
+        let child = rerun("lock_holder").env("LH_HOLD_LOCK", &lock).env("LH_HOLD_READY", &ready).env("LH_HOLD_MS", ms.to_string()).stdout(Stdio::null()).spawn().unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ready.exists() {
+            assert!(Instant::now() < end, "the holder never took the lock");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+    };
+    let wait_for = |path: &str| {
+        let t = Instant::now();
+        drop(file_lock(path, "test").unwrap());
+        t.elapsed().as_secs_f64()
+    };
+    let mut child = hold("r1", 1500);
+    let waited = wait_for(&lock);
+    child.wait().unwrap();
+    assert!(waited > 0.8, "a second process waits while the lock is held: {waited}");
+    assert!(Path::new(&lock).exists(), "the lock file stays after release");
+    let log = std::fs::read_to_string(lock_times_path()).unwrap_or_default();
+    assert!(log.contains("state.lock wait="), "a wait that long is logged: {log}");
+
+    let mut child = hold("r2", 60_000);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let waited = wait_for(&lock);
+    assert!(waited < 2.0, "a killed holder frees the lock at once: {waited}");
+
+    let old = p.dir.join("old.lock");
+    std::fs::write(&old, "12345").unwrap();
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    assert!(wait_for(&old.to_string_lossy()) < 1.0, "a lock file left by an old harness is no obstacle");
+
+    save_json(Path::new(&sessions_path()), &json!({"a": {"aim": "x", "last_active": now()}})).unwrap();
+    let page = Path::new(&sessions_path()).with_file_name("session_tree.html");
+    let _ = std::fs::remove_file(&page);
+    let held = file_lock(&lock, "test").unwrap();
+    request_session_tree();
+    assert!(!page.exists(), "a session tree asked for under the lock is not written while others wait");
+    drop(held);
+    assert!(page.exists(), "it is written once the lock is released");
+    std::fs::remove_file(&page).unwrap();
+    request_session_tree();
+    assert!(page.exists(), "outside a lock it is written at once");
+}
+
+/// tests/swarm_pace_test.py
+#[test]
+fn swarm_pace() {
+    if !alone("swarm_pace") {
+        return;
+    }
+    let p = Place::project("pace");
+    let t = now();
+    let gd = p.dir.join("worker git");
+    let runs = gd.join("llm_harness").join("runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    for (i, ago) in [240u64, 180, 120].iter().enumerate() {
+        let f = runs.join(format!("S-{i}.json"));
+        std::fs::write(&f, "{}").unwrap();
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs_f64(t - *ago as f64)).unwrap();
+    }
+    std::fs::write(runs.join("side_x.json"), "{}").unwrap();
+    let w = json!({"leader": "lead", "state": "running", "started": t - 300.0, "git_dir": gd.to_string_lossy(), "pid": 0});
+    let with = |k: &str, v: Value| {
+        let mut w = w.clone();
+        w[k] = v;
+        w
+    };
+    let line = swarm_pace_line(&w, Some(t));
+    assert!(line.contains("3 script(s) finished, about 60s each") && line.contains("the last 120s ago") && line.contains("wait at least 180s"), "a worker's pace: {line}");
+    let fresh = swarm_pace_line(&with("git_dir", json!(p.dir.join("none").to_string_lossy())), Some(t));
+    assert!(fresh.contains("no script finished yet, 300s after it started"), "a worker with no script yet: {fresh}");
+    save_json(Path::new(&swarm_path()), &json!({"w1": w, "w2": with("leader", json!("other"))})).unwrap();
+    let out = captured(|| print_ping(&json!({"ping": true, "session": "lead"})));
+    assert!(out.contains("Your workers:") && out.contains("w1: ") && !out.contains("w2: ") && out.contains("60s each"), "a leader's @PING lists its own running workers: {out}");
+    let gone = dead_pid();
+    let line = swarm_pace_line(&with("pid", json!(gone)), Some(t));
+    assert!(line.contains(&format!("ended (loop process {gone} stopped)")) && !line.contains("wait at least"), "a worker whose loop has exited is ended: {line}");
+
+    let here = p.dir.join("project").to_string_lossy().into_owned();
+    let other = p.dir.join("leader").to_string_lossy().into_owned();
+    let send = |text: &str, id: &str| record_peer_message(&here, "w1", &other, "swarm", "lead", text, Some(id)).unwrap();
+    let a = "Probed /README.md lines 1-20: title is \"My Project\" (a small tool). Task done, nothing left.";
+    let b = "Probed /README.md lines 1-20; title is \"My Project\" (a small tool). Task complete, nothing left.";
+    let (m1, d1) = send(a, "S-10");
+    let (m2, d2) = send(b, "S-11");
+    assert!(m1 == m2 && !d1 && d2, "the same report sent again, still unread, is queued once: {m1} {d1} {m2} {d2}");
+    let (m3, d3) = send("Blocked: the build fails in scripts/x.py, need a decision", "S-12");
+    assert!(m3 != m1 && !d3, "a different message is a new one");
+    mark_peer_message_delivered(&[m1.clone()]);
+    let (m4, d4) = send(a, "S-13");
+    assert!(m4 != m1 && !d4, "once read, the same text sent again is new");
+}
+
+/// One inbox wait of session alice, whose registry and messages are as given. -> (seconds it took, what it printed)
+fn inbox(sessions: Value, msgs: Value, secs: f64) -> (f64, String) {
+    save_json(Path::new(&sessions_path()), &sessions).unwrap();
+    save_json(Path::new(&messages_path()), &json!({"seq": 1, "msgs": msgs})).unwrap();
+    let t = Instant::now();
+    let out = captured(|| wait_inbox("alice", secs));
+    (t.elapsed().as_secs_f64(), out)
+}
+
+/// tests/inbox_wake_test.py: a wait of its own that is met wakes the chat, and one listener is enough
+#[test]
+fn inbox_wake_met() {
+    if !alone("inbox_wake_met") {
+        return;
+    }
+    let _p = Place::project("inbox met");
+    let reg = json!({"alice": {"waiting_msg": {"mids": ["M-001"], "targets": ["bob"], "target_state": "completed", "session": "alice", "started_at": 1, "rules": {"M-001": "ack"}, "correlated": []}}, "bob": {}});
+    let msg = |state: &str| json!([{"id": "M-001", "from": "alice", "time": 1, "text": "x", "receipts": {"bob": {"state": state}}}]);
+    let (took, out) = inbox(reg.clone(), msg("queued"), 3.0);
+    assert!(took >= 2.8 && out.contains("no message for alice"), "while the wait is not met it keeps listening: {took} {out}");
+    let (took, out) = inbox(reg.clone(), msg("completed"), 30.0);
+    assert!(took < 5.0 && out.contains("the wait on M-001 is met"), "a receipt reaching the wait's state ends it: {took} {out}");
+    let kept = inbox_woke_take("alice");
+    assert!(kept.contains("the wait on M-001 is met") && inbox_woke_take("alice").is_empty(), "why it woke is kept for the next run, and given once: {kept}");
+    let mut other = sleeper(30);
+    save_json(Path::new(&inbox_listener_path("alice")), &json!({"at": now(), "pid": other.id()})).unwrap();
+    let (took, out) = inbox(reg, msg("completed"), 20.0);
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(took < 3.0 && out.contains("already runs"), "a second listener ends at once while one runs: {took} {out}");
+    assert!(inbox_woke_take("alice").is_empty(), "and keeps no wake reason of its own");
+}
+
+/// tests/inbox_wake_test.py: a registry read as empty (during another chat's replace) does not end the wait
+#[test]
+fn inbox_wake_empty_registry() {
+    if !alone("inbox_wake_empty_registry") {
+        return;
+    }
+    let _p = Place::project("inbox empty");
+    let (took, out) = inbox(json!({}), json!([]), 12.0);
+    assert!(took >= 11.5 && !out.contains("has ended"), "{took} {out}");
+}
+
+/// tests/inbox_wake_test.py: a session really gone from the registry ends the wait, on the second check
+#[test]
+fn inbox_wake_session_gone() {
+    if !alone("inbox_wake_session_gone") {
+        return;
+    }
+    let _p = Place::project("inbox gone");
+    let (took, out) = inbox(json!({"bob": {}}), json!([]), 40.0);
+    assert!(took < 16.0 && out.contains("has ended"), "{took} {out}");
+}
+
+/// tests/inbox_wake_test.py: a desk run of this chat's script ends the wait only when it lands during it
+#[test]
+fn inbox_wake_desk_run() {
+    if !alone("inbox_wake_desk_run") {
+        return;
+    }
+    let _p = Place::project("inbox desk");
+    let done = |id: &str| Path::new(&desk_dir()).join(format!("{}.{id}.done.json", desk_name("alice")));
+    save_json(&done("111-aaa"), &json!({"state": "ran", "at": now() - 100.0, "output": ["x"]})).unwrap();
+    let (took, out) = inbox(json!({"alice": {}}), json!([]), 4.0);
+    assert!(took >= 3.8 && !out.contains("at the desk"), "a desk run from before the wait does not end it: {took} {out}");
+    let late = done("222-bbb");
+    let land = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        save_json(&late, &json!({"state": "ran", "at": now(), "output": ["x"]})).unwrap();
+    });
+    let (took, out) = inbox(json!({"alice": {}}), json!([]), 30.0);
+    land.join().unwrap();
+    assert!(took < 6.0 && out.contains("222-bbb"), "one landing during the wait ends it: {took} {out}");
 }
