@@ -17,6 +17,8 @@ struct TeeState {
     // what a spill already wrote: the parts it took and their size on screen, so the rest of the run is paged within what is left of the host's limit
     sent: usize,
     spent: usize,
+    // the footer a spill found and kept back for release(), which pages it with the cut
+    kept: String,
     pending: String,
     // Python's self.lock exists once hold() ran
     locked: bool,
@@ -81,7 +83,7 @@ impl OutputTee {
     pub fn new(stream: Box<dyn Write + Send>) -> Self {
         // Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
         let color = std::env::var("LLM_HARNESS_COLOR").map_or(false, |v| v == "1");
-        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S };
+        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S };
         OutputTee { stream: Mutex::new(stream), st: Mutex::new(st), color }
     }
 
@@ -169,8 +171,17 @@ impl OutputTee {
     }
 
     fn _page(&self, st: &mut TeeState, force: bool, part: bool) {
-        let text: String = st.parts[st.sent..].concat();
+        let mut text: String = std::mem::take(&mut st.kept) + &st.parts[st.sent..].concat();
         st.sent = st.parts.len();
+        // Comment (workaround): 2026-12-23: a run outliving the hold time spills again every HOLD_MAX_S, and a forced page cuts nothing, so a footer printed between two spills went out whole (52 KB for @L1_REFRESH plus a 250-line probe, rename-qa); a spill now stops at the footer and keeps it for release(), which cuts it to the budget
+        if force {
+            if let Some(at) = footer_start(&text) {
+                st.kept = text.split_off(at);
+            }
+            if text.is_empty() {
+                return;
+            }
+        }
         // Comment (constraint): the host's limit is on the whole tool output, so what a spill already wrote counts against it; the floor keeps room for the footer's session lines
         let budget = 6000usize.max(OUTPUT_BUDGET.saturating_sub(st.spent));
         // Comment (workaround): Python catches any Exception here and writes the run unpaged; a panic (an OSError stand-in or an unported stub) is caught the same way
@@ -179,6 +190,14 @@ impl OutputTee {
         self.out(&shown);
         let _ = self.stream.lock().unwrap().flush();
     }
+}
+
+/// Where a run's footer begins in held text: its first line starting '=== THIS SESSION:', the line cut_results and split_footer_rules page from.
+fn footer_start(text: &str) -> Option<usize> {
+    if text.starts_with("=== THIS SESSION:") {
+        return Some(0);
+    }
+    text.find("\n=== THIS SESSION:").map(|i| i + 1)
 }
 
 /// The tee stdout writes through while a run is captured (Python's sys.stdout when it is an OutputTee).
@@ -306,5 +325,8 @@ mod tests {
         plain.release();
         assert_eq!(plain.text(), "x");
         assert_eq!(super::super::probe::line_slice(&["x".into(), "y".into()], -1, 5), "x\ny");
+        assert_eq!(footer_start("a\n=== RUN: x ===\nb\n=== THIS SESSION: s ===\nrules"), Some(19));
+        assert_eq!(footer_start("=== THIS SESSION: s"), Some(0));
+        assert_eq!(footer_start("results only\n"), None);
     }
 }

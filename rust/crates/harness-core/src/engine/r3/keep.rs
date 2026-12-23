@@ -9,6 +9,34 @@ use crate::engine::r2::*;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+/// How long a keep waits for another git command's index.lock before it gives up.
+const KEEP_LOCK_WAIT_S: f64 = 4.0;
+
+/// The lock file a failed git command names ("Unable to create '<path>/index.lock': File exists."), if any.
+fn index_lock_in(text: &str) -> Option<String> {
+    let end = text.find("index.lock")? + "index.lock".len();
+    let start = text[..end].rfind(['\'', '"', ' ']).map_or(0, |i| i + 1);
+    Some(text[start..end].to_string())
+}
+
+/// A git command of the review's actions that writes the index: while another git command holds index.lock it waits a few seconds and tries again, then gives up with a line naming the lock.
+// Comment (decision): owner 2026-12-23: a keep that met an index.lock held by another command (an editor's git, a chat's commit) failed at once and left the review half done; it now waits for a short, bounded time, and never deletes the lock, which may belong to a command still running
+fn git_change(args: &[&str]) -> (i32, String, String) {
+    let start = std::time::Instant::now();
+    loop {
+        let r = run_git(args);
+        let lock = if r.0 != 0 { index_lock_in(&format!("{}\n{}", r.2, r.1)) } else { None };
+        match lock {
+            Some(_) if start.elapsed().as_secs_f64() < KEEP_LOCK_WAIT_S => std::thread::sleep(std::time::Duration::from_millis(250)),
+            Some(p) => {
+                println!("  [INDEX LOCKED] {p} is held by another git command; waited {KEEP_LOCK_WAIT_S} s and left it in place: let that command finish (or delete the file once you are sure none runs), then answer the review again");
+                return r;
+            }
+            None => return r,
+        }
+    }
+}
+
 fn tail300(err: &str, out: &str) -> String {
     let s = if !err.is_empty() { err } else { out };
     let c: Vec<char> = s.chars().collect();
@@ -131,8 +159,8 @@ pub fn merge_check(other: &str, ask: Option<&str>, as_is: bool) -> bool {
     let mut parked = Value::Null;
     if trial {
         parked = park_tokens(&run_git(&["diff", "--name-only", "HEAD", other]).1.lines().map(String::from).collect::<Vec<_>>());
-        if run_git(&["merge", "--no-commit", "--no-ff", other]).0 != 0 {
-            run_git(&["merge", "--abort"]);
+        if git_change(&["merge", "--no-commit", "--no-ff", other]).0 != 0 {
+            git_change(&["merge", "--abort"]);
             if truthy(&parked) {
                 unpark_tokens(&parked, false);
             }
@@ -141,7 +169,7 @@ pub fn merge_check(other: &str, ask: Option<&str>, as_is: bool) -> bool {
     }
     let results: Vec<(String, CheckRc, String)> = cmds.iter().map(|c| { let (rc, out) = run_check_command(c); (c.clone(), rc, out) }).collect();
     if trial {
-        run_git(&["merge", "--abort"]);
+        git_change(&["merge", "--abort"]);
         if truthy(&parked) {
             unpark_tokens(&parked, false);
         }
@@ -176,8 +204,9 @@ pub fn merge_check(other: &str, ask: Option<&str>, as_is: bool) -> bool {
 }
 
 /// keep, discard and rollback switch trust off themselves, once nothing refuses the action.
-fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) {
-    if truthy(vget(t, "session")) && (vget(t, "until").is_null() || py_float(&t["until"]) > now()) {
+fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) -> bool {
+    let on = truthy(vget(t, "session")) && (vget(t, "until").is_null() || py_float(&t["until"]) > now());
+    if on {
         if truthy(vget(t, "sandbox")) {
             // Comment (decision): avoid killing an in-flight @RUN with SIGKILL (exit 137) when --trust review answers k/c/p/d/r
             if let Some(still) = wait_for_sandbox_idle(&sandbox_name(), sandbox_wait_secs()) {
@@ -189,6 +218,14 @@ fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) {
         save_trust(key, Some(data[key].clone()));
         println!("  [TRUST OFF] {word} switched trust off first, so the chat stops changing the branch (to trust it again: --trust <session>)");
     }
+    on
+}
+
+/// A keep that could not finish puts back the trust it switched off, so the owner keeps it and can answer the review again.
+fn trust_back(data: &mut Value, key: &str, t: &Value) {
+    data[key] = t.clone();
+    save_trust(key, Some(t.clone()));
+    println!("  [TRUST ON] the keep did not finish, so the trust from before it is on again and the review can be answered again");
 }
 
 fn remove_key(data: &mut Value, key: &str) {
@@ -228,8 +265,8 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
         }
         trust_off(data, key, &t, &cp, word);
         let backup = format!("{br}-before-rollback-{}", strftime("%H%M%S", &localtime(now())));
-        run_git(&["branch", &backup, &br]);
-        let (code, out, err) = run_git(&["reset", "--hard", &sha]);
+        git_change(&["branch", &backup, &br]);
+        let (code, out, err) = git_change(&["reset", "--hard", &sha]);
         println!("{}", if code == 0 { format!("ROLLED BACK {br} to {}; the dropped commits stay on branch {backup}", cprefix(&sha, 7)) } else { format!("  [FAILED] {}", tail300(&err, &out)) });
         return;
     }
@@ -254,9 +291,9 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
         if !dirty.is_empty() {
             let mut a: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into(), excl.clone()];
             a.extend(left.iter().map(|p| format!(":(top,exclude){p}")));
-            run_git(&a.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+            git_change(&a.iter().map(|s| s.as_str()).collect::<Vec<_>>());
             if run_git(&["diff", "--cached", "--quiet"]).0 != 0 {
-                run_git(&["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"]);
+                git_change(&["commit", "-m", "wip: uncommitted trusted work, kept on its branch when the user discarded the checkpoint"]);
             }
         }
         if !left.is_empty() {
@@ -266,7 +303,7 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
         let mut files: Vec<String> = run_git(&["diff", "--name-only", &br, &base]).1.lines().map(String::from).collect();
         files.push(format!("{wnd}/tokens.json"));
         let parked = park_tokens(&files);
-        let (code, out, err) = run_git(&["switch", &base]);
+        let (code, out, err) = git_change(&["switch", &base]);
         if code != 0 {
             if truthy(&parked) {
                 unpark_tokens(&parked, false);
@@ -307,33 +344,49 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
     if !keep_check(&br, &base) {
         return;
     }
-    trust_off(data, key, &t, &cp, word);
+    let was_on = trust_off(data, key, &t, &cp, word);
     // Comment (decision): a sandboxed Antigravity chat cannot lock .git/index.lock, leaving .llm_harness/notes.md dirty on the trust branch so git switch back to base failed (2026-12-16); commit dirty project memory here at the user's terminal before switching branches
     auto_commit_memory(&json!({"notes": true, "goal": false, "verdicts": false, "campaigns": false}));
     // Comment (decision): the harness's memory commits change .llm_harness/tokens.json on the trust branch while this checkout's own copy keeps counting, so git refused the switch back ('local changes would be overwritten', 2026-12-06); the local counts are set aside for the switch and merged back by the tokens rule, as a pull does
     let parked = park_tokens(&run_git(&["diff", "--name-only", &br, &base]).1.lines().map(String::from).collect::<Vec<_>>());
-    let (code, out, err) = run_git(&["switch", &base]);
+    let (code, out, err) = git_change(&["switch", &base]);
     if code != 0 {
         if truthy(&parked) {
             unpark_tokens(&parked, false);
         }
         println!("  [FAILED] could not switch back to {base}: {}", tail300(&err, &out));
+        if was_on {
+            trust_back(data, key, &t);
+        }
         return;
     }
-    let (code, out, err) = run_git(&["merge", "--no-edit", &br]);
+    let (code, out, err) = git_change(&["merge", "--no-edit", &br]);
     if code != 0 {
-        if truthy(&parked) {
-            let side = format!("{wnd}/tokens.local.json");
-            let _ = std::fs::write(&side, vtext(&parked[0]));
-            println!("  (this checkout's token counts are saved in {side}; put them back once the merge is settled)");
+        // Comment (decision): owner 2026-12-23: a keep whose merge failed left trust off and the folder mid-merge on the base branch, so the owner lost trust and could not answer the review again; the merge is undone, the checkpoint branch checked out again and the trust from before the keep put back
+        let undone = git_change(&["merge", "--abort"]).0 == 0 || run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 != 0;
+        let back = undone && git_change(&["switch", &br]).0 == 0;
+        if back {
+            if truthy(&parked) {
+                unpark_tokens(&parked, false);
+            }
+            println!("  [MERGE FAILED] {br} did not merge into {base}, so nothing was merged and the folder is back on {br}: have the chat fix it there (for a conflict, merge {base} into {br}), then keep again. {}", tail300(&err, &out));
+        } else {
+            if truthy(&parked) {
+                let side = format!("{wnd}/tokens.local.json");
+                let _ = std::fs::write(&side, vtext(&parked[0]));
+                println!("  (this checkout's token counts are saved in {side}; put them back once the merge is settled)");
+            }
+            println!("  [MERGE CONFLICT] {br} did not merge cleanly into {base} and could not be undone: resolve it, or run git merge --abort; the branch {br} is untouched. {}", tail300(&err, &out));
         }
-        println!("  [MERGE CONFLICT] {br} did not merge cleanly into {base}: resolve it, or run git merge --abort; the branch {br} is untouched. {}", tail300(&err, &out));
+        if was_on {
+            trust_back(data, key, &t);
+        }
         return;
     }
     if truthy(&parked) {
         println!("  (this checkout's token counts were set aside for the switch and {})", unpark_tokens(&parked, true));
     }
-    run_git(&["branch", "-d", &br]);
+    git_change(&["branch", "-d", &br]);
     remove_key(data, key);
     println!("KEPT: {br} merged into {base}, and its branch deleted");
     install_after_keep();
@@ -352,6 +405,109 @@ mod tests {
         checkpoint_act(&mut d, "k", "keep", &[]);
         let out = pop_capture();
         assert!(out.contains("no checkpoint in this project"));
+        assert_eq!(index_lock_in("fatal: Unable to create '/r/.git/index.lock': File exists.").as_deref(), Some("/r/.git/index.lock"));
+        assert_eq!(index_lock_in("error: pathspec 'x' did not match"), None);
+    }
+
+    fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn repo(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("keep-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        git_in(&d, &["init", "-q", "-b", "main"]);
+        git_in(&d, &["config", "user.email", "t@example.invalid"]);
+        git_in(&d, &["config", "user.name", "t"]);
+        std::fs::write(d.join("a.txt"), "1\n").unwrap();
+        git_in(&d, &["add", "a.txt"]);
+        git_in(&d, &["commit", "-q", "-m", "one"]);
+        d
+    }
+
+    #[test]
+    fn a_keep_waits_for_another_commands_index_lock_and_never_deletes_it() {
+        let d = repo("lock");
+        let dir = d.to_string_lossy().to_string();
+        let lock = d.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        let held = lock.clone();
+        let freer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            std::fs::remove_file(held).unwrap();
+        });
+        let t0 = std::time::Instant::now();
+        let first = git_change(&["-C", &dir, "commit", "--allow-empty", "-q", "-m", "two"]);
+        let waited = t0.elapsed().as_secs_f64();
+        freer.join().unwrap();
+        std::fs::write(&lock, "").unwrap();
+        push_capture();
+        let t1 = std::time::Instant::now();
+        let second = git_change(&["-C", &dir, "commit", "--allow-empty", "-q", "-m", "three"]);
+        let gave_up = t1.elapsed().as_secs_f64();
+        let out = pop_capture();
+        assert_eq!(first.0, 0, "the commit went through once the lock was free: {first:?}");
+        assert!(waited >= 1.0, "it waited for the lock ({waited}s)");
+        assert_ne!(second.0, 0);
+        assert!((KEEP_LOCK_WAIT_S..KEEP_LOCK_WAIT_S + 4.0).contains(&gave_up), "a bounded wait ({gave_up}s)");
+        assert!(out.contains("[INDEX LOCKED]") && out.contains("index.lock"), "{out}");
+        assert!(lock.exists(), "the lock is never deleted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_keep_whose_merge_fails_gives_the_trust_back_and_can_be_answered_again() {
+        // Comment (constraint): checkpoint_act works in the cwd and keeps trust in the harness home, both process-wide; changed inside this process they broke 6 tests running alongside, so the keep runs in a child copy of this test binary with its own folder and home
+        let home = std::env::temp_dir().join(format!("keep-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let d = repo("merge");
+        let base_sha = git_in(&d, &["rev-parse", "HEAD"]);
+        git_in(&d, &["switch", "-q", "-c", "trust/w"]);
+        std::fs::write(d.join("a.txt"), "2\n").unwrap();
+        git_in(&d, &["commit", "-q", "-am", "chat"]);
+        git_in(&d, &["switch", "-q", "main"]);
+        std::fs::write(d.join("a.txt"), "3\n").unwrap();
+        git_in(&d, &["commit", "-q", "-am", "owner"]);
+        git_in(&d, &["switch", "-q", "trust/w"]);
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "engine::r3::keep::tests::failed_merge_keep_in_this_folder", "--nocapture", "--test-threads=1"])
+            .current_dir(&d)
+            .env("LLM_HARNESS_HOME", &home)
+            .env("KEEP_TEST_BASE", &base_sha)
+            .output()
+            .unwrap();
+        let shown = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(o.status.success() && shown.contains("1 passed"), "{shown}");
+    }
+
+    #[test]
+    #[ignore = "run by a_keep_whose_merge_fails_gives_the_trust_back_and_can_be_answered_again, in its own folder and home"]
+    fn failed_merge_keep_in_this_folder() {
+        let Ok(base_sha) = std::env::var("KEEP_TEST_BASE") else { return };
+        let d = std::env::current_dir().unwrap();
+        let t = json!({"session": "w", "until": null, "checkpoint": {"branch": "trust/w", "base_branch": "main", "base_sha": base_sha}});
+        let mut data = json!({"k": t.clone()});
+        push_capture();
+        checkpoint_act(&mut data, "k", "keep", &[]);
+        let out1 = pop_capture();
+        let branch = git_in(&d, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        let status = git_in(&d, &["status", "--porcelain"]);
+        let saved = load_json(std::path::Path::new(&trust_path()), json!({}));
+        push_capture();
+        checkpoint_act(&mut data, "k", "keep", &[]);
+        let out2 = pop_capture();
+        assert!(out1.contains("[TRUST OFF]") && out1.contains("[MERGE FAILED]") && out1.contains("[TRUST ON]"), "{out1}");
+        assert_eq!(data["k"], t, "the trust from before the keep");
+        assert_eq!(saved["k"], t, "and in trust.json");
+        assert_eq!(branch, "trust/w", "back on the checkpoint branch");
+        assert_eq!(status, "", "no merge left behind");
+        assert!(out2.contains("[MERGE FAILED]") && out2.contains("[TRUST ON]"), "the review can be answered again: {out2}");
     }
 
     #[test]

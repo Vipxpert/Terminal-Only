@@ -183,15 +183,14 @@ fn notes_in(d: &str) {
 /// Give the project's memory folder its new name once when the move is on (storage::MOVE_ON), say what happened, and point the paths at it.
 pub fn move_memory_folder() {
     // Comment (invariant): an inspected folder is never written, and in a user's clone of the harness the folder is the owner's tracked memory, which a move would turn into local changes that block the update's pull
-    if !crate::storage::MOVE_ON || !gv(&INSPECT_DIR).is_empty() || *CLONE_ROLE.lock().unwrap() == "user" || !Path::new(crate::storage::OLD_DIR).is_dir() {
+    if !crate::storage::MOVE_ON || !gv(&INSPECT_DIR).is_empty() || *CLONE_ROLE.lock().unwrap() == "user" {
         return;
     }
-    // Comment (constraint): the lock sits in the harness home, since without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it; file_lock cannot make the home, and a first run on a machine without it waited 30s and skipped the move
-    let _ = std::fs::create_dir_all(home_dir());
-    let (moved, lines) = match crate::engine::r2::state::file_lock(&os_path_join(&[&home_dir(), "memory_move.lock"]), "memory folder move") {
-        Ok(_held) => move_memory_folder_in(Path::new("."), gv(&MODE) == "git"),
-        Err(e) => (false, vec![format!("  [MEMORY FOLDER] {} was not moved: {e}", crate::storage::OLD_DIR)]),
-    };
+    // Comment (decision): 2026-12-23: when git refused the move's commit (a pre-commit hook), every later run stopped here because the old folder was gone, and the deletions stayed uncommitted for good (rename-qa); a git project with the new folder and old paths still tracked finishes the commit, at the cost of one git call per run in a moved git project
+    if !Path::new(crate::storage::OLD_DIR).is_dir() && !(gv(&MODE) == "git" && move_uncommitted(Path::new("."))) {
+        return;
+    }
+    let (moved, lines) = move_locked(Path::new("."), gv(&MODE) == "git");
     for l in &lines {
         print(l);
     }
@@ -203,25 +202,61 @@ pub fn move_memory_folder() {
     }
 }
 
-fn git_in(root: &Path, args: &[&str]) -> (i32, String) {
-    std::process::Command::new("git").arg("-C").arg(root).args(args).output().map_or((-1, String::new()), |o| (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string()))
+fn git_in(root: &Path, args: &[&str]) -> (i32, String, String) {
+    std::process::Command::new("git").arg("-C").arg(root).args(args).output().map_or((-1, String::new(), String::new()), |o| (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string(), String::from_utf8_lossy(&o.stderr).trim().to_string()))
+}
+
+/// Move the memory folder at root under the project's move lock (storage::move_lock_path).
+fn move_locked(root: &Path, git: bool) -> (bool, Vec<String>) {
+    let lock = crate::storage::move_lock_path(root);
+    // Comment (constraint): the lock is never inside the folder being renamed, since Windows refuses to rename a folder with a file open in it; file_lock cannot make the folder its lock is in, and a first run on a machine without it waited 30s and skipped the move
+    if let Some(d) = lock.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match crate::engine::r2::state::file_lock(&lock.to_string_lossy(), "memory folder move") {
+        Ok(_held) => move_memory_folder_in(root, git),
+        Err(e) => (false, vec![format!("  [MEMORY FOLDER] {} was not moved: {e}", crate::storage::OLD_DIR)]),
+    }
+}
+
+/// A move made but not committed: the new folder is here while git still tracks paths of the old one.
+fn move_uncommitted(root: &Path) -> bool {
+    use crate::storage::{NEW_DIR, OLD_DIR};
+    !root.join(OLD_DIR).is_dir() && root.join(NEW_DIR).is_dir() && !git_in(root, &["ls-files", "--", OLD_DIR]).1.is_empty()
 }
 
 /// Move the memory folder at root and, in git, commit the move with the ignore files only the move changed: whether it moved, and the lines to print.
 fn move_memory_folder_in(root: &Path, git: bool) -> (bool, Vec<String>) {
     use crate::storage::{Moved, NEW_DIR, OLD_DIR};
     let tracked = git && !git_in(root, &["ls-files", "--", OLD_DIR]).1.is_empty();
-    // Comment (decision): an ignore file the user had already changed would carry those changes into the harness's commit, so it is left for the user's own commit
-    let clean: Vec<&str> = [".gitignore", ".gitattributes"].into_iter().filter(|f| tracked && git_in(root, &["ls-files", "--error-unmatch", "--", f]).0 == 0 && git_in(root, &["diff", "--quiet", "HEAD", "--", f]).0 == 0).collect();
+    let retry = tracked && move_uncommitted(root);
+    // Comment (decision): an ignore file the user had already changed would carry those changes into the harness's commit, so it is left for the user's own commit; on a retry the move has already changed it, so it goes in only when its one change is the move's own lines
+    let clean: Vec<&str> = [".gitignore", ".gitattributes"]
+        .into_iter()
+        .filter(|f| {
+            tracked
+                && git_in(root, &["ls-files", "--error-unmatch", "--", f]).0 == 0
+                && if retry {
+                    let head = git_in(root, &["show", &format!("HEAD:{f}")]);
+                    head.0 == 0 && std::fs::read_to_string(root.join(f)).is_ok_and(|now| now.trim_end() == crate::storage::renamed_lines(&head.1).trim_end())
+                } else {
+                    git_in(root, &["diff", "--quiet", "HEAD", "--", f]).0 == 0
+                }
+        })
+        .collect();
     let mut out = Vec::new();
-    match crate::storage::move_project_dir(root) {
+    if retry {
+        out.push(format!("  [MEMORY FOLDER] {OLD_DIR} was moved to {NEW_DIR} earlier but git did not take the commit then: committing it now"));
+    } else {
+        match crate::storage::move_project_dir(root) {
         Ok(Moved::Moved) => out.push(format!("  [MEMORY FOLDER] this project's {OLD_DIR} is now {NEW_DIR}, and .gitignore, .gitattributes and info/exclude have a {NEW_DIR} line beside each {OLD_DIR} line; a machine with an older install still makes {OLD_DIR}, so update the harness there")),
         Ok(Moved::Both) => {
             out.push(format!("  [MEMORY FOLDER] both {NEW_DIR} and {OLD_DIR} hold this project's memory, so neither was moved and the harness uses {NEW_DIR}; a machine with an older install likely made {OLD_DIR} again: update the harness there, move what you still need from {OLD_DIR} into {NEW_DIR}, then delete {OLD_DIR}"));
             return (false, out);
         }
-        Ok(Moved::Nothing) => return (false, out),
-        Err(e) => return (false, vec![format!("  [MEMORY FOLDER] {e}")]),
+            Ok(Moved::Nothing) => return (false, out),
+            Err(e) => return (false, vec![format!("  [MEMORY FOLDER] {e}")]),
+        }
     }
     if !tracked {
         return (true, out);
@@ -246,17 +281,22 @@ fn move_memory_folder_in(root: &Path, git: bool) -> (bool, Vec<String>) {
         add.extend(&paths);
         let mut commit = vec!["commit", "-q", "-m", "chore(harness): move the project memory folder to .terminal-only", "--"];
         commit.extend(&paths);
-        if git_in(root, &add).0 == 0 && git_in(root, &commit).0 == 0 {
+        let added = git_in(root, &add);
+        // Comment (constraint): a refusing pre-commit hook stays in force: the commit is never made with --no-verify, and the next run tries again
+        let made = if added.0 == 0 { git_in(root, &commit) } else { added };
+        if made.0 == 0 {
             out.push(format!("  [MEMORY FOLDER] committed the move ({listed}) as {}", git_in(root, &["rev-parse", "--short", "HEAD"]).1));
-            return (true, out);
+            return (!retry, out);
         }
         let mut reset = vec!["reset", "-q", "--"];
         reset.extend(&paths);
         git_in(root, &reset);
+        let said = format!("{}\n{}", made.2, made.1).lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(160).collect::<String>();
+        out.push(format!("  [MEMORY FOLDER] the move is not committed (git refused the commit{}): it is tried again on each run, or commit {listed} together yourself", if said.is_empty() { String::new() } else { format!(": {said}") }));
+        return (!retry, out);
     }
-    let why = if why.is_empty() { "git refused the commit".to_string() } else { why };
     out.push(format!("  [MEMORY FOLDER] the move is not committed ({why}): commit {listed} together"));
-    (true, out)
+    (!retry, out)
 }
 
 /// In a user's checkout of the harness's repository (clone_role), the project memory lives in the harness home, so it is never committed there and the owner's tracked goal and notes are never shown as this user's; a contributor's checkout keeps .llm_harness as any project does (docs/plan-isolation.md).
@@ -358,6 +398,66 @@ mod tests {
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         let (moved, lines) = move_memory_folder_in(&r, true);
         assert!(!moved && lines.len() == 1 && lines[0].contains("older install"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn locked_runs_at_once_move_one_git_project_once_and_keep_it_ignored() {
+        for round in 0..10 {
+            let r = std::env::temp_dir().join(format!("mode_move_race_{round}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&r);
+            std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+            std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
+            std::fs::write(r.join(".gitignore"), ".llm_harness/\n").unwrap();
+            assert_eq!(git_in(&r, &["init", "-q"]).0, 0);
+            let start = std::sync::Arc::new(std::sync::Barrier::new(4));
+            let runs: Vec<_> = (0..4)
+                .map(|_| {
+                    let (r, start) = (r.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        move_locked(&r, true)
+                    })
+                })
+                .collect();
+            let got: Vec<_> = runs.into_iter().map(|t| t.join().unwrap()).collect();
+            assert_eq!(got.iter().filter(|g| g.0).count(), 1, "round {round}: {got:?}");
+            assert!(r.join(".git/llm_harness/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
+            assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/\n.terminal-only/\n", "round {round}");
+            assert_eq!(git_in(&r, &["check-ignore", ".terminal-only/git.json"]).0, 0, "round {round}: the moved folder is ignored");
+            let _ = std::fs::remove_dir_all(&r);
+        }
+    }
+
+    #[test]
+    fn a_move_whose_commit_a_hook_refused_is_committed_by_a_later_run() {
+        let r = std::env::temp_dir().join(format!("mode_move_hook_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
+        std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
+        for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "-A"], &["commit", "-qm", "init"]] {
+            assert_eq!(git_in(&r, a).0, 0, "{a:?}");
+        }
+        let hook = r.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho 'lint says no' >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (moved, lines) = move_memory_folder_in(&r, true);
+        assert!(moved && lines.iter().any(|l| l.contains("not committed") && l.contains("lint says no") && l.contains("tried again")), "{lines:?}");
+        assert!(!r.join(".llm_harness").exists() && move_uncommitted(&r), "moved, not committed");
+        let (again, lines) = move_memory_folder_in(&r, true);
+        assert!(!again && lines.iter().any(|l| l.contains("tried again")), "the hook still refuses and is never skipped: {lines:?}");
+        std::fs::remove_file(&hook).unwrap();
+        let (again, lines) = move_memory_folder_in(&r, true);
+        assert!(!again && lines.iter().any(|l| l.contains("committed the move")), "{lines:?}");
+        assert_eq!(git_in(&r, &["status", "--porcelain"]).1, "", "nothing is left uncommitted");
+        assert_eq!(git_in(&r, &["ls-files"]).1, ".gitignore\n.terminal-only/git.json");
+        assert!(!move_uncommitted(&r));
         let _ = std::fs::remove_dir_all(&r);
     }
     use std::process::Command;
