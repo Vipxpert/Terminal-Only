@@ -264,7 +264,8 @@ fn accel(key: &str, st: &mut Value, rep: &mut Option<(&'static str, f64, i64)>) 
     st["_mul"] = json!(1 + n);
 }
 
-fn resize_text(key: &str, real: bool, session: &str, base_font: &mut Option<i64>) -> bool {
+/// `session` is the desk whose size is remembered, None for a window whose size is not.
+fn resize_text(key: &str, real: bool, session: Option<&str>, base_font: &mut Option<i64>) -> bool {
     // Comment (decision): the owner asked for +/-/0 text resizing inside the desk tab (2026-12-11); Windows Terminal handles Ctrl+=/Ctrl+-/Ctrl+0 natively (triggered via keybd_event while focused), and standalone conhost resizes directly via SetCurrentConsoleFontEx
     if !real || !cfg!(windows) {
         return false;
@@ -272,7 +273,9 @@ fn resize_text(key: &str, real: bool, session: &str, base_font: &mut Option<i64>
     // Comment (decision): the owner asked the desk to remember the window's size and the last text size (2026-12-12): each change is noted in desk_prefs.json, and desk_restore_view replays it in the next tab that opens
     if std::env::var("WT_SESSION").map(|v| !v.is_empty()).unwrap_or(false) {
         desk_send_zoom(match key { "+" => 1, "-" => -1, _ => 0 });
-        desk_zoom_note(key, true, None, Some(session));
+        if session.is_some() {
+            desk_zoom_note(key, true, None, session);
+        }
         return true;
     }
     let Some(cur) = desk_console_font(None).filter(|c| *c != 0) else { return false };
@@ -281,7 +284,9 @@ fn resize_text(key: &str, real: bool, session: &str, base_font: &mut Option<i64>
     if desk_console_font(Some(new_y)).is_none() {
         return false;
     }
-    desk_zoom_note(key, false, Some(new_y), None);
+    if session.is_some() {
+        desk_zoom_note(key, false, Some(new_y), None);
+    }
     true
 }
 
@@ -309,6 +314,29 @@ fn run_here(item: &Value, choice: Option<&str>, cache: &mut DeskCache, st: &mut 
 /// The desk tab as a full screen: a guide pinned at the top left, views of the scripts waiting for the user, the chat's own runs, or both, outputs shown or hidden, scrolling that stays on its line, and y or n for the script on screen. -> "quit", or "restart" when the harness file changed (the caller starts the new code).
 // Comment (workaround): Python's KeyboardInterrupt paths (Ctrl+C during a run or in the loop) have no Rust counterpart; the run and the loop simply go on
 pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) -> Option<String>>, out: Option<&mut dyn Write>) -> String {
+    full_screen(session, ws, None, read_key, out)
+}
+
+/// What a read-only window shows at one moment: its name in the first line, what it follows, the line at the bottom, and its entries.
+#[derive(Clone, Debug)]
+pub struct WatchView {
+    pub head: String,
+    pub aim: String,
+    pub status: String,
+    pub entries: Vec<DeskEntry>,
+}
+
+/// The desk tab's screen over other entries than a chat's desk, with nothing to answer: same colours, views, scrolling, selection and copy.
+pub fn watch_tui(title: &str, ws: &str, watch: &mut dyn FnMut(&mut DeskCache) -> WatchView, read_key: Option<&mut dyn FnMut(f64) -> Option<String>>, out: Option<&mut dyn Write>) -> String {
+    full_screen(title, ws, Some(watch), read_key, out)
+}
+
+/// Keys that answer, tell or arrange a chat's desk, and mean nothing in a read-only window.
+const NOT_IN_WATCH: [&str; 13] = ["y", "n", "t", "e", "f", "l", "g", "4", "p", "d", "r", "m", "x"];
+
+fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut DeskCache) -> WatchView>, read_key: Option<&mut dyn FnMut(f64) -> Option<String>>, out: Option<&mut dyn Write>) -> String {
+    // Comment (constraint): the desk's close request, window size and text size are kept per project or session; a read-only window neither obeys nor changes them
+    let desk = watch.is_none();
     // Comment (decision): the owner wanted the guide fixed at the top left, keys to switch between what needs their approval, what the chat ran while it worked, or both, and outputs toggled without losing their place (2026-12-10); a scrolling print stream cannot pin a line, so the tab draws its own screen
     let real = read_key.is_none();
     let mut def_rk = |t: f64| desk_read_key(t, false);
@@ -324,7 +352,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
     // Comment (decision): the restarted tab entered the full screen again, which Windows Terminal answers by wiping it, so it stayed black until the new code built its first frame and then kept rows of the old size (seen 2026-12-10, twice): a restarted tab only hides the cursor, and its first frame clears the old screen in the same write
     let restarted = std::env::var("LLM_HARNESS_DESK_PARENT").map(|v| !v.is_empty()).unwrap_or(false);
     let mut clear = restarted;
-    let mut restore: Option<f64> = (real && cfg!(windows) && !restarted).then(|| now() + 5.0);
+    let mut restore: Option<f64> = (desk && real && cfg!(windows) && !restarted).then(|| now() + 5.0);
     let saved = if real && !cfg!(windows) { stty(&["-g"]) } else { None };
     let mut term = TuiTerm { real, saved, keep_alt: restarted, title: session.to_string() };
     let mut base_font: Option<i64> = None;
@@ -338,7 +366,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             restart = true;
             break "restart";
         }
-        if real && super::deskopen::desk_close_asked(session) {
+        if desk && real && super::deskopen::desk_close_asked(session) {
             break "quit";
         }
         let guide_now = desk_guide_open(Some(&mut cache));
@@ -347,7 +375,14 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
         }
         st["guide"] = json!(guide_now);
         st["focus"] = json!(desk_focus_on(Some(&mut cache)));
-        let entries = desk_entries(session, ws, &mut cache);
+        let entries = match watch.as_mut() {
+            Some(look) => {
+                let v = look(&mut cache);
+                st["watch"] = json!({"head": v.head, "aim": v.aim, "status": v.status});
+                v.entries
+            }
+            None => desk_entries(session, ws, &mut cache),
+        };
         let fresh: Vec<&DeskEntry> = entries.iter().filter(|e| e.waiting && !seen.contains(&e.key)).collect();
         seen.extend(fresh.iter().map(|e| e.key.clone()));
         if let Some(f0) = fresh.first() {
@@ -371,7 +406,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             st["_armed_for"] = tgt;
             st["_armed_at"] = json!(now());
         }
-        if real && cfg!(windows) {
+        if desk && real && cfg!(windows) {
             let front = desk_in_front(session, &mut st);
             st["_front_at"] = if front { if truthy(vget(&st, "_front_at")) { st["_front_at"].clone() } else { json!(now()) } } else { Value::Null };
         }
@@ -392,7 +427,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             if desk_restore_view(session, &mut st, &mut base_font, Some(&win_group)) || now() > r {
                 restore = None;
             }
-        } else if real && cfg!(windows) && now() - geo_at > 2.0 {
+        } else if desk && real && cfg!(windows) && now() - geo_at > 2.0 {
             geo_at = now();
             desk_window_remember(session, Some(&win_group));
         }
@@ -404,7 +439,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
         let running = entries.iter().find(|e| e.running);
         let fed = next_key.take();
         let fed_some = fed.is_some();
-        let Some(key) = fed.or_else(|| read_key(if running.is_some() { 0.1 } else { 0.4 })) else { continue };
+        let Some(key) = fed.or_else(|| read_key(if desk && running.is_some() { 0.1 } else { 0.4 })) else { continue };
         if (key == "y" || key == "n") && vget(&st, "_typed_key").as_str() == Some(key.as_str()) {
             st["_prev_typed"] = json!(fget(&st, "_run_before", -1e9));
         } else {
@@ -431,6 +466,10 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             m.remove("note");
         }
         let k = key.as_str();
+        if !desk && NOT_IN_WATCH.contains(&k) {
+            st["note"] = json!(format!("{k} does nothing here: this window only shows what the swarm does; answers go in the chat's desk tab"));
+            continue;
+        }
         if k == "h" {
             st["guide"] = json!(desk_guide_toggle());
             cache.prefs_mt = None;
@@ -443,7 +482,7 @@ pub fn desk_tui(session: &str, ws: &str, read_key: Option<&mut dyn FnMut(f64) ->
             continue;
         }
         if ["+", "-", "0"].contains(&k) {
-            resize_text(k, real, session, &mut base_font);
+            resize_text(k, real, desk.then_some(session), &mut base_font);
             clear = true;
             continue;
         }
@@ -779,7 +818,7 @@ mod tests {
         accel("pgup", &mut st, &mut rep);
         assert!(rep.is_none());
         assert_eq!(win_console_modes(), None);
-        assert!(!resize_text("+", true, "s", &mut None));
+        assert!(!resize_text("+", true, Some("s"), &mut None));
         assert_eq!(anchor_json(Some(("a".into(), 1, 2, 3.0))), json!(["a", 1, 2, 3.0]));
         assert_eq!(pyg_note("boom"), "Pygments was not installed: boom");
         let mut o = OutStream;

@@ -106,5 +106,7 @@ pub mod desktui;
 pub use desktui::*;
 pub mod deskcli;
 pub use deskcli::*;
+pub mod deskwatch;
+pub use deskwatch::*;
 pub mod deskweb;
 pub use deskweb::*;

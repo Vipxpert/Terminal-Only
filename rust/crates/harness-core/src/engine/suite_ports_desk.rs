@@ -1513,6 +1513,35 @@ fn desk_tui_suite() {
     assert!(e4.waiting && !e4.queued && plain(&e4.title).contains("WAITS FOR YOU"), "once the run ended it waits for the user: {}", e4.title);
     assert!(!e4.body.iter().any(|l| plain(l).contains("it will ask")), "then the bar names the keys, not a greyed line");
 
+    // A swarm worker's window is the desk's screen over that worker's scripts: the same colours, scrolling and keys, and nothing to answer
+    use crate::engine::r2::deskwatch::WatchTrack;
+    let wgd = format!("{ws_s}/wgit");
+    std::fs::create_dir_all(format!("{wgd}/llm_harness/runs")).unwrap();
+    std::fs::write(format!("{wgd}/host.log"), "the worker's own words\n").unwrap();
+    let edit = "@SESSION w1 | second\n@TEXT_REPLACE /a.py\n=== OLD ===\nx = 1\n=== NEW ===\nx = 2\n=== END ===";
+    let ran = json!({"id": "S-5", "key": "k5", "payload": edit, "output": "  [OK] /a.py | Scope: TEXT"});
+    save_json(Path::new(&format!("{wgd}/llm_harness/runs/S-5.json")), &ran).unwrap();
+    save_json(Path::new(&format!("{wgd}/llm_harness/inflight.json")), &json!({"k6": {"pid": std::process::id(), "started": now(), "payload": "@SESSION w1 | third\n@RUN ls"}})).unwrap();
+    let worker = json!({"state": "running", "host": "claude", "git_dir": wgd, "log": format!("{wgd}/host.log")});
+    let (mut track, mut wcache) = (WatchTrack::new("w1"), DeskCache::default());
+    let (_, infl) = track.look(&worker);
+    let we = track.entries(&infl, "", &mut wcache);
+    let of_key = |l: &[DeskEntry], k: &str| l.iter().filter(|e| e.key == format!("w:w1:{k}")).cloned().collect::<Vec<_>>();
+    assert_eq!(of_key(&we, "k5")[0].body, desk_feed_rows(&json!({"script": edit, "output": ran["output"]})).0, "a worker's edit is coloured as the desk colours a chat's own");
+    assert!(of_key(&we, "k5")[0].cat == "change" && of_key(&we, "k6")[0].running && we.iter().any(|e| e.body.iter().any(|l| l.contains("the worker's own words"))));
+    save_json(Path::new(&format!("{wgd}/llm_harness/runs/S-6.json")), &json!({"id": "S-6", "key": "k6", "payload": "@RUN ls", "output": "DIR"})).unwrap();
+    let (_, infl) = track.look(&worker);
+    let we = track.entries(&infl, "", &mut wcache);
+    assert!(of_key(&we, "k6").len() == 1 && !of_key(&we, "k6")[0].running, "a script that ended keeps its place, once");
+    let mut keys = ["y", "home", "q"].iter().map(|k| k.to_string());
+    let mut wrk = |_: f64| Some(keys.next().unwrap_or("q".into()));
+    let mut wbuf: Vec<u8> = vec![];
+    let mut wview = |c: &mut DeskCache| crate::engine::r2::desktui::WatchView { head: " SWARM WORKER w1 ".into(), aim: "aim: x".into(), status: "idle".into(), entries: track.entries(&infl, "", c) };
+    assert_eq!(crate::engine::r2::desktui::watch_tui("swarm worker w1", &ws_s, &mut wview, Some(&mut wrk), Some(&mut wbuf)), "quit");
+    let wseen = plain(&String::from_utf8_lossy(&wbuf));
+    assert!(wseen.contains("SWARM WORKER w1") && wseen.contains("y does nothing here") && wseen.contains("[scrolled]") && wseen.contains("x = 2"), "{wseen}");
+    assert!(!wseen.contains("waits for you") && !wseen.contains("tell the chat"), "a read-only window names no key it does not take");
+
     // A merge of a branch whose review waits is queued behind that review, in the tab and for the page's y; any other request is not
     use crate::engine::{norm_real_path, trust_path};
     let had = load_json(Path::new(&trust_path()), json!({}));

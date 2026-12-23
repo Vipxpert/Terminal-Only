@@ -62,16 +62,21 @@ pub fn desk_header(session: &str, st: &Value, width: usize) -> Vec<String> {
     let view = vtext(vget(st, "view"));
     let tab = |k: &str, name: &str, v: &str| paint(&format!(" {k} {name} "), if view == v { "1;7;36" } else { "36" });
     let (guide_on, focus_on, outputs, follow) = (st_on(st, "guide"), st_on(st, "focus"), truthy(vget(st, "outputs")), truthy(vget(st, "follow")));
+    // Comment (invariant): a read-only window (st.watch) names only the keys it takes: nothing to answer, tell or arrange
+    let watch = Some(vget(st, "watch")).filter(|w| truthy(w));
+    let desk_only = |text: String| if watch.is_some() { String::new() } else { text };
     let mut l1 = format!(
-        "{}{} {}{}{}{}  {}  {}  {}",
-        paint(&format!(" DESK  chat {session} "), "1;7"),
-        desk_chat_chip(session),
+        "{} {}{}{}{}  {}{}  {}",
+        match watch {
+            Some(w) => paint(&vtext(vget(w, "head")), "1;7"),
+            None => format!("{}{}", paint(&format!(" DESK  chat {session} "), "1;7"), desk_chat_chip(session)),
+        },
         tab("1", "changes", "change"),
         tab("2", "thinking", "read"),
         tab("3", "both", "both"),
-        tab("4", "waits for you", "wait"),
+        desk_only(tab("4", "waits for you", "wait")),
         paint(&format!(" o outputs {} ", if outputs { "on" } else { "off" }), if outputs { "1;7;35" } else { "35" }),
-        paint(&format!(" f pop {} ", if focus_on { "on" } else { "off" }), if focus_on { "1;7;32" } else { "32" }),
+        desk_only(format!("  {}", paint(&format!(" f pop {} ", if focus_on { "on" } else { "off" }), if focus_on { "1;7;32" } else { "32" }))),
         paint(&format!(" h guide {} ", if guide_on { "on" } else { "off" }), if guide_on { "1;7;34" } else { "34" }),
     );
     if !guide_on {
@@ -82,7 +87,13 @@ pub fn desk_header(session: &str, st: &Value, width: usize) -> Vec<String> {
     }
     let l2 = format!(
         "{}{}",
-        paint(&format!("  t tell the chat | v select+scroll | s mouse-scrollback | c copy | g what waits | y/n answer | +/-/0 text | l new desks as panes or tabs | h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close{}", if truthy(vget(st, "pyg")) { "" } else { " | i installs Pygments" }), "2"),
+        paint(&format!(
+            "  {}v select+scroll | s mouse-scrollback | c copy | {}+/-/0 text | {}h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close{}",
+            watch.map(|w| format!("{} | ", vtext(vget(w, "aim")))).unwrap_or("t tell the chat | ".into()),
+            desk_only("g what waits | y/n answer | ".into()),
+            desk_only("l new desks as panes or tabs | ".into()),
+            if truthy(vget(st, "pyg")) { "" } else { " | i installs Pygments" }
+        ), "2"),
         if follow { String::new() } else { paint("  [scrolled]", "33") }
     );
     let mut out = ansi_wrap(&l1, width);
@@ -170,7 +181,7 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
     let render = |t: usize, h: usize| -> Vec<String> {
         if rows.is_empty() {
             let mut b = vec![String::new(); h];
-            b[0] = paint("  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come", "2");
+            b[0] = paint(if truthy(vget(st, "watch")) { "  nothing here yet: each script a worker sends shows here as it comes" } else { "  nothing here yet: scripts the chat sends for your answer, and the runs it makes itself, show here as they come" }, "2");
             return b;
         }
         (0..h).map(|i| {
@@ -206,6 +217,9 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
     let item_of = |e: &DeskEntry| e.item.clone().unwrap_or(Value::Null);
     let bar = if let (Some(_), false) = (sel, rows.is_empty()) {
         paint(&format!(" SELECTING {} line(s): Up/Down/wheel extends | c copies selection | Esc or v cancels ", hi - lo + 1), "1;7;35")
+    } else if truthy(vget(st, "watch")) {
+        let note = vget(st, "note");
+        if truthy(note) { paint(&format!(" {} ", py_str(note)), "1;32") } else { paint(&format!(" {} ", vtext(vget(vget(st, "watch"), "status"))), "1;7") }
     } else if let Some(r) = running {
         paint(&format!(" RUNNING {}: its output is added under it as it comes (End follows it); e stops it; y and n wait until it ends ", cprefix(&desk_item_summary(&item_of(r)), 60)), "1;7;36")
     } else if let Some(t) = &target {
