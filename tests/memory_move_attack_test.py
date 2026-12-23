@@ -126,10 +126,10 @@ def older_install(base, home):
     check("with both folders the engine moves neither and says to merge them", "both %s and %s hold this project's memory" % (NEW, OLD) in out and os.path.isfile(os.path.join(ws, NEW, "git.json")) and os.path.isfile(os.path.join(ws, OLD, "notes.md")), out)
 
 
-def together(base, homes, tag, rounds=ROUNDS):
+def together(base, homes, tag, rounds=ROUNDS, make=repo):
     bad = []
     for i in range(rounds):
-        ws = repo(base, "%s%d" % (tag, i), tracked=False)
+        ws = make(base, "%s%d" % (tag, i), tracked=False)
         procs = [subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env_for(h)) for h in homes]
         for n, p in enumerate(procs):
             p.stdin.write(script(ws, "s%d" % n, ["@LIST_DIR /"]))
@@ -138,17 +138,18 @@ def together(base, homes, tag, rounds=ROUNDS):
         for p in procs:
             p.wait(timeout=180)
         gi = read(os.path.join(ws, ".gitignore"))
-        if gi != OLD + "/*\n" + NEW + "/*\n" or not os.path.isfile(os.path.join(ws, NEW, "git.json")) or os.path.exists(os.path.join(ws, OLD)):
-            bad.append("round %d: .gitignore %r, new %s, old %s | %s" % (i, gi, os.path.isdir(os.path.join(ws, NEW)), os.path.isdir(os.path.join(ws, OLD)), " || ".join(l for o in outs for l in o.splitlines() if "MEMORY FOLDER" in l)))
+        if gi != OLD + "/*\n" + NEW + "/*\n" or not os.path.isfile(os.path.join(ws, NEW, "git.json")) or os.path.exists(os.path.join(ws, OLD)) or os.path.exists(os.path.join(ws, LOCK_NOGIT)):
+            bad.append("round %d: .gitignore %r, new %s, old %s, lock left %s | %s" % (i, gi, os.path.isdir(os.path.join(ws, NEW)), os.path.isdir(os.path.join(ws, OLD)), os.path.exists(os.path.join(ws, LOCK_NOGIT)), " || ".join(l for o in outs for l in o.splitlines() if "MEMORY FOLDER" in l)))
     return bad
 
 
-def plain(base, tag):
-    """A project without git whose memory folder still has the old name."""
+def plain(base, tag, tracked=None):
+    """A project without git whose memory folder still has the old name, with a .gitignore naming it (as one copied from a git checkout has); tracked is unused, so it takes the place of repo() in together()."""
     ws = os.path.join(base, tag)
     put(os.path.join(ws, OLD, "git.json"), GIT_JSON)
     put(os.path.join(ws, OLD, "notes.md"), NOTES)
     put(os.path.join(ws, "app.txt"), "app\n")
+    put(os.path.join(ws, ".gitignore"), OLD + "/*\n")
     return ws
 
 
@@ -245,6 +246,9 @@ def main():
     check("three runs at the same moment with one harness home move the folder once and add one line", not bad, "\n".join(bad))
     bad = together(base, [tempfile.mkdtemp(prefix="move-home-") for _ in range(3)], "apart")
     check("three runs at the same moment from three harness homes (three installs) move the folder once and add one line", not bad, "\n".join(bad))
+    # Comment (constraint): without git the move lock is kept per harness home, so runs from different homes are kept apart only by the move's re-check under the lock
+    bad = together(base, [tempfile.mkdtemp(prefix="move-home-") for _ in range(3)], "plainapart", make=plain)
+    check("without git, three runs at the same moment from three harness homes move the folder once, add one line and leave no lock file", not bad, "\n".join(bad))
     killed_run(base, home)
     lock_files(base, home)
     cannot_rename(base, home)
