@@ -261,6 +261,10 @@ fn main_run() -> Result<i32, String> {
         if crate::engine::r2::carry::is_worker() {
             hit.retain(|h| h != "@UNCLAIM");
         }
+        // Comment (decision): PM-210 (2026-12-23): a worker handing its files back to the leader that delegated them was refused in auto-shell, so the leader kept DELEGATED lines for work long done; only a running worker's @RETURN to its own leader (LLM_HARNESS_SWARM_WORKER is '<leader>/<worker>') passes, a @RETURN to any other session stays refused
+        if hit.iter().any(|h| h == "@RETURN") && returns_to_own_leader(&raw_txt, &env("LLM_HARNESS_SWARM_WORKER").unwrap_or_default()) {
+            hit.retain(|h| h != "@RETURN");
+        }
         hit.sort();
         // Comment (decision): the owner wanted no paste scripts at all once the desk exists (2026-12-10): with a desk, a script with session operations goes there after the project is known (nothing of it runs before), and only without one is it refused here
         // Comment (decision): @SIDE is never needed in auto-shell, so sending it to the desk asked the user to approve a line that does nothing for them (agent_advisor_test failed on Windows, where the desk exists); it is refused with the hint wherever the desk is
@@ -278,6 +282,30 @@ fn main_run() -> Result<i32, String> {
         }
     }
     script_run(p, raw_txt, shell)
+}
+
+/// Whether every @RETURN line of the script names the leader of this swarm worker ('<leader>/<worker>'); false outside a worker.
+fn returns_to_own_leader(raw: &str, worker: &str) -> bool {
+    let Some((leader, _)) = worker.trim().rsplit_once('/') else { return false };
+    let leader = leader.trim();
+    let targets: Vec<String> = splitlines(raw).iter().map(|l| l.trim()).filter(|l| l.split_whitespace().next() == Some("@RETURN")).map(|l| l["@RETURN".len()..].split('|').next().unwrap_or("").trim().to_string()).collect();
+    !leader.is_empty() && !targets.is_empty() && targets.iter().all(|t| t.eq_ignore_ascii_case(leader))
+}
+
+#[cfg(test)]
+mod return_guard_tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_returns_only_to_its_own_leader_in_auto_shell() {
+        assert!(returns_to_own_leader("@SESSION w | x\n@RETURN lead | done\n", "lead/w"));
+        assert!(returns_to_own_leader("@RETURN Lead | done", "lead/w"));
+        assert!(!returns_to_own_leader("@RETURN other | done", "lead/w"), "another session");
+        assert!(!returns_to_own_leader("@RETURN lead | a\n@RETURN other | b", "lead/w"), "one line to another session");
+        assert!(!returns_to_own_leader("@RETURN lead | done", ""), "not a worker");
+        assert!(!returns_to_own_leader("@RETURN lead | done", "w"), "no leader in the variable");
+        assert!(!returns_to_own_leader("@RETURN | done", "lead/w"), "no target");
+    }
 }
 
 fn local_hms(ts: f64) -> String {
