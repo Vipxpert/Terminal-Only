@@ -200,7 +200,7 @@ pub fn apply_text_replace(content: &str, old_text: &str, new_text: &str) -> Resu
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
+            crate::storage::make_dirs(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
         }
     }
     let tmp = path.with_extension(format!(

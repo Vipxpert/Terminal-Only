@@ -310,7 +310,7 @@ pub fn isdir(p: &str) -> bool {
 
 /// os.makedirs(p, exist_ok=True), errors ignored.
 pub fn makedirs(p: &str) {
-    let _ = std::fs::create_dir_all(p);
+    let _ = crate::storage::make_dirs(std::path::Path::new(p));
 }
 
 /// os.environ.get(name).
