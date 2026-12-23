@@ -23,23 +23,22 @@ Prototypes:
   - `sent`: `#3b82f6` (blue)
   - `idle`: `#a1a1aa` (muted gray)
   - `stale`: `#fff` fill with `#a1a1aa` inner ring (idle > 1d)
+- Motion: one shared helper (`play`, with `syncParts` for keyed parts) eases every change, with one duration `--t` that `prefers-reduced-motion` sets to `0s`; a poll rewrites only the parts whose content changed, so nothing flickers.
+- No colour strip on a side of any card or row, anywhere (owner, N055); a role's colour may tint its text only.
 - Canvas translucency: `.t-node` uses `rgba(255,255,255,0.78)` (`backdrop-filter: blur(2px)`) and `.msg-bubble` uses `rgba(255,255,255,0.80)` so overlapping graph structure remains legible underneath.
 
 ## 3. Shell & Navigation Flows
 - **Topbar (`54px`)**: Sidebar toggle (`#railBtn`), brand link (`Projects`), centered search pill (`Ctrl+K` / `Cmd+K` opens `#cmdOverlay` command palette), live pulse badge.
 - **Collapsible Rail (`244px`)**:
-  - Top navigation with animated `#railGlider`: `Projects`, `Sessions`, `Trust`, `Settings` (no separate Desk nav item; waiting approvals live in Projects and inline session consoles live in Sessions).
-  - Dashed `Waiting` quick-jump list synced live with waiting items.
+  - Top navigation with animated `#railGlider`: `Projects`, `Sessions`, `Trust`, `Settings` (no separate Desk nav item: every waiting request is answered in its own session card, never in a separate list).
+  - Dashed `Waiting` quick-jump list synced live with waiting items; an entry only leads to its session's card (`showCard`), it answers nothing.
   - `Workspaces` accordion listing projects with git state dots (`dirty`, `unpushed`, `unwrapped`).
   - Responsive (`<= 760px`): rail collapses to slide-in drawer with `#scrim`.
 - **Command Palette (`Ctrl+K` / `Cmd+K`)**: Instant filter across views, projects, and sessions (`Escape` closes).
 
 ## 4. Projects View (`#view-projects`)
 - **Filter bar**: Text search + status/flag segment bar (`Waiting`, `Running`, `Stale`, `Dirty`, `Unpushed`, `Unwrapped`), each with an independent **Exclude** checkbox (`.ex`) that flips matches into red strikethrough exclusion mode.
-- **Waiting approval queue (`.wait-box`)**:
-  - Lists every pending `@RUN` / prompt gate (`shop / ui-qa`, command summary, age, `Approve y`, `Deny n`, `Console`).
-  - Hovering or clicking `Console` expands the inline dark script preview (`.w-con` -> `.con`) showing syntax-colored harness script lines and prompt.
-  - Clicking `Approve y` or `Deny n` transitions `.w-item` through `.done` -> `.leaving`, logs outcome into that session's inline console (`CON_LOGS`), updates session state to `running`/`idle`, and syncs Projects + rail Waiting list together.
+- **Waiting count (`#wait`)**: no approval list and no answer buttons on this page (owner, N055). When anything waits it shows one button, `N waiting for you: show next`, which switches to `Sessions` and brings the asking session's card into view, where the request is answered. There are no page-wide `y`/`n` keys.
 - **Projects grid (`.grid`)**:
   - Cards sorted by waiting-first then recency; projects older than `24h` render `.card.stale`.
   - Shows goal, status counts, git-flag pills (`dirty`, `unpushed`, `unwrapped`), session count, and `Open tree ->` (switches SPA to `Sessions`).
@@ -47,7 +46,7 @@ Prototypes:
 ## 5. Sessions View (`#view-sessions`)
 - **Toolbar (`.tree-head`)**:
   - Layout segmented control: `Horizontal` (default), `Vertical`, `Reset` (recomputes positions and glides nodes/bubbles back).
-  - Toggles: `Messages` (`SHOW_MSGS`), `Calm`/`Crowded` demo preset (`setMsgDemo`), `Auto-send` stream toggle, `+ Dispatch` step trigger, `Consoles` batch toggle (`toggleAllConsoles` for running/waiting nodes), `Filters` header collapse (`toggleTreeFilters`).
+  - Toggles: `Messages` (`SHOW_MSGS`), `Calm`/`Crowded` demo preset (`setMsgDemo`), `Auto-send` stream toggle, `+ Dispatch` step trigger, `Consoles` batch toggle (turns every card's console on, or all off, through the same kept on/off as a card's own `Console` button), `N waiting for you: show next` (cycles through the cards with a free first step, rings the card and pans it to the centre; disabled as `Nothing waits for you`), `Filters` header collapse (`toggleTreeFilters`).
   - Actions: `+ Session`, `+ Group`, `+ Message` open right-side slide-over drawer forms.
   - Collapsible `.tree-extra-wrap` holds the wrapping **Goal pill** (invariant: goal text wraps across lines and grows the header rather than truncating) and multi-facet filter chips (`Search`, `Status`, `Role`, `Lens`, `Work`, `Group`, `File`, `Hide unmatched` vs dim, each with Exclude `.ex`). `/` focuses tree search.
 - **Viewport & Stage (`.tree-vp` / `#treeStage`)**:
@@ -60,10 +59,25 @@ Prototypes:
   - `Vertical`: Indented DFS (`x = 28 + depth * 42`), vertical trunk at `pL + 16`, reserving extra vertical headroom before each group's first visible member (`+34px` for its `-31px` `.tg-head` pill), after `.fold` pills (`34px` vs `24px`), and on group exit (`+14px`) so group pills and contours never collide with preceding cards.
 - **Node Cards (`.t-node`)**:
   - Root card (`.t-node.root`): Goal card alone (`330px`).
-  - Session card (`204px`, `372px` when `.has-con`, `540px` when `.con-exp`): status dot + name + `@CONTRACT` badge (`C1`), role chips + dashed `lens:` chip, fixed 2-line `.n-now` summary, steady monochrome footer message counter (`.n-mc-slot`: `N in, M out` or `0 msgs`), `.fold` child toggle (`+N` / `-`), and inline console `.n-con`.
-- **Inline Node Consoles (`.n-con`)**:
-  - Toggled from card header `Console` button or toolbar `Consoles`.
-  - Dark terminal (`120`-line scrollback via `appendConLog`) with `Approve y` / `Deny n` gates when `waiting`, `Wrap` toggle, `Expand`/`Compact` width+height toggle, vertically resizable `<pre>` (`resize: vertical` preserved across log updates via in-place DOM writes), and interactive CLI prompt (`y`, `n`, `approve`, `deny`, `dense`, `reply <id> <msg>`, `help`, arbitrary commands).
+  - Session card (`204px`, `372px` when `.has-con`, `540px` when `.con-exp`): status dot + name + `@CONTRACT` badge (`C1`), role chips + dashed `lens:` chip, fixed 2-line `.n-now` summary, steady monochrome footer message counter (`.n-mc-slot`: `N in, M out` or `0 msgs`), `.fold` child toggle (`+N` / `-`), its desk channel rows (`.chs`), and one inline console `.n-con`. Clicking the card's head (role line, name line) opens the drawer; clicking anywhere else that is not a control toggles its console; a drag does neither.
+- **Desk channels in the card (`.chs`, prototype `tree_channels.html`, owner N055)**:
+  - The engine decides the channels: `--desk-web state` gives each live entry `row` (the id its row starts with), `step` (0 for that head), `behind`, `why` and `on` (what it touches), from `deskchannel::desk_channels`, the same code as the desk tab. The page places entries by those numbers and sorts nothing itself.
+  - One row per channel: a dot (running or waiting), the head's title, a chip of what it touches (folder paths shortened on the page), and below it the later steps as `then: <title>`. There is no separate list anywhere.
+  - Answer buttons sit only on a row's first step, and only while it is free: waiting, not running, not already answered on the page, and with no `why` (a step held by another run or by the chat's uncommitted edits shows `waits: <why>` instead). A running head offers `Stop`.
+  - The default acts at once: `Approve` for a script, or the choice the chat recommends for a review. `Stop`, `Deny`/`Drop` and every other choice ask first in one shared dialog. The dialog lives outside the cards, so a poll never removes it; it is about one step in one state and closes, doing nothing, when that step starts, ends or stops being first.
+  - Every answer goes through `/api/desk/answer`, which is the desk's own `desk_web_answer` with its checks (still waiting, not already answered or running, first in its row, not a console-only request).
+  - A card is polled while it has a waiting request, a row, or an open console.
+- **One console per card (`.n-con`)**:
+  - It shows either the whole feed (`All`, the `Console` button) or one row's prompt (a click on the row). Showing another row keeps the frame and changes only its text: the whole feed opens at its end, one prompt at its top.
+  - Only `Console`, `All`, `Close` (and the toolbar `Consoles`) turn it on or off. A row only borrows it: when that row is closed or ends, the console follows it to its next step, or returns to what it was, on or off.
+  - A new prompt opens its own output by itself, as a click on its row would, but never takes the console from another open prompt.
+  - Typed keys (`y`, `n`, `k`, `c`, `p`, `d`, `r|m|x <n>`, `stop`) answer the row shown, or the only free one; with several free rows in the whole feed they answer none (`answers nothing here: pick a row first`). They follow the same default and confirm rule as the buttons. Other lines go to the chat (`/api/desk/tell`).
+  - Kept across reloads, in the browser's `localStorage` (`harness_con_view`, one entry per `<workspace>|<session>`): on or off, `Expand`, and the dragged height. A new port is a new origin, so it starts empty there.
+  - A poll rebuild keeps an open console, the text being typed, its focus, its scroll position and its dragged height.
+- **Team proposal on the page (owner N046, N050)**:
+  - The page shows a proposal only while it is open (`proposed`) and has members; once answered, withdrawn or emptied it leaves the page. (Still open in N046: the engine's `outdated` mark, and listing every open proposal, not one.)
+  - The member form opens with the member's own role and reuse chat, kept among the choices (`(as proposed)` when that chat is not idle now), so `Save member` never changes them unasked.
+  - A proposed member's card shows `Prefetch: N reads`, which opens to list them. The form edits them one per line; the server keeps only lines the engine's read-only `@PREFETCH` filter (`is_readonly_prefetch_line`) accepts and refuses the save, naming the line, otherwise.
 - **Groups & Drag-to-Join (`.tree-groups`)**:
   - Contours (`groupContourPath`):
     - 1 member: analytical rounded rectangle (`smoothClosedPolyD`).
