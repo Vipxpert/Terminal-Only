@@ -11,6 +11,7 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-23: friction (review keys, from the owner: "c is a pretty steep knowledge", and meeting it unprepared goes badly; read as the review's c key, not confirmed): k, c, p, d, r have to be learned, and nothing says what a key sets off before it is pressed. Suggested, for the desk tab and the page alike: words first and the letter second ("Keep and go on"), the recommended answer on top as the default, one line under each answer saying what happens next (merges where, installs or not, pushes or not, trust on or off, roughly how long from the last keep's own times), whether it can be undone and how, and the rare answers (roll back, discard) behind "other choices" with a confirmation.
 - 2026-12-23: unverified (the rename to `.terminal-only`): tested in the Linux sandbox only. Not yet seen on Windows: the move while a sandbox or another program has the folder open, and the kept sandbox after a c with real Docker (look for `[SANDBOX KEPT]` and `[KEEP TIMES]`).
 - 2026-12-23: gap (unit tests): with the suites running beside them, five ports once started in a folder another test had deleted (`current_dir()` failed); not reproduced in two more full runs, the test that does it is not found.
 - 2026-12-23: gap (output): the hold-time cut of the rules footer does not work for `@L1_REFRESH` (tests/l1_refresh_size_test.py, 52885 characters).
