@@ -2259,6 +2259,8 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
         }
     }
     prop.members.retain(|m| !m.name.is_empty());
+    // Comment (invariant): the outdated mark is the engine's answer at each read, so a page save of the proposal it was shown on never stores it
+    prop.extra.remove("outdated");
     harness_git::shared_state::with_state_lock(
         dir,
         harness_git::shared_state::LOCK_WAIT,
@@ -4205,6 +4207,12 @@ fn desk_web(workspace: &Path, words: &[&str]) -> Result<serde_json::Value, Strin
     }
 }
 
+/// Why the engine says open proposal `id` can no longer be approved, or None while it can.
+fn team_outdated(workspace: &Path, id: &str) -> Result<Option<String>, String> {
+    let v = desk_web(workspace, &["team"])?;
+    Ok(v["proposals"].as_array().and_then(|a| a.iter().find(|p| p["id"] == id)).and_then(|p| p["outdated"].as_str()).map(String::from))
+}
+
 /// Answer a request from the page: a run starts and is followed in its chat's console, so this returns at once.
 fn answer_desk(workspace: &Path, req: &DeskAnswerRequest) -> Result<serde_json::Value, String> {
     if !valid_id(&req.id) {
@@ -4576,7 +4584,14 @@ pub fn handle_connection_with_mode(
 
             match (method, path) {
                 ("GET", "/api/state") => {
-                    let st = build_ui_state(workspace);
+                    let mut st = build_ui_state(workspace);
+                    // Comment (constraint): only the engine knows the chats of every checkout, so whether an open proposal is outdated comes from it, and only while one is open
+                    if let Some(tp) = st.team_proposal.as_mut() {
+                        tp.extra.remove("outdated");
+                        if let Ok(Some(why)) = team_outdated(workspace, &tp.id) {
+                            tp.extra.insert("outdated".into(), why.into());
+                        }
+                    }
                     let body = serde_json::to_vec(&st).unwrap_or_else(|_| b"{}".to_vec());
                     send_http(&mut stream, "200 OK", "application/json", &body);
                 }
@@ -5096,6 +5111,16 @@ pub fn handle_connection_with_mode(
                         .ok()
                         .and_then(|v| v.get("launch").and_then(|b| b.as_bool()))
                         .unwrap_or(false);
+                    // Comment (invariant): an outdated proposal takes no approval; a check that cannot run refuses too, since the owner's y must not pass unchecked
+                    let refused = match team_outdated(workspace, &load_team_proposal(workspace).map(|p| p.id).unwrap_or_default()) {
+                        Ok(None) => None,
+                        Ok(Some(why)) => Some(format!("this proposal is outdated: {why}. Its leader proposes it again")),
+                        Err(e) => Some(format!("whether this proposal is still current could not be checked: {e}")),
+                    };
+                    if let Some(e) = refused {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e}));
+                        return;
+                    }
                     match approve_team_proposal_with_launch(workspace, launch) {
                         Ok((saved, actions)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved, "actions": actions})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
@@ -5462,6 +5487,19 @@ mod tests {
         assert_eq!(hand.tags, vec!["docs", "review"]);
         assert_eq!(bare.kind, "", "unknown stays unknown");
         assert!(bare.tags.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_save_never_stores_the_outdated_mark() {
+        let dir = std::env::temp_dir().join(format!("harness-team-outdated-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "t1", "members": [{"name": "w1"}], "outdated": "w1 is gone"})).unwrap();
+        assert!(prop.extra.contains_key("outdated"));
+        save_team_proposal(&dir, prop).unwrap();
+        let raw = fs::read_to_string(team_proposal_path(&dir)).unwrap();
+        assert!(raw.contains("\"t1\"") && !raw.contains("outdated"), "{raw}");
         let _ = fs::remove_dir_all(&dir);
     }
 

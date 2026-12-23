@@ -380,6 +380,75 @@ pub fn member_facts(member: &Value, rec: &mut Value) {
     }
 }
 
+/// Sessions that hold files now, over every checkout of the project: (session, its scope entries).
+pub fn file_holders() -> Vec<(String, Vec<String>)> {
+    let mut regs = vec![load_json(Path::new(&super::sessions::sessions_path()), json!({}))];
+    regs.extend(crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(_, state)| load_json(Path::new(&join(&[&state, "sessions.json"])), json!({}))));
+    regs.iter().filter_map(Value::as_object).flatten().map(|(n, r)| (n.clone(), strs(vget(vget(r, "scope"), "paths")))).filter(|(_, p)| !p.is_empty()).collect()
+}
+
+/// Why an open proposal can no longer be approved as it stands, or None: a reused member is gone or busy since it was proposed, or a session other than its leader and the member holds a member's files.
+// Comment (decision): owner N046 / leader PM-233: an outdated proposal takes no approval anywhere and is proposed again; whether its work is already on main stays the leader's call, so it is not checked here
+pub fn proposal_outdated(prop: &Value, candidates: &[Value], holders: &[(String, Vec<String>)]) -> Option<String> {
+    let leader = vtext(vget(prop, "leader"));
+    let then = vget(prop, "candidates").as_array().cloned().unwrap_or_default();
+    let find = |list: &[Value], n: &str| list.iter().find(|c| vtext(&c["session"]) == n || strs(&c["also"]).iter().any(|a| a == n)).cloned();
+    let mut why = Vec::new();
+    for m in vget(prop, "members").as_array().cloned().unwrap_or_default() {
+        let name = vtext(vget(&m, "name"));
+        let own = if vtext(vget(&m, "mode")) != "reuse" { String::new() } else if vtext(vget(&m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(&m, "reuse_session")) };
+        if !own.is_empty() {
+            match find(candidates, &own) {
+                None => why.push(format!("{own} is gone")),
+                Some(c) if c["usable"] == false => why.push(format!("{own} can no longer be woken")),
+                Some(c) => {
+                    // Comment (invariant): only a change since the proposal counts: a chat proposed while it was active in the last half hour stays as the leader proposed it
+                    if let Some(b) = c["busy"].as_str().filter(|b| find(&then, &own).map_or(true, |t| t["busy"].as_str() != Some(*b))) {
+                        why.push(format!("{own} is busy now: {b}"));
+                    }
+                }
+            }
+        }
+        let paths = strs(vget(&m, "paths"));
+        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own) {
+            if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
+                why.push(format!("{f} of {name} is held by {s}"));
+            }
+        }
+    }
+    if why.is_empty() { None } else { Some(why.join("; ")) }
+}
+
+/// The open proposals of a team record, newest first, each with its id and `outdated` (why it can no longer be approved, or null); the chat snapshot taken at proposing stays out.
+fn open_in(rec: &Value, outdated: &dyn Fn(&Value) -> Option<String>) -> Vec<Value> {
+    let at = |p: &Value| if py_float(vget(p, "updated_at")) > 0.0 { py_float(vget(p, "updated_at")) } else { py_float(vget(p, "created_at")) };
+    let mut out: Vec<Value> = vget(rec, "proposals").as_object().into_iter().flatten()
+        .filter(|(_, p)| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .map(|(id, p)| {
+            let mut v = p.clone();
+            v["id"] = json!(id);
+            v["outdated"] = json!(outdated(p));
+            if let Some(o) = v.as_object_mut() {
+                o.remove("candidates");
+            }
+            v
+        })
+        .collect();
+    out.sort_by(|a, b| at(b).total_cmp(&at(a)));
+    out
+}
+
+/// Every open proposal of the project, newest first, each marked whether it is outdated (--desk-web team, for the web page).
+pub fn open_proposals() -> Vec<Value> {
+    let holders = file_holders();
+    let seen = std::cell::RefCell::new(std::collections::HashMap::<String, Vec<Value>>::new());
+    open_in(&load_team_record(), &|p| {
+        let leader = vtext(vget(p, "leader"));
+        let c = seen.borrow_mut().entry(leader.clone()).or_insert_with(|| super::reuse::reuse_candidates(&leader)).clone();
+        proposal_outdated(p, &c, &holders)
+    })
+}
+
 /// Render a human-readable preview of a team evaluation or proposal (shared by desk UI and manual terminal).
 pub fn format_team_preview(proposal: &Value) -> String {
     let mode = vtext(vget(proposal, "mode"));
@@ -541,7 +610,14 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
             TeamCmd::Show(id) => {
                 let rec = load_team_record();
                 match rec.get("proposals").and_then(|o| o.get(&id)) {
-                    Some(prop) => println!("{}", format_team_preview(prop)),
+                    Some(prop) => {
+                        println!("{}", format_team_preview(prop));
+                        if vtext(vget(prop, "status")) == "proposed" {
+                            if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&vtext(vget(prop, "leader"))), &file_holders()) {
+                                println!("  OUTDATED: {why}. It takes no approval: its leader proposes it again");
+                            }
+                        }
+                    }
                     None => println!("  [TEAM REFUSED] no proposal '{id}' found"),
                 }
             }
@@ -654,6 +730,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 let status = vtext(vget(prop, "status"));
                 if status != "proposed" {
                     println!("  [TEAM REFUSED] proposal '{id}' is {status}, so there is nothing to approve");
+                    continue;
+                }
+                if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&vtext(vget(prop, "leader"))), &file_holders()) {
+                    println!("  [TEAM REFUSED] proposal '{id}' is outdated: {why}. Nothing was approved: its leader proposes it again with '@TEAM propose {id} | <request>'");
                     continue;
                 }
                 // Comment (invariant): the user's y covers the members they were shown; an edit on the page in between is never approved unseen
@@ -811,6 +891,34 @@ mod tests {
         assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
         assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
         assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
+    }
+
+    #[test]
+    fn a_proposal_is_outdated_when_a_reused_chat_is_gone_or_busy_since_or_its_files_are_held() {
+        let c = |s: &str, busy: Value, usable: bool| json!({"session": s, "also": [], "busy": busy, "usable": usable});
+        let m = |name: &str, mode: &str, path: &str| json!({"name": name, "mode": mode, "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }, "paths": [path]});
+        let recent = json!("it was active in the last half hour");
+        let prop = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md"), m("w1", "new", "src/x.rs")], "candidates": [c("old", recent.clone(), true)]});
+        let same = vec![c("old", recent.clone(), true)];
+        let own_files = vec![("lead".to_string(), vec!["src/x.rs".to_string()]), ("old".to_string(), vec!["docs/a.md".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &own_files), None, "as proposed, with files held only by its leader and by the member itself");
+        assert!(proposal_outdated(&prop, &[], &[]).unwrap().contains("old is gone"));
+        assert!(proposal_outdated(&prop, &[c("old", Value::Null, false)], &[]).unwrap().contains("old can no longer be woken"));
+        assert!(proposal_outdated(&prop, &[c("old", json!("it waits for another chat"), true)], &[]).unwrap().contains("old is busy now: it waits for another chat"));
+        let held = vec![("infra".to_string(), vec!["src/".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &held).unwrap(), "src/x.rs of w1 is held by infra");
+        let unsnapped = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md")]});
+        assert!(proposal_outdated(&unsnapped, &same, &[]).is_some(), "with no snapshot, any busy reason counts");
+    }
+
+    #[test]
+    fn open_proposals_come_newest_first_with_their_mark_and_without_the_snapshot() {
+        let p = |status: &str, at: f64, members: Value| json!({"mode": "team", "status": status, "updated_at": at, "members": members, "candidates": []});
+        let rec = json!({"proposals": {"A": p("proposed", 1.0, json!([{}])), "B": p("proposed", 3.0, json!([{}])), "C": p("approved", 5.0, json!([{}])), "D": p("proposed", 4.0, json!([]))}});
+        let got = open_in(&rec, &|p| if p["updated_at"] == 3.0 { Some("x is gone".into()) } else { None });
+        assert_eq!(got.iter().map(|v| vtext(&v["id"])).collect::<Vec<_>>(), ["B", "A"]);
+        assert_eq!((&got[0]["outdated"], &got[1]["outdated"]), (&json!("x is gone"), &Value::Null));
+        assert!(got.iter().all(|v| v.get("candidates").is_none()));
     }
 
     #[test]
