@@ -64,6 +64,8 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     }
     f.write_all(body.as_bytes()).unwrap_or_else(|e| panic!("OSError: {}", e));
     _KB_LIBRARY.lock().unwrap().clear();
+    // Comment (constraint): kb_entries keeps a folder's entries for 2 seconds, so without this the entry just added was not found by an @KB in the next 2 seconds (rename-qa, 2026-12-23)
+    super::knowledge::kb_forget_cache();
     let ids: Vec<String> = new.iter().map(|e| py_str(&e["id"])).collect();
     working_set_add("kb", &ids);
     if to_global {

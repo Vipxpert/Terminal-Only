@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/knowledge.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/knowledge.rs
 //! harness.py L22632-22847: the @GIT_* card, @HELP LANGUAGES, and the knowledge library: where it lives, reading its files (cached per folder), linting and the format check after an edit.
 
 use super::layered::py_str;
@@ -59,6 +59,11 @@ type FolderSig = Vec<(String, u128, u64)>;
 
 /// _KB_FOLDER_CACHE: folder -> (when read, the folder's .txt (name, mtime_ns, size) list, its entries).
 pub static _KB_FOLDER_CACHE: LazyLock<Mutex<HashMap<String, (Instant, FolderSig, Vec<Value>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Forget the knowledge files read in the last 2 seconds, after a write to one of them.
+pub fn kb_forget_cache() {
+    _KB_FOLDER_CACHE.lock().unwrap().clear();
+}
 
 fn folder_sig(folder: &str) -> FolderSig {
     let mut sig: FolderSig = Vec::new();
