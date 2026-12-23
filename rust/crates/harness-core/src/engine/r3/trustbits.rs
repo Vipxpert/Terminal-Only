@@ -81,7 +81,10 @@ pub fn todo_behind(note: &Value) -> String {
 pub fn print_footer_notes(hide_pinned: bool, only_fired: bool) {
     let cs = cur_session();
     let session = if cs.is_empty() { None } else { Some(cs.as_str()) };
-    let (notes, _) = load_workspace_notes(None);
+    let notes = load_workspace_notes(None).map(|r| r.0).unwrap_or_else(|e| {
+        println!("=== NOTES NOT READ: {e}; fix or remove that line in notes.md (the harness leaves the file as it is) ===");
+        Vec::new()
+    });
     let mut hidden_pinned: Vec<String> = vec![];
     for note in &notes {
         let id = vtext(vget(note, "id"));
@@ -119,7 +122,10 @@ pub fn print_footer_notes(hide_pinned: bool, only_fired: bool) {
             ctx("note", &id, "shown", &format!("the user's, {how}"));
         }
     }
-    let machine = load_workspace_notes(Some(&machine_notes_path())).0;
+    let machine = load_workspace_notes(Some(&machine_notes_path())).map(|r| r.0).unwrap_or_else(|e| {
+        println!("=== MACHINE NOTES NOT READ: {e}; fix or remove that line in {} ===", machine_notes_path());
+        Vec::new()
+    });
     for note in &machine {
         if !machine_note_for(note, session) {
             continue;

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/mergeclip.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/mergeclip.rs
 // harness.py 16934-17203: merging a session into another (merge_sessions), --grant / --revoke, the system clipboard (Win32, OSC 52, pbcopy / wl-copy / xclip / xsel), and the process ancestry table.
 
 use super::stubs::*;
@@ -48,7 +48,11 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
                 }
             }
         }
-        let (mut notes, next_id) = load_workspace_notes(None);
+        // Comment (invariant): notes it cannot read are never written back, so none of them is lost; the merge goes on without moving their pins
+        let (mut notes, next_id) = load_workspace_notes(None).unwrap_or_else(|e| {
+            println!("  [NOTES] the notes pinned to {src} were not moved to {dst}: {e}");
+            (Vec::new(), 0)
+        });
         for n in notes.iter_mut() {
             let who = strs(vget(n, "for"));
             if who.iter().any(|w| w.to_lowercase() == src.to_lowercase()) {

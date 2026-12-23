@@ -296,6 +296,7 @@ pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
         }
     }
     install_later();
+    KEEP_TIMES.lock().unwrap_or_else(|e| e.into_inner()).clear();
     {
         let mut marks = load_json(Path::new(&review_busy_path()), json!({}));
         if !marks.is_object() {
@@ -307,7 +308,40 @@ pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
         keep_and_trust_now(data, key, push, trust_again);
     }
     // Comment (order): trust is back and the mark is gone, so the chat and its workers go on while this installs
+    let t = now();
     install_kept();
+    keep_time("install", t);
+    let line = keep_times_line(&std::mem::take(&mut *KEEP_TIMES.lock().unwrap_or_else(|e| e.into_inner())));
+    if !line.is_empty() {
+        println!("{line}");
+    }
+}
+
+/// The seconds each step of the keep running now took, in order.
+static KEEP_TIMES: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
+
+fn keep_time(step: &'static str, since: f64) {
+    KEEP_TIMES.lock().unwrap_or_else(|e| e.into_inner()).push((step, now() - since));
+}
+
+/// The line that says how long each step of a keep took ('' for none).
+// Comment (decision): owner 2026-12-23: every kept review felt far too slow with no way to tell which step took the time
+fn keep_times_line(steps: &[(&str, f64)]) -> String {
+    if steps.is_empty() {
+        return String::new();
+    }
+    format!("  [KEEP TIMES] {}", steps.iter().map(|(s, t)| format!("{s} {t:.1}s")).collect::<Vec<_>>().join(", "))
+}
+
+/// After a c or p: a sandbox the keep left running that trust did not take back is stopped, so no container runs that --trust off cannot see.
+fn stop_unused_kept_sandbox(key: &str) {
+    let Some((sess, img)) = crate::engine::r3::sandbox::KEEP_SANDBOX.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let t = vget(&load_json(Path::new(&trust_path()), json!({})), key).clone();
+    let taken = trust_live(&t) && py_str(vget(&t, "session")) == sess && vtext(vget(vget(&t, "sandbox"), "image")) == img;
+    if !taken {
+        println!("  [SANDBOX STOPPED] trust did not come back on for {sess}, so the sandbox kept for it is stopped");
+        crate::engine::r3::sandbox::sandbox_stop();
+    }
 }
 
 /// How long a review's mark counts at most, so a process id that Windows gave to another program never holds a chat for good.
@@ -395,18 +429,37 @@ pub fn keep_and_trust_now(data: &Value, key: &str, push: bool, trust_again: bool
     }
     let t = vget(data, key).clone();
     *PUSH_PENDING.lock().unwrap() = if push { vec![true] } else { vec![] };
+    let sess = py_str(vget(&t, "session"));
+    let img = vtext(vget(vget(&t, "sandbox"), "image"));
+    if trust_again && trust_live(&t) && !img.is_empty() {
+        *crate::engine::r3::sandbox::KEEP_SANDBOX.lock().unwrap_or_else(|e| e.into_inner()) = Some((sess.clone(), img.clone()));
+    }
+    // Comment (invariant): however this ends (a failed merge or push, a refusal of trust), a sandbox kept for the trust that did not come back is stopped; a failed merge gives the trust back, sandbox and all
+    struct StopUnused(String);
+    impl Drop for StopUnused {
+        fn drop(&mut self) {
+            stop_unused_kept_sandbox(&self.0);
+        }
+    }
+    let _unused = StopUnused(key.to_string());
     let mut d = data.clone();
+    let t0 = now();
     checkpoint_act(&mut d, key, "keep", &[]);
+    keep_time("merge", t0);
     if truthy(vget(vget(&load_json(Path::new(&trust_path()), json!({})), key), "checkpoint")) {
         return;
     }
-    let sess = py_str(vget(&t, "session"));
     // Comment (decision): p trusted the chat again on a new checkpoint after GitHub rejected the push, so the user's pull then ran on the checkpoint branch, which has no upstream, and failed (2026-12-07); a push that did not go through leaves trust off on the user's branch, where the pull belongs
-    if push && !push_after_keep() {
-        if trust_again {
-            println!("  [TRUST LEFT OFF] the push did not go through, so {sess} stays untrusted and the project stays on {} with the kept work: bring in what the remote has with a script holding @GIT_PULL (@GIT_PULL rebase or @GIT_PULL merge when it says the branch diverged) and @GIT_PUSH, then switch trust on again with --trust {sess}", run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim());
+    if push {
+        let t1 = now();
+        let pushed = push_after_keep();
+        keep_time("push", t1);
+        if !pushed {
+            if trust_again {
+                println!("  [TRUST LEFT OFF] the push did not go through, so {sess} stays untrusted and the project stays on {} with the kept work: bring in what the remote has with a script holding @GIT_PULL (@GIT_PULL rebase or @GIT_PULL merge when it says the branch diverged) and @GIT_PUSH, then switch trust on again with --trust {sess}", run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim());
+            }
+            return;
         }
-        return;
     }
     if !trust_again {
         return;
@@ -415,12 +468,13 @@ pub fn keep_and_trust_now(data: &Value, key: &str, push: bool, trust_again: bool
     if !vget(&t, "until").is_null() {
         args.push(format!("{:.4}", ((py_float(&t["until"]) - now()) / 3600.0).max(0.001)));
     }
-    let img = vtext(vget(vget(&t, "sandbox"), "image"));
     if !img.is_empty() {
         args.push("--sandbox".into());
         args.push(img);
     }
+    let t2 = now();
     run_cli_as(trust_cli, "--trust", &args);
+    keep_time("trust again", t2);
 }
 
 #[cfg(test)]
@@ -432,5 +486,51 @@ mod tests {
         assert_eq!(sha7("abcdef0123"), "abcdef0");
         assert_eq!(tail300("", "out"), "out");
         assert!(trust_live(&json!({"session": "s"})) && !trust_live(&json!({"session": "s", "until": 1.0})) && !trust_live(&json!({})));
+        assert_eq!(keep_times_line(&[]), "");
+        assert_eq!(keep_times_line(&[("merge", 1.24), ("push", 0.0), ("trust again", 12.06)]), "  [KEEP TIMES] merge 1.2s, push 0.0s, trust again 12.1s");
+    }
+
+    #[test]
+    fn a_sandbox_kept_for_trust_that_did_not_come_back_is_stopped() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::engine::r3::sandbox::{KEEP_SANDBOX, TEST_DOCKER_RUN};
+        let home = std::env::temp_dir().join(format!("review-sb-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+        }
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let c = calls.clone();
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |args, _t| {
+            c.lock().unwrap().push(args.join(" "));
+            (Some(0), String::new())
+        }));
+        let mut got = vec![];
+        for rec in [json!({}), json!({"k": {"checkpoint": {"branch": "main"}}}), json!({"k": {"session": "w", "until": null, "sandbox": {"image": "py:3"}}}), json!({"k": {"session": "w", "until": null, "sandbox": null}})] {
+            std::fs::write(trust_path(), rec.to_string()).unwrap();
+            *KEEP_SANDBOX.lock().unwrap() = Some(("w".into(), "py:3".into()));
+            calls.lock().unwrap().clear();
+            push_capture();
+            stop_unused_kept_sandbox("k");
+            let _ = pop_capture();
+            got.push((calls.lock().unwrap().iter().any(|l| l.starts_with("rm -f")), KEEP_SANDBOX.lock().unwrap().is_none()));
+        }
+        calls.lock().unwrap().clear();
+        stop_unused_kept_sandbox("k");
+        let unmarked = calls.lock().unwrap().is_empty();
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(got, vec![(true, true), (true, true), (false, true), (true, true)], "no trust, trust left off (failed push), trust back with the sandbox, trust back without it");
+        assert!(unmarked, "with no keep mark nothing is stopped");
     }
 }

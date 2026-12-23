@@ -500,6 +500,8 @@ mod tests {
 
     #[test]
     fn git_cache_and_constants() {
+        // Comment (constraint): _FOOTER_GIT is one cache for the whole process: while this test has it on, the suite ports' git calls get cached answers and theirs land in it, which failed 6 of them about one run in five
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h.GITIGNORE_DEFAULT, h.GITATTRIBUTES_DEFAULT, list(h.MEMORY_FILES), list(h.GIT_READS), list(h.COMMIT_TYPES), list(h.REPO_KINDS), h.ACTIVE_S, h.UPSTREAM]))", root);
         if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
@@ -535,11 +537,19 @@ mod tests {
             return;
         }
         assert!(v.1.starts_with("git version"), "{:?}", v);
+        // Comment (constraint): a failed check here once left the cache on for the rest of the process, and every later suite got cached git answers; the guard turns it off however the test ends, and the check looks only at this test's own key, since other tests' git calls may land in the cache meanwhile
+        struct CacheOff;
+        impl Drop for CacheOff {
+            fn drop(&mut self) {
+                *_FOOTER_GIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        let _off = CacheOff;
         *_FOOTER_GIT.lock().unwrap() = Some(HashMap::new());
         _FOOTER_GIT.lock().unwrap().as_mut().unwrap().insert("git\u{0}rev-parse\u{0}--fake".into(), (5, "x".into(), "y".into()));
         assert_eq!(run_git(&["rev-parse", "--fake"]), (5, "x".to_string(), "y".to_string()));
         run_git(&["--version"]);
-        assert!(_FOOTER_GIT.lock().unwrap().as_ref().unwrap().is_empty());
-        *_FOOTER_GIT.lock().unwrap() = None;
+        let gone = !_FOOTER_GIT.lock().unwrap().as_ref().is_some_and(|c| c.contains_key("git\u{0}rev-parse\u{0}--fake"));
+        assert!(gone, "a git call clears the cached answers");
     }
 }
