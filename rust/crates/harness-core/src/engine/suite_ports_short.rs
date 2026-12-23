@@ -4,26 +4,31 @@
 use crate::engine::common::{load_json, now, pop_capture, push_capture, save_json};
 use crate::engine::r1::consts::{gv, HARNESS_DIR, SHARED_DIR};
 use crate::engine::r1::footer_git::user_runs_path;
+use crate::engine::r1::run::bash_keep_win_paths;
+use crate::engine::r1::tree_sync::tree_sync_branch;
 use crate::engine::r1::user_runs::{show_user_runs, USER_RUNS_ROOM};
 use crate::engine::r2::advisors::{inbox_listener_path, inbox_woke_take, wait_inbox};
 use crate::engine::r2::desk::{desk_dir, desk_item_path, desk_name, desk_result_path};
 use crate::engine::r2::deskfeed::{desk_entries, DeskCache};
 use crate::engine::r2::deskguard::desk_front_is_mine;
 use crate::engine::r2::deskopen::{desk_live_path, desk_stop_run};
+use crate::engine::r2::guard::commit_order_warning;
 use crate::engine::r2::scopes::scope_lapsed;
 use crate::engine::r2::sessions::sessions_path;
+use crate::engine::r2::sessiontree::session_tree_data;
 use crate::engine::r2::state::{file_lock, lock_times_path};
 use crate::engine::r2::swarm::swarm_path;
 use crate::engine::r2::swarmwatch::swarm_pace_line;
-use crate::engine::r2::treepage::request_session_tree;
+use crate::engine::r2::treepage::{request_session_tree, session_tree_html, write_session_tree};
 use crate::engine::r2::CURRENT_SESSION;
 use crate::engine::r3::msgsend::print_ping;
 use crate::engine::r3::peermsg::{mark_peer_message_delivered, record_peer_message};
 use crate::engine::r3::peers::messages_path;
 use crate::engine::r3::review::checkpoint_review;
-use crate::engine::r3::trustbits::trust_path;
+use crate::engine::r3::trustbits::{trust_key, trust_path};
 use crate::engine::r4::mode::{gitfile_dirs, set_mode};
 use crate::engine::r4::workspace::enter_workspace;
+use crate::engine::r4b::install::install_blocked;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -392,6 +397,132 @@ fn swarm_pace() {
     mark_peer_message_delivered(&[m1.clone()]);
     let (m4, d4) = send(a, "S-13");
     assert!(m4 != m1 && !d4, "once read, the same text sent again is new");
+}
+
+/// tests/session_tree_page_test.py
+#[test]
+fn session_tree_page() {
+    if !alone("session_tree_page") {
+        return;
+    }
+    let html = session_tree_html(&json!({}));
+    assert!(!html.contains("&#9679; you"), "the old black 'you' root is gone");
+    assert!(html.contains("<div class=\"node root\"><div class=\"goal\"><b>Goal</b>"), "the root is the goal card");
+    assert!(html.contains("class=\"brand-home\"") && html.contains("src=\"session_tree_logo.png\"") && !html.contains("TERMINAL-ONLY"), "the logo sits in the header as a link");
+    assert!(html.contains("' - Session tree'"), "the tab is titled '<project> - Session tree'");
+    assert!(html.contains("function stale(n){return n.status=='idle'&&age(n)>STALE_S;}") && html.contains("st-chip") && html.contains(".node.stale{"), "an idle session past a day is stale");
+    assert!(html.contains("stale:['stale (idle 1d+)'"), "a Stale filter sits under Has");
+
+    let p = Place::project("tree page");
+    let assets = p.dir.join("project").join("docs").join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join("logo.png"), "logo").unwrap();
+    write_session_tree(&json!({}));
+    for f in ["session_tree.html", "session_tree_data.js", "session_tree_logo.png"] {
+        assert!(Path::new(&sessions_path()).with_file_name(f).is_file(), "{f} is written beside the registry");
+    }
+
+    std::env::set_var("LLM_HARNESS_DESK_TEST_TAB", "1");
+    let reg = json!({"alice": {"aim": "build the page", "last_active": now()}});
+    let item = json!({"id": "123-abcdef", "session": "alice", "script": "x", "at": now()});
+    save_json(Path::new(&desk_item_path(&item)), &item).unwrap();
+    let line = "waits for your y in the desk tab: chat alice";
+    let node = session_tree_data(&reg, None)["tree"][0].clone();
+    assert!(node["status"] == "waiting" && node["now"] == line, "a session whose script waits in the desk tab is waiting: {node}");
+    save_json(Path::new(&desk_result_path(&item)), &json!({"state": "ran", "at": now()})).unwrap();
+    let node = session_tree_data(&reg, None)["tree"][0].clone();
+    assert!(node["now"] != line, "once the user answered it, the card shows its own aim again: {node}");
+}
+
+/// tests/install_gone_checkpoint_test.py
+#[test]
+fn install_gone_checkpoint() {
+    if !alone("install_gone_checkpoint") {
+        return;
+    }
+    let p = Place::project("gone");
+    let src = p.dir.join("project");
+    let ws = src.to_string_lossy().into_owned();
+    std::fs::write(src.join("a.txt"), "a\n").unwrap();
+    git(&src, &["add", "a.txt"]);
+    git(&src, &["commit", "-qm", "a"]);
+    let base = git(&src, &["rev-parse", "HEAD"]);
+    let record = |branch: &str| std::fs::write(trust_path(), json!({trust_key(): {"checkpoint": {"branch": branch, "base_sha": base}}}).to_string()).unwrap();
+    record("trust/gone-1");
+    assert_eq!(install_blocked(&ws), None, "a checkpoint whose branch is gone does not block the install");
+    std::fs::write(src.join("a.txt"), "changed\n").unwrap();
+    let why = install_blocked(&ws).unwrap_or_default();
+    assert!(why.contains("1 file(s) changed"), "a gone branch with a file changed since still blocks it: {why}");
+    git(&src, &["checkout", "-q", "--", "a.txt"]);
+    git(&src, &["checkout", "-qb", "trust/live-1"]);
+    git(&src, &["commit", "-q", "--allow-empty", "-m", "b"]);
+    git(&src, &["checkout", "-q", "-"]);
+    record("trust/live-1");
+    let why = install_blocked(&ws).unwrap_or_default();
+    assert!(why.contains("1 commit(s) on trust/live-1"), "a checkpoint whose branch holds commits still blocks it: {why}");
+
+    assert_eq!(bash_keep_win_paths(r"cmd.exe /c .\run.cmd --install-only"), r"cmd.exe /c .\\run.cmd --install-only");
+    let plain = r#"echo "C:\x" .\\y tests/z.py"#;
+    assert_eq!(bash_keep_win_paths(plain), plain, "quoted, doubled and plain words are left alone");
+}
+
+/// The Windows half of tests/install_gone_checkpoint_test.py: Git Bash gets the paths whole, and a \$ stays a plain $
+#[cfg(windows)]
+#[test]
+fn git_bash_keeps_paths() {
+    let (args, extra) = crate::engine::r1::run::bash_run_args(r#"printf '%s|' .\run.cmd C:\Users\x\a.txt ..\up "a\$b" \$HOME"#);
+    if args[0].is_empty() {
+        return;
+    }
+    let o = Command::new(&args[0]).args(&args[1..]).envs(extra).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), r".\run.cmd|C:\Users\x\a.txt|..\up|a$b|$HOME|");
+}
+
+/// tests/tree_sync_repeat_test.py: syncing a real file's branch of the real tree twice adds nothing the second time
+#[test]
+fn tree_sync_repeat() {
+    if !alone("tree_sync_repeat") {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let lines = |p: &Path| std::fs::read_to_string(p).unwrap().replace("\r\n", "\n").split('\n').map(String::from).collect::<Vec<_>>();
+    let tree = lines(&root.join("docs/trees/tree_master.txt"));
+    let p = Place::new("tree", &[]);
+    // Comment (constraint): the tree's format check wants its root line to name the folder it runs in
+    let ws = p.dir.join(tree[1].trim().trim_start_matches('/').split(" (").next().unwrap());
+    std::fs::create_dir_all(&ws).unwrap();
+    std::env::set_current_dir(&ws).unwrap();
+    for rel in ["rust/crates/harness-core/src/engine/r1/tree_sync.rs", "rust/crates/harness-core/src/engine/r2/desk.rs"] {
+        let code = lines(&root.join(rel));
+        let (m1, _, _, u1, e1) = tree_sync_branch(&tree, rel, &code, false, None);
+        assert_eq!(e1, None, "a first sync of {rel} works");
+        let (m2, a2, _, u2, e2) = tree_sync_branch(&m1, rel, &code, false, None);
+        assert!(e2.is_none() && a2.is_empty() && u2.len() <= u1.len(), "a second sync right after adds nothing: {e2:?} {a2:?} {u2:?}");
+        assert!(m2 == m1, "and leaves the tree as it was");
+    }
+
+    let name = ws.file_name().unwrap().to_string_lossy().into_owned();
+    let start = vec![format!("# /{name}/docs/trees/tree_master.txt"), format!("/{name}")];
+    let code: Vec<String> = ["def outer():", "    # Stage 1: Load the parts", "    def emit():", "        return 1", "    return emit()", "", "def other():", "    def emit():", "        return 2", "    return emit()"].map(String::from).to_vec();
+    let (m1, _, _, _, e) = tree_sync_branch(&start, "a.py", &code, false, Some(&json!({"outer": "Builds the page"})));
+    assert_eq!(e, None);
+    let m1: Vec<String> = m1.iter().map(|l| if l.contains("# Stage 1: Load the parts") { l.replace("(L2-L5)", "(Reads them once)") } else { l.clone() }).collect();
+    for (marker, desc) in [("outer()", "(Builds the page)"), ("# Stage 1: Load the parts", "(Reads them once)")] {
+        let i = m1.iter().position(|l| l.contains(marker) && l.contains(desc)).unwrap_or_else(|| panic!("{marker} is described: {m1:#?}"));
+        let mut dup = m1.clone();
+        dup.insert(i, m1[i].replace(desc, "(L1-L2)").replace("\u{2514}", "\u{251c}"));
+        let (m3, _, _, _, e3) = tree_sync_branch(&dup, "a.py", &code, true, None);
+        let left: Vec<_> = m3.iter().filter(|l| l.contains(marker)).collect();
+        assert!(e3.is_none() && left.iter().any(|l| l.contains(desc)) && !left.iter().any(|l| l.contains("(L1-L2)")), "a prune of a line-range copy keeps the described {marker}: {e3:?} {left:?}");
+    }
+
+    set_mode("git");
+    let mut script = json!({"ops": [{"file": "CHANGELOG.md"}], "git": [{"kind": "commit", "paths": ["/a.py", "/CHANGELOG.md"], "after_edit": true, "msg": "fix: earlier verified work"}]});
+    let out = captured(|| commit_order_warning(&mut script));
+    assert!(out.contains("[COMMIT MOVED]") && !out.contains("REFUSED"), "a commit of earlier verified code after a changelog edit is moved: {out}");
+    let mut script = json!({"ops": [{"file": "a.py"}], "git": [{"kind": "commit", "paths": ["/a.py"], "after_edit": true, "msg": "fix: unchecked"}]});
+    let out = captured(|| commit_order_warning(&mut script));
+    assert!(out.contains("[COMMIT REFUSED]") && out.contains("(/a.py)"), "code edited in the same script with no check is refused, and named: {out}");
 }
 
 /// One inbox wait of session alice, whose registry and messages are as given. -> (seconds it took, what it printed)
