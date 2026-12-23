@@ -1512,6 +1512,33 @@ fn desk_tui_suite() {
     let e4 = find4(&desk_entries("s9", &ws_s, &mut DeskCache::default()));
     assert!(e4.waiting && !e4.queued && plain(&e4.title).contains("WAITS FOR YOU"), "once the run ended it waits for the user: {}", e4.title);
     assert!(!e4.body.iter().any(|l| plain(l).contains("it will ask")), "then the bar names the keys, not a greyed line");
+
+    // A merge of a branch whose review waits is queued behind that review, in the tab and for the page's y; any other request is not
+    use crate::engine::{norm_real_path, trust_path};
+    let had = load_json(Path::new(&trust_path()), json!({}));
+    let mut trust = had.clone();
+    trust[norm_real_path(&ws_s)] = json!({"checkpoint": {"base_branch": "feat-x", "branch": "trust/feat-x-1"}});
+    save_json(Path::new(&trust_path()), &trust).unwrap();
+    let rev = json!({"id": "rev1", "session": "s11", "ws": ws_s, "argv": ["--trust", "review"]});
+    let ask = |script: &str| json!({"id": "m1", "session": "s11", "ws": ws_s, "script": script});
+    let behind = |script: &str, reviews: &[Value]| crate::engine::r2::deskreview::merge_behind_review(&ask(script), reviews);
+    assert!(behind("@SESSION s11 | x\n@GIT_MERGE origin/feat-x\n@GIT_PUSH", &[rev.clone()]) && behind("@GIT_MERGE feat-x", &[rev.clone()]));
+    assert!(!behind("@GIT_MERGE origin/feat-xy", &[rev.clone()]) && !behind("@GIT_PUSH", &[rev.clone()]) && !behind("@GIT_MERGE feat-x", &[]));
+    let mg = desk_queue("s11", "@SESSION s11 | land it\n@GIT_MERGE origin/feat-x\n@GIT_PUSH", &ws_s);
+    let mut rv = desk_queue("s11", "@SESSION s11 | placeholder", &ws_s);
+    rv["script"] = Value::Null;
+    rv["argv"] = json!(["--trust", "review"]);
+    save_json(Path::new(&desk_item_path(&rv)), &rv).unwrap();
+    let of = |i: &Value| desk_entries("s11", &ws_s, &mut DeskCache::default()).into_iter().find(|e| e.key == format!("a:{}", i["id"].as_str().unwrap())).unwrap();
+    let (m, r) = (of(&mg), of(&rv));
+    assert!(m.queued && !m.waiting && plain(&m.title).contains("answer that one first"), "the merge waits for the review: {}", m.title);
+    assert!(r.waiting && !r.queued, "the review itself still waits for the user: {}", r.title);
+    let said = crate::engine::r2::deskweb::desk_web_answer("s11", mg["id"].as_str().unwrap(), "y");
+    assert!(said.as_ref().is_err_and(|e| e.contains("answer that one first")), "the page's y is refused too: {said:?}");
+    save_json(Path::new(&desk_result_path(&rv)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
+    assert!(of(&mg).waiting, "once the review is answered the merge waits for the user");
+    save_json(Path::new(&trust_path()), &had).unwrap();
+
     let prev_sig = lay9.as_ref().unwrap().0;
     let _ = desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut lay9, "s9", &ents9, Some(100), Some(30));
     assert_eq!(lay9.as_ref().unwrap().0, prev_sig, "layout cache signature stays identical when nothing changes");

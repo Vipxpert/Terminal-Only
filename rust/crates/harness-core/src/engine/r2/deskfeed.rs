@@ -343,11 +343,18 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
     // Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting and running items stay at the bottom
     out.sort_by(|a, b| ((a.waiting || a.running) as u8, a.at).partial_cmp(&((b.waiting || b.running) as u8, b.at)).unwrap_or(std::cmp::Ordering::Equal));
     // Comment (decision): owner 2026-12-23: a request behind a running command said WAITS FOR YOU while the tab took no y or n, a duty the user could not do; it is queued until that run ends, and only then waits for the user, with its notification
-    if let Some(busy) = out.iter().find(|e| e.running).map(|e| cprefix(&desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null)), 60).to_string()) {
+    let busy = out.iter().find(|e| e.running).map(|e| format!("{}, nothing for you to do yet", cprefix(&desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null)), 60)));
+    let reviews: Vec<Value> = out.iter().filter(|e| e.waiting).filter_map(|e| e.item.clone()).filter(desk_is_review).collect();
+    if busy.is_some() || !reviews.is_empty() {
         for e in out.iter_mut().filter(|e| e.waiting) {
-            (e.waiting, e.queued) = (false, true);
             let item = e.item.clone().unwrap_or(Value::Null);
-            e.title = paint(&format!("-- {}  QUEUED behind {busy}, nothing for you to do yet  {} ", hms(e.at), desk_item_summary(&item)), "2");
+            let behind = match &busy {
+                Some(b) => b.clone(),
+                None if crate::engine::r2::deskreview::merge_behind_review(&item, &reviews) => "the --trust review above, answer that one first".to_string(),
+                None => continue,
+            };
+            (e.waiting, e.queued) = (false, true);
+            e.title = paint(&format!("-- {}  QUEUED behind {behind}  {} ", hms(e.at), desk_item_summary(&item)), "2");
             // Comment (decision): owner 2026-12-23: a queued request also names the keys it will take, greyed out, so the user can decide before it asks
             e.body.insert(0, paint(&format!("  it will ask: {}", crate::engine::r2::deskreview::desk_keys_hint(&item)), "2"));
         }

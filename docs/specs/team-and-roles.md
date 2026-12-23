@@ -5,9 +5,9 @@ Status: requirements from the owner's review of the first real team preview (202
 ## 1. Privilege, role and name are three things
 
 - **Privilege** (leader, worker, advisor) is what a session may do. A session holds any mix, and the harness enforces it.
-- **Role** is the session's one prominent function: BA, PO, PM, architect, UI advisor, UI developer, engine developer, QA, docs, or the owner's own wording. It is shown first on the card; privileges are small chips below it.
+- **Role** is a session's prominent function, and it can have several at once (owner, 2026-12-23): BA, PO, PM, architect, UI advisor, developer, QA, docs, leader, or the owner's own wording. Each role keeps its own delivery, state and end. Roles are shown first on the card; privileges are small chips below them. A privilege is never recorded as a role: `worker` is refused with a hint to `developer`, and `leader` becomes a role with a delivery and an end of its own.
 - Today's lenses (ba, architect, qa, pm) become roles that also bring default privileges and folder limits. There is no separate "lens" word for the user.
-- **Name** (PROPOSED): it does not replace the role, since two sessions may share one. New names follow `<area>-<role>`, such as `page-ui-dev`; the harness suggests one and refuses a duplicate. Existing names stay, because messages, contracts and branches point at them.
+- **Name** (owner, 2026-12-23): `<area>-<role>`. Either side takes several parts joined with `+`: `ui+backend-developer`, `pbac+ux-advisor`, `cli-leader+developer`. The harness suggests one and refuses a duplicate. See 1c.
 - A member with no stated privileges gets worker+advisor, the same default as any session.
 
 ## 1b. A role is what it delivers and how it ends
@@ -31,6 +31,21 @@ Owner, 2026-12-22: no session is a pure advisor, worker or leader, and an adviso
 - **"Keep going"** ([L1-Pace]) covers only work inside the role. Taking on the next role's work is a change of role: said openly, and confirmed by the owner.
 - **The PO session prepares** priorities; the owner decides them.
 - **A session with no role** shows "no role yet" with a suggestion from its name and aim. Nothing is assigned silently.
+
+### 1c. The name follows the work
+
+Owner, 2026-12-23: the fear is drift, a session whose name no longer says what it does. So the harness checks it, not the AI's memory.
+
+- **Check**: on each run the harness compares the name with the recorded roles and area. When they differ, or the name has another form, the footer carries a rule that tells the chat to propose a new name, with one suggested. It stays until the owner answered.
+- **Presets cover most work, not all** (owner, 2026-12-23): the listed roles are the common ones, and `+` combines them. Work that fits none takes a role in the owner's own words, such as `translator`, and is as valid as a preset. It must say what it delivers and when it ends, since no preset says it. Areas are free words, never a fixed list.
+- **What the check may insist on**: the form `<area>-<role>`, and that the name matches what is recorded. It never refuses a role or an area for being unknown, and never bends one into the nearest preset; it may offer that preset. A role of the owner's that keeps coming back is worth adding to the list, and the harness only suggests it.
+- **Approval**: only the owner's y applies a name: in the desk tab for an auto-shell chat, as a [y/N] at the terminal in manual chat. An n keeps the name and silences the rule until the roles or the area change again.
+- **Roles and area change first**: the rule compares with what is recorded, so a change of role is recorded when it happens, and the solo-or-team check runs again with it.
+- **What a rename carries**: files held, messages both ways, contracts, notes, waits, trust, role and its state, the listener and the desk tab. The old name stays as an alias that leads to the new one, and is never given to another session. Branches and worktree folders keep their names; the record points at them.
+- **Sessions that exist today** get the rule like any other, so they move one by one, each with the owner's y. While a session has unmerged work or a run in progress, the rule waits.
+- Today `+` in a name is turned into `-`, by a pattern copied to about ten places: one function has to name a session first.
+
+Done when a developer session that takes on QA is told to propose the new name, the owner's y applies it in the desk tab and in manual chat, and a message sent to the old name still arrives.
 
 On the page:
 

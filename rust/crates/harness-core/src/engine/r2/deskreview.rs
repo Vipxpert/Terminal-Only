@@ -304,6 +304,27 @@ pub fn desk_is_review(item: &Value) -> bool {
     a.len() >= 2 && a[0] == "--trust" && a[1] == "review"
 }
 
+static S_MERGE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@GIT_MERGE[ \t]+(\S+)"));
+
+/// Whether a request merges a branch whose work waits for its answer in one of these reviews.
+// Comment (decision): owner 2026-12-23: a review and the merge that needs it both said WAITS FOR YOU, the y on the merge came first and merged nothing, and it had to be sent and approved again; the merge is queued until the review is answered
+pub fn merge_behind_review(item: &Value, reviews: &[Value]) -> bool {
+    let sc = vget(item, "script");
+    if reviews.is_empty() || truthy(vget(item, "argv")) || !truthy(sc) {
+        return false;
+    }
+    let script = py_str(sc);
+    let names: Vec<&str> = S_MERGE.captures_iter(&script).map(|m| m.get(1).unwrap().as_str()).map(|n| n.strip_prefix("origin/").unwrap_or(n)).collect();
+    if names.is_empty() {
+        return false;
+    }
+    let trust = load_json(Path::new(&trust_path()), json!({}));
+    reviews.iter().any(|r| {
+        let base = vtext(vget(vget(vget(&trust, &norm_real_path(&vtext(vget(r, "ws")))), "checkpoint"), "base_branch"));
+        !base.is_empty() && names.contains(&base.as_str())
+    })
+}
+
 pub const DESK_REVIEW_KEYS: [&str; 7] = ["k", "c", "p", "d", "r", "m", "x"];
 pub static DESK_REC: LazyLock<Mutex<HashMap<String, Option<(String, String)>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
