@@ -1,6 +1,6 @@
 # /llm_harness/tests/memory_move_attack_test.py
 """Memory-folder move attacks: the engine itself, run on real git projects, moves .llm_harness to .terminal-only. A tracked folder is moved and committed alone, leaving the user's other changes; a move whose commit git refuses is finished by a later run; a worktree moves on its own branch and leaves its main checkout alone; a folder an older install makes again after the move is left beside the new one and stays ignored; runs at the same moment move it once, with one new line per old ignore line; a folder that cannot be renamed changes nothing."""
-import os, shutil, signal, stat, subprocess, sys, tempfile, time
+import os, re, shutil, signal, stat, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -189,6 +189,39 @@ def lock_files(base, home):
     check("in git the move lock is neither committed nor left as an untracked file", "move.lock" not in named and not os.path.exists(os.path.join(ws, LOCK_NOGIT)), named)
 
 
+def old_run_outlives_move(base, home, in_git):
+    """A run of a program from before the rename (it knows only .llm_harness) is still going, a background @WAIT_MSG, while the new program moves the folder; it then ends and writes its state."""
+    old_bin = os.environ.get("MOVE_OLD_BIN")
+    name = "an old program's run that outlives the move (%s): the next new run works, keeps every session and the unread message, and leaves one folder" % ("git" if in_git else "no git")
+    if not old_bin or not os.path.isfile(old_bin):
+        print("SKIP %s: set MOVE_OLD_BIN to an engine built before the rename (main)" % name)
+        return
+    ws = repo(base, "oldrun", tracked=False) if in_git else plain(base, "oldrunplain")
+    msg = "a note for alpha from before the move"
+
+    def old(session, lines):
+        return cut(subprocess.run([old_bin], input=script(ws, session, lines), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, env=env_for(home)).stdout)
+
+    old("alpha", ["@LIST_DIR /"])
+    old("beta", ["@MESSAGE alpha | %s | wait none" % msg])
+    long_run = subprocess.Popen([old_bin], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env_for(home))
+    long_run.stdin.write(script(ws, "gamma", ["@WAIT_MSG inbox | 8"]))
+    long_run.stdin.close()
+    # Comment (order): the new run must start only once the old run has entered the project and registered its session, or it is not an old run outliving the move
+    end = time.time() + 6
+    while time.time() < end and "gamma" not in (read(os.path.join(ws, OLD, "sessions.json")) or ""):
+        time.sleep(0.1)
+    rc, out = run(ws, home, "delta")
+    moved = os.path.isdir(os.path.join(ws, NEW)) and not os.path.exists(os.path.join(ws, OLD))
+    long_out = cut(long_run.stdout.read())
+    long_run.wait(timeout=120)
+    rc2, out2 = run(ws, home, "alpha")
+    # Comment (constraint): in git the session registry lives outside the memory folder, so the sessions are read as the run lists them: this session in its own line, the rest in OTHER SESSIONS
+    others = next((l for l in out2.splitlines() if l.startswith("=== OTHER SESSIONS")), "")
+    kept = ["alpha"] + [s for s in ("beta", "gamma", "delta") if re.search(r"\b%s\b" % s, others)]
+    check(name, moved and rc2 == 0 and msg in out2 and len(kept) == 4 and os.path.isdir(os.path.join(ws, NEW)) and not os.path.exists(os.path.join(ws, OLD)), "old run: %s\nnext new run: %s\nmoved during the old run: %s | next run exit %s, message shown %s | sessions kept: %s | folders now: %s" % (long_out[-300:], out2[-700:], moved, rc2, msg in out2, kept, [d for d in (OLD, NEW) if os.path.isdir(os.path.join(ws, d))]))
+
+
 def cannot_rename(base, home):
     if os.name == "nt":
         ws = repo(base, "heldopen", tracked=False)
@@ -251,6 +284,8 @@ def main():
     check("without git, three runs at the same moment from three harness homes move the folder once, add one line and leave no lock file", not bad, "\n".join(bad))
     killed_run(base, home)
     lock_files(base, home)
+    old_run_outlives_move(base, home, True)
+    old_run_outlives_move(base, home, False)
     cannot_rename(base, home)
     shutil.rmtree(base, ignore_errors=True)
     print("memory move attacks: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
