@@ -560,6 +560,32 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_rename_changes_nothing_and_the_next_run_moves() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let r = std::env::temp_dir().join(format!("mode_move_refused_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
+        std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
+        std::fs::write(r.join(".gitattributes"), ".llm_harness/** text eol=lf\n").unwrap();
+        for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "-A"], &["commit", "-qm", "init"]] {
+            assert_eq!(git_in(&r, a).0, 0, "{a:?}");
+        }
+        let head = git_in(&r, &["rev-parse", "HEAD"]).1;
+        *crate::storage::TEST_RENAME_REFUSED.lock().unwrap() = Some(r.clone());
+        let (moved, lines) = move_memory_folder_in(&r, true);
+        *crate::storage::TEST_RENAME_REFUSED.lock().unwrap() = None;
+        assert!(!moved && lines.len() == 1 && lines[0].contains("could not be renamed") && lines[0].contains("the next run tries again"), "{lines:?}");
+        assert!(r.join(".llm_harness/git.json").is_file() && !r.join(".terminal-only").exists(), "nothing half moved");
+        assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/*\n!.llm_harness/git.json\n", "the ignore lines are put back");
+        assert_eq!(std::fs::read_to_string(r.join(".gitattributes")).unwrap(), ".llm_harness/** text eol=lf\n");
+        assert_eq!((git_in(&r, &["rev-parse", "HEAD"]).1, git_in(&r, &["status", "--porcelain"]).1), (head, String::new()), "no commit and nothing left changed");
+        let (moved, lines) = move_memory_folder_in(&r, true);
+        assert!(moved && r.join(".terminal-only/git.json").is_file() && !r.join(".llm_harness").exists(), "the next run moves it: {lines:?}");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
     fn a_move_left_staged_by_a_killed_run_is_committed_by_a_later_run() {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_staged_{}", std::process::id()));

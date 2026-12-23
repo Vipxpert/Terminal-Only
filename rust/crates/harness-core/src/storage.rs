@@ -196,15 +196,24 @@ pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
         put_back(&plan);
         return Err(format!("{NEW_DIR} appeared during the move; nothing changed"));
     }
-    if let Err(e) = fs::rename(&old, &new) {
+    #[cfg(test)]
+    let renamed = if TEST_RENAME_REFUSED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(root) { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Access is denied. (os error 5)")) } else { fs::rename(&old, &new) };
+    #[cfg(not(test))]
+    let renamed = fs::rename(&old, &new);
+    if let Err(e) = renamed {
         if moved_by_another() {
             return Ok(Moved::Nothing);
         }
         put_back(&plan);
-        return Err(format!("{OLD_DIR} could not be renamed ({e}); nothing changed"));
+        // Comment (constraint): Windows refuses to rename a folder while a program holds a file in it open (an editor, a virus scanner, Docker Desktop's file sharing for a running sandbox); the run goes on with the old folder, and the next run tries again
+        return Err(format!("{OLD_DIR} could not be renamed to {NEW_DIR} ({e}); nothing changed, the harness goes on using {OLD_DIR}, and the next run tries again (on Windows a program holding a file in it open stops the rename: close it, or switch trust off for a running sandbox)"));
     }
     Ok(Moved::Moved)
 }
+
+/// The project root whose rename a test refuses, as Windows does for a folder a program holds open.
+#[cfg(test)]
+pub static TEST_RENAME_REFUSED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
 mod tests {
