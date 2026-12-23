@@ -105,3 +105,63 @@ fn tree_help_and_format() {
     assert!(ferr.as_deref().unwrap_or("").contains("missing/ambiguous"), "@TREE fix refuses cleanly when flattened path is missing on disk: {ferr:?}");
     drop(p);
 }
+
+use crate::engine::common::now;
+use crate::engine::r1::footer_git::user_runs_path;
+use crate::engine::r2::advisors::wait_inbox;
+use crate::engine::r2::desk::{desk_dir, desk_name};
+use crate::engine::r3::trustbits::trust_key;
+use crate::engine::r4::signals::_sig_not_listening;
+use serde_json::{Map, Value};
+use std::time::{Duration, SystemTime};
+
+/// tests/inbox_wake_filter_test.py, its in-process half: made-up run records (another session's script, a script of none, a clean --trust review keep) and the stale sibling; the program half stays there.
+#[test]
+fn inbox_wake_filter() {
+    if !alone_in(module_path!(), "inbox_wake_filter") {
+        return;
+    }
+    let p = Place::project("inbox filter");
+    *CURRENT_SESSION.lock().unwrap() = Some("worker-a".into());
+    let reg = |others: Value| {
+        let mut r = json!({"worker-a": {"aim": "work", "last_active": now()}});
+        for (k, v) in others.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        save_json(Path::new(&sessions_path()), &r).unwrap();
+    };
+    let stale = json!({"stale-old": {"aim": "old", "last_active": now() - 7200.0}});
+
+    // Comment (order): LISTEN is read before the waits below, since a session that has just waited on its inbox counts as listening
+    std::env::set_var("LLM_HARNESS_AGENT", "1");
+    reg(stale.clone());
+    let quiet = _sig_not_listening();
+    assert_eq!(quiet, "", "LISTEN stays quiet when only stale/inactive sessions exist");
+    reg(json!({"active-peer": {"aim": "active", "last_active": now()}}));
+    let loud = _sig_not_listening();
+    assert!(loud.contains("1 active sibling"), "LISTEN fires when an active sibling session exists: {loud}");
+    std::env::remove_var("LLM_HARNESS_AGENT");
+
+    reg(stale);
+    let runs = |v: Value| {
+        let mut m = Map::new();
+        m.insert(trust_key(), v);
+        save_json(Path::new(&user_runs_path()), &Value::Object(m)).unwrap();
+    };
+    let at = now() + 10.0;
+    runs(json!([
+        {"at": at, "what": "a script", "lines": ["ok"], "seen": []},
+        {"at": at, "what": "a script", "session": "proj-advisor", "lines": ["ok"], "seen": []},
+        {"at": at, "what": "the chat's script 123 (--trust review), answered with p in its desk tab", "session": "worker-a", "lines": ["KEPT: merged"], "seen": []}
+    ]));
+    let done = Path::new(&desk_dir()).join(format!("{}.rev1.done.json", desk_name("worker-a")));
+    save_json(&done, &json!({"state": "ran", "exit": 0, "at": at, "output": ["CHECKPOINT ...", "KEPT: trust/worker-a merged into main"]})).unwrap();
+    std::fs::File::options().write(true).open(&done).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(at)).unwrap();
+    let out = captured(|| wait_inbox("worker-a", 2.4));
+    assert!(out.contains("no message for worker-a within"), "unrelated scripts and clean k/c/p trust-review keeps do NOT wake wait_inbox: {out}");
+
+    runs(json!([{"at": now() + 10.0, "what": "--trust worker-a", "lines": ["TRUST ON"], "seen": []}]));
+    let out = captured(|| wait_inbox("worker-a", 4.0));
+    assert!(out.contains("--trust worker-a") && !out.contains("no message for"), "--trust worker-a still wakes wait_inbox immediately: {out}");
+    drop(p);
+}
