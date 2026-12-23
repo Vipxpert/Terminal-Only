@@ -1,5 +1,5 @@
 # /llm_harness/tests/borrow_test.py
-"""Borrow test for llm_harness: @BORROW lends a session's work to another chat only on the user's answer at the terminal (no terminal, no change), the owner is marked LENT and cannot change the lent files, the borrower stays the author of its changes, borrowing work that is already lent moves the loan (the owner stays the owner, the earlier holder keeps its own files and is told), @RETURN puts the files back in the owner's scope with the result, and @RECLAIM with n only asks while Enter takes the work back. Every check runs the program as a user would: the questions are answered at a pseudo-terminal (tty_answer), and the loans are read from the session registry the program writes."""
+"""Borrow test for llm_harness: @BORROW lends a session's work to another chat only on the user's answer at the terminal (no terminal, no change), the owner is marked LENT and cannot change the lent files, the borrower stays the author of its changes, borrowing work that is already lent moves the loan (the owner stays the owner, the earlier holder keeps its own files and is told), @RETURN puts the files back in the owner's scope with the result, and @RECLAIM with n only asks while Enter takes the work back. Every check runs the program as a user would: questions are answered at a pseudo-terminal (tty_answer), and where none exists (Windows) only the checks that rest on the typed answer skip, while the runs go ahead approved as from the desk; loans are read from the session registry the program writes."""
 import glob, importlib.util, json, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,17 +31,16 @@ def run(ws, session, *lines):
 
 
 def term(ws, session, lines, answers):
-    """A run at the user's terminal: each (question text, reply) is typed once its question shows. Returns (output, done), done being True only when every expected question showed and was answered and the run ended by itself with exit 0."""
-    rc, out, given = tty_answer.run_answering([sys.executable, HARNESS], script(ws, session, lines), answers, ENV, timeout=120)
-    # Comment (invariant): a run killed at the time limit, or a question that never showed, must fail the check it feeds; the state it leaves could otherwise match by chance
-    return out.split("=== L1 CONTRACT")[0], rc == 0 and given == len(answers)
+    """A run whose questions the user answers: typed at a pseudo-terminal where there is one, otherwise approved as from the desk (tty_answer.at_terminal)."""
+    a = tty_answer.at_terminal([sys.executable, HARNESS], script(ws, session, lines), answers, ENV, timeout=120)
+    return a._replace(out=a.out.split("=== L1 CONTRACT")[0])
 
 
-def setup(ws, session, lines, answers):
-    """A terminal run that only prepares a later check: when it goes wrong, the suite says so here instead of failing further down for no visible reason."""
-    out, done = term(ws, session, lines, answers)
-    check("setup run %s %s answered and ended" % (session, " ".join(lines)), done, out)
-    return out
+def setup(ws, session, lines, answers, want):
+    """A run that only prepares a later check: when it goes wrong, the suite says so here instead of failing further down for no visible reason."""
+    a = term(ws, session, lines, answers)
+    check("setup: session %s ran %s" % (session, " ".join(lines)), a.done and want in a.out, a.out)
+    return a
 
 
 def replace(ws, session, new):
@@ -62,9 +61,6 @@ def memory(ws):
 
 
 def main():
-    if not tty_answer.AVAILABLE:
-        print("SKIP borrow: its questions are answered at a pseudo-terminal, which this system lacks (the Rust test suite_ports_sessions::borrow_suite has these checks)")
-        sys.exit(0)
     ws = tempfile.mkdtemp(prefix="harness-borrow-")
     for n, t in (("a.txt", "line one of alpha"), ("b.txt", "line one of bravo"), ("c.txt", "line one of charlie")):
         with open(os.path.join(ws, n), "w", newline="\n") as f:
@@ -101,17 +97,23 @@ def main():
 
     out = run(ws, "relief", "@BORROW owner")
     check("with no terminal nothing is lent", "NOT DONE" in out and "a.txt" in paths("owner"), out)
-    out, done = term(ws, "relief", ["@BORROW owner"], [("asks to borrow", "")])
+    a = term(ws, "relief", ["@BORROW owner"], [("asks to borrow", "")])
     r = reg()
-    check("Enter lends the owner's work: relief holds it beside its own file, and the owner is marked LENT", done and set(paths("relief")) >= {"a.txt", "b.txt", "c.txt"} and not paths("owner") and ((r.get("owner") or {}).get("lent") or {}).get("to") == "relief" and out.count("asks to borrow") == 1, (out, r))
+    name = "Enter lends the owner's work: relief holds it beside its own file, and the owner is marked LENT"
+    if tty_answer.typed(a, name):
+        check(name, a.done and set(paths("relief")) >= {"a.txt", "b.txt", "c.txt"} and not paths("owner") and ((r.get("owner") or {}).get("lent") or {}).get("to") == "relief" and a.out.count("asks to borrow") == 1, (a.out, r))
+    else:
+        check("setup: relief borrowed the owner's work", a.done and ((r.get("owner") or {}).get("lent") or {}).get("to") == "relief", (a.out, r))
     out = replace(ws, "owner", "owner was here")
     check("the owner sees LENT and cannot change the lent file", "=== LENT" in out and "owner was here" not in text(), out)
     out = replace(ws, "relief", "relief was here")
     num_a = number(out)
     check("the borrower changes it and stays the author in the history", "relief was here" in text() and loan_scripts("relief", ["a.txt"]), out)
-    out, done = term(ws, "third", ["@BORROW owner"], [("asks to take over the loan", "")])
+    a = term(ws, "third", ["@BORROW owner"], [("asks to take over the loan", "")])
     r = reg()
-    check("a second borrower takes over the loan: the owner stays the owner, relief keeps only its own file", done and out.count("asks to take over the loan") == 1 and "a.txt" in paths("third") and paths("relief") == ["c.txt"] and ((r.get("owner") or {}).get("lent") or {}).get("to") == "third" and "relief" in r["owner"]["lent"].get("holders", []), (out, r))
+    moved = "a.txt" in paths("third") and paths("relief") == ["c.txt"] and ((r.get("owner") or {}).get("lent") or {}).get("to") == "third" and "relief" in ((r.get("owner") or {}).get("lent") or {}).get("holders", [])
+    # Comment (decision): the question is only seen when typed; the loan's move is checked either way, since it is the program's own work
+    check("a second borrower takes over the loan: the owner stays the owner, relief keeps only its own file", a.done and moved and (not a.typed or a.out.count("asks to take over the loan") == 1), (a.out, r))
     out = run(ws, "relief", "@LIST_DIR /")
     check("the earlier holder is told the loan moved", "moved the loan" in out, out)
     out = run(ws, "third", "@RETURN owner | finished part one")
@@ -119,16 +121,21 @@ def main():
     check("@RETURN puts the files straight back into the owner's scope", set(paths("owner")) >= {"a.txt", "b.txt"} and not r["owner"].get("lent") and not r["third"].get("borrowed"), (out, r))
     out = run(ws, "owner", "@LIST_DIR /")
     check("the owner hears the result", "finished part one" in out, out)
-    setup(ws, "relief", ["@BORROW owner"], [("asks to borrow", "")])
-    out1, done1 = term(ws, "owner", ["@RECLAIM"], [("asks for its work back", "n")])
+    setup(ws, "relief", ["@BORROW owner"], [("asks to borrow", "")], "[BORROWED]")
+    a1 = term(ws, "owner", ["@RECLAIM"], [("asks for its work back", "n")])
     still = (reg()["owner"].get("lent") or {}).get("to")
-    out2, done2 = term(ws, "owner", ["@RECLAIM"], [("asks for its work back", "")])
-    check("@RECLAIM: n only asks, Enter takes the work back at once", done1 and done2 and out1.count("asks for its work back") == 1 and out2.count("asks for its work back") == 1 and still == "relief" and set(paths("owner")) >= {"a.txt", "b.txt"} and not reg()["owner"].get("lent") and paths("relief") == ["c.txt"], (out1, out2, reg()))
+    a2 = term(ws, "owner", ["@RECLAIM"], [("asks for its work back", "")])
+    back = set(paths("owner")) >= {"a.txt", "b.txt"} and not reg()["owner"].get("lent") and paths("relief") == ["c.txt"]
+    name = "@RECLAIM: n only asks, Enter takes the work back at once"
+    if tty_answer.typed(a1, name):
+        check(name, a1.done and a2.done and a1.out.count("asks for its work back") == 1 and a2.out.count("asks for its work back") == 1 and still == "relief" and back, (a1.out, a2.out, reg()))
+    else:
+        check("@RECLAIM approved takes the work back at once", a2.done and back, (a2.out, reg()))
     before = reg()
     side_b = run(ws, "relief", "@SIDE", "@BORROW owner")
     side_r = run(ws, "owner", "@SIDE", "@RECLAIM")
     check("a script with @BORROW or @RECLAIM is never allowed in @SIDE", "a @SIDE script may only read" in side_b and "a @SIDE script may only read" in side_r and paths("owner") == ((before.get("owner") or {}).get("scope") or {}).get("paths", []), (side_b, side_r))
-    # Comment (decision): read_only() has no effect a run shows on its own, so this one check calls the function; it runs when the suite is given harness.py and is skipped, visibly, on the Rust engine, whose port (r3/opsexpand.rs) has its own unit test
+    # Comment (decision): read_only() has no effect a run shows on its own, so this one check calls the function; it runs when the suite is given harness.py and is skipped, visibly, on the Rust engine, whose port is r3/opsexpand.rs
     if os.path.basename(HARNESS) == "harness.py":
         spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
         hh = importlib.util.module_from_spec(spec)
@@ -136,20 +143,23 @@ def main():
         base = {"ops": [], "notes": [], "goal": None, "git": [], "undo": None, "runs": [], "git_init": None, "scope": None, "scope_end": None, "session_end": None, "msgs": [], "brake_ack": None, "verdicts": [], "campaigns": []}
         check("a script with @BORROW or @RECLAIM is never read-only", hh.read_only(base) and not hh.read_only(dict(base, borrow="owner")) and not hh.read_only(dict(base, reclaim=True)))
     else:
-        print("SKIP a script with @BORROW or @RECLAIM is never read-only: it calls harness.py's read_only(), which the engine's unit test in r3/opsexpand.rs covers")
+        print("SKIP a script with @BORROW or @RECLAIM is never read-only: it calls harness.py's read_only(); the engine's is r3/opsexpand.rs")
     out = run(ws, "relief", "@TEXT_REPLACE /c.txt | expect 1 | edit c", "--- [OLD TEXT] ---", "line one of charlie", "+++ [NEW TEXT] +++", "charlie changed", "=== [END TEXT] ===")
     num_c = number(out)
 
     def undo(num, value):
-        out, done = term(ws, "owner", ["@UNDO %s" % num], [("asks to undo", value)] if value is not None else [])
-        return out, out.count("asks to undo"), done
+        a = term(ws, "owner", ["@UNDO %s" % num], [("asks to undo", value)] if value is not None else [])
+        return a, a.out.count("asks to undo")
 
-    out, asked, done = undo(num_a, "n")
-    check("the owner's undo of a borrower's script on returned work asks the user, and n leaves it", done and asked == 1 and "relief was here" in text() and "answered no" in out, out)
-    out, asked, done = undo(num_a, "")
-    check("Enter undoes the returned file", done and asked == 1 and "line one of alpha" in text() and "[RESTORED] /a.txt" in out, out)
-    out, asked, done = undo(num_c, None)
-    check("a borrower's script on its own file is still skipped, with no question", done and asked == 0 and "belongs to session relief" in out and "charlie changed" in open(os.path.join(ws, "c.txt")).read(), out)
+    a, asked = undo(num_a, "n")
+    name = "the owner's undo of a borrower's script on returned work asks the user, and n leaves it"
+    if tty_answer.typed(a, name):
+        check(name, a.done and asked == 1 and "relief was here" in text() and "answered no" in a.out, a.out)
+    a, asked = undo(num_a, "")
+    check("Enter undoes the returned file", a.done and (not a.typed or asked == 1) and "line one of alpha" in text() and "[RESTORED] /a.txt" in a.out, a.out)
+    a, asked = undo(num_c, None)
+    # Comment (invariant): without a terminal this run is approved as from the desk, so a question asked there would be agreed and the file undone: the file left as it was proves no question either way
+    check("a borrower's script on its own file is still skipped, with no question", a.done and (not a.typed or asked == 0) and "belongs to session relief" in a.out and "charlie changed" in open(os.path.join(ws, "c.txt")).read(), a.out)
     for n, t in (("x.txt", "x"), ("y.txt", "y")):
         with open(os.path.join(ws, n), "w", newline="\n") as f:
             f.write(t + "\n")
@@ -159,14 +169,14 @@ def main():
 
     run(ws, "lender", "@SCOPE lender aim | x.txt")
     run(ws, "taker", "@LIST_DIR /")
-    setup(ws, "taker", ["@BORROW lender"], [("asks to borrow", "")])
+    setup(ws, "taker", ["@BORROW lender"], [("asks to borrow", "")], "[BORROWED]")
     out = merge("lender", "taker")
     r = reg()
     check("taking over the owner of borrowed work ends the loan: the files are simply the taker's", "lender" not in r and "x.txt" in paths("taker") and not r["taker"].get("borrowed"), (out, r.get("taker")))
     run(ws, "pown", "@SCOPE pown aim | y.txt")
     run(ws, "qhold", "@LIST_DIR /")
     run(ws, "rnew", "@LIST_DIR /")
-    setup(ws, "qhold", ["@BORROW pown"], [("asks to borrow", "")])
+    setup(ws, "qhold", ["@BORROW pown"], [("asks to borrow", "")], "[BORROWED]")
     out = merge("qhold", "rnew")
     r = reg()
     check("merging a borrower moves its loan: the owner's LENT record names the new holder", ((r.get("pown") or {}).get("lent") or {}).get("to") == "rnew" and any(b.get("from") == "pown" for b in (r.get("rnew") or {}).get("borrowed", [])) and "y.txt" in paths("rnew"), (out, r.get("pown"), r.get("rnew")))

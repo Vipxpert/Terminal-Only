@@ -1,12 +1,16 @@
 # /llm_harness/tests/tty_answer.py
 """Runs the harness the way a user at a terminal does, so a suite checks a question the harness asks (a loan, a takeover, an undo) from outside: the script goes in on stdin, the output and the question come out on a pseudo-terminal, and each answer is typed only once its question shows. POSIX only."""
+import collections
 import os
 import re
 import subprocess
 import time
 
-AVAILABLE = os.name != "nt"
+# Comment (decision): TTY_ANSWER_OFF=1 takes the path a system without a pseudo-terminal takes (Windows), so the Linux sandbox can prove the checks that still run there
+AVAILABLE = os.name != "nt" and not os.environ.get("TTY_ANSWER_OFF")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+SKIPPED = []
+Answered = collections.namedtuple("Answered", "out done typed")
 # Comment (constraint): the harness asks nobody when one of these is set (agent mode, or prompts off), so a test that kept one would see every question go unasked
 QUIET = ("LLM_HARNESS_NO_PROMPT", "LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "LLM_HARNESS_DESK_APPROVED")
 
@@ -64,3 +68,30 @@ def run_answering(cmd, data, answers, env, timeout=180, standing=STANDING):
     p.wait()
     os.close(master)
     return p.returncode, text, given
+
+
+def agreed(cmd, data, env, timeout=180):
+    """Run as the desk runs a script the user approved with y: output piped, every yes/no question agreed without being shown (a free-text one, such as the chat URL, gets no answer). Returns (exit code, output)."""
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, env=dict(terminal_env(env), LLM_HARNESS_DESK_APPROVED="1"))
+    return p.returncode, p.stdout.decode("utf-8", "replace").replace("\r", "")
+
+
+def at_terminal(cmd, data, answers, env, timeout=180):
+    """Answer the run's questions as typed at a terminal where one can be had. Elsewhere the run gives the same result without the typing: agreeing answers come from the desk's approval, and a run whose answers decline is not run at all, since declining changes nothing. typed says which happened; done is True only when the run ended by itself with exit 0 and, when typed, every expected question showed and was answered."""
+    if AVAILABLE:
+        rc, out, given = run_answering(cmd, data, answers, env, timeout)
+        # Comment (invariant): a run killed at the time limit, or a question that never showed, must fail the check it feeds; the state it leaves could otherwise match by chance
+        return Answered(out, rc == 0 and given == len(answers), True)
+    if all(reply.strip().lower() in ("", "y") for _, reply in answers):
+        rc, out = agreed(cmd, data, env, timeout)
+        return Answered(out, rc == 0, False)
+    return Answered("", True, False)
+
+
+def typed(answered, name):
+    """True when a check that rests on the typed answer can be judged; otherwise prints a visible SKIP with the reason, keeps the name in SKIPPED, and returns False."""
+    if answered.typed:
+        return True
+    print("SKIP %s: it rests on an answer typed at the terminal, which needs a POSIX pseudo-terminal (the run itself still went ahead, approved as from the desk)" % name)
+    SKIPPED.append(name)
+    return False
