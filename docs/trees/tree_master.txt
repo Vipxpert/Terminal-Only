@@ -156,6 +156,7 @@
                             ├── process_started() (L956-L958)
                             ├── run_timing_log() (L961-L990)
                             ├── entry() (L993-L1007)
+                            ├── confirm_shows_nothing() (L1080-L1083)
                             ├── run_confirm_blocks_with() (L1060-L1094)
                             ├── run_confirm_blocks() (L1096-L1169)
                             ├── resolve_auto_tree_ops_with() (L1010-L1018)
@@ -163,6 +164,7 @@
                             ├── confirm_tree_prune() (L1018-L1048)
                             ├── sys_exit() (L1023-L1026)
                             └── tests() (L1029-L1060)
+                                ├── a_confirmation_with_nothing_to_read_is_told_so() (L1283-L1288)
                                 ├── confirm_blocks_respect_manual_only_prior_ok_and_user_choice() (L1257-L1280)
                                 └── main_bits() (L1033-L1059)
                         ├── menus.rs
@@ -904,7 +906,7 @@
                             ├── compacted_cli() (L381-L438)
                             └── tests() (L441-L458)
                                 └── glossary_bits() (L445-L457)
-                        └── opsexpand.rs
+                        ├── opsexpand.rs
                             ├── prune_emptied_parents() (L16-L46)
                             ├── report_pruned() (L48-L67)
                             ├── walk() (L70-L94)
@@ -934,6 +936,29 @@
                             ├── _foot_goal_missing() (L507-L509)
                             └── tests() (L512-L538)
                                 └── ops_bits() (L516-L537)
+                        └── review.rs
+                            ├── tail300() (L15-L19)
+                            ├── sha7() (L21-L23)
+                            ├── checkpoint_start() (L26-L62)
+                            ├── checkpoint_highlight() (L65-L93)
+                            ├── trust_old_branches() (L96-L111)
+                            ├── trust_old_act() (L114-L145)
+                            ├── trust_live() (L147-L149)
+                            ├── checkpoint_review() (L152-L274)
+                            ├── review_busy_path() (L276-L278)
+                            ├── KeepAndTrustHook() (L281-L281)
+                            ├── keep_and_trust() (L286-L311)
+                                ├── -> ClearMark (L288-L288)
+                                └── Drop() (L289-L297)
+                                    └── drop() (L290-L296)
+                            ├── mark_runs() (L316-L318)
+                            ├── names_branch() (L320-L322)
+                            ├── merge_wait() (L326-L335)
+                            ├── unreviewed_for() (L338-L349)
+                            ├── review_wait() (L353-L387)
+                            ├── keep_and_trust_now() (L390-L424)
+                            └── tests() (L427-L436)
+                                └── review_bits() (L431-L435)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -1385,7 +1410,7 @@
                                 ├── get() (L188-L190)
                                 ├── every_checkout_is_read_and_one_chat_counts_once() (L193-L206)
                                 └── a_new_member_on_a_free_candidates_files_is_noticed() (L209-L221)
-                        └── advisors.rs
+                        ├── advisors.rs
                             ├── advisor_territory() (L15-L20)
                             ├── territory_overlap() (L23-L34)
                             ├── tree_link() (L37-L57)
@@ -1408,6 +1433,22 @@
                                 ├── fmt_g_like_python() (L406-L413)
                                 ├── held_paths_and_territory() (L416-L421)
                                 └── contracts_open_keeps_standing_and_live_delivery() (L424-L429)
+                        └── carry.rs
+                            ├── reads() (L17-L20)
+                            ├── is_worker() (L23-L25)
+                            ├── facts_out() (L28-L57)
+                            ├── facts_in() (L60-L78)
+                            ├── free_files() (L81-L91)
+                            ├── claim() (L94-L113)
+                            ├── claim_team() (L116-L138)
+                            ├── drop_worker_files() (L141-L151)
+                            ├── hand_over_workers() (L154-L191)
+                            ├── returning_worker() (L194-L196)
+                            ├── restore_worker() (L199-L205)
+                            └── tests() (L208-L251)
+                                ├── a_waiting_session_carries_its_work_and_a_running_one_only_its_role() (L212-L232)
+                                ├── files_someone_holds_here_are_left_to_them() (L235-L240)
+                                └── only_its_own_worker_from_elsewhere_is_opened_again() (L243-L250)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
@@ -1522,7 +1563,7 @@
                         ├── suite_ports_skills() (L21-L21)
                         └── run_engine() (L32-L42)
             └── /tests
-                └── keep_installs_later.rs
+                ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)
                     ├── Case() (L18-L44)
                         ├── engine() (L19-L30)
@@ -1530,6 +1571,22 @@
                         └── git() (L40-L43)
                     ├── read() (L46-L48)
                     └── trust_is_back_while_the_kept_commit_installs() (L51-L96)
+                ├── team_moves_machine.rs
+                    ├── -> Pc (L12-L16)
+                    ├── Pc() (L18-L41)
+                        ├── engine() (L19-L28)
+                        ├── run() (L30-L36)
+                        └── state() (L38-L40)
+                    ├── git() (L43-L46)
+                    ├── load() (L48-L50)
+                    ├── save() (L52-L55)
+                    └── a_team_goes_home_through_git() (L58-L140)
+                └── merge_waits_for_review.rs
+                    ├── git() (L13-L16)
+                    ├── start() (L18-L28)
+                    ├── end() (L30-L33)
+                    ├── save() (L35-L37)
+                    └── a_merge_says_what_it_brought_and_waits_for_the_keep() (L40-L76)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src

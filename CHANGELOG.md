@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- fix(git): `@GIT_MERGE` says when there was nothing to merge, and names the review that still holds the branch's work; it waits while the user's c or p on that branch runs
+- fix(rules): one action is confirmed once, in one place: a chat sends what the user already agreed to without `@CONFIRM`, and does not ask in words what a prompt will ask anyway; a script whose `@CONFIRM` has nothing before it to judge says so
+
 - fix(trust): c and p in `--trust review` give trust back right after the merge and the push; the install then runs on its own, from a copy of exactly the kept commit, so nothing edited meanwhile gets in, and two installs never run at once; a worker's script waits while its leader's work is being reviewed instead of reporting itself blocked
 - fix(install): keeping work that changed only Rust code or the web page installs it; before, nothing was installed and nothing said so
 

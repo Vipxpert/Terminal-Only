@@ -301,7 +301,7 @@ pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
         if !marks.is_object() {
             marks = json!({});
         }
-        marks[key] = json!({"since": now(), "pid": std::process::id()});
+        marks[key] = json!({"since": now(), "pid": std::process::id(), "branch": vget(vget(vget(data, key), "checkpoint"), "base_branch")});
         let _ = save_json(Path::new(&review_busy_path()), &marks);
         let _clear = ClearMark(key.to_string());
         keep_and_trust_now(data, key, push, trust_again);
@@ -312,6 +312,41 @@ pub fn keep_and_trust(data: &Value, key: &str, push: bool, trust_again: bool) {
 
 /// How long a review's mark counts at most, so a process id that Windows gave to another program never holds a chat for good.
 const REVIEW_MAX_S: f64 = 3600.0;
+
+fn mark_runs(rec: &Value) -> bool {
+    truthy(rec) && now() - py_float(vget(rec, "since")) <= REVIEW_MAX_S && pid_alive(py_int(vget(rec, "pid")))
+}
+
+fn names_branch(reference: &str, branch: &str) -> bool {
+    !branch.is_empty() && (reference == branch || reference.strip_prefix("origin/") == Some(branch))
+}
+
+/// Before a merge of `reference`: while the user's keep with c or p of work for that branch runs, wait until it ends.
+// Comment (decision): owner 2026-12-23: the desk ran 'merge the branch into main' seconds before the p on that branch had pushed, so it merged nothing and the owner had to approve it twice
+pub fn merge_wait(reference: &str) {
+    let start = now();
+    let busy = || load_json(Path::new(&review_busy_path()), json!({})).as_object().is_some_and(|o| o.values().any(|r| names_branch(reference, &vtext(vget(r, "branch"))) && mark_runs(r)));
+    while busy() && now() - start <= REVIEW_MAX_S {
+        if now() - start < 0.1 {
+            crate::engine::common::print(&format!("  [WAITING] the user's keep of work for {reference} still runs; the merge starts when it has ended"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// Trusted work for the branch `reference` names that still waits for its review: (folder, commits).
+pub fn unreviewed_for(reference: &str) -> Option<(String, i64)> {
+    let all = load_json(Path::new(&trust_path()), json!({}));
+    all.as_object()?.iter().find_map(|(folder, t)| {
+        let cp = vget(t, "checkpoint");
+        let (base, work) = (vtext(vget(cp, "base_branch")), vtext(vget(cp, "branch")));
+        if work.is_empty() || !names_branch(reference, &base) {
+            return None;
+        }
+        let (rc, n, _) = run_git(&["rev-list", "--count", &format!("refs/heads/{base}..refs/heads/{work}")]);
+        n.trim().parse().ok().filter(|n| rc == 0 && *n > 0).map(|n| (folder.clone(), n))
+    })
+}
 
 /// Agent mode, before a chat's script runs: while the user's keep with c or p runs for this project, wait until it ends; a script that only reads does not wait. -> whether the script may run.
 // Comment (decision): owner 2026-12-23: after two minutes the script went on without trust, so it asked the user for a y in the very tab whose keys the running review held; and a review of over ten minutes counted as ended
@@ -327,8 +362,7 @@ pub fn review_wait(needs_trust: bool) -> bool {
     loop {
         let marks = load_json(Path::new(&review_busy_path()), json!({}));
         let runs = |k: &str| {
-            let rec = vget(&marks, k);
-            !k.is_empty() && truthy(rec) && now() - py_float(vget(rec, "since")) <= REVIEW_MAX_S && pid_alive(py_int(vget(rec, "pid")))
+            !k.is_empty() && mark_runs(vget(&marks, k))
         };
         if !runs(&key) {
             if !runs(&lead) {

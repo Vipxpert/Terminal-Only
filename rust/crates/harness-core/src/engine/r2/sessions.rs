@@ -117,7 +117,8 @@ use crate::session::PortableSessionMode;
 
 /// Write a git-tracked portable session manifest (.llm_harness/sessions/<name>.json) carrying user-owned identity/brief/roles without machine-local locks, host IDs, or trust state.
 pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files: i64) {
-    if name.is_empty() || !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" {
+    // Comment (invariant): a worker's file is written by its leader alone; one from the worker's own branch would clash with it at the merge
+    if name.is_empty() || !g(&INSPECT_DIR).is_empty() || g(&CLONE_ROLE) == "user" || super::carry::is_worker() {
         return;
     }
     // Comment (invariant): these files are committed, so the user's "Carry sessions" setting (on, redact, off) is obeyed at this one writer; it was read only by the separate native runner, and chats wrote briefs and links in full whatever it said (2026-12-22)
@@ -158,6 +159,9 @@ pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files
         "dirty_files": dirty_files,
         "updated_at": now(),
     });
+    if let Some(o) = data.as_object_mut() {
+        o.extend(super::carry::facts_out(name, rec, status, mode == PortableSessionMode::Redact));
+    }
     if mode == PortableSessionMode::Redact {
         for k in ["machine", "link", "brief"] {
             data[k] = json!("");
@@ -238,6 +242,7 @@ pub fn sync_portable_sessions(reg: &mut Value) -> bool {
             if valid_link(vget(&m, "link").as_str()) {
                 rec["link"] = m["link"].clone();
             }
+            super::carry::facts_in(&m, &mut rec);
             reg[&name] = rec;
             changed = true;
         } else {
@@ -266,6 +271,7 @@ pub fn sync_portable_sessions(reg: &mut Value) -> bool {
                 local["dirty_on_last_machine"] = json!(py_int(vget(&m, "dirty_files")));
                 local["remote_head"] = or_e("head");
                 local["remote_branch"] = or_e("branch");
+                super::carry::facts_in(&m, local);
                 changed = true;
             }
         }
@@ -362,6 +368,9 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
                     }
                 }
             }
+        }
+        if super::carry::claim(&mut rec, &reg, &sess) {
+            p["portable_session_changed"] = json!(true);
         }
         if was_portable || isfile(&portable_session_path(&sess)) {
             write_portable_session(&sess, &rec, "active", 0);

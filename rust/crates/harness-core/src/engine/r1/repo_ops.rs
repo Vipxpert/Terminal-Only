@@ -636,8 +636,16 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         print(&format!("  [MERGE REFUSED] {}. Nothing changed.", why));
         return false;
     }
+    crate::engine::r3::review::merge_wait(&reference);
+    if run_git(&["merge-base", "--is-ancestor", &reference, "HEAD"]).0 == 0 {
+        print(&format!("  [NOTHING TO MERGE] {} already has every commit of {}", here, reference));
+        if let Some((folder, n)) = crate::engine::r3::review::unreviewed_for(&reference) {
+            print(&format!("  -> {n} commit(s) for it still wait for the user's --trust review in {folder}: they come along only once that is answered with k, c or p (p for an origin/ branch, which has to be pushed), so send this merge again after that"));
+        }
+        return true;
+    }
     // Comment (decision): a script's stdin is the script itself, so there is no terminal to ask "merge anyway?"; a merge the user wants despite a failing check goes through once the check is cleared with --check .<ext> --clear
-    if run_git(&["merge-base", "--is-ancestor", &reference, "HEAD"]).0 != 0 && !merge_check(&reference, None, false) {
+    if !merge_check(&reference, None, false) {
         print(&format!("  [MERGE REFUSED] the merged result fails the project's check, so {} stays as it was: fix it on one side and merge again. Nothing changed.", here));
         return false;
     }
