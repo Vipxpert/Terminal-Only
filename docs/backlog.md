@@ -2,7 +2,7 @@
 
 What is really left, sorted 2026-12-23 (the lines below hold the details):
 
-- **An AI can do alone, in this order:** the suites that still load harness.py (14 on 2026-12-24, listed by `python3 tests/harness_loads.py <engine>`; code_exits_hidden, desk_reopen and parts of brief_size and desk_arm already have Rust tests and skip once harness.py is gone); archive harness.py.
+- **An AI can do alone, in this order:** the suites that still load harness.py (11 on 2026-12-24, listed by `python3 tests/harness_loads.py <engine>`; code_exits_hidden, desk_reopen and parts of brief_size and desk_arm already have Rust tests and skip once harness.py is gone); archive harness.py.
 - **Asked for by the owner, not started:** a slide deck that introduces Terminal-Only to people who have never seen it, as flashy as possible yet easy to send around (2026-12-23). Suggested: an editable PowerPoint file in docs/slides with Morph transitions, readable as a PDF too, HTML left out as awkward to send; the format is not confirmed by the owner. Start with two or three sample slides for the owner to open before the rest. A session of its own fits (`intro-designer`), proposed again only when the owner says so. The sandbox has no PowerPoint tools: install python-pptx or write the file with plain Python.
 - **Needs the owner to look or try, on Windows or in a real chat:** the page in a browser (roles, teams, groups), the desk tab's QUEUED line, two real chats passing reads or using a group, the menu, and most lines under Unverified.
 - **Ideas and plans, nothing owed:** everything under Ideas, and the lines marked idea or deferred.
