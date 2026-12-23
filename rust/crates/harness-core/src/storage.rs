@@ -25,7 +25,7 @@ pub enum Moved {
 }
 
 /// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
-fn is_install(dir: &Path) -> bool {
+pub fn is_install(dir: &Path) -> bool {
     ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
 }
 
@@ -98,12 +98,18 @@ pub fn own_state_dir(root: &Path) -> PathBuf {
     git_folder(root).map_or_else(|| root.join(project_dir_name(root)), |g| g.join("llm_harness"))
 }
 
+/// The git folder all checkouts of the repository share: a worktree's commondir, else its own git folder.
+fn common_git_folder(root: &Path) -> Option<PathBuf> {
+    let g = git_folder(root)?;
+    Some(match fs::read_to_string(g.join("commondir")) {
+        Ok(c) => g.join(c.trim()),
+        Err(_) => g,
+    })
+}
+
 /// Where all checkouts of a repository keep what they share (script numbers and local settings in state.json, teams, groups, the desk).
 pub fn shared_state_dir(root: &Path) -> PathBuf {
-    match git_folder(root).and_then(|g| Some(g.join(fs::read_to_string(g.join("commondir")).ok()?.trim()))) {
-        Some(common) => common.join("llm_harness"),
-        None => own_state_dir(root),
-    }
+    common_git_folder(root).map_or_else(|| own_state_dir(root), |c| c.join("llm_harness"))
 }
 
 /// Whether a path written from the project's root is in its memory folder, under either name.
@@ -114,24 +120,24 @@ pub fn in_memory_dir(rel: &str) -> bool {
     MEMORY_DIRS.iter().any(|d| d.eq_ignore_ascii_case(first))
 }
 
-/// A .gitignore or .gitattributes text with the lines about the old folder naming the new one.
+/// A .gitignore or .gitattributes text with a line for the new folder beside each line about the old one, unless the text has it already.
+// Comment (decision): the old line stays, since a machine with an older install makes the old folder again and its files must stay ignored or merged the same way; '.llm_harness*' also covers names such as .llm_harness-backup
 fn renamed_lines(text: &str) -> String {
     let (bom, text) = text.strip_prefix('\u{feff}').map_or(("", text), |r| ("\u{feff}", r));
-    let lines = text
-        .split('\n')
-        .map(|l| {
-            let (bang, rest) = l.strip_prefix('!').map_or(("", l), |r| ("!", r));
-            let (lead, rest) = ["**/", "/"].iter().find_map(|p| rest.strip_prefix(*p).map(|r| (*p, r))).unwrap_or(("", rest));
-            match rest.strip_prefix(OLD_DIR) {
-                Some(tail) if tail.trim().is_empty() || tail.starts_with(['/', ' ', '\t']) => format!("{bang}{lead}{NEW_DIR}{tail}"),
-                // Comment (decision): '.llm_harness*' also covers names such as .llm_harness-backup, so it stays beside its copy for the new name
-                Some(tail) if tail.starts_with('*') => format!("{l}\n{bang}{lead}{NEW_DIR}{tail}"),
-                _ => l.to_string(),
+    let mut have: std::collections::HashSet<String> = text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+    let mut out = Vec::new();
+    for l in text.split('\n') {
+        out.push(l.to_string());
+        let (bang, rest) = l.strip_prefix('!').map_or(("", l), |r| ("!", r));
+        let (lead, rest) = ["**/", "/"].iter().find_map(|p| rest.strip_prefix(*p).map(|r| (*p, r))).unwrap_or(("", rest));
+        if let Some(tail) = rest.strip_prefix(OLD_DIR).filter(|t| t.trim().is_empty() || t.starts_with(['/', ' ', '\t', '*'])) {
+            let new = format!("{bang}{lead}{NEW_DIR}{tail}");
+            if have.insert(new.trim_end_matches('\r').to_string()) {
+                out.push(new);
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{bom}{lines}")
+        }
+    }
+    format!("{bom}{}", out.join("\n"))
 }
 
 /// Put back the files a failed move changed, but not one somebody changed since.
@@ -155,9 +161,11 @@ pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
         return if is_ours(&new) { Ok(Moved::Both) } else { Err(format!("{NEW_DIR} exists and was not made by the harness, so {OLD_DIR} keeps its name")) };
     }
     let mut plan = Vec::new();
-    for n in [".gitignore", ".gitattributes", ".git/info/exclude"] {
-        let p = root.join(n);
-        if !p.is_file() {
+    let exclude = common_git_folder(root).map(|g| g.join("info").join("exclude"));
+    for (n, p) in [(".gitignore", Some(root.join(".gitignore"))), (".gitattributes", Some(root.join(".gitattributes"))), ("info/exclude", exclude)] {
+        let Some(p) = p else { continue };
+        // Comment (constraint): a linked .gitignore is another folder's file, which a move here must not rewrite
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) || !p.is_file() {
             continue;
         }
         let text = fs::read_to_string(&p).map_err(|e| format!("{n} could not be read as UTF-8 text ({e}), so {OLD_DIR} keeps its name"))?;
@@ -264,7 +272,7 @@ mod tests {
         put(&r, ".llm_harness/git.json", GIT_JSON);
         put(&r, ".gitignore", "target\r\n.llm_harness/*\n!.llm_harness/notes.md\n/.llm_harness\n.llm_harness-backup\n~/.llm_harness/x\n");
         assert_eq!(move_project_dir(&r), Ok(Moved::Moved));
-        assert_eq!(fs::read_to_string(r.join(".gitignore")).unwrap(), "target\r\n.terminal-only/*\n!.terminal-only/notes.md\n/.terminal-only\n.llm_harness-backup\n~/.llm_harness/x\n");
+        assert_eq!(fs::read_to_string(r.join(".gitignore")).unwrap(), "target\r\n.llm_harness/*\n.terminal-only/*\n!.llm_harness/notes.md\n!.terminal-only/notes.md\n/.llm_harness\n/.terminal-only\n.llm_harness-backup\n~/.llm_harness/x\n");
         assert!(r.join(".terminal-only/git.json").is_file() && !r.join(OLD_DIR).exists());
         assert_eq!(move_project_dir(&r), Ok(Moved::Nothing), "a second run changes nothing");
         put(&r, ".llm_harness/git.json", GIT_JSON);
@@ -318,7 +326,29 @@ mod tests {
 
     #[test]
     fn ignore_lines_in_every_form_follow() {
-        assert_eq!(renamed_lines("\u{feff}.llm_harness/*\n**/.llm_harness/\n.llm_harness*\nsrc/.llm_harness/x\n"), "\u{feff}.terminal-only/*\n**/.terminal-only/\n.llm_harness*\n.terminal-only*\nsrc/.llm_harness/x\n");
+        let once = renamed_lines("\u{feff}.llm_harness/*\n**/.llm_harness/\n.llm_harness*\nsrc/.llm_harness/x\n");
+        assert_eq!(once, "\u{feff}.llm_harness/*\n.terminal-only/*\n**/.llm_harness/\n**/.terminal-only/\n.llm_harness*\n.terminal-only*\nsrc/.llm_harness/x\n");
+        assert_eq!(renamed_lines(&once), once, "a line for the new name is never added twice");
+        assert_eq!(renamed_lines(".terminal-only/\r\n.llm_harness/\r\n"), ".terminal-only/\r\n.llm_harness/\r\n");
+    }
+
+    #[test]
+    fn a_worktree_moves_with_the_shared_exclude_and_leaves_a_linked_gitignore() {
+        let r = project("wtmove");
+        let (main, wt) = (r.join("app"), r.join("wt"));
+        put(&main, ".git/HEAD", "ref: refs/heads/main\n");
+        put(&main, ".git/info/exclude", ".llm_harness/\n");
+        put(&main, ".git/worktrees/wt/commondir", "../..\n");
+        put(&wt, ".git", &format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()));
+        put(&wt, ".llm_harness/git.json", GIT_JSON);
+        put(&r, "shared.gitignore", ".llm_harness/*\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(r.join("shared.gitignore"), wt.join(".gitignore")).unwrap();
+        assert_eq!(move_project_dir(&wt), Ok(Moved::Moved));
+        assert_eq!(fs::read_to_string(main.join(".git/info/exclude")).unwrap(), ".llm_harness/\n.terminal-only/\n");
+        assert_eq!(fs::read_to_string(r.join("shared.gitignore")).unwrap(), ".llm_harness/*\n");
+        assert!(wt.join(".terminal-only/git.json").is_file());
+        let _ = fs::remove_dir_all(&r);
     }
 
     #[test]
