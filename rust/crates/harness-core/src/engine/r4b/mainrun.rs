@@ -1042,6 +1042,13 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         print_card(&machine_shell(vget(&state, "shell").as_str()), &abspath("."));
         print_rules_file();
     }
+    let named = strs(vget(&p, "handshake_of"));
+    if !named.is_empty() {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        for of in &named {
+            println!("{}", crate::engine::r3::split::handshake_card(&reg, of, &machine_shell(vget(&state, "shell").as_str()), &abspath(".")));
+        }
+    }
     println!("\n=== RUN TIME: {}s ===", fmt_f(now() - t_start, 1));
     mark("footer", json!(now()));
     let rid = opt_str(&p, "id").or_else(|| RUN_MARKS.lock().unwrap().get("id").and_then(|v| v.as_str().map(|s| s.to_string()))).unwrap_or_default();
