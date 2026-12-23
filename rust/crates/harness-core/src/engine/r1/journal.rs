@@ -185,6 +185,8 @@ pub fn ask_console(prompt: &str, yes_no: bool) -> Option<String> {
     if was_tracking {
         stop_tty_focus(true);
     }
+    // Comment (workaround): PM-188 (2026-12-23): a run waiting for this answer told the hang note 'between steps', so a question nobody saw looked like a hang
+    let _place = super::footer_more::hang_place(super::footer_more::question_place(prompt));
     let ans = (|| -> std::io::Result<String> {
         let (tin, tout) = if cfg!(windows) { ("CONIN$", "CONOUT$") } else { ("/dev/tty", "/dev/tty") };
         let fi = std::fs::File::open(tin)?;
