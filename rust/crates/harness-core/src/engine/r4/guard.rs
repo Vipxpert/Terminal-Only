@@ -154,7 +154,7 @@ pub fn update_guard_cli() -> i32 {
 
 pub fn mode_label() -> String {
     if gv(&MODE) != "git" {
-        return "no-git mode (state in .llm_harness/, git directives off)".into();
+        return "no-git mode (state in the memory folder, git directives off)".into();
     }
     if *CLONE_ROLE.lock().unwrap() == "user" {
         return format!("git mode, your own copy of the harness's repository: the harness keeps its memory for it in {} and never commits it here (--role contributor <this folder> if you develop the harness)", gv(&WORKSPACE_NOTES_DIR));

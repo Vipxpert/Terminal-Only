@@ -413,7 +413,7 @@ pub fn commit_check_problem(need: &Value, paths: &[String], policy: &Value) -> S
             }
         }
     }
-    format!("this project's .llm_harness/git.json requires a passing check ({}) on the files exactly as they are now, and none matches: run it with @RUN in a script before this commit (a script's commits run before its @RUN), then commit", if need_any { "any @RUN".to_string() } else { need_s })
+    format!("this project's git.json requires a passing check ({}) on the files exactly as they are now, and none matches: run it with @RUN in a script before this commit (a script's commits run before its @RUN), then commit", if need_any { "any @RUN".to_string() } else { need_s })
 }
 
 fn history_recs() -> Vec<Value> {

@@ -374,7 +374,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     } else if wm_ok && g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() {
         let mode = if wm.as_deref() == Some("solo") { crate::session::WorkMode::Solo } else { crate::session::WorkMode::Collab };
         let _ = crate::session::write_work_mode(Path::new("."), mode);
-        println!("  [WORK MODE] {} for this project (.llm_harness/git.json), set by this script you ran", if mode == crate::session::WorkMode::Solo { "solo" } else { "collaboration" });
+        println!("  [WORK MODE] {} for this project (its git.json), set by this script you ran", if mode == crate::session::WorkMode::Solo { "solo" } else { "collaboration" });
     }
     for pk in arr(&p, "picks") {
         git_pick_directive(&mut p, &pk);
@@ -416,7 +416,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
     let solo_has_on = solo_state().get("on").is_some();
     if g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() && !solo_has_on && (t(&p, "ops") || t(&p, "git")) {
-        println!("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice in .llm_harness/git.json, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too");
+        println!("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice in its git.json, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too");
         return footer(&state);
     }
     if !confirm_tree_prune(&mut p, &raw_txt) {

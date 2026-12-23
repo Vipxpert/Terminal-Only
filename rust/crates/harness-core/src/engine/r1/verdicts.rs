@@ -244,7 +244,7 @@ pub fn record_verdicts(p: &Value) {
         save_json(&verdicts_path(), &data);
     }
     if gv(&MODE) == "git" && run_git(&["check-ignore", "-q", &verdicts_path().replace('\\', "/")]).0 == 0 {
-        print("  -> .llm_harness/verdicts.json is ignored by .gitignore, so verdicts will not travel with the project: add the line !.llm_harness/verdicts.json");
+        print(&format!("  -> {d}/verdicts.json is ignored by .gitignore, so verdicts will not travel with the project: add the line !{d}/verdicts.json", d = gv(&WORKSPACE_NOTES_DIR)));
     }
 }
 
@@ -601,7 +601,7 @@ fn project_links() -> Map<String, Value> {
 /// @VERDICTS links: every project-shared link with its state and the copy it was compared against.
 pub fn list_links() {
     let links = project_links();
-    print("\n=== LINKS (project-shared, kept in .llm_harness/verdicts.json) ===");
+    print("\n=== LINKS (project-shared, kept in the project's verdicts.json) ===");
     if links.is_empty() {
         print("  (none)");
         return;
