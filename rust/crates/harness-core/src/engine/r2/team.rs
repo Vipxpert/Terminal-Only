@@ -881,6 +881,42 @@ mod approved_member_tests {
 mod tests {
     use super::*;
 
+    // Comment (invariant): leader PM-250: the desk folder is <git common dir>/llm_harness/desk, one for every worktree of the repo, and desk_items reads it by session without looking at the item's ws, so the page's team-done, run from any checkout, reaches a leader whose requests were queued from its own checkout
+    #[test]
+    fn clearing_reaches_the_leaders_waiting_approvals_queued_from_another_checkout() {
+        use crate::engine::common::load_json;
+        use crate::engine::r1::consts::{gset, gv, SHARED_DIR};
+        use crate::engine::r2::desk::{desk_queue, desk_result_path};
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("harness-team-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (prev_sd, prev_net, prev_home) = (gv(&SHARED_DIR), std::env::var("LLM_HARNESS_DESK_NETWORK").ok(), std::env::var("LLM_HARNESS_HOME").ok());
+        gset(&SHARED_DIR, &root.join("common").join("llm_harness").to_string_lossy());
+        unsafe {
+            std::env::set_var("LLM_HARNESS_DESK_NETWORK", "0");
+            std::env::set_var("LLM_HARNESS_HOME", root.join("home"));
+        }
+        let leader_ws = root.join("leader-checkout").to_string_lossy().into_owned();
+        let mine = desk_queue("lead", "@SESSION lead | x\n@TEAM approve team-3", &leader_ws);
+        let other = desk_queue("lead", "@SESSION lead | x\n@TEAM approve team-4", &leader_ws);
+        let plain = desk_queue("lead", "@SESSION lead | x\n@LIST_DIR /", &leader_ws);
+        let someone = desk_queue("w2", "@SESSION w2 | x\n@TEAM approve team-3", &leader_ws);
+        let dropped = drop_desk_approvals("lead", "team-3");
+        let answered = |i: &Value| !load_json(std::path::Path::new(&desk_result_path(i)), Value::Null).is_null();
+        let seen = (answered(&mine), answered(&other), answered(&plain), answered(&someone));
+        let again = drop_desk_approvals("lead", "team-3");
+        gset(&SHARED_DIR, &prev_sd);
+        unsafe {
+            match prev_net { Some(v) => std::env::set_var("LLM_HARNESS_DESK_NETWORK", v), None => std::env::remove_var("LLM_HARNESS_DESK_NETWORK") }
+            match prev_home { Some(v) => std::env::set_var("LLM_HARNESS_HOME", v), None => std::env::remove_var("LLM_HARNESS_HOME") }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(dropped, 1, "the leader's one waiting approval of team-3 is cancelled, though it was queued from another checkout");
+        assert_eq!(seen, (true, false, false, false), "only that request is answered: another proposal's, a plain script and another chat's stay waiting");
+        assert_eq!(again, 0, "an answered request is not cancelled twice");
+    }
+
     #[test]
     fn evaluate_distinguishes_solo_and_team() {
         let (mode, _) = evaluate_requirement("fix typo in login button", &["src/login.rs".into()], &[]);
