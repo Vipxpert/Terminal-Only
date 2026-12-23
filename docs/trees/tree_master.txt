@@ -156,6 +156,7 @@
                             ├── process_started() (L956-L958)
                             ├── run_timing_log() (L961-L990)
                             ├── entry() (L993-L1007)
+                            ├── confirm_shows_nothing() (L1080-L1083)
                             ├── run_confirm_blocks_with() (L1060-L1094)
                             ├── run_confirm_blocks() (L1096-L1169)
                             ├── resolve_auto_tree_ops_with() (L1010-L1018)
@@ -163,6 +164,7 @@
                             ├── confirm_tree_prune() (L1018-L1048)
                             ├── sys_exit() (L1023-L1026)
                             └── tests() (L1029-L1060)
+                                ├── a_confirmation_with_nothing_to_read_is_told_so() (L1283-L1288)
                                 ├── confirm_blocks_respect_manual_only_prior_ok_and_user_choice() (L1257-L1280)
                                 └── main_bits() (L1033-L1059)
                         ├── menus.rs
