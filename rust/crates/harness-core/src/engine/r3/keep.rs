@@ -209,10 +209,17 @@ fn trust_off(data: &mut Value, key: &str, t: &Value, cp: &Value, word: &str) -> 
     if on {
         if truthy(vget(t, "sandbox")) {
             // Comment (decision): avoid killing an in-flight @RUN with SIGKILL (exit 137) when --trust review answers k/c/p/d/r
-            if let Some(still) = wait_for_sandbox_idle(&sandbox_name(), sandbox_wait_secs()) {
+            let still = wait_for_sandbox_idle(&sandbox_name(), sandbox_wait_secs());
+            if let Some(still) = &still {
                 println!("  [SANDBOX STOPPED] stopped after waiting while '{still}' was still running");
             }
-            sandbox_stop();
+            // Comment (decision): owner 2026-12-23 (via cli-redesign): every c and p removed the container and made it again, losing its /tmp builds, though trust came straight back for the same chat and image; a running @RUN is still waited for above, and one that outlasts the wait still stops the container, so nothing writes into the project while the branch is merged
+            let (sess, img) = (py_str(vget(t, "session")), py_str(vget(vget(t, "sandbox"), "image")));
+            if still.is_none() && crate::engine::r3::sandbox::sandbox_kept_for(&sess, &img) {
+                println!("  [SANDBOX KEPT] the sandbox keeps running, since trust goes straight back on for {sess}; its /tmp and builds stay");
+            } else {
+                sandbox_stop();
+            }
         }
         data[key] = json!({"checkpoint": cp});
         save_trust(key, Some(data[key].clone()));
@@ -426,6 +433,71 @@ mod tests {
         git_in(&d, &["add", "a.txt"]);
         git_in(&d, &["commit", "-q", "-m", "one"]);
         d
+    }
+
+    #[test]
+    fn trust_off_keeps_the_sandbox_only_for_the_trust_that_comes_back() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::engine::r3::sandbox::{KEEP_SANDBOX, TEST_DOCKER_RUN};
+        let home = std::env::temp_dir().join(format!("keep-sb-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+        }
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let c = calls.clone();
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |args, _t| {
+            c.lock().unwrap().push(args.join(" "));
+            (Some(0), String::new())
+        }));
+        let t = json!({"session": "w", "until": null, "sandbox": {"image": "py:3", "container": "x"}});
+        let mut removed = vec![];
+        for kept in [Some(("w", "py:3")), None, Some(("other", "py:3"))] {
+            *KEEP_SANDBOX.lock().unwrap() = kept.map(|(s, i)| (s.to_string(), i.to_string()));
+            calls.lock().unwrap().clear();
+            let mut data = json!({"k": t.clone()});
+            push_capture();
+            let on = trust_off(&mut data, "k", &t, &json!({"branch": "trust/w"}), "c");
+            let out = pop_capture();
+            removed.push((on, calls.lock().unwrap().iter().any(|l| l.starts_with("rm -f")), out.contains("[SANDBOX KEPT]")));
+        }
+        // a @RUN that is still running when the wait ends stops the sandbox even for the trust that comes back
+        let old_wait = std::env::var("LLM_HARNESS_SANDBOX_WAIT").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_SANDBOX_WAIT", "0");
+        }
+        {
+            let _busy = crate::engine::r3::sandbox::SandboxBusyGuard::enter(&sandbox_name(), "cargo build");
+            *KEEP_SANDBOX.lock().unwrap() = Some(("w".into(), "py:3".into()));
+            calls.lock().unwrap().clear();
+            let mut data = json!({"k": t.clone()});
+            push_capture();
+            let on = trust_off(&mut data, "k", &t, &json!({"branch": "trust/w"}), "c");
+            let out = pop_capture();
+            removed.push((on, calls.lock().unwrap().iter().any(|l| l.starts_with("rm -f")), out.contains("[SANDBOX KEPT]")));
+        }
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_wait {
+                Some(w) => std::env::set_var("LLM_HARNESS_SANDBOX_WAIT", w),
+                None => std::env::remove_var("LLM_HARNESS_SANDBOX_WAIT"),
+            }
+        }
+        *KEEP_SANDBOX.lock().unwrap() = None;
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(removed, vec![(true, false, true), (true, true, false), (true, true, false), (true, true, false)], "c/p for the same chat keeps it; k, d, r (no keep mark), another chat's mark and a @RUN outlasting the wait remove it");
     }
 
     #[test]

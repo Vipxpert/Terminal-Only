@@ -139,25 +139,17 @@ pub fn sandbox_start(image: &str) -> Option<String> {
     // Comment (invariant): the container sits on its own internal network (no way out) and sees only the project folder, with git's folder, the harness's state and the host's settings read-only, so code a trusted chat runs there cannot reach credentials, the installed harness or hooks; only a dependency install joins Docker's bridge network, for that one command (run_command)
     let net = format!("{name}-net");
     docker_run(&["network", "create", "--internal", &net], 60.0);
-    let mut args: Vec<String> = ["run", "-d", "--name", &name, "--network", &net, "-v", &format!("{root}:/work"), "-w", "/work", "-v", &format!("{SANDBOX_CACHE}:/cache")].iter().map(|s| s.to_string()).collect();
+    let vols = sandbox_volumes(&name, &root);
+    let mut args: Vec<String> = ["run", "-d", "--name", &name, "--network", &net, "-v", &vols[0], "-w", "/work", "-v", &vols[1]].iter().map(|s| s.to_string()).collect();
     let mut keys: Vec<&(&str, &str)> = SANDBOX_CACHE_ENV.iter().collect();
     keys.sort_by(|a, b| a.0.cmp(b.0));
     for (k, v) in keys {
         args.push("-e".into());
         args.push(format!("{k}={v}"));
     }
-    let gitm = sandbox_git_mounts(&root, None);
-    for d in TRUST_GUARDED {
-        let p = join(&[&root, d]);
-        if std::path::Path::new(&p).exists() && !(!gitm.is_empty() && *d == ".git") {
-            args.push("-v".into());
-            args.push(format!("{p}:/work/{d}:ro"));
-        }
-    }
-    args.extend(gitm);
-    for d in sandbox_dep_dirs(&root) {
+    for v in &vols[2..] {
         args.push("-v".into());
-        args.push(format!("{name}-{}:/work/{d}", d.trim_matches('.')));
+        args.push(v.clone());
     }
     args.extend(["--entrypoint".to_string(), "sleep".into(), image.to_string(), "infinity".into()]);
     let (code, out) = docker_run(&args.iter().map(|s| s.as_str()).collect::<Vec<_>>(), 600.0);
@@ -287,9 +279,138 @@ pub fn wait_for_sandbox_idle(container: &str, max_wait_s: f64) -> Option<String>
     Some(active.1)
 }
 
+/// The mounts a sandbox for root gets, as docker -v values: the project, the cache, the guarded folders read-only, a worktree's git, the dependency volumes.
+fn sandbox_volumes(name: &str, root: &str) -> Vec<String> {
+    let mut v = vec![format!("{root}:/work"), format!("{SANDBOX_CACHE}:/cache")];
+    let gitm = sandbox_git_mounts(root, None);
+    for d in TRUST_GUARDED {
+        let p = join(&[root, d]);
+        if std::path::Path::new(&p).exists() && !(!gitm.is_empty() && *d == ".git") {
+            v.push(format!("{p}:/work/{d}:ro"));
+        }
+    }
+    v.extend(gitm.into_iter().filter(|a| a != "-v"));
+    for d in sandbox_dep_dirs(root) {
+        v.push(format!("{name}-{}:/work/{d}", d.trim_matches('.')));
+    }
+    v
+}
+
+/// The session and image whose sandbox a keep with c or p leaves running, for trust to take straight back.
+pub static KEEP_SANDBOX: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// Whether a keep running now left the sandbox of this session and image running for trust to take back.
+pub fn sandbox_kept_for(session: &str, image: &str) -> bool {
+    KEEP_SANDBOX.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(s, i)| s == session && i == image)
+}
+
+/// Whether the container `name` can serve trust switched straight back on: running, from `image`, with exactly the mounts a fresh start in root would give it.
+// Comment (constraint): a keep can add a dependency folder or a guarded folder, which a fresh start would mount, so the mounts are compared, not assumed
+pub fn sandbox_reusable(name: &str, root: &str, image: &str) -> bool {
+    let (code, out) = docker_run(&["inspect", "-f", "{{.State.Running}}|{{.Config.Image}}|{{range .Mounts}}{{.Destination}}={{.RW}};{{end}}", name], 60.0);
+    if code != Some(0) {
+        return false;
+    }
+    let mut parts = out.trim().splitn(3, '|');
+    let (Some(run), Some(img), Some(m)) = (parts.next(), parts.next(), parts.next()) else { return false };
+    let mut have: Vec<String> = m.split(';').filter(|s| !s.is_empty()).map(String::from).collect();
+    let mut want: Vec<String> = sandbox_volumes(name, root)
+        .iter()
+        .map(|v| {
+            let (body, ro) = v.strip_suffix(":ro").map_or((v.as_str(), false), |b| (b, true));
+            format!("{}={}", body.rsplit_once(':').map_or(body, |x| x.1), !ro)
+        })
+        .collect();
+    have.sort();
+    want.sort();
+    run == "true" && img == image && have == want
+}
+
+/// Trust's sandbox for session: the one a c or p kept, when it still fits, else a fresh start. -> true when kept, false when started, or why it did not start.
+pub fn sandbox_keep_or_start(session: &str, image: &str, root: &str, say: &dyn Fn(&str)) -> Result<bool, String> {
+    if sandbox_kept_for(session, image) && sandbox_reusable(&sandbox_name(), root, image) {
+        say(&format!("  [SANDBOX KEPT] the {image} sandbox goes on running for {session}, with its /tmp and builds"));
+        return Ok(true);
+    }
+    say(&format!("  starting the sandbox (Docker image {image}; the first start may pull the image)..."));
+    match sandbox_start(image) {
+        Some(e) => Err(e),
+        None => Ok(false),
+    }
+}
+
 pub fn sandbox_stop() {
     docker_run(&["rm", "-f", &sandbox_name()], 60.0);
     docker_run(&["network", "rm", &format!("{}-net", sandbox_name())], 60.0);
+}
+
+#[cfg(test)]
+mod kept_sandbox_tests {
+    use super::*;
+
+    #[test]
+    fn a_running_sandbox_is_taken_back_only_with_its_image_and_the_same_mounts() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("kept_sb_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".terminal-only")).unwrap();
+        let r = root.to_string_lossy().to_string();
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let a = answer.clone();
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_args, _t| (Some(0), a.lock().unwrap().clone())));
+        let mut got = vec![];
+        for (inspect, why) in [
+            ("true|py:3|/work=true;/cache=true;/work/.terminal-only=false;", "same"),
+            ("true|py:4|/work=true;/cache=true;/work/.terminal-only=false;", "other image"),
+            ("false|py:3|/work=true;/cache=true;/work/.terminal-only=false;", "stopped"),
+            ("true|py:3|/work=true;/cache=true;", "a guarded folder is not mounted"),
+            ("true|py:3|/work=true;/cache=true;/work/.terminal-only=true;", "mounted writable"),
+        ] {
+            *answer.lock().unwrap() = inspect.to_string();
+            got.push((why, sandbox_reusable("n", &r, "py:3")));
+        }
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, vec![("same", true), ("other image", false), ("stopped", false), ("a guarded folder is not mounted", false), ("mounted writable", false)]);
+    }
+
+    #[test]
+    fn trust_after_a_c_takes_the_kept_sandbox_back_without_starting_one() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("kept_sb2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let r = root.to_string_lossy().to_string();
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let inspect = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let (c, i) = (calls.clone(), inspect.clone());
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |args, _t| {
+            c.lock().unwrap().push(args.join(" "));
+            (Some(0), if args.first() == Some(&"inspect") { i.lock().unwrap().clone() } else { String::new() })
+        }));
+        let starts = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let s = starts.clone();
+        *TEST_SANDBOX_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_img| {
+            *s.lock().unwrap() += 1;
+            None
+        }));
+        let mut got = vec![];
+        for (mark, ins) in [(Some("w"), "true|py:3|/work=true;/cache=true;"), (Some("w"), "true|py:3|/work=true;"), (None, "true|py:3|/work=true;/cache=true;"), (Some("other"), "true|py:3|/work=true;/cache=true;")] {
+            *KEEP_SANDBOX.lock().unwrap() = mark.map(|m| (m.to_string(), "py:3".to_string()));
+            *inspect.lock().unwrap() = ins.to_string();
+            calls.lock().unwrap().clear();
+            *starts.lock().unwrap() = 0;
+            let kept = sandbox_keep_or_start("w", "py:3", &r, &|_| {});
+            let docker: Vec<String> = calls.lock().unwrap().iter().map(|l| l.split(' ').next().unwrap_or("").to_string()).collect();
+            got.push((kept, *starts.lock().unwrap(), docker));
+        }
+        *KEEP_SANDBOX.lock().unwrap() = None;
+        *TEST_DOCKER_RUN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *TEST_SANDBOX_START.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = std::fs::remove_dir_all(&root);
+        let insp = vec!["inspect".to_string()];
+        assert_eq!(got, vec![(Ok(true), 0, insp.clone()), (Ok(false), 1, insp), (Ok(false), 1, vec![]), (Ok(false), 1, vec![])], "kept and fitting: one docker inspect, no start; mounts differ, no mark or another chat's mark: a fresh start");
+    }
 }
 
 // Comment (decision): one cache volume for every project's sandbox, so a package is downloaded once per machine, never the host's own caches (a trusted chat could plant packages there that this machine's builds would then use)
