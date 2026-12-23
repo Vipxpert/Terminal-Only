@@ -29,7 +29,7 @@ pub struct TrustStore {
 }
 
 pub fn trust_store_path(ws: &Path) -> PathBuf {
-    ws.join(".git").join("llm_harness").join("trust_rs.json")
+    harness_core::storage::own_state_dir(ws).join("trust_rs.json")
 }
 
 fn home_trust_path() -> Option<PathBuf> {
@@ -241,7 +241,7 @@ fn run_git(ws: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The app and the app's own chat id a session last ran from, as the session list records them.
 fn host_chat(ws: &Path, session: &str) -> Option<(String, String)> {
-    let raw = fs::read_to_string(ws.join(".git").join("llm_harness").join("sessions.json")).ok()?;
+    let raw = fs::read_to_string(harness_core::storage::own_state_dir(ws).join("sessions.json")).ok()?;
     let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let rec = doc.get(session)?;
     let text = |k: &str| rec.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);

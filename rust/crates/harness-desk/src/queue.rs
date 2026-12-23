@@ -23,23 +23,13 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-/// A checkout's own harness state (its chats): <git folder>/llm_harness.
-// Comment (constraint): in a worktree .git is a file naming the real folder, so a path joined onto it never exists and the page showed no chats and no requests there
-pub fn own_state_dir(workspace: &Path) -> PathBuf {
-    git_folder(workspace).join("llm_harness")
-}
-
-/// The state every checkout of a repository shares (the desk): <common git folder>/llm_harness.
-pub fn shared_state_dir(workspace: &Path) -> PathBuf {
-    let own = git_folder(workspace);
-    match fs::read_to_string(own.join("commondir")) {
-        Ok(rel) => own.join(rel.trim()).join("llm_harness"),
-        Err(_) => own.join("llm_harness"),
-    }
-}
+pub use harness_core::storage::{own_state_dir, shared_state_dir};
 
 /// The other checkouts of this repository, each with its state folder: the main folder first, then the worktrees whose folder still exists.
 pub fn sibling_checkouts(workspace: &Path) -> Vec<(PathBuf, PathBuf)> {
+    if !workspace.join(".git").exists() {
+        return Vec::new();
+    }
     let shared = shared_state_dir(workspace);
     let Some(common) = shared.parent().and_then(|c| c.canonicalize().ok()) else { return Vec::new() };
     let own = own_state_dir(workspace).parent().and_then(|c| c.canonicalize().ok());
@@ -56,15 +46,6 @@ pub fn sibling_checkouts(workspace: &Path) -> Vec<(PathBuf, PathBuf)> {
         }
     }
     all.into_iter().filter(|(_, git)| git.canonicalize().ok() != own).map(|(folder, git)| (folder, git.join("llm_harness"))).collect()
-}
-
-fn git_folder(workspace: &Path) -> PathBuf {
-    let dot = workspace.join(".git");
-    let named = if dot.is_file() { fs::read_to_string(&dot).ok() } else { None };
-    match named.as_deref().and_then(|t| t.trim().strip_prefix("gitdir:")) {
-        Some(p) => workspace.join(p.trim()),
-        None => dot,
-    }
 }
 
 pub fn queue_dir(workspace: &Path) -> PathBuf {
@@ -569,7 +550,7 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(ran_cmd, "--run echo hi");
         assert!(list_pending(&dir).is_empty());
-        let done = fs::read_to_string(dir.join(".git").join("llm_harness").join("desk_done.jsonl")).unwrap();
+        let done = fs::read_to_string(shared_state_dir(&dir).join("desk_done.jsonl")).unwrap();
         assert!(done.contains("--run echo hi") && done.contains("\"approved\":true"));
         let _ = fs::remove_dir_all(&dir);
     }

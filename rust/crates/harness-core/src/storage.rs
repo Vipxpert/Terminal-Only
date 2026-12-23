@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const OLD_DIR: &str = ".llm_harness";
 pub const NEW_DIR: &str = ".terminal-only";
@@ -81,6 +81,29 @@ fn name_in(root: &Path, move_on: bool) -> &'static str {
 /// The name of the memory folder of the project at root.
 pub fn project_dir_name(root: &Path) -> &'static str {
     name_in(root, MOVE_ON)
+}
+
+// Comment (constraint): in a worktree .git is a file naming the real folder, so a path joined onto it never exists: the page and the menu showed no chats, messages or contracts there, and saved none
+fn git_folder(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    if dot.is_file() {
+        let text = fs::read_to_string(&dot).ok()?;
+        return Some(root.join(text.trim().strip_prefix("gitdir:")?.trim()));
+    }
+    dot.exists().then_some(dot)
+}
+
+/// Where a checkout keeps its own state (chats, messages, contract numbers, steward switch): its git folder's llm_harness, or the memory folder without git, as the engine's set_mode has it.
+pub fn own_state_dir(root: &Path) -> PathBuf {
+    git_folder(root).map_or_else(|| root.join(project_dir_name(root)), |g| g.join("llm_harness"))
+}
+
+/// Where all checkouts of a repository keep what they share (script numbers and local settings in state.json, teams, groups, the desk).
+pub fn shared_state_dir(root: &Path) -> PathBuf {
+    match git_folder(root).and_then(|g| Some(g.join(fs::read_to_string(g.join("commondir")).ok()?.trim()))) {
+        Some(common) => common.join("llm_harness"),
+        None => own_state_dir(root),
+    }
 }
 
 /// Whether a path written from the project's root is in its memory folder, under either name.
@@ -175,6 +198,21 @@ mod tests {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn state_folders_of_a_checkout_a_worktree_and_a_folder_without_git() {
+        let r = project("state");
+        let (main, wt, plain) = (r.join("app"), r.join("wt"), r.join("plain"));
+        put(&main, ".git/HEAD", "ref: refs/heads/main\n");
+        put(&main, ".git/worktrees/wt/commondir", "../..\n");
+        put(&wt, ".git", &format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()));
+        fs::create_dir_all(&plain).unwrap();
+        assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/llm_harness"), main.join(".git/llm_harness")));
+        assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/llm_harness"));
+        assert_eq!(shared_state_dir(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git").canonicalize().unwrap());
+        assert_eq!((own_state_dir(&plain), shared_state_dir(&plain)), (plain.join(OLD_DIR), plain.join(OLD_DIR)));
+        let _ = fs::remove_dir_all(&r);
     }
 
     const GIT_JSON: &str = r#"{"version": 1, "work_mode": "solo"}"#;

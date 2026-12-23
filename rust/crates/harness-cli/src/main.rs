@@ -135,7 +135,7 @@ fn main() -> ExitCode {
             }
         }
         let proj_path = harness_core::session::git_policy_path(&ws);
-        let loc_path = ws.join(".git").join("llm_harness").join("state.json");
+        let loc_path = harness_core::storage::shared_state_dir(&ws).join("state.json");
         let mut proj: harness_core::session::ProjectPolicy = fs::read_to_string(&proj_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -539,7 +539,7 @@ fn main() -> ExitCode {
                     .as_str()
                     .or_else(|| v["prompt"].as_str())
                     .unwrap_or("");
-                let turn_path = cwd_path.join(".git").join("llm_harness").join("agent_turn_rs.json");
+                let turn_path = harness_core::storage::own_state_dir(&cwd_path).join("agent_turn_rs.json");
                 let mut data: serde_json::Value = fs::read_to_string(&turn_path)
                     .ok()
                     .and_then(|s| serde_json::from_str(&s).ok())
@@ -719,7 +719,7 @@ fn main() -> ExitCode {
             }
         }
         let hid = env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_else(|_| "local".to_string());
-        let turn_path = ws.join(".git").join("llm_harness").join("agent_turn_rs.json");
+        let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn_rs.json");
         let mut data: serde_json::Value = fs::read_to_string(&turn_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())

@@ -285,10 +285,7 @@ fn sessions_store_path(workspace: &Path) -> PathBuf {
 }
 
 fn messages_store_path(workspace: &Path) -> PathBuf {
-    workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("messages_rs.json")
+    own_state_dir(workspace).join("messages_rs.json")
 }
 
 pub fn home_harness_dir() -> Option<PathBuf> {
@@ -847,7 +844,7 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
         });
     }
 
-    let py_msg_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    let py_msg_path = own_state_dir(workspace).join("messages.json");
     if let Ok(raw) = fs::read_to_string(&py_msg_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
             let arr_opt = val
@@ -1062,7 +1059,7 @@ fn load_merged_trust(workspace: &Path) -> UiTrust {
 
 fn load_ui_settings(workspace: &Path) -> UiSettings {
     let proj_path = mem_dir(workspace).join("git.json");
-    let loc_path = workspace.join(".git").join("llm_harness").join("state.json");
+    let loc_path = shared_state_dir(workspace).join("state.json");
     let proj: ProjectPolicy = fs::read_to_string(&proj_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -1081,7 +1078,7 @@ fn load_ui_settings(workspace: &Path) -> UiSettings {
         PortableSessionMode::Redact => "redact".to_string(),
         PortableSessionMode::Off => "off".to_string(),
     };
-    let mut steward = fs::read_to_string(workspace.join(".git").join("llm_harness").join("steward.json"))
+    let mut steward = fs::read_to_string(own_state_dir(workspace).join("steward.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("on").and_then(|b| b.as_bool()))
@@ -1319,11 +1316,7 @@ pub struct LayoutSaveRequest {
 
 fn page_layout_path(workspace: &Path) -> PathBuf {
     // Comment (decision): kept on this machine beside team.json, per project: browser storage belongs to one address and port, so a new port lost it, and the project's memory folder is committed, so every drag would be a commit.
-    if workspace.join(".git").exists() {
-        team_proposal_path(workspace).with_file_name("page_layout.json")
-    } else {
-        mem_dir(workspace).join("page_layout.json")
-    }
+    shared_state_dir(workspace).join("page_layout.json")
 }
 
 pub fn load_page_layout(workspace: &Path) -> PageLayout {
@@ -2123,14 +2116,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
 }
 
 fn team_proposal_path(workspace: &Path) -> PathBuf {
-    // Comment (invariant): the engine keeps one record per project, in the main folder's .git; in a worktree .git is a file that leads there
-    let dot = workspace.join(".git");
-    let common = fs::read_to_string(&dot).ok().and_then(|s| {
-        let git = workspace.join(s.trim().strip_prefix("gitdir:")?.trim());
-        let up = fs::read_to_string(git.join("commondir")).ok()?;
-        Some(git.join(up.trim()))
-    });
-    common.unwrap_or(dot).join("llm_harness").join("team.json")
+    shared_state_dir(workspace).join("team.json")
 }
 
 /// The groups in the shared `.git/llm_harness/groups.json`, which only the engine writes.
@@ -3057,7 +3043,7 @@ pub fn send_merged_message(
     if let Some(parent) = mpath.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let py_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    let py_path = own_state_dir(workspace).join("messages.json");
     let mut py_doc: serde_json::Value = fs::read_to_string(&py_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -3179,7 +3165,7 @@ fn ack_or_delete_message(
         }
     }
 
-    let py_path = workspace.join(".git").join("llm_harness").join("messages.json");
+    let py_path = own_state_dir(workspace).join("messages.json");
     if let Ok(raw) = fs::read_to_string(&py_path) {
         if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
             let key = if val.get("msgs").and_then(|x| x.as_array()).is_some() {
@@ -3356,10 +3342,7 @@ pub fn add_standing_contract(
         return Err("standing contract text exceeds 800-character cap".to_string());
     }
 
-    let seq_path = workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("contracts_seq.json");
+    let seq_path = own_state_dir(workspace).join("contracts_seq.json");
     let seq_n = fs::read_to_string(&seq_path)
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -3464,7 +3447,7 @@ pub fn close_contract_any(workspace: &Path, id: &str) -> Result<bool, String> {
 
     for py_path in [
         mem_dir(workspace).join("contracts.json"),
-        workspace.join(".git").join("llm_harness").join("contracts.json"),
+        own_state_dir(workspace).join("contracts.json"),
     ] {
         if let Ok(raw) = fs::read_to_string(&py_path) {
             if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&raw) {
@@ -3625,10 +3608,7 @@ pub fn end_session_clean(workspace: &Path, sess: &str) -> Result<(), (&'static s
                 .map_err(|e| ("500 Internal Server Error", e))?;
         }
     }
-    let legacy_rs = workspace
-        .join(".git")
-        .join("llm_harness")
-        .join("sessions_rs.json");
+    let legacy_rs = own_state_dir(workspace).join("sessions_rs.json");
     if legacy_rs.is_file() {
         let mut legacy_reg = SessionRegistry::load(&legacy_rs);
         if legacy_reg.sessions.remove(target).is_some() {
@@ -3756,10 +3736,7 @@ pub fn update_ui_settings(
     }
 
     if let Some(on) = req.steward {
-        let st_path = workspace
-            .join(".git")
-            .join("llm_harness")
-            .join("steward.json");
+        let st_path = own_state_dir(workspace).join("steward.json");
         if let Some(p) = st_path.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
@@ -5723,7 +5700,7 @@ mod tests {
         let r_ok = send_raw(port, &req);
         assert!(r_ok.starts_with("HTTP/1.1 200"), "got: {r_ok}");
         assert!(list_pending(&dir).is_empty());
-        let done = fs::read_to_string(dir.join(".git/llm_harness/desk_done.jsonl")).unwrap();
+        let done = fs::read_to_string(shared_state_dir(&dir).join("desk_done.jsonl")).unwrap();
         assert!(done.contains("\"approved\":false") && done.contains("ui-qa"));
 
         handle.join().unwrap();
@@ -5969,6 +5946,34 @@ mod tests {
     }
 
     #[test]
+    fn a_worktrees_page_keeps_its_own_messages_and_shares_the_team() {
+        let root = std::env::temp_dir().join(format!("harness-wt-state-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (main, wt) = (root.join("app"), root.join("app.lead"));
+        let (git, own) = (main.join(".git/worktrees/lead"), main.join(".git/worktrees/lead/llm_harness"));
+        for d in [main.join(".git/llm_harness"), own.clone(), wt.join("src")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(git.join("commondir"), "../..\n").unwrap();
+        fs::write(git.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+
+        send_merged_message(&wt, "user", "lead", "hello from the page").unwrap();
+        assert!(fs::read_to_string(own.join("messages.json")).unwrap().contains("hello from the page"));
+        let shows = |ws: &Path| build_ui_state(ws).messages.iter().any(|m| m.body.contains("hello from the page"));
+        assert!(shows(&wt) && !shows(&main), "a message stays with its checkout, as the engine keeps it");
+
+        let st = update_ui_settings(&wt, UpdateSettingsRequest { goal: None, work_mode: None, portable_sessions: None, steward: Some(true) }).unwrap();
+        assert!(st.steward && own.join("steward.json").is_file() && !load_ui_settings(&main).steward);
+
+        let c = add_standing_contract(&wt, "lead", "src/**", "keep it small").unwrap();
+        assert!(own.join("contracts_seq.json").is_file() && build_ui_state(&wt).contracts.iter().any(|x| x.id == c.id));
+
+        assert_eq!(page_layout_path(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git/llm_harness").canonicalize().unwrap(), "the layout and the team are the project's");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn desk_approve_and_sessions_role_api() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-web-appr-{nanos}"));
@@ -5998,7 +6003,7 @@ mod tests {
         );
         assert!(r_ok.starts_with("HTTP/1.1 200") && r_ok.contains("web_approve_ok") && r_ok.contains("\"exit\":0"), "got: {r_ok}");
         assert!(list_pending(&dir).is_empty());
-        let done = fs::read_to_string(dir.join(".git/llm_harness/desk_done.jsonl")).unwrap();
+        let done = fs::read_to_string(shared_state_dir(&dir).join("desk_done.jsonl")).unwrap();
         assert!(done.contains("\"approved\":true") && done.contains("ui-qa"));
 
         let br = r#"{"session":"ui-dev","role":"qa"}"#;
