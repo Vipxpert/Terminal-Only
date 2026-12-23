@@ -3,10 +3,23 @@
 
 use crate::engine::r1::payload::parse_payload;
 
+/// What a @PREFETCH may hold, as the message that leaves any other line out names it.
+pub const PREFETCH_READS: &str = "@PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @KB (not @KB add), @TREE check, @GIT_STATUS, @GIT_COMPARE, @SESSIONS, @HISTORY, @NOTE_LIST, @CONTRACTS and @HELP";
+
 /// Whether a line may stand in a @PREFETCH: it only reads.
 pub fn is_readonly_prefetch_line(line: &str) -> bool {
     let t = line.trim();
-    t == "@GIT_STATUS" || ["@PROBE ", "@GREP ", "@FIND ", "@LIST_DIR ", "@LIST_RECURSIVE ", "@XREF ", "@KB ", "@TREE check"].iter().any(|d| t.starts_with(d))
+    let Some(rest) = t.strip_prefix('@') else { return false };
+    let (word, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(w, a)| (w, a.trim()));
+    // Comment (decision): PM-223 (2026-12-23): each handler was read and prints only: the listings (@SESSIONS, @HISTORY, @NOTE_LIST, @CONTRACTS) read the registry and the notes, @HELP prints card lines, and @GIT_COMPARE's trial merge adds loose objects at most, never a ref or a file of the work tree; '@KB add' writes the library, so it stays out; the whole directive word is matched, so @SESSIONS lets no @SESSION_END through
+    match word {
+        "PROBE" | "GREP" | "FIND" | "LIST_DIR" | "LIST_RECURSIVE" | "XREF" => !arg.is_empty(),
+        "KB" => !arg.is_empty() && !arg.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("add")),
+        "TREE" => arg.split_whitespace().next() == Some("check"),
+        "GIT_STATUS" => arg.is_empty(),
+        "GIT_COMPARE" | "SESSIONS" | "HISTORY" | "NOTE_LIST" | "CONTRACTS" | "HELP" => true,
+        _ => false,
+    }
 }
 
 use serde_json::{json, Value};
@@ -118,6 +131,20 @@ pub fn read_only<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listings_and_help_may_wait_but_no_line_that_writes() {
+        for l in ["@SESSIONS", "@SESSIONS tree lead", "@HISTORY", "@HISTORY w1", "@NOTE_LIST", "@NOTE_LIST todo", "@CONTRACTS", "@GIT_COMPARE", "@GIT_COMPARE main HEAD", "@HELP", "@HELP PROBE", "@GIT_STATUS", "@KB rust", "@TREE check /docs/trees/tree_master.txt", "  @PROBE /a.rs | TOC", "@LIST_DIR /src"] {
+            assert!(is_readonly_prefetch_line(l), "{l}");
+        }
+        for l in ["@KB add rust", "@KB ADD rust", "@KB", "@NOTE_ADD x", "@CONTRACT a | b", "@TREE sync /a.rs", "@RUN ls", "@GIT_STATUS x", "@GIT_STATUSX", "@SESSIONSX", "@SESSION_END w1", "@HELPER", "@GIT_COMMIT x", "@PROBE", "PROBE /a.rs", ""] {
+            assert!(!is_readonly_prefetch_line(l), "{l}");
+        }
+        let mut p = json!({});
+        join_reads(&["@SESSIONS".into(), "@HISTORY w1".into(), "@NOTE_LIST".into(), "@CONTRACTS".into(), "@GIT_COMPARE main".into(), "@HELP PROBE".into()], &mut p);
+        assert_eq!(p["helps"], json!(["SESSIONS", "HISTORY w1", "PROBE"]), "{p}");
+        assert_eq!((&p["notes"][0]["action"], &p["contracts"], &p["git_compare"]), (&json!("list"), &json!([{"action": "list"}]), &json!(["main"])), "{p}");
+    }
 
     #[test]
     fn reads_wait_on_the_split_and_join_the_claiming_script_once() {
