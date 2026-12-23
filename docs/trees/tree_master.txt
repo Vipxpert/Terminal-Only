@@ -1504,7 +1504,7 @@
                             ├── swarm_watch_cli() (L303-L337)
                             └── tests() (L340-L349)
                                 └── a_status_is_cut_to_a_word_and_its_seconds() (L344-L348)
-                        └── deskfeed.rs
+                        ├── deskfeed.rs
                             ├── SgrState() (L22-L22)
                             ├── sgr_set() (L24-L29)
                             ├── sgr_pop() (L31-L33)
@@ -1523,6 +1523,23 @@
                             ├── desk_layout() (L424-L444)
                             └── tests() (L447-L468)
                                 └── wrap_and_cat() (L451-L467)
+                        └── deskchannel.rs
+                            ├── Touch() (L24-L27)
+                            ├── Touch() (L29-L33)
+                                └── meets() (L30-L32)
+                            ├── Open() (L36-L41)
+                            ├── folder() (L50-L53)
+                            ├── installs() (L60-L72)
+                            ├── touch() (L74-L118)
+                            ├── desk_open() (L120-L128)
+                            ├── desk_open_items() (L131-L133)
+                            ├── desk_blocker() (L136-L151)
+                            ├── desk_behind() (L154-L162)
+                            └── tests() (L165-L203)
+                                ├── ask() (L168-L170)
+                                ├── blocked() (L172-L175)
+                                ├── only_what_touches_the_same_waits() (L178-L193)
+                                └── at_most_three_run_at_once() (L196-L202)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
