@@ -38,6 +38,10 @@ fn parse_member_line(line: &str) -> Result<Value, String> {
         }
         parts.pop();
     }
+    let (reads, no_prefetch) = match reads.trim().split_once(',') {
+        Some((n, why)) if n.trim().eq_ignore_ascii_case("none") => ("", why.trim().to_string()),
+        _ => (reads, String::new()),
+    };
     let prefetch: Vec<String> = reads.split(" ; ").map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
     if let Some(bad) = prefetch.iter().find(|r| !["@PROBE ", "@GREP ", "@XREF "].iter().any(|d| r.starts_with(d))) {
         return Err(format!("the prefetch of '{}' takes only @PROBE, @GREP and @XREF reads, parted by ' ; ', not '{bad}'", parts[0]));
@@ -50,7 +54,7 @@ fn parse_member_line(line: &str) -> Result<Value, String> {
     let files = split_paths(at(4));
     let or = |v: &str, d: &str| if v.is_empty() { d.to_string() } else { v.to_string() };
     Ok(json!({"name": name, "mode": mode, "role": or(at(1), "worker"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
-        "why": why, "skills": skills, "prefetch": prefetch,
+        "why": why, "skills": skills, "prefetch": prefetch, "no_prefetch": no_prefetch,
         "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }}))
 }
 
@@ -71,6 +75,8 @@ fn member_lines(prop: &Value) -> Vec<String> {
         }
         if !reads.is_empty() {
             l += &format!(" | prefetch: {}", reads.join(" ; ").replace(['\n', '\r'], " "));
+        } else if !vtext(vget(m, "no_prefetch")).is_empty() {
+            l += &format!(" | prefetch: none, {}", one(vtext(vget(m, "no_prefetch"))));
         }
         l.trim().to_string()
     }).collect()
@@ -299,7 +305,16 @@ fn team_growth(rec: &Value, me: &str, id: &str, members: Vec<Value>) -> Result<G
     }
     let root = if parent.is_empty() { id.to_string() } else { parent };
     let line = |m: &Value| member_lines(&json!({"members": [m]}));
-    let members: Vec<Value> = members.into_iter().filter(|m| approved_member_in(rec, me, &vtext(vget(m, "name"))).map_or(true, |a| line(&a) != line(m))).collect();
+    let members: Vec<Value> = members.into_iter().filter_map(|mut m| {
+        let Some(a) = approved_member_in(rec, me, &vtext(vget(&m, "name"))) else { return Some(m) };
+        // Comment (decision): a member written again without first reads keeps the approved ones, so repeating it as it was is no change to review
+        if strs(vget(&m, "prefetch")).is_empty() && vtext(vget(&m, "no_prefetch")).is_empty() {
+            for k in ["prefetch", "no_prefetch"] {
+                m[k] = vget(&a, k).clone();
+            }
+        }
+        (line(&a) != line(&m)).then_some(m)
+    }).collect();
     if members.is_empty() {
         return Err(format!("every member of '{id}' is already approved as written, so there is nothing to review"));
     }
@@ -543,6 +558,8 @@ pub fn format_team_preview(proposal: &Value) -> String {
         }
         if !reads.is_empty() {
             out.push(format!("       reads first ({}): {}", reads.len(), reads.join(" ; ")));
+        } else if !vtext(vget(m, "no_prefetch")).is_empty() {
+            out.push(format!("       reads first: none, {}", vtext(vget(m, "no_prefetch"))));
         }
     }
     let evaluated = vget(proposal, "candidates").as_array().cloned().unwrap_or_default();
@@ -696,6 +713,12 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                         continue;
                     }
                 };
+                // Comment (decision): owner 2026-12-24, asked for the second time whether a team was given first reads: the part was optional and its leader left it out, so a proposal without them is refused here
+                let unread: Vec<String> = members.iter().filter(|m| strs(&m["prefetch"]).is_empty() && vtext(&m["no_prefetch"]).is_empty()).map(|m| vtext(&m["name"])).collect();
+                if !unread.is_empty() {
+                    println!("  [TEAM REFUSED] no first reads for {}: end that member's line with '| prefetch: <read> ; <read>', the @PROBE, @GREP and @XREF lines it needs first, from what you already know, or with '| prefetch: none, <reason>'. Nothing was saved.", unread.join(", "));
+                    continue;
+                }
                 let candidates = super::reuse::reuse_candidates(&me);
                 // Comment (decision): the owner had to ask twice which existing chats were looked at before new ones were proposed (2026-12-22), so the harness asks instead of a rule the leader may forget
                 let missed: Vec<String> = members.iter().filter(|m| m["mode"] == "new" && vtext(&m["why"]).is_empty()).filter_map(|m| {
@@ -954,6 +977,11 @@ mod tests {
         assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
         assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
         assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
+        let none = "new a | worker | claude-code | x | y | prefetch: none, it starts from nothing";
+        let m = parse_member_line(none).unwrap();
+        assert_eq!((&m["prefetch"], &m["no_prefetch"]), (&json!([]), &json!("it starts from nothing")));
+        assert_eq!(member_lines(&json!({"members": [m]})), [none]);
+        assert_eq!(parse_member_line("new a | worker | claude-code | x | y").unwrap()["no_prefetch"], "", "a line that says nothing gives no reason");
     }
 
     #[test]

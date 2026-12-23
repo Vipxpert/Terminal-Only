@@ -2,7 +2,7 @@
 # /llm_harness/rust/build.sh
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-cargo build --release --manifest-path "$ROOT/rust/Cargo.toml"
+RUSTFLAGS="${RUSTFLAGS:-} -Awarnings" cargo build --release --manifest-path "$ROOT/rust/Cargo.toml"
 DEST="${HOME}/.llm_harness/bin"
 mkdir -p "$DEST"
 cp "$ROOT/rust/target/release/llm_harness" "$DEST/llm_harness"
