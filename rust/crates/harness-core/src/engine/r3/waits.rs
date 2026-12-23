@@ -112,7 +112,8 @@ pub fn _foot_still_waiting(_why: &str) -> Value {
     let soft = strs(vget(&w, "soft"));
     let sess = foot_session().unwrap_or_else(|| "None".into());
     if mids.iter().all(|m| soft.contains(m)) {
-        return json!(format!("STILL WAITING (holds nothing up): session {sess} waits {}; its scripts run as usual, and the answer wakes this chat through a background '@WAIT_MSG inbox'", wait_plain(&w)));
+        let who: Vec<String> = strs(vget(&w, "targets")).into_iter().filter(|t| !t.is_empty()).collect();
+        return json!(format!("WAITING ON: {} ({}), which holds nothing up: session {sess} waits {}; its scripts run as usual, the answer wakes this chat through a background '@WAIT_MSG inbox', and '@WAIT_MSG drop <id>' stops waiting without taking the message back", mids.join(", "), if who.is_empty() { "anyone".to_string() } else { who.join(", ") }, wait_plain(&w)));
     }
     json!(format!("STILL WAITING: session {sess} waits {}; its next script waits for that first (to stop it, type BREAK {} at the terminal while it waits; a chat may send @UNSEND all alone, which takes back its messages no one has read yet and ends the wait on them)", wait_plain(&w), mids.first().cloned().unwrap_or_else(|| "WAIT".into())))
 }
@@ -265,6 +266,14 @@ pub fn expect_replies(me: &str, autos: &[Value]) -> Result<Vec<Value>, String> {
         let mid = vtext(&a[0]);
         let rule = vtext(&a[1]);
         let Some(rec) = msgs.iter().find(|m| vtext(vget(m, "id")).to_uppercase() == mid.to_uppercase()) else {
+            // Comment (decision): a message to a swarm worker or another folder is a peer message (PM-###); found only among local ones, it fell through to a real wait, which held each of the leader's later scripts about 10 minutes (2026-12-23)
+            if let Some(prec) = load_json(Path::new(&peer_messages_path()), json!({"msgs": []})).get("msgs").and_then(Value::as_array).and_then(|a| a.iter().find(|m| vtext(vget(m, "id")).to_uppercase() == mid.to_uppercase()).cloned()) {
+                let id = vtext(&prec["id"]);
+                let started = if truthy(vget(&prec, "time")) { py_float(&prec["time"]) } else { now() };
+                _set_session_wait(me, Some(&json!({"mids": [id], "targets": [vtext(vget(&prec, "to_session"))], "target_state": "ack", "session": me, "started_at": started, "peer": true, "rule": rule.clone(), "rules": {id.clone(): rule.clone()}, "to_ws": prec.get("to_ws").cloned().unwrap_or(json!("")), "soft": [id]})), None)?;
+                println!("  [REPLY EXPECTED] {id}: not waited for here, and this chat's next scripts run as usual; {} wakes this chat through its background '@WAIT_MSG inbox', so keep one running", if rule == "reply" || rule == "both" { "the reply" } else { "a reply (an acknowledgement settles it too)" });
+                continue;
+            }
             left.push(a.clone());
             continue;
         };
