@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(harness): Docker Desktop is started through the user's own desktop shell, since a start from a chat's run crashed it; a pull that renames the memory folder no longer aborts over changed token counts; the install shows its steps instead of compiler warnings
 - docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
 - feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
 - feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
