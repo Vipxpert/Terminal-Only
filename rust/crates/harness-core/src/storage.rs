@@ -25,6 +25,37 @@ pub enum Moved {
 }
 
 /// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
+/// Create a folder and its parents, like Python's os.makedirs(p, exist_ok=True): a folder that is already there is never an error.
+// Comment (workaround): PM-212 (2026-12-23): on an SSHFS drive on Windows, mkdir on a folder that already exists answers access denied, and std::fs::create_dir_all returned that error without looking whether the folder was there, so the owner's Antigravity prompts were held back; Python's makedirs(exist_ok=True) passes, so a folder that exists before or after the attempt counts as made
+pub fn make_dirs<P: AsRef<Path>>(p: P) -> std::io::Result<()> {
+    let p = p.as_ref();
+    if p.is_dir() {
+        return Ok(());
+    }
+    match fs::DirBuilder::new().recursive(true).create(p) {
+        Err(_) if p.is_dir() => Ok(()),
+        r => r,
+    }
+}
+
+#[cfg(test)]
+mod make_dirs_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_already_there_is_made_and_a_file_in_the_way_is_an_error() {
+        let base = std::env::temp_dir().join(format!("make-dirs-{}", std::process::id()));
+        let deep = base.join("a").join("b");
+        assert!(make_dirs(&deep).is_ok() && deep.is_dir());
+        assert!(make_dirs(&deep).is_ok(), "a folder that is already there");
+        assert!(make_dirs(deep.to_str().unwrap()).is_ok(), "a &str path");
+        fs::write(base.join("f"), "x").unwrap();
+        assert!(make_dirs(base.join("f")).is_err(), "a file in the way");
+        assert!(make_dirs(base.join("f").join("g")).is_err(), "under a file");
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
 pub fn is_install(dir: &Path) -> bool {
     ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
 }
@@ -222,13 +253,13 @@ mod tests {
     fn project(tag: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("storage_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
+        make_dirs(&p).unwrap();
         p
     }
 
     fn put(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        make_dirs(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
     }
 
@@ -273,7 +304,7 @@ mod tests {
         put(&main, ".git/HEAD", "ref: refs/heads/main\n");
         put(&main, ".git/worktrees/wt/commondir", "../..\n");
         put(&wt, ".git", &format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()));
-        fs::create_dir_all(&plain).unwrap();
+        make_dirs(&plain).unwrap();
         assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/llm_harness"), main.join(".git/llm_harness")));
         assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/llm_harness"));
         assert_eq!(shared_state_dir(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git").canonicalize().unwrap());

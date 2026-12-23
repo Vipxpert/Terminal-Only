@@ -167,7 +167,7 @@ pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
     }
     if let Some(d) = path.parent() {
         if !d.as_os_str().is_empty() {
-            fs::create_dir_all(d).map_err(|e| format!("{e} (making the folder {})", d.display()))?;
+            crate::storage::make_dirs(d).map_err(|e| format!("{e} (making the folder {})", d.display()))?;
         }
     }
     let text = dumps(v, Some(1), false);

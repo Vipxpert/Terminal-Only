@@ -189,7 +189,7 @@ pub fn apply_campaigns(p: &Value) {
         data["campaigns"][&name] = json!({"legend": words, "about": about.trim(), "started": now, "by": *CURRENT_SESSION.lock().unwrap()});
         print(&format!("  [CAMPAIGN] {}: {}", name, shown));
     }
-    let _ = std::fs::create_dir_all(gv(&WORKSPACE_NOTES_DIR));
+    let _ = crate::storage::make_dirs(gv(&WORKSPACE_NOTES_DIR));
     save_json(&verdicts_path(), &data);
 }
 

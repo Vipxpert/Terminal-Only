@@ -60,7 +60,7 @@ pub fn enqueue_item(
     is_script: bool,
 ) -> Result<DeskItem, String> {
     let dir = queue_dir(workspace);
-    fs::create_dir_all(&dir).map_err(|e| format!("create desk queue dir failed: {e}"))?;
+    harness_core::storage::make_dirs(&dir).map_err(|e| format!("create desk queue dir failed: {e}"))?;
     let ts = now_ms();
     let id = format!("{ts}-{}", std::process::id());
     let item = DeskItem {
@@ -237,7 +237,7 @@ pub fn append_desk_done(
 ) -> Result<(), String> {
     use std::io::Write;
     let dir = shared_state_dir(workspace);
-    fs::create_dir_all(&dir).map_err(|e| format!("create desk_done dir failed: {e}"))?;
+    harness_core::storage::make_dirs(&dir).map_err(|e| format!("create desk_done dir failed: {e}"))?;
     let path = dir.join("desk_done.jsonl");
     let rec = serde_json::json!({
         "session": session,

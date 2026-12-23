@@ -496,7 +496,7 @@ mod tests {
         use crate::engine::r3::sandbox::{KEEP_SANDBOX, TEST_DOCKER_RUN};
         let home = std::env::temp_dir().join(format!("review-sb-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let old_home = std::env::var("LLM_HARNESS_HOME").ok();
         #[allow(unused_unsafe)]
         unsafe {

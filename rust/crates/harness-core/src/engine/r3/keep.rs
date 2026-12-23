@@ -425,7 +425,7 @@ mod tests {
     fn repo(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("keep-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        crate::storage::make_dirs(&d).unwrap();
         git_in(&d, &["init", "-q", "-b", "main"]);
         git_in(&d, &["config", "user.email", "t@example.invalid"]);
         git_in(&d, &["config", "user.name", "t"]);
@@ -441,7 +441,7 @@ mod tests {
         use crate::engine::r3::sandbox::{KEEP_SANDBOX, TEST_DOCKER_RUN};
         let home = std::env::temp_dir().join(format!("keep-sb-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let old_home = std::env::var("LLM_HARNESS_HOME").ok();
         #[allow(unused_unsafe)]
         unsafe {
@@ -537,7 +537,7 @@ mod tests {
         // Comment (constraint): checkpoint_act works in the cwd and keeps trust in the harness home, both process-wide; changed inside this process they broke 6 tests running alongside, so the keep runs in a child copy of this test binary with its own folder and home
         let home = std::env::temp_dir().join(format!("keep-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let d = repo("merge");
         let base_sha = git_in(&d, &["rev-parse", "HEAD"]);
         git_in(&d, &["switch", "-q", "-c", "trust/w"]);

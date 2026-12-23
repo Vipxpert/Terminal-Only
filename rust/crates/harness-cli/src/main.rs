@@ -568,7 +568,7 @@ fn main() -> ExitCode {
                         }
                     }
                     if let Some(parent) = turn_path.parent() {
-                        let _ = fs::create_dir_all(parent);
+                        let _ = harness_core::storage::make_dirs(parent);
                     }
                     let _ = fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default());
                     computed_turn = format!("AGENT TURN {n} starts | harness session: none yet");

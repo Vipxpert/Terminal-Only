@@ -85,19 +85,52 @@ pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>) -> bool {
     true
 }
 
-/// The folder a message from me to `to` goes to when they are a swarm leader and one of its running workers (either way), or None.
+/// The folder a message from me to `to` goes to when they are a swarm leader and one of its running workers (either way), or two running workers of one leader, or None.
 pub fn swarm_route(me: &str, to: &str) -> Option<String> {
     let roster = obj(load_json(Path::new(&swarm_path()), json!({})));
-    let w = vget(&roster, to);
-    if truthy(w) && w["leader"] == me && (w["state"] == "running" || w["state"] == "paused") {
+    let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    route_in(&roster, me, to, &cwd)
+}
+
+fn route_in(roster: &Value, me: &str, to: &str, cwd: &str) -> Option<String> {
+    let live = |w: &Value| w["state"] == "running" || w["state"] == "paused";
+    let w = vget(roster, to);
+    if truthy(w) && w["leader"] == me && live(w) {
         return w.get("worktree").filter(|v| !v.is_null()).map(vtext);
     }
-    let w = vget(&roster, me);
-    let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    if truthy(w) && w["leader"] == to && w["state"] == "running" && _norm_ws(&cwd) == _norm_ws(&vtext(vget(w, "worktree"))) {
-        return w.get("leader_ws").filter(|v| !v.is_null()).map(vtext);
+    let mine = vget(roster, me);
+    let here = truthy(mine) && mine["state"] == "running" && _norm_ws(cwd) == _norm_ws(&vtext(vget(mine, "worktree")));
+    if here && mine["leader"] == to {
+        return mine.get("leader_ws").filter(|v| !v.is_null()).map(vtext);
+    }
+    // Comment (decision): PM-133 (2026-12-23): two workers of one leader that share an interface had to relay every question through the leader; a running worker now reaches a running or paused sibling in its own worktree, where the sibling's footer reads it
+    if here && to != me && truthy(w) && truthy(&mine["leader"]) && w["leader"] == mine["leader"] && live(w) {
+        return w.get("worktree").filter(|v| !v.is_null()).map(vtext);
     }
     None
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_reaches_its_leader_and_its_siblings_but_no_other_leaders_workers() {
+        let r = json!({
+            "a": {"leader": "lead", "state": "running", "worktree": "/w/a", "leader_ws": "/lead"},
+            "b": {"leader": "lead", "state": "paused", "worktree": "/w/b", "leader_ws": "/lead"},
+            "c": {"leader": "other", "state": "running", "worktree": "/w/c", "leader_ws": "/other"},
+            "d": {"leader": "lead", "state": "closed", "worktree": "/w/d", "leader_ws": "/lead"}
+        });
+        assert_eq!(route_in(&r, "lead", "a", "/lead").as_deref(), Some("/w/a"), "leader to its worker");
+        assert_eq!(route_in(&r, "a", "lead", "/w/a").as_deref(), Some("/lead"), "worker to its leader");
+        assert_eq!(route_in(&r, "a", "b", "/w/a").as_deref(), Some("/w/b"), "worker to a sibling");
+        assert_eq!(route_in(&r, "a", "c", "/w/a"), None, "another leader's worker");
+        assert_eq!(route_in(&r, "a", "d", "/w/a"), None, "a closed sibling");
+        assert_eq!(route_in(&r, "a", "b", "/elsewhere"), None, "only from the worker's own worktree");
+        assert_eq!(route_in(&r, "b", "a", "/w/b"), None, "a paused worker sends nothing");
+        assert_eq!(route_in(&r, "a", "a", "/w/a"), None);
+    }
 }
 
 static RUN_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^run\s+\S+$").unwrap());

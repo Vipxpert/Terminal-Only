@@ -394,7 +394,7 @@ mod kept_sandbox_tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("kept_sb_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join(".terminal-only")).unwrap();
+        crate::storage::make_dirs(root.join(".terminal-only")).unwrap();
         let r = root.to_string_lossy().to_string();
         let answer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let a = answer.clone();
@@ -420,7 +420,7 @@ mod kept_sandbox_tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("kept_sb2_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        crate::storage::make_dirs(&root).unwrap();
         let r = root.to_string_lossy().to_string();
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let inspect = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -461,8 +461,8 @@ mod kept_sandbox_tests {
         let home = std::env::temp_dir().join(format!("guard_fit_home_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(root.join(".terminal-only")).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(root.join(".terminal-only")).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let cwd = std::env::current_dir().unwrap();
         let old_home = std::env::var("LLM_HARNESS_HOME").ok();
         let old_wait = std::env::var("LLM_HARNESS_SANDBOX_WAIT").ok();
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(relpath("/a/b/c", "/a/x"), "../b/c");
         assert_eq!(relpath("/a", "/a"), ".");
         let d = std::env::temp_dir().join(format!("r3sb-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(&d).unwrap();
+        crate::storage::make_dirs(&d).unwrap();
         std::fs::write(d.join("package.json"), "{}").unwrap();
         std::fs::write(d.join("x.txt"), "").unwrap();
         let root = d.to_string_lossy().into_owned();

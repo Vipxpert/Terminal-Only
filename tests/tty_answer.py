@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import time
-import time
 
 # Comment (decision): TTY_ANSWER_OFF=1 takes the path a system without a pseudo-terminal takes (Windows), so the Linux sandbox can prove the checks that still run there
 AVAILABLE = os.name != "nt" and not os.environ.get("TTY_ANSWER_OFF")
@@ -101,6 +100,12 @@ def typed(answered, name):
 def plain(text):
     """Screen text as a person reads it: colours and cursor moves gone, each carriage return a line break."""
     return ANSI.sub("", text).replace("\r", "\n")
+
+
+def no_terminal(name, why="its run is answered at a terminal with typed text, which the desk's approval does not stand in for"):
+    """Prints a visible SKIP for a check that needs a terminal and has no stand-in elsewhere, with the reason, and keeps the name in SKIPPED."""
+    print("SKIP %s: %s; that needs a POSIX pseudo-terminal" % (name, why))
+    SKIPPED.append(name)
 
 
 def no_screen(name):

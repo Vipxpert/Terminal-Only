@@ -113,7 +113,7 @@ pub fn load_team_record_at(path: &Path) -> Value {
 
 pub fn save_team_record_at(path: &Path, data: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = crate::storage::make_dirs(parent);
     }
     save_json(path, data).map_err(|e| e.to_string())
 }

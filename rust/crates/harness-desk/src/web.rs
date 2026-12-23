@@ -2149,19 +2149,17 @@ fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Valu
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
     let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
     let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    // Comment (decision): owner N046: a proposal leaves the page once it is answered, withdrawn or anything else but open, or has no members left
     let Some(props) = doc.get("proposals").and_then(|p| p.as_object()) else {
-        return serde_json::from_value(doc).ok();
+        return serde_json::from_value::<TeamProposal>(doc).ok().filter(|p| p.status == "pending" && !p.members.is_empty());
     };
     let at = |p: &serde_json::Value| p["updated_at"].as_f64().or(p["created_at"].as_f64()).unwrap_or(0.0);
-    let open = |p: &serde_json::Value| p["status"] == "proposed";
     let mut p = props
         .values()
-        .filter(|p| p["mode"] == "team")
-        .max_by(|a, b| open(a).cmp(&open(b)).then(at(a).total_cmp(&at(b))))?
+        .filter(|p| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .max_by(|a, b| at(a).total_cmp(&at(b)))?
         .clone();
-    if open(&p) {
-        p["status"] = "pending".into();
-    }
+    p["status"] = "pending".into();
     p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
     if p.get("note").is_none() {
         p["note"] = p["request"].as_str().unwrap_or("").into();
@@ -2250,6 +2248,14 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
                 .as_ref()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+        }
+        // Comment (invariant): owner N050: a member's prefetch runs in its new chat's first script, so a save keeps only what the engine's @PREFETCH filter calls read-only
+        if let Some(pf) = m.extra.get_mut("prefetch") {
+            let lines: Vec<String> = pf.as_array().map(|a| a.iter().filter_map(|l| l.as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+            if let Some(bad) = lines.iter().find(|l| !harness_core::engine::r3::prefetch::is_readonly_prefetch_line(l)) {
+                return Err(format!("{}: '{bad}' is not a read-only @PREFETCH line (@PROBE, @GREP, @FIND, @LIST_DIR, @XREF, @KB, @GIT_STATUS)", m.name));
+            }
+            *pf = serde_json::json!(lines);
         }
     }
     prop.members.retain(|m| !m.name.is_empty());
@@ -2707,6 +2713,81 @@ mod spa_source_tests {
             assert!(lay_key.contains(form), "layKey lost {form}");
         }
         assert!(EMBEDDED_SPA.contains("id:'goal',root:true") && EMBEDDED_SPA.contains("id:s.name,") && EMBEDDED_SPA.contains("id:'team:'+idx,"));
+    }
+
+    /// One function of the page: from its line to its closing line, or to the next top-level line for a one-line function.
+    fn spa_fn(name: &str) -> &'static str {
+        let at = EMBEDDED_SPA.find(&format!("\nfunction {name}(")).unwrap_or_else(|| panic!("ui.html has no function {name}")) + 1;
+        let rest = &EMBEDDED_SPA[at..];
+        let end = ["\n}\n", "\nfunction ", "\n// ", "\nvar "].iter().filter_map(|m| rest[1..].find(m).map(|e| e + 1 + if *m == "\n}\n" { 2 } else { 0 })).min().unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    #[test]
+    fn no_card_or_row_has_a_colour_strip_on_a_side() {
+        // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
+        for side in ["border-left:", "border-right:"] {
+            for (at, _) in EMBEDDED_SPA.match_indices(side) {
+                let v: String = EMBEDDED_SPA[at + side.len()..].chars().take_while(|c| *c != ';' && *c != '}' && *c != '"').collect();
+                assert!(v.starts_with("1px") || v.starts_with('0') || v == "none", "a side strip: {side}{v}");
+            }
+        }
+        assert!(!EMBEDDED_SPA.contains("t-node rc") && !EMBEDDED_SPA.contains(".t-node.rc"));
+    }
+
+    #[test]
+    fn every_eased_change_goes_through_one_helper_that_reduced_motion_switches_off() {
+        assert_eq!(EMBEDDED_SPA.matches(".animate(").count(), 1, "only play animates");
+        assert!(spa_fn("play").contains(".animate(") && spa_fn("play").contains("motionMs()"));
+        assert!(spa_fn("motionMs").contains("'--t'") && EMBEDDED_SPA.contains("@media (prefers-reduced-motion:reduce){:root{--t:0s}}"));
+        assert!(spa_fn("syncParts").contains("if(e.html!==p.html)"), "only a changed part is rewritten, so nothing flickers");
+    }
+
+    #[test]
+    fn channel_rows_come_from_the_engine_and_answer_through_the_desk() {
+        let rows = spa_fn("chRows");
+        assert!(rows.contains("e.row||e.id") && rows.contains("e.step") && !rows.contains(".sort("), "the engine decides rows; the page sorts nothing");
+        assert_eq!(EMBEDDED_SPA.matches("'/api/desk/answer'").count(), 1, "one answer path, the desk's own");
+        let keys = spa_fn("chKeys");
+        assert!(keys.contains("if(!rowFree(r))return [];") && keys.contains("{key:'stop',label:'Stop',drop:true"), "buttons only on a free first step; Stop is never the default");
+        let free = spa_fn("rowFree");
+        assert!(free.contains("!h.why") && free.contains("!ANSWERED[h.id]") && free.contains("!h.running"));
+        assert!(spa_fn("chooseKey").contains("k.def?deskAnswer(sess,id,key):askFirst(sess,r,k)"));
+        assert!(spa_fn("chPart").contains("r.steps.slice(1)") && spa_fn("chPart").contains("then: "));
+    }
+
+    #[test]
+    fn a_prompt_borrows_the_console_and_the_dialog_survives_a_poll() {
+        assert!(spa_fn("chArrive").contains("if(!conRow(s))conShow(s,r.id)"), "a new prompt never takes the console from another open prompt");
+        assert!(spa_fn("conShow").contains("conView(id).on"), "a closed or ended prompt gives the console back as it was");
+        assert!(spa_fn("conTurn").contains("cvSave()") && spa_fn("cvSave").contains("localStorage.setItem"));
+        assert!(spa_fn("askDlg").contains("document.body.insertAdjacentHTML"), "the one dialog lives outside the cards a poll rebuilds");
+        assert!(spa_fn("askHolds").contains("r.head.id===a.id") && spa_fn("renderTree").contains("if(CH_ASK&&!askHolds(CH_ASK))askDlg().close();"));
+        assert!(spa_fn("conTarget").contains("l.length===1?l[0]:null"));
+    }
+
+    #[test]
+    fn the_projects_page_shows_only_a_count_that_leads_to_the_card() {
+        let home = spa_fn("renderHome");
+        assert!(!home.contains("wait-approve") && !home.contains("Waiting on you"), "no approval list on the Projects page");
+        assert!(home.contains(" waiting for you: show next") && home.contains("data-act=\"wait-open\""));
+        assert!(!EMBEDDED_SPA.contains("act==='wait-approve'") && !EMBEDDED_SPA.contains("PEEK"));
+        assert!(EMBEDDED_SPA.contains("showCard(sn)") && spa_fn("showCard").contains("CH_FOUND=id") && spa_fn("showNextWait").contains("showCard(id)"));
+    }
+
+    #[test]
+    fn the_consoles_button_keeps_on_and_off_across_reloads() {
+        let line = EMBEDDED_SPA.lines().find(|l| l.contains("act==='tog-cons'")).expect("the Consoles button");
+        assert!(line.contains("conTurn(s.name,!any)") && !line.contains("NODE_CONS={}"), "every console turned on or off is kept, as the card's own button keeps it");
+    }
+
+    #[test]
+    fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
+        assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
+        assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
+        assert!(EMBEDDED_SPA.contains("' (as proposed)</option>'"), "a reuse chat that is not idle now still shows as the member's own");
+        assert!(EMBEDDED_SPA.contains("id=\"tmPrefetch\"") && EMBEDDED_SPA.contains("prefetch:(document.getElementById('tmPrefetch').value||'')"));
+        assert!(EMBEDDED_SPA.contains("<summary class=\"g-flag\">Prefetch: '"), "a proposed member's prefetch opens on its card");
     }
 }
 
@@ -5588,7 +5669,7 @@ mod tests {
         assert!(r3.contains("X-Frame-Options: DENY"), "missing X-Frame-Options header");
         assert!(r3.contains("Referrer-Policy: no-referrer"), "missing Referrer-Policy header");
         assert!(r3.contains("Set-Cookie: harness_token=test-secret-token; HttpOnly; SameSite=Strict; Path=/"), "missing reload cookie");
-        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"wait-approve\""), "missing live SPA markers");
+        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"ch-key\""), "missing live SPA markers");
 
         let r4 = send_raw(
             port,
@@ -6235,6 +6316,28 @@ mod tests {
         let t1 = &rec["proposals"]["t1"];
         assert_eq!((&t1["status"], &t1["reason"], &t1["members"][0]["paths"][0]), (&"approved".into(), &"two areas".into(), &"src/a.rs".into()));
         assert!(t1["updated_at"].as_f64().unwrap() > 9.5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_open_proposal_with_members_shows_and_its_prefetch_stays_read_only() {
+        let dir = std::env::temp_dir().join(format!("web_team_gone_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        let chat = |status: &str, members: serde_json::Value| serde_json::json!({"proposals": {"t1": {"id": "t1", "leader": "lead", "mode": "team", "status": status, "members": members, "created_at": 1.0}}});
+        let one = serde_json::json!([{"name": "w1", "mode": "reuse", "role": "page developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"], "reuse_session": "w1", "prefetch": ["@PROBE /src/a.rs | Lines | 1-40"]}]);
+        for (status, members) in [("approved", one.clone()), ("rejected", one.clone()), ("withdrawn", one.clone()), ("proposed", serde_json::json!([]))] {
+            fs::write(team_proposal_path(&dir), chat(status, members).to_string()).unwrap();
+            assert!(load_team_proposal(&dir).is_none(), "a {status} proposal leaves the page");
+        }
+        fs::write(team_proposal_path(&dir), chat("proposed", one).to_string()).unwrap();
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!((p.members[0].role.as_str(), p.members[0].reuse_session.as_deref()), ("page developer", Some("w1")), "the form gets the member's own role and chat");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  ", "@RUN rm -rf src"]));
+        assert!(save_team_proposal(&dir, p.clone()).unwrap_err().contains("@RUN rm -rf src"), "a line that is not read-only is refused");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  "]));
+        save_team_proposal(&dir, p).unwrap();
+        assert_eq!(load_team_proposal(&dir).unwrap().members[0].extra["prefetch"], serde_json::json!(["@GREP nodesList | in src/**"]));
         let _ = fs::remove_dir_all(&dir);
     }
 

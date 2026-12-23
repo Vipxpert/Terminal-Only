@@ -4,6 +4,17 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): a project on an SSHFS or other network drive no longer holds every prompt back with "Access is denied (making the folder .git\llm_harness)": a folder that is already there counts as made, whatever the drive answers
+- feat(page): each session card shows its desk channels as rows, with the answers right there and a confirmation for Stop and every choice other than the default; one console per card, which a prompt borrows and gives back; a "waiting for you: show next" button
+- feat(page): the Projects page no longer lists approvals; its count leads to the session card that asks
+- feat(page): a team proposal leaves the page once it is answered, withdrawn or empty; the member form opens with the member's own role, reused chat and prefetch, and saves only read-only prefetch lines
+- fix(page): the Consoles button keeps each console on or off across reloads
+- feat(engine): `@MORE <message id>` prints a message whole again, and a message that a cut kept from the chat stays undelivered and prints in full on the next run
+- fix(engine): `@MORE` gives a run's own cut results first; an older prompt's unread ones are named with the run that prints them again
+- feat(swarm): a leader reads its own open workers' worktrees as `<worker>::/path`, read-only, without attaching them; two running workers of one leader can message each other; the leader's DELEGATED follows each worker's real scope
+- fix(swarm): a worker hands its files back to its own leader with `@RETURN` in auto-shell
+- fix(engine): a refused `@RUN` names the git command it matched and ends the script as failed, so a commit after it does not land
+- docs(rules): the git gate names `@GIT_COMPARE` and `@GIT_CONFLICTS`, the pace rule says when to send `@DUTY`, and the page advisor's prototype shows look and motion while its flows go in docs/specs/
 - fix(engine): a save Windows refuses for a moment is tried again for up to a second, then written straight to its file, instead of holding the prompt back at once; one that still fails names the file or folder
 - fix(desk): a waiting prompt's title names what its script does (merges a branch, hands files over, sends a message, or the directive itself) and says "reads only" only when nothing else is in it
 - docs(rules): a leader runs the whole approved team at full pace and never pauses a worker to save usage; the knowledge library also takes a cause that fell steeply even once

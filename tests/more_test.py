@@ -54,6 +54,6 @@ for _ in range(12):
     if "this is the last part" in o or "nothing waits" in o:
         break
 seen = "".join(pages)
-check("a later cut joins the unread results instead of replacing them", "line 00899 y" in seen and "the results cut from a later run" in seen and "=== UNREAD" not in pages[-1], [p[:150] for p in pages])
+check("a later cut joins the unread results instead of replacing them", "line 00899 y" in seen and "an earlier run of this prompt, not read yet" in seen and "=== UNREAD" not in pages[-1], [p[:150] for p in pages])
 print("more: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
