@@ -1042,6 +1042,13 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         print_card(&machine_shell(vget(&state, "shell").as_str()), &abspath("."));
         print_rules_file();
     }
+    let named = strs(vget(&p, "handshake_of"));
+    if !named.is_empty() {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        for of in &named {
+            println!("{}", crate::engine::r3::split::handshake_card(&reg, of, &machine_shell(vget(&state, "shell").as_str()), &abspath(".")));
+        }
+    }
     println!("\n=== RUN TIME: {}s ===", fmt_f(now() - t_start, 1));
     mark("footer", json!(now()));
     let rid = opt_str(&p, "id").or_else(|| RUN_MARKS.lock().unwrap().get("id").and_then(|v| v.as_str().map(|s| s.to_string()))).unwrap_or_default();
@@ -1054,7 +1061,9 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         if worker {
             mark("git_times", json!([]));
         }
+        let place = crate::engine::r1::footer_more::hang_place("the footer");
         let r = print_footer(&state);
+        drop(place);
         if worker {
             let slow = now() - py_float(RUN_MARKS.lock().unwrap().get("footer").unwrap_or(&Value::Null)) > 5.0;
             mark("footer_profile", json!(if slow { footer_profile_text(&[], None) } else { String::new() }));
@@ -1100,6 +1109,35 @@ pub fn process_started() -> Option<f64> {
     None
 }
 
+/// The timing line for these marks at time n: each phase from one mark to the next, never below zero.
+fn timing_line(marks: &serde_json::Map<String, Value>, n: f64) -> String {
+    let get = |k: &str| marks.get(k).and_then(|v| v.as_f64()).filter(|x| *x != 0.0);
+    // Comment (invariant): each mark is taken no earlier than the one before it, so a mark read out of order (or a clock step) shows as a 0.0s phase, never a negative one
+    let born = get("process").or_else(|| get("import")).unwrap_or(n).min(n);
+    let imp = get("import").unwrap_or(born).clamp(born, n);
+    let run = get("run").unwrap_or(n).clamp(imp, n);
+    let foot = get("footer").unwrap_or(n).clamp(run, n);
+    let done = get("footer_done").unwrap_or(foot).clamp(foot, n);
+    let id = marks.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("-");
+    let f1 = |x: f64| fmt_f(x, 1);
+    format!("{} {}: python start {}s, before the run {}s, run {}s, footer {}s, after it {}s, total {}s\n", local_hms(born), id, f1(imp - born), f1(run - imp), f1(foot - run), f1(done - foot), f1(n - done), f1(n - born))
+}
+
+#[cfg(test)]
+mod timing_line_tests {
+    use super::*;
+
+    #[test]
+    fn no_phase_of_the_timing_line_is_negative() {
+        let m = |pairs: &[(&str, f64)]| pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>();
+        let ordered = timing_line(&m(&[("import", 100.0), ("run", 101.0), ("footer", 103.5), ("footer_done", 104.0), ("id", 0.0)]), 105.0);
+        assert!(ordered.contains("before the run 1.0s, run 2.5s, footer 0.5s, after it 1.0s, total 5.0s"), "{ordered}");
+        let late_import = timing_line(&m(&[("import", 101.04), ("run", 101.0), ("footer", 102.0)]), 102.5);
+        assert!(!late_import.contains('-') || late_import.find(": ").map_or(true, |i| !late_import[i..].contains('-')), "{late_import}");
+        assert!(late_import.contains("before the run 0.0s"), "{late_import}");
+    }
+}
+
 /// A swarm worker's run (or any run with LLM_HARNESS_TIMING=1) appends one line on where its time went. -> the line, or None.
 pub fn run_timing_log(marks: Option<&serde_json::Map<String, Value>>, now_t: Option<f64>) -> Option<String> {
     // Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): a worker's harness runs printed RUN TIME 12-16 s while agy reported 45-60 s for each command; RUN TIME leaves out the footer and everything before the run, so each phase is logged where the leader and the owner can read it
@@ -1110,15 +1148,7 @@ pub fn run_timing_log(marks: Option<&serde_json::Map<String, Value>>, now_t: Opt
         return None;
     }
     let n = now_t.unwrap_or_else(now);
-    let get = |k: &str| marks.get(k).and_then(|v| v.as_f64()).filter(|x| *x != 0.0);
-    let born = get("process").or_else(|| get("import")).unwrap_or(n);
-    let run = get("run").unwrap_or(n);
-    let foot = get("footer").unwrap_or(n);
-    let done = get("footer_done").unwrap_or(foot);
-    let imp = get("import").unwrap_or(born);
-    let id = marks.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("-");
-    let f1 = |x: f64| fmt_f(x, 1);
-    let line = format!("{} {}: python start {}s, before the run {}s, run {}s, footer {}s, after it {}s, total {}s\n", local_hms(born), id, f1(imp - born), f1(run - imp), f1(foot - run), f1(done - foot), f1(n - done), f1(n - born));
+    let line = timing_line(&marks, n);
     let path = if worker.is_empty() { join(&[&home_dir(), "timing.log"]) } else { join(&[&g(&SHARED_DIR), "swarm", &format!("{worker}.timing.log")]) };
     makedirs(&dirname(&path));
     let profile = marks.get("footer_profile").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1134,6 +1164,8 @@ pub fn run_timing_log(marks: Option<&serde_json::Map<String, Value>>, now_t: Opt
 
 /// The __main__ block: the hang watch, main, the user-run record and the clipboard offer, then the output released, focus restored and the timing logged. Returns the exit code.
 pub fn entry() -> i32 {
+    // Comment (order): PM-222 (2026-12-23): RUN_MARKS sets its 'import' mark when it is first used, and that was mark("run", t_start) with t_start read just before, so 'before the run' came out as -0.0s; touching it here puts 'import' at the process's start, before every other mark
+    drop(RUN_MARKS.lock());
     start_hang_watch(None);
     *HANG_WATCH.lock().unwrap() = true;
     let code = main();

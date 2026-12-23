@@ -52,7 +52,9 @@ pub fn run_git(args: &[&str]) -> (i32, String, String) {
     let t0 = now();
     let mut argv = vec!["git"];
     argv.extend_from_slice(args);
+    let place = crate::engine::r1::footer_more::hang_place(format!("git {}", args.join(" ")));
     let (rc, out, err) = run_tool(&argv, None);
+    drop(place);
     let res = (rc.unwrap_or(127), out.trim_matches('\n').to_string(), if rc.is_some() { err.trim().to_string() } else { "git not found".to_string() });
     // Comment (workaround): swarm_smoke_w15 (2026-12-14): after the footer stopped repeating git reads, 12 calls still took 20-24 s inside agy's sandbox, about 1.7 s each on average, so a worker's log names which calls were slow
     if let Some(Value::Array(t)) = RUN_MARKS.lock().unwrap().get_mut("git_times") {
