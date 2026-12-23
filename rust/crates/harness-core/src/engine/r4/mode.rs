@@ -378,6 +378,7 @@ mod tests {
 
     #[test]
     fn a_tracked_memory_folder_moves_in_one_commit_and_only_once() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
         std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
@@ -403,6 +404,8 @@ mod tests {
 
     #[test]
     fn locked_runs_at_once_move_one_git_project_once_and_keep_it_ignored() {
+        // Comment (constraint): the move reads the process's git folder and notes folder, and file_lock's release can flush the session tree, all of which the suite ports set while they hold SERIAL; run beside them, this test left 27 of them in a deleted working folder about one run in three
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         for round in 0..10 {
             let r = std::env::temp_dir().join(format!("mode_move_race_{round}_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&r);
@@ -431,6 +434,7 @@ mod tests {
 
     #[test]
     fn a_move_whose_commit_a_hook_refused_is_committed_by_a_later_run() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_hook_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
         std::fs::create_dir_all(r.join(".llm_harness")).unwrap();

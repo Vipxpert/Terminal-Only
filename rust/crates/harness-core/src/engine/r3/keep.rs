@@ -430,6 +430,8 @@ mod tests {
 
     #[test]
     fn a_keep_waits_for_another_commands_index_lock_and_never_deletes_it() {
+        // Comment (constraint): run_git shares the process's git cache with git_cache_and_constants and the suite ports, which hold SERIAL
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let d = repo("lock");
         let dir = d.to_string_lossy().to_string();
         let lock = d.join(".git/index.lock");
