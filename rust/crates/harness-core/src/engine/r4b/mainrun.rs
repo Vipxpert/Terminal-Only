@@ -1054,7 +1054,9 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         if worker {
             mark("git_times", json!([]));
         }
+        let place = crate::engine::r1::footer_more::hang_place("the footer");
         let r = print_footer(&state);
+        drop(place);
         if worker {
             let slow = now() - py_float(RUN_MARKS.lock().unwrap().get("footer").unwrap_or(&Value::Null)) > 5.0;
             mark("footer_profile", json!(if slow { footer_profile_text(&[], None) } else { String::new() }));

@@ -181,6 +181,7 @@ pub fn execute_ops(ops: &mut [Value]) -> (Vec<Value>, Map<String, Value>) {
 
     for k in 0..ops.len() {
         let op = &mut ops[k];
+        let _place = super::footer_more::hang_place(format!("the change to /{} ({})", sv(op, "file").trim_start_matches('/'), sv(op, "scope")));
         op["detail"] = Value::Null;
         if op.get("malformed").map_or(false, truthy) {
             let m = op["malformed"].clone();

@@ -232,6 +232,46 @@ impl HangWatch {
     }
 }
 
+// Comment (workaround): PM-188 (2026-12-23): Rust cannot read another thread's stack, so the note always said 'an unknown place' and a stuck run named nothing; the steps that can wait (a change, an @RUN command, a git call, the footer) say what they are while they run, and the note names the innermost ones
+// Comment (invariant): each entry carries its own number, so a step that ends on one thread never removes another thread's step (tests run in parallel)
+static HANG_PLACES: std::sync::Mutex<Vec<(u64, String)>> = std::sync::Mutex::new(Vec::new());
+static HANG_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// While alive, the hang note names this step; dropping it takes the step off again.
+pub struct HangPlace(u64);
+
+impl Drop for HangPlace {
+    fn drop(&mut self) {
+        let mut v = HANG_PLACES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = v.iter().rposition(|(n, _)| *n == self.0) {
+            v.remove(i);
+        }
+    }
+}
+
+/// Name the step that is running now, for the hang note: one line, at most 120 characters.
+pub fn hang_place(what: impl Into<String>) -> HangPlace {
+    let n = HANG_NEXT.fetch_add(1, Ordering::SeqCst);
+    let w: String = what.into().split(['\n', '\r']).next().unwrap_or("").chars().take(120).collect();
+    HANG_PLACES.lock().unwrap_or_else(|e| e.into_inner()).push((n, w));
+    HangPlace(n)
+}
+
+/// Where the run is now: the steps that are running, outermost first, or the harness's own code between them.
+pub fn hang_where() -> String {
+    let v = HANG_PLACES.lock().unwrap_or_else(|e| e.into_inner());
+    if v.is_empty() {
+        return "the harness's own code, between steps (no change, @RUN command or git call is running)".into();
+    }
+    let tail: Vec<&str> = v.iter().rev().take(3).map(|(_, s)| s.as_str()).collect::<Vec<_>>().into_iter().rev().collect();
+    tail.join(" > ")
+}
+
+/// The line the hang watch prints after secs seconds.
+pub fn hang_note(secs: i64) -> String {
+    format!("\n[STILL RUNNING after {}s] the harness is waiting in {}; if it never ends, press Ctrl+C and give the chat this line, which names where the run stopped\n", secs, hang_where())
+}
+
 /// At a terminal, a run still going after LLM_HARNESS_HANG_NOTE seconds (default 60, 0 off) says once on the console where it is waiting, so a stuck run can be told from a slow one and reported; None elsewhere.
 pub fn start_hang_watch(after: Option<i64>) -> Option<HangWatch> {
     // Comment (decision): the owner asked whether a run that stood still after its footer was a harness bug (2026-12-19); nothing on screen said where it waited, so neither the user nor the chat could tell
@@ -256,9 +296,8 @@ pub fn start_hang_watch(after: Option<i64>) -> Option<HangWatch> {
         if flag.load(Ordering::SeqCst) {
             return;
         }
-        // Comment (workaround): Rust cannot read another thread's stack, so the place is always Python's own fallback, 'an unknown place'
         let mut e = std::io::stderr();
-        let _ = write!(e, "\n[STILL RUNNING after {}s] the harness is waiting in an unknown place; if it never ends, press Ctrl+C and give the chat this line, which names where the run stopped\n", secs);
+        let _ = write!(e, "{}", hang_note(secs));
         let _ = e.flush();
     });
     Some(HangWatch { stop })
@@ -292,6 +331,25 @@ pub fn _iso_time(s: Option<&str>) -> i64 {
 
 pub const CI_PENDING: [&str; 5] = ["queued", "in_progress", "waiting", "requested", "pending"];
 pub const CI_BAD: [&str; 6] = ["failure", "cancelled", "timed_out", "action_required", "startup_failure", "error"];
+
+#[cfg(test)]
+mod hang_place_tests {
+    use super::*;
+
+    #[test]
+    fn the_hang_note_names_the_step_that_is_running() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(hang_note(5).contains("waiting in the harness's own code, between steps"));
+        {
+            let _a = hang_place("the footer");
+            let _b = hang_place("git status --porcelain\nsecond line");
+            let n = hang_note(60);
+            assert!(n.starts_with("\n[STILL RUNNING after 60s] the harness is waiting in the footer > git status --porcelain;"), "{n}");
+        }
+        let _c = hang_place("@RUN sleep 100");
+        assert!(hang_note(1).contains("waiting in @RUN sleep 100;"));
+    }
+}
 
 #[cfg(test)]
 mod tests {
