@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): a project on an SSHFS or other network drive no longer holds every prompt back with "Access is denied (making the folder .git\llm_harness)": a folder that is already there counts as made, whatever the drive answers
 - fix(engine): a save Windows refuses for a moment is tried again for up to a second, then written straight to its file, instead of holding the prompt back at once; one that still fails names the file or folder
 - fix(desk): a waiting prompt's title names what its script does (merges a branch, hands files over, sends a message, or the directive itself) and says "reads only" only when nothing else is in it
 - docs(rules): a leader runs the whole approved team at full pace and never pauses a worker to save usage; the knowledge library also takes a cause that fell steeply even once
