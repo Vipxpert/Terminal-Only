@@ -5,6 +5,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- refactor(rust): the code only the native runner used is gone, the `harness-fs` crate among it, and with it an unused sandbox runner that gave the network to any command that merely began with a dependency install; the sandbox chats use gives it only to an install that is the whole command
 - feat(desk): a request queued behind a running one already shows, greyed out, the keys it will ask for and what each does, in the desk tab and on the page
 - refactor(cli): one runner: a script piped into `llm_harness` without `--engine` and the menu's "Paste a script" run on the engine that chats use; the separate native runner, `--native` and `--parse-check` are gone
 - feat(scopes): a chat whose uncommitted changes block another chat's edit or commit is told, and the blocked chat hears when the file is free
