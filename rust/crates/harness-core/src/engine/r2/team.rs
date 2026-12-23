@@ -397,20 +397,21 @@ pub fn proposal_outdated(prop: &Value, candidates: &[Value], holders: &[(String,
     for m in vget(prop, "members").as_array().cloned().unwrap_or_default() {
         let name = vtext(vget(&m, "name"));
         let own = if vtext(vget(&m, "mode")) != "reuse" { String::new() } else if vtext(vget(&m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(&m, "reuse_session")) };
-        if !own.is_empty() {
+        // Comment (invariant): leader PM-244: a reused chat is judged only against the proposal's own snapshot of chats: one that was not in it then, or a proposal without one, blocks nothing, and only a change since the proposal counts (a chat proposed while active in the last half hour stays as proposed)
+        if let Some(t) = find(&then, &own).filter(|_| !own.is_empty()) {
             match find(candidates, &own) {
                 None => why.push(format!("{own} is gone")),
-                Some(c) if c["usable"] == false => why.push(format!("{own} can no longer be woken")),
+                Some(c) if c["usable"] == false && t["usable"] != false => why.push(format!("{own} can no longer be woken")),
                 Some(c) => {
-                    // Comment (invariant): only a change since the proposal counts: a chat proposed while it was active in the last half hour stays as the leader proposed it
-                    if let Some(b) = c["busy"].as_str().filter(|b| find(&then, &own).map_or(true, |t| t["busy"].as_str() != Some(*b))) {
+                    if let Some(b) = c["busy"].as_str().filter(|b| t["busy"].as_str() != Some(*b)) {
                         why.push(format!("{own} is busy now: {b}"));
                     }
                 }
             }
         }
         let paths = strs(vget(&m, "paths"));
-        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own) {
+        // Comment (invariant): a member's own session (a worker already open under its name, as a grown team re-proposes it) holds its own files
+        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own && *s != name) {
             if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
                 why.push(format!("{f} of {name} is held by {s}"));
             }
@@ -970,7 +971,11 @@ mod tests {
         let held = vec![("infra".to_string(), vec!["src/".to_string()])];
         assert_eq!(proposal_outdated(&prop, &same, &held).unwrap(), "src/x.rs of w1 is held by infra");
         let unsnapped = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md")]});
-        assert!(proposal_outdated(&unsnapped, &same, &[]).is_some(), "with no snapshot, any busy reason counts");
+        assert_eq!(proposal_outdated(&unsnapped, &[], &[]), None, "a proposal without a snapshot blocks nothing for its reused chats");
+        let unknown = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md")], "candidates": [c("other", Value::Null, true)]});
+        assert_eq!(proposal_outdated(&unknown, &[], &[]), None, "a chat that was not known when it was proposed is not gone");
+        let mine = vec![("w1".to_string(), vec!["src/x.rs".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &mine), None, "a member's own open session holds its own files");
     }
 
     #[test]
