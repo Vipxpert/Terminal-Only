@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): c and p in `--trust review` give trust back right after the merge and the push; the install then runs on its own, from a copy of exactly the kept commit, so nothing edited meanwhile gets in, and two installs never run at once; a worker's script waits while its leader's work is being reviewed instead of reporting itself blocked
+- fix(install): keeping work that changed only Rust code or the web page installs it; before, nothing was installed and nothing said so
+
 - feat(groups): `@GROUP` lets chats that share a topic, also in other worktrees, form a group: `tell` all, `ask` one question and get one answer (from the member that holds the files named, else the representative; the others get a copy that wakes nobody), or `poll` everyone; only the user pins the representative, adds or removes another chat, or deletes a group, in the desk tab or on the web page
 - fix(desk): a chat's script sent while `--trust review` keeps its work waits for the review to end, however long, instead of asking the user; one that only reads does not wait; a request behind a running command says QUEUED and notifies only once the user can answer it
 

@@ -8,7 +8,7 @@
     └── /crates
         ├── /harness-core
             ├── Cargo.toml (Manifest for harness-core crate (script parser, state models, hunk engine).)
-            └── /src
+            ├── /src
                 ├── lib.rs (Crate root exporting VERSION, script, state, hunk, session, and storage modules.)
                 ├── storage.rs (the one place that names a project's memory folder, tells ours from another tool's and moves .llm_harness to .terminal-only; the move is off until every part asks it)
                     ├── Moved() (L18-L25)
@@ -208,14 +208,25 @@
                             ├── install_blocked() (L173-L192)
                             ├── install_refusal() (L195-L198)
                             ├── install_source() (L201-L207)
+                            ├── copy_dir() (L213-L215)
+                            ├── copy_from() (L218-L220)
                             ├── installed_from_path() (L210-L212)
                             ├── src_git() (L214-L219)
                             ├── install_record() (L223-L250)
                             ├── install_same_source() (L254-L261)
                             ├── install_run() (L210-L227)
+                            ├── install_run_with() (L283-L300)
                             ├── self_command() (L231-L236)
                             ├── update_install() (L239-L262)
                             ├── worktree_ahead() (L265-L271)
+                            ├── install_later() (L350-L352)
+                            ├── install_missing() (L356-L362)
+                            ├── -> InstallTurn (L365-L365)
+                            ├── Drop() (L367-L371)
+                                └── drop() (L368-L370)
+                            ├── install_turn() (L373-L399)
+                            ├── kept_copy() (L403-L431)
+                            ├── install_kept() (L435-L467)
                             ├── install_after_keep() (L274-L305)
                             ├── install_cmd() (L307-L309)
                             ├── push_after_keep() (L316-L338)
@@ -225,6 +236,7 @@
                             ├── expand_home() (L405-L407)
                             ├── flush_out() (L410-L413)
                             └── tests() (L416-L439)
+                                ├── kept_copy_holds_the_commit_and_no_later_edit() (L624-L662)
                                 └── install_bits() (L420-L438)
                         └── mod.rs
                             ├── stubs() (L21-L21)
@@ -1509,6 +1521,15 @@
                         ├── suite_ports_sessions() (L19-L19)
                         ├── suite_ports_skills() (L21-L21)
                         └── run_engine() (L32-L42)
+            └── /tests
+                └── keep_installs_later.rs
+                    ├── -> Case (L12-L16)
+                    ├── Case() (L18-L44)
+                        ├── engine() (L19-L30)
+                        ├── script() (L32-L38)
+                        └── git() (L40-L43)
+                    ├── read() (L46-L48)
+                    └── trust_is_back_while_the_kept_commit_installs() (L51-L96)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src
