@@ -170,7 +170,7 @@ var API=window.__HARNESS_API__||null;
 var LIVE=!!(API&&API.live&&API.token);
 var STATIC_DATA=Array.isArray(window.homeData)?window.homeData:[];
 var PROJECTS=[],ACTIVE_WS='',ACTIVE_IDX=0,STATE=null,LAST_FETCH=0;
-var VIEW='projects',LAYOUT='horizontal',Q='',XQ=false,SEL_F=[],XF=false,PEEK='';
+var VIEW='projects',LAYOUT='horizontal',Q='',XQ=false,SEL_F=[],XF=false;
 var LAY_PRESET={},FRONT='',POS={},CUSTOM={},MSG_POS={},MSG_CUSTOM={},NODE_CONS={},CON_LOGS={},SEL='',SEL_MSG='',SEL_REPLY='',DRAWER_MODE='',EDIT_NOTE='',SEL_TEAM_IDX=-1,SHOW_MSGS=true,FILT_COL=false,HEAD_COL=false,HIDE=false,OPEN_DD='';
 var TF={q:{v:'',x:false},job:{v:[],x:false},duty:{v:[],x:false},role:{v:[],x:false},lens:{v:[],x:false},work:{v:[],x:false}};
 var ZOOM=1,PAN_X=0,PAN_Y=0,DRAG_ACT=null,DRAG_RAF=0,DKEY='',TKEY='',FKEY='',LAST_POLL_ERR='';
@@ -279,7 +279,8 @@ function renderHome(){
  var waits=[];PROJECTS.forEach(function(p,pi){(p.waiting||[]).forEach(function(w){waits.push({p:p,pi:pi,w:w});});});
  document.getElementById('pinnedWait').innerHTML=waits.length?waits.map(function(a){return '<button class="r-item" type="button" data-act="wait-open" data-idx="'+a.pi+'" data-sess="'+esc(a.w.session)+'"><i class="dot waiting"></i><span style="overflow:hidden;text-overflow:ellipsis">'+esc(a.w.session)+' ('+esc(a.p.project)+')</span></button>';}).join(''):'<div class="zone-empty">Nothing waiting</div>';
  var wHost=document.getElementById('wait');
- wHost.innerHTML=waits.length?'<h2><span class="ms" style="font-size:16px">hourglass_top</span>Waiting on you <span class="n">'+waits.length+'</span><span class="ws-line"></span></h2><div class="wait-box">'+waits.map(function(a){var w=a.w,p=a.p,dis=ANSWERED[w.id]?' disabled':LIVE?'':' disabled title="Launch --ui for live actions"',isPeek=PEEK===w.id,isRev=String(w.command||'').indexOf('--trust review')===0,firstLine=String(w.command||'').split('\n')[0],scHtml=String(w.command||'').split('\n').map(function(l){var c=l[0]==='+'?'add':l[0]==='-'?'del':l[0]==='@'?'dir':'';return c?'<span class="'+c+'">'+esc(l)+'</span>':esc(l);}).join('\n');return '<div class="w-item'+(isPeek?' peek':'')+(ANSWERED[w.id]?' done':'')+'" data-wid="'+esc(w.id)+'"><div class="w-row"><i class="dot waiting"></i><b>'+esc(w.session)+'</b><span class="proj">'+esc(p.project)+'</span><span class="what">'+esc(ANSWERED[w.id]||firstLine)+'</span><span class="age">'+agoMs(w.created_ms||Date.now())+'</span><div class="w-act">'+(isRev?'<button type="button" class="btn pri" data-act="go" data-view="trust">Review &rarr;</button>':'<button type="button" class="btn ok" data-act="wait-approve" data-ws="'+esc(p.workspace)+'" data-id="'+esc(w.id)+'"'+dis+'>Approve <kbd>y</kbd></button>')+'<button type="button" class="btn no" data-act="wait-deny" data-ws="'+esc(p.workspace)+'" data-id="'+esc(w.id)+'"'+dis+'>Deny <kbd>n</kbd></button><button type="button" class="btn" data-act="wait-peek" data-id="'+esc(w.id)+'">Console</button><button type="button" class="btn" data-act="wait-open" data-idx="'+a.pi+'" data-sess="'+esc(w.session)+'">Open &rarr;</button></div></div><div class="w-con"><div class="w-con-in"><div class="con"><div class="con-h"><b>'+esc(w.session)+'</b><span>'+esc(w.is_script?'script':'command')+' &middot; '+esc(w.id)+'</span></div><pre>'+scHtml+'\n<span class="pr">Run on workspace? [y/n] <i class="cur"></i></span></pre></div></div></div></div>';}).join('')+'</div>':'';
+ // Comment (decision): owner: what waits for an answer is answered in the session tree only; the Projects page shows how many wait, and that leads to the card
+ wHost.innerHTML=waits.length?'<button type="button" class="btn" data-act="wait-open" data-idx="'+waits[0].pi+'" data-sess="'+esc(waits[0].w.session)+'"><span class="ms" style="font-size:15px">hourglass_top</span>'+waits.length+' waiting for you: show next &rarr;</button>':'';
  document.title=(waits.length?'('+waits.length+') ':'')+(STATE?STATE.project+' - ':'')+'Terminal Only';
  var filtered=PROJECTS.filter(function(p){
   var t=Q.trim().toLowerCase();
@@ -483,7 +484,10 @@ function drawCard(el,n){
 function chWaitCount(){return ((STATE&&STATE.sessions)||[]).reduce(function(a,s){return a+chRows(s.name).filter(rowFree).length;},0);}
 function showNextWait(){
  var l=((STATE&&STATE.sessions)||[]).map(function(s){return s.name;}).filter(function(k){return chRows(k).some(rowFree);}),id=l[(l.indexOf(CH_FOUND)+1)%l.length];
- if(!id)return;CH_FOUND=id;renderTree(false);
+ if(id)showCard(id);
+}
+function showCard(id){
+ CH_FOUND=id;renderTree(false);
  var vp=document.getElementById('treeVp'),el=document.querySelector('.t-node[data-id="'+cssQ(id)+'"]');if(!vp||!el)return;
  PAN_X=Math.round(vp.clientWidth/2-(el.offsetLeft+el.offsetWidth/2)*ZOOM);PAN_Y=Math.round(vp.clientHeight/2-(el.offsetTop+el.offsetHeight/2)*ZOOM);applyTransform();
 }
@@ -1839,13 +1843,7 @@ document.addEventListener('click',function(e){
  else if(act==='toast-close')document.getElementById('toast').classList.remove('show');
  else if(act==='proj-filter'){var k=el.getAttribute('data-k'),i=SEL_F.indexOf(k);if(i<0)SEL_F.push(k);else SEL_F.splice(i,1);renderHome();}
  else if(act==='proj-open'){selectProject(+el.getAttribute('data-idx')||0);go('sessions');}
- else if(act==='wait-peek'){var id=el.getAttribute('data-id');PEEK=PEEK===id?'':id;renderHome();}
- else if(act==='wait-open'){var wi=el.getAttribute('data-idx');if(wi!==null&&wi!=='')selectProject(+wi);var sn=el.getAttribute('data-sess');if(sn){NODE_CONS[sn]=true;SEL=sn;DRAWER_MODE='node';DKEY='';}go('sessions');}
- else if(act==='wait-approve'||act==='wait-deny'){
-  var id=el.getAttribute('data-id'),wWs=el.getAttribute('data-ws')||'',wItem=null;
-  PROJECTS.forEach(function(p){if(!wWs||p.workspace===wWs)(p.waiting||[]).forEach(function(x){if(x.id===id)wItem=x;});});
-  if(wItem)deskAnswer(wItem.session,id,act==='wait-approve'?'y':'n',wWs);
- }
+ else if(act==='wait-open'){var wi=el.getAttribute('data-idx');if(wi!==null&&wi!=='')selectProject(+wi);var sn=el.getAttribute('data-sess');go('sessions');if(sn)requestAnimationFrame(function(){requestAnimationFrame(function(){showCard(sn);});});}
  else if(act==='layout'){LAYOUT=el.getAttribute('data-lay');Array.prototype.forEach.call(document.querySelectorAll('#layoutSeg button[data-lay]'),function(b){b.classList.toggle('on',b.getAttribute('data-lay')===LAYOUT);});LAY_PRESET[LAYOUT]=true;CUSTOM={};MSG_CUSTOM={};MSG_POS={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='layout-reset'){LAY_PRESET[LAYOUT]=true;CUSTOM={};MSG_CUSTOM={};MSG_POS={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='layout-restore'){var svR=STATE&&STATE.page_layout&&STATE.page_layout[LAYOUT];if(!svR||!Object.keys(svR).length){showToast('No hand-placed '+LAYOUT+' layout is kept yet');return;}LAY_PRESET[LAYOUT]=false;CUSTOM={};TKEY='';renderTree(true);fitViewport();}
@@ -1962,10 +1960,6 @@ document.addEventListener('keydown',function(e){
  else if(e.key==='Enter'&&e.target&&e.target.classList&&e.target.classList.contains('n-con-in')){e.preventDefault();var line=e.target.value;e.target.value='';runCon(e.target.getAttribute('data-sess'),line);}
  else if(e.key==='Escape'){if(OPEN_DD){OPEN_DD='';FKEY='';buildTreeFilters();}closeCmd();if(document.activeElement)document.activeElement.blur();}
  else if(e.key==='/'&&!isTyping()){e.preventDefault();var f=document.getElementById(VIEW==='sessions'?'fq':'pq');if(f)f.focus();}
- else if((e.key==='y'||e.key==='n')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isTyping()&&canWrite()){
-  var ws=(STATE&&STATE.waiting)||[],target=PEEK?ws.find(function(w){return w.id===PEEK;}):(ws.length===1?ws[0]:null);
-  if(target&&String(target.command||'').indexOf('--trust review')!==0){var btn=document.querySelector('[data-act="wait-'+(e.key==='y'?'approve':'deny')+'"][data-id="'+cssQ(target.id)+'"]');if(btn&&!btn.disabled){e.preventDefault();btn.click();}}
- }
  else if(e.target&&e.target.id==='replyIn'&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'){var sb=document.getElementById('sendBtn');if(sb&&!sb.disabled)sb.click();}
  else if(e.target&&e.target.id==='noteIn'&&e.key==='Enter'){e.preventDefault();var nb=document.querySelector('[data-act="note-add"]');if(nb&&!nb.disabled)nb.click();}
 });

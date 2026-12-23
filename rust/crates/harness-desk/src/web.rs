@@ -2759,6 +2759,15 @@ mod spa_source_tests {
         assert!(spa_fn("askHolds").contains("r.head.id===a.id") && spa_fn("renderTree").contains("if(CH_ASK&&!askHolds(CH_ASK))askDlg().close();"));
         assert!(spa_fn("conTarget").contains("l.length===1?l[0]:null"));
     }
+
+    #[test]
+    fn the_projects_page_shows_only_a_count_that_leads_to_the_card() {
+        let home = spa_fn("renderHome");
+        assert!(!home.contains("wait-approve") && !home.contains("Waiting on you"), "no approval list on the Projects page");
+        assert!(home.contains(" waiting for you: show next") && home.contains("data-act=\"wait-open\""));
+        assert!(!EMBEDDED_SPA.contains("act==='wait-approve'") && !EMBEDDED_SPA.contains("PEEK"));
+        assert!(EMBEDDED_SPA.contains("showCard(sn)") && spa_fn("showCard").contains("CH_FOUND=id") && spa_fn("showNextWait").contains("showCard(id)"));
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -5639,7 +5648,7 @@ mod tests {
         assert!(r3.contains("X-Frame-Options: DENY"), "missing X-Frame-Options header");
         assert!(r3.contains("Referrer-Policy: no-referrer"), "missing Referrer-Policy header");
         assert!(r3.contains("Set-Cookie: harness_token=test-secret-token; HttpOnly; SameSite=Strict; Path=/"), "missing reload cookie");
-        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"wait-approve\""), "missing live SPA markers");
+        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"ch-key\""), "missing live SPA markers");
 
         let r4 = send_raw(
             port,
