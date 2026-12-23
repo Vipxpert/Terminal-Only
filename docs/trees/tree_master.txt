@@ -2594,6 +2594,7 @@
             ├── draw() (L53-L57)
             ├── edges() (L49-L52)
             ├── end() (L87-L91)
+            ├── arrive() (L121-L121)
             ├── act() (L92-L96)
             ├── confirmFirst() (L98-L104)
             ├── start() (L80-L80)
