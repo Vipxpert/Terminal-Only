@@ -2588,6 +2588,7 @@
             ├── view() (L78-L78)
             ├── save() (L79-L79)
             ├── show() (L80-L80)
+            ├── turn() (L81-L81)
             ├── keepHeights() (L81-L81)
             ├── resize() (L82-L85)
             ├── draw() (L53-L57)
