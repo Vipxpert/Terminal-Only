@@ -304,6 +304,37 @@ pub fn desk_is_review(item: &Value) -> bool {
     a.len() >= 2 && a[0] == "--trust" && a[1] == "review"
 }
 
+/// How long after its last change an uncommitted edit counts as a chat's work in progress.
+const EDIT_FRESH_S: f64 = 900.0;
+
+/// The files that make a keep of this folder's review be refused now, in words: changed and not committed, though the reviewed commits touch them too. None once nothing stands in the way, or the edits are too old for a chat still at work.
+// Comment (decision): owner 2026-12-23: a p was taken and then refused because the chat had begun its next edit; the same condition as checkpoint_act's refusal now keeps the review queued until the chat commits. Edits older than EDIT_FRESH_S let it wait for the user again, since a chat that stopped halfway would otherwise leave them no way to press d
+pub fn review_held(ws: &str, t: f64) -> Option<String> {
+    let trust = load_json(Path::new(&trust_path()), json!({}));
+    let cp = vget(vget(&trust, &norm_real_path(ws)), "checkpoint").clone();
+    let (base, br) = (vtext(vget(&cp, "base_branch")), vtext(vget(&cp, "branch")));
+    if base.is_empty() || br.is_empty() {
+        return None;
+    }
+    let names = |args: &[&str]| -> Vec<String> {
+        let (rc, out, _) = run_git(&[&["-C", ws, "diff", "--name-only", "--relative"], args].concat());
+        if rc == 0 { out.lines().map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect() } else { vec![] }
+    };
+    let notes = format!("{}/", g(&WORKSPACE_NOTES_DIR));
+    let edited: Vec<String> = names(&["HEAD"]).into_iter().filter(|f| !f.starts_with(&notes)).collect();
+    if edited.is_empty() {
+        return None;
+    }
+    let touched = names(&[&format!("{base}...{br}")]);
+    let hit: Vec<&String> = edited.iter().filter(|f| touched.contains(f)).collect();
+    let fresh = |f: &str| std::fs::metadata(Path::new(ws).join(f)).and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|m| t - m.as_secs_f64() < EDIT_FRESH_S);
+    if !hit.iter().any(|f| fresh(f)) {
+        return None;
+    }
+    let first = hit[0].rsplit('/').next().unwrap_or("");
+    Some(format!("the chat's unfinished edits to {first}{}", if hit.len() > 1 { format!(" and {} more", hit.len() - 1) } else { String::new() }))
+}
+
 static S_MERGE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@GIT_MERGE[ \t]+(\S+)"));
 
 /// Whether a request merges a branch whose work waits for its answer in one of these reviews.

@@ -191,6 +191,36 @@ pub struct DeskCache {
     pub prefs_guide: bool,
     pub focus_mt: Option<Option<f64>>,
     pub focus_on: bool,
+    /// Per folder: when it was last asked what holds its review back, and the answer.
+    pub held: Arc<Mutex<HashMap<String, (f64, Option<String>)>>>,
+}
+
+/// What holds this folder's review back, asked of git every three seconds at most; after the first time a tab's screen asks in the background, so its keys never wait for git.
+fn held_now(cache: &DeskCache, ws: &str) -> Option<String> {
+    let known = cache.held.lock().ok().and_then(|h| h.get(ws).cloned());
+    match known {
+        Some((at, was)) if now() - at < 3.0 => was,
+        Some((_, was)) if cache.async_review => {
+            let (held, ws) = (cache.held.clone(), ws.to_string());
+            if let Ok(mut h) = held.lock() {
+                h.insert(ws.clone(), (now(), was.clone()));
+            }
+            std::thread::spawn(move || {
+                let v = crate::engine::r2::deskreview::review_held(&ws, now());
+                if let Ok(mut h) = held.lock() {
+                    h.insert(ws, (now(), v));
+                }
+            });
+            was
+        }
+        _ => {
+            let v = crate::engine::r2::deskreview::review_held(ws, now());
+            if let Ok(mut h) = cache.held.lock() {
+                h.insert(ws.to_string(), (now(), v.clone()));
+            }
+            v
+        }
+    }
 }
 
 fn mtime(p: &str) -> Option<f64> {
@@ -351,6 +381,10 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
             let behind = match &busy {
                 Some(b) => b.clone(),
                 None if crate::engine::r2::deskreview::merge_behind_review(&item, &reviews) => "the --trust review above, answer that one first".to_string(),
+                None if desk_is_review(&item) => match held_now(cache, &(if truthy(vget(&item, "ws")) { py_str(vget(&item, "ws")) } else { ws.to_string() })) {
+                    Some(h) => format!("{h}, which it commits first, nothing for you to do yet"),
+                    None => continue,
+                },
                 None => continue,
             };
             (e.waiting, e.queued) = (false, true);

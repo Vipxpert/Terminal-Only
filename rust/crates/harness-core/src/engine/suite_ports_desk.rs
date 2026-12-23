@@ -1566,6 +1566,38 @@ fn desk_tui_suite() {
     assert!(said.as_ref().is_err_and(|e| e.contains("answer that one first")), "the page's y is refused too: {said:?}");
     save_json(Path::new(&desk_result_path(&rv)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
     assert!(of(&mg).waiting, "once the review is answered the merge waits for the user");
+
+    // A review whose files the chat is editing again is queued until they are committed; other files, and edits left behind long ago, do not hold it
+    use crate::engine::r2::deskreview::review_held;
+    let repo = format!("{ws_s}/held_repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").args(["-C", &repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).output().unwrap().status.success(), "git {args:?}");
+    let put = |f: &str, t: &str| std::fs::write(format!("{repo}/{f}"), t).unwrap();
+    git(&["init", "-q", "-b", "feat-y"]);
+    put("a.txt", "1\n");
+    put("b.txt", "1\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    git(&["switch", "-qc", "trust/feat-y-1"]);
+    put("a.txt", "2\n");
+    git(&["commit", "-qam", "two"]);
+    trust[norm_real_path(&repo)] = json!({"checkpoint": {"base_branch": "feat-y", "branch": "trust/feat-y-1"}});
+    save_json(Path::new(&trust_path()), &trust).unwrap();
+    assert_eq!(review_held(&repo, now()), None);
+    put("b.txt", "2\n");
+    assert_eq!(review_held(&repo, now()), None, "a file the reviewed commits do not touch is left as it is by a keep");
+    put("a.txt", "3\n");
+    assert!(review_held(&repo, now()).is_some_and(|h| h.contains("a.txt")) && review_held(&repo, now() + 3600.0).is_none());
+    let mut hv = desk_queue("s12", "@SESSION s12 | placeholder", &repo);
+    hv["script"] = Value::Null;
+    hv["argv"] = json!(["--trust", "review"]);
+    save_json(Path::new(&desk_item_path(&hv)), &hv).unwrap();
+    let hof = || desk_entries("s12", &repo, &mut DeskCache::default()).into_iter().next().unwrap();
+    assert!(hof().queued && plain(&hof().title).contains("unfinished edits to a.txt"), "{}", hof().title);
+    let said = crate::engine::r2::deskweb::desk_web_answer("s12", hv["id"].as_str().unwrap(), "p");
+    assert!(said.as_ref().is_err_and(|e| e.contains("a.txt")), "the page's p is refused with the reason: {said:?}");
+    git(&["commit", "-qam", "three"]);
+    assert!(hof().waiting, "once the chat committed, the review waits for the user");
     save_json(Path::new(&trust_path()), &had).unwrap();
 
     let prev_sig = lay9.as_ref().unwrap().0;
