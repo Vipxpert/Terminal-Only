@@ -247,6 +247,25 @@ fn file_branch_parts(rel: &str, trees: &[Vec<String>], is_dir: impl Fn(&str) -> 
     (anchors, heads)
 }
 
+#[cfg(test)]
+mod stage_rename_tests {
+    use super::*;
+
+    // Comment (decision): PM-201 (2026-12-23): a renamed '# Stage' in a file whose stages its tree node lists must give a reminder with both names, as harness.py does; this pins the branch lookup and the check for each name on the real code
+    #[test]
+    fn a_renamed_stage_the_tree_tracks_is_reported_both_ways() {
+        let tree = "# /llm_harness/docs/trees/tree_master.txt\n/llm_harness (fixture)\n\u{2514}\u{2500}\u{2500} a.py (Module)\n    \u{251c}\u{2500}\u{2500} # Stage: Alpha (L2-L2)\n    \u{2514}\u{2500}\u{2500} run() (runs)\n";
+        let trees = vec![lines_of(tree)];
+        let before = structure_sig("# /llm_harness/a.py\n# Stage: Alpha\ndef run():\n    pass\n");
+        let after = structure_sig("# /llm_harness/a.py\n# Stage: Beta\ndef run():\n    pass\n");
+        let branch = file_branch_parts("a.py", &trees, |_| false);
+        assert!(before.contains("# Stage: Alpha") && after.contains("# Stage: Beta"), "{before:?} {after:?}");
+        assert!(branch_documented("# Stage: Alpha", &branch), "the old stage is the tree's: {branch:?}");
+        assert!(!branch_documented("# Stage: Beta", &branch), "the new one is not yet");
+        assert!(branch_documented("run", &branch));
+    }
+}
+
 fn branch_documented(sym: &str, branch: &(Vec<String>, Vec<String>)) -> bool {
     let (anchors, heads) = branch;
     if ANCHOR_RE.is_match(sym) {
