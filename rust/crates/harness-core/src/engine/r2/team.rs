@@ -380,6 +380,123 @@ pub fn member_facts(member: &Value, rec: &mut Value) {
     }
 }
 
+/// Sessions that hold files now, over every checkout of the project: (session, its scope entries).
+pub fn file_holders() -> Vec<(String, Vec<String>)> {
+    let mut regs = vec![load_json(Path::new(&super::sessions::sessions_path()), json!({}))];
+    regs.extend(crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(_, state)| load_json(Path::new(&join(&[&state, "sessions.json"])), json!({}))));
+    regs.iter().filter_map(Value::as_object).flatten().map(|(n, r)| (n.clone(), strs(vget(vget(r, "scope"), "paths")))).filter(|(_, p)| !p.is_empty()).collect()
+}
+
+/// Why an open proposal can no longer be approved as it stands, or None: a reused member is gone or busy since it was proposed, or a session other than its leader and the member holds a member's files.
+// Comment (decision): owner N046 / leader PM-233: an outdated proposal takes no approval anywhere and is proposed again; whether its work is already on main stays the leader's call, so it is not checked here
+pub fn proposal_outdated(prop: &Value, candidates: &[Value], holders: &[(String, Vec<String>)]) -> Option<String> {
+    let leader = vtext(vget(prop, "leader"));
+    let then = vget(prop, "candidates").as_array().cloned().unwrap_or_default();
+    let find = |list: &[Value], n: &str| list.iter().find(|c| vtext(&c["session"]) == n || strs(&c["also"]).iter().any(|a| a == n)).cloned();
+    let mut why = Vec::new();
+    for m in vget(prop, "members").as_array().cloned().unwrap_or_default() {
+        let name = vtext(vget(&m, "name"));
+        let own = if vtext(vget(&m, "mode")) != "reuse" { String::new() } else if vtext(vget(&m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(&m, "reuse_session")) };
+        // Comment (invariant): leader PM-244: a reused chat is judged only against the proposal's own snapshot of chats: one that was not in it then, or a proposal without one, blocks nothing, and only a change since the proposal counts (a chat proposed while active in the last half hour stays as proposed)
+        if let Some(t) = find(&then, &own).filter(|_| !own.is_empty()) {
+            match find(candidates, &own) {
+                None => why.push(format!("{own} is gone")),
+                Some(c) if c["usable"] == false && t["usable"] != false => why.push(format!("{own} can no longer be woken")),
+                Some(c) => {
+                    if let Some(b) = c["busy"].as_str().filter(|b| t["busy"].as_str() != Some(*b)) {
+                        why.push(format!("{own} is busy now: {b}"));
+                    }
+                }
+            }
+        }
+        let paths = strs(vget(&m, "paths"));
+        // Comment (invariant): a member's own session (a worker already open under its name, as a grown team re-proposes it) holds its own files
+        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own && *s != name) {
+            if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
+                why.push(format!("{f} of {name} is held by {s}"));
+            }
+        }
+    }
+    if why.is_empty() { None } else { Some(why.join("; ")) }
+}
+
+/// The open proposals of a team record, newest first, each with its id and `outdated` (why it can no longer be approved, or null); the chat snapshot taken at proposing stays out.
+fn open_in(rec: &Value, outdated: &dyn Fn(&Value) -> Option<String>) -> Vec<Value> {
+    let at = |p: &Value| if py_float(vget(p, "updated_at")) > 0.0 { py_float(vget(p, "updated_at")) } else { py_float(vget(p, "created_at")) };
+    let mut out: Vec<Value> = vget(rec, "proposals").as_object().into_iter().flatten()
+        .filter(|(_, p)| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .map(|(id, p)| {
+            let mut v = p.clone();
+            v["id"] = json!(id);
+            v["outdated"] = json!(outdated(p));
+            if let Some(o) = v.as_object_mut() {
+                o.remove("candidates");
+            }
+            v
+        })
+        .collect();
+    out.sort_by(|a, b| at(b).total_cmp(&at(a)));
+    out
+}
+
+/// Every open proposal of the project, newest first, each marked whether it is outdated (--desk-web team, for the web page).
+pub fn open_proposals() -> Vec<Value> {
+    let holders = file_holders();
+    let seen = std::cell::RefCell::new(std::collections::HashMap::<String, Vec<Value>>::new());
+    open_in(&load_team_record(), &|p| {
+        let leader = vtext(vget(p, "leader"));
+        let c = seen.borrow_mut().entry(leader.clone()).or_insert_with(|| super::reuse::reuse_candidates(&leader)).clone();
+        proposal_outdated(p, &c, &holders)
+    })
+}
+
+/// The proposal ids a desk script would approve: its '@TEAM approve <id>' lines.
+fn approves_in(script: &str) -> Vec<String> {
+    script.lines().filter_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        (w.len() == 3 && w[0] == "@TEAM" && w[1].eq_ignore_ascii_case("approve")).then(|| w[2].to_string())
+    }).collect()
+}
+
+/// Cancel every waiting desk request of `leader` that would approve proposal `id`, now that it was answered or withdrawn elsewhere; returns how many.
+// Comment (decision): leader PM-233: an answer in one place (page, desk tab, or the leader's withdraw) clears the proposal in the others at once, so a y in the desk tab never meets a proposal already answered
+pub fn drop_desk_approvals(leader: &str, id: &str) -> usize {
+    let mut n = 0;
+    for mut item in super::deskfeed::desk_items(leader) {
+        if !vget(&item, "_result").is_null() || truthy(vget(&item, "answered")) || !approves_in(&vtext(vget(&item, "script"))).iter().any(|i| i == id) {
+            continue;
+        }
+        if let Some(m) = item.as_object_mut() {
+            m.remove("_result");
+        }
+        // Comment (constraint): desk_act prints for the tab, and the caller's output may be the page's JSON
+        push_capture();
+        let did = super::deskact::desk_act(&item, "n", false, None, None);
+        let _ = pop_capture();
+        n += usize::from(did == "cancelled");
+    }
+    n
+}
+
+/// Mark `me`'s open proposal `id` withdrawn.
+fn withdraw_in(rec: &mut Value, me: &str, id: &str) -> Result<(), String> {
+    let Some(p) = rec.get_mut("proposals").and_then(|o| o.get_mut(id)) else {
+        return Err(format!("no proposal '{id}' found"));
+    };
+    let leader = vtext(vget(p, "leader"));
+    if leader != me {
+        return Err(format!("'{id}' is the proposal of {}, and only its leader withdraws it", if leader.is_empty() { "the web page".to_string() } else { format!("session {leader}") }));
+    }
+    let status = vtext(vget(p, "status"));
+    if status != "proposed" {
+        return Err(format!("'{id}' is {status}, so there is nothing to withdraw"));
+    }
+    p["status"] = json!("withdrawn");
+    p["updated_at"] = json!(now());
+    p["tell_leader"] = json!(false);
+    Ok(())
+}
+
 /// Render a human-readable preview of a team evaluation or proposal (shared by desk UI and manual terminal).
 pub fn format_team_preview(proposal: &Value) -> String {
     let mode = vtext(vget(proposal, "mode"));
@@ -457,6 +574,7 @@ pub enum TeamCmd {
     Drop { id: String, member: String },
     Swap { id: String, member: String, mode: String },
     Approve(String),
+    Withdraw(String),
 }
 
 fn split_paths(raw: &str) -> Vec<String> {
@@ -477,6 +595,7 @@ pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
     match verb.as_str() {
         "show" if !rest.is_empty() => Ok(TeamCmd::Show(rest.to_string())),
         "approve" if !rest.is_empty() => Ok(TeamCmd::Approve(rest.to_string())),
+        "withdraw" if !rest.is_empty() => Ok(TeamCmd::Withdraw(rest.to_string())),
         "eval" if !parts[0].is_empty() => Ok(TeamCmd::Eval {
             request: parts[0].to_string(),
             paths: parts.get(1).map_or_else(Vec::new, |s| split_paths(s)),
@@ -495,7 +614,7 @@ pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
             member: parts[1].to_string(),
             mode: parts[2].to_lowercase(),
         }),
-        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id>]".into()),
+        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id> | withdraw <id>]".into()),
     }
 }
 
@@ -541,7 +660,14 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
             TeamCmd::Show(id) => {
                 let rec = load_team_record();
                 match rec.get("proposals").and_then(|o| o.get(&id)) {
-                    Some(prop) => println!("{}", format_team_preview(prop)),
+                    Some(prop) => {
+                        println!("{}", format_team_preview(prop));
+                        if vtext(vget(prop, "status")) == "proposed" {
+                            if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&vtext(vget(prop, "leader"))), &file_holders()) {
+                                println!("  OUTDATED: {why}. It takes no approval: its leader proposes it again");
+                            }
+                        }
+                    }
                     None => println!("  [TEAM REFUSED] no proposal '{id}' found"),
                 }
             }
@@ -639,6 +765,18 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     Err(e) => println!("  [TEAM REFUSED] {e}"),
                 }
             }
+            TeamCmd::Withdraw(id) => {
+                let _lock = crate::engine::state_lock("team_withdraw")?;
+                let mut rec = load_team_record();
+                match withdraw_in(&mut rec, &me, &id) {
+                    Err(e) => println!("  [TEAM REFUSED] {e}. Nothing changed."),
+                    Ok(()) => {
+                        save_team_record(&rec)?;
+                        let n = drop_desk_approvals(&me, &id);
+                        println!("  [TEAM WITHDRAWN] '{id}' left the web page{}; open none of its members", if n > 0 { format!(" and its {n} waiting approval(s) left the desk tab") } else { String::new() });
+                    }
+                }
+            }
             TeamCmd::Approve(id) => {
                 if super::stubs::agent_mode() {
                     println!("  [TEAM REFUSED] '@TEAM approve {id}' requires user confirmation at the desk tab (@DESK) or manual terminal. Nothing changed.");
@@ -656,6 +794,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] proposal '{id}' is {status}, so there is nothing to approve");
                     continue;
                 }
+                if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&vtext(vget(prop, "leader"))), &file_holders()) {
+                    println!("  [TEAM REFUSED] proposal '{id}' is outdated: {why}. Nothing was approved: its leader proposes it again with '@TEAM propose {id} | <request>'");
+                    continue;
+                }
                 // Comment (invariant): the user's y covers the members they were shown; an edit on the page in between is never approved unseen
                 if !block.is_empty() && block != member_lines(prop) {
                     println!("  [TEAM REFUSED] proposal '{id}' was changed after this approval was shown (its members now stand above), so nothing was approved: send '@TEAM approve {id}' again");
@@ -670,6 +812,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 }
                 let n = approve_team_proposal(prop)?;
                 save_team_record(&rec)?;
+                drop_desk_approvals(&vtext(&rec["proposals"][id.as_str()]["leader"]), &id);
                 println!("  [TEAM APPROVED] '{id}' approved ({n} member(s)): its leader opens each new member with '@SPLIT <name> | <aim> | <files> | <brief> | run <host>' and its @PREFETCH block, a closed worker with '| reopen' in place of the run part, and tells each reused chat by @MESSAGE");
             }
         }
@@ -811,6 +954,52 @@ mod tests {
         assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
         assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
         assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
+    }
+
+    #[test]
+    fn a_proposal_is_outdated_when_a_reused_chat_is_gone_or_busy_since_or_its_files_are_held() {
+        let c = |s: &str, busy: Value, usable: bool| json!({"session": s, "also": [], "busy": busy, "usable": usable});
+        let m = |name: &str, mode: &str, path: &str| json!({"name": name, "mode": mode, "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }, "paths": [path]});
+        let recent = json!("it was active in the last half hour");
+        let prop = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md"), m("w1", "new", "src/x.rs")], "candidates": [c("old", recent.clone(), true)]});
+        let same = vec![c("old", recent.clone(), true)];
+        let own_files = vec![("lead".to_string(), vec!["src/x.rs".to_string()]), ("old".to_string(), vec!["docs/a.md".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &own_files), None, "as proposed, with files held only by its leader and by the member itself");
+        assert!(proposal_outdated(&prop, &[], &[]).unwrap().contains("old is gone"));
+        assert!(proposal_outdated(&prop, &[c("old", Value::Null, false)], &[]).unwrap().contains("old can no longer be woken"));
+        assert!(proposal_outdated(&prop, &[c("old", json!("it waits for another chat"), true)], &[]).unwrap().contains("old is busy now: it waits for another chat"));
+        let held = vec![("infra".to_string(), vec!["src/".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &held).unwrap(), "src/x.rs of w1 is held by infra");
+        let unsnapped = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md")]});
+        assert_eq!(proposal_outdated(&unsnapped, &[], &[]), None, "a proposal without a snapshot blocks nothing for its reused chats");
+        let unknown = json!({"leader": "lead", "members": [m("old", "reuse", "docs/a.md")], "candidates": [c("other", Value::Null, true)]});
+        assert_eq!(proposal_outdated(&unknown, &[], &[]), None, "a chat that was not known when it was proposed is not gone");
+        let mine = vec![("w1".to_string(), vec!["src/x.rs".to_string()])];
+        assert_eq!(proposal_outdated(&prop, &same, &mine), None, "a member's own open session holds its own files");
+    }
+
+    #[test]
+    fn open_proposals_come_newest_first_with_their_mark_and_without_the_snapshot() {
+        let p = |status: &str, at: f64, members: Value| json!({"mode": "team", "status": status, "updated_at": at, "members": members, "candidates": []});
+        let rec = json!({"proposals": {"A": p("proposed", 1.0, json!([{}])), "B": p("proposed", 3.0, json!([{}])), "C": p("approved", 5.0, json!([{}])), "D": p("proposed", 4.0, json!([]))}});
+        let got = open_in(&rec, &|p| if p["updated_at"] == 3.0 { Some("x is gone".into()) } else { None });
+        assert_eq!(got.iter().map(|v| vtext(&v["id"])).collect::<Vec<_>>(), ["B", "A"]);
+        assert_eq!((&got[0]["outdated"], &got[1]["outdated"]), (&json!("x is gone"), &Value::Null));
+        assert!(got.iter().all(|v| v.get("candidates").is_none()));
+    }
+
+    #[test]
+    fn a_desk_request_is_known_by_the_proposal_it_approves_and_only_its_leader_withdraws() {
+        assert_eq!(approves_in("@SESSION a | b\n@TEAM approve T-1\nnew w | worker | claude-code | x | y\n@END_TEAM\n  @TEAM approve T-2"), ["T-1", "T-2"]);
+        assert!(approves_in("@TEAM propose T-1 | r\n@TEAM show T-1").is_empty());
+        assert_eq!(parse_team_cmd("withdraw T-1"), Ok(TeamCmd::Withdraw("T-1".into())));
+        let mut rec = json!({"proposals": {"T": {"leader": "lead", "status": "proposed", "tell_leader": true}, "A": {"leader": "lead", "status": "approved"}, "P": {"leader": "", "status": "proposed"}}});
+        assert!(withdraw_in(&mut rec, "other", "T").unwrap_err().contains("only its leader"));
+        assert!(withdraw_in(&mut rec, "lead", "P").unwrap_err().contains("the web page"));
+        assert!(withdraw_in(&mut rec, "lead", "A").unwrap_err().contains("nothing to withdraw"));
+        assert!(withdraw_in(&mut rec, "lead", "X").unwrap_err().contains("no proposal"));
+        withdraw_in(&mut rec, "lead", "T").unwrap();
+        assert_eq!((&rec["proposals"]["T"]["status"], &rec["proposals"]["T"]["tell_leader"]), (&json!("withdrawn"), &json!(false)));
     }
 
     #[test]

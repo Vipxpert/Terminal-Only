@@ -124,7 +124,7 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
     if desk_spawn_run(&item, choice.as_deref()) { Ok(json!({"state": "started"})) } else { Err("the run could not start".into()) }
 }
 
-/// --desk-web state <session>... | answer <session> <id> <key> | stop <session> <id> | tell <session> <text>: one JSON object for the web page's server.
+/// --desk-web state <session>... | answer <session> <id> <key> | stop <session> <id> | tell <session> <text> | team | team-done <leader> <id>: one JSON object for the web page's server.
 pub fn desk_web_cli(ws: &str, args: &[String]) -> i32 {
     let arg = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
     let err = enter_workspace(Some(ws));
@@ -132,6 +132,8 @@ pub fn desk_web_cli(ws: &str, args: &[String]) -> i32 {
         Err(err)
     } else {
         match (arg(0), arg(1)) {
+            ("team", _) => Ok(json!({"proposals": super::team::open_proposals()})),
+            ("team-done", s) => Ok(json!({"dropped": super::team::drop_desk_approvals(s, arg(2))})),
             (_, "") => Err("no session named".into()),
             ("state", _) => Ok(json!({"desks": args[1..].iter().map(|s| desk_web_state(s, ws)).collect::<Vec<_>>()})),
             ("tell", s) => if tell_chat(s, arg(2)) { Ok(json!({"state": "told"})) } else { Err("nothing to tell".into()) },
