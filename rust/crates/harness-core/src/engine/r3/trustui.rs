@@ -193,7 +193,7 @@ mod tests {
         assert!(trust_run_text(&json!({"sandbox": {"image": "rust:1", "container": "c"}}), true).contains("sandbox container c (image rust:1)"));
         assert_eq!(trust_until_text(&json!({})), "with no end time (until the user switches it off)");
         let d = std::env::temp_dir().join(format!("r3hint-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(d.join("web")).unwrap();
+        crate::storage::make_dirs(d.join("web")).unwrap();
         std::fs::write(d.join("web/package.json"), "{}").unwrap();
         std::fs::write(d.join("App.csproj"), "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>").unwrap();
         let r = d.to_string_lossy().into_owned();

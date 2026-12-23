@@ -122,7 +122,7 @@ pub fn update_guard_cli() -> i32 {
     let mut kept: Vec<String> = Vec::new();
     for f in &files {
         if f.starts_with("knowledge/") && f.ends_with(".txt") && os_path_isfile(f) {
-            let _ = std::fs::create_dir_all(kb_inbox_dir());
+            let _ = crate::storage::make_dirs(kb_inbox_dir());
             let base = os_path_basename(f);
             let dst = os_path_join(&[&kb_inbox_dir(), &format!("{}-kept-{}.txt", &base[..base.len() - 4], stamp)]);
             if let Err(e) = std::fs::copy(f, &dst) {

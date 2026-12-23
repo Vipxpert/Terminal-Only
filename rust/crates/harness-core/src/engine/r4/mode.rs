@@ -40,7 +40,7 @@ pub fn apply_inspect() {
         return;
     }
     let d = os_path_join(&[&user_home(), ".llm_harness", "inspect", &folder_key(&full)]);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::storage::make_dirs(&d);
     crate::engine::r1::consts::gset(&INSPECT_DIR, &d);
     for g in [&HARNESS_DIR, &SHARED_DIR, &WORKSPACE_NOTES_DIR] {
         gset(g, &d);
@@ -74,7 +74,7 @@ pub fn inspect_cli() {
     } else if let Some(o) = reg.as_object_mut() {
         o.remove(&full);
     }
-    let _ = std::fs::create_dir_all(crate::engine::r1::pyos::os_path_dirname(&inspect_registry_path()));
+    let _ = crate::storage::make_dirs(crate::engine::r1::pyos::os_path_dirname(&inspect_registry_path()));
     save_json(&inspect_registry_path(), &reg);
     print(&format!("inspect mode {} for {}: {}", args[0].to_lowercase(), full, if on { "the harness keeps all its state under ~/.llm_harness/inspect and refuses edits, @RUN, git changes and undo there" } else { "the harness writes its usual state in the project again" }));
 }
@@ -227,7 +227,7 @@ fn only_run_state(dir: &Path) -> bool {
 
 /// Copy a folder tree, for a backup that cannot be renamed across drives.
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
+    crate::storage::make_dirs(dst)?;
     for e in std::fs::read_dir(src)?.flatten() {
         let to = dst.join(e.file_name());
         if e.file_type()?.is_dir() {
@@ -292,7 +292,7 @@ fn absorb_run_state(root: &Path, home: &str) -> Result<String, String> {
         for e in rd.flatten() {
             let to = new.join("runs").join(e.file_name());
             if !to.exists() {
-                std::fs::create_dir_all(new.join("runs")).map_err(|x| x.to_string())?;
+                crate::storage::make_dirs(new.join("runs")).map_err(|x| x.to_string())?;
                 std::fs::copy(e.path(), &to).map_err(|x| format!("{} could not be copied ({x})", e.path().display()))?;
                 count += 1;
             }
@@ -308,7 +308,7 @@ fn absorb_run_state(root: &Path, home: &str) -> Result<String, String> {
     if dest.exists() {
         dest = dest.with_file_name(format!("{}-{stamp}-{}", folder_key(&full), std::process::id()));
     }
-    std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+    crate::storage::make_dirs(dest.parent().unwrap()).map_err(|e| e.to_string())?;
     if std::fs::rename(&old, &dest).is_err() {
         copy_tree(&old, &dest).map_err(|e| format!("the backup at {} could not be made ({e})", dest.display()))?;
         std::fs::remove_dir_all(&old).map_err(|e| format!("{OLD_DIR} was backed up at {} but could not be removed ({e})", dest.display()))?;
@@ -326,7 +326,7 @@ fn move_locked(root: &Path, git: bool) -> (bool, Vec<String>) {
     let lock = crate::storage::move_lock_path(root).unwrap_or_else(|| std::path::PathBuf::from(os_path_join(&[&home_dir(), "memory_move.lock"])));
     // Comment (constraint): the lock is never inside the folder being renamed, since Windows refuses to rename a folder with a file open in it; file_lock cannot make the folder its lock is in, and a first run on a machine without it waited 30s and skipped the move
     if let Some(d) = lock.parent() {
-        let _ = std::fs::create_dir_all(d);
+        let _ = crate::storage::make_dirs(d);
     }
     match crate::engine::r2::state::file_lock(&lock.to_string_lossy(), "memory folder move") {
         Ok(_held) => move_memory_folder_in(root, git),
@@ -443,7 +443,7 @@ pub fn apply_clone_role() {
     }
     let full = normcase(&os_path_realpath("."));
     let d = os_path_join(&[&home_dir(), "clones", &folder_key(&full)]);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::storage::make_dirs(&d);
     notes_in(&d);
 }
 
@@ -469,7 +469,7 @@ pub fn role_cli() -> i32 {
         } else {
             reg[full.as_str()] = json!(role);
         }
-        let _ = std::fs::create_dir_all(home_dir());
+        let _ = crate::storage::make_dirs(home_dir());
         save_json(&roles_path(), &reg);
     }
     let what = match role.as_str() {
@@ -508,7 +508,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         std::fs::write(r.join(".llm_harness/state.lock"), "").unwrap();
         std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(git_in(&r, &["ls-files"]).1, ".gitignore\n.terminal-only/git.json");
         assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/*\n.terminal-only/*\n!.llm_harness/git.json\n!.terminal-only/git.json\n");
         assert_eq!(move_memory_folder_in(&r, true), (false, vec![]), "a second run changes nothing");
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         let (moved, lines) = move_memory_folder_in(&r, true);
         assert!(!moved && lines.len() == 1 && lines[0].contains("older install"), "{lines:?}");
@@ -536,7 +536,7 @@ mod tests {
         for round in 0..10 {
             let r = std::env::temp_dir().join(format!("mode_move_race_{round}_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&r);
-            std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+            crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
             std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
             std::fs::write(r.join(".gitignore"), ".llm_harness/\n").unwrap();
             assert_eq!(git_in(&r, &["init", "-q"]).0, 0);
@@ -564,7 +564,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_refused_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
         std::fs::write(r.join(".gitattributes"), ".llm_harness/** text eol=lf\n").unwrap();
@@ -590,7 +590,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_staged_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
         for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "-A"], &["commit", "-qm", "init"]] {
@@ -615,7 +615,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("mode_move_nogit_home_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         let old_home = std::env::var("LLM_HARNESS_HOME").ok();
         #[allow(unused_unsafe)]
@@ -644,14 +644,14 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_follow_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(r.join(".terminal-only")).unwrap();
+        crate::storage::make_dirs(r.join(".terminal-only")).unwrap();
         std::fs::write(r.join(".terminal-only/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         let was = gv(&WORKSPACE_NOTES_DIR);
         notes_in(".llm_harness");
         let followed = follow_moved_folder(&r);
         let (dir, notes) = (gv(&WORKSPACE_NOTES_DIR), gv(&WORKSPACE_NOTES_PATH));
         let again = follow_moved_folder(&r);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         notes_in(".llm_harness");
         let kept = !follow_moved_folder(&r) && gv(&WORKSPACE_NOTES_DIR) == ".llm_harness";
         notes_in(&was);
@@ -679,7 +679,7 @@ mod tests {
         .chain(extra.iter())
         {
             let f = r.join(p);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            crate::storage::make_dirs(f.parent().unwrap()).unwrap();
             std::fs::write(f, t).unwrap();
         }
         r
@@ -727,14 +727,14 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let r = std::env::temp_dir().join(format!("mode_move_hook_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        crate::storage::make_dirs(r.join(".llm_harness")).unwrap();
         std::fs::write(r.join(".llm_harness/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
         std::fs::write(r.join(".gitignore"), ".llm_harness/*\n!.llm_harness/git.json\n").unwrap();
         for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "-A"], &["commit", "-qm", "init"]] {
             assert_eq!(git_in(&r, a).0, 0, "{a:?}");
         }
         let hook = r.join(".git/hooks/pre-commit");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        crate::storage::make_dirs(hook.parent().unwrap()).unwrap();
         std::fs::write(&hook, "#!/bin/sh\necho 'lint says no' >&2\nexit 1\n").unwrap();
         #[cfg(unix)]
         {
@@ -763,12 +763,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let wt = base.join("wt");
         let gd = base.join("main").join(".git").join("worktrees").join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::create_dir_all(&gd).unwrap();
+        crate::storage::make_dirs(&wt).unwrap();
+        crate::storage::make_dirs(&gd).unwrap();
         std::fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/wt\r\n").unwrap();
         std::fs::write(gd.join("commondir"), "../..\n").unwrap();
         let other = base.join("plain");
-        std::fs::create_dir_all(other.join(".git")).unwrap();
+        crate::storage::make_dirs(other.join(".git")).unwrap();
         let dirs = [wt.to_string_lossy().to_string(), other.to_string_lossy().to_string(), base.join("none").to_string_lossy().to_string()];
         let py = format!("import sys, json, re, hashlib, os; sys.path.insert(0, {:?}); import harness as h\nds = json.loads({:?})\nfull = 'C:/x/My Folder (2)/\u{e9}t\u{e9}'\nprint(json.dumps([[h.gitfile_dirs(d) for d in ds], h.is_harness_clone({:?}), h.is_harness_clone(ds[0]), re.sub(r'[^A-Za-z0-9_.-]+', '-', os.path.basename(full))[:30] + '-' + hashlib.sha1(full.encode('utf-8')).hexdigest()[:10]]))", root, json!(dirs).to_string(), root);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };

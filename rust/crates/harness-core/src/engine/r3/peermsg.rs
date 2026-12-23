@@ -257,7 +257,7 @@ mod tests {
         assert!(same_message("the range r3 is finished now", "the range r3 is finished now."));
         assert!(!same_message("r3 done", "blocked on r4"));
         let d = std::env::temp_dir().join(format!("r3pm-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(&d).unwrap();
+        crate::storage::make_dirs(&d).unwrap();
         std::env::set_var("LLM_HARNESS_PEER_DIR", &d);
         let here = std::env::current_dir().unwrap().to_string_lossy().into_owned();
         let doc = json!({"seq": 2, "msgs": [

@@ -82,7 +82,7 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         }
         data["text"] = json!(rest);
         data["at"] = json!(now());
-        std::fs::create_dir_all(os_path_dirname(&path)).unwrap_or_else(|e| panic!("OSError: {}", e));
+        crate::storage::make_dirs(os_path_dirname(&path)).unwrap_or_else(|e| panic!("OSError: {}", e));
         save_json(&path, &data);
     }
     shown
@@ -252,7 +252,7 @@ fn save_more(rest: &str) -> Option<String> {
         let dropped = more_join(&mut data, rest);
         // Comment (constraint): this run's own cut note says the results wait, so the footer does not say it again as an earlier run's
         data["told"] = json!(data["more"].as_str().unwrap_or("").chars().count() as u64);
-        let _ = std::fs::create_dir_all(os_path_dirname(&path));
+        let _ = crate::storage::make_dirs(os_path_dirname(&path));
         save_json(&path, &data);
         dropped
     })
@@ -480,7 +480,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let home = std::env::temp_dir().join(format!("tee_footer_home_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let old_home = std::env::var("LLM_HARNESS_HOME").ok();
         #[allow(unused_unsafe)]
         unsafe {

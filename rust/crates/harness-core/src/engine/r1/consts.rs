@@ -56,7 +56,7 @@ fn installed_beside(exe: &str) -> Option<(String, String)> {
 #[test]
 fn an_installed_engine_names_its_launcher() {
     let d = std::env::temp_dir().join(format!("harness-beside-{}", std::process::id()));
-    std::fs::create_dir_all(d.join("bin")).unwrap();
+    crate::storage::make_dirs(d.join("bin")).unwrap();
     let exe = d.join("bin").join("llm_harness_engine").to_string_lossy().into_owned();
     assert_eq!(installed_beside(&exe), None, "no launcher beside bin");
     let (launcher, core) = (d.join("harness.py"), d.join("harness_core.py"));

@@ -53,7 +53,7 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     let lib_tech = kb_entries(Some(&knowledge_dir())).into_iter().find(|e| py_str(&e["file"]) == format!("{}.txt", name)).map_or(name.clone(), |e| py_str(&e["tech"]));
     let to_global = want_global || (is_harness_clone(".") && can_global);
     let folder = if to_global { kb_inbox_dir() } else { kb_project_dir() };
-    let _ = std::fs::create_dir_all(&folder);
+    let _ = crate::storage::make_dirs(&folder);
     let path = os_path_join(&[&folder, &format!("{}.txt", name)]);
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap_or_else(|e| panic!("OSError: {}", e));
     let size = f.metadata().map_or(0, |m| m.len());

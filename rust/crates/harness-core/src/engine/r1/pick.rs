@@ -86,7 +86,7 @@ pub fn pick_cli() {
 fn mkdtemp(prefix: &str) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let path = std::env::temp_dir().join(format!("{}{}-{}", prefix, std::process::id(), nanos));
-    std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("OSError: {}", e));
+    crate::storage::make_dirs(&path).unwrap_or_else(|e| panic!("OSError: {}", e));
     path.to_string_lossy().into_owned()
 }
 

@@ -217,7 +217,7 @@ pub fn context_import(doc: &Value, check_only: bool) -> (Vec<String>, Vec<String
             ImportWrite::Kb(tech, text) => {
                 let n = name_re.replace_all(&tech.to_lowercase(), "-").trim_matches(|c| c == '-' || c == '.').to_string();
                 let name = if n.is_empty() { "unknown".to_string() } else { n };
-                let _ = std::fs::create_dir_all(kb_inbox_dir());
+                let _ = crate::storage::make_dirs(kb_inbox_dir());
                 let path = join(&kb_inbox_dir(), &format!("{}.txt", name));
                 use std::io::Write as _;
                 let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&path).unwrap_or_else(|e| panic!("OSError: {}", e));
@@ -226,7 +226,7 @@ pub fn context_import(doc: &Value, check_only: bool) -> (Vec<String>, Vec<String
                 f.write_all(py_text(&body).as_bytes()).unwrap_or_else(|e| panic!("OSError: {}", e));
             }
             ImportWrite::Skill(folder, pkg) => {
-                std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("OSError: {}", e));
+                crate::storage::make_dirs(&folder).unwrap_or_else(|e| panic!("OSError: {}", e));
                 // Comment (workaround): Python writes this with ensure_ascii=False; engine::common::dumps is used as it stands, so non-ASCII text may come out escaped
                 std::fs::write(join(&folder, LAYERED_SKILL_FILE), py_text(&format!("{}\n", dumps(&pkg, Some(1), false)))).unwrap_or_else(|e| panic!("OSError: {}", e));
                 std::fs::write(join(&folder, "SKILL.md"), py_text(&layer_skill_md(&pkg))).unwrap_or_else(|e| panic!("OSError: {}", e));
@@ -302,9 +302,9 @@ mod tests {
     #[test]
     fn skill_md_and_read_match_python() {
         let dir = std::env::temp_dir().join("r4_skill_read");
-        let _ = std::fs::create_dir_all(dir.join("ok"));
-        let _ = std::fs::create_dir_all(dir.join("list"));
-        let _ = std::fs::create_dir_all(dir.join("none"));
+        let _ = crate::storage::make_dirs(dir.join("ok"));
+        let _ = crate::storage::make_dirs(dir.join("list"));
+        let _ = crate::storage::make_dirs(dir.join("none"));
         std::fs::write(dir.join("ok").join(LAYERED_SKILL_FILE), b"\xef\xbb\xbf{\"id\": \"x\", \"rules\": []}").unwrap();
         std::fs::write(dir.join("list").join(LAYERED_SKILL_FILE), "[1]").unwrap();
         let skill = json!({"id": "demo", "description": "  A \"quoted\"\n desc \\ here ", "rules": [{"id": "r", "layers": [{"id": "a", "text": "first", "exits": [{"when": {"any": ["dirty", "ledger"]}, "go": "next"}]}, {"id": "b", "retain": true, "exits": [{"when": {"none": ["dirty"]}, "go": "first"}, {"when": {"words": "done"}, "go": "a"}]}], "exits": [{"when": {"words": "stop"}, "go": "discard"}, {"when": {"words": "up"}, "go": "back"}]}]});

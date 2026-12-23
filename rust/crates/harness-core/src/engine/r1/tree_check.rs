@@ -85,7 +85,7 @@ pub fn tree_hash_report(rel: &str, current: &[(String, String)], action: &str, d
         for (k, v) in &picked {
             nodes.insert(k.clone(), record(v, k));
         }
-        let _ = std::fs::create_dir_all(crate::storage::project_dir_name(std::path::Path::new(".")));
+        let _ = crate::storage::make_dirs(crate::storage::project_dir_name(std::path::Path::new(".")));
         save_json(&tree_hashes_path(), &json!({"nodes": nodes}));
         print(&format!("  [CONFIRMED] {} node(s) recorded as reviewed against their current code", picked.len()));
         return;
@@ -109,7 +109,7 @@ pub fn tree_hash_report(rel: &str, current: &[(String, String)], action: &str, d
     }
     if refreshed > 0 {
         if !no_memory_writes() {
-            let _ = std::fs::create_dir_all(crate::storage::project_dir_name(std::path::Path::new(".")));
+            let _ = crate::storage::make_dirs(crate::storage::project_dir_name(std::path::Path::new(".")));
             save_json(&tree_hashes_path(), &json!({"nodes": stored}));
         }
         print(&format!("  [REFRESHED] {} node(s): the description was edited since it was confirmed, so it counts as reviewed against the current code", refreshed));

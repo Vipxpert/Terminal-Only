@@ -95,7 +95,7 @@ __pycache__/
 
 /// shutil.copytree(src, dst, dirs_exist_ok=True)
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
+    crate::storage::make_dirs(dst)?;
     for e in std::fs::read_dir(src)? {
         let e = e?;
         let to = dst.join(e.file_name());
@@ -118,7 +118,7 @@ pub fn carry_state(src: &str, with_state: bool) {
     }
     let st = os_path_join(&[src, "state.json"]);
     if with_state && os_path_isfile(&st) {
-        let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
+        let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
         std::fs::copy(&st, gv(&STATE_PATH)).unwrap_or_else(|e| panic!("OSError: {}", e));
     }
 }
@@ -487,7 +487,7 @@ pub fn unpark_tokens(parked: &(String, String), moved: bool) -> String {
             Err(_) => note = "could not be merged with the incoming file, so they were kept as they were",
         }
     }
-    let _ = std::fs::create_dir_all(os_path_dirname(&rel));
+    let _ = crate::storage::make_dirs(os_path_dirname(&rel));
     std::fs::write(&rel, text).unwrap_or_else(|e| panic!("OSError: {}", e));
     note.to_string()
 }

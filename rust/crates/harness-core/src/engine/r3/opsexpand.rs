@@ -598,7 +598,7 @@ mod tests {
         assert!(!side_allowed(&json!({"scope": {"aim": "x"}})));
         assert!(!idle_script(&json!({"scope": null, "greps": ["x"]})));
         let d = std::env::temp_dir().join(format!("r3prune-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(d.join("a/b/__pycache__")).unwrap();
+        crate::storage::make_dirs(d.join("a/b/__pycache__")).unwrap();
         let base = d.to_string_lossy().into_owned();
         let (gone, kept) = prune_emptied_parents(&[format!("{base}/a/b/f.txt")]);
         assert!(kept.is_empty());
@@ -606,7 +606,7 @@ mod tests {
         assert!(!d.join("a").exists());
         let _ = std::fs::remove_dir_all(&d);
         let w = std::env::temp_dir().join(format!("r3walk-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(w.join("x/y")).unwrap();
+        crate::storage::make_dirs(w.join("x/y")).unwrap();
         std::fs::write(w.join("x/y/z.txt"), "1").unwrap();
         std::fs::write(w.join("top.txt"), "1").unwrap();
         let n: usize = walk(&w.to_string_lossy()).iter().map(|(_, _, f)| f.len()).sum();

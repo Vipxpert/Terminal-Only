@@ -56,7 +56,7 @@ pub fn history_path(num: i64) -> Option<String> {
 
 /// Journal the payload, per-hunk outcomes and pre-image snapshots so undo can restore exactly.
 pub fn save_history(p: &Map<String, Value>, raw_txt: &str, hunk_log: Vec<Value>, files_log: Map<String, Value>) {
-    let _ = std::fs::create_dir_all(gv(&HISTORY_DIR));
+    let _ = crate::storage::make_dirs(gv(&HISTORY_DIR));
     let num = p.get("num").and_then(Value::as_i64).unwrap_or(0);
     let old_path = history_path(num);
     let old = old_path.as_ref().map_or(Value::Null, |op| load_json(op, Value::Null));
@@ -440,7 +440,7 @@ mod tests {
         let back = std::env::current_dir().unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
         let dir = std::env::temp_dir().join(format!("r1_journal_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        crate::storage::make_dirs(&dir).unwrap();
         // Comment (constraint): the write log goes under the cwd's .llm_harness; from the crate folder this test left writes.log in the source tree
         std::env::set_current_dir(&dir).unwrap();
         gset(&HISTORY_DIR, &dir.to_string_lossy());

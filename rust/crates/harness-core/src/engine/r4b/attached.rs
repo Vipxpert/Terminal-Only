@@ -28,7 +28,7 @@ fn attached_state_dir(target: &str) -> String {
     static NON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
     let base = NON.replace_all(basename(target), "-").to_string();
     let d = join(&[&peer_dir(), "inspect", &format!("{}-{}", cprefix(&base, 30), &sha1_hex(normcase(target).as_bytes())[..10])]);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::storage::make_dirs(&d);
     d
 }
 
