@@ -1,6 +1,6 @@
 # /llm_harness/tests/memory_move_attack_test.py
 """Memory-folder move attacks: the engine itself, run on real git projects, moves .llm_harness to .terminal-only. A tracked folder is moved and committed alone, leaving the user's other changes; a move whose commit git refuses is finished by a later run; a worktree moves on its own branch and leaves its main checkout alone; a folder an older install makes again after the move is left beside the new one and stays ignored; runs at the same moment move it once, with one new line per old ignore line; a folder that cannot be renamed changes nothing."""
-import os, re, shutil, signal, stat, subprocess, sys, tempfile, time
+import json, os, re, shutil, signal, stat, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -222,6 +222,62 @@ def old_run_outlives_move(base, home, in_git):
     check(name, moved and rc2 == 0 and msg in out2 and len(kept) == 4 and os.path.isdir(os.path.join(ws, NEW)) and not os.path.exists(os.path.join(ws, OLD)), "old run: %s\nnext new run: %s\nmoved during the old run: %s | next run exit %s, message shown %s | sessions kept: %s | folders now: %s" % (long_out[-300:], out2[-700:], moved, rc2, msg in out2, kept, [d for d in (OLD, NEW) if os.path.isdir(os.path.join(ws, d))]))
 
 
+def snapshot(folder):
+    """Every file under folder with its bytes, by path inside it."""
+    out = {}
+    for d, _, files in os.walk(folder):
+        for f in files:
+            p = os.path.join(d, f)
+            with open(p, "rb") as h:
+                out[os.path.relpath(p, folder)] = h.read()
+    return out
+
+
+def bring_in(base, home, unknown):
+    """A project without git already moved, whose old folder a program from before the rename made again for its own run state: the new program brings that state in, keeping the new folder's record of a session both hold, and only when the old folder holds nothing but run state."""
+    old_bin = os.environ.get("MOVE_OLD_BIN")
+    name = ("an old folder made again with run state plus an unknown file is refused, and nothing in either folder changes" if unknown else
+            "an old folder made again with only run state is brought in: one folder, every session, and a session both hold keeps the new folder's record")
+    if not old_bin or not os.path.isfile(old_bin):
+        print("SKIP %s: set MOVE_OLD_BIN to an engine built before the rename (main)" % name)
+        return
+    ws = plain(base, "bringin-unknown" if unknown else "bringin")
+
+    def send(cmd, session, aim, line):
+        text = "@SCRIPT [P: bring in]\n@WORKSPACE %s\n@SESSION %s | %s\n%s\n" % (ws, session, aim, line)
+        p = subprocess.run(cmd, input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, env=env_for(home))
+        return cut(p.stdout)
+
+    # Comment (order): a fresh run of the old program does not make the old folder again; one that started before the move does, when it ends and writes its state, so the old folder is made the way it happens: keep is registered with its old aim, an old run of oldonly waits, the new program moves the folder and gives keep its new aim, then the old run ends
+    send([old_bin], "keep", "the old aim", "@LIST_DIR /")
+    long_run = subprocess.Popen([old_bin], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env_for(home))
+    long_run.stdin.write(("@SCRIPT [P: bring in]\n@WORKSPACE %s\n@SESSION oldonly | only in the old folder\n@WAIT_MSG inbox | 6\n" % ws).encode("utf-8"))
+    long_run.stdin.close()
+    end = time.time() + 6
+    while time.time() < end and "oldonly" not in (read(os.path.join(ws, OLD, "sessions.json")) or ""):
+        time.sleep(0.1)
+    send([sys.executable, HARNESS], "keep", "the new aim", "@LIST_DIR /")
+    long_run.stdout.read()
+    long_run.wait(timeout=120)
+    # Comment (constraint): the old program writes the session registry only when a session first registers, never at a run's end, so the outlived run leaves runs/ and state.json only; a registry in the remade folder comes from a new run that chose the old name in a race (seen in the three-homes race), so it is written here as such a run leaves it: the registry of that moment, keep with its old aim, and ghost, a session only it knows
+    reg = json.loads(read(os.path.join(ws, NEW, "sessions.json")) or "{}")
+    reg["keep"] = dict(reg.get("keep") or {}, aim="the old aim")
+    reg["ghost"] = dict(reg.get("oldonly") or {}, aim="only in the old folder")
+    put(os.path.join(ws, OLD, "sessions.json"), json.dumps(reg, indent=2))
+    made_again = os.path.isfile(os.path.join(ws, OLD, "state.json")) and not os.path.isfile(os.path.join(ws, OLD, "git.json"))
+    if unknown:
+        put(os.path.join(ws, OLD, "mystery.txt"), "not run state\n")
+    before = snapshot(os.path.join(ws, OLD))
+    out = send([sys.executable, HARNESS], "probe", "a look", "@SESSIONS")
+    listed = out[out.find("SESSIONS"):]
+    if unknown:
+        same = os.path.isdir(os.path.join(ws, OLD)) and snapshot(os.path.join(ws, OLD)) == before
+        said = any(OLD in l and ("[MEMORY FOLDER]" in l or "hold this project's memory" in l) for l in out.splitlines())
+        check(name, made_again and same and said and not os.path.exists(os.path.join(ws, NEW, "mystery.txt")) and "ghost" not in listed, "old folder made again: %s | old folder unchanged: %s\n%s" % (made_again, same, out[-1500:]))
+    else:
+        check(name, made_again and not os.path.exists(os.path.join(ws, OLD)) and os.path.isfile(os.path.join(ws, NEW, "git.json")) and "oldonly" in listed and "ghost" in listed and "the new aim" in listed and "the old aim" not in listed, "old folder made again: %s | folders now: %s\n%s" % (made_again, [d for d in (OLD, NEW) if os.path.isdir(os.path.join(ws, d))], out[-1500:]))
+
+
 def cannot_rename(base, home):
     if os.name == "nt":
         ws = repo(base, "heldopen", tracked=False)
@@ -286,6 +342,8 @@ def main():
     lock_files(base, home)
     old_run_outlives_move(base, home, True)
     old_run_outlives_move(base, home, False)
+    bring_in(base, home, unknown=False)
+    bring_in(base, home, unknown=True)
     cannot_rename(base, home)
     shutil.rmtree(base, ignore_errors=True)
     print("memory move attacks: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
