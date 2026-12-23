@@ -132,7 +132,7 @@ pub fn touches_symbol(path: &str, sym: &str, op: Option<&Value>) -> bool {
     if typ == "text_file" {
         let a = py_int(vget(op, "lo")).max(0) as usize;
         let b = (py_int(vget(op, "hi")).max(0) as usize).min(lines.len());
-        return (a..b).any(|i| lo <= i && i < hi && lines[i].contains(&find));
+        return crate::engine::r1::execute::text_hits(&lines, a, b, &find).iter().any(|(i, _)| *i < hi && i + find.split('\n').count() > lo);
     }
     let old: Vec<String> = find.split('\n').map(|x| x.trim_end().to_string()).collect();
     if !old.iter().any(|x| !x.is_empty()) {

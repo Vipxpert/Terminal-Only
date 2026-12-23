@@ -1,7 +1,7 @@
 # /llm_harness/tests/prefetch_test.py
 """@PREFETCH, end to end: read-only lines sent with a @SPLIT or @UNCLAIM print nothing for the sender, run once in the first script of the chat that claims the session, and a block that would change something is refused."""
 import json, os, subprocess, sys, tempfile, time
-from harness_source import project_dir
+from harness_source import approve_team, project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -50,6 +50,7 @@ def worker_case(brief):
     subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     out = send(proj, "lead", env, "@SPLIT w0 | w0 work | a.txt | %s | run claude-code" % brief)
     check("a worker with files and no block is not opened, and the leader is told what to add", "[WORKER REFUSED] w0" in out and "@PREFETCH w0" in out and not os.path.exists(os.path.join(base, "proj.swarm", "w0")), out)
+    approve_team(proj, ["w1"])
     out = send(proj, "lead", env, "@SPLIT w1 | w1 work | | %s | run claude-code" % brief, "@PREFETCH w1", "@PROBE /a.txt | Lines | 1-1", "@END_PREFETCH")
     wt = os.path.join(base, "proj.swarm", "w1")
     if not os.path.isdir(wt):

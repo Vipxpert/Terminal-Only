@@ -1,7 +1,7 @@
 # /llm_harness/tests/text_replace_test.py
-"""@TEXT_REPLACE test for llm_harness: exact, count-locked, single-line replacement in a file, a scope or a whole folder."""
+"""@TEXT_REPLACE test for llm_harness: exact, count-locked replacement of one or more lines in a file, a scope or a whole folder."""
 import os, subprocess, sys, tempfile
-from harness_source import project_dir
+from harness_source import is_rust, project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -70,7 +70,24 @@ def main():
     out = run(*tr("/pkg/e.py", "w = 'aaa-bbb'", "w = 'ccc'"), *tr("/pkg/e.py", "'aaa-bbb'", "'ddd'"))
     check("a later replace counts the file as the earlier one left it", read("pkg/e.py").endswith("v = 'ddd'\nw = 'ccc'\n"), out + "\nFILE: " + repr(read("pkg/e.py")))
     out = run("@TEXT_REPLACE /notes.txt | two lines", "--- [OLD TEXT] ---", "Entry point (machine", "state, numbering", "+++ [NEW TEXT] +++", "x", "=== [END TEXT] ===")
-    check("multi-line OLD TEXT is refused", "one line each" in out, out)
+    if not is_rust(HARNESS):
+        check("multi-line OLD TEXT is refused", "one line each" in out, out)
+    else:
+        check("OLD TEXT of several lines that is not there is refused", "found 0 occurrence(s), expected 1" in out, out)
+        write("pkg/m.py", "def a():\n    x = 1\n    return x\n\n\ndef b():\n    x = 1\n    return x\n")
+        out = run(*tr("/pkg/m.py", "x = 1\n    ret", "y = 2\n    z = 3\n    ret"))
+        check("a text over several lines found twice is refused, with both places", "found 2 occurrence(s), expected 1" in out and "/pkg/m.py:2" in out and "/pkg/m.py:7" in out, out)
+        out = run(*tr("/pkg/m.py#b", "x = 1\n    ret", "y = 2\n    z = 3\n    ret"), *tr("/pkg/m.py", "z = 3\n    return x", "z = 4\n    return z"))
+        check("several lines, cut inside the first and last, are replaced in a scope, and a later replace sees them", read("pkg/m.py").split("m.py\n")[-1] == "def a():\n    x = 1\n    return x\n\n\ndef b():\n    y = 2\n    z = 4\n    return z\n", out + read("pkg/m.py"))
+        out = run(*tr("/pkg/m.py", "    y = 2\n    z = 4", ""))
+        check("removing whole lines leaves no blank line", read("pkg/m.py").endswith("def b():\n    return z\n"), out + read("pkg/m.py"))
+        out = run(*tr("/pkg/m.py", "def b():", "# two\n# lines\ndef b():"))
+        check("one line can become several", "\n# two\n# lines\ndef b():\n" in read("pkg/m.py"), out)
+        with open(os.path.join(WS, "pkg/w.txt"), "wb") as f:
+            f.write(b"one\r\ntwo\r\nthree\r\n")
+        out = run(*tr("/pkg/w.txt", "one\ntwo", "1\n2"))
+        with open(os.path.join(WS, "pkg/w.txt"), "rb") as f:
+            check("a file with Windows line ends keeps them", f.read().endswith(b"1\r\n2\r\nthree\r\n"), out)
     before = read("notes.txt")
     run(*tr("/notes.txt", "Entry point (machine state", "Entry point (MACHINE state"))
     hist = sorted(os.listdir(os.path.join(WS, MEMORY_DIR, "history")))

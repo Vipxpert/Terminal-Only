@@ -256,7 +256,7 @@ pub fn expand_text_ops(p: &mut Value) {
                 lo = l;
                 hi = h;
             }
-            let found: Vec<(usize, usize)> = (lo..hi.min(lines.len())).filter(|i| !find.is_empty() && lines[*i].contains(&find)).map(|i| (i, lines[i].matches(&find).count())).collect();
+            let found = crate::engine::r1::execute::text_hits(&lines, lo, hi, &find);
             if !found.is_empty() {
                 hits.extend(found.iter().map(|(i, c)| (f.clone(), *i, *c)));
                 per_file.push((f.clone(), lo, hi, found.iter().map(|(_, c)| c).sum(), lines));
@@ -275,10 +275,7 @@ pub fn expand_text_ops(p: &mut Value) {
         }
         let replace = vtext(vget(&op, "replace"));
         for (f, lo, hi, count, lines) in per_file {
-            let mut nl = lines[..lo].to_vec();
-            nl.extend(lines[lo..hi.min(lines.len())].iter().map(|l| l.replace(&find, &replace)));
-            nl.extend(lines[hi.min(lines.len())..].iter().cloned());
-            sim.insert(src_of.get(&f).cloned().unwrap_or_else(|| f.clone()), nl);
+            sim.insert(src_of.get(&f).cloned().unwrap_or_else(|| f.clone()), crate::engine::r1::execute::text_replaced(&lines, lo, hi, &find, &replace));
             out.push(json!({"type": "text_file", "file": f, "scope": format!("TEXT{}", if scope.is_empty() { String::new() } else { format!(" {scope}") }), "label": format!("{} ({count} here)", vtext(vget(&op, "label"))),
                 // Comment (invariant): a whole-file replace has no range to keep, so its end is unbounded; the range was measured before the script ran, and an earlier hunk that adds lines above the target pushed it past the stored end and made it mismatch
                 "find": find, "replace": replace, "lo": lo, "hi": if scope.is_empty() { 1_000_000_000usize } else { hi }, "count": count}));

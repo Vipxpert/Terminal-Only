@@ -1,7 +1,7 @@
 # /llm_harness/tests/worker_reopen_test.py
 """A closed worker is reopened with '| reopen': in the chat and folder it had, on the leader's commit, and never when work or its chat would be lost."""
 import json, os, subprocess, sys, tempfile, time
-from harness_source import project_dir
+from harness_source import approve_team, project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py"))
@@ -74,6 +74,7 @@ def main():
     lead("@LIST_DIR /")
     env = {k: v for k, v in os.environ.items() if k not in IDS}
     subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader"], cwd=proj, env=dict(env, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    approve_team(proj, ["w1"])
     out = lead("@SPLIT w1 | write the docs | | do the docs | reopen")
     check("a name no worker had cannot be reopened", "[WORKER REFUSED] w1" in out and "no closed worker" in out, out)
     out = lead("@SPLIT w1 | write the docs | | do the docs | run claude-code")

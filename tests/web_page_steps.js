@@ -4,9 +4,9 @@ var OUT=[],CALLS=[],HANDLERS={},EL={},FAILNEXT='';
 function check(n,ok,x){OUT.push((ok?'PASS ':'FAIL ')+n+(ok?'':'\n   '+String(x).slice(0,900)));}
 function mk(id){
  var cl={};
- return {id:id,innerHTML:'',textContent:'',value:'',style:{},clientWidth:900,clientHeight:600,scrollWidth:900,scrollHeight:600,offsetWidth:100,offsetHeight:30,offsetTop:0,offsetLeft:0,
+ return {id:id,innerHTML:'',textContent:'',value:'',style:{setProperty:function(){}},clientWidth:900,clientHeight:600,scrollWidth:900,scrollHeight:600,offsetWidth:100,offsetHeight:30,offsetTop:0,offsetLeft:0,
   classList:{add:function(c){cl[c]=1;},remove:function(c){delete cl[c];},toggle:function(c,v){if(v===undefined)v=!cl[c];if(v)cl[c]=1;else delete cl[c];return v;},contains:function(c){return !!cl[c];}},
-  addEventListener:function(){},setAttribute:function(){},getAttribute:function(){return null;},appendChild:function(){},remove:function(){},focus:function(){document.activeElement=this;},blur:function(){},
+  addEventListener:function(){},setAttribute:function(){},getAttribute:function(){return null;},appendChild:function(){},insertBefore:function(){},get firstChild(){return mk('first');},remove:function(){},focus:function(){document.activeElement=this;},blur:function(){},
   querySelector:function(s){return mk(s);},querySelectorAll:function(){return [];},closest:function(){return null;},children:[],getBoundingClientRect:function(){return {left:0,top:0,width:900,height:600,right:900,bottom:600};}};
 }
 var document={activeElement:null,body:mk('body'),documentElement:mk('html'),getElementById:function(id){return EL[id]||(EL[id]=mk(id));},querySelector:function(){return null;},querySelectorAll:function(){return [];},createElement:mk,createElementNS:function(n,t){return mk(t);},addEventListener:function(k,f){(HANDLERS[k]=HANDLERS[k]||[]).push(f);}};
@@ -98,5 +98,15 @@ async function steps(){
  PROJ.waiting=[{id:'6-dddddd',session:'worker',command:'x',is_script:true,created_ms:1}];POLL();await settle();
  click('wait-deny',{'data-id':'6-dddddd','data-ws':'/w/two'});await settle();
  check('the waiting box answers the same way',sent('POST /api/desk/answer {"session":"worker","id":"6-dddddd","key":"n"}')&&EL.wait.innerHTML.indexOf('denied: cancelled')>0,EL.wait.innerHTML);
+ PROJ.groups=[{name:'web',topic:'the <page>',members:[{session:'worker',ws:'/w/two',folder:'two'},{session:'api',ws:'/w/two.lead',folder:'two.lead'}],rep:{session:'api',ws:'/w/two.lead'}}];
+ click('go',{'data-view':'sessions'});POLL();await settle();h=EL.groupBar.innerHTML;
+ check('a group shows its topic, escaped, and its members, one marked as the representative',h.indexOf('the &lt;page&gt;')>0&&h.indexOf('data-s="worker"')>0&&(h.match(/&middot; representative/g)||[]).length===1&&h.indexOf('two.lead</span>')>0,h);
+ check('a chat that is in it is not offered again',h.indexOf('<option value="worker"')<0,h);
+ click('grp-pin',{'data-on':'0','data-g':'web','data-s':'worker','data-f':'two'});await settle();
+ check('its name makes a member the representative',sent('POST /api/groups {"action":"pin","group":"web","session":"worker","folder":"two"}'),CALLS.slice(-3));
+ click('grp-remove',{'data-g':'web','data-s':'api','data-f':'two.lead'});await settle();
+ check('its x removes a member of another folder',sent('POST /api/groups {"action":"remove","group":"web","session":"api","folder":"two.lead"}'),CALLS.slice(-3));
+ PROJ.groups=[];POLL();await settle();
+ check('with no groups nothing is drawn',EL.groupBar.innerHTML==='',EL.groupBar.innerHTML);
 }
 steps().catch(function(e){check('the page script runs',false,e&&e.stack||e);}).then(function(){if(typeof console!=='undefined')console.log(OUT.join('\n'));});

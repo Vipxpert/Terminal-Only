@@ -1,5 +1,5 @@
 // /llm_harness/rust/crates/harness-core/src/engine/r3/prefetch.rs
-//! @PREFETCH: read-only lines a chat attaches to a @SPLIT or @UNCLAIM. They wait on that session's record and join the first script of the chat that claims it.
+//! @PREFETCH: read-only lines a chat attaches to a @SPLIT or @UNCLAIM. They wait on that session's record and join the first script of the chat that claims it. A block for a session already running goes to passreads.
 
 use crate::engine::r1::payload::parse_payload;
 use crate::script::is_readonly_prefetch_line;
@@ -17,18 +17,28 @@ pub fn prefetch_hold(p: &Value) {
     if !p["unclaim"].is_null() {
         heirs.push(me);
     }
+    let mut told: Vec<String> = p["msgs"].as_array().into_iter().flatten().filter(|m| matches!(m[0].as_str(), Some("message" | "delegate"))).filter_map(|m| Some(m[1].as_str()?.split('|').next()?.trim().to_string())).filter(|t| t != "*").collect();
+    told.sort();
+    told.dedup();
     let mut waiting = WAITING.lock().unwrap();
     waiting.clear();
+    let mut passing = vec![];
     for b in blocks {
-        let named = b["session"].as_str().unwrap_or("").trim();
-        let to = if named.is_empty() && heirs.len() == 1 { heirs[0].clone() } else { named.to_string() };
-        if !heirs.contains(&to) {
-            println!("  [PREFETCH IGNORED] {}: this script splits off or unclaims no such session; name one it does ({})", if to.is_empty() { "no session named" } else { &to }, if heirs.is_empty() { "none".to_string() } else { heirs.join(", ") });
-            continue;
-        }
+        let (named, why) = b["session"].as_str().unwrap_or("").split_once('|').map_or((b["session"].as_str().unwrap_or("").trim(), ""), |(n, w)| (n.trim(), w.trim()));
+        let to = match (named.is_empty(), heirs.as_slice(), told.as_slice()) {
+            (true, [one], _) | (true, [], [one]) => one.clone(),
+            _ => named.to_string(),
+        };
         let lines = read_only(b["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()));
-        waiting.push((to, lines));
+        if heirs.contains(&to) {
+            waiting.push((to, lines));
+        } else if to.is_empty() {
+            println!("  [PREFETCH IGNORED] no session named: name the one the reads are for (this script sets up or writes to: {})", if heirs.is_empty() && told.is_empty() { "none".to_string() } else { heirs.iter().chain(&told).cloned().collect::<Vec<_>>().join(", ") });
+        } else {
+            passing.push((to, why.to_string(), lines));
+        }
     }
+    super::passreads::hold(passing);
 }
 
 /// Whether this script carries a prefetch block for session name; an empty one counts, as a choice to send no reads.
@@ -75,6 +85,14 @@ pub fn prefetch_run(rec: &mut Value, p: &mut Value) {
         return;
     }
     println!("=== PREFETCHED: {} read(s) chosen by the chat that set this session up run with this script: {} ===", lines.len(), lines.join("; "));
+    join_reads(&lines, p);
+}
+
+/// Add read-only lines to a script as if it had sent them itself.
+pub fn join_reads(lines: &[String], p: &mut Value) {
+    if lines.is_empty() {
+        return;
+    }
     for (key, v) in parse_payload(&format!("@SCRIPT [P: prefetch]\n{}\n", lines.join("\n"))) {
         match v {
             Value::Array(more) if !more.is_empty() => match p[&key].as_array_mut() {
@@ -87,7 +105,7 @@ pub fn prefetch_run(rec: &mut Value, p: &mut Value) {
     }
 }
 
-fn read_only<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub fn read_only<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     lines.map(str::trim).filter(|l| is_readonly_prefetch_line(l)).map(String::from).collect()
 }
 

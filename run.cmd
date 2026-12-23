@@ -379,7 +379,7 @@ if not errorlevel 1 set "RUST_STALE=1"
 if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" "%TARGET_DIR%\bin\llm_harness_engine.exe" --install-step same-source "%SOURCE_DIR%." >nul 2>&1 || set "RUST_STALE=1"
 if defined RUST_STALE (
     echo Updating native Rust binaries ^(rust/ sources changed^)...
-    taskkill /F /IM llm_harness.exe >nul 2>&1
+    rem Comment (decision): no taskkill here: it ended every running harness command at the start of the build, other chats' scripts, waits and worker watchers included, with exit 1 and no output (2026-12-22); build.cmd moves a running .exe aside instead
     call "%SOURCE_DIR%rust\build.cmd" --no-pause || echo WARNING: native Rust binary rebuild failed ^(run rust\build.cmd by hand to retry^).
 )
 exit /b 0

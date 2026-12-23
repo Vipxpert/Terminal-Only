@@ -4,6 +4,24 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust): c and p in `--trust review` give trust back right after the merge and the push; the install then runs on its own, from a copy of exactly the kept commit, so nothing edited meanwhile gets in, and two installs never run at once; a worker's script waits while its leader's work is being reviewed instead of reporting itself blocked
+- fix(install): keeping work that changed only Rust code or the web page installs it; before, nothing was installed and nothing said so
+
+- feat(groups): `@GROUP` lets chats that share a topic, also in other worktrees, form a group: `tell` all, `ask` one question and get one answer (from the member that holds the files named, else the representative; the others get a copy that wakes nobody), or `poll` everyone; only the user pins the representative, adds or removes another chat, or deletes a group, in the desk tab or on the web page
+- fix(desk): a chat's script sent while `--trust review` keeps its work waits for the review to end, however long, instead of asking the user; one that only reads does not wait; a request behind a running command says QUEUED and notifies only once the user can answer it
+
+- fix(install): an install no longer stops running harness commands, other chats' scripts, waits and worker watchers included; the running program is moved aside instead
+- feat(edit): `@TEXT_REPLACE` takes exact text of several lines, whose first and last may be part of a line
+- fix(help): `@HELP TEAM` and `@HELP DESK` print their syntax instead of "no directive named"
+
+- fix(swarm): a worker opens only when the user approved it by name, with no files beyond the approved ones (before, only the number of members was checked, and nothing without an approved team); a leader grows or changes an approved team with a review of just the added or changed members, and the approved team stays valid meanwhile
+
+- feat(sessions): `@PREFETCH <session> | <why>` passes read-only lines to a session that already runs, with a `@MESSAGE` or `@DELEGATE` or alone; they run once, when it acknowledges or answers that message, say who holds each file and whether the holder has newer changes, leave out lines it still has unchanged, and move no claim
+- feat(roles): `--session-role <session> "<your own words>"` and Set role on a card accept a role the harness does not define; it changes the role's name only, never the privileges
+- feat(desk): a card's state shows the result and acceptance its chat reported, marked as not confirmed by the owner; Set role suggests the roles the engine defines instead of the roles other cards already hold
+- fix(sessions): a session that holds files is told when another session releases files next to or inside its own; the release notice named no files, so it was always filtered out
+
+- feat(roles): a role says what it delivers and when it ends, apart from the worker, advisor and leader privileges; `@DUTY` reports it as waiting, delivered, handed over or ended, a result the user must accept needs their words, and a role that was handed over takes no new files until the user gives the session a role again; new roles ui-advisor, po and developer
 - feat(context): `@MORE runs` lists a chat's finished runs and `@MORE S-<n>` prints what one printed, in parts when it is long, so a run the host moved to the background is read instead of run again
 
 - fix(desk): session tree: card positions set by hand are kept per project across closing the page, restarts and a new port; My layout and Earlier bring them back after a preset; the clicked card stays in front

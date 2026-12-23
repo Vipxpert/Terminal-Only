@@ -14,7 +14,7 @@ pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
-    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @BORROW @RECLAIM @UNCLAIM @ROLE @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
+    "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
 (replace: exact discrepancy between observed behavior and required state)
@@ -468,12 +468,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     let new: Vec<String> = lines[(k + 1).min(n)..e.min(n)].to_vec();
                     if k >= n || e >= n {
                         bad(&mut p, "text", Some(&target), &label, &format!("missing '{}' or '{}'", TXT_NEW, TXT_END), i);
-                    } else if old.len() != 1 || new.len() > 1 {
-                        bad(&mut p, "text", Some(&target), &label, "OLD TEXT and NEW TEXT are one line each; use @HUNK for multi-line changes", i);
-                    } else if old[0].trim().is_empty() {
+                    } else if old.iter().all(|l| l.trim().is_empty()) {
                         bad(&mut p, "text", Some(&target), &label, "OLD TEXT is empty: copy the exact text to replace from a read", i);
                     } else {
-                        push(&mut p, "ops", json!({"type": "text", "file": target, "scope": "TEXT", "label": label, "find": old[0], "replace": new.first().cloned().unwrap_or_default(), "expect": expect, "depth": md}));
+                        push(&mut p, "ops", json!({"type": "text", "file": target, "scope": "TEXT", "label": label, "find": old.join("\n"), "replace": new.join("\n"), "expect": expect, "depth": md}));
                     }
                     i = e;
                 }
@@ -644,12 +642,18 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
                 push(&mut p, "team", json!(entry));
             }
+            "GROUP" => {
+                push(&mut p, "group", json!(if arg.is_empty() { "list" } else { arg.as_ref() }));
+            }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
                 let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string()).to_lowercase();
                 p.insert("role".into(), json!(if role.is_empty() { "list".to_string() } else { role }));
                 let terr: Vec<String> = m_on.as_ref().map_or(Vec::new(), |c| c[2].split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect());
                 p.insert("territory".into(), json!(terr));
+            }
+            "DUTY" => {
+                p.insert("duty".into(), json!(if arg.trim().is_empty() { "?".to_string() } else { arg.clone() }));
             }
             "CONTRACT" => {
                 let v = match CONTRACT_RE.captures(&arg) {
@@ -908,7 +912,7 @@ mod tests {
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "");
                     }
                 }
             }

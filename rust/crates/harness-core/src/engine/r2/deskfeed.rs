@@ -168,6 +168,8 @@ pub struct DeskEntry {
     pub out: Vec<String>,
     pub waiting: bool,
     pub running: bool,
+    /// Sent for the user's answer while another run holds the tab's keys: it waits for that run, not for the user.
+    pub queued: bool,
     pub item: Option<Value>,
 }
 
@@ -313,7 +315,7 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
             _ => paint(&format!("-- {when}  you cancelled it  script {id}"), "2"),
         };
         let body = desk_ask_body(&mut cache.rows, &key, &state, item);
-        out.push(DeskEntry { key: key.clone(), kind: "ask", cat: "change".into(), at, title, body, out: cache.rows[&sk(&state)].clone(), waiting: state == "waiting", running: state == "running", item: Some(item.clone()) });
+        out.push(DeskEntry { key: key.clone(), kind: "ask", cat: "change".into(), at, title, body, out: cache.rows[&sk(&state)].clone(), waiting: state == "waiting", running: state == "running", queued: false, item: Some(item.clone()) });
     }
     let path = desk_feed_path(session);
     let mt = mtime(&path);
@@ -336,10 +338,17 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
         let eid = vget(e, "id");
         let title = paint(&format!("-- {}  the chat {} {}{}", hms(at), if cat == "change" { "made this change on its own (trusted)" } else { "ran" }, if truthy(eid) { py_str(eid) } else { "a script".into() }, if aim.is_empty() { String::new() } else { format!("  | {aim}") }), "1;36");
         let (body, outr) = cache.runs[&key].clone();
-        out.push(DeskEntry { key, kind: "run", cat: cat.into(), at, title, body, out: outr, waiting: false, running: false, item: None });
+        out.push(DeskEntry { key, kind: "run", cat: cat.into(), at, title, body, out: outr, waiting: false, running: false, queued: false, item: None });
     }
     // Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting and running items stay at the bottom
     out.sort_by(|a, b| ((a.waiting || a.running) as u8, a.at).partial_cmp(&((b.waiting || b.running) as u8, b.at)).unwrap_or(std::cmp::Ordering::Equal));
+    // Comment (decision): owner 2026-12-23: a request behind a running command said WAITS FOR YOU while the tab took no y or n, a duty the user could not do; it is queued until that run ends, and only then waits for the user, with its notification
+    if let Some(busy) = out.iter().find(|e| e.running).map(|e| cprefix(&desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null)), 60).to_string()) {
+        for e in out.iter_mut().filter(|e| e.waiting) {
+            (e.waiting, e.queued) = (false, true);
+            e.title = paint(&format!("-- {}  QUEUED behind {busy}, nothing for you to do yet  {} ", hms(e.at), desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null))), "2");
+        }
+    }
     out
 }
 
@@ -361,7 +370,7 @@ pub fn desk_script_cat(script: &str) -> &'static str {
 pub fn desk_in_view(e: &DeskEntry, view: &str) -> bool {
     match view {
         "both" => true,
-        "wait" => e.waiting,
+        "wait" => e.waiting || e.queued,
         "change" => e.cat == "change" || e.kind == "ask",
         _ => e.kind == "run" && e.cat == "read",
     }

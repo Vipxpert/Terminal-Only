@@ -82,7 +82,7 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             let mid = py_str(vget(m, "id"));
             let sender = pget(m, "from", "?");
             let req = format_incoming_message_req(&reg, &mid, &sender, me);
-            println!("  [{mid}] {req} {} from {sender}: {}", pget(m, "kind", "message"), text_once(&mid, &pget(m, "text", "")));
+            println!("  [{mid}] {req} {} from {sender}: {}{}", pget(m, "kind", "message"), text_once(&mid, &pget(m, "text", "")), crate::engine::r3::passreads::note(m, me));
             ctx("message", &mid, "shown", &format!("from {sender}, {req}; repeated until @MSG_ACK"));
         }
         for e in &legacy {
@@ -103,7 +103,7 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             for m in &peer_pending {
                 let fa = vget(m, "from_alias");
                 let from_alias = _peer_alias_for_ws(&peers_doc, &_norm_ws(&or_empty(vget(m, "from_ws"))), &if truthy(fa) { py_str(fa) } else { "peer".to_string() });
-                println!("  [{}] from {}:{}: {}", py_str(vget(m, "id")), from_alias, pget(m, "from_session", "?"), text_once(&py_str(vget(m, "id")), &pget(m, "text", "")));
+                println!("  [{}] from {}:{}: {}{}", py_str(vget(m, "id")), from_alias, pget(m, "from_session", "?"), text_once(&py_str(vget(m, "id")), &pget(m, "text", "")), crate::engine::r3::passreads::note(m, me));
             }
         }
     }
@@ -150,7 +150,8 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             println!("\n=== SCOPE CHANGES FROM OTHER SESSIONS (shown once) ===");
             for e in &shown {
                 let ps = strs(vget(e, "paths"));
-                let tail = if ps.is_empty() { String::new() } else { format!(": {} | {}", py_str(vget(e, "aim")), ps.join(", ")) };
+                let aim = or_empty(vget(e, "aim"));
+                let tail = if ps.is_empty() { String::new() } else if aim.is_empty() { format!(": {}", ps.join(", ")) } else { format!(": {aim} | {}", ps.join(", ")) };
                 println!("  {} {}{}", py_str(vget(e, "session")), py_str(vget(e, "kind")), tail);
             }
             if hidden > 0 {

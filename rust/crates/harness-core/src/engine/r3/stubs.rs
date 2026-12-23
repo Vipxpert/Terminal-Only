@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/stubs.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/stubs.rs
 // Stand-ins for functions outside what r3 has ported so far. r2's stand-ins are shared (the same worker holds both ranges), so their signatures stay one; lines marked "r3 pending" are this range's own functions, gone as their section is ported.
 #![allow(unused_variables, dead_code)]
 
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 pub use crate::engine::r4b::conform::{conformance_host, conformance_path};
 /// The conformance record of one host: {"verdict", "version", ...}.
-pub use crate::engine::r4b::install::{install_after_keep, install_source, push_after_keep, PUSH_PENDING};
+pub use crate::engine::r4b::install::{install_after_keep, install_kept, install_later, install_source, push_after_keep, PUSH_PENDING};
 /// Runs a user command function as if its flag and words were on the command line.
 pub use crate::engine::r4b::menus::run_cli_as;
 

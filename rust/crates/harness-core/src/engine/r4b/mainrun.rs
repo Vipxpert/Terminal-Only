@@ -153,6 +153,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
     if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }
     if has(&argv, "--contract-close") { contract_close_cli()?; return Ok(0); }
+    if has(&argv, "--group") { crate::engine::r3::groups::group_cli()?; return Ok(0); }
     if has(&argv, "--swarm-hosts") { swarm_hosts_cli(); return Ok(0); }
     if has(&argv, "--auto") { auto_cli(); return Ok(0); }
     if has(&argv, "--compact") { compact_cli(); return Ok(0); }
@@ -341,7 +342,10 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     let mut state = load_state();
     // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
-    review_wait();
+    let needs_trust = ["ops", "runs", "git", "undo", "git_init", "picks", "desk", "desk_cmds", "desk_runs", "desk_ops", "msgs", "team", "group", "scope_end", "session_end"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null() || Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt);
+    if !review_wait(needs_trust) {
+        return footer(&state);
+    }
     *START_BRANCH.lock().unwrap() = if g(&MODE) == "git" { run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1 } else { String::new() };
     let session = session_of(&p);
     let trusted = trust_for(&session);
@@ -386,7 +390,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         for cmd in strs(vget(&p, "desk_runs")) {
             desk_run_cmd(&mut p, &cmd);
         }
-        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "git_init", "scope_end", "session_end", "msgs", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
+        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "git_init", "scope_end", "session_end", "msgs", "team", "group", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
         if !busy {
             return footer(&state);
         }
@@ -422,7 +426,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
     let team_approve = crate::engine::r2::team::team_has_approve(&p);
-    let for_desk = agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
+    let for_desk = agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || crate::engine::r3::groups::group_needs_user(&p) || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
     if for_desk && t(&p, "git") {
         name_session(&p);
         let gits = arr(&p, "git");
@@ -625,7 +629,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         peer_directive(&p);
     }
     send_messages(&mut p)?;
+    crate::engine::r3::passreads::pass(&p)?;
     apply_msg_acks(&p)?;
+    crate::engine::r3::passreads::take(&mut p)?;
     print_ping(&p);
     // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
@@ -655,6 +661,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "borrow") || t(&p, "reclaim") { borrow_directive(&p)?; }
     if !vget(&p, "unclaim").is_null() { unclaim_directive(&mut p)?; }
     if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
+    if t(&p, "group") { crate::engine::r3::groups::group_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
     if t(&p, "attach") { attach_directive(&p); }
     if t(&p, "inspect") { inspect_directive(&p); }
@@ -851,6 +858,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "role") && t(&p, "scope_end") {
         role_directive(&p)?;
     }
+    // Comment (order): @DUTY checks for uncommitted work, so it runs after this script's own commits, as @SCOPE_END does
+    if t(&p, "duty") {
+        crate::engine::r3::duty_directive(&p)?;
+    }
     if let Some(w) = &watched {
         report_scope_changes(w);
     }
@@ -898,6 +909,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
             timed(&|| attached_read(&|a| run_probe(a), &pr));
         }
     }
+    crate::engine::r3::passreads::run_taken(can_read);
     // Comment (order): the review opened at the first commit, and the user's keep was refused because the script had not committed its shared files yet (2026-12-22): all of its commits come first, then the review, then any wait
     ensure_merge_drivers();
     auto_commit_memory(&p);

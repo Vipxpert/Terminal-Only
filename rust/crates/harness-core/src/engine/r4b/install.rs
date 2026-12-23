@@ -203,7 +203,20 @@ pub fn install_source() -> String {
     if !src.is_empty() {
         return src;
     }
-    std::fs::read_to_string(join(&[&dirname(&SELF_PATH), "source_dir.txt"])).map(|s| s.trim().to_string()).unwrap_or_default()
+    let read = |p: &str| std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default();
+    let src = read(&join(&[&dirname(&SELF_PATH), "source_dir.txt"]));
+    // Comment (constraint): the launcher notes the folder it ran from, so an install from the copy that was cut off (its tab closed) leaves the copy's name there; the copy knows the real folder
+    if !src.is_empty() && normcase(&real_path(&src)) == normcase(&real_path(&copy_dir())) { read(&copy_from()) } else { src }
+}
+
+/// The harness's own checkout that a keep installs from, so what a trusted chat edits meanwhile is never installed.
+fn copy_dir() -> String {
+    join(&[&home_dir(), "install_copy"])
+}
+
+/// Where the copy's real harness folder is noted.
+fn copy_from() -> String {
+    join(&[&home_dir(), "install_copy_from.txt"])
 }
 
 /// Where an install notes the commit its programs were built from: beside the programs themselves.
@@ -225,7 +238,8 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
     if rc != 0 || path.is_empty() {
         return vec![];
     }
-    let branch = src_git(src, &["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    let kept = |k: &str| env(k).filter(|s| !s.is_empty());
+    let branch = kept("LLM_HARNESS_KEPT_BRANCH").unwrap_or_else(|| src_git(src, &["rev-parse", "--abbrev-ref", "HEAD"]).1);
     let old: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let was = old["commit"].as_str().unwrap_or("").to_string();
     let mut out = vec![];
@@ -244,7 +258,8 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
             out.push(format!("  To get them back, install from {} again, or merge that branch into {branch} first.", old["src"].as_str().unwrap_or("its folder")));
         }
     }
-    let rec = serde_json::json!({"commit": commit, "branch": branch, "rust": src_git(src, &["rev-parse", "HEAD:rust"]).1, "src": src_git(src, &["rev-parse", "--show-toplevel"]).1});
+    let folder = kept("LLM_HARNESS_KEPT_FROM").unwrap_or_else(|| src_git(src, &["rev-parse", "--show-toplevel"]).1);
+    let rec = serde_json::json!({"commit": commit, "branch": branch, "rust": src_git(src, &["rev-parse", "HEAD:rust"]).1, "src": folder});
     let _ = std::fs::write(path, rec.to_string());
     out
 }
@@ -262,6 +277,10 @@ pub fn install_same_source(src: &str, path: &str) -> bool {
 
 /// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
 pub fn install_run(src: &str, as_is: bool) -> i32 {
+    install_run_with(src, as_is, &[])
+}
+
+fn install_run_with(src: &str, as_is: bool, more: &[(&str, &str)]) -> i32 {
     let script = join(&[src, launcher_name()]);
     let mut c = if cfg!(windows) {
         let mut c = Command::new("cmd.exe");
@@ -272,7 +291,7 @@ pub fn install_run(src: &str, as_is: bool) -> i32 {
         c.arg(&script);
         c
     };
-    c.env("LLM_HARNESS_INSTALLING", "1").env("NO_PAUSE", "1").env_remove("LLM_SETUP_PULLED");
+    c.env("LLM_HARNESS_INSTALLING", "1").env("NO_PAUSE", "1").env_remove("LLM_SETUP_PULLED").envs(more.iter().copied());
     if as_is {
         c.env("LLM_INSTALL_ONLY", "1");
     }
@@ -324,6 +343,129 @@ fn worktree_ahead(src: &str, here: &str) -> bool {
     !head.is_empty() && common(src) == common(here) && run_git(&["-C", here, "merge-base", "--is-ancestor", &head, "HEAD"]).0 == 0
 }
 
+/// A keep that goes on trusting installs later: whether one runs now, and the harness folder, commit and branch it leaves to install.
+static KEPT: Mutex<(bool, Option<(String, String, String)>)> = Mutex::new((false, None));
+
+/// From here on, install_after_keep only notes what to install; install_kept does it.
+pub fn install_later() {
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = (true, None);
+}
+
+/// What still differs between the harness folder src and the installed harness: shipped files, and the programs when they came from other Rust sources.
+// Comment (decision): only the shipped files counted, so a keep that changed nothing but Rust code or the web page installed nothing and said nothing (2026-12-23)
+fn install_missing(src: &str, inst: &str) -> Vec<String> {
+    let mut out = install_changes(src, inst);
+    if !install_same_source(src, &installed_from_path()) {
+        out.push("the programs in bin".into());
+    }
+    out
+}
+
+/// One install at a time on this machine: waits while another one runs; the turn ends when this is dropped.
+struct InstallTurn(String);
+
+impl Drop for InstallTurn {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn install_turn() -> InstallTurn {
+    use std::io::Write;
+    let path = join(&[&home_dir(), "install_busy.lock"]);
+    let _ = std::fs::create_dir_all(home_dir());
+    let mut said = false;
+    loop {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                let _ = write!(f, "{}", std::process::id());
+                return InstallTurn(path);
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists && e.kind() != std::io::ErrorKind::PermissionDenied => return InstallTurn(path),
+            Err(_) => {}
+        }
+        let age = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let pid = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<i64>().ok());
+        // Comment (constraint): an empty file is one whose writer has not put its process id in yet, so it counts as running for its first seconds
+        if age > 3600 || pid.map(|p| !pid_alive(p)).unwrap_or(age > 10) {
+            let _ = std::fs::remove_file(&path);
+        } else if !said {
+            said = true;
+            println!("  (another install is running on this machine; this one starts when it ends)");
+            flush_out();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Bring the copy to exactly this commit of the harness folder src. -> the copy's folder, or why not.
+// Comment (decision): one folder that stays, not a fresh one per keep, so its build folder is reused and only the first build there starts from nothing
+fn kept_copy(src: &str, commit: &str) -> Result<String, String> {
+    let dir = copy_dir();
+    let run = |a: &[&str]| -> Result<String, String> {
+        match Command::new("git").args(a).stdin(Stdio::null()).output() {
+            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+            Ok(o) => Err(format!("git {}: {}", a.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+            Err(e) => Err(format!("git did not start: {e}")),
+        }
+    };
+    let want = format!("{commit}^{{commit}}");
+    let has = || run(&["-C", &dir, "cat-file", "-e", &want]).is_ok();
+    if !isdir(&join(&[&dir, ".git"])) {
+        if isdir(&dir) {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+        }
+        run(&["clone", "--quiet", "--no-checkout", src, &dir])?;
+    }
+    if !has() {
+        run(&["-C", &dir, "fetch", "--quiet", "--no-tags", src, "+refs/heads/*:refs/kept/*"])?;
+    }
+    // Comment (constraint): line endings follow the harness folder's own git setting; with other ones every text file would count as changed against the installed copy
+    if let Ok(v) = run(&["-C", src, "config", "core.autocrlf"]) {
+        run(&["-C", &dir, "config", "core.autocrlf", &v])?;
+    }
+    run(&["-C", &dir, "checkout", "--quiet", "--force", "--detach", commit])?;
+    run(&["-C", &dir, "clean", "--quiet", "-fd"])?;
+    let _ = std::fs::write(copy_from(), src);
+    Ok(dir)
+}
+
+/// Install what the last keep left for later, from the harness's own copy of that commit, while the chat already works on.
+// Comment (decision): the owner's c and p held trust back until the install ended, over ten minutes on a busy machine, and stopped the leader and every worker (2026-12-22); trust comes back first, so the install must not read the folder the chat edits
+pub fn install_kept() {
+    let (_, kept) = std::mem::replace(&mut *KEPT.lock().unwrap_or_else(|e| e.into_inner()), (false, None));
+    let Some((src, commit, branch)) = kept else { return };
+    let (short, inst) = (cprefix(&commit, 7), dirname(&SELF_PATH));
+    println!("  installing the kept harness ({short}) from a copy of its own; the chat need not wait for it, and what it edits meanwhile is not part of it...");
+    flush_out();
+    let _turn = install_turn();
+    let rec = load_json(Path::new(&installed_from_path()), json!({}));
+    let was = vtext(vget(&rec, "commit"));
+    if !was.is_empty() && was != commit && src_git(&src, &["merge-base", "--is-ancestor", &commit, &was]).0 == 0 {
+        println!("  [ALREADY INSTALLED] a newer version that holds {short} was installed meanwhile ({})", cprefix(&was, 7));
+        return;
+    }
+    let retry = format!("install at the console with {} in {src} (a chat sends it as '@DESK --run {}')", install_cmd(), install_cmd());
+    let copy = match kept_copy(&src, &commit) {
+        Ok(c) => c,
+        Err(why) => {
+            println!("  [NOT INSTALLED] the copy to install from could not be made ({why}), so the old harness keeps running: {retry}");
+            return;
+        }
+    };
+    let rc = install_run_with(&copy, true, &[("LLM_HARNESS_KEPT_FROM", &src), ("LLM_HARNESS_KEPT_BRANCH", &branch)]);
+    // Comment (constraint): the launcher notes the folder it ran from as the one updates come from; that stays the user's harness folder
+    let _ = std::fs::write(join(&[&inst, "source_dir.txt"]), format!("{src}\n"));
+    let left = if rc == 0 { install_missing(&copy, &inst) } else { vec![] };
+    if rc == 0 && left.is_empty() {
+        println!("INSTALLED: {short}; the next harness command runs it");
+    } else if rc == 0 {
+        println!("  [NOT INSTALLED] the install exited 0, but this still differs from {short}: {}{}, so the old harness keeps running: {retry}", left[..left.len().min(3)].join(", "), if left.len() > 3 { ", ..." } else { "" });
+    } else {
+        println!("  [NOT INSTALLED] the install exited {rc}: {retry}");
+    }
+}
+
 /// After the user keeps trusted work in the folder the installed harness comes from, install what they just kept.
 pub fn install_after_keep() {
     let mut src = install_source();
@@ -339,14 +481,22 @@ pub fn install_after_keep() {
         }
         src = real_path(".");
     }
-    if !isfile(&join(&[&src, launcher_name()])) || install_changes(&src, &inst).is_empty() || install_blocked(&src).is_some() {
+    if !isfile(&join(&[&src, launcher_name()])) || install_missing(&src, &inst).is_empty() || install_blocked(&src).is_some() {
         return;
+    }
+    {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.0 {
+            let of = |a: &[&str]| src_git(&src, a).1;
+            kept.1 = Some((src.clone(), of(&["rev-parse", "HEAD"]), of(&["rev-parse", "--abbrev-ref", "HEAD"])));
+            return;
+        }
     }
     // Comment (decision): keeping through python harness.py --trust review never passed the launcher, and c turns trust back on, which blocks any later install, so the old harness kept running the kept fixes' old code
     println!("  installing the kept harness (this folder is where the installed harness comes from)...");
     let rc = install_run(&src, true);
     // Comment (decision): 2026-12-19: five keeps in a row printed INSTALLED while the installed harness stayed older than the kept code (one run.cmd --install-only at the user's console then installed it), and run.cmd's own output never reaches the keep's, so success is judged by the installed files themselves
-    let left = if rc == 0 { install_changes(&src, &inst) } else { vec![] };
+    let left = if rc == 0 { install_missing(&src, &inst) } else { vec![] };
     if rc == 0 && left.is_empty() {
         *JUST_INSTALLED.lock().unwrap() = vec![inst.clone()];
         println!("INSTALLED: the next harness command runs the kept code{}", if PUSH_PENDING.lock().unwrap().is_empty() { "" } else { ", starting with this keep's push" });
@@ -469,6 +619,47 @@ fn flush_out() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_copy_holds_the_commit_and_no_later_edit() {
+        let d = std::env::temp_dir().join(format!("r4b-copy-{}", std::process::id()));
+        let (src, home) = (d.join("src"), d.join("home"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let s = src.to_string_lossy().into_owned();
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::env::var("LLM_HARNESS_HOME").ok();
+        std::env::set_var("LLM_HARNESS_HOME", &home);
+        let commit = |text: &str| {
+            std::fs::write(src.join("a.txt"), text).unwrap();
+            src_git(&s, &["add", "-A"]);
+            src_git(&s, &["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", text]);
+            src_git(&s, &["rev-parse", "HEAD"]).1
+        };
+        src_git(&s, &["init", "-q"]);
+        let one = commit("one");
+        std::fs::write(src.join("a.txt"), "edited meanwhile").unwrap();
+        std::fs::write(src.join("new.txt"), "x").unwrap();
+        let copy = kept_copy(&s, &one).unwrap();
+        let read = |n: &str| std::fs::read_to_string(Path::new(&copy).join(n)).unwrap_or_default();
+        assert_eq!((read("a.txt").as_str(), read("new.txt").as_str()), ("one", ""));
+        std::fs::remove_file(src.join("new.txt")).unwrap();
+        let two = commit("two");
+        std::fs::write(Path::new(&copy).join("a.txt"), "touched").unwrap();
+        std::fs::write(Path::new(&copy).join("stray.txt"), "x").unwrap();
+        assert_eq!(kept_copy(&s, &two).unwrap(), copy);
+        assert_eq!((read("a.txt").as_str(), read("stray.txt").as_str()), ("two", ""));
+        assert!(kept_copy(&s, "0123456789012345678901234567890123456789").is_err());
+        let path = { let t = install_turn(); assert!(isfile(&t.0)); t.0.clone() };
+        assert!(!isfile(&path));
+        std::fs::write(&path, "99999999").unwrap();
+        drop(install_turn());
+        match old {
+            Some(v) => std::env::set_var("LLM_HARNESS_HOME", v),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn install_bits() {

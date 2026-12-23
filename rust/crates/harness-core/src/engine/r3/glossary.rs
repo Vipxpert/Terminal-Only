@@ -425,6 +425,7 @@ pub fn compacted_cli() -> Result<(), String> {
                 o.remove("turn_seen");
                 o.insert("l1_compact_turns".into(), json!(0));
                 o.insert("compacted_reason".into(), json!(r));
+                o.insert("compacted_at".into(), json!(now()));
             }
         }
         if !n.is_empty() {

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-desk-suites/rust/crates/harness-core/src/engine/r2/deskwin.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskwin.rs
 // harness.py 11758-12033: where the desk view stands across redraws, the shared desk preferences (guide, layout, zoom, window places), Windows Terminal text-size keys and console fonts, finding this tab's window, and remembering or restoring its place.
 
 use super::deskfeed::*;
@@ -453,7 +453,7 @@ mod tests {
     use super::*;
 
     fn entry(key: &str, at: f64) -> DeskEntry {
-        DeskEntry { key: key.into(), kind: "run", cat: "read".into(), at, title: String::new(), body: vec![], out: vec![], waiting: false, running: false, item: None }
+        DeskEntry { key: key.into(), kind: "run", cat: "read".into(), at, title: String::new(), body: vec![], out: vec![], waiting: false, running: false, queued: false, item: None }
     }
 
     #[test]
