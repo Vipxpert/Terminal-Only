@@ -8,8 +8,18 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
-sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+# Comment (decision): the commit-order checks run the program; the desk-proxy checks replace functions inside harness.py (pid_alive, load_json, desk_proxy_call, desk_proxy_ready, record_run), so they run only against harness.py and skip, said, on the Rust engine
+if os.path.basename(HARNESS) == "harness.py":
+    sys.path.insert(0, os.path.dirname(HARNESS))
+    import harness as hh  # noqa: E402
+else:
+    hh = None
+IN_PROCESS = [
+    ("duplicate desk tab skips proxy requests owned by another live PID", "desk_proxy_serve_once with pid_alive replaced"),
+    ("transient empty trust.json read retries and avoids spurious untrusted error", "desk_proxy_serve_once with load_json replaced"),
+    ("desk-proxy run_command rc=0 returns int 0 so post-RUN @GIT_COMMIT passes (not COMMIT HELD)", "run_command with desk_proxy_call, desk_proxy_ready and record_run replaced"),
+    ("desk-proxy run_command rc!=0 returns int rc and sets RUN_FAILED + FAIL_KINDS", "run_command with desk_proxy_call replaced, RUN_FAILED and FAIL_KINDS read"),
+]
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
 RESULTS = []
@@ -33,7 +43,7 @@ def run(ws, session, *lines):
     return p.stdout.decode("utf-8", "replace").replace("\r", "")
 
 
-def main():
+def in_process_proxy():
     # 1. Desk-proxy single-PID ownership: a stale duplicate tab (different PID) does not steal _proxy_*.req.json while owner PID is alive.
     ws_p = tempfile.mkdtemp(prefix="harness-proxy-race-")
     old_cwd = os.getcwd()
@@ -81,6 +91,9 @@ def main():
     finally:
         os.chdir(old_cwd)
 
+
+
+def commit_order():
     # 2. Physical line-order @GIT_COMMIT dispatch in a real git repo.
     ws = tempfile.mkdtemp(prefix="harness-commit-order-")
     git(ws, "init", "-b", "main")
@@ -121,6 +134,9 @@ def main():
     check("post-edit code @GIT_COMMIT with no @RUN is refused with recovery hint",
           "[COMMIT REFUSED]" in out and "->" in out and "x = 1" in committed_app, (committed_app, out[:1500]))
 
+
+
+def in_process_run_command():
     # 3. Desk-proxy run_command returns int rc (not bool, since True == 0 is False and False == 0 is True) and sets RUN_FAILED on rc != 0.
     old_agent = hh.agent_mode
     had_trusted = hasattr(hh, "TRUSTED")
@@ -161,6 +177,15 @@ def main():
         hh.FAIL_KINDS.clear()
         hh.FAIL_KINDS.update(old_fk)
 
+
+def main():
+    commit_order()
+    if hh is None:
+        for name, inside in IN_PROCESS:
+            print("SKIP %s (in-process: %s; needs harness.py)" % (name, inside))
+    else:
+        in_process_proxy()
+        in_process_run_command()
     print("proxy and commit order: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 
