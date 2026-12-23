@@ -1349,6 +1349,7 @@
                             ├── review_stamp() (L267-L270)
                             ├── desk_recommend() (L273-L299)
                             ├── desk_is_review() (L302-L305)
+                            ├── review_held() (L312-L336)
                             ├── merge_behind_review() (L311-L326)
                             ├── desk_review_hint() (L311-L319)
                             ├── desk_keys_hint() (L322-L324)
@@ -1477,7 +1478,7 @@
                             ├── win_restore_console_modes() (L787-L802)
                             └── tests() (L805-L829)
                                 └── accel_and_console_helpers() (L809-L828)
-                        └── deskwatch.rs
+                        ├── deskwatch.rs
                             ├── _watch_short() (L31-L37)
                             ├── hms() (L39-L41)
                             ├── mtime() (L43-L45)
@@ -1502,6 +1503,25 @@
                             ├── swarm_watch_cli() (L303-L337)
                             └── tests() (L340-L349)
                                 └── a_status_is_cut_to_a_word_and_its_seconds() (L344-L348)
+                        └── deskfeed.rs
+                            ├── SgrState() (L22-L22)
+                            ├── sgr_set() (L24-L29)
+                            ├── sgr_pop() (L31-L33)
+                            ├── sgr_apply() (L36-L67)
+                            ├── ansi_wrap() (L70-L99)
+                            ├── desk_items() (L104-L120)
+                            ├── desk_script_rows() (L125-L157)
+                            ├── DeskEntry() (L161-L174)
+                            ├── DeskCache() (L179-L196)
+                            ├── held_now() (L199-L224)
+                            ├── mtime() (L226-L228)
+                            ├── hms() (L230-L232)
+                            ├── desk_entries() (L235-L397)
+                            ├── desk_script_cat() (L404-L411)
+                            ├── desk_in_view() (L414-L421)
+                            ├── desk_layout() (L424-L444)
+                            └── tests() (L447-L468)
+                                └── wrap_and_cat() (L451-L467)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
@@ -2497,7 +2517,8 @@
             └── go() (L121-L125)
     └── /specs
         ├── team-and-roles.md (Requirements for teams: privileges, roles and names, the reuse check, what a proposal carries, and its preview on the page.)
-        └── web-ui.md (Authoritative web UI application flow, interaction, and visual specification for Rust Phase 1/2 implementation.)
+        ├── web-ui.md (Authoritative web UI application flow, interaction, and visual specification for Rust Phase 1/2 implementation.)
+        └── layered-writing.md
 ├── .gitattributes (The harness's merge rules for its committed notes, verdicts, and tokens: notes by note id, verdicts by key, tokens by <account>@<machine> bucket, run by git through a merge driver the harness registers in each clone)
 ├── .gitignore (Keeps machine-local harness state out of git; .llm_harness/goal.md, notes.md, verdicts.json, and tokens.json stay tracked)
 ├── CHANGELOG.md (Notable changes per version, newest first; feat, fix and perf commits add their line under Unreleased)
