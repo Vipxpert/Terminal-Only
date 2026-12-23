@@ -97,7 +97,9 @@ pub fn evaluate(sources: &[(String, Value)], roster: &Value, look: &Look) -> Vec
         let running = truthy(w) && !closed && w["state"] != "closed";
         let machine = vtext(vget(r, "last_machine"));
         let away = !machine.is_empty() && machine != look.machine;
-        let gone = if closed && !away { (look.unreachable)(name, w) } else { None };
+        // Comment (constraint): @SPLIT reopens only the leader's own closed worker; the list called another leader's one wakeable, so an approved team lost that member when it was opened (2026-12-24)
+        let owner = vtext(vget(w, "leader"));
+        let gone = if !closed || away { None } else if !owner.is_empty() && owner != look.me { Some(format!("it was {owner}'s worker, and only that session can reopen it")) } else { (look.unreachable)(name, w) };
         let wake = if chat.is_empty() {
             "only by the user, who opens the chat".to_string()
         } else if away {
@@ -199,6 +201,8 @@ mod tests {
         assert_eq!(get(&c, "infra")["also"], json!(["copy"]));
         assert_eq!(get(&c, "infra")["busy"], json!("it was active in the last half hour"));
         assert_eq!((&get(&c, "dev")["wake"], &get(&c, "dev")["busy"]), (&json!("yes, with '| reopen'"), &Value::Null), "files still listed on a closed worker do not exclude it");
+        let other = evaluate(&sources(), &json!({"dev": {"state": "closed", "leader": "someone", "host": "claude-code"}}), &look(&|_| None, &|_, _| None));
+        assert_eq!((&get(&other, "dev")["wake"], &get(&other, "dev")["usable"]), (&json!("no: it was someone's worker, and only that session can reopen it"), &json!(false)));
         assert_eq!(get(&c, "far")["wake"], "only by the user, on laptop");
         assert_eq!((&get(&c, "web")["kind"], &get(&c, "web")["machine"]), (&json!("manual"), &json!("any")));
         let line = candidate_line(get(&c, "dev"));
