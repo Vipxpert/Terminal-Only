@@ -1,15 +1,25 @@
 # Machine-local harness state (numbering, undo journal, saved runs, graph stamp).
 # goal.md and notes.md are project memory and stay tracked.
 .llm_harness/*
+.terminal-only/*
 !.llm_harness/goal.md
+!.terminal-only/goal.md
 !.llm_harness/notes.md
+!.terminal-only/notes.md
 !.llm_harness/verdicts.json
+!.terminal-only/verdicts.json
 !.llm_harness/tokens.json
+!.terminal-only/tokens.json
 !.llm_harness/tree_hashes.json
+!.terminal-only/tree_hashes.json
 !.llm_harness/contracts.json
+!.terminal-only/contracts.json
 !.llm_harness/git.json
+!.terminal-only/git.json
 !.llm_harness/sessions/
+!.terminal-only/sessions/
 !.llm_harness/sessions/*.json
+!.terminal-only/sessions/*.json
 __pycache__/
 tmp/
 rust/target/
