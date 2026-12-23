@@ -19,6 +19,15 @@ fix: register signal.signal(signal.SIGTERM, handler) that stops child processes 
 verified: reported from production use; the init option recalled from the Docker documentation, 2026-11
 versions: all
 
+## docker-recreate-loses-build-cache
+tags: docker, container, build, cache, slow, volume, high-confidence
+symptom: Every install, approval or restart step feels far too slow, and the first build after it compiles everything again though almost nothing changed. No error is shown, so it looks like a slow compiler.
+trap: The step removes the container and creates a new one (docker rm -f then docker run, compose up --force-recreate, or --rm on each run). Everything outside a mounted volume goes with it, such as a build folder under /tmp and downloaded packages. Waiting for a command still running inside before the removal adds to it.
+fix: Keep the container running while its image, mounts and settings still equal what a fresh start would give, and compare them rather than assume; recreate only when they differ. Where it must be recreated, put the build cache on a named volume. Skip the build when only documentation changed, and print the seconds of each step, so the slow one is seen instead of guessed.
+observed: a tool that recreated its sandbox container at every approved review; its user reported each approval as taking far too long, 2026-12-23
+variables: the build was timed on one machine and one Rust project; the time of the whole approval step before and after was not measured, and neither was a named volume
+verified: the same Rust build took 30.6 s with an empty cache, 3.3 s with the cache kept and one crate touched, under 0.1 s with nothing changed, 2026-12-23
+
 ## docker-buildkit-cache-backtracking
 tags: docker, build, cache, buildkit, pip, backtracking, requirements, apt, npm, slow, layer
 symptom: Image builds re-download every package, and pip spends minutes resolving versions, after a base image update.
