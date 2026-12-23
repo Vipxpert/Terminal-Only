@@ -6262,4 +6262,28 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn one_marquee_serves_every_cut_off_line() {
+        let page = EMBEDDED_SPA;
+        assert_eq!(page.matches("function marquee(").count(), 1, "one marquee function");
+        assert_eq!(page.matches("marquee();").count(), 1, "one start call");
+        let (a, b) = (page.find("// marquee: begin").unwrap(), page.find("// marquee: end").unwrap());
+        let (block, outside) = (&page[a..b], format!("{}{}", &page[..a], &page[b + "// marquee: end".len()..]));
+        assert!(!outside.contains("marquee"), "a view carries its own marquee code");
+        assert!(!outside.contains("scrollLeft") && !page.contains("_scT"), "the hover scroll is gone");
+        for want in ["PAUSE=1800", "SPEED=0.12", "HOLD=1100", "GAP=32", "[data-no-marquee]", "-webkit-line-clamp", "IntersectionObserver", "selectionchange", "document.hidden", "data-id"] {
+            assert!(block.contains(want), "marquee lacks {want}");
+        }
+        assert!(block.contains("matchMedia('(prefers-reduced-motion: reduce)')"), "the function honours reduced motion");
+        let rm = page.find("@media (prefers-reduced-motion: reduce){").expect("reduced-motion rule");
+        let rule = &page[rm..rm + page[rm..].find("}}").unwrap()];
+        assert!(rule.contains(".mq-run") && rule.contains(".mq-loop::after{content:none"), "{rule}");
+        assert_eq!(page.matches(".mq-loop::after{").count(), 2, "one copy rule and its reduced-motion override");
+        for sel in [".meta-sub{", ".goal-pill span{", ".n-name{", ".m-route{"] {
+            let at = page.find(sel).unwrap();
+            let r = &page[at..at + page[at..].find('}').unwrap()];
+            assert!(r.contains("overflow:hidden") && r.contains("text-overflow:ellipsis") && !r.contains("overflow-x:auto") && !r.contains("mask-image"), "{r}");
+        }
+    }
 }
