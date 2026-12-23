@@ -258,9 +258,8 @@ pub fn review_recommendation(tkey: &str, branch: &str) -> Option<Value> {
     // Comment (decision): the harness's own commits (notes, tokens; the changelog, trees and backlog it commits as shared files) land after the chat's commit; work the chat saw is unchanged, so its recommendation still holds. Without the shared files here, two reviews on 2026-12-22 showed no recommendation though the chat had given one
     let rhs = py_str(rh);
     let (rc, names, _) = run_git(&["diff", "--name-only", &rhs, &head]);
-    let pre = format!("{}/", g(&WORKSPACE_NOTES_DIR));
     let names: Vec<&str> = names.split_whitespace().collect();
-    if rc == 0 && !names.is_empty() && names.iter().all(|n| n.starts_with(&pre) || super::scopes::is_shared_file(n)) { Some(rec) } else { None }
+    if rc == 0 && !names.is_empty() && names.iter().all(|n| crate::storage::in_memory_dir(n) || super::scopes::is_shared_file(n)) { Some(rec) } else { None }
 }
 
 /// What a waiting review shows, as a fingerprint: the branch's commit and the saved recommendations, so the tab draws it again when either changes.
@@ -293,7 +292,7 @@ pub fn desk_recommend(p: &Value, args: &str) -> bool {
     // Comment (invariant): the line below tells the chat the review shows its words, so the review is opened when none waits
     // Comment (order): a script that only recommends ends before the run sets its session, and the review's tab is named after it
     crate::engine::r1::stubs::CURRENT_SESSION.lock().unwrap().get_or_insert_with(|| vtext(vget(p, "session")));
-    super::deskopen::desk_review_due();
+    super::deskopen::desk_review_asked();
     print(&format!("  [RECOMMENDED] the review of {} now shows '{}' as your recommendation{}; the user still chooses", branch, key, if why.is_empty() { String::new() } else { format!(": {why}") }));
     true
 }
@@ -320,8 +319,7 @@ pub fn review_held(ws: &str, t: f64) -> Option<String> {
         let (rc, out, _) = run_git(&[&["-C", ws, "diff", "--name-only", "--relative"], args].concat());
         if rc == 0 { out.lines().map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect() } else { vec![] }
     };
-    let notes = format!("{}/", g(&WORKSPACE_NOTES_DIR));
-    let edited: Vec<String> = names(&["HEAD"]).into_iter().filter(|f| !f.starts_with(&notes)).collect();
+    let edited: Vec<String> = names(&["HEAD"]).into_iter().filter(|f| !crate::storage::in_memory_dir(f)).collect();
     if edited.is_empty() {
         return None;
     }
