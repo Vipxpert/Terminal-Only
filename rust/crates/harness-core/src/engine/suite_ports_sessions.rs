@@ -464,6 +464,21 @@ fn review_wait_suite() {
         assert!(!may && out.contains("nothing of this script ran and the user was not asked"), "a review of 15 minutes still counts as running, and the script never goes to the user: {out}");
     }
 
+    {
+        let trust_p = crate::engine::r3::trust_path();
+        save_json(Path::new(&trust_p), &json!({&key: {"session": "w", "worker_of": {"key": "lead-key", "session": "lead"}}})).unwrap();
+        save_json(Path::new(&busy_p), &json!({"lead-key": {"since": now(), "pid": std::process::id()}, "other": {"since": now(), "pid": std::process::id()}})).unwrap();
+        let _w = EnvGuard::set("LLM_HARNESS_REVIEW_WAIT", "0.6");
+        push_capture();
+        let may = review_wait(true);
+        let out = pop_capture();
+        assert!(!may && out.contains("your leader's work"), "a worker waits while its leader's review runs: {out}");
+        save_json(Path::new(&busy_p), &json!({"other": {"since": now(), "pid": std::process::id()}})).unwrap();
+        let (out, took) = wait_once();
+        assert!(took < 0.5 && out.is_empty(), "another chat's review holds nobody else: took={took} out={out}");
+        save_json(Path::new(&trust_p), &json!({})).unwrap();
+    }
+
     save_json(Path::new(&busy_p), &json!({&key: {"since": now(), "pid": 99999999}})).unwrap();
     let (out, took) = wait_once();
     assert!(took < 0.5 && out.is_empty(), "dead pid mark makes no wait: took={took} out={out}");
