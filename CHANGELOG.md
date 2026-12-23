@@ -4,10 +4,12 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
+- feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
 - feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
 - feat(page): every open team proposal can be reached, newest first, with "N open: next", and an answer names the proposal it answers
 - feat(engine): `@HANDSHAKE <session>` prints an unclaimed session's first script again, with the reads kept for it; for a claimed session it names the chat that holds it
-- feat(engine): a `@PREFETCH` also takes `@SESSIONS`, `@HISTORY`, `@NOTE_LIST`, `@CONTRACTS`, `@GIT_COMPARE` and `@HELP`; a line that is not read-only is left out alone and named, instead of dropping the whole block
+- feat(engine): a `@PREFETCH` also takes `@SESSIONS`, `@HISTORY`, `@NOTE_LIST`, `@CONTRACTS`, `@VERDICTS`, `@GIT_COMPARE` and `@HELP`; a line that is not read-only is left out alone and named, instead of dropping the whole block
 - fix(swarm): `@RETURN <leader> | <result>` from a worker frees its files and sends the result to its leader, once its changes are committed
 - fix(page): saves from the page work in a project on an SSHFS drive
 - fix(engine): the note about a run that takes long says which step it waits in, or that a question waits for the user; the timing line never shows a negative phase
