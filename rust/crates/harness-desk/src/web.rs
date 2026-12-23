@@ -2474,6 +2474,21 @@ pub fn approve_team_proposal_with_launch(
 /// Approve open proposal `id` (the newest open one when None), as approve_team_proposal_with_launch does.
 // Comment (invariant): the page sends the id it shows, so with several open proposals the owner's approval never lands on another one
 pub fn approve_team_proposal_id(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Result<(TeamProposal, Vec<String>), String> {
+    let done = approve_open(workspace, id, spawn_workers)?;
+    clear_desk_approvals(workspace, &done.0);
+    Ok(done)
+}
+
+/// Cancel the leader's waiting desk requests that would approve this proposal, now that it was answered here.
+// Comment (decision): leader PM-233: an answer in one place clears the proposal in the others at once; the engine finds and cancels them, since the desk is its own
+fn clear_desk_approvals(workspace: &Path, prop: &TeamProposal) {
+    let leader = prop.leader.trim();
+    if !leader.is_empty() && leader != "you" {
+        let _ = desk_web(workspace, &["team-done", leader, &prop.id]);
+    }
+}
+
+fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Result<(TeamProposal, Vec<String>), String> {
     let mut prop = open_team_proposal(workspace, id)?;
     // Comment (invariant): the terminal's --team approve and the menu approve through here as well, so an outdated proposal is refused on every path, not only on the page
     if let Ok(Some(why)) = team_outdated(workspace, &prop.id) {
@@ -2629,6 +2644,7 @@ pub fn reject_team_proposal_id(workspace: &Path, id: Option<&str>) -> Result<Tea
         let msg = format!("[TEAM REJECTED] {prop_id} was rejected by the user");
         let _ = send_merged_message(workspace, "user", &leader_notify, &msg);
     }
+    clear_desk_approvals(workspace, &saved);
     Ok(saved)
 }
 

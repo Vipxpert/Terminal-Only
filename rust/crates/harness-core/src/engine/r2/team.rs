@@ -449,6 +449,53 @@ pub fn open_proposals() -> Vec<Value> {
     })
 }
 
+/// The proposal ids a desk script would approve: its '@TEAM approve <id>' lines.
+fn approves_in(script: &str) -> Vec<String> {
+    script.lines().filter_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        (w.len() == 3 && w[0] == "@TEAM" && w[1].eq_ignore_ascii_case("approve")).then(|| w[2].to_string())
+    }).collect()
+}
+
+/// Cancel every waiting desk request of `leader` that would approve proposal `id`, now that it was answered or withdrawn elsewhere; returns how many.
+// Comment (decision): leader PM-233: an answer in one place (page, desk tab, or the leader's withdraw) clears the proposal in the others at once, so a y in the desk tab never meets a proposal already answered
+pub fn drop_desk_approvals(leader: &str, id: &str) -> usize {
+    let mut n = 0;
+    for mut item in super::deskfeed::desk_items(leader) {
+        if !vget(&item, "_result").is_null() || truthy(vget(&item, "answered")) || !approves_in(&vtext(vget(&item, "script"))).iter().any(|i| i == id) {
+            continue;
+        }
+        if let Some(m) = item.as_object_mut() {
+            m.remove("_result");
+        }
+        // Comment (constraint): desk_act prints for the tab, and the caller's output may be the page's JSON
+        push_capture();
+        let did = super::deskact::desk_act(&item, "n", false, None, None);
+        let _ = pop_capture();
+        n += usize::from(did == "cancelled");
+    }
+    n
+}
+
+/// Mark `me`'s open proposal `id` withdrawn.
+fn withdraw_in(rec: &mut Value, me: &str, id: &str) -> Result<(), String> {
+    let Some(p) = rec.get_mut("proposals").and_then(|o| o.get_mut(id)) else {
+        return Err(format!("no proposal '{id}' found"));
+    };
+    let leader = vtext(vget(p, "leader"));
+    if leader != me {
+        return Err(format!("'{id}' is the proposal of {}, and only its leader withdraws it", if leader.is_empty() { "the web page".to_string() } else { format!("session {leader}") }));
+    }
+    let status = vtext(vget(p, "status"));
+    if status != "proposed" {
+        return Err(format!("'{id}' is {status}, so there is nothing to withdraw"));
+    }
+    p["status"] = json!("withdrawn");
+    p["updated_at"] = json!(now());
+    p["tell_leader"] = json!(false);
+    Ok(())
+}
+
 /// Render a human-readable preview of a team evaluation or proposal (shared by desk UI and manual terminal).
 pub fn format_team_preview(proposal: &Value) -> String {
     let mode = vtext(vget(proposal, "mode"));
@@ -526,6 +573,7 @@ pub enum TeamCmd {
     Drop { id: String, member: String },
     Swap { id: String, member: String, mode: String },
     Approve(String),
+    Withdraw(String),
 }
 
 fn split_paths(raw: &str) -> Vec<String> {
@@ -546,6 +594,7 @@ pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
     match verb.as_str() {
         "show" if !rest.is_empty() => Ok(TeamCmd::Show(rest.to_string())),
         "approve" if !rest.is_empty() => Ok(TeamCmd::Approve(rest.to_string())),
+        "withdraw" if !rest.is_empty() => Ok(TeamCmd::Withdraw(rest.to_string())),
         "eval" if !parts[0].is_empty() => Ok(TeamCmd::Eval {
             request: parts[0].to_string(),
             paths: parts.get(1).map_or_else(Vec::new, |s| split_paths(s)),
@@ -564,7 +613,7 @@ pub fn parse_team_cmd(raw: &str) -> Result<TeamCmd, String> {
             member: parts[1].to_string(),
             mode: parts[2].to_lowercase(),
         }),
-        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id>]".into()),
+        _ => Err("usage: @TEAM [list | show <id> | eval <req> [| <paths>] | propose <id> | <req> [| <paths>] | drop <id> | <member> | swap <id> | <member> | <new|reuse> | approve <id> | withdraw <id>]".into()),
     }
 }
 
@@ -715,6 +764,18 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     Err(e) => println!("  [TEAM REFUSED] {e}"),
                 }
             }
+            TeamCmd::Withdraw(id) => {
+                let _lock = crate::engine::state_lock("team_withdraw")?;
+                let mut rec = load_team_record();
+                match withdraw_in(&mut rec, &me, &id) {
+                    Err(e) => println!("  [TEAM REFUSED] {e}. Nothing changed."),
+                    Ok(()) => {
+                        save_team_record(&rec)?;
+                        let n = drop_desk_approvals(&me, &id);
+                        println!("  [TEAM WITHDRAWN] '{id}' left the web page{}; open none of its members", if n > 0 { format!(" and its {n} waiting approval(s) left the desk tab") } else { String::new() });
+                    }
+                }
+            }
             TeamCmd::Approve(id) => {
                 if super::stubs::agent_mode() {
                     println!("  [TEAM REFUSED] '@TEAM approve {id}' requires user confirmation at the desk tab (@DESK) or manual terminal. Nothing changed.");
@@ -750,6 +811,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 }
                 let n = approve_team_proposal(prop)?;
                 save_team_record(&rec)?;
+                drop_desk_approvals(&vtext(&rec["proposals"][id.as_str()]["leader"]), &id);
                 println!("  [TEAM APPROVED] '{id}' approved ({n} member(s)): its leader opens each new member with '@SPLIT <name> | <aim> | <files> | <brief> | run <host>' and its @PREFETCH block, a closed worker with '| reopen' in place of the run part, and tells each reused chat by @MESSAGE");
             }
         }
@@ -919,6 +981,20 @@ mod tests {
         assert_eq!(got.iter().map(|v| vtext(&v["id"])).collect::<Vec<_>>(), ["B", "A"]);
         assert_eq!((&got[0]["outdated"], &got[1]["outdated"]), (&json!("x is gone"), &Value::Null));
         assert!(got.iter().all(|v| v.get("candidates").is_none()));
+    }
+
+    #[test]
+    fn a_desk_request_is_known_by_the_proposal_it_approves_and_only_its_leader_withdraws() {
+        assert_eq!(approves_in("@SESSION a | b\n@TEAM approve T-1\nnew w | worker | claude-code | x | y\n@END_TEAM\n  @TEAM approve T-2"), ["T-1", "T-2"]);
+        assert!(approves_in("@TEAM propose T-1 | r\n@TEAM show T-1").is_empty());
+        assert_eq!(parse_team_cmd("withdraw T-1"), Ok(TeamCmd::Withdraw("T-1".into())));
+        let mut rec = json!({"proposals": {"T": {"leader": "lead", "status": "proposed", "tell_leader": true}, "A": {"leader": "lead", "status": "approved"}, "P": {"leader": "", "status": "proposed"}}});
+        assert!(withdraw_in(&mut rec, "other", "T").unwrap_err().contains("only its leader"));
+        assert!(withdraw_in(&mut rec, "lead", "P").unwrap_err().contains("the web page"));
+        assert!(withdraw_in(&mut rec, "lead", "A").unwrap_err().contains("nothing to withdraw"));
+        assert!(withdraw_in(&mut rec, "lead", "X").unwrap_err().contains("no proposal"));
+        withdraw_in(&mut rec, "lead", "T").unwrap();
+        assert_eq!((&rec["proposals"]["T"]["status"], &rec["proposals"]["T"]["tell_leader"]), (&json!("withdrawn"), &json!(false)));
     }
 
     #[test]
