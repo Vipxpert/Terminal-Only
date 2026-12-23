@@ -257,6 +257,10 @@ fn main_run() -> Result<i32, String> {
             hit.retain(|h| h != "@MESSAGE" && h != "@BRAKE");
             p["swarm_messages_only"] = json!(true);
         }
+        // Comment (decision): a worker has no desk tab, so its own hand-over was refused and only a note written by hand could carry its brief home (2026-12-22); it gives away nothing but its own session
+        if crate::engine::r2::carry::is_worker() {
+            hit.retain(|h| h != "@UNCLAIM");
+        }
         hit.sort();
         // Comment (decision): the owner wanted no paste scripts at all once the desk exists (2026-12-10): with a desk, a script with session operations goes there after the project is known (nothing of it runs before), and only without one is it refused here
         // Comment (decision): @SIDE is never needed in auto-shell, so sending it to the desk asked the user to approve a line that does nothing for them (agent_advisor_test failed on Windows, where the desk exists); it is refused with the hint wherever the desk is
@@ -837,6 +841,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "confirms") {
         let prior_ok = !prior_failed && runs_ok && git_ok && !RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst);
         run_confirm_blocks(&arr(&p, "confirms"), &p, &run_shell, &mut state, is_git, prior_ok)?;
+        if !agent_mode() && confirm_shows_nothing(&seen(&p)) {
+            println!("  [CONFIRM NOT NEEDED] this script showed nothing to judge before it asked. For the AI: when the user already asked for the action or agreed to it, send it bare; otherwise put the check whose output they should read in the same script.");
+        }
     }
     reached.ok = reached.ok && git_ok && runs_ok && !t(&p, "scope_refused") && !RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst) && FAIL_KINDS.lock().unwrap().is_empty();
     let send_now = super::steps::settle_steps(&mut p, waiting_msgs, &reached);
@@ -1068,6 +1075,13 @@ pub fn entry() -> i32 {
     code
 }
 
+/// Whether a script with @CONFIRM did nothing before it whose output the user could judge.
+// Comment (decision): owner 2026-12-23: a chat asked in words, got a yes, and then wrapped the same push in @CONFIRM, so the user confirmed twice. Said, not skipped: the prompt may be the only time the user was asked
+fn confirm_shows_nothing(directives: &[String]) -> bool {
+    let setup = ["@SCRIPT", "@SESSION", "@WORKSPACE", "@SCOPE", "@PART", "@REPEATABLE", "@CONFIRM", "@END_CONFIRM"];
+    directives.iter().all(|d| setup.contains(&d.as_str()))
+}
+
 /// Manual-chat-only confirmation gate for appended `@CONFIRM <reason> ... @END_CONFIRM` blocks.
 fn run_confirm_blocks_with(
     blocks: &[Value],
@@ -1264,6 +1278,14 @@ fn sys_exit(code: i32) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_confirmation_with_nothing_to_read_is_told_so() {
+        let of = |s: &str| confirm_shows_nothing(&seen(&Value::Object(parse_payload(s))));
+        let ask = "@CONFIRM Push it\n@GIT_PUSH\n@END_CONFIRM\n";
+        assert!(of(&format!("@SCRIPT [G: push]\n@WORKSPACE /x\n@SESSION a | b\n{ask}")));
+        assert!(!of(&format!("@SESSION a | b\n@RUN cargo test\n{ask}")) && !of(&format!("@SESSION a | b\n@GIT_STATUS\n{ask}")));
+    }
 
     #[test]
     fn confirm_blocks_respect_manual_only_prior_ok_and_user_choice() {

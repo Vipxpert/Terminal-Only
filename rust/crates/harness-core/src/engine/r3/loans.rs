@@ -303,9 +303,14 @@ pub fn unclaim_directive(p: &mut Value) -> Result<(), String> {
         reg[&me]["handoff"] = facts;
         let _ = save_json(Path::new(&sessions_path()), &reg);
         write_portable_session(&me, &reg[&me], "unclaimed", _session_dirty_count(&held) as i64);
+        crate::engine::r2::carry::hand_over_workers(&reg, &me);
     }
     p["unclaimed_now"] = json!(true);
-    println!("  [UNCLAIMED] session {me} waits for the next chat, with its files, uncommitted work, notes and messages; this chat must send nothing more under that name. A new chat takes it by starting with @SESSION {me} | <aim>, and gets the brief once.");
+    if crate::engine::r2::carry::is_worker() {
+        println!("  [HANDED OVER] {me}'s brief and reads wait for its leader, whose own @UNCLAIM takes them to another computer with the team; commit your work, tell your leader with @MESSAGE, and stop. A message from the leader wakes this chat, which then goes on as {me}.");
+        return Ok(());
+    }
+    println!("  [UNCLAIMED] session {me} waits for the next chat, with its files, uncommitted work, notes and messages; this chat must send nothing more under that name. A new chat takes it by starting with @SESSION {me} | <aim>, and gets the brief once. Another computer sees it once this branch is pushed and pulled there.");
     Ok(())
 }
 

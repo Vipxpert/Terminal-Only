@@ -140,16 +140,20 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         println!("  [SESSION REFUSED] the form is {form}");
         return;
     }
-    if reg.get(&name).is_some() || name == me {
+    let returning = vget(reg, &name).clone();
+    let returns = run_host.is_some() && name != me && crate::engine::r2::carry::returning_worker(&returning, me);
+    if (reg.get(&name).is_some() && !returns) || name == me {
         println!("  [SESSION REFUSED] a session named {name} already exists; pick another name");
         return;
     }
     let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
     let paths = path_list(&parts[2]);
     let approved = run_host.as_ref().and_then(|_| crate::engine::r2::team::approved_member(me, &name));
-    if let Some(m) = &approved {
-        super::prefetch::prefetch_approved(&name, &strs(vget(m, "prefetch")));
+    let mut known = approved.as_ref().map(|m| strs(vget(m, "prefetch"))).unwrap_or_default();
+    if returns {
+        known.extend(strs(vget(&returning, "prefetch")).into_iter().filter(|l| !known.contains(l)).collect::<Vec<_>>());
     }
+    super::prefetch::prefetch_approved(&name, &known);
     // Comment (decision): the user had to ask whether two workers were prefetched, and they were not (2026-12-22): a worker starts at once, so a reminder after it opened would come too late, and the block is asked for before anything is made
     if run_host.is_some() && !paths.is_empty() && !super::prefetch::prefetch_given(&name) {
         println!("  [WORKER REFUSED] {name} was not opened: it takes files but no reads. Add '@PREFETCH {name}', the @PROBE/@GREP/@XREF lines you already know it needs, and '@END_PREFETCH' to this script (an empty block when there are none). Nothing changed.");
@@ -188,6 +192,9 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     if let Some(m) = &approved {
         crate::engine::r2::team::member_facts(m, &mut reg[&name]);
     }
+    if returns {
+        crate::engine::r2::carry::restore_worker(&returning, &mut reg[&name]);
+    }
     if let Some(r) = &role {
         let rec = &mut reg[&name];
         rec["role"] = json!(r);
@@ -212,6 +219,9 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
         if !truthy(vget(&reg[&name], "inherited")) {
             reg.as_object_mut().unwrap().remove(&name);
+            if returns {
+                reg[&name] = returning;
+            }
             if let Some(w) = wt.as_ref().filter(|_| !reopen) {
                 swarm_worktree_remove(w);
             }
@@ -237,6 +247,9 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     reg[&name]["owner"] = json!(session_owner_id());
     reg[&name]["last_machine"] = json!(session_machine_id());
     if let Some(w) = &wt {
+        if returns {
+            crate::engine::r2::sessions::remove_portable_session(&name);
+        }
         swarm_launch(reg, me, &name, &aim, &brief, run_host.as_deref().unwrap_or(""), run_model.as_deref(), w);
         return;
     }
