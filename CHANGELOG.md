@@ -5,6 +5,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- feat(desk): a swarm worker's window and the all-workers window use the desk tab's own screen: coloured code and diffs, pinned lines with scrolling that stays in place, views, outputs on or off, selection and copy; they stay read-only
 - fix(desk): a merge whose branch still waits for its `--trust review` is queued behind that review and takes no `y` until it is answered, in the desk tab and on the page
 - refactor(rust): the code only the native runner used is gone, the `harness-fs` crate among it, and with it an unused sandbox runner that gave the network to any command that merely began with a dependency install; the sandbox chats use gives it only to an install that is the whole command
 - feat(desk): a request queued behind a running one already shows, greyed out, the keys it will ask for and what each does, in the desk tab and on the page
