@@ -38,7 +38,10 @@ def main():
     ctx = context(out)
     check("a prompt starts turn 1 and hands Claude Code the briefing as additionalContext, with the one allowed command", code == 0 and "AGENT TURN 1 starts for host session s9" in ctx and "| python '" in ctx, (out, err))
     code, out, err = hook(prompt)
-    check("the same prompt_id again does not start a second turn", code == 0 and "continues" in context(out), (out, err))
+    # Comment (decision): since f807c9a (2026-12-17) the hook prints nothing when the harness says the turn continues, so a hook run before every model step does not inject the briefing again; that the repeat was not counted shows in the next prompt being turn 2
+    check("the same prompt_id again injects nothing", code == 0 and out.strip() == "", (out, err))
+    code, out, err = hook(dict(prompt, prompt_id="p1b"))
+    check("the repeated prompt_id did not start a turn: the next prompt is turn 2", code == 0 and "AGENT TURN 2 starts for host session s9" in context(out), (out, err))
     code, out, err = hook(dict(prompt, prompt_id="p2"), harness=os.path.join(ws, "missing", "harness.py"))
     check("when the turn cannot start, the hook exits 2 and says why, so the prompt is held back", code == 2 and "held back" in err and not out.strip(), (code, out, err))
     plain = tempfile.mkdtemp(prefix="harness-hook-plain-")

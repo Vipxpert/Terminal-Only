@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from rust_cli_smoke_test import find_bin
+from rust_cli_test import find_bin
 
 
 def main():
