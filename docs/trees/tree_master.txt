@@ -1349,6 +1349,7 @@
                             ├── desk_recommend() (L273-L299)
                             ├── desk_is_review() (L302-L305)
                             ├── desk_review_hint() (L311-L319)
+                            ├── desk_keys_hint() (L322-L324)
                             ├── desk_review_choices() (L325-L347)
                             ├── git_head_stamp() (L350-L387)
                             ├── desk_review_rows() (L392-L442)
