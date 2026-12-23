@@ -18,6 +18,8 @@ mod suite_ports_sandbox;
 #[cfg(test)]
 mod suite_ports_sessions;
 #[cfg(test)]
+mod suite_ports_short;
+#[cfg(test)]
 mod suite_ports_skills;
 
 pub use r1::*;
