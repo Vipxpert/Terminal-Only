@@ -165,6 +165,38 @@ fn print_local_replies(me: &str, replies: &[Value]) {
     }
 }
 
+fn print_peer_replies(w: &Value, replies: &[Value]) {
+    if replies.is_empty() {
+        return;
+    }
+    mark_peer_message_delivered(&replies.iter().map(|m| vtext(&m["id"])).collect::<Vec<_>>());
+    let alias = if truthy(vget(w, "to_alias")) { py_str(&w["to_alias"]) } else { "peer".into() };
+    for rep_m in replies {
+        println!("  [REPLY] [{}] from {alias}:{}: {}", vtext(&rep_m["id"]), rep_m.get("from_session").map(py_str).unwrap_or_else(|| "?".into()), rep_m.get("text").map(py_str).unwrap_or_default());
+    }
+}
+
+/// Whether a peer wait is answered: a reply from the awaited session since the wait began, or, for an ack rule, every message's receipt at the wanted state. -> (met, the replies)
+fn peer_wait_met(me: &str, w: &Value) -> (bool, Vec<Value>) {
+    let replies = _new_peer_replies_since(me, &vtext(vget(w, "to_ws")), &strs(vget(w, "targets")), py_float(vget(w, "started_at")));
+    if !replies.is_empty() {
+        return (true, replies);
+    }
+    let (rule, mids) = (vtext(vget(w, "rule")), strs(vget(w, "mids")));
+    if rule == "reply" || rule == "both" || mids.is_empty() {
+        return (false, replies);
+    }
+    let ps = load_json(Path::new(&peer_messages_path()), json!({"msgs": []}));
+    let all = vget(&ps, "msgs").as_array().cloned().unwrap_or_default();
+    let ts = match w.get("target_state") { Some(v) => py_str(v), None => "ack".into() };
+    let want = *MSG_RANK.get(ts.as_str()).unwrap_or(&2);
+    let ok = mids.iter().all(|x| {
+        let st = all.iter().find(|m| vtext(vget(m, "id")).to_uppercase() == x.to_uppercase()).map(|m| vget(m, "receipt").get("state").map(py_str).unwrap_or_else(|| "queued".into())).unwrap_or_else(|| "queued".into());
+        *MSG_RANK.get(st.as_str()).unwrap_or(&0) >= want
+    });
+    (ok, replies)
+}
+
 /// If a previous @WAIT_MSG was interrupted, keep the session blocked until the awaited receipt/reply arrives or the user types BREAK <M-###>.
 pub fn enforce_session_wait(p: &mut Value) -> Result<(), String> {
     let me = vtext(vget(p, "session"));
@@ -183,13 +215,25 @@ pub fn enforce_session_wait(p: &mut Value) -> Result<(), String> {
     }
     let soft = strs(vget(&w, "soft"));
     // Comment (decision): owner 2026-12-15: an auto-shell chat's scripts run in the desk as the user, outside agent mode, and there its expected-reply wait (soft) locked the edits; a wait of only soft messages goes this way wherever the script runs
-    if (agent_mode() || (!mids.is_empty() && mids.iter().all(|m| soft.contains(m)))) && !truthy(vget(&w, "peer")) && env("LLM_HARNESS_WAIT_POLL").unwrap_or_default().trim().is_empty() {
+    if (agent_mode() || (!mids.is_empty() && mids.iter().all(|m| soft.contains(m)))) && env("LLM_HARNESS_WAIT_POLL").unwrap_or_default().trim().is_empty() {
         // Comment (decision): owner 2026-12-15: in auto-shell the lock polled up to 600s on every script and then asked a console no one sees for BREAK; an answered wait is settled here, an expected reply (expect_replies) holds nothing up, and a wait the chat chose with @WAIT_MSG holds its changes back at once, with the ways out named
-        let done: Vec<String> = mids.iter().filter(|m| _wait_status(&with_mids(&w, &[(*m).clone()]), &me).0).cloned().collect();
+        let peer = truthy(vget(&w, "peer"));
+        // Comment (decision): 2026-12-23: a message to a swarm worker is a peer wait, which here polled up to 600s on each of the leader's later scripts, reads included; it is settled when answered, as a local wait is, and otherwise holds back only a wait the chat chose with @WAIT_MSG
+        let peer_met = if peer { peer_wait_met(&me, &w) } else { (false, vec![]) };
+        let done: Vec<String> = if peer {
+            if peer_met.0 { mids.clone() } else { vec![] }
+        } else {
+            mids.iter().filter(|m| _wait_status(&with_mids(&w, &[(*m).clone()]), &me).0).cloned().collect()
+        };
         if !done.is_empty() {
-            let replies = _wait_status(&with_mids(&w, &done), &me).2;
-            _set_session_wait(&me, None, Some(&done))?;
-            print_local_replies(&me, &replies);
+            if peer {
+                _set_session_wait(&me, None, None)?;
+                print_peer_replies(&w, &peer_met.1);
+            } else {
+                let replies = _wait_status(&with_mids(&w, &done), &me).2;
+                _set_session_wait(&me, None, Some(&done))?;
+                print_local_replies(&me, &replies);
+            }
             println!("  [WAIT_MSG] {} answered (the answer is above); this script goes on", done.join(", "));
             wait_done(&with_mids(&w, &done), "answered");
         }
@@ -413,7 +457,7 @@ pub fn commit_check_problem(need: &Value, paths: &[String], policy: &Value) -> S
             }
         }
     }
-    format!("this project's .llm_harness/git.json requires a passing check ({}) on the files exactly as they are now, and none matches: run it with @RUN in a script before this commit (a script's commits run before its @RUN), then commit", if need_any { "any @RUN".to_string() } else { need_s })
+    format!("this project's git.json requires a passing check ({}) on the files exactly as they are now, and none matches: run it with @RUN in a script before this commit (a script's commits run before its @RUN), then commit", if need_any { "any @RUN".to_string() } else { need_s })
 }
 
 fn history_recs() -> Vec<Value> {

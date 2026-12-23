@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/trustgit.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/trustgit.rs
 // harness.py 18000-18176: the user's trust for this run, a trusted chat's @GIT_PULL, the uncommitted-file snapshots, the checkpoint's leftovers, installing git, and the snapshot repository before trust starts.
 
 use super::stubs::*;
@@ -111,7 +111,7 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     save_trust(&trust_key(), Some(t.clone()));
     println!("  [PULLED] {} {behind} commit(s) from {up} into the checkpoint {}{}; the review still lists only this chat's own commits", if ahead > 0 { "merged" } else { "fast-forwarded" }, vtext(vget(&cp, "branch")), if moved { format!(" and the user's {base}") } else { String::new() });
     if !tokens_note.is_empty() {
-        println!("  -> .llm_harness/tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
+        println!("  -> tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
     }
     true
 }

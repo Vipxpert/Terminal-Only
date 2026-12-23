@@ -469,7 +469,7 @@ pub fn load_state() -> Value {
     let wnd = g(&WORKSPACE_NOTES_DIR);
     if g(&MODE) == "git" && !isfile(&sp) && isfile(&join(&[&wnd, "state.json"])) {
         carry_state(&wnd, true);
-        println!("  (carried numbering and undo history from .llm_harness/ into git mode)");
+        println!("  (carried numbering and undo history from the memory folder into git mode)");
     }
     if let Some(o) = load_json(Path::new(&sp), json!({})).as_object() {
         for (k, v) in o {

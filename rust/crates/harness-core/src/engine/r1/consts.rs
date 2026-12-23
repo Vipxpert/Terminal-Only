@@ -135,7 +135,7 @@ mod tests {
     fn workspace_paths() {
         let s = super::super::pyos::SEP;
         assert_eq!(gv(&STATE_PATH), format!(".git{s}llm_harness{s}state.json"));
-        assert_eq!(gv(&GOAL_PATH), format!(".llm_harness{s}goal.md"));
+        assert_eq!(gv(&GOAL_PATH), format!("{}{s}goal.md", crate::storage::project_dir_name(std::path::Path::new("."))));
         assert_eq!(T_END.chars().count(), 4);
     }
 }
