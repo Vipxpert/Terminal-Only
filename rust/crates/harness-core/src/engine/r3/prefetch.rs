@@ -4,7 +4,7 @@
 use crate::engine::r1::payload::parse_payload;
 
 /// What a @PREFETCH may hold, as the message that leaves any other line out names it.
-pub const PREFETCH_READS: &str = "@PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @KB (not @KB add), @TREE check, @GIT_STATUS, @GIT_COMPARE, @SESSIONS, @HISTORY, @NOTE_LIST, @CONTRACTS and @HELP";
+pub const PREFETCH_READS: &str = "@PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @KB (not @KB add), @TREE check, @GIT_STATUS, @GIT_COMPARE, @SESSIONS, @HISTORY, @NOTE_LIST, @CONTRACTS, @VERDICTS (not @VERDICTS clear) and @HELP";
 
 /// Whether a line may stand in a @PREFETCH: it only reads.
 pub fn is_readonly_prefetch_line(line: &str) -> bool {
@@ -18,6 +18,11 @@ pub fn is_readonly_prefetch_line(line: &str) -> bool {
         "TREE" => arg.split_whitespace().next() == Some("check"),
         "GIT_STATUS" => arg.is_empty(),
         "GIT_COMPARE" | "SESSIONS" | "HISTORY" | "NOTE_LIST" | "CONTRACTS" | "HELP" => true,
+        // Comment (decision): PM-234 (2026-12-23): list_verdicts only lists, except its 'clear' form, which drops the verdicts it names; the same test as the handler's keeps the two in step
+        "VERDICTS" => {
+            let al = arg.to_lowercase();
+            !(al == "clear" || al.starts_with("clear "))
+        }
         _ => false,
     }
 }
@@ -134,10 +139,10 @@ mod tests {
 
     #[test]
     fn the_listings_and_help_may_wait_but_no_line_that_writes() {
-        for l in ["@SESSIONS", "@SESSIONS tree lead", "@HISTORY", "@HISTORY w1", "@NOTE_LIST", "@NOTE_LIST todo", "@CONTRACTS", "@GIT_COMPARE", "@GIT_COMPARE main HEAD", "@HELP", "@HELP PROBE", "@GIT_STATUS", "@KB rust", "@TREE check /docs/trees/tree_master.txt", "  @PROBE /a.rs | TOC", "@LIST_DIR /src"] {
+        for l in ["@SESSIONS", "@SESSIONS tree lead", "@HISTORY", "@HISTORY w1", "@NOTE_LIST", "@NOTE_LIST todo", "@CONTRACTS", "@GIT_COMPARE", "@GIT_COMPARE main HEAD", "@HELP", "@HELP PROBE", "@GIT_STATUS", "@KB rust", "@TREE check /docs/trees/tree_master.txt", "  @PROBE /a.rs | TOC", "@LIST_DIR /src", "@VERDICTS", "@VERDICTS find login flow", "@VERDICTS /src/a.rs"] {
             assert!(is_readonly_prefetch_line(l), "{l}");
         }
-        for l in ["@KB add rust", "@KB ADD rust", "@KB", "@NOTE_ADD x", "@CONTRACT a | b", "@TREE sync /a.rs", "@RUN ls", "@GIT_STATUS x", "@GIT_STATUSX", "@SESSIONSX", "@SESSION_END w1", "@HELPER", "@GIT_COMMIT x", "@PROBE", "PROBE /a.rs", ""] {
+        for l in ["@KB add rust", "@KB ADD rust", "@KB", "@NOTE_ADD x", "@CONTRACT a | b", "@TREE sync /a.rs", "@RUN ls", "@GIT_STATUS x", "@GIT_STATUSX", "@SESSIONSX", "@SESSION_END w1", "@HELPER", "@GIT_COMMIT x", "@PROBE", "PROBE /a.rs", "", "@VERDICTS clear", "@VERDICTS CLEAR login flow", "@VERDICT /a.rs | ported"] {
             assert!(!is_readonly_prefetch_line(l), "{l}");
         }
         let mut p = json!({});
