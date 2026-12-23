@@ -97,6 +97,7 @@ pub fn enter_workspace(path: Option<&str>) -> String {
     }
     // Comment (invariant): a .git folder counts only with a HEAD inside it (or as a file, for a worktree); a folder holding only harness state is no repository, and every git command would fail in it
     set_mode(if os_path_isfile(&os_path_join(&[".git", "HEAD"])) || os_path_isfile(".git") { "git" } else { "nogit" });
+    super::mode::move_memory_folder();
     record_project(&full);
     String::new()
 }

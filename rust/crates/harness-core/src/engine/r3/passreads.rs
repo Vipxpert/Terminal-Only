@@ -319,13 +319,17 @@ pub fn run_taken(can_read: bool) {
     if !data.is_object() {
         data = json!({});
     }
-    let more = format!("{}{rest}", vtext(vget(&data, "more")));
+    let dropped = crate::engine::r1::tee::more_join(&mut data, rest);
+    let more = vtext(vget(&data, "more"));
     // Comment (order): the end of the run would announce this as an earlier run's unread results; the line below already says it
     data["told"] = json!(clen(&more));
     data["more"] = json!(more);
     makedirs(&dirname(&path));
     let _ = save_json(Path::new(&path), &data);
     println!("  [PASSED READS CUT] {} more characters of these reads wait: send @MORE for them", clen(rest));
+    if let Some(n) = dropped {
+        print!("{n}");
+    }
 }
 
 /// Whether what this run prints reaches the chat whole, so its reads may count as had: a run in the user's desk tab hands on only parts of a long output.

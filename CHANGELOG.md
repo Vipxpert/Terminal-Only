@@ -4,7 +4,46 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
+- feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
+- feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
+- feat(page): every open team proposal can be reached, newest first, with "N open: next", and an answer names the proposal it answers
+- feat(engine): `@HANDSHAKE <session>` prints an unclaimed session's first script again, with the reads kept for it; for a claimed session it names the chat that holds it
+- feat(engine): a `@PREFETCH` also takes `@SESSIONS`, `@HISTORY`, `@NOTE_LIST`, `@CONTRACTS`, `@VERDICTS`, `@GIT_COMPARE` and `@HELP`; a line that is not read-only is left out alone and named, instead of dropping the whole block
+- fix(swarm): `@RETURN <leader> | <result>` from a worker frees its files and sends the result to its leader, once its changes are committed
+- fix(page): saves from the page work in a project on an SSHFS drive
+- fix(engine): the note about a run that takes long says which step it waits in, or that a question waits for the user; the timing line never shows a negative phase
+- docs(roles): the git holder, one session of a git project that merges, pushes, tags and writes the changelog (docs/specs/team-and-roles.md 1d, not built yet)
+- fix(engine): a project on an SSHFS or other network drive no longer holds every prompt back with "Access is denied (making the folder .git\llm_harness)": a folder that is already there counts as made, whatever the drive answers
+- feat(page): each session card shows its desk channels as rows, with the answers right there and a confirmation for Stop and every choice other than the default; one console per card, which a prompt borrows and gives back; a "waiting for you: show next" button
+- feat(page): the Projects page no longer lists approvals; its count leads to the session card that asks
+- feat(page): a team proposal leaves the page once it is answered, withdrawn or empty; the member form opens with the member's own role, reused chat and prefetch, and saves only read-only prefetch lines
+- fix(page): the Consoles button keeps each console on or off across reloads
+- feat(engine): `@MORE <message id>` prints a message whole again, and a message that a cut kept from the chat stays undelivered and prints in full on the next run
+- fix(engine): `@MORE` gives a run's own cut results first; an older prompt's unread ones are named with the run that prints them again
+- feat(swarm): a leader reads its own open workers' worktrees as `<worker>::/path`, read-only, without attaching them; two running workers of one leader can message each other; the leader's DELEGATED follows each worker's real scope
+- fix(swarm): a worker hands its files back to its own leader with `@RETURN` in auto-shell
+- fix(engine): a refused `@RUN` names the git command it matched and ends the script as failed, so a commit after it does not land
+- docs(rules): the git gate names `@GIT_COMPARE` and `@GIT_CONFLICTS`, the pace rule says when to send `@DUTY`, and the page advisor's prototype shows look and motion while its flows go in docs/specs/
+- fix(engine): a save Windows refuses for a moment is tried again for up to a second, then written straight to its file, instead of holding the prompt back at once; one that still fails names the file or folder
+- fix(desk): a waiting prompt's title names what its script does (merges a branch, hands files over, sends a message, or the directive itself) and says "reads only" only when nothing else is in it
+- docs(rules): a leader runs the whole approved team at full pace and never pauses a worker to save usage; the knowledge library also takes a cause that fell steeply even once
+- feat(storage): a project's memory folder `.llm_harness` becomes `.terminal-only` on its first run with this version, once: `.gitignore`, `.gitattributes` and `info/exclude` gain a line for the new name beside each old one, and a tracked folder is moved in one commit of its own. A folder the harness did not make is never touched. A move git refused, or that a killed run left half committed, is finished by a later run; a rename Windows refuses changes nothing and is tried again. An old folder that comes back holding only run state is merged into the new one and kept as a backup in the harness home; one with anything else in it is refused with a message
+- perf(trust): keeping a review with c or p goes on with the running sandbox (its `/tmp` and builds stay) when it still fits the same chat, image and mounts; a keep of only docs, notes or Markdown rebuilds nothing, and each keep prints the seconds of its steps
+- fix(trust): a trusted `@RUN` never runs in, or restarts, a sandbox whose read-only folders no longer fit, such as one started before the memory folder's move: a fresh sandbox takes its place
+- fix(desk): a commit of only docs or project memory opens no review of its own; it is part of the next one, or `@DESK --recommend` opens it
+- feat(page): a single line that is cut off scrolls by itself after a short pause instead of on hover; it stays still under reduced motion, while the tab is hidden, or while its text is selected
+- fix(notes): a malformed line in `notes.md` is reported by name instead of stopping every run
+- fix(output): a run that outlives the hold time cuts its rules footer to the host's limit; the rules left out lead the next run
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- feat(desk): requests that touch different things can be answered and run side by side, up to three at once: a reinstall no longer holds back a merge or a trust request. The harness decides it from what each one touches (folder, branch, installer); a script that can touch anything still runs alone. `e` stops the only run, or the only one on screen
+- feat(desk): every run tells the chat what its desk tab holds: what runs and since when it is silent, what waits for the user, and what is queued behind what
+- feat(desk): the prompt stays at the bottom of the desk tab while you scroll what is above it; `s` shows the next waiting prompt and goes round, so a skipped one always comes back; a prompt that arrives meanwhile only changes the count. The mouse scrollback moved from `s` to `b`
+- fix(messages): a message to a swarm worker or another folder no longer holds the sender's later scripts in auto-shell; an answer settles it, '@WAIT_MSG drop <id>' stops waiting without taking the message back, and the footer names whom it waits on
+- fix(sessions): the commits named since a handoff leave out the harness's own memory commits, and such a commit names the folder it adds instead of "()"
+- fix(kb): an entry added with '@KB add' is found at once
+- fix(menu): on Windows the arrow keys move the pointer again instead of jumping to the option that starts with H or P; the desk tab reads its keys the same way now, so Down can no longer arrive there as `p`
+- fix(menu): "Start a new chat" prints its text again instead of stopping with `KeyError: GOAL`
 - fix(cli): options only the engine knows (`--merge`, `--context-export`, `--context-import`, `--swarm-watch` and others) work again without `--engine` in front
 - fix(desk): a review whose files the chat is editing again shows as queued, with the file named, until the chat commits, instead of taking a `p` that is then refused
 - feat(desk): a swarm worker's window and the all-workers window use the desk tab's own screen: coloured code and diffs, pinned lines with scrolling that stays in place, views, outputs on or off, selection and copy; they stay read-only

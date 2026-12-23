@@ -189,7 +189,7 @@ pub fn apply_campaigns(p: &Value) {
         data["campaigns"][&name] = json!({"legend": words, "about": about.trim(), "started": now, "by": *CURRENT_SESSION.lock().unwrap()});
         print(&format!("  [CAMPAIGN] {}: {}", name, shown));
     }
-    let _ = std::fs::create_dir_all(gv(&WORKSPACE_NOTES_DIR));
+    let _ = crate::storage::make_dirs(gv(&WORKSPACE_NOTES_DIR));
     save_json(&verdicts_path(), &data);
 }
 
@@ -534,7 +534,8 @@ print(json.dumps({
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let pycode = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
-        let Ok(mut child) = Command::new("python3").arg("-c").arg(&pycode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
+        // Comment (constraint): the child would start in the process's working folder, which a suite port may have just deleted, and harness.py's project_name() then fails on getcwd
+        let Ok(mut child) = Command::new("python3").arg("-c").arg(&pycode).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

@@ -140,39 +140,26 @@ def main():
     out3 = run(ws3, "qa1", "@SCOPE code | src/ui/a.py")
     check("qa is refused src/", "[REFUSED]" in out3 and "tests/, docs/debug/" in out3, out3[:1500])
 
-    # 7. Manual chat in-script @ROLE change confirmed interactively at the terminal (N015/N031 parity).
-    sys.path.insert(0, os.path.dirname(HARNESS))
-    import harness as hh
-    import contextlib, io
+    # 7. Manual chat in-script @ROLE change confirmed interactively at the terminal (N015/N031 parity): the question is answered at a pseudo-terminal as a person does.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tty_answer as T
     ws4 = tempfile.mkdtemp(prefix="harness-role-manual-")
-    old_cwd = os.getcwd()
-    try:
-        os.chdir(ws4)
-        hh.MODE = "nogit"
-        hh.GIT_DIR = None
-        os.makedirs(hh.HARNESS_DIR, exist_ok=True)
-        hh.save_json(hh.sessions_path(), {"proj-advisor": {"aim": "advise", "role": "advisor", "roles": ["advisor"]}})
-        old_ask, old_agent = hh.ask_console, hh.agent_mode
-        hh.agent_mode = lambda: False
-        try:
-            hh.ask_console = lambda prompt: "n"
-            buf_no = io.StringIO()
-            with contextlib.redirect_stdout(buf_no):
-                hh.role_directive({"session": "proj-advisor", "role": "ba"})
-            check("manual chat @ROLE change refused when user answers n at terminal",
-                  "you answered no" in buf_no.getvalue() and hh.load_json(hh.sessions_path(), {})["proj-advisor"]["roles"] == ["advisor"], buf_no.getvalue())
-
-            hh.ask_console = lambda prompt: "y"
-            buf_yes = io.StringIO()
-            with contextlib.redirect_stdout(buf_yes):
-                hh.role_directive({"session": "proj-advisor", "role": "ba"})
-            r4 = hh.load_json(hh.sessions_path(), {})["proj-advisor"]
-            check("manual chat @ROLE ba confirmed with y switches advisor -> ba in-script",
-                  "changed from [advisor]" in buf_yes.getvalue() and r4.get("roles") == ["advisor", "worker"] and r4.get("lens") == "ba" and r4.get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (buf_yes.getvalue(), r4))
-        finally:
-            hh.ask_console, hh.agent_mode = old_ask, old_agent
-    finally:
-        os.chdir(old_cwd)
+    run(ws4, "proj-advisor", "@LIST_DIR /")
+    # Comment: the session starts as a plain advisor; its record is set in the registry file, as an earlier @ROLE advisor would have left it
+    sessions = reg(ws4)
+    sessions["proj-advisor"].update(role="advisor", roles=["advisor"])
+    with open(os.path.join(ws4, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
+        json.dump(sessions, f)
+    script = ("@WORKSPACE %s\n@SESSION proj-advisor | kernel test\n@ROLE ba\n" % ws4).encode("utf-8")
+    no = T.at_terminal([sys.executable, HARNESS], script, [("to keep [", "n")], ENV)
+    name = "manual chat @ROLE change refused when user answers n at terminal"
+    if T.typed(no, name):
+        check(name, no.done and "you answered no" in no.out and reg(ws4)["proj-advisor"]["roles"] == ["advisor"], no.out[-1500:])
+    # Comment (constraint): the same script text again is taken as a replay ('This script already ran'), so the y run sends a script of its own
+    yes = T.at_terminal([sys.executable, HARNESS], script + b"@LIST_DIR /\n", [("to keep [", "y")], ENV)
+    r4 = reg(ws4)["proj-advisor"]
+    check("manual chat @ROLE ba confirmed with y switches advisor -> ba in-script",
+          yes.done and "changed from [advisor]" in yes.out and r4.get("roles") == ["advisor", "worker"] and r4.get("lens") == "ba" and r4.get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (yes.done, yes.out[:1500], yes.out[-700:]))
 
     # 8. @SCOPE_END + @ROLE in the same script runs @SCOPE_END first so releasing files and switching to a narrower/no-files role works in one step.
     out_sr = run(ws3, "release-and-lead", "@SCOPE temp | src/ui/a.py")

@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn extras_bits() {
         let d = std::env::temp_dir().join(format!("r3agy-{}", uuid4_hex()));
-        std::fs::create_dir_all(&d).unwrap();
+        crate::storage::make_dirs(&d).unwrap();
         let p = d.join("settings.json").to_string_lossy().into_owned();
         std::fs::write(&p, "{\"permissions\": {\"allow\": [\"x\"]}, \"other\": 1}").unwrap();
         let line = agy_allow_in(&p, &["permissions"], "write_file(/h)", false, "Antigravity CLI");

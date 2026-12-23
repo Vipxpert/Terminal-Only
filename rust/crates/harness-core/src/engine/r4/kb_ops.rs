@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r4/kb_ops.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/kb_ops.rs
 //! harness.py L22966-23088: @KB add, the knowledge hints when a script touches a file, and which library technologies a project or file uses.
 
 use super::kb_facts::{kb_can_contribute_global, kb_file_facts, kb_inbox_dir, kb_library, kb_project_dir, kb_project_facts, KbFacts, _KB_LIBRARY};
@@ -27,7 +27,7 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     let can_global = kb_can_contribute_global();
     let shown = if name.is_empty() { "<technology>" } else { name.as_str() };
     if want_global && !can_global {
-        print(&format!("  [KB REFUSED] only a contributor or owner of Terminal-Only can contribute to global knowledge; use '@KB add {}' to save project-specific knowledge in .llm_harness/knowledge/{}.txt", shown, shown));
+        print(&format!("  [KB REFUSED] only a contributor or owner of Terminal-Only can contribute to global knowledge; use '@KB add {}' to save project-specific knowledge in knowledge/{}.txt of the project's memory folder", shown, shown));
         return;
     }
     let new = kb_parse_text(text, &format!("{}.txt", if name.is_empty() { "unknown" } else { name.as_str() }));
@@ -53,7 +53,7 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     let lib_tech = kb_entries(Some(&knowledge_dir())).into_iter().find(|e| py_str(&e["file"]) == format!("{}.txt", name)).map_or(name.clone(), |e| py_str(&e["tech"]));
     let to_global = want_global || (is_harness_clone(".") && can_global);
     let folder = if to_global { kb_inbox_dir() } else { kb_project_dir() };
-    let _ = std::fs::create_dir_all(&folder);
+    let _ = crate::storage::make_dirs(&folder);
     let path = os_path_join(&[&folder, &format!("{}.txt", name)]);
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap_or_else(|e| panic!("OSError: {}", e));
     let size = f.metadata().map_or(0, |m| m.len());
@@ -64,6 +64,8 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     }
     f.write_all(body.as_bytes()).unwrap_or_else(|e| panic!("OSError: {}", e));
     _KB_LIBRARY.lock().unwrap().clear();
+    // Comment (constraint): kb_entries keeps a folder's entries for 2 seconds, so without this the entry just added was not found by an @KB in the next 2 seconds (rename-qa, 2026-12-23)
+    super::knowledge::kb_forget_cache();
     let ids: Vec<String> = new.iter().map(|e| py_str(&e["id"])).collect();
     working_set_add("kb", &ids);
     if to_global {
@@ -176,7 +178,7 @@ pub fn kb_active(entries: &[Value], facts: Option<&KbFacts>) -> Vec<(String, Str
     for e in entries {
         let tech = py_str(&e["tech"]);
         if e.get("project").map_or(false, truthy) && !active.iter().any(|a| a.0 == tech) {
-            set(&mut active, &tech, "project knowledge (.llm_harness/knowledge)".into());
+            set(&mut active, &tech, "project knowledge (knowledge/ in the memory folder)".into());
         }
         let ws = match words.iter_mut().position(|w| w.0 == tech) {
             Some(i) => &mut words[i].1,

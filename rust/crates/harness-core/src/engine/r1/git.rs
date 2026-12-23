@@ -52,7 +52,9 @@ pub fn run_git(args: &[&str]) -> (i32, String, String) {
     let t0 = now();
     let mut argv = vec!["git"];
     argv.extend_from_slice(args);
+    let place = crate::engine::r1::footer_more::hang_place(format!("git {}", args.join(" ")));
     let (rc, out, err) = run_tool(&argv, None);
+    drop(place);
     let res = (rc.unwrap_or(127), out.trim_matches('\n').to_string(), if rc.is_some() { err.trim().to_string() } else { "git not found".to_string() });
     // Comment (workaround): swarm_smoke_w15 (2026-12-14): after the footer stopped repeating git reads, 12 calls still took 20-24 s inside agy's sandbox, about 1.7 s each on average, so a worker's log names which calls were slow
     if let Some(Value::Array(t)) = RUN_MARKS.lock().unwrap().get_mut("git_times") {
@@ -95,7 +97,7 @@ __pycache__/
 
 /// shutil.copytree(src, dst, dirs_exist_ok=True)
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
+    crate::storage::make_dirs(dst)?;
     for e in std::fs::read_dir(src)? {
         let e = e?;
         let to = dst.join(e.file_name());
@@ -118,7 +120,7 @@ pub fn carry_state(src: &str, with_state: bool) {
     }
     let st = os_path_join(&[src, "state.json"]);
     if with_state && os_path_isfile(&st) {
-        let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
+        let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
         std::fs::copy(&st, gv(&STATE_PATH)).unwrap_or_else(|e| panic!("OSError: {}", e));
     }
 }
@@ -487,7 +489,7 @@ pub fn unpark_tokens(parked: &(String, String), moved: bool) -> String {
             Err(_) => note = "could not be merged with the incoming file, so they were kept as they were",
         }
     }
-    let _ = std::fs::create_dir_all(os_path_dirname(&rel));
+    let _ = crate::storage::make_dirs(os_path_dirname(&rel));
     std::fs::write(&rel, text).unwrap_or_else(|e| panic!("OSError: {}", e));
     note.to_string()
 }
@@ -500,6 +502,8 @@ mod tests {
 
     #[test]
     fn git_cache_and_constants() {
+        // Comment (constraint): _FOOTER_GIT is one cache for the whole process: while this test has it on, the suite ports' git calls get cached answers and theirs land in it, which failed 6 of them about one run in five
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h.GITIGNORE_DEFAULT, h.GITATTRIBUTES_DEFAULT, list(h.MEMORY_FILES), list(h.GIT_READS), list(h.COMMIT_TYPES), list(h.REPO_KINDS), h.ACTIVE_S, h.UPSTREAM]))", root);
         if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
@@ -535,11 +539,19 @@ mod tests {
             return;
         }
         assert!(v.1.starts_with("git version"), "{:?}", v);
+        // Comment (constraint): a failed check here once left the cache on for the rest of the process, and every later suite got cached git answers; the guard turns it off however the test ends, and the check looks only at this test's own key, since other tests' git calls may land in the cache meanwhile
+        struct CacheOff;
+        impl Drop for CacheOff {
+            fn drop(&mut self) {
+                *_FOOTER_GIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        let _off = CacheOff;
         *_FOOTER_GIT.lock().unwrap() = Some(HashMap::new());
         _FOOTER_GIT.lock().unwrap().as_mut().unwrap().insert("git\u{0}rev-parse\u{0}--fake".into(), (5, "x".into(), "y".into()));
         assert_eq!(run_git(&["rev-parse", "--fake"]), (5, "x".to_string(), "y".to_string()));
         run_git(&["--version"]);
-        assert!(_FOOTER_GIT.lock().unwrap().as_ref().unwrap().is_empty());
-        *_FOOTER_GIT.lock().unwrap() = None;
+        let gone = !_FOOTER_GIT.lock().unwrap().as_ref().is_some_and(|c| c.contains_key("git\u{0}rev-parse\u{0}--fake"));
+        assert!(gone, "a git call clears the cached answers");
     }
 }

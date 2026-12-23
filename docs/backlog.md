@@ -2,7 +2,8 @@
 
 What is really left, sorted 2026-12-23 (the lines below hold the details):
 
-- **An AI can do alone, in this order:** the rename to `.terminal-only`; the twelve suites that fail in the sandbox; archive harness.py.
+- **An AI can do alone, in this order:** the suites that still load harness.py; archive harness.py.
+- **Asked for by the owner, not started:** a slide deck that introduces Terminal-Only to people who have never seen it, as flashy as possible yet easy to send around (2026-12-23). Suggested: an editable PowerPoint file in docs/slides with Morph transitions, readable as a PDF too, HTML left out as awkward to send; the format is not confirmed by the owner. Start with two or three sample slides for the owner to open before the rest. A session of its own fits (`intro-designer`), proposed again only when the owner says so. The sandbox has no PowerPoint tools: install python-pptx or write the file with plain Python.
 - **Needs the owner to look or try, on Windows or in a real chat:** the page in a browser (roles, teams, groups), the desk tab's QUEUED line, two real chats passing reads or using a group, the menu, and most lines under Unverified.
 - **Ideas and plans, nothing owed:** everything under Ideas, and the lines marked idea or deferred.
 
@@ -10,6 +11,11 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## Unverified
 
+- 2026-12-23: gap (output, from rename-qa): with the experimental context mode on, a chat's first run in a fresh project shows none of its own results: they go to `@MORE` while the full rules take the room, though the rules are cut anyway, and the next cut run replaces what `@MORE` holds. tests/brief_size_test.py (0814cb0) fails on it.
+- 2026-12-23: idea (review keys, from cli-redesign, not asked for by the owner): k, c, p, d, r have to be learned, and nothing says what a key sets off before it is pressed. Suggested, for the desk tab and the page alike: words first and the letter second ("Keep and go on"), the recommended answer on top as the default, one line under each answer saying what happens next (merges where, installs or not, pushes or not, trust on or off, roughly how long from the last keep's own times), whether it can be undone and how, and the rare answers (roll back, discard) behind "other choices" with a confirmation.
+- 2026-12-23: unverified (the rename to `.terminal-only`): tested in the Linux sandbox only. Not yet seen on Windows: the move while a sandbox or another program has the folder open, and the kept sandbox after a c with real Docker (look for `[SANDBOX KEPT]` and `[KEEP TIMES]`).
+- 2026-12-23: gap (unit tests): with the suites running beside them, five ports once started in a folder another test had deleted (`current_dir()` failed); not reproduced in two more full runs, the test that does it is not found.
+- 2026-12-23: gap (output): the hold-time cut of the rules footer does not work for `@L1_REFRESH` (tests/l1_refresh_size_test.py, 52885 characters).
 - 2026-12-22: unverified (roles page): the page's script parses and its card functions give the right HTML (run once in a JavaScript engine in the sandbox), but nobody has seen it in a browser: card heights and wrapping, the hand-over line, the Role, State and Waiting for me filters, Set role with a defined role and with own words, and that positions, previews and the sidebar still work. No suite runs the page's JavaScript; a small checker built on the boa_engine crate did it in about a minute and could become one.
 
 - 2026-12-23: left over from groups (docs/specs/team-and-roles.md 4c): the page lists them above the tree, with pin, add, remove and delete, tested by script and not yet seen in a browser; the contours around the cards, dragging a card into a group and the group's own chat (docs/specs/web-ui.md) are not built; no real chats have used a group.

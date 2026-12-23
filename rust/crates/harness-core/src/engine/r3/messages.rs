@@ -40,6 +40,32 @@ pub fn mark_messages_delivered(me: &str, ids: &[String]) {
     if me.is_empty() || ids.is_empty() {
         return;
     }
+    // Comment (invariant): PM-184 (2026-12-23): a held run's output may be cut before it reaches the chat, so a message shown in it is delivered once the output went out (settle_deliveries), and one a cut kept back stays queued
+    if crate::engine::r1::tee::tee_held() {
+        DUE.lock().unwrap().extend(ids.iter().map(|i| (me.to_string(), i.clone())));
+        return;
+    }
+    mark_now(me, ids);
+}
+
+static DUE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// After the run's output went out: the held messages it showed are delivered, but for those a cut kept from the chat.
+pub fn settle_deliveries(cut: &[String]) {
+    let due = std::mem::take(&mut *DUE.lock().unwrap());
+    let mut by: Vec<(String, Vec<String>)> = vec![];
+    for (me, id) in due.into_iter().filter(|(_, id)| !crate::engine::r3::glossary::kept_back(id, cut)) {
+        match by.iter_mut().find(|(m, _)| *m == me) {
+            Some((_, ids)) => ids.push(id),
+            None => by.push((me, vec![id])),
+        }
+    }
+    for (me, ids) in by {
+        mark_now(&me, &ids);
+    }
+}
+
+fn mark_now(me: &str, ids: &[String]) {
     let Ok(_lock) = state_lock("mark_messages_delivered") else { return };
     let mut store = load_json(Path::new(&messages_path()), json!({"seq": 0, "msgs": []}));
     let mut changed = false;
@@ -671,7 +697,8 @@ pub fn _wait_idle_note(w: &Value) -> String {
         // Comment (decision): a peer wait stores the awaited folder as to_ws; its session list is .git/llm_harness/sessions.json in a git project and .llm_harness/sessions.json otherwise, and it is only read, never written
         let ws = vtext(vget(w, "to_ws"));
         let mut preg = json!({});
-        for p in [join(&[&ws, ".git", "llm_harness", "sessions.json"]), join(&[&ws, crate::storage::project_dir_name(Path::new(&ws)), "sessions.json"])] {
+        // Comment (constraint): in a worktree (every swarm worker's folder) .git is a file, so .git/llm_harness never exists there and a running worker read as 'not a known session'
+        for p in [crate::storage::own_state_dir(Path::new(&ws)).join("sessions.json").to_string_lossy().into_owned(), join(&[&ws, crate::storage::project_dir_name(Path::new(&ws)), "sessions.json"])] {
             if isfile(&p) {
                 preg = load_json(Path::new(&p), json!({}));
                 break;
@@ -719,10 +746,17 @@ mod tests {
         assert_eq!(ack_state(&["M-1".into(), "looks good".into()]), ("ack".to_string(), "looks good".to_string()));
         assert_eq!(ack_state(&["M-1".into()]), ("ack".to_string(), String::new()));
         let d = std::env::temp_dir().join(format!("r3wait-{}", super::super::util::uuid4_hex()));
-        std::fs::create_dir_all(d.join(".llm_harness")).unwrap();
-        std::fs::write(d.join(".llm_harness/sessions.json"), json!({"a": {"last_active": now() - 1250.0}, "c": {"last_active": now()}}).to_string()).unwrap();
+        crate::storage::make_dirs(d.join(".llm_harness")).unwrap();
+        // Comment (constraint): with the move on, a folder counts as the memory folder only when it holds what the harness writes (storage::is_ours), here a session with last_active and last_script
+        std::fs::write(d.join(".llm_harness/sessions.json"), json!({"a": {"last_active": now() - 1250.0, "last_script": "S-1"}, "c": {"last_active": now(), "last_script": "S-2"}}).to_string()).unwrap();
         let w = json!({"peer": true, "to_ws": d.to_string_lossy(), "targets": ["a", "b", "c"]});
         assert_eq!(_wait_idle_note(&w), " | NOTE: a has not run a script for 20m; b is not a known session in that folder (only BREAK ends this wait, or @UNSEND <id> while its message is unread)");
+        let (wt, gd) = (d.join("wt"), d.join("main.git/worktrees/wt"));
+        crate::storage::make_dirs(gd.join("llm_harness")).unwrap();
+        crate::storage::make_dirs(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gd.display())).unwrap();
+        std::fs::write(gd.join("llm_harness/sessions.json"), json!({"worker": {"last_active": now()}}).to_string()).unwrap();
+        assert_eq!(_wait_idle_note(&json!({"peer": true, "to_ws": wt.to_string_lossy(), "targets": ["worker"]})), "", "a running worker in a worktree is known");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

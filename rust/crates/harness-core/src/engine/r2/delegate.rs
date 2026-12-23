@@ -109,6 +109,43 @@ pub fn hand_over_work(reg: &mut Value, me: &str, arg: &str) {
     println!("  [DELEGATED] {} -> {}: {}{}", slashed(&paths), to, task, chat_link(&to));
 }
 
+/// A swarm worker's files leave its scope in its own registry. -> (the files, the message for its leader), or why not.
+// Comment (decision): 'handover' does not help here: a worker's uncommitted changes sit in its own worktree, where the leader cannot take them over, so they must be committed to its branch first
+fn give_back(reg: &mut Value, me: &str, result: &str, pending: &[String]) -> Result<(Vec<String>, String), String> {
+    if result.is_empty() {
+        return Err("say what was done: @RETURN <leader> | <result>".into());
+    }
+    if !pending.is_empty() {
+        return Err(format!("these changes are not committed yet: {}; commit them first, since your branch is how your leader gets them", slashed(&pending.iter().take(8).cloned().collect::<Vec<_>>())));
+    }
+    let paths = strs(vget(vget(vget(reg, me), "scope"), "paths"));
+    if has(reg, me) {
+        reg[me]["scope"] = Value::Null;
+    }
+    let what = if paths.is_empty() { "no files".to_string() } else { slashed(&paths) };
+    Ok((paths, format!("[RETURNED] {me} hands back {what}: {result}")))
+}
+
+/// @RETURN from a swarm worker to its own leader, whose DELEGATED record follows this worktree's registry. Call inside state_lock.
+fn return_to_leader(reg: &mut Value, me: &str, leader: &str, result: &str) {
+    let (paths, text) = match give_back(reg, me, result, &own_uncommitted(me)) {
+        Ok(done) => done,
+        Err(why) => {
+            println!("  [RETURN REFUSED] {why}");
+            return;
+        }
+    };
+    wake_waiters(reg, me, &paths);
+    let roster = crate::engine::common::load_json(std::path::Path::new(&super::swarm::swarm_path()), json!({}));
+    let w = vget(&roster, me);
+    let (from, home) = (vstr(vget(w, "worktree")), vstr(vget(w, "leader_ws")));
+    let sent = if home.is_empty() { Err("the roster does not name its folder".to_string()) } else { crate::engine::r3::peermsg::record_peer_message(&from, me, &home, "swarm", leader, &text, None).map(|_| ()) };
+    println!("  [RETURNED] {} -> {leader}: {result}", if paths.is_empty() { "no files".to_string() } else { slashed(&paths) });
+    if let Err(why) = sent {
+        println!("  -> the message did not reach {leader} ({why}); send it with @MESSAGE {leader} | <result>");
+    }
+}
+
 /// @RETURN <session> | <result>: hand back everything that chat delegated to this one. Call inside state_lock.
 pub fn take_back_work(reg: &mut Value, me: &str, arg: &str) {
     let (parts, to) = split_arg(arg);
@@ -119,6 +156,10 @@ pub fn take_back_work(reg: &mut Value, me: &str, arg: &str) {
         return;
     }
     let items: Vec<Value> = vget(&rec, "inherited").as_array().cloned().unwrap_or_default().into_iter().filter(|i| vget(i, "from").as_str() == Some(to.as_str())).collect();
+    if items.is_empty() && !to.is_empty() && vget(vget(&rec, "swarm"), "leader").as_str() == Some(to.as_str()) {
+        return_to_leader(reg, me, &to, &result);
+        return;
+    }
     if items.is_empty() {
         println!("  [RETURN REFUSED] nothing was delegated to this session by '{}'", parts[0]);
         return;
@@ -239,6 +280,20 @@ pub const SWARM_PROMPT: &str = concat!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_gives_its_files_back_once_they_are_committed() {
+        let mut reg = json!({"w": {"swarm": {"leader": "lead"}, "scope": {"paths": ["a.rs", "b/**"]}}, "other": {"scope": {"paths": ["c.rs"]}}});
+        let before = reg.clone();
+        assert!(give_back(&mut reg, "w", "", &[]).is_err());
+        assert!(give_back(&mut reg, "w", "done, handover", &["a.rs".to_string()]).unwrap_err().contains("/a.rs"));
+        assert_eq!(reg, before);
+        let (paths, text) = give_back(&mut reg, "w", "done in abc123", &[]).unwrap();
+        assert_eq!(paths, ["a.rs", "b/**"]);
+        assert_eq!(text, "[RETURNED] w hands back /a.rs, /b/**: done in abc123");
+        assert!(reg["w"]["scope"].is_null());
+        assert_eq!(reg["other"], before["other"]);
+    }
 
     #[test]
     fn shells_and_first_script() {

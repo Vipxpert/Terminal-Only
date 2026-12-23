@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/trustgit.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/trustgit.rs
 // harness.py 18000-18176: the user's trust for this run, a trusted chat's @GIT_PULL, the uncommitted-file snapshots, the checkpoint's leftovers, installing git, and the snapshot repository before trust starts.
 
 use super::stubs::*;
@@ -111,7 +111,7 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     save_trust(&trust_key(), Some(t.clone()));
     println!("  [PULLED] {} {behind} commit(s) from {up} into the checkpoint {}{}; the review still lists only this chat's own commits", if ahead > 0 { "merged" } else { "fast-forwarded" }, vtext(vget(&cp, "branch")), if moved { format!(" and the user's {base}") } else { String::new() });
     if !tokens_note.is_empty() {
-        println!("  -> .llm_harness/tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
+        println!("  -> tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
     }
     true
 }
@@ -122,19 +122,18 @@ fn porcelain_path(l: &str) -> String {
 
 /// Changed and new files, leaving out the harness's own memory files, which change on every run.
 pub fn git_dirty() -> Vec<String> {
-    let wnd = format!("{}/", g(&WORKSPACE_NOTES_DIR));
-    run_git(&["status", "--porcelain"]).1.lines().filter(|l| !l.trim().is_empty() && !porcelain_path(l).replace('\\', "/").starts_with(&wnd)).map(String::from).collect()
+    // Comment (decision): 2026-12-23 (cli-redesign, PM-171): around the memory folder's move a file under the other name counted as the chat's own work
+    run_git(&["status", "--porcelain"]).1.lines().filter(|l| !l.trim().is_empty() && !crate::storage::in_memory_dir(&porcelain_path(l))).map(String::from).collect()
 }
 
 /// Every changed or new file now, by its path from the repository root -> a hash of its content ('' when deleted), leaving out the harness's own memory files.
 pub fn dirty_snapshot() -> Value {
     let out = run_git(&["status", "--porcelain", "-uall"]).1;
     let top = run_git(&["rev-parse", "--show-toplevel"]).1.trim().to_string();
-    let wnd = format!("{}/", g(&WORKSPACE_NOTES_DIR));
     let mut snap = Map::new();
     for l in out.lines() {
         let p = porcelain_path(l).split(" -> ").last().unwrap_or("").replace('\\', "/");
-        if p.is_empty() || p.starts_with(&wnd) {
+        if p.is_empty() || crate::storage::in_memory_dir(&p) {
             continue;
         }
         let h = std::fs::read(join(&[&top, &p])).map(|b| sha256_hex(&b)).unwrap_or_default();

@@ -116,6 +116,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
     /// Run part of the older engine in this project; it keeps its project in globals, so they are set first.
     fn with_engine(&mut self, f: impl FnOnce()) {
         let _ = self.ui.out.flush();
+        engine::register_footer_rules();
         let err = engine::r4::workspace::enter_workspace(Some(&self.ws.to_string_lossy()));
         if err.is_empty() {
             f();
@@ -848,6 +849,14 @@ mod tests {
         for want in ["Open the web UI", "No sessions in this project yet.", "=== Status ===", "No active trust checkpoint."] {
             assert!(text.contains(want), "{want} in {text}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn starting_a_chat_prints_its_handshake() {
+        let dir = project("newchat");
+        let text = typed(&dir, "3\nq\n");
+        assert!(text.contains("=== Paste this into a new chat ===") && !text.contains("Not done"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

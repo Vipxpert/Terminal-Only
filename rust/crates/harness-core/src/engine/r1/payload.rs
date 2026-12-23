@@ -276,10 +276,16 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 // Comment (decision): the leader's request (2026-12-22): the block's lines run later, for the chat that claims the split, never in the sending script, so they are only stored here, and only when every one is read-only
                 if i >= n {
                     warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} is missing @END_PREFETCH, so its prefetch was dropped and the lines after it did not run", at + 1));
-                } else if let Some(bad) = body.iter().find(|l| !crate::engine::r3::prefetch::is_readonly_prefetch_line(l)) {
-                    warn(&mut p, format!("[MALFORMED] @PREFETCH at payload line {} holds a line that is not read-only ({bad}), so its prefetch was dropped (only @PROBE, @GREP, @FIND, @LIST_DIR, @LIST_RECURSIVE, @XREF, @GIT_STATUS, @KB and @TREE check)", at + 1));
                 } else {
-                    push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": body}));
+                    // Comment (decision): PM-223 (2026-12-23): one line that is not read-only used to drop the whole block, so one slip cost every read the chat had chosen; now only that line is left out, and named
+                    let (keep, bad): (Vec<String>, Vec<String>) = body.into_iter().partition(|l| crate::engine::r3::prefetch::is_readonly_prefetch_line(l));
+                    for b in &bad {
+                        warn(&mut p, format!("[PREFETCH LINE DROPPED] @PREFETCH at payload line {}: '{b}' is not read-only, so only that line was left out and the block's other lines wait as sent (a prefetch holds {})", at + 1, crate::engine::r3::prefetch::PREFETCH_READS));
+                    }
+                    // Comment (decision): an empty block is a choice to send no reads (prefetch_given), so a block that only lost lines to the drop above is not stored, and the [NO PREFETCH] note still says what is missing
+                    if !keep.is_empty() || bad.is_empty() {
+                        push(&mut p, "prefetch", json!({"session": arg.trim(), "lines": keep}));
+                    }
                 }
             }
             "FIND" => push(&mut p, "finds", json!(arg)),
@@ -584,6 +590,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "MORE" => {
                 p.insert("more".into(), if arg.trim().is_empty() { json!(true) } else { json!(arg.trim()) });
             }
+            "HANDSHAKE" if !arg.trim().is_empty() => {
+                push(&mut p, "handshake_of", json!(arg.trim()));
+            }
             "HANDSHAKE" | "CONTEXT" | "PING" | "GIT_STATUS" | "SIDE" => {
                 p.insert(d.to_lowercase(), json!(true));
             }
@@ -857,8 +866,13 @@ mod tests {
         let bare = parse_payload("@PREFETCH\n@XREF f\n@END_PREFETCH");
         assert_eq!(bare["prefetch"], json!([{"session": "", "lines": ["@XREF f"]}]));
         let bad = parse_payload("@PREFETCH\n@PROBE /a.rs | TOC\n@RUN rm -rf x\n@END_PREFETCH\n@GREP after");
-        assert!(bad.get("prefetch").is_none() && empty(&bad, "runs") && empty(&bad, "probes") && malformed(&bad));
+        assert_eq!(bad["prefetch"], json!([{"session": "", "lines": ["@PROBE /a.rs | TOC"]}]), "only the line that is not read-only is left out");
+        assert!(empty(&bad, "runs") && empty(&bad, "probes") && !malformed(&bad));
+        assert!(bad["warnings"].as_array().is_some_and(|a| a.iter().any(|w| w.as_str().is_some_and(|s| s.contains("[PREFETCH LINE DROPPED]") && s.contains("'@RUN rm -rf x'")))), "{:?}", bad.get("warnings"));
         assert_eq!(bad["greps"], json!(["after"]));
+        let all_bad = parse_payload("@PREFETCH w1\n@RUN rm -rf x\n@END_PREFETCH");
+        assert!(all_bad.get("prefetch").is_none(), "a block whose every line was dropped is not a choice of no reads");
+        assert_eq!(parse_payload("@PREFETCH w1\n@END_PREFETCH")["prefetch"], json!([{"session": "w1", "lines": []}]), "an empty block still is");
         let open = parse_payload("@PREFETCH\n@PROBE /a.rs | TOC");
         assert!(open.get("prefetch").is_none() && empty(&open, "probes") && malformed(&open));
     }

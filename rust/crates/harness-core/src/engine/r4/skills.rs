@@ -392,7 +392,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let w = |p: &str, t: &str| {
             let f = base.join(p);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            crate::storage::make_dirs(f.parent().unwrap()).unwrap();
             std::fs::write(f, t).unwrap();
         };
         w("harness/alpha/SKILL.md", "---\nname: alpha\ndescription: >\n  first line\n  second line\nmetadata:\n  terminal-only-tags: python, rust\n  author: 'Someone'\ntags: [docker]\n---\nBody [ref](references/a.md) and `scripts/run.py` and [web](https://x.y)\n");

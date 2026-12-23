@@ -46,20 +46,30 @@ pub fn desk_web_state(session: &str, ws: &str) -> Value {
     let mut cache = DeskCache::default();
     let all = desk_entries(session, ws, &mut cache);
     let open = all.iter().filter(|e| e.waiting || e.running || e.queued).count();
+    let places: std::collections::BTreeMap<String, Value> = if open > 0 { desk_channels(session, ws) } else { Default::default() };
     let entries: Vec<Value> = all[all.len().saturating_sub(WEB_ENTRIES.max(open))..].iter().map(|e| {
         let item = e.item.clone().unwrap_or(Value::Null);
         let live = e.waiting || e.running || e.queued;
         let review = (e.waiting || e.queued) && desk_is_review(&item);
-        json!({
+        let mut v = json!({
             "key": e.key, "kind": e.kind, "cat": e.cat, "at": e.at, "title": e.title, "waiting": e.waiting, "running": e.running, "queued": e.queued,
             "id": vtext(vget(&item, "id")), "console": truthy(vget(&item, "console")), "review": review,
             "choices": if review { web_choices(&e.body) } else { vec![] },
             "body": head(&e.body, if live { WEB_ROWS } else { WEB_DONE_ROWS }),
             "out": e.out[e.out.len().saturating_sub(WEB_OUT_ROWS)..].to_vec(),
-        })
+        });
+        // Comment (decision): the engine decides each live entry's channel (row, step, behind, why, on); the page draws it and sorts nothing itself
+        if let Some(p) = places.get(&vtext(vget(&item, "id"))).filter(|_| live) {
+            for k in ["row", "step", "behind", "why", "on"] {
+                v[k] = p[k].clone();
+            }
+        }
+        v
     }).collect();
     json!({"session": session, "entries": entries})
 }
+
+use super::deskchannel::{desk_as_open, desk_behind, desk_blocker, desk_channels, desk_open_items};
 
 fn web_item(session: &str, id: &str) -> Result<Value, String> {
     let mut item = desk_items(session).into_iter().find(|i| vtext(vget(i, "id")) == id).ok_or(format!("{id} is not in the desk of {session}; the chat may have taken it back"))?;
@@ -83,6 +93,9 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
         let _ = pop_capture();
         return if did == "cancelled" { Ok(json!({"state": "cancelled"})) } else { Err(format!("{id} is no longer waiting")) };
     }
+    if let Some(b) = desk_blocker(&desk_as_open(&item, false, "."), &desk_open_items(session, ".")) {
+        return Err(format!("this one is queued behind {}", desk_behind(b)));
+    }
     let words: Vec<&str> = key.split_whitespace().collect();
     let first = words.first().copied().unwrap_or("");
     let choice = if desk_is_review(&item) {
@@ -100,8 +113,6 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
         Some(words.join(" "))
     } else if key != "y" {
         return Err("this request takes y or n".into());
-    } else if merge_behind_review(&item, &desk_items(session).into_iter().filter(|i| desk_is_review(i) && vtext(vget(vget(i, "_result"), "state")).is_empty()).collect::<Vec<_>>()) {
-        return Err("this merge needs the --trust review that waits above it: answer that one first".into());
     } else {
         None
     };
@@ -113,7 +124,7 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
     if desk_spawn_run(&item, choice.as_deref()) { Ok(json!({"state": "started"})) } else { Err("the run could not start".into()) }
 }
 
-/// --desk-web state <session>... | answer <session> <id> <key> | stop <session> <id> | tell <session> <text>: one JSON object for the web page's server.
+/// --desk-web state <session>... | answer <session> <id> <key> | stop <session> <id> | tell <session> <text> | team | team-done <leader> <id>: one JSON object for the web page's server.
 pub fn desk_web_cli(ws: &str, args: &[String]) -> i32 {
     let arg = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
     let err = enter_workspace(Some(ws));
@@ -121,6 +132,8 @@ pub fn desk_web_cli(ws: &str, args: &[String]) -> i32 {
         Err(err)
     } else {
         match (arg(0), arg(1)) {
+            ("team", _) => Ok(json!({"proposals": super::team::open_proposals()})),
+            ("team-done", s) => Ok(json!({"dropped": super::team::drop_desk_approvals(s, arg(2))})),
             (_, "") => Err("no session named".into()),
             ("state", _) => Ok(json!({"desks": args[1..].iter().map(|s| desk_web_state(s, ws)).collect::<Vec<_>>()})),
             ("tell", s) => if tell_chat(s, arg(2)) { Ok(json!({"state": "told"})) } else { Err("nothing to tell".into()) },

@@ -62,11 +62,12 @@ check("a checkpoint whose branch holds commits still blocks it", why and "1 comm
 conv = hh.bash_keep_win_paths(r"cmd.exe /c .\run.cmd --install-only")
 check("a .\\ path gets its backslash doubled for bash", conv == r"cmd.exe /c .\\run.cmd --install-only", conv)
 check("quoted, doubled and plain words are left alone", hh.bash_keep_win_paths(r'echo "C:\x" .\\y tests/z.py') == r'echo "C:\x" .\\y tests/z.py')
-if hh.run_bash():
+# Comment (constraint): off Windows run_bash() is any bash on PATH, and bash_run_args passes the command untouched there on purpose (a backslash is bash's own escape on Linux), so '.\run.cmd' reached bash as '.run.cmd' and this Windows check failed in the Linux sandbox
+if os.name == "nt" and hh.run_bash():
     args, extra = hh.bash_run_args(r"printf '%s|' .\run.cmd C:\Users\x\a.txt ..\up " + '"a\\$b" \\$HOME')
     out = subprocess.run(args, capture_output=True, text=True, env=dict(hh.run_env(), **extra)).stdout
     check("Git Bash gets the paths whole, and a \\$ stays a plain $", out == ".\\run.cmd|C:\\Users\\x\\a.txt|..\\up|a$b|$HOME|", out)
 else:
-    print("SKIP Git Bash is not on this machine")
+    print("SKIP Git Bash runs only on Windows, and is not on this machine")
 print("install gone checkpoint: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

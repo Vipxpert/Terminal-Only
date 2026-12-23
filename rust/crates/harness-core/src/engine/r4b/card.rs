@@ -128,7 +128,8 @@ mod tests {
         // Comment (decision): and by +277 for the @CONFIRM line (2026-12-22)
         assert!(t.contains("\n  @CONFIRM <reason> ... @END_CONFIRM"));
         // Comment (decision): @TEAM and @DESK had no line, so @HELP said no such directive (2026-12-22); @TEXT_REPLACE takes several lines
-        let added: usize = ["  @TEAM ", "  @GROUP ", "  @DESK "].iter().map(|d| t.lines().find(|l| l.starts_with(d)).unwrap().chars().count() + 1).sum::<usize>() + "exact text of one or more lines, whose first and last may be part of a line".len() - "one line of text each".len();
+        // Comment (decision): and by the '@HANDSHAKE <session>' line, which prints an unclaimed session's first script again (PM-223, 2026-12-23)
+        let added: usize = ["  @TEAM ", "  @GROUP ", "  @DESK ", "  @HANDSHAKE <session>"].iter().map(|d| t.lines().find(|l| l.starts_with(d)).unwrap().chars().count() + 1).sum::<usize>() + "exact text of one or more lines, whose first and last may be part of a line".len() - "one line of text each".len();
         assert_eq!(t.chars().count() - added, 781 + 22177 + 99 + 277 + t.lines().find(|l| l.starts_with("  @PREFETCH ")).unwrap().chars().count() + 1 + "; '@MORE runs' lists this chat's finished runs and '@MORE S-<n> [| <part>]' prints what one printed, such as a run the host moved to the background".len() + t.lines().find(|l| l.starts_with("  @DUTY <state>")).unwrap().chars().count() + 1 + 111 /* the conditions of @SCOPE_END, @SESSION_END and @MESSAGE (2026-12-22) */ + "  @GIT_INIT [Name <email>]                        makes this folder a git repository (main, default .gitignore, numbering and undo carried over, optional identity for this repository only); other git directives work from then on, even in the same script\n".chars().count());
         assert_eq!(py_unescape(r"a\nb\\c\x"), "a\nb\\c\\x");
         assert_eq!(rules_for_mode("x\n`[L1-Harness]` (chat) y\nz", true), "x\nz");

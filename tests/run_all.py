@@ -17,7 +17,8 @@ KINDS = ("PASS", "FAIL", "SKIP")
 
 HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
 # Comment (decision): seen 2026-12-14: a suite run from the desk tab inherited its LLM_HARNESS_COLOR and desk session, so 240 checks read coloured output and failed; every LLM_HARNESS_ variable of the caller is dropped, and LLM_SUITE_RUN (outside that prefix) survives tests that drop the prefix themselves, so no real tab opens
-SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and not k.startswith("LLM_HARNESS_")}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
+# Comment (decision): LLM_HARNESS_BIN names the program under test (set by tools/rust_suite.sh), not the caller's chat state, so it survives; dropping it made tests/rust_cli_test.py skip itself
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and (k == "LLM_HARNESS_BIN" or not k.startswith("LLM_HARNESS_"))}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
 
 
 import json, tempfile, shutil
@@ -62,7 +63,7 @@ def main():
     known, times = load_times(), {}
     suites.sort(key=lambda p: -float(known.get(os.path.basename(p)[:-len("_test.py")], 999)))
     total = dict.fromkeys(KINDS, 0)
-    failed = []
+    failed, skipped = [], []
     lock = threading.Lock()
     started = time.time()
 
@@ -90,14 +91,21 @@ def main():
             with lock:
                 for k in KINDS:
                     total[k] += counts[k]
-                print("%s %-16s PASS %-3d FAIL %-3d SKIP %-3d (%.1fs)" % ("FAIL" if bad else "ok  ", name, counts["PASS"], counts["FAIL"], counts["SKIP"], elapsed))
+                # Comment (decision): a suite that skipped every check and passed none used to print 'ok' and count toward ALL SUITES PASSED, so a suite that never ran (rust_cli without its binary) hid among green ones; it shows as SKIP with its reason and is named at the end
+                none_ran = not bad and counts["PASS"] == 0
+                print("%s %-16s PASS %-3d FAIL %-3d SKIP %-3d (%.1fs)" % ("FAIL" if bad else ("SKIP" if none_ran else "ok  "), name, counts["PASS"], counts["FAIL"], counts["SKIP"], elapsed))
                 sys.stdout.flush()
                 if bad:
                     failed.append(name)
                     print("    " + out.rstrip().replace("\n", "\n    "))
+                elif none_ran:
+                    skipped.append(name)
+                    print("    " + "\n    ".join(l for l in out.splitlines() if l.startswith("SKIP ")))
     save_times(times)
     print("")
     print("%d suite(s), %d check(s) passed, %d failed, %d skipped, %.0fs" % (len(suites), total["PASS"], total["FAIL"], total["SKIP"], time.time() - started))
+    if skipped:
+        print("SKIPPED (no check ran): " + ", ".join(skipped))
     if failed:
         print("FAILED: " + ", ".join(failed))
         return 1

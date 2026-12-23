@@ -132,28 +132,34 @@ fn byte_char(b: u8) -> Option<char> {
     (b < 0x80).then_some(b as char)
 }
 
+/// The character after first in one console key, or None when none comes within wait seconds; ready and read are _kbhit and _getwch.
+// Comment (constraint): an arrow or function key comes as two characters, \0 or \u{e0} and a code, and the C runtime keeps the code for the next _getwch where _kbhit does not see it; asking _kbhit first lost the code, which then came back as a letter of its own: Up as H, Down as P, which is a desk key that keeps and pushes (owner, 2026-12-23)
+// Comment (decision): a typed U+00E0 looks the same as the prefix, so it waits for the next key and takes it along; that loses a key at worst and never makes one up
+pub fn next_of_key(first: char, wait: f64, ready: &mut dyn FnMut() -> bool, read: &mut dyn FnMut() -> char) -> Option<char> {
+    if !matches!(first, '\0' | '\u{e0}') {
+        let stop = now() + wait;
+        while !ready() {
+            if now() >= stop {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    Some(read())
+}
+
 /// One key for the desk within timeout seconds (desk_key_decode), or None.
 pub fn desk_read_key(timeout: f64, raw: bool) -> Option<String> {
     #[cfg(windows)]
     {
         let end = now() + timeout;
         let getwch = || char::from_u32(unsafe { win::_getwch() } as u32).unwrap_or('\u{fffd}');
-        let mut nxt = |wait: f64| -> Option<char> {
-            let stop = now() + wait;
-            while unsafe { win::_kbhit() } == 0 {
-                if now() >= stop {
-                    return None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            Some(getwch())
-        };
         // Comment (constraint): the console is asked at least once, so a timeout of 0 reads a key that is already waiting (the desk takes queued scroll keys together)
         // Comment (decision): ssh.exe on Windows can leave ENABLE_VIRTUAL_TERMINAL_INPUT on CONIN$, turning arrow keys into ESC[A instead of 0xE0 pairs (2026-12-11); VT sequences are read here too, whole (desk_key_assemble)
         loop {
             if unsafe { win::_kbhit() } != 0 {
                 let first = getwch();
-                let seq = desk_key_assemble(first, &mut nxt);
+                let seq = desk_key_assemble(first, &mut |wait| next_of_key(first, wait, &mut || unsafe { win::_kbhit() } != 0, &mut || getwch()));
                 let key = desk_key_decode(&seq);
                 desk_note_raw(&seq, key.as_deref(), None);
                 return key.or_else(|| raw.then(|| "any".to_string()));
@@ -332,7 +338,10 @@ pub fn watch_tui(title: &str, ws: &str, watch: &mut dyn FnMut(&mut DeskCache) ->
 }
 
 /// Keys that answer, tell or arrange a chat's desk, and mean nothing in a read-only window.
-const NOT_IN_WATCH: [&str; 13] = ["y", "n", "t", "e", "f", "l", "g", "4", "p", "d", "r", "m", "x"];
+const NOT_IN_WATCH: [&str; 14] = ["y", "n", "s", "t", "e", "f", "l", "g", "4", "p", "d", "r", "m", "x"];
+
+/// How long after s the next prompt takes no answer: the user asked for it, so less than for one that comes by itself.
+const SKIP_ARM_S: f64 = 0.3;
 
 fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut DeskCache) -> WatchView>, read_key: Option<&mut dyn FnMut(f64) -> Option<String>>, out: Option<&mut dyn Write>) -> String {
     // Comment (constraint): the desk's close request, window size and text size are kept per project or session; a read-only window neither obeys nor changes them
@@ -385,13 +394,11 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
         };
         let fresh: Vec<&DeskEntry> = entries.iter().filter(|e| e.waiting && !seen.contains(&e.key)).collect();
         seen.extend(fresh.iter().map(|e| e.key.clone()));
+        // Comment (invariant): y runs only a script the user has had in view: the pinned one, which only its own answer or s changes; one that arrives meanwhile changes only the count
+        if desk && !entries.iter().any(|e| e.waiting && st["pin"].as_str() == Some(e.key.as_str())) {
+            super::deskscreen::desk_pin(&mut st, entries.iter().find(|e| e.waiting));
+        }
         if let Some(f0) = fresh.first() {
-            // Comment (invariant): y runs only a script the user has had in view: a new one brings the view to it
-            if st["view"] == "read" {
-                st["view"] = json!("both");
-            }
-            st["follow"] = json!(false);
-            st["anchor"] = json!([f0.key, 0, 0, f0.at]);
             if real {
                 desk_notify(session, f0.item.as_ref().unwrap_or(&Value::Null));
             }
@@ -456,6 +463,10 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
             let prev = DESK_RAW.lock().unwrap().prev;
             st["_prev_typed"] = json!(fget(&st, "_prev_typed", -1e9).max(prev));
         }
+        // Comment (decision): owner 2026-12-23: skipping has to be quick: input up to and including s does not count as typing before the next answer; the prompt s shows still takes none for SKIP_ARM_S, so a typed word cannot answer it
+        if fget(&st, "_prev_typed", -1e9) <= fget(&st, "_skip_at", -2e9) {
+            st["_prev_typed"] = json!(-1e9);
+        }
         if printable {
             st["_typed_at"] = json!(now());
         }
@@ -508,8 +519,15 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
             continue;
         }
         if k == "e" {
-            if let Some(r) = running {
-                let note = desk_stop_run(r.item.as_ref().unwrap_or(&Value::Null));
+            let runs: Vec<&DeskEntry> = entries.iter().filter(|e| e.running).collect();
+            let on_screen: Vec<&&DeskEntry> = runs.iter().filter(|e| frame.win.contains(&e.key)).collect();
+            // Comment (invariant): e never guesses which of several runs to stop: it takes the only one, or the only one on screen
+            let pick = if runs.len() == 1 { runs.first() } else if on_screen.len() == 1 { on_screen.first().copied() } else { None };
+            if !runs.is_empty() {
+                let note = match pick {
+                    Some(r) => desk_stop_run(r.item.as_ref().unwrap_or(&Value::Null)),
+                    None => format!("e not taken: {} runs are going; scroll until only the one to stop is on screen, then press e", runs.len()),
+                };
                 desk_log_line(&format!("[e: {note}]"));
                 st["note"] = json!(note);
                 continue;
@@ -524,8 +542,8 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
             desk_log_line(&format!("[ignored {k}: {why}]"));
             continue;
         }
-        if running.is_some() && answer && (waiting || frame.shown.iter().any(|e| e.queued)) {
-            st["note"] = json!(format!("{k} not taken: a run from this tab is still going; it is taken once the run ends"));
+        if running.is_some() && answer && !waiting && frame.shown.iter().any(|e| e.queued) {
+            st["note"] = json!(format!("{k} not taken: what is queued waits for the run that touches the same; it is taken once that ends"));
             desk_log_line(&format!("[ignored {k}: a run is going]"));
             continue;
         }
@@ -607,7 +625,20 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
             st["sel"] = Value::Null;
             continue;
         }
-        if k == "s" && rows_n > 0 {
+        if k == "s" {
+            match super::deskscreen::desk_next_prompt(&st, &frame.waiting).cloned() {
+                Some(e) => {
+                    super::deskscreen::desk_pin(&mut st, Some(&e));
+                    st["_armed_for"] = e.item.as_ref().map_or(Value::Null, |i| vget(i, "id").clone());
+                    st["_armed_at"] = json!(now() - *super::deskguard::DESK_ARM_S + SKIP_ARM_S);
+                    st["_skip_at"] = json!(now());
+                }
+                None => st["note"] = json!(if frame.waiting.is_empty() { "nothing waits for your answer; b opens the mouse scrollback" } else { "no other prompt waits; b opens the mouse scrollback" }),
+            }
+            continue;
+        }
+        // Comment (decision): b was s until 2026-12-23, when the owner gave s to the next prompt
+        if k == "b" && rows_n > 0 {
             // Comment (decision): alt-screen disables native Windows Terminal mouse drag-scroll selection (2026-12-11); s dumps the view to the real main scrollback buffer so left-mouse drag + scroll works natively, then Enter returns
             st["sel"] = Value::Null;
             term.screen(out, false);

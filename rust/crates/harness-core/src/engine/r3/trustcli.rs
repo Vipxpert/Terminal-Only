@@ -138,15 +138,15 @@ pub fn trust_cli() {
                 }
             }
         }
+        // Comment (decision): owner 2026-12-23: a c or p keeps the container for the same chat and image (keep.rs trust_off), and trust takes it back when it still runs with the mounts a fresh start would give; otherwise it starts anew as before
         if let Some(img) = image.clone() {
-            print(&format!("  starting the sandbox (Docker image {img}; the first start may pull the image)..."));
-            match sandbox_start(&img) {
-                Some(e) if auto => {
+            match crate::engine::r3::sandbox::sandbox_keep_or_start(&word, &img, &abspath("."), &|s: &str| print(s)) {
+                Err(e) if auto => {
                     told = true;
                     print(&format!("  [NO SANDBOX] the {img} sandbox did not start ({e}), so trust goes on without it: its @RUN runs only what you allow with --agent-allow, on this machine"));
                     image = None;
                 }
-                Some(e) => {
+                Err(e) => {
                     if let Some(c) = &cp {
                         data[&key] = json!({"checkpoint": c});
                         makedirs(&home_dir());
@@ -155,7 +155,7 @@ pub fn trust_cli() {
                     print(&format!("  [REFUSED] {e}. Trust was not switched on{}.", cp.as_ref().map(|c| format!(" (the project stays on its checkpoint branch {})", py_str(&c["branch"]))).unwrap_or_default()));
                     return;
                 }
-                None => sb = json!({"image": img, "container": sandbox_name()}),
+                Ok(_) => sb = json!({"image": img, "container": sandbox_name()}),
             }
         }
         let now_t = now();

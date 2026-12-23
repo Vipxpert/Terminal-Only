@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/tags.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/tags.rs
 //! harness.py L23090-23119: tag kinds, the official tag list (knowledge/tags.list) and how a tag word is written.
 
 use super::knowledge::knowledge_dir;
@@ -64,7 +64,8 @@ mod tests {
         let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nw = json.loads({:?}); es = json.loads({:?}); f = json.loads({:?})\nft = (set(f[0]), set(f[1]), [tuple(x) for x in f[2]], [tuple(x) for x in f[3]])\nk, o = h.tag_registry()\nprint(json.dumps([[h.tag_norm(x) for x in w], k, o, list(h.kb_active(es, ft).items())]))", root, words.to_string(), entries.to_string(), facts.to_string());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).env("LLM_HARNESS_KNOWLEDGE", &kdir).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let want: Value = serde_json::from_slice(&out.stdout).unwrap();
+        // Comment (decision): harness.py is frozen and names .llm_harness in the project-knowledge reason; the Rust text names no folder, since the folder has two names now
+        let want: Value = serde_json::from_str(&String::from_utf8_lossy(&out.stdout).replace("project knowledge (.llm_harness/knowledge)", "project knowledge (knowledge/ in the memory folder)")).unwrap();
         assert_eq!(json!(words.as_array().unwrap().iter().map(|w| tag_norm(w.as_str().unwrap())).collect::<Vec<_>>()), want[0], "tag_norm");
         _TAG_REGISTRY.lock().unwrap().clear();
         let (k, o) = tag_registry();

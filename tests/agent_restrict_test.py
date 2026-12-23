@@ -90,7 +90,8 @@ def main():
     out = run(tw, AGENT, "@RUN " + PY + " -c \"print('ran-' + str(41+1))\"")
     check("a trusted chat's @RUN still keeps to the allowlist", "runs only commands on this project's allowlist" in out and "ran-42" not in out, out)
     out = run(tw, AGENT, "@RUN git push")
-    check("git publishing through @RUN stays refused", "[REFUSED] git commands" in out, out)
+    # Comment (decision): harness.py names the kind of git command; the engine (rust-direct, 2026-12-23) names the command and says nothing ran; either refusal proves it
+    check("git publishing through @RUN stays refused", "[REFUSED] git commands" in out or ("[REFUSED] 'git push'" in out and "nothing was run" in out), out)
     out = run(tw, AGENT, "@GIT_COMMIT fix: trusted change", "/a.txt", "@END_GIT_COMMIT", "@DESK --recommend k | test")
     check("the trusted chat commits", git("log", "-1", "--format=%s").strip() == "fix: trusted change", out)
     check("trusted work lands on a checkpoint branch, not on the user's", git("rev-parse", "--abbrev-ref", "HEAD").strip().startswith("trust/alpha-") and "fix: trusted change" not in git("log", base_br, "--format=%s"), git("branch"))

@@ -167,17 +167,25 @@ pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
     }
     if let Some(d) = path.parent() {
         if !d.as_os_str().is_empty() {
-            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            crate::storage::make_dirs(d).map_err(|e| format!("{e} (making the folder {})", d.display()))?;
         }
     }
     let text = dumps(v, Some(1), false);
     let tmp = std::path::PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
-    fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
+    // Comment (decision): owner 2026-12-24: a prompt in Antigravity was held back by a bare 'Access is denied. (os error 5)': the temporary file got one try where the replace gets 60, and nothing said which file it was. Windows refuses a file for a moment while a scanner or another program has it open; and where a folder takes no new file, the target itself may still be writable, so the write below is tried before giving up
+    let mut made = fs::write(&tmp, text.as_bytes());
+    for _ in 0..20 {
+        if !cfg!(windows) || !made.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33))) {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+        made = fs::write(&tmp, text.as_bytes());
+    }
     #[cfg(test)]
     let force_rename_fail = TEST_RENAME_FAIL.load(std::sync::atomic::Ordering::SeqCst);
     #[cfg(not(test))]
     let force_rename_fail = false;
-    if !force_rename_fail {
+    if made.is_ok() && !force_rename_fail {
         for _ in 0..60 {
             if fs::rename(&tmp, path).is_ok() {
                 return Ok(());
@@ -185,9 +193,30 @@ pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
             sleep(Duration::from_millis(50));
         }
     }
-    let r = fs::write(path, text.as_bytes()).map_err(|e| e.to_string());
+    let r = fs::write(path, text.as_bytes()).map_err(|e| format!("{e} (writing {})", path.display()));
     let _ = fs::remove_file(&tmp);
     r
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_refused_save_names_its_file_and_a_missing_temp_file_does_not_stop_it() {
+        let d = std::env::temp_dir().join(format!("save_refused_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a_file"), "x").unwrap();
+        let err = save_json_raw(&d.join("a_file").join("turn.json"), &json!({})).unwrap_err();
+        assert!(err.contains("a_file"), "{err}");
+        let p = d.join("turn.json");
+        fs::create_dir_all(format!("{}.{}.tmp", p.display(), std::process::id())).unwrap();
+        save_json_raw(&p, &json!({"turn": 2})).unwrap();
+        assert_eq!(load_json(&p, json!({}))["turn"], 2, "no temporary file could be made, the target itself could be written");
+        let _ = fs::remove_dir_all(&d);
+    }
 }
 
 // ---------------------------------------------------------------- hashes

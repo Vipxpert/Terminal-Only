@@ -1,0 +1,177 @@
+<!doctype html>
+<!-- /llm_harness/docs/prototypes/tree_channels.html -->
+<!-- /llm_harness/docs/prototypes/tree_channels.html : mock-up (made-up data, nothing here runs): a session's prompts as channel rows inside its own tree node, sharing the node's console. Flow: docs/specs/web-ui.md -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Channels in the tree - mock-up</title>
+<style>
+:root{--t:.22s;--ease:cubic-bezier(.22,1,.36,1);--sans:'Inter','Segoe UI',system-ui,sans-serif;--mono:'JetBrains Mono',Consolas,monospace;--canvas:#f5f6f8;--subtle:#f1f3f6;--hair:#e6e8ec;--strong:#18181b;--body:#27272a;--muted:#52525b;--faint:#71717a;--gold:#d97706}
+/* Comment (invariant): --t is the one duration; the script reads it too, so reduced motion switches every animation off here */
+ @media (prefers-reduced-motion:reduce){:root{--t:0s}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:var(--sans);color:var(--strong);background:var(--canvas) radial-gradient(#d4d7dd 1px,transparent 1px) 0 0/18px 18px}
+.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:9px 16px;background:rgba(255,255,255,.92);border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--muted)}.bar b{color:var(--strong);font-size:14px}
+.stage{position:relative;padding:34px 24px 80px;min-width:1080px}.edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.edges path{fill:none;stroke:#000;stroke-opacity:.34;stroke-width:1.5}
+.row{display:flex;justify-content:center;align-items:flex-start;gap:44px;margin-top:64px;position:relative}
+.t-node,.ch,.btn,.dot{transition:width var(--t) var(--ease),background-color var(--t),border-color var(--t),box-shadow var(--t)}
+.t-node{position:relative;width:208px;background:rgba(255,255,255,.86);border:1px solid #dcdfe6;border-radius:11px;padding:10px 12px 13px;box-shadow:0 1px 2px rgba(24,24,27,.04);display:flex;flex-direction:column;gap:6px}
+.t-node.has-ch{width:330px}.t-node.has-con{width:400px;border-color:#71717a}.t-node.has-con.big{width:560px}.t-node.found{border-color:var(--gold);box-shadow:0 0 0 3px rgba(217,119,6,.18)}.root{width:330px;margin:0 auto;text-align:center;font-size:12.2px}
+.n-top{display:flex;align-items:center;gap:6px}.n-name{font-weight:700;font-size:13px}.n-now{font-size:11.8px;line-height:1.38;color:var(--body)}.n-foot{font-size:10.8px;color:var(--faint)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:#a1a1aa}.dot.running{background:#16a34a}.dot.waiting{background:var(--gold)}
+.chip{align-self:flex-start;font-size:10.8px;background:var(--subtle);border-radius:999px;padding:1px 8px}
+.btn{border:1px solid var(--hair);background:#fff;color:var(--body);font:600 11px var(--sans);padding:3px 8px;border-radius:7px;cursor:pointer}.btn:hover{border-color:#a1a1aa}.btn.ok{background:#18181b;border-color:#18181b;color:#fff}.btn.no{background:#b91c1c;border-color:#b91c1c;color:#fff}.btn:focus-visible{outline:2px solid var(--strong);outline-offset:1px}
+.chs,.con{overflow:hidden;border-radius:8px}.chs{border:1px solid var(--hair);background:#fff}.chs:empty,.con:empty{display:none}
+.ch{padding:7px 9px;border-top:1px solid var(--hair);cursor:pointer}.ch:first-child{border-top:0}.ch:hover,.ch.sel{background:var(--subtle)}.ch-l:focus-visible{outline:0}.ch:has(.ch-l:focus-visible){outline:2px solid var(--strong);outline-offset:-2px;border-radius:8px}
+.ch-l{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:0;text-align:left;font:600 11.8px/1.35 var(--sans);color:var(--strong);cursor:pointer}.ch-t{flex:1;min-width:0}.ch-on{font:500 9.8px var(--mono);color:var(--muted);border:1px solid var(--hair);border-radius:999px;padding:0 6px;background:#fff;white-space:nowrap}
+.ch-a{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 1px 13px}.ch-s{margin:3px 0 0 13px;font-size:10.8px;color:var(--faint)}
+.n-con{background:#0f1115}.n-con-h{display:flex;padding:4px 8px;background:#181b21;border-bottom:1px solid #27272a;font:600 10.2px var(--mono);color:#e4e4e7}.n-con-h span{flex:1}.n-con-h button{border:0;border-radius:5px;padding:1px 7px;margin-left:4px;background:none;color:#d4d4d8;cursor:pointer;font:600 10.2px var(--sans)}.n-con-h button.on{background:#3f3f46;color:#fff}.n-con-in{display:block;width:100%;border:0;border-top:1px solid #27272a;outline:0;padding:6px 9px;background:#181b21;color:#f4f4f5;font:500 10.8px var(--mono)}.n-top .btn{margin-left:auto;padding:2px 7px;font-size:10px}.n-con pre{margin:0;padding:7px 9px;height:var(--ph,130px);min-height:80px;max-height:520px;resize:vertical;overflow:auto;font:400 10.8px/1.42 var(--mono);color:#d4d4d8;white-space:pre-wrap}
+dialog{width:360px;border:1px solid var(--hair);border-radius:12px;padding:16px 18px;color:var(--strong);box-shadow:0 18px 44px rgba(24,24,27,.22);opacity:0;transform:translateY(10px) scale(.98);transition:opacity var(--t),transform var(--t) var(--ease),overlay var(--t) allow-discrete,display var(--t) allow-discrete}dialog::backdrop{background:rgba(24,24,27,.28);opacity:0;transition:opacity var(--t),overlay var(--t) allow-discrete,display var(--t) allow-discrete}
+dialog[open]{opacity:1;transform:none}dialog[open]::backdrop{opacity:1}
+ @starting-style{dialog[open]{opacity:0;transform:translateY(10px) scale(.98)}dialog[open]::backdrop{opacity:0}}
+dialog h2{margin:0 0 5px;font-size:14px}dialog p{margin:0 0 14px;font-size:12.4px;line-height:1.45;color:var(--body)}dialog div{display:flex;justify-content:flex-end;gap:7px}dialog .btn{padding:6px 12px;font-size:12px}
+</style></head><body>
+<div class="bar"><b>Sessions</b><button class="btn" id="next"></button><span>Mock-up with made-up data: the buttons only show what would happen.</span><button class="btn" id="add" style="margin-left:auto">Let a new prompt arrive</button><button class="btn" id="again">Start over</button></div>
+<div class="stage" id="stage"><svg class="edges" id="edges"></svg><div class="t-node root" id="root"><b>Goal</b>Keep long AI work on any project reliable</div><div class="row" id="row"></div></div>
+<dialog id="ask" aria-labelledby="askT"><h2 id="askT"></h2><p id="askP"></p><div><button class="btn" id="askNo" autofocus>Go back</button><button class="btn no" id="askYes"></button></div></dialog>
+<script>
+// Comment (contract): one row per channel, buttons only on its first step; only the default choice (def) acts at once, every other choice and Stop go through confirmFirst; a denied or stopped step drops the rest of that row only
+var YES={key:'y',label:'Approve',def:true},NO={key:'n',label:'Deny',drop:true,why:'It will not run, and the chat is told you said no.'},STOP={key:'stop',label:'Stop',drop:true,why:'It ends now, and what it has done so far stays as it is.'};
+var START=[
+ {id:'cli-redesign',role:'leader',aim:'Lead the rest of the backlog',ch:[
+  {on:'branch',steps:[{t:'Review 4 commits: prompts side by side',k:[{key:'c',label:'Keep & go on',def:true},{key:'p',label:'Keep & push',why:'The chat recommends Keep & go on. This also publishes the commits to GitHub.'},{key:'d',label:'Discard',drop:true,why:'The chat recommends Keep & go on. This takes the 4 commits off the branch; they stay on a branch of their own.'}],out:'432c677 feat(desk): independent prompts run side by side\n7fb7307 fix(sessions): commits since a handoff\nThe chat recommends Keep & go on.'},{t:'Merge into main and push',k:[YES,NO],out:'@GIT_MERGE cli-redesign\n@GIT_PUSH'}]},
+  {on:'installer',run:true,steps:[{t:'Install the kept harness',out:'installing the kept harness (843b471)\nCompiling harness-core\nCompiling harness-desk'}]},
+  {on:'settings',steps:[{t:'Allow the program ffmpeg',k:[YES,NO],out:'--agent-allow ffmpeg'}]}]},
+ {id:'rust-direct',role:'developer',aim:'Cut-off lines on the page scroll by themselves',ch:[{on:'sandbox',run:true,steps:[{t:'Run the page tests',out:'cargo test -p harness-desk\nrunning 46 tests'}]}]},
+ {id:'rename-qa',role:'qa',aim:'Try to break the folder move',ch:[]}];
+// Comment (decision): one console per node; OPEN holds what it shows, ALL (the session's whole feed, as the Console button always did) or one row of it
+var ALL='all',PAST={'cli-redesign':['13:37 kept    Review 20 commits','13:57 ran     Merge into main and push'],'rust-direct':['13:56 ran     Commit the scrolling lines'],'rename-qa':['14:00 ran     Attack tests of the folder move: 13 of 15 pass']};
+var D,OPEN,SEEN,ASK=null,$=function(id){return document.getElementById(id);};
+var T=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t'))*1000;
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+
+// Motion: every change of a part goes through sync, which opens new parts, closes gone ones and eases a changed one to its new height
+function play(el,from,to,then){var a=el.animate([from,to],{duration:T,easing:'cubic-bezier(.22,1,.36,1)'});el.style.overflow='hidden';a.onfinish=function(){el.style.overflow='';if(then)then();};}
+function size(el){var c=getComputedStyle(el);return {height:el.offsetHeight+'px',paddingTop:c.paddingTop,paddingBottom:c.paddingBottom,opacity:1};}
+var SHUT={height:'0px',paddingTop:'0px',paddingBottom:'0px',opacity:0};
+function sync(host,parts){
+ var old={},prev=null;
+ Array.prototype.forEach.call(host.children,function(e){if(!e.gone)old[e.dataset.key]=e;});
+ parts.forEach(function(p){
+  var e=old[p.key],was=e?size(e):SHUT;delete old[p.key];
+  if(!e){e=document.createElement('div');e.dataset.key=p.key;host.insertBefore(e,prev?prev.nextSibling:host.firstChild);}
+  e.className=p.cls;prev=e;
+  if(e.html!==p.html){e.innerHTML=e.html=p.html;play(e,was,size(e));}
+ });
+ Object.keys(old).forEach(function(k){var e=old[k];e.gone=true;play(e,size(e),SHUT,function(){e.remove();});});
+}
+
+function waits(n){return n.ch.filter(function(c){return !c.run;}).length;}
+function chPart(n,c){
+ var s=c.steps[0],open=OPEN[n.id]===c;
+ return {key:c.key,cls:'ch'+(open?' sel':''),html:'<button class="ch-l" title="Show or hide its output"><i class="dot '+(c.run?'running':'waiting')+'"></i><span class="ch-t">'+esc(s.t)+'</span><span class="ch-on" title="What it touches">'+esc(c.on)+'</span></button><div class="ch-a">'
+  +(c.run?[STOP]:s.k).map(function(k){return '<button class="btn'+(k.def?' ok':'')+'" data-key="'+k.key+'">'+esc(k.label)+'</button>';}).join('')+'</div>'
+  +c.steps.slice(1).map(function(x){return '<div class="ch-s">then: '+esc(x.t)+'</div>';}).join('')};
+}
+function feed(n){return n.log.concat(n.ch.map(function(c){return '\n'+(c.run?'[running] ':'[waits for you] ')+c.steps[0].t+'\n'+c.steps[0].out;})).join('\n');}
+// Comment (invariant): a typed y or n answers the row shown, or the only one that waits; with several waiting in the ALL view it answers none, so a key never lands on the wrong prompt
+function target(n){var o=OPEN[n.id],l=o&&o!==ALL?[o]:n.ch;l=l.filter(function(c){return !c.run;});return l.length===1?l[0]:null;}
+function choose(n,c,k){return k.def?act(n,c,k):confirmFirst(n,c,k);}
+// Comment (decision): VIEW is each card's console state (on, big, the dragged height), kept across reloads; only Console, All and Close change on, while a row merely borrows the console: when the row is closed, answered or ends, the console goes back to what it was, on or off
+var VIEW={};try{VIEW=JSON.parse(localStorage.getItem('tree_channels_view'))||{};}catch(x){}
+function view(n){return VIEW[n.id]=VIEW[n.id]||{};}
+function save(){try{localStorage.setItem('tree_channels_view',JSON.stringify(VIEW));}catch(x){}}
+function show(n,c){if(c||view(n).on)OPEN[n.id]=c||ALL;else delete OPEN[n.id];draw();}
+function turn(n,on){view(n).on=on;show(n,null);}
+function keepHeights(){D.forEach(function(n){var p=n.el.querySelector('.n-con pre');if(p&&p.style.height)view(n).h=p.style.height;});save();}
+function resize(n){
+ var v=view(n),pre=n.el.querySelector('.n-con pre'),was=pre.offsetHeight;
+ v.big=!v.big;v.h='';pre.style.height='';draw();play(pre,{height:was+'px'},{height:pre.offsetHeight+'px'});
+}
+function draw(){
+ keepHeights();
+ D.forEach(function(n){
+  var w=waits(n),r=n.ch.length-w,o=OPEN[n.id],e=n.el,q=function(c){return e.querySelector(c);};
+  e.className='t-node'+(n.ch.length?' has-ch':'')+(o?' has-con':'')+(view(n).big?' big':'')+(SEEN===n.id?' found':'');
+  e.style.setProperty('--ph',view(n).h||(view(n).big?'260px':'130px'));
+  q('.dot').className='dot '+(w?'waiting':r?'running':'');
+  sync(q('.chs'),n.ch.map(function(c){return chPart(n,c);}));
+  sync(q('.con'),o?[{key:'con',cls:'n-con',html:'<div class="n-con-h"><span></span><button data-all="1">All</button><button data-big="1"></button><button data-close="1">Close</button></div><pre></pre><input class="n-con-in" aria-label="Answer or write to the chat" autocomplete="off">'}]:[]);
+  // Comment (invariant): the console's frame stays when another row is chosen and only its text changes, so nothing flickers
+  if(o){
+   var one=o!==ALL,pre=q('.n-con pre'),txt=one?o.steps[0].out:feed(n);
+   q('.n-con span').textContent='$ '+n.id+(one?' / '+o.on:'');q('[data-all]').className=one?'':'on';q('[data-big]').textContent=view(n).big?'Compact':'Expand';
+   q('.n-con-in').placeholder=target(n)?'y, n, or a line for the chat':w?'pick a row to answer, or a line for the chat':'a line for the chat';
+   if(pre.textContent!==txt){pre.textContent=txt;pre.scrollTop=one?0:pre.scrollHeight;}
+  }
+  q('[data-con]').classList.toggle('ok',!!o);
+  q('.n-foot').textContent=[w?w+' waiting for you':'',r?r+' running':''].filter(Boolean).join(', ')||'idle';
+ });
+ var all=D.reduce(function(a,n){return a+waits(n);},0);
+ $('next').textContent=all?all+' waiting for you: show next':'Nothing waits for you';$('next').disabled=!all;
+ if(ASK&&!ASK.holds())$('ask').close();
+}
+function edges(){
+ var s=$('stage').getBoundingClientRect(),r=$('root').getBoundingClientRect(),x=r.left+r.width/2-s.left,y=r.bottom-s.top;
+ $('edges').innerHTML=D.map(function(n){var b=n.el.getBoundingClientRect(),tx=b.left+b.width/2-s.left,ty=b.top-s.top,m=(y+ty)/2;return '<path d="M'+x+' '+y+' C'+x+' '+m+' '+tx+' '+m+' '+tx+' '+ty+'"/>';}).join('');
+}
+function end(n,c,drop){
+ n.log.push('now   '+(drop?'dropped ':'done    ')+c.steps[0].t);c.run=false;c.steps.shift();
+ if(drop||!c.steps.length){n.ch=n.ch.filter(function(x){return x!==c;});if(OPEN[n.id]===c)return show(n,null);}
+ else return arrive(n,c);
+ draw();
+}
+// Comment (decision): a new prompt opens its own output by itself, borrowing the console as a click would; it never takes the console from another prompt the owner has open
+function arrive(n,c){if(OPEN[n.id]&&OPEN[n.id]!==ALL)draw();else show(n,c);}
+function act(n,c,k){
+ if(k.drop)return end(n,c,true);
+ var s=c.steps[0];c.run=true;draw();
+ setTimeout(function(){if(c.run&&c.steps[0]===s&&n.ch.indexOf(c)>=0)end(n,c,false);},2500);
+}
+// Comment (invariant): the question is about one step in one state; when that step ends or starts meanwhile, the dialog closes and nothing is done
+function confirmFirst(n,c,k){
+ var s=c.steps[0],run=c.run,more=c.steps.length-1;
+ ASK={go:function(){act(n,c,k);},holds:function(){return n.ch.indexOf(c)>=0&&c.steps[0]===s&&c.run===run;}};
+ $('askT').textContent=k.label+': '+s.t+'?';
+ $('askP').textContent=k.why+(k.drop&&more?' The '+more+' step after it in this row is dropped too.':'');
+ $('askYes').textContent=k.label;$('askYes').className='btn '+(k.drop?'no':'ok');$('ask').showModal();
+}
+$('ask').addEventListener('close',function(){ASK=null;});
+$('ask').addEventListener('click',function(e){if(e.target===$('ask'))$('ask').close();});
+$('askNo').onclick=function(){$('ask').close();};
+$('askYes').onclick=function(){var a=ASK;$('ask').close();if(a&&a.holds())a.go();};
+$('again').onclick=start;
+var ADDED=0;
+$('add').onclick=function(){var n=D[2],c={key:'new'+(++ADDED),on:'test server',steps:[{t:'Run the attack tests, round '+ADDED,k:[YES,NO],out:'python3 tests/memory_move_attack_test.py'}]};n.ch.push(c);arrive(n,c);};
+$('next').onclick=function(){
+ var l=D.filter(waits),i=l.map(function(n){return n.id;}).indexOf(SEEN),n=l[(i+1)%l.length];if(!n)return;
+ SEEN=n.id;draw();n.el.scrollIntoView({block:'center',inline:'center',behavior:T?'smooth':'auto'});
+};
+$('row').addEventListener('click',function(e){
+ var box=e.target.closest('.t-node'),n=D.filter(function(x){return x.el===box;})[0];if(!n)return;
+ if(e.target.closest('[data-big]'))return resize(n);
+ if(e.target.closest('[data-all]')||e.target.closest('[data-con]')&&!OPEN[n.id])return turn(n,true);
+ if(e.target.closest('[data-close],[data-con]'))return turn(n,false);
+ var card=e.target.closest('.ch'),b=e.target.closest('[data-key].btn');if(!card||card.gone)return;
+ var c=n.ch.filter(function(x){return x.key===card.dataset.key;})[0];if(!c)return;
+ if(b){var k=(c.run?[STOP]:c.steps[0].k).filter(function(x){return x.key===b.dataset.key;})[0];return choose(n,c,k);}
+ show(n,OPEN[n.id]===c?null:c);
+});
+$('row').addEventListener('keydown',function(e){
+ if(e.key!=='Enter'||!e.target.matches('.n-con-in')||!e.target.value.trim())return;
+ var word=e.target.value.trim(),n=D.filter(function(x){return x.el.contains(e.target);})[0],c=target(n),k=c&&c.steps[0].k.filter(function(x){return x.key===word;})[0];
+ e.target.value='';
+ if(k)return choose(n,c,k);
+ n.log.push(word.length===1?'now   '+word+' answers nothing here: pick a row first':'now   to the chat: '+word);OPEN[n.id]=ALL;draw();
+});
+window.addEventListener('pagehide',keepHeights);
+var WATCH=new ResizeObserver(edges);
+function start(){
+ D=JSON.parse(JSON.stringify(START));OPEN={};SEEN=null;WATCH.disconnect();$('row').innerHTML='';
+ D.forEach(function(n){
+  n.ch.forEach(function(c,i){c.key='c'+i;});
+  n.log=PAST[n.id].slice();n.el=document.createElement('div');
+  n.el.innerHTML='<div class="n-top"><i class="dot"></i><span class="n-name">'+esc(n.id)+'</span><button class="btn" data-con="1">Console</button></div><span class="chip">'+esc(n.role)+'</span><div class="n-now">'+esc(n.aim)+'</div><div class="chs"></div><div class="con"></div><div class="n-foot"></div>';
+  if(view(n).on)OPEN[n.id]=ALL;
+  $('row').appendChild(n.el);WATCH.observe(n.el);
+ });
+ WATCH.observe($('stage'));draw();
+}
+start();
+</script></body></html>

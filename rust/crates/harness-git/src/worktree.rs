@@ -17,7 +17,7 @@ pub fn create_trust_worktree(
         .join("worktrees")
         .join(slug);
     if let Some(parent) = wt_path.parent() {
-        std::fs::create_dir_all(parent)
+        harness_core::storage::make_dirs(parent)
             .map_err(|e| format!("create worktrees parent failed: {e}"))?;
     }
     let out = Command::new("git")

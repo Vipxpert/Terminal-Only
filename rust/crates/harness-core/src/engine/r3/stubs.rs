@@ -68,9 +68,22 @@ pub use crate::engine::r4::notes::note_view;
 pub use crate::engine::r4::notes::note_for;
 pub use crate::engine::r4::notes::machine_notes_path;
 pub use crate::engine::r4::notes::machine_note_for;
-/// (notes, next id); an unreadable notes file stops the run, as Python's exception does.
-pub fn load_workspace_notes(path: Option<&str>) -> (Vec<Value>, i64) {
-    crate::engine::r4::notes_store::load_workspace_notes(path).unwrap_or_else(|e| panic!("{}", e))
+/// (notes, next id), or why the notes file cannot be read (it names the line), for the caller to say.
+// Comment (decision): 2026-12-23: Python's exception stopped the run, and here a panic did, so one malformed line in notes.md broke every run of the project (rename-qa); the callers say it in one line and leave the file as it is
+pub fn load_workspace_notes(path: Option<&str>) -> Result<(Vec<Value>, i64), String> {
+    crate::engine::r4::notes_store::load_workspace_notes(path)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_malformed_notes_line_is_refused_by_name() {
+        let p = std::env::temp_dir().join(format!("stubs_notes_{}.md", std::process::id()));
+        std::fs::write(&p, "- [N001] ok\nnot a note line\n").unwrap();
+        let got = super::load_workspace_notes(Some(&p.to_string_lossy()));
+        let _ = std::fs::remove_file(&p);
+        assert!(got.as_ref().is_err_and(|e| e.contains("not a note line")), "{got:?}");
+    }
 }
 pub use crate::engine::r4::notes_store::write_workspace_notes;
 pub use crate::engine::r4::kb_facts::kb_library;

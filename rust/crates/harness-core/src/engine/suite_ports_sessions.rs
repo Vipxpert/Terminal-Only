@@ -1016,7 +1016,8 @@ fn copy_suite() {
     assert_eq!(f3, (Some(true), "terminal focus event".into(), b"\x1b[".to_vec()));
     assert_eq!(f4.0, None);
 
-    std::fs::create_dir_all(ws.join(".llm_harness")).unwrap();
+    // Comment (constraint): the folder the program itself uses now: which name that is depends on what ran before in this process, so a fixed name failed when this test ran alone
+    std::fs::create_dir_all(ws.join(std::path::Path::new(&crate::engine::r3::tokens::tokens_path()).parent().unwrap())).unwrap();
     std::env::set_current_dir(&ws).unwrap();
     let r_a = crate::engine::r3::tokens::record_copied_tokens(&"x".repeat(400), false, Some("alice@laptop"), Some("s1"));
     let r_b = crate::engine::r3::tokens::record_copied_tokens(&"y".repeat(200), false, Some("alice@laptop"), Some("s2"));

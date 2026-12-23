@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r3/swarmrun.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/swarmrun.rs
 // harness.py 13641-13955: a worker's run on its host: moving trust to a compacted copy, the detached start, the antigravity --swarm-run loop and its stream-json form, the worker's environment and log tail, and finding an antigravity conversation to resume.
 
 use super::stubs::*;
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(agy_stream_args(&a), (vec!["agy".to_string(), "--log-file".into(), "f".into()], Some("hi".into()), Some("c1".into())));
         assert_eq!(swarm_env("lead", "w")["LLM_HARNESS_SWARM_WORKER"], "lead/w");
         let d = std::env::temp_dir().join(format!("r3run-{}", uuid4_hex()));
-        std::fs::create_dir_all(d.join("llm_harness/runs")).unwrap();
+        crate::storage::make_dirs(d.join("llm_harness/runs")).unwrap();
         let log = d.join("w.log");
         std::fs::write(&log, "a\n\n  b  \nPrint mode: conversation=abc-1, x\nPrint mode: conversation=zz9\n").unwrap();
         let w = json!({"log": log.to_string_lossy(), "host": "antigravity", "git_dir": d.to_string_lossy()});

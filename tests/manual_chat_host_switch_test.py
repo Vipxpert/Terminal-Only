@@ -10,10 +10,11 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
-sys.path.insert(0, os.path.dirname(HARNESS))
-try:
+# Comment (decision): only the MEMORY_FILES check reads harness.py from inside; it is loaded only when harness.py is the program under test, never picked up from the path while the engine is tested
+if os.path.basename(HARNESS) == "harness.py":
+    sys.path.insert(0, os.path.dirname(HARNESS))
     import harness as hh  # noqa: E402
-except ImportError:
+else:
     hh = None
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}

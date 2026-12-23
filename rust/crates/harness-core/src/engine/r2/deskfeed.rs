@@ -156,6 +156,8 @@ pub fn desk_script_rows(script: &str) -> Vec<String> {
     rows
 }
 
+use super::deskchannel::{desk_as_open, desk_behind, desk_blocker, Open};
+
 /// One entry of the desk's feed: a script sent for the user's answer (kind "ask") or a run the chat made itself (kind "run").
 #[derive(Clone, Debug)]
 pub struct DeskEntry {
@@ -373,14 +375,13 @@ pub fn desk_entries(session: &str, ws: &str, cache: &mut DeskCache) -> Vec<DeskE
     // Comment (decision): a --trust review queued mid-run had an earlier timestamp than the run's own feed entry, so the run's output sorted below it and scrolled the review off-screen (2026-12-11); waiting and running items stay at the bottom
     out.sort_by(|a, b| ((a.waiting || a.running) as u8, a.at).partial_cmp(&((b.waiting || b.running) as u8, b.at)).unwrap_or(std::cmp::Ordering::Equal));
     // Comment (decision): owner 2026-12-23: a request behind a running command said WAITS FOR YOU while the tab took no y or n, a duty the user could not do; it is queued until that run ends, and only then waits for the user, with its notification
-    let busy = out.iter().find(|e| e.running).map(|e| format!("{}, nothing for you to do yet", cprefix(&desk_item_summary(e.item.as_ref().unwrap_or(&Value::Null)), 60)));
-    let reviews: Vec<Value> = out.iter().filter(|e| e.waiting).filter_map(|e| e.item.clone()).filter(desk_is_review).collect();
-    if busy.is_some() || !reviews.is_empty() {
+    // Comment (decision): owner 2026-12-23: any run held back every other request; now only one that touches the same does (deskchannel), so several can go at once
+    if out.iter().any(|e| e.waiting) {
+        let open: Vec<Open> = out.iter().filter(|e| e.waiting || e.running).filter_map(|e| e.item.as_ref().map(|i| desk_as_open(i, e.running, ws))).collect();
         for e in out.iter_mut().filter(|e| e.waiting) {
             let item = e.item.clone().unwrap_or(Value::Null);
-            let behind = match &busy {
-                Some(b) => b.clone(),
-                None if crate::engine::r2::deskreview::merge_behind_review(&item, &reviews) => "the --trust review above, answer that one first".to_string(),
+            let behind = match desk_blocker(&desk_as_open(&item, false, ws), &open) {
+                Some(b) => desk_behind(b),
                 None if desk_is_review(&item) => match held_now(cache, &(if truthy(vget(&item, "ws")) { py_str(vget(&item, "ws")) } else { ws.to_string() })) {
                     Some(h) => format!("{h}, which it commits first, nothing for you to do yet"),
                     None => continue,

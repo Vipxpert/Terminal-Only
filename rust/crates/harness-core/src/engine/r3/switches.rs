@@ -281,11 +281,11 @@ pub fn solo_cli() {
         let _ = crate::session::write_work_mode(Path::new("."), wm);
     }
     if solo_state().get("on").is_none() {
-        println!("WORK MODE IS NOT SET for {} (.llm_harness/git.json): solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)", abspath("."));
+        println!("WORK MODE IS NOT SET for {} (its git.json): solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)", abspath("."));
         return;
     }
     let on = solo_on();
-    println!("WORK MODE IS {} for {} (.llm_harness/git.json): {}. The switch is kept in the project's git-tracked .llm_harness/git.json so other machines and worktrees inherit it, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", if on { "SOLO" } else { "COLLABORATION" }, abspath("."), if on { format!("the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60) } else { "collaboration mode: the upstream is checked every minute".to_string() });
+    println!("WORK MODE IS {} for {} (its git.json): {}. The switch is kept in the project's git-tracked git.json so other machines and worktrees inherit it, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", if on { "SOLO" } else { "COLLABORATION" }, abspath("."), if on { format!("the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60) } else { "collaboration mode: the upstream is checked every minute".to_string() });
 }
 
 /// In solo mode: commits the upstream gained from elsewhere while this machine held unpushed work, not shown yet. -> [{"sha", "who"}, ...].

@@ -76,6 +76,18 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
         let secs = x.split('|').skip(1).find(|p| SECS.is_match(p)).and_then(|p| p.trim().trim_end_matches('s').parse::<f64>().ok()).unwrap_or(INBOX_WAIT_S);
         wait_inbox(&me, secs);
     }
+    let drops: Vec<String> = explicit.iter().filter(|x| x.trim().to_lowercase().starts_with("drop ")).cloned().collect();
+    for x in drops {
+        explicit.retain(|e| *e != x);
+        let id = x.trim()[5..].split('|').next().unwrap_or("").trim().to_uppercase();
+        let open = strs(vget(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), &me), "waiting_msg"), "mids"));
+        if open.iter().any(|m| m.to_uppercase() == id) {
+            _set_session_wait(&me, None, Some(&open.into_iter().filter(|m| m.to_uppercase() == id).collect::<Vec<_>>()))?;
+            println!("  [WAIT_MSG] stopped waiting on {id}; the message stays sent, and an answer to it still reaches this chat");
+        } else {
+            println!("  [WAIT_MSG] this session does not wait on {id}");
+        }
+    }
     if explicit.is_empty() && auto_waits.is_empty() {
         return Ok(());
     }
@@ -386,7 +398,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
         let is_claimed_sibling = back_ws.is_some() || reg.get(&to_clean).map(|r| !truthy(vget(r, "unclaimed"))).unwrap_or(false);
         let tree_linked = !tree_link(&reg, &me, &to_clean).is_empty();
         if kind == "message" && !autoshell_message_allowed(messages_only, swarm_ws.is_some(), REPLY_RX.is_match(&text), tree_linked, is_wait_none, is_claimed_sibling) {
-            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
+            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, between two running workers of one leader, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
             continue;
         }
         if let Some(ws) = &swarm_ws {

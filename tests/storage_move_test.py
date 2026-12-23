@@ -70,8 +70,9 @@ fn main() {
     let r = project(&base, "lines");
     fs::write(r.join(".gitignore"), "\u{feff}.llm_harness/*\r\n**/.llm_harness/\n.llm_harness*\n!.llm_harness/notes.md\nsrc/.llm_harness\n").unwrap();
     let res = move_project_dir(&r);
-    let want = "\u{feff}.terminal-only/*\r\n**/.terminal-only/\n.llm_harness*\n.terminal-only*\n!.terminal-only/notes.md\nsrc/.llm_harness\n";
-    check("BOM, '**/' and wildcard lines follow the move, a wildcard keeps its old line too, and a nested folder's line stays",
+    // Comment (decision): the old line stays beside its copy for the new name (storage.rs renamed_lines), since a machine with an older install makes the old folder again and its files must stay ignored; the copy keeps the line's '!', '**/' and CRLF, the BOM stays only at the top, and no line is doubled
+    let want = "\u{feff}.llm_harness/*\r\n.terminal-only/*\r\n**/.llm_harness/\n**/.terminal-only/\n.llm_harness*\n.terminal-only*\n!.llm_harness/notes.md\n!.terminal-only/notes.md\nsrc/.llm_harness\n";
+    check("each line about the old folder stays and is followed by its copy for the new one (BOM, CRLF, '**/', wildcard and '!' lines), and a nested folder's line stays",
         res == Ok(Moved::Moved) && text(&r.join(".gitignore")) == want && r.join(NEW_DIR).join("git.json").is_file(),
         format!("{res:?}, .gitignore now {:?}", text(&r.join(".gitignore"))));
 
@@ -80,8 +81,8 @@ fn main() {
     fs::create_dir_all(excl.parent().unwrap()).unwrap();
     fs::write(&excl, "/.llm_harness/\n").unwrap();
     let res = move_project_dir(&r);
-    check("the checkout's .git/info/exclude follows the move",
-        res == Ok(Moved::Moved) && text(&excl) == "/.terminal-only/\n",
+    check("the checkout's .git/info/exclude gains the new folder and keeps the old",
+        res == Ok(Moved::Moved) && text(&excl) == "/.llm_harness/\n/.terminal-only/\n",
         format!("{res:?}, exclude now {:?}", text(&excl)));
 
     let r = project(&base, "emptynew");

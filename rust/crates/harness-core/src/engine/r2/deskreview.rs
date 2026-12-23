@@ -170,6 +170,44 @@ static S_RUNS: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@RUN(?:_BLOCK|_AL
 static S_COMMIT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@GIT_COMMIT\b"));
 static S_PUSH: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@GIT_PUSH\b"));
 
+static S_WORDS: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@([A-Z][A-Z0-9_]*)[ \t]*(.*)$"));
+// Comment (invariant): only directives that change nothing outside this chat's own record, or that desk_item_summary names by itself, are listed; any other word is named in the title, so a new directive never hides behind 'reads only'
+const S_QUIET: [&str; 38] = [
+    "SESSION", "WORKSPACE", "DESK", "SCRIPT", "PART", "SCOPE", "PROBE", "GREP", "FIND", "XREF", "LIST_DIR", "LIST_RECURSIVE", "HELP", "MORE", "PING", "MSG_ACK", "KB", "SESSIONS", "HISTORY", "CONTEXT",
+    "CONTRACTS", "RULES", "NOTE_LIST", "L1_REFRESH", "GIT_STATUS", "GIT_COMPARE", "GIT_COMMIT", "GIT_PUSH", "FILE", "HUNK", "NEW_FILE", "TEXT_REPLACE", "DELETE_FILE", "RENAME", "RUN", "RUN_BLOCK", "RUN_ALWAYS", "PLAYBOOK",
+];
+
+/// What a script does beyond its edits, commands, commits and push, in words: merges, files handed over, messages, sessions.
+// Comment (decision): owner 2026-12-24: handing two files to another chat showed as 'reads only', and a merge into main with its push as 'a push', so they had to trust the chat's words over the tab's
+fn script_acts(script: &str) -> Vec<String> {
+    let mut acts: Vec<String> = vec![];
+    for m in S_WORDS.captures_iter(script) {
+        let (word, rest) = (&m[1], m[2].trim());
+        if S_QUIET.contains(&word) || word.starts_with("END_") {
+            continue;
+        }
+        let parts: Vec<&str> = rest.split('|').map(|p| p.trim()).collect();
+        let who = parts[0];
+        let act = match word {
+            "GIT_MERGE" => format!("merges {who}"),
+            "GIT_PULL" => "pulls from the remote".to_string(),
+            "DELEGATE" => format!("hands {} to {who}", cprefix(parts.get(1).copied().unwrap_or("files"), 90)),
+            "SPLIT" => format!("sets up session {who}"),
+            "MESSAGE" => format!("messages {who}"),
+            _ => format!("@{word} {}", cprefix(who, 40)).trim_end().to_string(),
+        };
+        if !acts.contains(&act) {
+            acts.push(act);
+        }
+    }
+    let n = acts.len();
+    if n > 4 {
+        acts.truncate(4);
+        acts.push(format!("{} more", n - 4));
+    }
+    acts
+}
+
 /// A queued item in a few words, for the desk tab's title and bar.
 pub fn desk_item_summary(item: &Value) -> String {
     // Comment (decision): the owner could not tell which script waited before answering y, as the bar named only its id (2026-12-10)
@@ -201,6 +239,7 @@ pub fn desk_item_summary(item: &Value) -> String {
     if n > 0 {
         bits.push(format!("{n} commit(s)"));
     }
+    bits.extend(script_acts(&script));
     if S_PUSH.is_match(&script) {
         bits.push("a push".to_string());
     }
@@ -258,9 +297,8 @@ pub fn review_recommendation(tkey: &str, branch: &str) -> Option<Value> {
     // Comment (decision): the harness's own commits (notes, tokens; the changelog, trees and backlog it commits as shared files) land after the chat's commit; work the chat saw is unchanged, so its recommendation still holds. Without the shared files here, two reviews on 2026-12-22 showed no recommendation though the chat had given one
     let rhs = py_str(rh);
     let (rc, names, _) = run_git(&["diff", "--name-only", &rhs, &head]);
-    let pre = format!("{}/", g(&WORKSPACE_NOTES_DIR));
     let names: Vec<&str> = names.split_whitespace().collect();
-    if rc == 0 && !names.is_empty() && names.iter().all(|n| n.starts_with(&pre) || super::scopes::is_shared_file(n)) { Some(rec) } else { None }
+    if rc == 0 && !names.is_empty() && names.iter().all(|n| crate::storage::in_memory_dir(n) || super::scopes::is_shared_file(n)) { Some(rec) } else { None }
 }
 
 /// What a waiting review shows, as a fingerprint: the branch's commit and the saved recommendations, so the tab draws it again when either changes.
@@ -293,7 +331,7 @@ pub fn desk_recommend(p: &Value, args: &str) -> bool {
     // Comment (invariant): the line below tells the chat the review shows its words, so the review is opened when none waits
     // Comment (order): a script that only recommends ends before the run sets its session, and the review's tab is named after it
     crate::engine::r1::stubs::CURRENT_SESSION.lock().unwrap().get_or_insert_with(|| vtext(vget(p, "session")));
-    super::deskopen::desk_review_due();
+    super::deskopen::desk_review_asked();
     print(&format!("  [RECOMMENDED] the review of {} now shows '{}' as your recommendation{}; the user still chooses", branch, key, if why.is_empty() { String::new() } else { format!(": {why}") }));
     true
 }
@@ -320,8 +358,7 @@ pub fn review_held(ws: &str, t: f64) -> Option<String> {
         let (rc, out, _) = run_git(&[&["-C", ws, "diff", "--name-only", "--relative"], args].concat());
         if rc == 0 { out.lines().map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect() } else { vec![] }
     };
-    let notes = format!("{}/", g(&WORKSPACE_NOTES_DIR));
-    let edited: Vec<String> = names(&["HEAD"]).into_iter().filter(|f| !f.starts_with(&notes)).collect();
+    let edited: Vec<String> = names(&["HEAD"]).into_iter().filter(|f| !crate::storage::in_memory_dir(f)).collect();
     if edited.is_empty() {
         return None;
     }
@@ -335,26 +372,6 @@ pub fn review_held(ws: &str, t: f64) -> Option<String> {
     Some(format!("the chat's unfinished edits to {first}{}", if hit.len() > 1 { format!(" and {} more", hit.len() - 1) } else { String::new() }))
 }
 
-static S_MERGE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*@GIT_MERGE[ \t]+(\S+)"));
-
-/// Whether a request merges a branch whose work waits for its answer in one of these reviews.
-// Comment (decision): owner 2026-12-23: a review and the merge that needs it both said WAITS FOR YOU, the y on the merge came first and merged nothing, and it had to be sent and approved again; the merge is queued until the review is answered
-pub fn merge_behind_review(item: &Value, reviews: &[Value]) -> bool {
-    let sc = vget(item, "script");
-    if reviews.is_empty() || truthy(vget(item, "argv")) || !truthy(sc) {
-        return false;
-    }
-    let script = py_str(sc);
-    let names: Vec<&str> = S_MERGE.captures_iter(&script).map(|m| m.get(1).unwrap().as_str()).map(|n| n.strip_prefix("origin/").unwrap_or(n)).collect();
-    if names.is_empty() {
-        return false;
-    }
-    let trust = load_json(Path::new(&trust_path()), json!({}));
-    reviews.iter().any(|r| {
-        let base = vtext(vget(vget(vget(&trust, &norm_real_path(&vtext(vget(r, "ws")))), "checkpoint"), "base_branch"));
-        !base.is_empty() && names.contains(&base.as_str())
-    })
-}
 
 pub const DESK_REVIEW_KEYS: [&str; 7] = ["k", "c", "p", "d", "r", "m", "x"];
 pub static DESK_REC: LazyLock<Mutex<HashMap<String, Option<(String, String)>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -572,6 +589,11 @@ mod tests {
         let item = json!({"script": "@SESSION a | do it\n@FILE /x.rs\n@FILE /x.rs\n@RUN cargo test\n@GIT_COMMIT f\n"});
         assert_eq!(desk_item_summary(&item), "'do it': edits /x.rs; runs cargo test; 1 commit(s)");
         assert_eq!(desk_item_summary(&json!({"script": ""})), "reads only");
+        let title = |s: &str| desk_item_summary(&json!({"script": s}));
+        assert_eq!(title("@SESSION a | aim\n@PROBE /x.rs | Lines | 1-2\n@PING"), "'aim': reads only");
+        assert_eq!(title("@DESK\n@GIT_MERGE feat/x\n@GIT_PUSH"), "merges feat/x; a push");
+        assert_eq!(title("@DELEGATE ui-dev | src/a.rs, src/b.rs | build it\n@MESSAGE ui-dev | go | wait none"), "hands src/a.rs, src/b.rs to ui-dev; messages ui-dev");
+        assert_eq!(title("@SOMETHING_NEW now"), "@SOMETHING_NEW now", "an unknown directive is named, never called a read");
         let out = desk_color_output(&["=== RUN: x ===".into(), "plain".into()]);
         assert_eq!(out.len(), 2);
         push_capture();

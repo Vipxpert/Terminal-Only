@@ -88,9 +88,9 @@ pub fn desk_header(session: &str, st: &Value, width: usize) -> Vec<String> {
     let l2 = format!(
         "{}{}",
         paint(&format!(
-            "  {}v select+scroll | s mouse-scrollback | c copy | {}+/-/0 text | {}h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close{}",
+            "  {}v select+scroll | b mouse-scrollback | c copy | {}+/-/0 text | {}h hide guide | Up/Down PgUp/PgDn Home/End scroll | q close{}",
             watch.map(|w| format!("{} | ", vtext(vget(w, "aim")))).unwrap_or("t tell the chat | ".into()),
-            desk_only("g what waits | y/n answer | ".into()),
+            desk_only("y/n answer | s next prompt | g show it in full | ".into()),
             desk_only("l new desks as panes or tabs | ".into()),
             if truthy(vget(st, "pyg")) { "" } else { " | i installs Pygments" }
         ), "2"),
@@ -206,7 +206,19 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
     let heads: HashSet<String> = rows[top.min(rows.len())..(top + height).min(rows.len())].iter().filter(|r| r.1 == 0).map(|r| r.0.clone()).collect();
     let waits: HashMap<&str, &DeskEntry> = shown.iter().filter(|e| e.waiting).map(|e| (e.key.as_str(), e)).collect();
     let anc_key = if follow { None } else { anchor.as_ref().map(|a| a.0.clone()) };
-    let mut target: Option<DeskEntry> = anc_key.filter(|k| heads.contains(k)).and_then(|k| waits.get(k.as_str()).map(|e| (*e).clone()));
+    // Comment (decision): owner 2026-12-23: the prompt stays at the bottom while the content above it scrolls, and s goes to the next one; so a pinned prompt is the answer's target wherever the view is, and what the view does not show of it is shown above the bar
+    let pinned: Option<DeskEntry> = waiting.iter().find(|e| vget(st, "pin").as_str() == Some(e.key.as_str())).cloned();
+    let mut panel: Vec<String> = Vec::new();
+    if let Some(p) = pinned.as_ref().filter(|p| !heads.contains(&p.key) && rows.get(top).map_or(true, |r| r.0 != p.key)) {
+        let cap = (lines / 3).clamp(2, 10);
+        let all: Vec<String> = std::iter::once(&p.title).chain(p.body.iter()).flat_map(|l| ansi_wrap(l, width)).collect();
+        panel.push(paint(&"\u{2500}".repeat(width), "2"));
+        panel.extend(all.iter().take(cap).cloned());
+        if all.len() > cap {
+            panel.push(paint(&format!("  ... {} more line(s); g shows it in full", all.len() - cap), "2"));
+        }
+    }
+    let mut target: Option<DeskEntry> = pinned.or_else(|| anc_key.filter(|k| heads.contains(k)).and_then(|k| waits.get(k.as_str()).map(|e| (*e).clone())));
     if target.is_none() && !rows.is_empty() {
         target = waits.get(rows[top].0.as_str()).map(|e| (*e).clone());
     }
@@ -215,25 +227,29 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
     }
     let running = entries.iter().find(|e| e.running);
     let item_of = |e: &DeskEntry| e.item.clone().unwrap_or(Value::Null);
+    // Comment (decision): owner 2026-12-23: a run no longer blocks what does not touch the same, so the bar asks for the answer first and only counts the runs; the note says why a key was not taken, which nothing showed while something waited or ran
+    let also = match entries.iter().filter(|e| e.running).count() { 0 => String::new(), n => format!(" | {n} running") };
+    let said = if truthy(vget(st, "note")) { format!(" {} |", py_str(vget(st, "note"))) } else { String::new() };
     let bar = if let (Some(_), false) = (sel, rows.is_empty()) {
         paint(&format!(" SELECTING {} line(s): Up/Down/wheel extends | c copies selection | Esc or v cancels ", hi - lo + 1), "1;7;35")
     } else if truthy(vget(st, "watch")) {
         let note = vget(st, "note");
         if truthy(note) { paint(&format!(" {} ", py_str(note)), "1;32") } else { paint(&format!(" {} ", vtext(vget(vget(st, "watch"), "status"))), "1;7") }
-    } else if let Some(r) = running {
-        paint(&format!(" RUNNING {}: its output is added under it as it comes (End follows it); e stops it; y and n wait until it ends ", cprefix(&desk_item_summary(&item_of(r)), 60)), "1;7;36")
     } else if let Some(t) = &target {
         let it = item_of(t);
-        paint(&format!(" {} waits for you: {}{} ", cprefix(&desk_item_summary(&it), 70), crate::engine::r2::deskreview::desk_keys_hint(&it), if waiting.len() > 1 { format!(" | {} more wait", waiting.len() - 1) } else { String::new() }), "1;7;33")
+        paint(&format!("{said} {} waits for you: {}{}{also} ", cprefix(&desk_item_summary(&it), 70), crate::engine::r2::deskreview::desk_keys_hint(&it), if waiting.len() > 1 { format!(" | {} more wait, s shows the next", waiting.len() - 1) } else { String::new() }), "1;7;33")
     } else if !waiting.is_empty() {
-        paint(&format!(" {} script(s) wait for you (off-screen) \u{2014} press g to jump to it ", waiting.len()), "1;7;33")
+        paint(&format!("{said} {} script(s) wait for you (off-screen) \u{2014} press g to jump to it{also} ", waiting.len()), "1;7;33")
+    } else if let Some(r) = running {
+        paint(&format!("{said} RUNNING {}: its output is added under it as it comes (End follows it); e stops it; y and n wait until it ends ", cprefix(&desk_item_summary(&item_of(r)), 60)), "1;7;36")
     } else if truthy(vget(st, "note")) {
         paint(&format!(" {} ", py_str(vget(st, "note"))), "1;32")
     } else {
         paint("  nothing waits for your answer", "2")
     };
     // Comment (decision): truncating the bottom bar with [0] hid keys like 'n cancels it' on narrow windows (2026-12-11); wrap it and shrink body height to keep the pinned header fixed
-    let bar_rows = ansi_wrap(&bar, width);
+    let mut bar_rows = panel;
+    bar_rows.extend(ansi_wrap(&bar, width));
     if bar_rows.len() > 1 {
         height = lines.saturating_sub(header.len() + bar_rows.len()).max(3);
         (maxtop, top) = place(height);
@@ -265,12 +281,8 @@ pub fn desk_step(st: &mut Value, key: &str, frame: &DeskFrame) {
         return;
     }
     if key == "g" {
-        if let Some(w) = frame.waiting.first() {
-            if vget(st, "view").as_str() == Some("read") {
-                st["view"] = json!("both");
-            }
-            st["follow"] = json!(false);
-            st["anchor"] = json!([w.key, 0, 0, w.at]);
+        if let Some(w) = frame.target.as_ref().or(frame.waiting.first()) {
+            desk_show(st, w);
         }
         return;
     }
@@ -294,6 +306,36 @@ pub fn desk_step(st: &mut Value, key: &str, frame: &DeskFrame) {
     };
     st["follow"] = json!(!frame.rows.is_empty() && new >= maxtop && key != "home");
     st["anchor"] = anchor_value(&desk_anchor(&frame.rows, new, &frame.shown));
+    st["_auto"] = json!(false);
+}
+
+/// Bring the view to one entry's first line.
+fn desk_show(st: &mut Value, e: &DeskEntry) {
+    if vget(st, "view").as_str() == Some("read") {
+        st["view"] = json!("both");
+    }
+    st["follow"] = json!(false);
+    st["anchor"] = json!([e.key, 0, 0, e.at]);
+    st["_auto"] = json!(true);
+}
+
+/// Pin the prompt the answer keys act on. The view goes to it only when the user has not scrolled away; the pinned rows show it either way.
+pub fn desk_pin(st: &mut Value, e: Option<&DeskEntry>) {
+    st["pin"] = e.map_or(Value::Null, |e| json!(e.key));
+    if let Some(e) = e {
+        if truthy(vget(st, "follow")) || truthy(vget(st, "_auto")) {
+            desk_show(st, e);
+        }
+    }
+}
+
+/// The waiting prompt after the pinned one, going round: a skipped prompt always comes back. None when no other waits.
+pub fn desk_next_prompt<'a>(st: &Value, waiting: &'a [DeskEntry]) -> Option<&'a DeskEntry> {
+    match waiting.iter().position(|e| vget(st, "pin").as_str() == Some(e.key.as_str())) {
+        Some(_) if waiting.len() < 2 => None,
+        Some(i) => waiting.get((i + 1) % waiting.len()),
+        None => waiting.first(),
+    }
 }
 
 /// A key the desk acts on, from what the console gave: a Windows pair (prefix \x00 or \xe0 and a code), an escape sequence, or one character.

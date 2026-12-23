@@ -1,6 +1,6 @@
 # /llm_harness/tests/upstream_test.py
 """Upstream test for llm_harness: the footer's UPSTREAM line says what the remote has that this checkout lacks (sorted into inside your scope, project memory and other files) without changing any file; @GIT_PULL fast-forwards a clean checkout and bookmarks where it was, and refuses a dirty checkout, a diverged branch (naming conflicts from a dry-run merge) and a branch without an upstream."""
-import os, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 from harness_source import project_dir
 MEMORY_DIR = project_dir()
 
@@ -99,7 +99,7 @@ def main():
     check("@GIT_PULL rebase stops on conflicts and names conflicted files for @HUNK recovery", "[PULL CONFLICTS]" in out and "a.txt" in out and "--continue" in out, out)
     marked = get(proj, "a.txt")
     out = run(proj, "@SCOPE alpha | a.txt", "@FILE /a.txt", "@HUNK TOP | broken", "=== OLD ===", "NO SUCH LINE", "=== NEW ===", "x", "=== END ===", "@GIT_PULL --continue", session=True)
-    check("a --continue after an edit that did not apply is skipped, so the rebase stays paused", "[SKIPPED] the --continue" in out and "[PULLED]" not in out and marked == get(proj, "a.txt"), out)
+    check("a --continue after an edit that did not apply is skipped, so the rebase stays paused", re.search(r"\[SKIPPED\] the (pull/merge/)?--continue in this script", out) is not None and "[PULLED]" not in out and marked == get(proj, "a.txt"), out)
     out = run(proj, "@SCOPE alpha | a.txt", "@FILE /a.txt", "@HUNK TOP | resolve", "=== OLD ===", marked.rstrip("\n"), "=== NEW ===", "MERGED one", "REMOTE two", "=== END ===", "@GIT_PULL --continue", session=True)
     check("@GIT_PULL --continue runs after the same script's hunk resolved the conflict and finishes the rebase", "[PULLED] rebase completed" in out and "MERGED one" in get(proj, "a.txt") and "REMOTE c" in get(proj, "c.txt"), out)
     put(proj, "b.txt", "local two\nline two\n")
