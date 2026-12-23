@@ -165,3 +165,180 @@ fn inbox_wake_filter() {
     assert!(out.contains("--trust worker-a") && !out.contains("no message for"), "--trust worker-a still wakes wait_inbox immediately: {out}");
     drop(p);
 }
+
+use crate::engine::common::load_json;
+use crate::engine::r3::agentrun::CLAUDE_TOOLS_DENY;
+use crate::engine::r3::extras::{agy_allow_harness, agy_conformance_rules_drop, offer_swarm_hosts, setup_tools_menu};
+use crate::engine::r3::hostsetup::{swarm_hosts_setup, SWARM_HOST_SETUP, TEST_RUN_HERE};
+use crate::engine::r3::sandbox::{TEST_SETUP_ASK, TEST_SETUP_INTERACTIVE};
+use crate::engine::r3::swarmlife::SWARM_RESUME;
+use crate::engine::r4b::conform::{conformance_path, CONFORMANCE_HOSTS};
+use crate::engine::r4b::home::TEST_ASK_LINE_FN;
+use std::sync::{Arc, Mutex};
+
+/// tests/swarm_hosts_test.py: the hosts' run and resume forms, and the Claude tools denied
+#[test]
+fn swarm_hosts_tables() {
+    let agy = &SWARM_RESUME["antigravity"];
+    let p = agy.iter().position(|a| *a == "-p").unwrap();
+    assert!(agy[p + 1] == "{prompt}" && agy.contains(&"--conversation"), "agy's resume gives -p the prompt as its value: {agy:?}");
+    let run: Vec<String> = CONFORMANCE_HOSTS.get("codex").unwrap().clone();
+    let resume: Vec<String> = SWARM_RESUME["codex"].iter().map(|s| s.to_string()).collect();
+    for t in [&run, &resume] {
+        let at = |w: &str| t.iter().position(|a| a == w).unwrap_or(usize::MAX);
+        assert!(t.iter().any(|a| a.contains("sandbox_mode=workspace-write")) && t.iter().any(|a| a.contains("approval_policy=never")) && at("-c") < at("exec"), "codex runs and resumes able to write, never stopping for an approval: {t:?}");
+    }
+    let install = SWARM_HOST_SETUP("opencode").unwrap().install.unwrap();
+    assert!(CONFORMANCE_HOSTS.get("opencode").unwrap().iter().any(|a| a == "--auto") && SWARM_RESUME["opencode"].contains(&"--auto") && install.iter().any(|a| a == "@opencode/cli"), "opencode runs and resumes with --auto, from its V2 package: {install:?}");
+    assert!(!CLAUDE_TOOLS_DENY().iter().any(|t| t == "MultiEdit"), "no Claude tool that newer versions lack is denied: {:?}", CLAUDE_TOOLS_DENY());
+}
+
+/// tests/swarm_hosts_test.py: the Allow rules in agy's settings, for the harness folder, a project's git folder, and a check's throwaway ones
+#[test]
+fn swarm_hosts_agy_rules() {
+    if !alone_in(module_path!(), "swarm_hosts_agy_rules") {
+        return;
+    }
+    let p = Place::project("agy rules");
+    let home = p.dir.join("userhome");
+    std::fs::create_dir_all(&home).unwrap();
+    let h = home.to_string_lossy().into_owned();
+    std::env::set_var("HOME", &h);
+    std::env::set_var("USERPROFILE", &h);
+    // Comment (constraint): agy_allow_harness looks for the Antigravity adapter in the harness folder the install came from; a test binary has no install beside it, so it is pointed at this checkout
+    std::env::set_var("LLM_HARNESS_SOURCE", Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join(".."));
+    let settings = home.join(".gemini").join("antigravity-cli").join("settings.json");
+    let allow = || -> Vec<String> { load_json(&settings, json!({}))["permissions"]["allow"].as_array().cloned().unwrap_or_default().into_iter().filter_map(|v| v.as_str().map(String::from)).collect() };
+    let hs = h.replace('\\', "/");
+    let note = agy_allow_harness(&[]);
+    assert!(allow().contains(&format!("write_file({hs}/.llm_harness)")), "agy's sandbox gets the Allow rule for the harness folder, its folder made when missing: {note:?} {:?}", allow());
+    agy_allow_harness(&[home.join("proj").join(".git").to_string_lossy().into_owned()]);
+    let a = allow();
+    assert!(a.contains(&format!("write_file({hs}/proj/.git)")) && a.len() == 2, "a project's git folder gets its own rule, the harness folder's kept once: {a:?}");
+    let tmp = |id: &str| home.join("tmp").join(format!("tonly-conformance-antigravity-{id}")).join(".git").to_string_lossy().into_owned();
+    agy_allow_harness(&[tmp("abc"), tmp("def")]);
+    let gone = agy_conformance_rules_drop();
+    let a = allow();
+    assert!(gone == 2 && a.len() == 2 && !a.iter().any(|r| r.contains("tonly-conformance-")), "a check's throwaway rules are taken out, the harness's and a worker's kept: {gone} {a:?}");
+    drop(p);
+}
+
+#[cfg(unix)]
+fn stand_in(dir: &Path, name: &str, exit: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    let f = dir.join(name);
+    std::fs::write(&f, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The host lists swarm_hosts_setup went through, one per run, read from its printed headings.
+fn setups_in(out: &str) -> Vec<Vec<String>> {
+    let (mut all, mut cur) = (Vec::new(), Vec::new());
+    for l in out.lines() {
+        if let Some(rest) = l.strip_prefix("=== SWARM HOST: ") {
+            cur.push(rest.split(' ').next().unwrap_or("").to_string());
+        } else if l.starts_with("=== SWARM HOSTS ===") {
+            all.push(std::mem::take(&mut cur));
+        }
+    }
+    all
+}
+
+fn verdict(m: &Map<String, Value>, host: &str) -> String {
+    m.get(host).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// tests/swarm_hosts_test.py: --swarm-hosts and setup's step, with stand-in host programs on a PATH of their own (Unix only: the stand-ins are shell scripts). The checks that need a host's conformance verdict or a small disk are not here: conformance_host and docker_disk_free have no test hook.
+#[cfg(unix)]
+#[test]
+fn swarm_hosts_setup_flow() {
+    if !alone_in(module_path!(), "swarm_hosts_setup_flow") {
+        return;
+    }
+    let p = Place::project("swarm hosts");
+    let (home, bin) = (p.dir.join("userhome"), p.dir.join("bin"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::env::set_var("HOME", &home);
+    // Comment (constraint): nothing real is found, installed or run: PATH holds only the stand-ins, installs go to the run_here hook, and no host reaches conformance_host, which would start the host program
+    std::env::set_var("PATH", &bin);
+    std::env::remove_var("LLM_SKIP_CLAUDE");
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let answers = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let always_yes = Arc::new(Mutex::new(false));
+    {
+        let (asked, answers, always_yes) = (asked.clone(), answers.clone(), always_yes.clone());
+        *TEST_SETUP_ASK.lock().unwrap() = Some(Box::new(move |q: &str| {
+            asked.lock().unwrap().push(q.to_string());
+            let mut a = answers.lock().unwrap();
+            *always_yes.lock().unwrap() || (!a.is_empty() && a.remove(0))
+        }));
+    }
+    let ran = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let leaves_shim = Arc::new(Mutex::new(false));
+    {
+        let (ran, leaves_shim, bin) = (ran.clone(), leaves_shim.clone(), bin.clone());
+        *TEST_RUN_HERE.lock().unwrap() = Some(Box::new(move |cmd: &[String]| {
+            ran.lock().unwrap().push(cmd.to_vec());
+            if *leaves_shim.lock().unwrap() && cmd.get(1..3) == Some(&["install".to_string(), "-g".to_string()][..]) {
+                stand_in(&bin, "codex", 1);
+            }
+            "1".to_string()
+        }));
+    }
+    let save_verdicts = |v: Value| save_json(Path::new(&conformance_path()), &v).unwrap();
+    let set_answers = |v: &[bool]| *answers.lock().unwrap() = v.to_vec();
+    let is_install = |c: &Vec<String>| c.get(1..3) == Some(&["install".to_string(), "-g".to_string()][..]);
+
+    stand_in(&bin, "opencode", 0);
+    save_verdicts(json!({"opencode": {"verdict": "PASS", "version": "0.9"}}));
+    let mut res = Map::new();
+    let out = captured(|| res = swarm_hosts_setup(None, false));
+    let saved = load_json(Path::new(&conformance_path()), json!({}));
+    assert!(verdict(&res, "opencode") == "PASS" && saved["opencode"]["version"] == "0.9", "a host that passed before is left alone: {saved} {out}");
+    assert!(verdict(&res, "antigravity") == "NOT INSTALLED" && !ran.lock().unwrap().iter().any(|c| c.join(" ").contains("antigravity.google")), "a host with no install known for this system says so and is not tried: {res:?} {out}");
+    assert!(verdict(&res, "codex") == "NOT INSTALLED" && ran.lock().unwrap().is_empty() && !asked.lock().unwrap().iter().any(|q| q.starts_with("codex is not installed")), "without npm an npm install is not tried: {res:?} {:?}", asked.lock().unwrap());
+
+    stand_in(&bin, "npm", 0);
+    *leaves_shim.lock().unwrap() = true;
+    set_answers(&[true]);
+    let codex = vec!["codex".to_string()];
+    let out = captured(|| res = swarm_hosts_setup(Some(&codex), false));
+    assert!(verdict(&res, "codex") == "NOT INSTALLED" && ran.lock().unwrap().iter().any(|c| is_install(c)) && !out.contains("=== CONFORMANCE"), "a failed install that leaves a shim is not installed, and not checked: {res:?} {out}");
+    ran.lock().unwrap().clear();
+    set_answers(&[true]);
+    let out = captured(|| res = swarm_hosts_setup(Some(&codex), false));
+    assert!(ran.lock().unwrap().iter().any(|c| is_install(c)) && out.contains("does not start"), "a program that does not start is offered for install again: {:?} {out}", ran.lock().unwrap());
+
+    for n in ["opencode", "codex"] {
+        let _ = std::fs::remove_file(bin.join(n));
+    }
+    *leaves_shim.lock().unwrap() = false;
+    *TEST_SETUP_INTERACTIVE.lock().unwrap() = Some(true);
+    let mut setups: Vec<Vec<String>> = Vec::new();
+    let offer = |setups: &mut Vec<Vec<String>>| setups.extend(setups_in(&captured(|| offer_swarm_hosts(false))));
+    let hosts = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    save_verdicts(json!({"claude-code": {"verdict": "PASS"}, "codex": {"verdict": "NOT SIGNED IN"}}));
+    set_answers(&[true]);
+    offer(&mut setups);
+    assert_eq!(setups, vec![hosts(&["codex", "opencode", "antigravity"])], "an update offers the hosts not ready and sets up only those");
+    set_answers(&[false]);
+    offer(&mut setups);
+    set_answers(&[true]);
+    offer(&mut setups);
+    assert_eq!(setups.len(), 1, "a declined set is not offered again: {setups:?}");
+    save_verdicts(json!({"claude-code": {"verdict": "PASS"}, "codex": {"verdict": "PASS"}}));
+    offer(&mut setups);
+    assert_eq!(setups.last(), Some(&hosts(&["opencode", "antigravity"])), "a changed set is offered again: {setups:?}");
+    set_answers(&[false]);
+    offer(&mut setups);
+    *TEST_ASK_LINE_FN.lock().unwrap() = Some(Box::new(|_: &str| Some("m".to_string())));
+    *always_yes.lock().unwrap() = true;
+    let out = captured(|| {
+        setup_tools_menu();
+    });
+    setups.extend(setups_in(&out));
+    let prof = load_json(&p.dir.join("home").join("setup_profile.json"), json!({}));
+    assert!(prof["profile"] == "minimal" && setups.last() == Some(&hosts(&["opencode", "antigravity"])) && setups.len() == 3, "the menu's o switches the install profile and offers the declined hosts again: {prof} {setups:?} {out}");
+    drop(p);
+}
