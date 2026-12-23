@@ -12,7 +12,8 @@ use super::stubs::*;
 use crate::engine::common::*;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
@@ -184,8 +185,7 @@ pub fn desk_state_line(session: &str, ws: &str) -> Option<String> {
             let stuck = if quiet > SILENT_S { ", so it may be stuck: say so to the user, who stops it with e" } else { "" };
             return format!("RUNNING {what}, for {}, last printed {} ago{stuck}", age(since(&format!("{}.claim", desk_result_path(&o.item)))), age(quiet));
         }
-        let held = || review_held(&folder(&o.item, ws), now()).map(|h| format!("{h}, until you commit them"));
-        match desk_blocker(o, &open).map(desk_behind).or_else(|| if desk_is_review(&o.item) { held() } else { None }) {
+        match wait_words(o, &open, &|x: &Open| held_review(x, ws)) {
             Some(b) => format!("QUEUED {what} behind {b}"),
             None => format!("WAITS FOR THE USER {what}, for {}", age(now() - vget(&o.item, "at").as_f64().unwrap_or_else(now))),
         }
@@ -193,9 +193,139 @@ pub fn desk_state_line(session: &str, ws: &str) -> Option<String> {
     Some(format!("DESK TAB NOW (ask the user for a key only for what WAITS FOR THE USER; what is not named here is not in the tab): {}", bits.join(" | ")))
 }
 
+/// A review the chat's own uncommitted edits hold back, in words.
+fn held_review(o: &Open, ws: &str) -> Option<String> {
+    if !desk_is_review(&o.item) {
+        return None;
+    }
+    review_held(&folder(&o.item, ws), now()).map(|h| format!("{h}, until you commit them"))
+}
+
+/// Why a waiting request cannot take its answer yet; None when it may.
+// Comment (invariant): the chat's DESK TAB NOW line and the page's channel rows both take their words from here, so they never disagree
+fn wait_words(o: &Open, open: &[Open], held: &dyn Fn(&Open) -> Option<String>) -> Option<String> {
+    desk_blocker(o, open).map(desk_behind).or_else(|| held(o))
+}
+
+/// Where each open request of a chat stands in the page's channels, by id: row (the id its row starts with), step (0 for that head, then in the order they would run), behind (what it waits for directly, or ''), why (the words the chat gets for that wait) and on (what it touches).
+pub fn desk_channels(session: &str, ws: &str) -> BTreeMap<String, Value> {
+    channel_places(&desk_open_items(session, ws), &|o: &Open| held_review(o, ws))
+}
+
+fn channel_places(open: &[Open], held: &dyn Fn(&Open) -> Option<String>) -> BTreeMap<String, Value> {
+    let id = |o: &Open| vtext(vget(&o.item, "id"));
+    let mut link: HashMap<String, String> = HashMap::new();
+    let mut facts: Vec<(String, String, String)> = Vec::new();
+    for o in open {
+        // Comment (invariant): a run always heads its own row: desk_blocker asked about a run can name another run
+        if o.running {
+            facts.push((id(o), String::new(), String::new()));
+            continue;
+        }
+        let why = wait_words(o, open, held).unwrap_or_default();
+        let behind = desk_blocker(o, open).map(|b| {
+            // Comment (invariant): behind a run only because the most runs are going, it shares nothing with that run, so it is a row of its own, not a step of that run's channel
+            if !b.running || o.runs.alone || b.runs.alone || o.runs.meets(&b.runs) {
+                link.insert(id(o), id(b));
+            }
+            id(b)
+        });
+        facts.push((id(o), behind.unwrap_or_default(), why));
+    }
+    let head_of = |start: String| {
+        let (mut k, mut depth, mut seen) = (start, 0usize, HashSet::new());
+        while let Some(next) = link.get(&k) {
+            if !seen.insert(k.clone()) {
+                break;
+            }
+            k = next.clone();
+            depth += 1;
+        }
+        (k, depth)
+    };
+    let mut rows: BTreeMap<String, Vec<(usize, bool, f64, String)>> = BTreeMap::new();
+    for o in open {
+        let (head, depth) = head_of(id(o));
+        rows.entry(head).or_default().push((depth, !desk_is_review(&o.item), vget(&o.item, "at").as_f64().unwrap_or(0.0), id(o)));
+    }
+    let mut placed: HashMap<String, (String, usize)> = HashMap::new();
+    for (head, mut members) in rows {
+        members.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        for (step, m) in members.iter().enumerate() {
+            placed.insert(m.3.clone(), (head.clone(), step));
+        }
+    }
+    open.iter().zip(facts).map(|(o, (k, behind, why))| {
+        let mut on: Vec<String> = o.runs.on.iter().cloned().collect();
+        if o.runs.alone {
+            on.insert(0, "runs beside nothing".into());
+        }
+        let (row, step) = placed.get(&k).cloned().unwrap_or((k.clone(), 0));
+        (k, json!({"row": row, "step": step, "behind": behind, "why": why, "on": on}))
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn places(all: &[(&Value, bool)], held: &dyn Fn(&Open) -> Option<String>) -> BTreeMap<String, Value> {
+        let open: Vec<Open> = all.iter().map(|(i, r)| desk_as_open(i, *r, "/tmp")).collect();
+        channel_places(&open, held)
+    }
+
+    fn free(_: &Open) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn a_chain_is_one_row_of_steps_and_unrelated_ones_are_rows_of_their_own() {
+        let a = ask("1", 1.0, "/tmp/chan-a", "@SESSION x | y\n@FILE /a.py");
+        let b = ask("2", 2.0, "/tmp/chan-a", "@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT");
+        let c = ask("3", 3.0, "/tmp/chan-a", "@GIT_PUSH");
+        let p = places(&[(&a, false), (&b, false), (&c, false)], &free);
+        for (k, s) in [("1", 0), ("2", 1), ("3", 2)] {
+            assert_eq!((p[k]["row"].as_str(), p[k]["step"].as_u64()), (Some("1"), Some(s)), "{k}");
+        }
+        assert_eq!((p["1"]["behind"].as_str(), p["2"]["behind"].as_str()), (Some(""), Some("1")));
+        assert!(p["1"]["why"].as_str() == Some("") && !p["2"]["why"].as_str().unwrap().is_empty());
+        assert!(p["1"]["on"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().starts_with("folder ")));
+        let other = ask("4", 4.0, "/tmp/chan-b", "@GIT_PUSH");
+        let q = places(&[(&a, false), (&other, false)], &free);
+        assert_eq!((q["1"]["row"].as_str(), q["4"]["row"].as_str(), q["4"]["step"].as_u64()), (Some("1"), Some("4"), Some(0)));
+        let runs = ask("5", 5.0, "/tmp/chan-c", "@RUN make");
+        assert_eq!(places(&[(&runs, false)], &free)["5"]["on"][0].as_str(), Some("runs beside nothing"));
+    }
+
+    #[test]
+    fn a_run_always_heads_its_own_row() {
+        let r1 = ask("1", 1.0, "/tmp/chan-a", "@FILE /a.py");
+        let r2 = ask("2", 2.0, "/tmp/chan-a", "@FILE /b.py");
+        let p = places(&[(&r1, true), (&r2, true)], &free);
+        for k in ["1", "2"] {
+            assert_eq!((p[k]["row"].as_str(), p[k]["step"].as_u64(), p[k]["behind"].as_str()), (Some(k), Some(0), Some("")), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_request_held_only_by_the_most_runs_is_a_row_of_its_own() {
+        let going: Vec<Value> = (0..3).map(|i| ask(&i.to_string(), i as f64, &format!("/tmp/chan-{i}"), "@GIT_PUSH")).collect();
+        let next = ask("9", 9.0, "/tmp/chan-9", "@GIT_PUSH");
+        let mut all: Vec<(&Value, bool)> = going.iter().map(|g| (g, true)).collect();
+        all.push((&next, false));
+        let p = places(&all, &free);
+        assert_eq!((p["9"]["row"].as_str(), p["9"]["step"].as_u64()), (Some("9"), Some(0)));
+        assert!(!p["9"]["behind"].as_str().unwrap().is_empty() && !p["9"]["why"].as_str().unwrap().is_empty(), "it says why it waits");
+    }
+
+    #[test]
+    fn a_review_held_by_the_chats_edits_heads_its_row_with_the_reason() {
+        let h = ask("5", 5.0, "/tmp/chan-h", "@GIT_PUSH");
+        let held = |o: &Open| (vtext(vget(&o.item, "id")) == "5").then(|| "2 uncommitted file(s), until you commit them".to_string());
+        let p = places(&[(&h, false)], &held);
+        assert_eq!((p["5"]["row"].as_str(), p["5"]["step"].as_u64(), p["5"]["behind"].as_str()), (Some("5"), Some(0), Some("")));
+        assert!(p["5"]["why"].as_str().unwrap().ends_with("until you commit them"));
+    }
 
     fn ask(id: &str, at: f64, ws: &str, script: &str) -> Value {
         json!({"id": id, "session": "chan", "at": at, "ws": ws, "script": script})

@@ -46,22 +46,30 @@ pub fn desk_web_state(session: &str, ws: &str) -> Value {
     let mut cache = DeskCache::default();
     let all = desk_entries(session, ws, &mut cache);
     let open = all.iter().filter(|e| e.waiting || e.running || e.queued).count();
+    let places: std::collections::BTreeMap<String, Value> = if open > 0 { desk_channels(session, ws) } else { Default::default() };
     let entries: Vec<Value> = all[all.len().saturating_sub(WEB_ENTRIES.max(open))..].iter().map(|e| {
         let item = e.item.clone().unwrap_or(Value::Null);
         let live = e.waiting || e.running || e.queued;
         let review = (e.waiting || e.queued) && desk_is_review(&item);
-        json!({
+        let mut v = json!({
             "key": e.key, "kind": e.kind, "cat": e.cat, "at": e.at, "title": e.title, "waiting": e.waiting, "running": e.running, "queued": e.queued,
             "id": vtext(vget(&item, "id")), "console": truthy(vget(&item, "console")), "review": review,
             "choices": if review { web_choices(&e.body) } else { vec![] },
             "body": head(&e.body, if live { WEB_ROWS } else { WEB_DONE_ROWS }),
             "out": e.out[e.out.len().saturating_sub(WEB_OUT_ROWS)..].to_vec(),
-        })
+        });
+        // Comment (decision): the engine decides each live entry's channel (row, step, behind, why, on); the page draws it and sorts nothing itself
+        if let Some(p) = places.get(&vtext(vget(&item, "id"))).filter(|_| live) {
+            for k in ["row", "step", "behind", "why", "on"] {
+                v[k] = p[k].clone();
+            }
+        }
+        v
     }).collect();
     json!({"session": session, "entries": entries})
 }
 
-use super::deskchannel::{desk_as_open, desk_behind, desk_blocker, desk_open_items};
+use super::deskchannel::{desk_as_open, desk_behind, desk_blocker, desk_channels, desk_open_items};
 
 fn web_item(session: &str, id: &str) -> Result<Value, String> {
     let mut item = desk_items(session).into_iter().find(|i| vtext(vget(i, "id")) == id).ok_or(format!("{id} is not in the desk of {session}; the chat may have taken it back"))?;
