@@ -1782,6 +1782,7 @@
                         ├── suite_ports_sandbox() (L17-L17)
                         ├── suite_ports_sessions() (L19-L19)
                         ├── suite_ports_short() (L21-L21)
+                        ├── suite_ports_swarm() (L23-L23)
                         ├── suite_ports_skills() (L21-L21)
                         ├── run_engine() (L32-L42)
                         └── register_footer_rules() (L39-L51)
@@ -1839,9 +1840,10 @@
                         ├── set_tee() (L920-L922)
                         └── print_layer_tests() (L925-L947)
                             └── capture_and_tee() (L930-L946)
-                    └── suite_ports_short.rs
+                    ├── suite_ports_short.rs
                         ├── rerun() (L33-L38)
                         ├── alone() (L41-L53)
+                        ├── alone_in() (L50-L62)
                         ├── -> Place (L21-L25)
                         ├── Place() (L27-L41)
                             ├── new() (L28-L40)
@@ -1870,6 +1872,10 @@
                         ├── inbox_wake_empty_registry() (L432-L439)
                         ├── inbox_wake_session_gone() (L443-L450)
                         └── inbox_wake_desk_run() (L454-L471)
+                    └── suite_ports_swarm.rs
+                        ├── swarm_dead_worker() (L19-L98)
+                        ├── history() (L103-L115)
+                        └── swarm_compact_suite() (L119-L188)
             └── /tests
                 ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)
