@@ -22,9 +22,9 @@ def help_out(ws, topic):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-help-")
-    # Comment (decision): @ADVISOR became '@ROLE advisor' (94798c8), so the advisor's card is @ROLE's
+    # Comment (decision): @ADVISOR became '@ROLE advisor' (94798c8), so the advisor's card is @ROLE's; the decided roles (workflow_commands.txt Roles) give the advisor no file writes, replacing 'docs/ only, one per territory'
     out = help_out(ws, "ROLE")
-    check("@HELP ROLE prints its card, naming the advisor role", "advisor: docs/ only, one per territory" in out, out)
+    check("@HELP ROLE prints its card, naming the advisor role and that it writes no files", "@ROLE [<name> | list]" in out and "pure advisor/leader: read-only, no file writes" in out, out)
     out = help_out(ws, "ATTACH")
     check("@HELP ATTACH prints its card", "attach a folder with a mode" in out, out)
     out = help_out(ws, "INSPECT")

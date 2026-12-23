@@ -43,7 +43,8 @@ def main():
     check("@ROLE worker is a role change, so it goes to the user", "[ROLE REFUSED] lead picked [advisor] earlier" in out and "@DESK --session-role lead worker" in out, out)
     cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", "lead", "worker"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
     after = run(ws, "coder", "@LIST_DIR /")
-    check("the user's --session-role ends it, and the workers' footers drop it", "[ROLE SET] lead -> worker" in cli and "=== ADVISOR:" not in after, (cli, after))
+    # Comment (decision): the engine says 'SESSION ROLE: lead now holds [worker]' and the installed program (harness-cli) '[ROLE SET] lead -> worker' for the same change; either names the new role, and the footer check proves it took
+    check("the user's --session-role ends it, and the workers' footers drop it", ("[ROLE SET] lead -> worker" in cli or "SESSION ROLE: lead now holds [worker]" in cli) and "=== ADVISOR:" not in after, (cli, after))
     out = run(ws, "coder", "@ROLE advisor")
     check("a session that holds files cannot become the advisor", "[ROLE REFUSED] coder holds files (/a.py), and the advisor holds none" in out and "now holds [advisor]" not in out, out)
 
