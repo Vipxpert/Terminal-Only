@@ -1,22 +1,15 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/run_write_guard_test.py
-"""2026-12-18: a chat wrote a Unity project's C# files through python -c in @RUN_BLOCK, outside every journal and scope, and another hand-checked its <<U+hex>> codes with its own @RUN. A @RUN that writes source files is now refused, temp output still runs, and undecoded codes are named. Imports the given harness."""
-import contextlib
-import io
+# /llm_harness/tests/run_write_guard_test.py
+"""2026-12-18: a chat wrote a Unity project's C# files through python -c in @RUN_BLOCK, outside every journal and scope, and another hand-checked its <<U+hex>> codes with its own @RUN. A @RUN that writes source files is now refused, temp output still runs, and undecoded codes are named. Runs the given program: each command is a manual chat's @RUN in a project of its own, and the codes and bytes go in a piped script."""
 import os
+import subprocess
 import sys
 import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
-os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="run-write-home-")
-sys.path.insert(0, os.path.dirname(HARNESS))
-try:
-    import harness as hh  # noqa: E402
-except ImportError:
-    print("SKIP run write guard (in-process; the Rust test suite_ports::run_write_guard has these checks)")
-    sys.exit(0)
-
-g = hh.run_git.__globals__
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="run-write-home-"), LLM_SKIP_DOCKER="1")
 RESULTS = []
+REFUSAL = "[REFUSED] this @RUN writes source files itself"
 
 
 def check(name, ok, out=""):
@@ -26,7 +19,13 @@ def check(name, ok, out=""):
         print("    " + str(out)[-900:])
 
 
-w = g["run_source_writes"]
+def run(ws, body):
+    """A manual chat's script with body (bytes) after its header, up to the footer."""
+    head = ("@WORKSPACE %s\n@SESSION w | write guard\n" % ws).encode("utf-8")
+    p = subprocess.run([sys.executable, HARNESS], input=head + body, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV, timeout=120)
+    return p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== THIS SESSION")[0]
+
+
 cases = [
     ("python -c \"open('Assets/A.cs','w').write(x)\"", ["Assets/A.cs"]),
     ("python -c \"from pathlib import Path; Path('src/x.py').write_text('a')\"", ["src/x.py"]),
@@ -42,21 +41,25 @@ cases = [
     ("dotnet build > $env:TEMP/build.cs", []),
 ]
 for cmd, want in cases:
-    got = w(cmd)
-    check("%s -> %s" % (cmd, want or "allowed"), got == want, got)
+    # Comment: each command runs in an empty project of its own, so an allowed one finds nothing to act on and a refused one leaves nothing behind
+    ws = tempfile.mkdtemp(prefix="run-write-ws-")
+    out = run(ws, ("@RUN %s\n" % cmd).encode("utf-8"))
+    if want:
+        ok = ("%s (%s)" % (REFUSAL, ", ".join(want))) in out and not any(os.path.exists(os.path.join(ws, p)) for p in want)
+    else:
+        ok = REFUSAL not in out and "=== RUN:" in out
+    check("%s -> %s" % (cmd, want or "allowed"), ok, out)
 
-buf = io.StringIO()
-os.chdir(tempfile.mkdtemp(prefix="run-write-ws-"))
-with contextlib.redirect_stdout(buf):
-    g["run_command"]("echo 'class A {}' > Assets/A.cs", 10, "bash")
-check("a @RUN that writes a source file is refused and nothing runs", "[REFUSED] this @RUN writes source files itself (Assets/A.cs)" in buf.getvalue() and not os.path.exists("Assets/A.cs"), buf.getvalue())
-
-del g["PAYLOAD_WARNINGS"][:]
-txt = g["decode_payload"]("a ạ b <<U+12>> c".encode("utf-8"))
-check("a valid code is decoded", "a \u1ea1 b" in txt, txt)
-check("an undecoded code is named", any("<<U+12>>" in x for x in g["PAYLOAD_WARNINGS"]), g["PAYLOAD_WARNINGS"])
-del g["PAYLOAD_WARNINGS"][:]
-g["decode_payload"](b"bad \xff byte")
-check("bytes that are not UTF-8 are named", any("not UTF-8" in x for x in g["PAYLOAD_WARNINGS"]), g["PAYLOAD_WARNINGS"])
+ws = tempfile.mkdtemp(prefix="run-write-ws-")
+out = run(ws, b"@RUN_BLOCK\necho 'class A {}' > Assets/A.cs\n@END_RUN_BLOCK\n")
+check("a @RUN that writes a source file is refused and nothing runs", REFUSAL + " (Assets/A.cs)" in out and not os.path.exists(os.path.join(ws, "Assets", "A.cs")), out)
+ws = tempfile.mkdtemp(prefix="run-write-ws-")
+out = run(ws, "@SCOPE codes | n.txt\n@NEW_FILE /n.txt\na \u1ea1 b <<U+12>> c\n@END_NEW_FILE\n".encode("utf-8"))
+body = open(os.path.join(ws, "n.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(ws, "n.txt")) else ""
+check("a valid code is decoded", "a \u1ea1 b" in body, (body, out[-600:]))
+check("an undecoded code is named", any("[WARNING]" in l and "<<U+12>>" in l for l in out.splitlines()), out)
+ws = tempfile.mkdtemp(prefix="run-write-ws-")
+out = run(ws, b"@NEW_FILE /m.txt\nbad \xff byte\n@END_NEW_FILE\n")
+check("bytes that are not UTF-8 are named", "not UTF-8" in out, out)
 print("run write guard: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
