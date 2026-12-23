@@ -325,11 +325,6 @@ fn user_home() -> Option<PathBuf> {
     ["USERPROFILE", "HOME"].iter().filter_map(std::env::var_os).find(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Whether a memory-named folder is an install of the harness: it holds harness.py or the installed program in bin/.
-// Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without this every folder under home was one project rooted at home; the Python, PowerShell and TypeScript finders leave it out the same way (harness_core::storage::is_install on the leader's branch says the same, and can replace this at the merge)
-fn is_install_dir(mem: &Path) -> bool {
-    mem.join("harness.py").is_file() || mem.join("bin").join("llm_harness").is_file() || mem.join("bin").join("llm_harness.exe").is_file()
-}
 
 fn same_dir(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
@@ -345,9 +340,10 @@ fn root_below(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
         if home.is_some_and(|h| same_dir(anc, h)) {
             continue;
         }
+        // Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without this every folder under home was one project rooted at home; the Python, PowerShell and TypeScript finders leave it out the same way
         if harness_core::storage::MEMORY_DIRS.iter().any(|n| {
             let mem = anc.join(n);
-            mem.is_dir() && !is_install_dir(&mem)
+            mem.is_dir() && !harness_core::storage::is_install(&mem)
         }) {
             return Some(anc.to_path_buf());
         }

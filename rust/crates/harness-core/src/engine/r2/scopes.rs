@@ -337,7 +337,8 @@ pub fn auto_commit_memory(p: &Value) {
         println!("\n  [MEMORY] {slashed} changed but was not committed: {why}");
         return;
     }
-    let msg = format!("chore(harness): update project memory ({})", changed.iter().map(|c| basename(c).to_string()).collect::<Vec<_>>().join(", "));
+    // Comment (constraint): git status names a new folder with a slash at its end, whose basename is empty
+    let msg = format!("chore(harness): update project memory ({})", changed.iter().map(|c| basename(c.trim_end_matches('/')).to_string()).collect::<Vec<_>>().join(", "));
     let cur = CURRENT_SESSION.lock().unwrap().clone();
     let (rc, out, err, sha);
     if desk_proxy_ready(cur.as_deref()) {

@@ -94,7 +94,7 @@ pub fn repo_op_branch(op: &Value, policy: &Value, here: &str) -> bool {
     }
     print(&format!("  [BRANCH] now on {}{}", name, if exists { String::new() } else { format!(" (new, from {})", from) }));
     if !tokens_note.is_empty() {
-        print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the switch and {} (still uncommitted)", tokens_note));
+        print(&format!("  -> tokens.json: the local token counts were set aside for the switch and {} (still uncommitted)", tokens_note));
     }
     true
 }
@@ -453,7 +453,7 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
             if rc == 0 {
                 print(&format!("  [PULLED] rebase completed on {}", here));
                 if !tokens_note.is_empty() {
-                    print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the rebase and {} (still uncommitted)", tokens_note));
+                    print(&format!("  -> tokens.json: the local token counts were set aside for the rebase and {} (still uncommitted)", tokens_note));
                 }
                 return true;
             }
@@ -556,7 +556,7 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
     print(&format!("  [PULLED] {}; {} file(s) changed: {}{}", verb, files.len(), listed, if hit.is_empty() { String::new() } else { format!("; INSIDE YOUR SCOPE: {}", hit[..hit.len().min(6)].join(", ")) }));
     print(&format!("  -> where this branch was is bookmarked as {}; going back is the user's command (a hard reset), and @UNDO does not cover a pull", bookmark));
     if !tokens_note.is_empty() {
-        print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the pull and {} (still uncommitted)", tokens_note));
+        print(&format!("  -> tokens.json: the local token counts were set aside for the pull and {} (still uncommitted)", tokens_note));
     }
     true
 }
@@ -660,7 +660,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
         review_after_merge();
         if !tokens_note.is_empty() {
-            print(&format!("  -> .llm_harness/tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
+            print(&format!("  -> tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
         }
         return true;
     }

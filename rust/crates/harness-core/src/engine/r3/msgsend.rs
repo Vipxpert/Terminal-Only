@@ -76,6 +76,18 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
         let secs = x.split('|').skip(1).find(|p| SECS.is_match(p)).and_then(|p| p.trim().trim_end_matches('s').parse::<f64>().ok()).unwrap_or(INBOX_WAIT_S);
         wait_inbox(&me, secs);
     }
+    let drops: Vec<String> = explicit.iter().filter(|x| x.trim().to_lowercase().starts_with("drop ")).cloned().collect();
+    for x in drops {
+        explicit.retain(|e| *e != x);
+        let id = x.trim()[5..].split('|').next().unwrap_or("").trim().to_uppercase();
+        let open = strs(vget(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), &me), "waiting_msg"), "mids"));
+        if open.iter().any(|m| m.to_uppercase() == id) {
+            _set_session_wait(&me, None, Some(&open.into_iter().filter(|m| m.to_uppercase() == id).collect::<Vec<_>>()))?;
+            println!("  [WAIT_MSG] stopped waiting on {id}; the message stays sent, and an answer to it still reaches this chat");
+        } else {
+            println!("  [WAIT_MSG] this session does not wait on {id}");
+        }
+    }
     if explicit.is_empty() && auto_waits.is_empty() {
         return Ok(());
     }

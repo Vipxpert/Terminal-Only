@@ -94,6 +94,8 @@ pub mod deskview;
 pub use deskview::*;
 pub mod deskact;
 pub use deskact::*;
+pub mod deskchannel;
+pub use deskchannel::*;
 pub mod deskfeed;
 pub use deskfeed::*;
 pub mod deskwin;

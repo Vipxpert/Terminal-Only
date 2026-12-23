@@ -5,6 +5,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+- feat(desk): requests that touch different things can be answered and run side by side, up to three at once: a reinstall no longer holds back a merge or a trust request. The harness decides it from what each one touches (folder, branch, installer); a script that can touch anything still runs alone. `e` stops the only run, or the only one on screen
+- feat(desk): every run tells the chat what its desk tab holds: what runs and since when it is silent, what waits for the user, and what is queued behind what
+- feat(desk): the prompt stays at the bottom of the desk tab while you scroll what is above it; `s` shows the next waiting prompt and goes round, so a skipped one always comes back; a prompt that arrives meanwhile only changes the count. The mouse scrollback moved from `s` to `b`
+- fix(messages): a message to a swarm worker or another folder no longer holds the sender's later scripts in auto-shell; an answer settles it, '@WAIT_MSG drop <id>' stops waiting without taking the message back, and the footer names whom it waits on
+- fix(sessions): the commits named since a handoff leave out the harness's own memory commits, and such a commit names the folder it adds instead of "()"
+- fix(kb): an entry added with '@KB add' is found at once
+- fix(menu): on Windows the arrow keys move the pointer again instead of jumping to the option that starts with H or P; the desk tab reads its keys the same way now, so Down can no longer arrive there as `p`
+- fix(menu): "Start a new chat" prints its text again instead of stopping with `KeyError: GOAL`
 - fix(cli): options only the engine knows (`--merge`, `--context-export`, `--context-import`, `--swarm-watch` and others) work again without `--engine` in front
 - fix(desk): a review whose files the chat is editing again shows as queued, with the file named, until the chat commits, instead of taking a `p` that is then refused
 - feat(desk): a swarm worker's window and the all-workers window use the desk tab's own screen: coloured code and diffs, pinned lines with scrolling that stays in place, views, outputs on or off, selection and copy; they stay read-only

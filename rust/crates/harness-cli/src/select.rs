@@ -2,6 +2,8 @@
 //! The menu's selector: a list walked with the arrow keys, whose description follows the pointed option, or the same
 //! list with numbers where no key can be read (a pipe, a test).
 
+#[cfg(any(windows, test))]
+use harness_core::engine::r2::desktui::next_of_key;
 use std::io::{BufRead, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,15 +171,7 @@ mod console {
 
     pub fn read_key() -> super::Key {
         let first = one();
-        super::decode(first, &mut || {
-            for _ in 0..10 {
-                if unsafe { _kbhit() } != 0 {
-                    return Some(one());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            None
-        })
+        super::decode(first, &mut || super::next_of_key(first, 0.05, &mut || unsafe { _kbhit() } != 0, &mut one))
     }
 
     pub fn prepare() {
@@ -397,6 +391,26 @@ mod tests {
         for (s, want) in [("\u{e0}H", Key::Up), ("\u{e0}P", Key::Down), ("\x1b[A", Key::Up), ("\x1bOB", Key::Down), ("\r", Key::Enter), ("\x1b", Key::Back), ("q", Key::Quit), ("\x03", Key::Quit), ("S", Key::Char('s')), ("\x1b[?2026;2$y", Key::Other)] {
             assert_eq!(key(s), want, "{s:?}");
         }
+    }
+
+    #[test]
+    fn an_arrow_is_one_key_though_windows_does_not_announce_its_second_half() {
+        let key = |first: char, code: char| {
+            let mut reads = 0;
+            let k = decode(first, &mut || {
+                next_of_key(first, 0.0, &mut || false, &mut || {
+                    reads += 1;
+                    code
+                })
+            });
+            (k, reads)
+        };
+        for first in ['\0', '\u{e0}'] {
+            assert_eq!(key(first, 'H'), (Key::Up, 1));
+            assert_eq!(key(first, 'P'), (Key::Down, 1));
+        }
+        assert_eq!(key('\x1b', '['), (Key::Back, 0));
+        assert_eq!(key('p', 'x'), (Key::Char('p'), 0));
     }
 
     #[test]

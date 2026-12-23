@@ -21,7 +21,7 @@ pub fn git_policy() -> Value {
     let pol = load_json(&path, Value::Null);
     let v1 = pol.get("version").map_or(false, |v| v.as_f64() == Some(1.0) || *v == Value::Bool(true));
     if !pol.is_object() || !v1 {
-        print("  [GIT POLICY] .llm_harness/git.json is not valid JSON with \"version\": 1, so it is ignored.");
+        print(&format!("  [GIT POLICY] {}/git.json is not valid JSON with \"version\": 1, so it is ignored.", gv(&WORKSPACE_NOTES_DIR)));
         return json!({});
     }
     pol
@@ -106,7 +106,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
         }
     }
     if !commits.is_empty() && policy.get("protected").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(branch.as_str()))) {
-        print(&format!("  [COMMIT REFUSED] {} is a protected branch in .llm_harness/git.json: commit on a feature branch; it reaches {} through a pull request. Nothing was committed.", branch, branch));
+        print(&format!("  [COMMIT REFUSED] {} is a protected branch in the project's git.json: commit on a feature branch; it reaches {} through a pull request. Nothing was committed.", branch, branch));
         return false;
     }
     // Comment (decision): the chat's recommended answer was only asked for in a line after the commit, so it was skipped or arrived after the owner had answered (2026-12-14); the owner asked for it to be required: a trusted chat's commit script carries it, and it is saved right after the commit

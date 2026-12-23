@@ -289,8 +289,15 @@ pub fn load_sessions_synced() -> Value {
     reg
 }
 
+/// The pathspec that leaves the project's memory folder out, under its old and its new name.
+// Comment (decision): @UNCLAIM records the commit it hands over at, then the harness commits its own memory files, so the next chat was told to check a commit that no one worked on (rename-qa, 2026-12-23)
+fn not_memory() -> [String; 3] {
+    [".".to_string(), format!(":(exclude){}", crate::storage::OLD_DIR), format!(":(exclude){}", crate::storage::NEW_DIR)]
+}
+
 fn print_git_log_since(head: &str) {
-    let (lrc, lout, _) = run_git(&["log", "--oneline", "-n", "10", &format!("{head}..HEAD")]);
+    let [all, old, new] = not_memory();
+    let (lrc, lout, _) = run_git(&["log", "--oneline", "-n", "10", &format!("{head}..HEAD"), "--", &all, &old, &new]);
     if lrc == 0 && !lout.is_empty() {
         for ln in splitlines(&lout) {
             println!("  {ln}");
@@ -388,14 +395,18 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
             let br = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
             let hhead = vtext(vget(&h, "head"));
             if !hhead.is_empty() && nowh.0 == 0 && nowh.1 != hhead {
-                let (rc, n, _) = run_git(&["rev-list", "--count", &format!("{hhead}..HEAD")]);
-                let moved = if rc == 0 && vget(&h, "branch").as_str() == Some(br.as_str()) {
+                let [all, old, new] = not_memory();
+                let (rc, n, _) = run_git(&["rev-list", "--count", &format!("{hhead}..HEAD"), "--", &all, &old, &new]);
+                let same = rc == 0 && vget(&h, "branch").as_str() == Some(br.as_str());
+                let moved = if same {
                     format!("{} new commit(s) on {}", n, br)
                 } else {
                     format!("the checkout moved from {} at {} to {} at {}", vget_or(&h, "branch", "None"), cprefix(&hhead, 7), br, cprefix(&nowh.1, 7))
                 };
-                println!("=== SINCE THE HANDOFF: {}; check them before trusting the brief ===", moved);
-                print_git_log_since(&hhead);
+                if !same || n.trim() != "0" {
+                    println!("=== SINCE THE HANDOFF: {}; check them before trusting the brief ===", moved);
+                    print_git_log_since(&hhead);
+                }
             }
         }
     }
