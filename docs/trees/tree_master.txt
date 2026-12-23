@@ -1348,6 +1348,8 @@
                             ├── slashed() (L29-L31)
                             ├── union_sorted() (L33-L37)
                             ├── hand_over_work() (L40-L108)
+                            ├── give_back() (L114-L127)
+                            ├── return_to_leader() (L130-L147)
                             ├── take_back_work() (L111-L150)
                             ├── machine_shell() (L155-L163)
                             ├── expanduser_home() (L165-L168)
@@ -1357,6 +1359,7 @@
                             ├── harness_runner() (L194-L199)
                             ├── first_script() (L202-L224)
                             └── tests() (L238-L257)
+                                ├── a_worker_gives_its_files_back_once_they_are_committed() (L285-L296)
                                 └── shells_and_first_script() (L242-L256)
                         ├── deskreview.rs
                             ├── re() (L21-L23)
