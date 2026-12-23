@@ -65,7 +65,8 @@ def main():
             rc, out = run(*args, input=script(how, "@SCOPE files | /" + name, "@NEW_FILE /" + name, "x", "@END_NEW_FILE", "@LIST_DIR /"))
             check("a piped script %s runs on the engine" % how, rc == 0 and "[ASSIGNED] " in out and "=== THIS SESSION: s1" in out and "hello.py" in out and os.path.isfile(os.path.join(ws, name)), out)
         rc, out = run("--native", input=script("old option", "@NEW_FILE /never.txt", "x", "@END_NEW_FILE"))
-        check("the removed --native option is refused and runs nothing", rc == 2 and "unknown option" in out and not os.path.exists(os.path.join(ws, "never.txt")), out)
+        # Comment (decision): an option the program does not handle goes on to the engine (8bc8143), which names it as unknown, prints the real ones and exits 0, as harness.py did and tests/rust_command_test.py compares; what matters is that the script piped with it never runs
+        check("the removed --native option is named as unknown and runs nothing", "unknown option(s): --native" in out and not os.path.exists(os.path.join(ws, "never.txt")), out)
 
         paths = [os.path.join(top, n) for n in ("b.json", "o.json", "t.json")]
         for path, buckets in zip(paths, ({"a": {"tokens": 10, "pastes": 1, "chars": 40}}, {"a": {"tokens": 15, "pastes": 2, "chars": 60}}, {"a": {"tokens": 12, "pastes": 1, "chars": 48}, "b": {"tokens": 5, "pastes": 1, "chars": 20}})):
