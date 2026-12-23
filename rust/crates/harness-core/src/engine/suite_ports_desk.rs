@@ -20,8 +20,9 @@ use crate::engine::r2::deskalert::{
 };
 use crate::engine::r2::deskfeed::{ansi_wrap, desk_entries, desk_script_cat, DeskCache, DeskEntry, DESK_WAIT_CODE};
 use crate::engine::r2::deskguard::{
-    desk_answer_label, desk_key_too_soon, desk_mark_answer, desk_needs_console, desk_retry_fits, desk_run_cmd,
-    desk_send_run, desk_take_back, desk_too_soon_reason, ps_quote_problem, DESK_ARM_S, DESK_RAW,
+    desk_age_warning, desk_answer_label, desk_key_too_soon, desk_mark_answer, desk_needs_console, desk_retry_fits,
+    desk_run_cmd, desk_send_run, desk_take_back, desk_too_soon_reason, ps_quote_problem, DESK_ARM_S, DESK_RAW,
+    TEST_NO_TAB,
 };
 use crate::engine::r2::deskopen::{
     desk_cmd_rows, desk_crash_note, desk_crash_show, desk_crash_since, desk_live_path, desk_open, desk_queue_review,
@@ -814,6 +815,67 @@ fn desk_run_cmd_suite() {
     assert!(sandbox_mount_missing(&ws_s, ".git\n.llm_harness\n.venv\n").iter().any(|x| x == "README.md"));
     assert!(sandbox_mount_missing(&ws_s, ".git\nREADME.md\n").is_empty());
 
+    *CURRENT_SESSION.lock().unwrap() = prev_sess;
+    let _ = std::env::set_current_dir(&prev_cwd);
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A chat inside Antigravity's sandbox with no desk tab open: its request waits unseen in the queue, once, and is never reported as sent.
+#[test]
+fn desk_no_tab_waits_unseen() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = fresh_home("desknotab");
+    let ws = fresh_dir("desknotab-ws");
+    let prev_cwd = std::env::current_dir().unwrap();
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
+    let _np = EnvGuard::set("LLM_HARNESS_NO_PROMPT", "1");
+    let _tt = EnvGuard::set("LLM_HARNESS_DESK_TEST_TAB", "1");
+    let _wt = EnvGuard::set("LLM_HARNESS_DESK_WAIT", "0");
+    let _ag = EnvGuard::set("LLM_HARNESS_AGENT", "antigravity");
+    let _dk = EnvGuard::remove("LLM_HARNESS_DESK");
+    let _sw = EnvGuard::remove("LLM_HARNESS_SWARM_WORKER");
+    let prev_sess = CURRENT_SESSION.lock().unwrap().clone();
+    TEST_NO_TAB.with(|c| c.set(true));
+
+    let cmd = "ssh pi@10.0.0.5 uptime";
+    let mut p = Value::Object(parse_payload(&format!("@SESSION nt | sandboxed chat\n@DESK --run {cmd}\n")));
+    push_capture();
+    let sent = desk_run_cmd(&mut p, cmd);
+    let again = desk_run_cmd(&mut p, cmd);
+    let out = pop_capture();
+    let items = desk_pending("nt");
+    assert!(sent && again && items.len() == 1 && items[0]["unseen"] == json!(true) && items[0]["console"] == json!(true), "it waits once, marked unseen: {items:?}");
+    assert!(
+        out.contains("NOT SEEN YET") && out.contains("Nothing ran and nobody has seen it") && out.contains("--desk nt") && out.contains("Antigravity's sandbox") && out.contains(&desk_dir()),
+        "the chat hears plainly that it waits, why, and what to open once: {out}"
+    );
+    assert!(!out.contains("[REFUSED]") && !out.contains("went to the tab") && !out.contains("has not answered yet"), "an unseen request is never reported as sent: {out}");
+    assert!(out.contains("already waits in the desk tab"), "a resend waits on the same one: {out}");
+
+    *CURRENT_SESSION.lock().unwrap() = Some("nt".into());
+    push_capture();
+    let sent_run = desk_send_run("cargo build");
+    let out_run = pop_capture();
+    assert!(sent_run && out_run.contains("NOT SEEN YET") && !out_run.contains("went on its own to the tab"), "an off-list @RUN waits unseen too: {out_run}");
+    assert!(desk_pending("nt").iter().filter(|i| i["unseen"] == json!(true)).count() == 2);
+
+    std::fs::create_dir_all(desk_dir()).unwrap();
+    save_json(Path::new(&desk_tab_path("ns")), &json!({"pid": std::process::id(), "beat": now(), "code": "older"})).unwrap();
+    let mut ps = Value::Object(parse_payload(&format!("@SESSION ns | stale tab\n@DESK --run {cmd}\n")));
+    push_capture();
+    let stale = desk_run_cmd(&mut ps, cmd);
+    let out_stale = pop_capture();
+    assert!(!stale && out_stale.contains("[REFUSED]") && out_stale.contains("older harness") && desk_pending("ns").is_empty(), "a live tab that would not restart is never handed a request: {out_stale}");
+
+    let t = now();
+    let old = json!({"id": "1-abcdef", "session": "nt", "at": t - 1200.0, "unseen": true});
+    let w = desk_age_warning(&old, t).unwrap_or_default();
+    assert!(w.contains("waited 20 min") && w.contains("check that it still fits"), "an old unseen request warns of its age: {w}");
+    assert!(desk_age_warning(&json!({"at": t - 1200.0}), t).is_none() && desk_age_warning(&json!({"at": t - 60.0, "unseen": true}), t).is_none(), "a seen or fresh request carries no warning");
+
+    TEST_NO_TAB.with(|c| c.set(false));
     *CURRENT_SESSION.lock().unwrap() = prev_sess;
     let _ = std::env::set_current_dir(&prev_cwd);
     let _ = std::fs::remove_dir_all(&ws);
