@@ -34,9 +34,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// This test binary, set to run only the named test of this file.
-fn rerun(test: &str) -> Command {
-    let module = module_path!().split_once("::").unwrap().1;
+/// This test binary, set to run only the named test of a module (its module_path!()).
+fn rerun(module: &str, test: &str) -> Command {
+    let module = module.split_once("::").unwrap().1;
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args(["--exact", &format!("{module}::{test}"), "--nocapture", "--test-threads=1"]);
     c
@@ -44,10 +44,14 @@ fn rerun(test: &str) -> Command {
 
 /// Whether this process is the test's own: when not, the test is run in one and must pass there, and the caller returns.
 fn alone(test: &str) -> bool {
+    alone_in(module_path!(), test)
+}
+
+pub(super) fn alone_in(module: &str, test: &str) -> bool {
     if std::env::var("LH_TEST_ALONE").as_deref() == Ok(test) {
         return true;
     }
-    let mut c = rerun(test);
+    let mut c = rerun(module, test);
     for k in ["LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "LLM_HARNESS_PEER_DIR"] {
         c.env_remove(k);
     }
@@ -58,8 +62,8 @@ fn alone(test: &str) -> bool {
 }
 
 /// A folder of its own for one test, removed when it ends, with a harness home in it.
-struct Place {
-    dir: PathBuf,
+pub(super) struct Place {
+    pub(super) dir: PathBuf,
     cwd: PathBuf,
 }
 
@@ -78,7 +82,7 @@ impl Place {
     }
 
     /// A git project of its own, entered.
-    fn project(tag: &str) -> Self {
+    pub(super) fn project(tag: &str) -> Self {
         let p = Self::new(tag, &[]);
         let ws = p.dir.join("project");
         std::fs::create_dir_all(&ws).unwrap();
@@ -97,13 +101,13 @@ impl Drop for Place {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git").arg("-C").arg(dir).args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"]).args(args).output().unwrap();
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
-fn real(p: impl AsRef<Path>) -> PathBuf {
+pub(super) fn real(p: impl AsRef<Path>) -> PathBuf {
     std::fs::canonicalize(p.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", p.as_ref().display()))
 }
 
@@ -225,13 +229,13 @@ fn sleeper(secs: u32) -> Child {
 }
 
 /// The pid of a process that has ended.
-fn dead_pid() -> u32 {
+pub(super) fn dead_pid() -> u32 {
     let mut c = sleeper(0);
     c.wait().unwrap();
     c.id()
 }
 
-fn captured(f: impl FnOnce()) -> String {
+pub(super) fn captured(f: impl FnOnce()) -> String {
     push_capture();
     f();
     pop_capture()
@@ -305,7 +309,7 @@ fn state_lock_suite() {
     let lock = p.dir.join("state.lock").to_string_lossy().into_owned();
     let hold = |tag: &str, ms: u32| {
         let ready = p.dir.join(tag);
-        let child = rerun("lock_holder").env("LH_HOLD_LOCK", &lock).env("LH_HOLD_READY", &ready).env("LH_HOLD_MS", ms.to_string()).stdout(Stdio::null()).spawn().unwrap();
+        let child = rerun(module_path!(), "lock_holder").env("LH_HOLD_LOCK", &lock).env("LH_HOLD_READY", &ready).env("LH_HOLD_MS", ms.to_string()).stdout(Stdio::null()).spawn().unwrap();
         let end = Instant::now() + Duration::from_secs(20);
         while !ready.exists() {
             assert!(Instant::now() < end, "the holder never took the lock");
