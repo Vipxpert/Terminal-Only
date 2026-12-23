@@ -93,7 +93,7 @@ def branch_pinning():
           "[BRANCH MISMATCH]" in out and "expects branch 'main', but HEAD is on 'feature-x'" in out, out)
     own = [commit_on("main"), commit_on("trust/roas-20261216-120000")]
     check("session_branch_mismatch allows own pinned branch and own trust/* branch",
-          all("[BRANCH MISMATCH]" not in o for o in own), "\n----\n".join(own))
+          all("[BRANCH MISMATCH]" not in o and "[COMMITTED]" in o for o in own), "\n----\n".join(own))
 
 
 def scope_feed():

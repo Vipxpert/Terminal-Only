@@ -14,7 +14,6 @@ import tty_answer as T  # noqa: E402
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
 RESULTS = []
 AFTER_APPROVAL = [
-    "--context-import accepts valid cross-skill & core fan-out bundle",
     "aspect with >=2 exits groups under 'user-intent:' while singleton stays under 'routines/singleton:'",
     "multi-match @RULE_GO user-intent 1, 2 moves BOTH rules without index shift",
     "cross-skill fan-out opens approved targets and core/done, skips unapproved secret-skill, skips dirty-gated commit-clean on clean repo",
@@ -153,14 +152,14 @@ def main():
     imp_file = os.path.join(ws, "bundle.json")
     with open(imp_file, "w", encoding="utf-8") as f:
         json.dump([guides, routines, secret], f)
+    rc, imp_out = cli(ws, "--context-import", imp_file)
+    check("--context-import accepts valid cross-skill & core fan-out bundle", rc == 0, imp_out)
     # Comment (constraint): approval is typed by the owner at a terminal only (decision 9), so what follows it skips, said, where no pseudo-terminal can be had
     if not T.AVAILABLE:
         for name in AFTER_APPROVAL:
             T.no_terminal(name, "it needs the owner's y typed at a terminal into --skills approve")
         print("layered grouped exits: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
         sys.exit(0 if all(RESULTS) else 1)
-    rc, imp_out = cli(ws, "--context-import", imp_file)
-    check("--context-import accepts valid cross-skill & core fan-out bundle", rc == 0, imp_out)
     approve(ws, "guides")
     approve(ws, "routines")
     # secret-skill deliberately left unapproved!
