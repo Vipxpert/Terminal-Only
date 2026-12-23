@@ -2516,6 +2516,7 @@
             ├── script() (L120-L127)
             └── go() (L121-L125)
     └── /specs
+        ├── layered-writing.md (Proposed: the name layered content, the two texts on following and writing it, and todos that end by themselves.)
         ├── team-and-roles.md (Requirements for teams: privileges, roles and names, the reuse check, what a proposal carries, and its preview on the page.)
         ├── web-ui.md (Authoritative web UI application flow, interaction, and visual specification for Rust Phase 1/2 implementation.)
         └── layered-writing.md
