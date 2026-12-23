@@ -102,8 +102,7 @@ pub fn _foot_upstream(_why: &str) -> FootText {
     };
     let files: Vec<String> = st["files"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
     let inside: Vec<String> = files.iter().filter(|f| mine.iter().any(|e| scope_path_covers(f, e))).cloned().collect();
-    let notes = format!("{}/", gv(&WORKSPACE_NOTES_DIR));
-    let memory: Vec<String> = files.iter().filter(|f| f.starts_with(&notes) && !inside.contains(f)).cloned().collect();
+    let memory: Vec<String> = files.iter().filter(|f| crate::storage::in_memory_dir(f) && !inside.contains(f)).cloned().collect();
     let other: Vec<String> = files.iter().filter(|f| !inside.contains(f) && !memory.contains(f)).cloned().collect();
     let mut parts: Vec<String> = Vec::new();
     if !inside.is_empty() {

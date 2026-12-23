@@ -264,6 +264,62 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
+mod docs_keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_keep_of_docs_notes_or_trees_installs_nothing() {
+        let src = std::env::temp_dir().join(format!("install_docs_{}", std::process::id()));
+        let inst = std::env::temp_dir().join(format!("install_docs_inst_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&inst);
+        let put = |rel: &str, t: &str| {
+            let p = src.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&src).args(a).output().unwrap().status.success(), "{a:?}");
+        for (p, t) in [("harness.py", "h"), ("workflow_commands.txt", "w"), ("knowledge/x.txt", "k"), ("rust/src/a.rs", "fn a() {}"), ("docs/trees/tree_master.txt", "t"), (".terminal-only/notes.md", "n")] {
+            put(p, t);
+        }
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        let s = src.to_string_lossy().to_string();
+        let i = inst.to_string_lossy().to_string();
+        for (from, rel) in install_shipped(&s) {
+            if isfile(&from) {
+                std::fs::create_dir_all(inst.join(&rel).parent().unwrap()).unwrap();
+                std::fs::copy(&from, inst.join(&rel)).unwrap();
+            }
+        }
+        let rec = inst.join("installed_from.json");
+        std::fs::write(&rec, json!({"rust": src_git(&s, &["rev-parse", "HEAD:rust"]).1}).to_string()).unwrap();
+        let r = rec.to_string_lossy().to_string();
+        put("docs/trees/tree_master.txt", "t2");
+        put("docs/readme.md", "d");
+        put(".terminal-only/notes.md", "n2");
+        put("rust/src/PROGRESS.md", "p");
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "docs"]);
+        let docs_only = (install_changes(&s, &i), install_same_source(&s, &r));
+        put("rust/src/a.rs", "fn a() { 1; }");
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "code"]);
+        let code = install_same_source(&s, &r);
+        put("harness.py", "h2");
+        let shipped = install_changes(&s, &i);
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&inst);
+        assert_eq!(docs_only, (Vec::<String>::new(), true), "docs, notes and tree files neither ship nor rebuild the programs");
+        assert!(!code, "a rust change rebuilds them");
+        assert_eq!(shipped, vec!["harness_core.py".to_string()].into_iter().filter(|_| false).chain(std::iter::once("harness.py".to_string())).collect::<Vec<_>>(), "a shipped file still installs");
+    }
+}
+
 /// Whether the installed programs were built from the rust/ folder src has committed now. True when src is no git checkout: file times decide there.
 // Comment (constraint): the launchers compare file times, which call a build from another branch up to date when it is newer than this folder's sources
 pub fn install_same_source(src: &str, path: &str) -> bool {
@@ -272,7 +328,13 @@ pub fn install_same_source(src: &str, path: &str) -> bool {
         return true;
     }
     let rec: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    rec["rust"].as_str() == Some(tree.as_str())
+    let Some(was) = rec["rust"].as_str() else { return false };
+    if was == tree {
+        return true;
+    }
+    // Comment (decision): owner 2026-12-23 (PM-138): a keep that changed only the PROGRESS.md notes under rust/ rebuilt every program; Markdown there is never built into one
+    let (rc, changed) = src_git(src, &["diff-tree", "-r", "--name-only", was, &tree]);
+    rc == 0 && !changed.is_empty() && changed.lines().all(|p| p.to_lowercase().ends_with(".md"))
 }
 
 /// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
