@@ -61,6 +61,8 @@ pub fn desk_web_state(session: &str, ws: &str) -> Value {
     json!({"session": session, "entries": entries})
 }
 
+use super::deskchannel::{desk_as_open, desk_behind, desk_blocker, desk_open_items};
+
 fn web_item(session: &str, id: &str) -> Result<Value, String> {
     let mut item = desk_items(session).into_iter().find(|i| vtext(vget(i, "id")) == id).ok_or(format!("{id} is not in the desk of {session}; the chat may have taken it back"))?;
     let state = vtext(vget(vget(&item, "_result"), "state"));
@@ -83,6 +85,9 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
         let _ = pop_capture();
         return if did == "cancelled" { Ok(json!({"state": "cancelled"})) } else { Err(format!("{id} is no longer waiting")) };
     }
+    if let Some(b) = desk_blocker(&desk_as_open(&item, false, "."), &desk_open_items(session, ".")) {
+        return Err(format!("this one is queued behind {}", desk_behind(b)));
+    }
     let words: Vec<&str> = key.split_whitespace().collect();
     let first = words.first().copied().unwrap_or("");
     let choice = if desk_is_review(&item) {
@@ -100,8 +105,6 @@ pub fn desk_web_answer(session: &str, id: &str, key: &str) -> Result<Value, Stri
         Some(words.join(" "))
     } else if key != "y" {
         return Err("this request takes y or n".into());
-    } else if merge_behind_review(&item, &desk_items(session).into_iter().filter(|i| desk_is_review(i) && vtext(vget(vget(i, "_result"), "state")).is_empty()).collect::<Vec<_>>()) {
-        return Err("this merge needs the --trust review that waits above it: answer that one first".into());
     } else {
         None
     };

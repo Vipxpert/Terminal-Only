@@ -1350,12 +1350,12 @@ fn desk_tui_suite() {
         let plain_e = desk_entry_plain(&ents_c[0]);
         assert!(plain_e.contains("LINE_ONE") && plain_e.contains("LINE_THREE") && !plain_e.contains("\x1b["), "desk_entry_plain strips ANSI and keeps full output");
 
-        let mut ks = ["s", "any", "q"].into_iter().map(String::from);
+        let mut ks = ["b", "any", "q"].into_iter().map(String::from);
         let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
         let mut buf: Vec<u8> = vec![];
         let _ = desk_tui("s_copy", &ws_s, Some(&mut rk), Some(&mut buf));
         let s_out = String::from_utf8_lossy(&buf).into_owned();
-        assert!(s_out.contains("\x1b[?1049l") && s_out.matches("\x1b[?1049h").count() >= 2 && s_out.contains("LINE_THREE"), "s enters native scrollback and returns");
+        assert!(s_out.contains("\x1b[?1049l") && s_out.matches("\x1b[?1049h").count() >= 2 && s_out.contains("LINE_THREE"), "b enters native scrollback and returns");
 
         let mut ks = ["v", "up", "up", "q"].into_iter().map(String::from);
         let mut rk = |_t: f64| ks.next().or_else(|| Some("q".into()));
@@ -1405,6 +1405,39 @@ fn desk_tui_suite() {
         "waiting script at bottom keeps prior history visible above it"
     );
 
+    // 6b. The pinned prompt: it stays at the bottom while the view scrolls, s goes round the waiting ones, and a scrolled view stays where it is
+    {
+        use crate::engine::r2::deskscreen::{desk_next_prompt, desk_pin};
+        let mut ents = ents_h.clone();
+        let mut two = ents.iter().find(|e| e.waiting).unwrap().clone();
+        two.key = "a:two".into();
+        two.title = "SECOND PROMPT".into();
+        ents.push(two);
+        let waits: Vec<_> = ents.iter().filter(|e| e.waiting).cloned().collect();
+        let mut st = json!({"view": "both", "outputs": true, "follow": true, "anchor": null, "pyg": true, "guide": false});
+        desk_pin(&mut st, waits.first());
+        assert!(st["pin"] == json!(waits[0].key) && st["follow"] == json!(false) && st["anchor"][0] == json!(waits[0].key), "a view that follows goes to the prompt: {st}");
+        // The user scrolls to the top: the prompt stays below, and y still acts on it
+        let frame = |st: &Value| desk_frame(st, &mut None, "s_hist", &ents, Some(100), Some(16));
+        let f = frame(&st);
+        desk_step(&mut st, "home", &f);
+        let f = frame(&st);
+        let rows: Vec<String> = f.text.split("\r\n").map(plain).collect();
+        assert!(f.top == 0 && !f.win.contains(&waits[0].key) && f.target.as_ref().unwrap().key == waits[0].key, "scrolled away, the pinned prompt is still the target");
+        assert!(rows.len() == 16 && rows.iter().any(|r| r.contains(plain(&waits[0].title).trim())) && plain(&f.bar).contains("1 more wait, s shows the next"), "the prompt shows above the bar and the screen keeps its height: {rows:?}");
+        // s: the next one, then round to the first; the scrolled view does not move
+        let at = st["anchor"].clone();
+        let n = desk_next_prompt(&st, &waits).unwrap().clone();
+        desk_pin(&mut st, Some(&n));
+        assert!(n.key == "a:two" && st["anchor"] == at && frame(&st).target.unwrap().key == "a:two" && plain(&frame(&st).text).contains("SECOND PROMPT"), "s shows the next prompt");
+        assert_eq!(desk_next_prompt(&st, &waits).unwrap().key, waits[0].key, "a skipped prompt comes back");
+        assert!(desk_next_prompt(&st, &waits[1..]).is_none(), "nothing to skip to when only one waits");
+        // g shows the pinned one in full, not the first that waits
+        let f = frame(&st);
+        desk_step(&mut st, "g", &f);
+        assert!(st["anchor"][0] == json!("a:two") && frame(&st).win.contains("a:two"));
+    }
+
     // 7. Review choices, item summary, feed rows, not_applied, color_output, header/guide/focus, runs_in_view
     let ch = desk_review_choices("  -> run --trust review at your terminal to choose: k keep it (merge into main); c keep it and go on trusting s1 (a new checkpoint from main); p keep it and push main, then go on trusting s1; d discard it (back to main; the work stays on trust/x); r <n> roll back to commit n (later ones go to a backup branch); m b<n> merge that work into main (after k or d); x b<n> delete that branch");
     let ch_keys: Vec<&str> = ch.iter().map(|c| c.0.as_str()).collect();
@@ -1422,7 +1455,7 @@ fn desk_tui_suite() {
 
     let g80: Vec<String> = desk_header("s1", &json!({"view": "both", "outputs": true, "pyg": true, "follow": true}), 80).iter().map(|l| plain(l)).collect();
     let g80_txt = g80.join("\n");
-    assert!(g80_txt.contains("t tell the chat") && g80_txt.contains("v select+scroll") && g80_txt.contains("s mouse-scrollback") && g80_txt.contains("+/-/0 text") && g80_txt.contains("q close") && g80_txt.contains("f pop on"));
+    assert!(g80_txt.contains("t tell the chat") && g80_txt.contains("v select+scroll") && g80_txt.contains("b mouse-scrollback") && g80_txt.contains("s next prompt") && g80_txt.contains("+/-/0 text") && g80_txt.contains("q close") && g80_txt.contains("f pop on"));
     let g_col: Vec<String> = desk_header("s1", &json!({"view": "both", "outputs": true, "pyg": true, "follow": true, "guide": false}), 80).iter().map(|l| plain(l)).collect();
     assert!(!g_col.iter().any(|l| l.contains("t tell the chat")) && g_col.iter().any(|l| l.contains("h guide off")));
     assert!(desk_guide_open(None) && !desk_guide_toggle() && !desk_guide_open(None) && desk_guide_toggle());
@@ -1550,7 +1583,8 @@ fn desk_tui_suite() {
     save_json(Path::new(&trust_path()), &trust).unwrap();
     let rev = json!({"id": "rev1", "session": "s11", "ws": ws_s, "argv": ["--trust", "review"]});
     let ask = |script: &str| json!({"id": "m1", "session": "s11", "ws": ws_s, "script": script});
-    let behind = |script: &str, reviews: &[Value]| crate::engine::r2::deskreview::merge_behind_review(&ask(script), reviews);
+    use crate::engine::r2::deskchannel::{desk_as_open, desk_blocker, desk_open_items};
+    let behind = |script: &str, reviews: &[Value]| desk_blocker(&desk_as_open(&ask(script), false, &ws_s), &reviews.iter().map(|r| desk_as_open(r, false, &ws_s)).collect::<Vec<_>>()).is_some();
     assert!(behind("@SESSION s11 | x\n@GIT_MERGE origin/feat-x\n@GIT_PUSH", &[rev.clone()]) && behind("@GIT_MERGE feat-x", &[rev.clone()]));
     assert!(!behind("@GIT_MERGE origin/feat-xy", &[rev.clone()]) && !behind("@GIT_PUSH", &[rev.clone()]) && !behind("@GIT_MERGE feat-x", &[]));
     let mg = desk_queue("s11", "@SESSION s11 | land it\n@GIT_MERGE origin/feat-x\n@GIT_PUSH", &ws_s);
@@ -1566,6 +1600,28 @@ fn desk_tui_suite() {
     assert!(said.as_ref().is_err_and(|e| e.contains("answer that one first")), "the page's y is refused too: {said:?}");
     save_json(Path::new(&desk_result_path(&rv)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
     assert!(of(&mg).waiting, "once the review is answered the merge waits for the user");
+
+    // While a kept review runs, what needs its folder or branch is queued; once it only installs from its own copy, everything else can be answered beside it
+    let mut kept = desk_queue("s11", "@SESSION s11 | placeholder", &ws_s);
+    kept["script"] = Value::Null;
+    kept["argv"] = json!(["--trust", "review"]);
+    save_json(Path::new(&desk_item_path(&kept)), &kept).unwrap();
+    std::fs::write(desk_live_path(&kept), "KEPT: trust/feat-x-1 merged into feat-x\n  installing the kept harness (this folder is where the installed harness comes from)...\n").unwrap();
+    std::fs::write(format!("{}.claim", desk_result_path(&kept)), std::process::id().to_string()).unwrap();
+    assert!(of(&mg).queued && of(&kept).running, "an install that reads this folder still holds it");
+    std::fs::write(desk_live_path(&kept), "KEPT: trust/feat-x-1 merged into feat-x\n  installing the kept harness (abc1234) from a copy of its own; the chat need not wait for it\n").unwrap();
+    assert!(of(&mg).waiting && of(&kept).running, "a reinstall from its own copy holds nothing back: {}", of(&mg).title);
+    let mg_id = mg["id"].as_str().unwrap();
+    assert!(!desk_open_items("s11", &ws_s).iter().any(|o| o.running == (o.item["id"].as_str() == Some(mg_id))), "the page sees the same two");
+    let told = crate::engine::r2::deskchannel::desk_state_line("s11", &ws_s).unwrap();
+    assert!(told.contains("RUNNING the harness command --trust review") && told.contains("WAITS FOR THE USER 'land it'") && !told.contains("QUEUED"), "{told}");
+    assert!(crate::engine::r2::deskchannel::desk_state_line("nobody", &ws_s).is_none());
+    let both = desk_entries("s11", &ws_s, &mut DeskCache::default());
+    let bar = plain(&desk_frame(&json!({"view": "both", "outputs": true, "follow": true, "anchor": null}), &mut None, "s11", &both, Some(200), Some(40)).bar);
+    assert!(bar.contains("waits for you") && bar.contains("1 running"), "the bar asks for the answer and counts the run: {bar}");
+    std::fs::remove_file(format!("{}.claim", desk_result_path(&kept))).unwrap();
+    std::fs::remove_file(desk_live_path(&kept)).unwrap();
+    save_json(Path::new(&desk_result_path(&kept)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
 
     // A review whose files the chat is editing again is queued until they are committed; other files, and edits left behind long ago, do not hold it
     use crate::engine::r2::deskreview::review_held;

@@ -175,6 +175,9 @@ pub fn print_sessions(current: Option<&str>, full: bool) {
         c.full = full;
     }
     footer_rules_print(&["THIS SESSION", "WAITING_MSG", "WAITING ON", "WAITING ON YOU", "DEADLOCK", "LISTEN", "WOKE"]);
+    if let Some(line) = current.filter(|_| super::desk::desk_available()).and_then(|c| super::deskchannel::desk_state_line(c, ".")) {
+        println!("=== {line} ===");
+    }
     if current.map(|c| has(&reg, c)).unwrap_or(false) {
         footer_rules_print(&["UNSETTLED CLASH"]);
     }
