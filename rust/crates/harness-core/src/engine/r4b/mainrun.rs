@@ -284,6 +284,48 @@ fn main_run() -> Result<i32, String> {
     script_run(p, raw_txt, shell)
 }
 
+/// The branch HEAD names, read from the repository's HEAD file as 'git rev-parse --abbrev-ref HEAD' prints it ("HEAD" when detached); None when there is no readable HEAD file.
+fn head_file_branch(root: &Path) -> Option<String> {
+    let dot = root.join(".git");
+    let git_dir = if dot.is_dir() {
+        dot
+    } else {
+        let line = std::fs::read_to_string(&dot).ok()?;
+        let d = std::path::PathBuf::from(line.trim().strip_prefix("gitdir:")?.trim());
+        if d.is_absolute() { d } else { root.join(d) }
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref:") {
+        Some(r) => Some(r.trim().strip_prefix("refs/heads/").unwrap_or(r.trim()).to_string()),
+        None if !head.is_empty() => Some("HEAD".to_string()),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod head_file_tests {
+    use super::*;
+
+    #[test]
+    fn the_head_file_names_the_branch_as_git_does() {
+        let base = std::env::temp_dir().join(format!("head-file-{}", std::process::id()));
+        let (main, wt) = (base.join("main"), base.join("wt"));
+        crate::storage::make_dirs(main.join(".git")).unwrap();
+        crate::storage::make_dirs(base.join("gd")).unwrap();
+        crate::storage::make_dirs(&wt).unwrap();
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/swarm/lead/w1\n").unwrap();
+        assert_eq!(head_file_branch(&main).as_deref(), Some("swarm/lead/w1"));
+        std::fs::write(main.join(".git/HEAD"), "0123456789abcdef0123456789abcdef01234567\n").unwrap();
+        assert_eq!(head_file_branch(&main).as_deref(), Some("HEAD"), "detached");
+        std::fs::write(wt.join(".git"), "gitdir: ../gd\n").unwrap();
+        std::fs::write(base.join("gd/HEAD"), "ref: refs/heads/feature\n").unwrap();
+        assert_eq!(head_file_branch(&wt).as_deref(), Some("feature"), "a worktree's .git file");
+        assert_eq!(head_file_branch(&base).as_deref(), None, "no repository");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// Whether every @RETURN line of the script names the leader of this swarm worker ('<leader>/<worker>'); false outside a worker.
 fn returns_to_own_leader(raw: &str, worker: &str) -> bool {
     let Some((leader, _)) = worker.trim().rsplit_once('/') else { return false };
@@ -974,7 +1016,8 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     let sb = START_BRANCH.lock().unwrap().clone();
     let self_switched = arr(&p, "git").iter().any(|op| matches!(vget(op, "kind").as_str(), Some("branch" | "worktree")));
     if g(&MODE) == "git" && !sb.is_empty() && !self_switched {
-        let eb = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+        // Comment (workaround): PM-188 (2026-12-23): this check asked git for the branch a second time in every run (tests/footer_git_calls_test.py), about 0.65 s on an SSHFS drive; the HEAD file answers the same question without a git process, and git is asked only when that file cannot be read
+        let eb = head_file_branch(Path::new(".")).unwrap_or_else(|| run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1);
         if !eb.is_empty() && eb != sb {
             println!("\n  [CHECKPOINT UPDATED] checkout moved from {sb} to {eb} during this run (for example, a --trust review completed concurrently)");
         }
