@@ -398,7 +398,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
         let is_claimed_sibling = back_ws.is_some() || reg.get(&to_clean).map(|r| !truthy(vget(r, "unclaimed"))).unwrap_or(false);
         let tree_linked = !tree_link(&reg, &me, &to_clean).is_empty();
         if kind == "message" && !autoshell_message_allowed(messages_only, swarm_ws.is_some(), REPLY_RX.is_match(&text), tree_linked, is_wait_none, is_claimed_sibling) {
-            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
+            println!("  [NOT SENT] message to '{raw_to}': in auto-shell @MESSAGE goes along the session tree, between a swarm leader and its own workers, between two running workers of one leader, as an 're M-###' reply, or as a non-blocking '| wait none' check-in to a claimed sibling session; blocking messages to other chats go from the user, at their terminal");
             continue;
         }
         if let Some(ws) = &swarm_ws {
