@@ -52,11 +52,16 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
     let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
     let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(budget)) };
+    // Comment (decision): PM-184 (2026-12-23): a later cut joined after the unread ones, so a plain @MORE gave 150,000 characters of an earlier day's runs before the end of the run just made; a run's own cut now replaces another run's leftovers and names them, since @MORE S-<n> still prints that run whole
     if let Some(m) = &more {
         crate::engine::r3::glossary::lines_cut(m);
+        if let Some(n) = more_join(&mut data, m) {
+            let first = shown.find('\n').map_or(0, |i| i + 1);
+            shown = format!("{}{n}{}", &shown[..first], &shown[first..]);
+        }
     }
-    // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
-    let pending = if force { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
+    // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it; unread results stay saved until a later run's cut, and every finished run until then says they wait
+    let pending = if force || more.is_some() { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
     let waits = pending.chars().count() as u64;
     let tell = !pending.is_empty() && !shown.contains("\n=== MORE (") && data.get("told").and_then(Value::as_u64) != Some(waits);
@@ -77,9 +82,6 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         }
         data["text"] = json!(rest);
         data["at"] = json!(now());
-        if let Some(more) = more {
-            data["more"] = json!(if pending.is_empty() { more } else { format!("{}=== (the results cut from a later run) ===\n{}", pending, more) });
-        }
         std::fs::create_dir_all(os_path_dirname(&path)).unwrap_or_else(|e| panic!("OSError: {}", e));
         save_json(&path, &data);
     }
@@ -207,8 +209,11 @@ impl OutputTee {
                 let rest = shown[keep.len()..].to_string();
                 let first = !st.cut;
                 st.cut = true;
-                save_more(&rest, first);
+                let dropped = save_more(&rest);
                 shown = if first { format!("{keep}=== OUTPUT CUT: this run's results go on past this point, saved for this chat; send @MORE in your next script for the next part (past the host's limit, about 30,000 characters, an output reaches you only as a short preview) ===\n") } else { keep };
+                if let Some(d) = dropped {
+                    shown.push_str(&d);
+                }
                 if shown.is_empty() {
                     return;
                 }
@@ -232,26 +237,65 @@ fn cut_at_line(text: &str, room: usize) -> String {
     keep
 }
 
-/// Save results a spill cut for @MORE: after what waits from earlier runs for the run's first cut, joined to it for the later ones.
-fn save_more(rest: &str, first: bool) {
+/// Save results a spill cut for @MORE, after this run's earlier cut. -> the note naming another run's unread results it replaced.
+fn save_more(rest: &str) -> Option<String> {
     if rest.is_empty() {
-        return;
+        return None;
     }
     crate::engine::r3::glossary::lines_cut(rest);
-    let _ = std::panic::catch_unwind(|| {
+    std::panic::catch_unwind(|| {
         let path = spool_path();
         let mut data = load_json(&path, json!({}));
         if !data.is_object() {
             data = json!({});
         }
-        let had = data.get("more").and_then(Value::as_str).unwrap_or("").to_string();
-        let more = if had.is_empty() { rest.to_string() } else if first { format!("{had}=== (the results cut from a later run) ===\n{rest}") } else { had + rest };
+        let dropped = more_join(&mut data, rest);
         // Comment (constraint): this run's own cut note says the results wait, so the footer does not say it again as an earlier run's
-        data["told"] = json!(more.chars().count() as u64);
-        data["more"] = json!(more);
+        data["told"] = json!(data["more"].as_str().unwrap_or("").chars().count() as u64);
         let _ = std::fs::create_dir_all(os_path_dirname(&path));
         save_json(&path, &data);
-    });
+        dropped
+    })
+    .ok()
+    .flatten()
+}
+
+/// The run (S-<n>) whose cut results the saved @MORE text holds.
+static RUN_ID: Mutex<String> = Mutex::new(String::new());
+
+/// Name the run that is printing, once its number is assigned.
+pub fn set_run_id(id: &str) {
+    *RUN_ID.lock().unwrap() = id.to_string();
+}
+
+/// The line before an earlier run's unread cut results, which a later run's own cut goes ahead of.
+const OLDER: &str = "=== (cut results of ";
+
+/// Join a cut of this run into the saved @MORE text: after its own earlier cut, ahead of an earlier run's unread results of the same prompt; an older prompt's are dropped and named, since @MORE S-<n> prints that run whole. -> the note naming what was dropped
+pub fn more_join(data: &mut Value, new: &str) -> Option<String> {
+    let had = data.get("more").and_then(Value::as_str).unwrap_or("").to_string();
+    let from = data.get("more_run").and_then(Value::as_str).unwrap_or("").to_string();
+    let then = data.get("more_mark").and_then(Value::as_str).unwrap_or("").to_string();
+    let run = RUN_ID.lock().unwrap().clone();
+    let now = crate::engine::r4::host::prompt_mark();
+    data["more_run"] = json!(run);
+    data["more_mark"] = json!(now);
+    let who = if from.is_empty() { "an earlier run".to_string() } else { from.clone() };
+    let (text, note) = if had.is_empty() {
+        (new.to_string(), None)
+    } else if from == run {
+        match had.find(OLDER) {
+            Some(at) => (format!("{}{new}{}", &had[..at], &had[at..]), None),
+            None => (had + new, None),
+        }
+    } else if then == now {
+        (format!("{new}{OLDER}{who}, an earlier run of this prompt, not read yet) ===\n{had}"), None)
+    } else {
+        let again = if from.is_empty() { "@MORE runs lists this chat's runs, and @MORE S-<n> prints one again".to_string() } else { format!("@MORE {from} prints that run again") };
+        (new.to_string(), Some(format!("=== EARLIER CUT DROPPED: {} characters of {who}'s results, from an earlier prompt, were still unread and are no longer in @MORE; {again} ===\n", had.chars().count())))
+    };
+    data["more"] = json!(text);
+    note
 }
 
 /// page_spool for held text, or the text unpaged when paging panics.
@@ -410,6 +454,25 @@ mod tests {
         assert_eq!(footer_start("a\n=== RUN: x ===\nb\n=== THIS SESSION: s ===\nrules"), Some(19));
         assert_eq!(footer_start("=== THIS SESSION: s"), Some(0));
         assert_eq!(footer_start("results only\n"), None);
+    }
+
+    #[test]
+    fn a_runs_own_cut_replaces_and_names_an_earlier_runs_leftovers() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::engine::r4::host::prompt_mark();
+        set_run_id("S-2");
+        let mut d = json!({"more": "old\n", "more_run": "S-1", "more_mark": "an older prompt"});
+        assert!(more_join(&mut d, "new\n").unwrap().contains("4 characters of S-1's results, from an earlier prompt, were still unread and are no longer in @MORE; @MORE S-1 prints that run again"));
+        assert_eq!((d["more"].as_str(), d["more_run"].as_str(), d["more_mark"].as_str()), (Some("new\n"), Some("S-2"), Some(now.as_str())));
+        let mut d = json!({"more": "old\n", "more_run": "S-1", "more_mark": now});
+        assert_eq!(more_join(&mut d, "new\n"), None);
+        assert_eq!(d["more"], "new\n=== (cut results of S-1, an earlier run of this prompt, not read yet) ===\nold\n", "this prompt's earlier cut follows the run's own");
+        assert_eq!(more_join(&mut d, "more\n"), None);
+        assert!(d["more"].as_str().unwrap().starts_with("new\nmore\n=== (cut results of S-1"), "a run's later cut joins its own, ahead of the earlier run's");
+        assert!(more_join(&mut json!({"more": "x", "more_mark": "an older prompt"}), "y").unwrap().contains("@MORE runs lists"), "leftovers of no named run are dropped too");
+        let mut e = json!({});
+        assert_eq!((more_join(&mut e, "z"), e["more"].as_str()), (None, Some("z")));
+        set_run_id("");
     }
 
     #[test]

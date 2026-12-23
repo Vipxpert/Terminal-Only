@@ -547,6 +547,7 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
         assign_number(&mut p, &mut state)?;
         assigned = true;
         println!("  [ASSIGNED] {}", py_str(vget(&p, "id")));
+        crate::engine::r1::tee::set_run_id(&py_str(vget(&p, "id")));
     } else if py_int(vget(&p, "num")) <= py_int(vget(&state, "last_num")) {
         let num = py_int(vget(&p, "num"));
         let prior = find_run(num);
@@ -563,6 +564,7 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
             assign_number(&mut p, &mut state)?;
             assigned = true;
             println!("  [ASSIGNED] {}", py_str(vget(&p, "id")));
+            crate::engine::r1::tee::set_run_id(&py_str(vget(&p, "id")));
         } else if same {
             println!("  [REPLAY] [{id}] {REPLAY_AI}");
             print_replay_output(prior.as_ref().unwrap(), &session);
