@@ -227,7 +227,9 @@ fn swarm_hosts_agy_rules() {
 fn stand_in(dir: &Path, name: &str, exit: i32) {
     use std::os::unix::fs::PermissionsExt;
     let f = dir.join(name);
-    std::fs::write(&f, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+    let log = dir.join("calls.log");
+    // Comment (constraint): PATH holds only the stand-ins, so they name themselves with the shell's own ${0##*/}, not basename
+    std::fs::write(&f, format!("#!/bin/sh\necho \"${{0##*/}} $*\" >> '{}'\nexit {exit}\n", log.display())).unwrap();
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -248,7 +250,7 @@ fn verdict(m: &Map<String, Value>, host: &str) -> String {
     m.get(host).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// tests/swarm_hosts_test.py: --swarm-hosts and setup's step, with stand-in host programs on a PATH of their own (Unix only: the stand-ins are shell scripts). The checks that need a host's conformance verdict or a small disk are not here: conformance_host and docker_disk_free have no test hook.
+/// tests/swarm_hosts_test.py: --swarm-hosts and setup's step, with stand-in host programs on a PATH of their own (Unix only: the stand-ins are shell scripts). A host's conformance verdict and the free disk space come from the TEST_CONFORMANCE_HOST and TEST_DISK_FREE hooks.
 #[cfg(unix)]
 #[test]
 fn swarm_hosts_setup_flow() {
@@ -260,7 +262,7 @@ fn swarm_hosts_setup_flow() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
     std::env::set_var("HOME", &home);
-    // Comment (constraint): nothing real is found, installed or run: PATH holds only the stand-ins, installs go to the run_here hook, and no host reaches conformance_host, which would start the host program
+    // Comment (constraint): nothing real is found, installed or run: PATH holds only the stand-ins, installs go to the run_here hook, a host's check to the conformance hook (the real one starts the host program) and the free disk space to the disk hook
     std::env::set_var("PATH", &bin);
     std::env::remove_var("LLM_SKIP_CLAUDE");
     let asked = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -276,16 +278,33 @@ fn swarm_hosts_setup_flow() {
     }
     let ran = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
     let leaves_shim = Arc::new(Mutex::new(false));
+    let installs_ok = Arc::new(Mutex::new(false));
     {
-        let (ran, leaves_shim, bin) = (ran.clone(), leaves_shim.clone(), bin.clone());
+        let (ran, leaves_shim, installs_ok, bin) = (ran.clone(), leaves_shim.clone(), installs_ok.clone(), bin.clone());
         *TEST_RUN_HERE.lock().unwrap() = Some(Box::new(move |cmd: &[String]| {
             ran.lock().unwrap().push(cmd.to_vec());
-            if *leaves_shim.lock().unwrap() && cmd.get(1..3) == Some(&["install".to_string(), "-g".to_string()][..]) {
+            let npm_install = cmd.get(1..3) == Some(&["install".to_string(), "-g".to_string()][..]);
+            if *installs_ok.lock().unwrap() && npm_install {
+                stand_in(&bin, "codex", 0);
+                return "0".to_string();
+            }
+            if *leaves_shim.lock().unwrap() && npm_install {
                 stand_in(&bin, "codex", 1);
             }
             "1".to_string()
         }));
     }
+    let checked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let verdicts_given = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    {
+        let (checked, verdicts_given) = (checked.clone(), verdicts_given.clone());
+        *crate::engine::r4b::conform::TEST_CONFORMANCE_HOST.lock().unwrap() = Some(Box::new(move |host: &str| {
+            checked.lock().unwrap().push(host.to_string());
+            let mut v = verdicts_given.lock().unwrap();
+            json!({"verdict": if v.is_empty() { "FAIL" } else { v.remove(0) }, "version": "1.0"})
+        }));
+    }
+    *crate::engine::r3::extras::TEST_DISK_FREE.lock().unwrap() = Some(1e12);
     let save_verdicts = |v: Value| save_json(Path::new(&conformance_path()), &v).unwrap();
     let set_answers = |v: &[bool]| *answers.lock().unwrap() = v.to_vec();
     let is_install = |c: &Vec<String>| c.get(1..3) == Some(&["install".to_string(), "-g".to_string()][..]);
@@ -300,6 +319,34 @@ fn swarm_hosts_setup_flow() {
     assert!(verdict(&res, "codex") == "NOT INSTALLED" && ran.lock().unwrap().is_empty() && !asked.lock().unwrap().iter().any(|q| q.starts_with("codex is not installed")), "without npm an npm install is not tried: {res:?} {:?}", asked.lock().unwrap());
 
     stand_in(&bin, "npm", 0);
+    let codex = vec!["codex".to_string()];
+    *crate::engine::r3::extras::TEST_DISK_FREE.lock().unwrap() = Some(5e8);
+    set_answers(&[true]);
+    let out = captured(|| res = swarm_hosts_setup(Some(&codex), false));
+    assert!(verdict(&res, "codex") == "NOT INSTALLED" && ran.lock().unwrap().is_empty() && checked.lock().unwrap().is_empty() && !asked.lock().unwrap().iter().any(|q| q.starts_with("codex is not installed")), "with too little disk space no install is tried: {res:?} {out}");
+    *crate::engine::r3::extras::TEST_DISK_FREE.lock().unwrap() = Some(1e12);
+
+    *installs_ok.lock().unwrap() = true;
+    *verdicts_given.lock().unwrap() = vec!["PASS"];
+    set_answers(&[true]);
+    let out = captured(|| res = swarm_hosts_setup(Some(&codex), false));
+    assert!(verdict(&res, "codex") == "PASS" && ran.lock().unwrap().iter().any(|c| is_install(c)) && *checked.lock().unwrap() == codex, "a missing npm program is installed when the user agrees, then checked: {res:?} {:?} {out}", checked.lock().unwrap());
+    *installs_ok.lock().unwrap() = false;
+
+    checked.lock().unwrap().clear();
+    *verdicts_given.lock().unwrap() = vec!["NOT SIGNED IN", "PASS"];
+    set_answers(&[true]);
+    let _ = std::fs::remove_file(bin.join("calls.log"));
+    let out = captured(|| res = swarm_hosts_setup(Some(&codex), true));
+    let calls = std::fs::read_to_string(bin.join("calls.log")).unwrap_or_default();
+    let signin = SWARM_HOST_SETUP("codex").unwrap().signin;
+    assert!(!signin.is_empty() && calls.lines().any(|l| l == format!("codex {}", signin[1..].join(" "))), "codex has a sign-in, run as the installed program: {signin:?} {calls:?}");
+    assert!(verdict(&res, "codex") == "PASS" && checked.lock().unwrap().len() == 2 && asked.lock().unwrap().iter().any(|q| q.starts_with("codex is not signed in")), "NOT SIGNED IN gets its sign-in opened, then passes: {res:?} {:?} {out}", asked.lock().unwrap());
+    let saved = load_json(Path::new(&conformance_path()), json!({}));
+    assert!(saved["codex"]["verdict"] == "PASS" && saved["codex"]["version"] == "1.0" && saved["opencode"]["version"] == "0.9", "the verdicts are saved where the swarm gate reads them, the other hosts' kept: {saved}");
+    let _ = std::fs::remove_file(bin.join("codex"));
+    ran.lock().unwrap().clear();
+
     *leaves_shim.lock().unwrap() = true;
     set_answers(&[true]);
     let codex = vec!["codex".to_string()];
