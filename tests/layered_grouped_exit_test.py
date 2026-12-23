@@ -1,5 +1,5 @@
 # /llm_harness/tests/layered_grouped_exit_test.py
-"""Layered-rule grouped aspect exits, start-of-script snapshot multi-match @RULE_GO, cross-skill/core fan-out, two-tier import validation, and role/state preconditions."""
+"""Layered-rule grouped aspect exits, start-of-script snapshot multi-match @RULE_GO, cross-skill/core fan-out, two-tier import validation, and role/state preconditions. Runs the given program: the validation through --context-import, the owner's approval typed at a pseudo-terminal into --skills <folder> approve."""
 import json
 import os
 import subprocess
@@ -8,11 +8,19 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
-sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tty_answer as T  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
 RESULTS = []
+AFTER_APPROVAL = [
+    "--context-import accepts valid cross-skill & core fan-out bundle",
+    "aspect with >=2 exits groups under 'user-intent:' while singleton stays under 'routines/singleton:'",
+    "multi-match @RULE_GO user-intent 1, 2 moves BOTH rules without index shift",
+    "cross-skill fan-out opens approved targets and core/done, skips unapproved secret-skill, skips dirty-gated commit-clean on clean repo",
+    "fan-out does not reset target already open at deeper layer",
+    "two separate @RULE_GO user-intent lines in one script resolve against start-of-script snapshot",
+]
 
 
 def check(name, ok, out=""):
@@ -33,6 +41,28 @@ def cli(ws, *args):
     return p.returncode, p.stdout.decode("utf-8", "replace").replace("\r", "")
 
 
+def imported(skill):
+    """Import one skill into a project of its own: (exit code, output)."""
+    ws = tempfile.mkdtemp(prefix="harness-grouped-check-")
+    path = os.path.join(ws, "bundle.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump([skill], f)
+    return cli(ws, "--context-import", path)
+
+
+def approve(ws, name):
+    """The owner types y at the terminal to approve one skill for this project: the output of --skills <folder> approve <name>."""
+    s = T.Screen([sys.executable, HARNESS, "--skills", ws, "approve", name], dict(ENV))
+    try:
+        s.wait_for("Approve", 30)
+        s.pump(0.3)
+        s.press("y\r")
+        s.pump(3)
+        return T.plain(s.since())
+    finally:
+        s.close()
+
+
 def main():
     ws = tempfile.mkdtemp(prefix="harness-grouped-exits-")
 
@@ -44,8 +74,8 @@ def main():
             {"id": "open", "text": "body", "exits": [{"when": {"words": "done"}, "go": "first"}]},
         ]}],
     }
-    probs = hh.layer_skill_check(bad_aspect)
-    check("unknown aspect is refused by layer_skill_check", any("official aspects" in p for p in probs), probs)
+    rc, out = imported(bad_aspect)
+    check("unknown aspect is refused by layer_skill_check", rc != 0 and "official aspects" in out, out)
 
     bad_local = {
         "id": "bad-loc", "kind": "skill", "description": "bad local", "tags": [],
@@ -54,8 +84,8 @@ def main():
             {"id": "open", "text": "body", "exits": [{"when": {"words": "done"}, "go": "first"}]},
         ]}],
     }
-    probs = hh.layer_skill_check(bad_local)
-    check("missing same-skill fan-out target hard-fails", any("missing#open" in p for p in probs), probs)
+    rc, out = imported(bad_local)
+    check("missing same-skill fan-out target hard-fails", rc != 0 and "missing#open" in out, out)
 
     bad_core = {
         "id": "bad-core", "kind": "skill", "description": "bad core", "tags": [],
@@ -64,8 +94,8 @@ def main():
             {"id": "open", "text": "body", "exits": [{"when": {"words": "done"}, "go": "first"}]},
         ]}],
     }
-    probs = hh.layer_skill_check(bad_core, known_skills={})
-    check("unknown core fan-out target hard-fails", any("core/nonexistent#open" in p for p in probs), probs)
+    rc, out = imported(bad_core)
+    check("unknown core fan-out target hard-fails", rc != 0 and "core/nonexistent#open" in out, out)
 
     portable_ext = {
         "id": "portable", "kind": "skill", "description": "portable ext", "tags": [],
@@ -74,9 +104,8 @@ def main():
             {"id": "open", "text": "body", "exits": [{"when": {"words": "done"}, "go": "first"}]},
         ]}],
     }
-    warns = []
-    probs = hh.layer_skill_check(portable_ext, known_skills={}, warnings_out=warns)
-    check("missing external skill fan-out target warns without failing import", not probs and any("future-skill" in w for w in warns), (probs, warns))
+    rc, out = imported(portable_ext)
+    check("missing external skill fan-out target warns without failing import", rc == 0 and "future-skill" in out, out)
 
     # 2. Import two skills (routines + guides) plus an unapproved skill (secret-skill).
     routines = {
@@ -124,18 +153,16 @@ def main():
     imp_file = os.path.join(ws, "bundle.json")
     with open(imp_file, "w", encoding="utf-8") as f:
         json.dump([guides, routines, secret], f)
+    # Comment (constraint): approval is typed by the owner at a terminal only (decision 9), so what follows it skips, said, where no pseudo-terminal can be had
+    if not T.AVAILABLE:
+        for name in AFTER_APPROVAL:
+            T.no_terminal(name, "it needs the owner's y typed at a terminal into --skills approve")
+        print("layered grouped exits: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+        sys.exit(0 if all(RESULTS) else 1)
     rc, imp_out = cli(ws, "--context-import", imp_file)
     check("--context-import accepts valid cross-skill & core fan-out bundle", rc == 0, imp_out)
-    old_cwd = os.getcwd()
-    old_ans = hh.skill_answer
-    hh.skill_answer = lambda names: "y"
-    try:
-        os.chdir(ws)
-        hh.skills_approve("approve", "guides")
-        hh.skills_approve("approve", "routines")
-    finally:
-        os.chdir(old_cwd)
-        hh.skill_answer = old_ans
+    approve(ws, "guides")
+    approve(ws, "routines")
     # secret-skill deliberately left unapproved!
 
     # 3. Aspect grouping: >=2 waiting exits group under 'user-intent:', singleton 'failure-pattern' stays ungrouped under 'routines/singleton:'.
