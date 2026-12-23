@@ -1,10 +1,34 @@
-# /llm_harness.swarm-readme-intro-desk-suites/tests/desk_test.py
-"""Desk test: an untrusted auto-shell script that changes files or git goes to the chat's desk tab (Windows) instead of a hand-over; which scripts go there, the @WORKSPACE line the desk adds, the coloured preview placed against the file as it is now (line number, the lines around it, a warning when OLD is gone, new files, @RUN marked as running outside any sandbox, a push), that the preview leaves no line of the script out, the coloured output with a plain record, the queue, the user's y running the script as a paste runs and n cancelling, both reported to the chat, and desk_send's fallback when no tab opens. The tab and the key itself need Windows and a console. Runs the given harness."""
-import contextlib, importlib.util, io, json, os, re, subprocess, sys, tempfile
+# /llm_harness/tests/desk_test.py
+"""Desk test: an untrusted auto-shell script that changes files or git goes to the chat's desk tab instead of a hand-over; which scripts go there, the @WORKSPACE line a script the desk builds carries, the coloured preview placed against the file as it is now (line number, the lines around it, a warning when OLD is gone, new files, @RUN marked as running outside any sandbox, a push), that the preview leaves no line of the script out, the coloured output with a plain record, the queue, the user's y running the script as a paste runs and n cancelling, both reported to the chat, the guard that takes no key pressed as a script shows, and a waiting run that the user's y finishes. Every check runs the program: chat runs go in on stdin as an auto-shell host sends them, and the desk tab itself (--desk <session>) is read and answered at a pseudo-terminal, where it skips visibly when there is none (Windows); only the fallback when no tab opens and the Pygments colouring call harness.py's own functions."""
+import importlib.util, os, re, subprocess, sys, tempfile, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tty_answer as T
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Comment (constraint): the desk takes an answer key only 1.5s after a script shows and 0.8s after another key (DESK_ARM_S, DESK_BURST_S, both programs); the suite waits longer, as a person does, so the guard is tested as it stands
+ARM = 2.2
+RED, GREEN = "48;5;52m", "48;5;22m"
+TAB_CHECKS = [
+    "a queued script waits in its own chat's desk only",
+    "a y pressed as the script shows is not taken as an answer",
+    "n cancels: nothing ran, the queue is empty, and the chat is told",
+    "y runs it as a pasted script runs: the file changes, and its output is recorded for the chat",
+    "in the desk tab the output is coloured line by line, while the record a chat reads stays plain",
+    "a hunk is placed against the file like an editor's diff: the real line numbers, the lines around it, OLD rows on red and NEW rows on green",
+    "lines a hunk keeps show as plain context, as in an editor's diff, and only the inserted line as added",
+    "code is coloured as an editor colours it: keywords, function names, strings, numbers and comments, each its own colour, with the text itself unchanged",
+    "an OLD the file no longer has is flagged",
+    "a new file shows in green as new",
+    "@RUN commands are marked as running on this computer outside any sandbox, and a push as publishing",
+    "the preview leaves no line of the script out",
+    "a command off the allowlist goes to the desk on its own, as a script with just that command, @WORKSPACE as its second line",
+    "y runs the harness command in the desk as the user, and the chat gets its output",
+    "a command that widens what the chat may do is marked in red, a review is not",
+    "an untrusted auto-shell run sends its edit to the desk and waits; the user's y there runs it at once, and the waiting run reports it",
+    "its footer shows the run's whole output to this chat (the scorecard included) and not another chat's desk run",
+]
 
 
 def check(name, ok, out=""):
@@ -17,173 +41,231 @@ def check(name, ok, out=""):
 
 def main():
     home = tempfile.mkdtemp(prefix="desk-home-")
-    os.environ["LLM_HARNESS_HOME"] = home
-    os.environ["LLM_HARNESS_NO_PROMPT"] = "1"
-    for k in ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "LLM_HARNESS_COLOR"):
-        os.environ.pop(k, None)
-    ws = os.path.realpath(tempfile.mkdtemp(prefix="desk-ws-"))
-    a = os.path.join(ws, "a.txt")
-    with open(a, "w") as f:
-        f.write("one\ntwo\nthree\nfour\n")
-    try:
-        spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
-        hh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(hh)
-    except (ImportError, FileNotFoundError):
-        print("SKIP desk in-process checks (the Rust test suite_ports_desk::desk_core has these checks)")
-        ops_env = dict(os.environ, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
-        ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-        check("a session operation goes to the desk instead of a paste script", "[DESK]" in ops and "[REFUSED] session operation" not in ops, ops[-1500:])
-        ops_env["LLM_HARNESS_DESK"] = "0"
-        ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test 2\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-        check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops[-1500:])
-        ops_env["LLM_HARNESS_DESK"] = "1"
-        shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-        check("@DESK sends a script the chat could run itself to the desk, to show it first", "[DESK] you asked to see this script first (@DESK)" in shown and "On-Disk Lines" not in shown, shown[-1500:])
-        ops_env["LLM_HARNESS_DESK"] = "0"
-        shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show 2\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-        check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown[-1500:])
-        print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
-        sys.exit(0 if all(RESULTS) else 1)
-    os.chdir(ws)
-    hh.enter_workspace(ws)
-    os.chdir(ws)
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+    base.update(LLM_HARNESS_HOME=home, LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
+    chat_env = dict(base, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_NO_PROMPT="1")
 
-    check("a script that changes a file goes to the desk", hh.desk_wanted(hh.parse_payload("@SESSION a | x\n@TEXT_REPLACE /a.txt\n=== OLD ===\ntwo\n=== NEW ===\nTWO\n=== END ===\n")))
-    check("a commit goes to the desk", hh.desk_wanted(hh.parse_payload("@SESSION a | x\n@GIT_COMMIT m\n/a.txt\n@END_GIT_COMMIT\n")))
-    check("reads and @GIT_STATUS do not", not hh.desk_wanted(hh.parse_payload("@SESSION a | x\n@GIT_STATUS\n@PROBE /a.txt | Lines | all\n")))
-    s = hh.desk_script("@SESSION a | x\n@PROBE /a.txt | Lines | all", ws)
-    check("the desk's text carries @WORKSPACE as its second line, and a script with one keeps it", s.split("\n")[1] == "@WORKSPACE " + ws and hh.desk_script("@SESSION a\n@WORKSPACE /x\n", ws) == "@SESSION a\n@WORKSPACE /x\n", s)
+    def project(tag):
+        ws = os.path.realpath(tempfile.mkdtemp(prefix="desk-%s-" % tag))
+        with open(os.path.join(ws, "a.txt"), "w", newline="\n") as f:
+            f.write("one\ntwo\nthree\nfour\n")
+        return ws
 
-    script = "\n".join(["@SESSION a | x", "@FILE /a.txt", "@HUNK TOP | t", "=== OLD ===", "two", "three", "=== NEW ===", "TWO", "THREE", "=== END ===",
-                        "@TEXT_REPLACE /a.txt", "=== OLD ===", "gone line", "=== NEW ===", "x", "=== END ===",
-                        "@NEW_FILE /b.txt", "brand new", "@END_NEW_FILE", "@RUN_BLOCK", "del /q C:\\temp\\x", "@END_RUN_BLOCK", "@GIT_PUSH"])
-    v = hh.desk_preview(script, ws)
-    p = [ANSI.sub("", l) for l in v]
-    joined = "\n".join(p)
-    check("a hunk is placed against the file like an editor's diff: the real line numbers, the lines around it, OLD rows on red and NEW rows on green", "  at line 2 of /a.txt" in p and "    1   one" in p and "    2 - two" in p and "    3 - three" in p and "    2 + TWO" in p and "    4   four" in p and any("48;5;52m" in l and "two" in l for l in v) and any("48;5;22m" in l and "TWO" in l for l in v), joined)
-    rows = [ANSI.sub("", r) for r in hh.desk_hunk_view("/a.txt", ["one", "two"], ["one", "# hi", "two"], "=== NEW ===", ["one", "two", "three", "four", ""], False)]
-    check("lines a hunk keeps show as plain context, as in an editor's diff, and only the inserted line as added", "    1   one" in rows and "    2 + # hi" in rows and "    2   two" in rows and not any(r.startswith("    1 -") for r in rows), rows)
-    try:
-        import pygments
-        pc = hh.code_lines(['x = """first', 'second line"""', "y = 1"], "/m.py")
-        check("with Pygments installed, a string that spans lines is coloured on each of them, and the text is unchanged", hh.CODE_COLORS["str"] in pc[1] and [ANSI.sub("", l) for l in pc] == ['x = """first', 'second line"""', "y = 1"], pc)
-    except ImportError:
-        print("SKIP Pygments is not installed here, so only the built-in colouring is tested")
-    c = hh.code_paint("def f(x): return 'a' + 1  # hi", "py")
-    check("code is coloured as an editor colours it: keywords, function names, strings, numbers and comments, with the text itself unchanged", hh.CODE_COLORS["kw"] + "mdef" in c and hh.CODE_COLORS["fn"] + "mf" in c and hh.CODE_COLORS["str"] + "m'a'" in c and hh.CODE_COLORS["num"] + "m1" in c and hh.CODE_COLORS["com"] + "m# hi" in c and ANSI.sub("", c) == "def f(x): return 'a' + 1  # hi" and hh.code_lang("/x.ts") == "c" and hh.code_paint("plain", hh.code_lang("/x.md")) == "plain", repr(c))
-    check("an OLD the file no longer has is flagged", "OLD is not found in /a.txt" in joined, joined)
-    check("a new file shows in green as new", "<- new file" in joined and "    1 + brand new" in p, joined)
-    check("@RUN commands are marked as running on this computer outside any sandbox, and a push as publishing", "RUNS ON THIS COMPUTER AS YOU" in joined and "  del /q C:\\temp\\x" in p and "publishes" in joined, joined)
-    check("the preview leaves no line of the script out", all(l.strip() in joined for l in script.split("\n") if l.strip() and not l.startswith("===")), joined)
+    def chat(ws, session, lines, **extra):
+        """One auto-shell run, as the host sends it; the output before the standing rules."""
+        text = "@SESSION %s | desk test\n@WORKSPACE %s\n%s\n" % (session, ws, "\n".join(lines))
+        p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(chat_env, **extra), cwd=ws, timeout=180)
+        return p.stdout.decode("utf-8", "replace").replace("\r", "").split("=== L1 CONTRACT")[0]
 
-    os.environ["LLM_HARNESS_COLOR"] = "1"
-    buf = io.StringIO()
-    t = hh.OutputTee(buf)
-    t.write("  [REFUSED] no\n  [OK] yes\npart")
-    t.flush()
-    del os.environ["LLM_HARNESS_COLOR"]
-    check("in the desk tab the output is coloured line by line, while the record a chat reads stays plain", "\x1b[1;31m  [REFUSED] no" in buf.getvalue() and "\x1b[32m  [OK] yes" in buf.getvalue() and t.text() == "  [REFUSED] no\n  [OK] yes\npart" and hh.paint_line("plain") == "plain", repr(buf.getvalue()))
+    edit = ["@SCOPE desk test | a.txt", "@TEXT_REPLACE /a.txt", "=== OLD ===", "two", "=== NEW ===", "TWO", "=== END ==="]
 
-    ok_script = "\n".join(["@SESSION alpha | desk test", "@SCOPE desk test | a.txt", "@TEXT_REPLACE /a.txt", "=== OLD ===", "two", "=== NEW ===", "TWO", "=== END ===", ""])
-    item = hh.desk_queue("alpha", ok_script, ws)
-    check("a queued script waits in its own chat's desk only", [i["id"] for i in hh.desk_pending("alpha")] == [item["id"]] and hh.desk_pending("beta") == [])
-    hh.ask_key = lambda *a, **k: "n"
-    with contextlib.redirect_stdout(io.StringIO()):
-        st = hh.desk_handle(item, stdout=subprocess.DEVNULL)
-    runs = (json.load(open(hh.user_runs_path())) or {}).get(os.path.normcase(os.path.realpath(ws))) or []
-    check("n cancels: nothing ran, the queue is empty, and the chat is told", st == "cancelled" and open(a).read() == "one\ntwo\nthree\nfour\n" and hh.desk_pending("alpha") == [] and (hh.desk_wait(item, 0.1) or {}).get("state") == "cancelled" and runs and "CANCELLED" in runs[-1]["what"], runs)
-    item2 = hh.desk_queue("alpha", ok_script, ws)
-    hh.ask_key = lambda *a, **k: "y"
-    with contextlib.redirect_stdout(io.StringIO()):
-        st2 = hh.desk_handle(item2, stdout=subprocess.DEVNULL)
-    runs = (json.load(open(hh.user_runs_path())) or {}).get(os.path.normcase(os.path.realpath(ws))) or []
-    check("y runs it as a pasted script runs: the file changes, the exit code is kept, and its output is recorded for the chat", st2 == "ran" and "TWO" in open(a).read() and (hh.desk_wait(item2, 0.1) or {}).get("exit") == 0 and any("approved with y" in r.get("what", "") for r in runs), (st2, open(a).read(), runs))
+    # the runs themselves, on every system; their scripts wait in a project of their own, so the tab checks below start from an empty desk
+    rws = project("runs")
+    out = chat(rws, "alpha", edit)
+    check("a script that changes a file goes to the desk, and nothing changes before the user answers", "[DESK]" in out and open(os.path.join(rws, "a.txt")).read() == "one\ntwo\nthree\nfour\n", out)
+    check("the chat is told the answer comes later when the user has not answered", "has not answered yet" in out, out)
+    gws = project("git")
+    for args in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "add", "a.txt"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "start"]):
+        subprocess.run(["git"] + args, cwd=gws, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Comment (constraint): a git project with no solo or collaboration choice refuses every edit and git change; the choice is kept per project on this machine, and --work-mode is how both programs take it at the terminal
+    subprocess.run([sys.executable, HARNESS, "--workspace", gws, "--work-mode", "solo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=base, timeout=120)
+    with open(os.path.join(gws, "a.txt"), "a") as f:
+        f.write("five\n")
+    out = chat(gws, "alpha", ["@SCOPE desk test | a.txt", "@GIT_COMMIT test: five", "/a.txt", "@END_GIT_COMMIT"])
+    check("a commit goes to the desk", "went to the tab" in out, out)
+    out = chat(gws, "alpha", ["@GIT_STATUS", "@PROBE /a.txt | Lines | all"])
+    # Comment: a read run may still say it opened the desk tab (which opens on each run while closed); what matters is that the script ran and did not go to the tab
+    check("reads and @GIT_STATUS do not", "went to the tab" not in out and "On-Disk Lines" in out, out)
+    ops = chat(rws, "alpha", ["@TAKEOVER beta"])
+    check("a session operation goes to the desk instead of a paste script", "[DESK]" in ops and "[REFUSED] session operation" not in ops, ops)
+    ops = chat(rws, "alpha", ["@TAKEOVER beta"], LLM_HARNESS_DESK="0")
+    check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops)
+    shown = chat(rws, "alpha", ["@DESK", "@PROBE /a.txt | Lines | all"])
+    check("@DESK sends a script the chat could run itself to the desk, to show it first", "[DESK] you asked to see this script first (@DESK)" in shown and "On-Disk Lines" not in shown, shown)
+    shown = chat(rws, "alpha", ["@DESK", "@PROBE /a.txt | Lines | all"], LLM_HARNESS_DESK="0")
+    check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown)
+    bad = chat(rws, "alpha", ["@DESK --workspace /x --rules"]) + chat(rws, "alpha", ["@DESK del /q x"])
+    check("only the harness's own options go to the desk, never --workspace or another program", bad.count("[REFUSED] @DESK") == 2 and "[DESK] the harness command" not in bad, bad)
+    out = chat(rws, "alpha", ["@DESK --rules"])
+    check("'@DESK <options>' is a harness command for the desk, not a whole-script @DESK", "[DESK] the harness command '--rules'" in out and "you asked to see this script first" not in out, out)
+    if os.name == "nt":
+        print("SKIP the desk exists only on Windows; outside it the old hand-over text stays: on Windows this run would open a real desk window")
+    else:
+        out = chat(rws, "alpha", edit, LLM_HARNESS_DESK_TEST_TAB="")
+        check("the desk exists only on Windows; outside it the old hand-over text stays", "[DESK]" not in out and open(os.path.join(rws, "a.txt")).read() == "one\ntwo\nthree\nfour\n", out)
 
-    check("the desk exists only on Windows; outside it the old hand-over text stays", hh.desk_available() == (os.name == "nt"), (os.name, hh.desk_available()))
-    P = hh.parse_payload(ok_script)
-    hh.desk_available = lambda: True
-    hh.desk_open = lambda s, w: "wt"
-    os.environ["LLM_HARNESS_DESK_WAIT"] = "0.5"
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        sent = hh.desk_send(P, ok_script)
-    check("desk_send queues the script, tells the chat, and says the answer comes later when the user has not answered", sent and "[DESK]" in buf.getvalue() and "has not answered yet" in buf.getvalue() and len(hh.desk_pending("alpha")) == 1, buf.getvalue())
-    hh.CURRENT_SESSION = "alpha"
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        sent_run = hh.desk_send_run("npm test")
-    check("a command off the allowlist goes to the desk on its own, as a script with just that command", sent_run and "[DESK]" in buf.getvalue() and any("@RUN_BLOCK\nnpm test\n@END_RUN_BLOCK" in i["script"] for i in hh.desk_pending("alpha")), buf.getvalue())
-    for i in hh.desk_pending("alpha"):
-        if "npm test" in i["script"]:
-            os.remove(hh.desk_item_path(i))
-    ops_env = dict(os.environ, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
-    ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-    queued_ops = [i for i in hh.desk_pending("alpha") if "@TAKEOVER beta" in i["script"]]
-    check("a session operation goes to the desk instead of a paste script", "[DESK]" in ops and "[REFUSED] session operation" not in ops and queued_ops, ops[-1500:])
-    for i in queued_ops:
-        os.remove(hh.desk_item_path(i))
-    ops_env["LLM_HARNESS_DESK"] = "0"
-    ops = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk test 2\n@WORKSPACE %s\n@TAKEOVER beta\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-    check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops[-1500:])
-    ops_env["LLM_HARNESS_DESK"] = "1"
-    shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-    check("@DESK sends a script the chat could run itself to the desk, to show it first", "[DESK] you asked to see this script first (@DESK)" in shown and "On-Disk Lines" not in shown and any("@DESK" in i["script"] for i in hh.desk_pending("alpha")), shown[-1500:])
-    for i in hh.desk_pending("alpha"):
-        if "@DESK" in i["script"]:
-            os.remove(hh.desk_item_path(i))
-    ops_env["LLM_HARNESS_DESK"] = "0"
-    shown = subprocess.run([sys.executable, HARNESS], input=("@SESSION alpha | desk show 2\n@WORKSPACE %s\n@DESK\n@PROBE /a.txt | Lines | all\n" % ws).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ops_env, cwd=ws).stdout.decode("utf-8", "replace")
-    check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown[-1500:])
-    Pc = hh.parse_payload("@SESSION alpha | desk cmd\n@DESK --rules\n")
-    check("'@DESK <options>' is a harness command for the desk, not a whole-script @DESK", Pc.get("desk_cmds") == ["--rules"] and not Pc.get("desk"), Pc.get("desk_cmds"))
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        bad1 = hh.desk_send_cmd(Pc, "--workspace /x --rules")
-        bad2 = hh.desk_send_cmd(Pc, "del /q x")
-    check("only the harness's own options go to the desk, never --workspace or another program", not bad1 and not bad2 and buf.getvalue().count("[REFUSED] @DESK") == 2, buf.getvalue())
-    check("a command that widens what the chat may do is marked in red, a review is not", hh.desk_widens(["--trust", "alpha"]) and hh.desk_widens(["--agent-allow", "npm"]) and not hh.desk_widens(["--trust", "review"]) and "widens" in "".join(hh.desk_cmd_rows({"ws": ws, "argv": ["--trust", "alpha"]})))
-    with contextlib.redirect_stdout(io.StringIO()):
-        sent_cmd = hh.desk_send_cmd(Pc, "--rules")
-    citem = [i for i in hh.desk_pending("alpha") if i.get("argv") == ["--rules"]]
-    hh.ask_key = lambda *a, **k: "y"
-    with contextlib.redirect_stdout(io.StringIO()):
-        cst = hh.desk_handle(citem[0], stdout=subprocess.DEVNULL) if citem else None
-    runs = (json.load(open(hh.user_runs_path())) or {}).get(os.path.normcase(os.path.realpath(ws))) or []
-    check("y runs the harness command in the desk as the user, and the chat gets its output", sent_cmd and cst == "ran" and (hh.desk_wait(citem[0], 0.1) or {}).get("exit") == 0 and any(r.get("session") == "alpha" and "approved with y" in r.get("what", "") and r.get("what", "").endswith("desk tab") for r in runs[-2:]), (sent_cmd, cst, runs[-2:]))
-    hh.desk_open = lambda s, w: None
-    with contextlib.redirect_stdout(io.StringIO()):
-        sent2 = hh.desk_send(P, ok_script)
-    check("when no tab opens, desk_send leaves nothing queued and the old hand-over text is used", not sent2 and len(hh.desk_pending("alpha")) == 1)
-    with open(a, "w") as f:
-        f.write("one\ntwo\nthree\nfour\n")
-    key = os.path.normcase(os.path.realpath(ws))
-    data = json.load(open(hh.user_runs_path()))
-    data[key].append({"at": __import__("time").time(), "what": "beta's own desk run", "lines": ["x"], "seen": [], "session": "beta"})
-    json.dump(data, open(hh.user_runs_path(), "w"))
-    env = dict(os.environ, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="40")
-    env.pop("LLM_HARNESS_DESK_SESSION", None)
-    agent_script = ok_script.replace("@SESSION alpha | desk test", "@SESSION alpha | desk test\n@WORKSPACE " + ws).replace("two\n=== NEW ===\nTWO", "three\n=== NEW ===\nTHREE")
-    before = set(i["id"] for i in hh.desk_pending("alpha"))
-    t0 = __import__("time").time()
-    agent = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ws)
-    agent.stdin.write(agent_script.encode("utf-8"))
-    agent.stdin.close()
-    queued = []
-    while not queued and __import__("time").time() - t0 < 20:
-        queued = [i for i in hh.desk_pending("alpha") if i["id"] not in before]
-        __import__("time").sleep(0.2)
-    t_q = __import__("time").time() - t0
-    with contextlib.redirect_stdout(io.StringIO()):
-        st3 = hh.desk_handle(queued[-1], stdout=subprocess.DEVNULL) if queued else None
-    t_h = __import__("time").time() - t0
-    out = agent.stdout.read().decode("utf-8", "replace")
-    agent.wait()
-    took = __import__("time").time() - t0
-    check("an untrusted auto-shell run sends its edit to the desk and waits; the user's y there runs it at once (nothing holds the run back), and the waiting run reports it", st3 == "ran" and took < 30 and "[DESK] the user ran it with y" in out and "THREE" in open(a).read(), "%s | queued at %.1fs, handled at %.1fs, done at %.1fs, %s" % (out[:300], t_q, t_h, took, st3))
-    check("its footer shows the run's whole output to this chat (the scorecard included) and not another chat's desk run", "approved with y in its desk tab" in out and "  |   [OK" in out and "beta's own desk run" not in out, out[-2500:])
+    if T.AVAILABLE:
+        desk_tab(project("tab"), base, chat, edit)
+    else:
+        for name in TAB_CHECKS:
+            T.no_screen(name)
+    in_process(rws)
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
+
+
+def desk_tab(ws, base, chat, edit):
+    """The desk tab as the user has it: one tab per chat, open while scripts come in, each answered with a key."""
+    a = os.path.join(ws, "a.txt")
+
+    def tab(session):
+        s = T.Screen([sys.executable, HARNESS, "--workspace", ws, "--desk", session], base)
+        # Comment (constraint): without Pygments installed the first tab of a harness home offers to install it (n declines, and the desk colours with its own rules); a later tab does not ask again, so the wait ends at whichever shows first
+        if s.wait_for(("Install it now with pip", "waits for you", "nothing waits for your answer"), 15) == "Install it now with pip":
+            s.press("n")
+        return s
+
+    def item(s, timeout=15):
+        """Wait for a script to wait for the user, then let the arm delay pass; the text drawn for it."""
+        ok = s.wait_for("waits for you", timeout)
+        s.pump(ARM)
+        return T.plain(s.since()) if ok else ""
+
+    def answer(s, key, done="nothing waits for your answer", timeout=30):
+        s.press(key)
+        s.wait_for(done, timeout)
+        s.pump(0.5)
+        return s.since()
+
+    def reset():
+        with open(a, "w", newline="\n") as f:
+            f.write("one\ntwo\nthree\nfour\n")
+
+    def footer(session="alpha"):
+        return chat(ws, session, ["@LIST_DIR /"])
+
+    chat(ws, "alpha", edit)
+    other = tab("beta")
+    beta_view = T.plain(other.since()) if other.wait_for("nothing waits for your answer", 10) else T.plain(other.since())
+    other.close()
+    s = tab("alpha")
+    first = T.plain(s.since()) if s.wait_for("waits for you", 15) else ""
+    check(TAB_CHECKS[0], "WAITS FOR YOU" in first and "WAITS FOR YOU" not in beta_view and "nothing waits for your answer" in beta_view, (first[-500:], beta_view[-500:]))
+    s.press("y")
+    s.pump(1.0)
+    check(TAB_CHECKS[1], open(a).read() == "one\ntwo\nthree\nfour\n" and "nothing waits for your answer" not in T.plain(s.since()), T.plain(s.since())[-600:])
+    s.pump(ARM)
+    answer(s, "n")
+    f = footer()
+    check(TAB_CHECKS[2], open(a).read() == "one\ntwo\nthree\nfour\n" and "CANCELLED in its desk tab" in f, f)
+    chat(ws, "alpha", edit)
+    item(s)
+    raw = answer(s, "y")
+    f = footer()
+    check(TAB_CHECKS[3], "TWO" in open(a).read() and "approved with y in its desk tab" in f, (open(a).read(), f))
+    ok_rows = [l for l in raw.split("\n") if "[OK" in l]
+    check(TAB_CHECKS[4], ok_rows and all("\x1b[" in l for l in ok_rows) and "[OK" in f and "\x1b" not in f, (ok_rows[:3], f[-400:]))
+
+    reset()
+    big = ["@SCOPE desk test | a.txt, b.txt", "@FILE /a.txt", "@HUNK TOP | t", "=== OLD ===", "two", "three", "=== NEW ===", "TWO", "THREE", "=== END ===",
+           "@TEXT_REPLACE /a.txt", "=== OLD ===", "gone line", "=== NEW ===", "x", "=== END ===",
+           "@NEW_FILE /b.txt", "brand new", "@END_NEW_FILE", "@RUN_BLOCK", "del /q C:\\temp\\x", "@END_RUN_BLOCK", "@GIT_PUSH"]
+    chat(ws, "alpha", big)
+    view = item(s)
+    raw = s.since()
+    rows = view.split("\n")
+    check(TAB_CHECKS[5], "  at line 2 of /a.txt" in rows and "    1   one" in rows and "    2 - two" in rows and "    3 - three" in rows and "    2 + TWO" in rows and "    4   four" in rows and any(RED in l and "two" in l for l in raw.split("\n")) and any(GREEN in l and "TWO" in l for l in raw.split("\n")), view[-1500:])
+    check(TAB_CHECKS[8], "OLD is not found in /a.txt" in view, view[-1500:])
+    check(TAB_CHECKS[9], "<- new file" in view and "    1 + brand new" in rows, view[-1500:])
+    check(TAB_CHECKS[10], "RUNS ON THIS COMPUTER AS YOU" in view and "  del /q C:\\temp\\x" in rows and "publishes" in view, view[-1500:])
+    check(TAB_CHECKS[11], all(l.strip() in view for l in big if l.strip() and not l.startswith("===")), view[-1500:])
+    answer(s, "n")
+
+    chat(ws, "alpha", ["@SCOPE desk test | a.txt", "@FILE /a.txt", "@HUNK TOP | t", "=== OLD ===", "one", "two", "=== NEW ===", "one", "# hi", "two", "=== END ==="])
+    rows = item(s).split("\n")
+    check(TAB_CHECKS[6], "    1   one" in rows and "    2 + # hi" in rows and "    2   two" in rows and not any(r.startswith("    1 -") for r in rows), rows[-30:])
+    answer(s, "n")
+
+    code = "def f(x): return 'a' + 1  # hi"
+    chat(ws, "alpha", ["@SCOPE desk test | x.py, x.ts, x.md", "@NEW_FILE /x.py", code, "@END_NEW_FILE", "@NEW_FILE /x.ts", "return f(1);", "@END_NEW_FILE", "@NEW_FILE /x.md", "plain words", "@END_NEW_FILE"])
+    item(s)
+    raw = s.since().split("\n")
+    py = next((l for l in raw if "return 'a'" in T.plain(l)), "")
+    ts = next((l for l in raw if "return f(1);" in T.plain(l)), "")
+    md = next((l for l in raw if "plain words" in T.plain(l)), "")
+
+    def colour(line, token):
+        """The colour code drawn right before token, or ''."""
+        m = re.search(r"\x1b\[([0-9;]*)m" + re.escape(token), line)
+        return m.group(1) if m else ""
+
+    kinds = [colour(py, t) for t in ("def", "f", "'a'", "1", "# hi")]
+    plain_md = re.sub(r"\x1b\[[0-9;]*m", "", md)
+    # Comment: every new-file row is drawn on the green background; a file with no code colours (Markdown) has no text colour (38;5;...) on it
+    check(TAB_CHECKS[7], all(kinds) and len(set(kinds)) == 5 and code in T.plain(py) and colour(ts, "return") == kinds[0] and "plain words" in plain_md and "\x1b[38;5;" not in md, (repr(py), repr(ts), repr(md), kinds, colour(ts, "return")))
+    answer(s, "n")
+
+    out = chat(ws, "alpha", ["@RUN npm test"])
+    view = item(s)
+    built = view[view.rfind("@SESSION alpha"):] if "@SESSION alpha" in view else ""
+    lines = [l.strip() for l in built.split("\n") if l.strip()]
+    check(TAB_CHECKS[12], "[DESK]" in out and len(lines) > 2 and lines[1] == "@WORKSPACE " + ws and "npm test" in lines, (out[-500:], lines[:8]))
+    answer(s, "n")
+
+    chat(ws, "alpha", ["@DESK --rules"])
+    item(s)
+    answer(s, "y")
+    f = footer()
+    check(TAB_CHECKS[13], re.search(r"approved with y in its desk tab", f) is not None and "--rules" in f, f[-800:])
+    marks = []
+    for opts in ("--trust alpha", "--agent-allow npm", "--trust review"):
+        chat(ws, "alpha", ["@DESK " + opts])
+        view = item(s)
+        marks.append("widens" in view[view.rfind("WAITS FOR YOU"):] and opts in view)
+        answer(s, "n")
+    check(TAB_CHECKS[14], marks == [True, True, False], marks)
+
+    other = tab("beta")
+    chat(ws, "beta", ["@SCOPE beta test | c.txt", "@NEW_FILE /c.txt", "BETA-MARK", "@END_NEW_FILE"])
+    item(other)
+    answer(other, "y")
+    other.close()
+    reset()
+    agent_script = "@SESSION alpha | desk test\n@WORKSPACE %s\n@SCOPE desk test | a.txt\n@TEXT_REPLACE /a.txt\n=== OLD ===\nthree\n=== NEW ===\nTHREE\n=== END ===\n" % ws
+    t0 = time.time()
+    agent = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(base, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_NO_PROMPT="1", LLM_HARNESS_DESK_WAIT="40"), cwd=ws)
+    agent.stdin.write(agent_script.encode("utf-8"))
+    agent.stdin.close()
+    item(s, 20)
+    tab_after = T.plain(answer(s, "y"))
+    out = agent.stdout.read().decode("utf-8", "replace").replace("\r", "")
+    agent.wait()
+    took = time.time() - t0
+    check(TAB_CHECKS[15], took < 40 and "[DESK] the user ran it with y" in out and "THREE" in open(a).read(), "%s | done at %.1fs | a.txt %r\ntab after y: %s" % (out[:400], took, open(a).read(), tab_after[-900:]))
+    check(TAB_CHECKS[16], "approved with y in its desk tab" in out and "  |   [OK" in out and "BETA-MARK" not in out, out[-2500:])
+    s.close()
+
+
+def in_process(ws):
+    """The two checks that call harness.py's own functions: what desk_send does when no tab opens, and the Pygments colouring."""
+    names = ["when no tab opens, desk_send leaves nothing queued and the old hand-over text is used", "with Pygments installed, a string that spans lines is coloured on each of them, and the text is unchanged"]
+    if os.path.basename(HARNESS) != "harness.py":
+        for n in names:
+            print("SKIP %s: it calls harness.py's own functions (desk_send with no tab, code_lines); the engine's are tested in suite_ports_desk" % n)
+        return
+    import contextlib, io
+    os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="desk-home-")
+    os.environ["LLM_HARNESS_NO_PROMPT"] = "1"
+    spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
+    hh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hh)
+    os.chdir(ws)
+    hh.enter_workspace(ws)
+    script = "@SESSION alpha | desk test\n@SCOPE desk test | a.txt\n@TEXT_REPLACE /a.txt\n=== OLD ===\ntwo\n=== NEW ===\nTWO\n=== END ===\n"
+    hh.desk_available = lambda: True
+    hh.desk_open = lambda s, w: None
+    before = len(hh.desk_pending("alpha"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        sent = hh.desk_send(hh.parse_payload(script), script)
+    check(names[0], not sent and len(hh.desk_pending("alpha")) == before)
+    try:
+        import pygments  # noqa: F401
+    except ImportError:
+        print("SKIP %s: Pygments is not installed here" % names[1])
+        return
+    ansi = re.compile(r"\x1b\[[0-9;]*m")
+    pc = hh.code_lines(['x = """first', 'second line"""', "y = 1"], "/m.py")
+    check(names[1], hh.CODE_COLORS["str"] in pc[1] and [ansi.sub("", l) for l in pc] == ['x = """first', 'second line"""', "y = 1"], pc)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+import time
 
 # Comment (decision): TTY_ANSWER_OFF=1 takes the path a system without a pseudo-terminal takes (Windows), so the Linux sandbox can prove the checks that still run there
 AVAILABLE = os.name != "nt" and not os.environ.get("TTY_ANSWER_OFF")
@@ -95,3 +96,80 @@ def typed(answered, name):
     print("SKIP %s: it rests on an answer typed at the terminal, which needs a POSIX pseudo-terminal (the run itself still went ahead, approved as from the desk)" % name)
     SKIPPED.append(name)
     return False
+
+
+def plain(text):
+    """Screen text as a person reads it: colours and cursor moves gone, each carriage return a line break."""
+    return ANSI.sub("", text).replace("\r", "\n")
+
+
+def no_screen(name):
+    """Prints a visible SKIP for a check that reads or types into a key-driven view (such as the desk tab), which needs a POSIX pseudo-terminal, and keeps the name in SKIPPED."""
+    print("SKIP %s: it reads a key-driven view at a terminal, which needs a POSIX pseudo-terminal" % name)
+    SKIPPED.append(name)
+
+
+class Screen:
+    """A program held open at a pseudo-terminal and used as a person uses it: its screen read as it draws, keys typed one at a time (a key-driven view such as the desk tab). POSIX only."""
+
+    def __init__(self, cmd, env, cols=140, rows=50):
+        import fcntl
+        import pty
+        import struct
+        import termios
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+        def own_terminal():
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        self.proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=dict(terminal_env(env), TERM="xterm-256color"), start_new_session=True, preexec_fn=own_terminal)
+        os.close(slave)
+        self.raw, self.mark = "", 0
+
+    def pump(self, seconds):
+        import select
+        end = time.time() + seconds
+        while time.time() < end:
+            if select.select([self.master], [], [], 0.05)[0]:
+                try:
+                    chunk = os.read(self.master, 65536)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                self.raw += chunk.decode("utf-8", "replace")
+
+    def since(self):
+        """What the program drew since the last key, with its colours."""
+        return self.raw[self.mark:]
+
+    def wait_for(self, text, timeout=15):
+        """Read until text (or any of a tuple of texts) shows in what was drawn since the last key; the text that showed, or '' when none did."""
+        texts = (text,) if isinstance(text, str) else tuple(text)
+        end = time.time() + timeout
+        while True:
+            drawn = plain(self.since())
+            hit = next((t for t in texts if t in drawn), "")
+            if hit or time.time() >= end:
+                return hit
+            if self.proc.poll() is not None:
+                self.pump(0.3)
+                drawn = plain(self.since())
+                return next((t for t in texts if t in drawn), "")
+            self.pump(0.1)
+
+    def press(self, keys):
+        self.mark = len(self.raw)
+        os.write(self.master, keys.encode("utf-8"))
+
+    def close(self):
+        if self.proc.poll() is None:
+            try:
+                self.press("q")
+                self.proc.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                self.proc.kill()
+                self.proc.wait()
+        os.close(self.master)
+        return self.proc.returncode
