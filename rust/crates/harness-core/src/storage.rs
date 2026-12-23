@@ -219,7 +219,8 @@ mod tests {
         assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/llm_harness"), main.join(".git/llm_harness")));
         assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/llm_harness"));
         assert_eq!(shared_state_dir(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git").canonicalize().unwrap());
-        assert_eq!((own_state_dir(&plain), shared_state_dir(&plain)), (plain.join(OLD_DIR), plain.join(OLD_DIR)));
+        let mem = plain.join(project_dir_name(&plain));
+        assert_eq!((own_state_dir(&plain), shared_state_dir(&plain)), (mem.clone(), mem));
         let _ = fs::remove_dir_all(&r);
     }
 
