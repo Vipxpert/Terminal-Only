@@ -34,46 +34,6 @@ pub struct RunCaptured {
     pub output: String,
 }
 
-/// True when `cmd` is a dependency fetch/install command that requires network access inside the sandbox.
-pub fn is_dependency_fetch_cmd(cmd: &str) -> bool {
-    let t = cmd.trim().to_ascii_lowercase();
-    [
-        "cargo fetch",
-        "npm ci",
-        "npm install",
-        "pnpm install",
-        "pip install",
-        "go mod download",
-        "dotnet restore",
-        "bundle install",
-        "composer install",
-        "flutter pub get",
-    ]
-    .iter()
-    .any(|p| t.starts_with(p))
-}
-
-/// Execute `cmd` inside the configured Docker sandbox image (workspace mounted at `/work`,
-/// `.git` read-only, no network except dependency fetch commands) with hard timeout cleanup.
-pub fn run_in_docker_sandbox(
-    image: &str,
-    cmd: &str,
-    cwd: &Path,
-    timeout: Duration,
-) -> Result<RunCaptured, String> {
-    let mut c = Command::new("docker");
-    c.args(["run", "--rm", "-w", "/work"]);
-    if !is_dependency_fetch_cmd(cmd) {
-        c.args(["--network", "none"]);
-    }
-    c.arg("-v").arg(format!("{}:/work", cwd.display()));
-    let git_dir = cwd.join(".git");
-    if git_dir.is_dir() {
-        c.arg("-v").arg(format!("{}:/work/.git:ro", git_dir.display()));
-    }
-    c.arg(image).args(["sh", "-lc", cmd]);
-    run_command_capture_with_timeout(c, cwd, timeout)
-}
 
 // Comment (constraint): passing a long or multi-line @RUN_BLOCK directly on PowerShell's -Command line hits Windows WinError 206 and mangles quotes; writing it to a temp script file lifts the limit and removes it on exit/timeout via TempScriptGuard
 /// Execute a multi-line or long shell block from a temporary script file (`.ps1` on Windows,
@@ -240,63 +200,6 @@ pub fn kill_process_tree(pid: u32) -> Result<(), String> {
     }
 }
 
-/// Run a shell command with a hard timeout; on timeout, terminate its entire process tree.
-pub fn run_shell_with_timeout(
-    cmd_str: &str,
-    cwd: &Path,
-    timeout: Duration,
-) -> Result<RunOutcome, String> {
-    let mut cmd = if cfg!(windows) {
-        let mut c = Command::new("cmd");
-        c.args(["/C", cmd_str]);
-        c
-    } else {
-        let mut c = Command::new("sh");
-        c.args(["-c", cmd_str]);
-        c
-    };
-    cmd.current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Start in its own process group so `kill -KILL -pid` reaps all descendants.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc_setpgid_fallback() != 0 {
-                    // non-fatal; direct kill fallback still runs
-                }
-                Ok(())
-            });
-        }
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn command: {e}"))?;
-    let pid = child.id();
-    let deadline = Instant::now() + timeout;
-
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(RunOutcome::Exited(status.code().unwrap_or(1))),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = kill_process_tree(pid);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ok(RunOutcome::TimedOutKilled);
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
-            Err(e) => return Err(format!("try_wait failed: {e}")),
-        }
-    }
-}
-
 #[cfg(unix)]
 fn libc_setpgid_fallback() -> i32 {
     extern "C" {
@@ -309,26 +212,6 @@ fn libc_setpgid_fallback() -> i32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn normal_exit_and_timeout_process_tree_kill() {
-        let cwd = std::env::temp_dir();
-        let ok = run_shell_with_timeout("exit 0", &cwd, Duration::from_secs(3)).unwrap();
-        assert_eq!(ok, RunOutcome::Exited(0));
-
-        let blocking = if cfg!(windows) {
-            "ping -n 30 127.0.0.1 >nul"
-        } else {
-            "sleep 30 & wait"
-        };
-        let started = Instant::now();
-        let killed = run_shell_with_timeout(blocking, &cwd, Duration::from_millis(200)).unwrap();
-        assert_eq!(killed, RunOutcome::TimedOutKilled);
-        assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "process-tree kill took too long: {:?}",
-            started.elapsed()
-        );
-    }
 
     #[test]
     fn captures_output_and_kills_timed_out_child_tree() {

@@ -1,5 +1,5 @@
 // /llm_harness/rust/crates/harness-rules/src/kb.rs
-//! Shared `knowledge/*.txt` parser, strict validator, and keyword/tag search (`@KB`).
+//! Shared `knowledge/*.txt` parser and keyword/tag search, for the web page and the menu.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,17 +13,6 @@ pub struct KbEntry {
     pub fields: BTreeMap<String, String>,
 }
 
-const REQUIRED_FIELDS: &[&str] = &[
-    "tags",
-    "symptom",
-    "trap",
-    "fix",
-    "observed",
-    "variables",
-    "verified",
-];
-
-const CONFIDENCE_TAGS: &[&str] = &["high-confidence", "medium-confidence", "low-confidence"];
 
 /// Parse entries from a single `knowledge/<tech>.txt` file.
 pub fn parse_kb_file(technology: &str, text: &str) -> Vec<KbEntry> {
@@ -84,34 +73,6 @@ pub fn parse_kb_file(technology: &str, text: &str) -> Vec<KbEntry> {
     entries
 }
 
-/// Validate a `KbEntry` against the harness's strict KB schema.
-pub fn validate_kb_entry(entry: &KbEntry) -> Result<(), Vec<String>> {
-    let mut errs = Vec::new();
-    if entry.id.is_empty() || entry.id.contains(' ') {
-        errs.push(format!("invalid KB id '{}'", entry.id));
-    }
-    for req in REQUIRED_FIELDS {
-        match entry.fields.get(*req) {
-            Some(v) if !v.trim().is_empty() => {}
-            _ => errs.push(format!("{}: missing required field '{req}'", entry.id)),
-        }
-    }
-    if !entry
-        .tags
-        .iter()
-        .any(|t| CONFIDENCE_TAGS.contains(&t.as_str()))
-    {
-        errs.push(format!(
-            "{}: tags must include one confidence tag (high-confidence, medium-confidence, or low-confidence)",
-            entry.id
-        ));
-    }
-    if errs.is_empty() {
-        Ok(())
-    } else {
-        Err(errs)
-    }
-}
 
 /// Load all `knowledge/*.txt` entries from `kb_dir` and search by id, technology, tag, or body substring.
 pub fn search_kb(kb_dir: &Path, query: &str) -> Result<Vec<KbEntry>, String> {
@@ -163,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_validates_and_searches_kb_entries() {
+    fn parses_kb_entries() {
         let raw = "\
 ## ssh-test-entry
 tags: ssh, windows, high-confidence
@@ -176,10 +137,8 @@ verified: repro passed
 ";
         let items = parse_kb_file("ssh", raw);
         assert_eq!(items.len(), 1);
-        assert!(validate_kb_entry(&items[0]).is_ok());
-
-        let mut bad = items[0].clone();
-        bad.tags = vec!["ssh".to_string()];
-        assert!(validate_kb_entry(&bad).is_err());
+        assert_eq!(items[0].id, "ssh-test-entry");
+        assert!(items[0].tags.iter().any(|t| t == "high-confidence"));
+        assert_eq!(items[0].fields["symptom"].trim(), "sqlite3 command not found");
     }
 }

@@ -125,7 +125,7 @@ _Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me a
 
 ## Native Rust CLI, Web UI & Recent Architecture (v3.21)
 
-Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (7 pure-Rust crates: `harness-core`, `harness-fs`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`, **345 passing Rust unit & conformance tests** via `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
+Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (6 pure-Rust crates: `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
 
 - **Interactive launcher & browser Web UI (`run.cmd` / `run.sh`)**:
   - Running `run.cmd` (Windows) or `run.sh` (Linux/macOS) opens one arrow-key menu (`llm_harness --menu`): Up/Down moves the pointer and the description below follows it, Enter opens, Esc goes back, q quits; over a pipe the same options come as a numbered list. The menu and the web page draw on one action list (`harness-desk/src/actions.rs`), where each action says whether the terminal and the web page have it, or why not (`--install-only` is guarded so updates never launch a menu or server).
@@ -417,7 +417,7 @@ The safety model (edits and undo, git, the paste loop and several chats, commits
 
 ## Repository layout
 
-- `rust/`: the 7-crate Rust workspace (`harness-core`, `harness-fs`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) — primary runtime with 345 passing unit & conformance tests (`cargo test --manifest-path rust/Cargo.toml`).
+- `rust/`: the 6-crate Rust workspace (`harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) — primary runtime; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`.
 - `harness.py` / `harness_launcher.py`: frozen Python reference implementation (`LLM_HARNESS_NATIVE=off` fallback only).
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`; `knowledge/tags.list` holds the official stack, area and workflow tags, each with the other spellings it understands (the plan for the library, Agent Skills included, is `docs/plan-library.md`).

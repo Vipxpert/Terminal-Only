@@ -2261,65 +2261,6 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     Ok(prop)
 }
 
-/// Parse one `@TEAM propose` member line:
-/// `new <name> | <role> | <host> | <aim> [| <file1, file2>]` or
-/// `reuse <session> | <role> | <host> | <aim> [| <file1, file2>]`.
-pub fn parse_team_member_line(line: &str) -> Result<TeamMember, String> {
-    let parts: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
-    if parts.is_empty() || parts[0].is_empty() {
-        return Err("empty team member line".to_string());
-    }
-    let mut head = parts[0].split_whitespace();
-    let first = head.next().unwrap_or("");
-    let (mode, name) = if first.eq_ignore_ascii_case("new") || first.eq_ignore_ascii_case("reuse") {
-        let rest: Vec<&str> = head.collect();
-        let nm = rest.join("-");
-        if nm.is_empty() {
-            return Err(format!("missing session name in team member line: {line}"));
-        }
-        (first.to_ascii_lowercase(), nm)
-    } else {
-        ("new".to_string(), parts[0].to_string())
-    };
-    let role = parts
-        .get(1)
-        .filter(|s| !s.is_empty())
-        .copied()
-        .unwrap_or("worker")
-        .to_string();
-    let host = parts
-        .get(2)
-        .filter(|s| !s.is_empty())
-        .copied()
-        .unwrap_or("claude-code")
-        .to_string();
-    let aim = parts.get(3).copied().unwrap_or("").to_string();
-    let files: Vec<String> = parts
-        .get(4)
-        .map(|s| {
-            s.split(',')
-                .map(|p| p.trim().to_string())
-                .filter(|p| !p.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let reuse_session = if mode == "reuse" {
-        Some(name.clone())
-    } else {
-        None
-    };
-    Ok(TeamMember {
-        name,
-        role,
-        aim,
-        files,
-        host,
-        mode,
-        reuse_session,
-        extra: Default::default(),
-    })
-}
-
 /// Render a plain-text preview of `.git/llm_harness/team.json` and currently reusable
 /// sessions for terminal / manual-chat confirmation (`N031`).
 pub fn format_team_preview(workspace: &Path) -> String {

@@ -224,120 +224,9 @@ pub fn clear_review_items(workspace: &Path, approved: bool) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeskWaitOutcome {
-    Completed,
-    /// Timed out waiting inline; caller should auto-arm a background `@WAIT_MSG inbox` wakeup.
-    TimedOutArmWakeup,
-}
-
-/// Check whether `item_id` has been consumed by the desk tab; if still pending after timeout,
-/// returns `TimedOutArmWakeup` so the chat automatically arms a background completion listener.
-pub fn check_wait_outcome(workspace: &Path, item_id: &str) -> DeskWaitOutcome {
-    let pending = list_pending(workspace);
-    if pending.iter().any(|i| i.id == item_id) {
-        DeskWaitOutcome::TimedOutArmWakeup
-    } else {
-        DeskWaitOutcome::Completed
-    }
-}
-
-/// Decide whether a recorded user terminal/desk run should wake `session`'s `@WAIT_MSG inbox`.
-/// Fixes the legacy Python bug where `--trust review` (recorded without `--trust <me>`) never woke the listener.
-pub fn inbox_should_wake(me: &str, run_session: Option<&str>, run_label: &str) -> bool {
-    if let Some(s) = run_session {
-        if s == me {
-            return true;
-        }
-    }
-    let trust_me = format!("--trust {me}");
-    let role_me = format!("--session-role {me}");
-    run_label.contains(&trust_me)
-        || run_label.contains("--trust review")
-        || run_label.contains(&role_me)
-        || run_label.contains("--grant")
-        || run_label.contains("--release")
-        || run_label.contains("--unbrake")
-}
-
-/// Poll `.git/llm_harness/desk_done.jsonl` for up to `timeout` waiting for a new completed
-/// desk/user run that satisfies `inbox_should_wake(session, ...)` (such as `--trust review`).
-pub fn wait_for_inbox(
-    workspace: &Path,
-    session: &str,
-    timeout: std::time::Duration,
-) -> Option<String> {
-    let done_path = shared_state_dir(workspace).join("desk_done.jsonl");
-    let baseline = fs::read_to_string(&done_path)
-        .map(|s| s.lines().count())
-        .unwrap_or(0);
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        if let Ok(raw) = fs::read_to_string(&done_path) {
-            for line in raw.lines().skip(baseline) {
-                let t = line.trim();
-                if t.is_empty() {
-                    continue;
-                }
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
-                    let r_sess = v.get("session").and_then(|x| x.as_str());
-                    let label = v
-                        .get("label")
-                        .or_else(|| v.get("command"))
-                        .and_then(|x| x.as_str())
-                        .unwrap_or(t);
-                    if inbox_should_wake(session, r_sess, label) {
-                        return Some(label.to_string());
-                    }
-                } else if inbox_should_wake(session, None, t) {
-                    return Some(t.to_string());
-                }
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(80));
-    }
-}
-
-/// Best-effort trigger for a Windows Terminal desk watcher tab when an auto-shell chat
-/// queues a desk item. No-op in headless/non-Windows environments or when `LLM_HARNESS_NO_DESK_SPAWN=1`.
-pub fn try_launch_desk_tab(workspace: &Path, session: &str) -> bool {
-    if std::env::var("LLM_HARNESS_NO_DESK_SPAWN").ok().as_deref() == Some("1") {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "llm_harness".to_string());
-        let title = format!("chat {session}");
-        let ws = workspace.display().to_string();
-        return std::process::Command::new("wt.exe")
-            .args([
-                "-w",
-                "llm_harness",
-                "nt",
-                "--title",
-                &title,
-                &exe,
-                "--workspace",
-                &ws,
-                "--desk-watch",
-            ])
-            .spawn()
-            .is_ok();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (workspace, session);
-        false
-    }
-}
 
 /// Append a completed desk/user action to `.git/llm_harness/desk_done.jsonl` so any
-/// `@WAIT_MSG inbox` listener wakes up immediately via `inbox_should_wake()`.
+/// `@WAIT_MSG inbox` listener wakes up.
 pub fn append_desk_done(
     workspace: &Path,
     session: Option<&str>,
@@ -499,37 +388,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn inbox_wakes_on_trust_review_and_session_runs() {
-        assert!(inbox_should_wake("rust-infra", None, "the chat's script (--trust review), answered with p"));
-        assert!(inbox_should_wake("rust-infra", None, "--trust rust-infra --sandbox rust:1"));
-        assert!(inbox_should_wake("rust-infra", Some("rust-infra"), "manual script"));
-        assert!(!inbox_should_wake("rust-infra", Some("other"), "manual script"));
-    }
-
-    #[test]
-    fn wait_for_inbox_wakes_immediately_on_trust_review_completion() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("lh_inbox_wake_{nanos}"));
-        let done_dir = dir.join(".git").join("llm_harness");
-        fs::create_dir_all(&done_dir).unwrap();
-        let done_file = done_dir.join("desk_done.jsonl");
-        fs::write(&done_file, "").unwrap();
-
-        let writer_path = done_file.clone();
-        let handle = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            let line = "{\"session\":null,\"label\":\"--trust review answered with p\"}\n";
-            let _ = fs::write(&writer_path, line);
-        });
-
-        let started = std::time::Instant::now();
-        let woke = wait_for_inbox(&dir, "rust-infra", std::time::Duration::from_secs(3));
-        handle.join().unwrap();
-        assert_eq!(woke.as_deref(), Some("--trust review answered with p"));
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        let _ = fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn desk_watcher_approves_item_clears_queue_and_records_done() {

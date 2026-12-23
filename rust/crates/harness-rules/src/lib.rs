@@ -1,9 +1,6 @@
 // /llm_harness/rust/crates/harness-rules/src/lib.rs
-//! Rules, notes, shared knowledge base, layered-rule state machine, and verdicts (M2b).
+//! Contracts, notes and the shared knowledge base, as the web page and the menu read them.
 
 pub mod contracts;
-pub mod footer;
 pub mod kb;
-pub mod layered;
 pub mod notes;
-pub mod verdicts;
