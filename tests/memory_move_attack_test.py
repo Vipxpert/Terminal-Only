@@ -1,6 +1,6 @@
 # /llm_harness/tests/memory_move_attack_test.py
 """Memory-folder move attacks: the engine itself, run on real git projects, moves .llm_harness to .terminal-only. A tracked folder is moved and committed alone, leaving the user's other changes; a move whose commit git refuses is finished by a later run; a worktree moves on its own branch and leaves its main checkout alone; a folder an older install makes again after the move is left beside the new one and stays ignored; runs at the same moment move it once, with one new line per old ignore line; a folder that cannot be renamed changes nothing."""
-import os, shutil, stat, subprocess, sys, tempfile
+import os, shutil, signal, stat, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -8,6 +8,9 @@ COUNT = [0]
 OLD, NEW = ".llm_harness", ".terminal-only"
 GIT_JSON = '{"version": 1, "work_mode": "solo"}\n'
 NOTES = "<!-- llm_harness_notes_next_id: 2 -->\n- [N001] a note from before the move\n"
+# Comment (decision): the race once failed in 2 of 4 rounds, so 4 rounds can pass by luck; MOVE_ATTACK_ROUNDS raises them for a retest
+ROUNDS = int(os.environ.get("MOVE_ATTACK_ROUNDS") or 4)
+LOCK_NOGIT = NEW + ".move.lock"
 
 
 def check(name, ok, out=""):
@@ -32,8 +35,8 @@ def cut(raw):
     return raw.decode("utf-8", "replace").replace("\r", "").split("=== L1 CONTRACT")[0]
 
 
-def run(ws, home, session="a", lines=("@LIST_DIR /",), pre=()):
-    p = subprocess.run(list(pre) + [sys.executable, HARNESS], input=script(ws, session, lines), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, env=env_for(home))
+def run(ws, home, session="a", lines=("@LIST_DIR /",), pre=(), harness=None):
+    p = subprocess.run(list(pre) + [sys.executable, harness or HARNESS], input=script(ws, session, lines), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, env=env_for(home))
     return p.returncode, cut(p.stdout)
 
 
@@ -123,7 +126,7 @@ def older_install(base, home):
     check("with both folders the engine moves neither and says to merge them", "both %s and %s hold this project's memory" % (NEW, OLD) in out and os.path.isfile(os.path.join(ws, NEW, "git.json")) and os.path.isfile(os.path.join(ws, OLD, "notes.md")), out)
 
 
-def together(base, homes, tag, rounds=4):
+def together(base, homes, tag, rounds=ROUNDS):
     bad = []
     for i in range(rounds):
         ws = repo(base, "%s%d" % (tag, i), tracked=False)
@@ -138,6 +141,51 @@ def together(base, homes, tag, rounds=4):
         if gi != OLD + "/*\n" + NEW + "/*\n" or not os.path.isfile(os.path.join(ws, NEW, "git.json")) or os.path.exists(os.path.join(ws, OLD)):
             bad.append("round %d: .gitignore %r, new %s, old %s | %s" % (i, gi, os.path.isdir(os.path.join(ws, NEW)), os.path.isdir(os.path.join(ws, OLD)), " || ".join(l for o in outs for l in o.splitlines() if "MEMORY FOLDER" in l)))
     return bad
+
+
+def plain(base, tag):
+    """A project without git whose memory folder still has the old name."""
+    ws = os.path.join(base, tag)
+    put(os.path.join(ws, OLD, "git.json"), GIT_JSON)
+    put(os.path.join(ws, OLD, "notes.md"), NOTES)
+    put(os.path.join(ws, "app.txt"), "app\n")
+    return ws
+
+
+def killed_run(base, home):
+    ws = repo(base, "killed")
+    started = os.path.join(ws, ".git", "hook-started")
+    hook = os.path.join(ws, ".git", "hooks", "pre-commit")
+    put(hook, "#!/bin/sh\ntouch '%s'\nsleep 120\nexit 1\n" % started)
+    os.chmod(hook, 0o755)
+    p = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env_for(home), start_new_session=True)
+    p.stdin.write(script(ws, "a", ["@LIST_DIR /"]))
+    p.stdin.close()
+    deadline = time.time() + 120
+    while not os.path.exists(started) and p.poll() is None and time.time() < deadline:
+        time.sleep(0.2)
+    held = os.path.exists(started)
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    os.remove(hook)
+    # Comment (constraint): git took its own index.lock before the hook ran, and a killed commit leaves it; git names it and the user removes it, which is not what this case tests: the harness's move lock must not be what blocks
+    index_lock = os.path.join(ws, ".git", "index.lock")
+    if os.path.exists(index_lock):
+        os.remove(index_lock)
+    t0 = time.time()
+    rc, out = run(ws, home)
+    took = time.time() - t0
+    check("a run killed while it held the move lock (inside its commit) does not block the next run, which finishes the move", held and not deleted_old(ws) and os.path.isfile(os.path.join(ws, NEW, "git.json")) and "was not moved" not in out, "hook reached: %s, next run %.1fs\n%s\n%s" % (held, took, "\n".join(deleted_old(ws)), out))
+
+
+def lock_files(base, home):
+    ws = plain(base, "nogitlock")
+    rc, out = run(ws, home)
+    check("without git the move happens and leaves no %s in the project" % LOCK_NOGIT, os.path.isfile(os.path.join(ws, NEW, "git.json")) and not os.path.exists(os.path.join(ws, OLD)) and not os.path.exists(os.path.join(ws, LOCK_NOGIT)), "%s\nproject now holds: %s" % (out, sorted(os.listdir(ws))))
+    ws = repo(base, "gitlock")
+    run(ws, home)
+    named = git(ws, "ls-files")[1] + "\n" + git(ws, "show", "--name-only", "--format=", ":/move the project memory folder")[1] + "\n" + git(ws, "status", "--porcelain", "--untracked-files=all")[1]
+    check("in git the move lock is neither committed nor left as an untracked file", "move.lock" not in named and not os.path.exists(os.path.join(ws, LOCK_NOGIT)), named)
 
 
 def cannot_rename(base, home):
@@ -167,8 +215,16 @@ def cannot_rename(base, home):
     os.chmod(base, 0o755)
     # Comment (workaround): Linux has no open-file lock on a rename; a parent folder that cannot be written is the nearest failure of the rename itself, after .gitignore was already written
     os.chmod(ws, 0o555)
+    harness = None
+    if pre:
+        # Comment (constraint): tools/rust_suite.sh keeps the harness in a private temp folder (0700), which nobody cannot open; a readable copy runs the same program
+        shim_dir = tempfile.mkdtemp(prefix="move-harness-")
+        os.chmod(shim_dir, 0o755)
+        harness = os.path.join(shim_dir, os.path.basename(HARNESS))
+        shutil.copy(HARNESS, harness)
+        os.chmod(harness, 0o644)
     try:
-        rc, out = run(ws, nobody_home if pre else home, pre=pre)
+        rc, out = run(ws, nobody_home if pre else home, pre=pre, harness=harness)
     finally:
         os.chmod(ws, 0o755)
     check("a folder that cannot be renamed stays as it was, and .gitignore is put back", os.path.isfile(os.path.join(ws, OLD, "git.json")) and not os.path.exists(os.path.join(ws, NEW)) and read(os.path.join(ws, ".gitignore")) == OLD + "/*\n", "%s\n.gitignore now %r" % (out, read(os.path.join(ws, ".gitignore"))))
@@ -189,6 +245,8 @@ def main():
     check("three runs at the same moment with one harness home move the folder once and add one line", not bad, "\n".join(bad))
     bad = together(base, [tempfile.mkdtemp(prefix="move-home-") for _ in range(3)], "apart")
     check("three runs at the same moment from three harness homes (three installs) move the folder once and add one line", not bad, "\n".join(bad))
+    killed_run(base, home)
+    lock_files(base, home)
     cannot_rename(base, home)
     shutil.rmtree(base, ignore_errors=True)
     print("memory move attacks: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
