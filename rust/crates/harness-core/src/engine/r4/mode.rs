@@ -186,7 +186,8 @@ pub fn move_memory_folder() {
     if !crate::storage::MOVE_ON || !gv(&INSPECT_DIR).is_empty() || *CLONE_ROLE.lock().unwrap() == "user" || !Path::new(crate::storage::OLD_DIR).is_dir() {
         return;
     }
-    // Comment (constraint): the lock sits in the harness home, since without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it
+    // Comment (constraint): the lock sits in the harness home, since without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it; file_lock cannot make the home, and a first run on a machine without it waited 30s and skipped the move
+    let _ = std::fs::create_dir_all(home_dir());
     let (moved, lines) = match crate::engine::r2::state::file_lock(&os_path_join(&[&home_dir(), "memory_move.lock"]), "memory folder move") {
         Ok(_held) => move_memory_folder_in(Path::new("."), gv(&MODE) == "git"),
         Err(e) => (false, vec![format!("  [MEMORY FOLDER] {} was not moved: {e}", crate::storage::OLD_DIR)]),
