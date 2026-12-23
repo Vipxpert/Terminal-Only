@@ -187,19 +187,134 @@ pub fn move_memory_folder() {
         return;
     }
     // Comment (decision): 2026-12-23: when git refused the move's commit (a pre-commit hook), every later run stopped here because the old folder was gone, and the deletions stayed uncommitted for good (rename-qa); a git project with the new folder and old paths still tracked finishes the commit, at the cost of one git call per run in a moved git project
-    if !Path::new(crate::storage::OLD_DIR).is_dir() && !(gv(&MODE) == "git" && move_uncommitted(Path::new("."))) {
-        return;
-    }
-    let (moved, lines) = move_locked(Path::new("."), gv(&MODE) == "git");
-    for l in &lines {
-        print(l);
-    }
-    if moved {
-        notes_in(crate::storage::NEW_DIR);
-        if gv(&MODE) != "git" {
-            set_mode("nogit");
+    if Path::new(crate::storage::OLD_DIR).is_dir() || (gv(&MODE) == "git" && move_uncommitted(Path::new("."))) {
+        for l in &move_locked(Path::new("."), gv(&MODE) == "git").1 {
+            print(l);
         }
     }
+    // Comment (decision): 2026-12-23: set_mode picks the folder before the move, so a run that waited on the move lock while another run moved the folder kept the old name and wrote its run state there, making .llm_harness again beside .terminal-only (rename-qa, without git, 3 of 12 rounds); once the move is settled, whoever did it, the paths follow the folder
+    if follow_moved_folder(Path::new(".")) && gv(&MODE) != "git" {
+        set_mode("nogit");
+    }
+}
+
+/// After the move has settled: paths still on the old name move to the new one once the old folder is gone and the new one is the project's folder. -> whether they moved.
+// Comment (constraint): only a gone old folder and a new one that is here count, as after another run's move: an old one still here (not the harness's, or refused beside the new one), or a project with neither yet, keeps the paths where set_mode put them, which the suite ports rely on
+fn follow_moved_folder(root: &Path) -> bool {
+    let on_old = os_path_basename(&gv(&WORKSPACE_NOTES_DIR)) == crate::storage::OLD_DIR;
+    if on_old && !root.join(crate::storage::OLD_DIR).exists() && root.join(crate::storage::NEW_DIR).is_dir() && crate::storage::project_dir_name(root) == crate::storage::NEW_DIR {
+        notes_in(crate::storage::NEW_DIR);
+        return true;
+    }
+    false
+}
+
+/// What a run writes into the memory folder of a project without git: run state, never memory.
+const RUN_STATE_FILES: &[&str] = &["sessions.json", "state.json", "inflight.json", "messages.json", "session_tree.html", "session_tree_data.js"];
+
+/// Whether a folder holds only run state the harness writes: RUN_STATE_FILES, locks, and saved runs.
+fn only_run_state(dir: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().all(|e| {
+        let n = e.file_name().to_string_lossy().to_string();
+        let Ok(t) = e.file_type() else { return false };
+        if t.is_dir() {
+            return n == "runs" && std::fs::read_dir(e.path()).is_ok_and(|r| r.flatten().all(|f| f.file_type().is_ok_and(|ft| ft.is_file()) && f.file_name().to_string_lossy().ends_with(".json")));
+        }
+        t.is_file() && (RUN_STATE_FILES.contains(&n.as_str()) || n.ends_with(".lock"))
+    })
+}
+
+/// Copy a folder tree, for a backup that cannot be renamed across drives.
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)?.flatten() {
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree(&e.path(), &to)?;
+        } else {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bring a leftover old folder that holds only run state into the new one, then keep it as a dated backup in the harness home. -> the line to print.
+// Comment (invariant): only what the new folder lacks is added (sessions, messages, saved runs) and the script number never goes back; nothing in the new folder is overwritten
+fn absorb_run_state(root: &Path, home: &str) -> Result<String, String> {
+    use crate::storage::{NEW_DIR, OLD_DIR};
+    let (old, new) = (root.join(OLD_DIR), root.join(NEW_DIR));
+    let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
+    let write = |p: &Path, v: &Value| std::fs::write(p, serde_json::to_string_pretty(v).unwrap_or_default()).map_err(|e| format!("{} could not be written ({e})", p.display()));
+    let mut added = Vec::new();
+    for f in ["sessions.json", "messages.json"] {
+        let Some(o) = read(&old.join(f)) else { continue };
+        let mut n = read(&new.join(f)).unwrap_or_else(|| if o.is_array() { json!([]) } else { json!({}) });
+        let mut count = 0;
+        match (&o, &mut n) {
+            (Value::Object(om), Value::Object(nm)) => {
+                for (k, v) in om {
+                    if !nm.contains_key(k) {
+                        nm.insert(k.clone(), v.clone());
+                        count += 1;
+                    }
+                }
+            }
+            (Value::Array(oa), Value::Array(na)) => {
+                for v in oa {
+                    let known = na.iter().any(|x| x == v || (v.get("id").is_some() && x.get("id") == v.get("id")));
+                    if !known {
+                        na.push(v.clone());
+                        count += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if count > 0 {
+            write(&new.join(f), &n)?;
+            added.push(format!("{count} from {f}"));
+        }
+    }
+    if let (Some(o), Some(mut n)) = (read(&old.join("state.json")), read(&new.join("state.json"))) {
+        let num = |v: &Value| v.get("last_num").and_then(Value::as_i64).unwrap_or(0);
+        if num(&o) > num(&n) {
+            n["last_num"] = o["last_num"].clone();
+            if let Some(id) = o.get("last_id") {
+                n["last_id"] = id.clone();
+            }
+            write(&new.join("state.json"), &n)?;
+            added.push(format!("script number {}", num(&o)));
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(old.join("runs")) {
+        let mut count = 0;
+        for e in rd.flatten() {
+            let to = new.join("runs").join(e.file_name());
+            if !to.exists() {
+                std::fs::create_dir_all(new.join("runs")).map_err(|x| x.to_string())?;
+                std::fs::copy(e.path(), &to).map_err(|x| format!("{} could not be copied ({x})", e.path().display()))?;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            added.push(format!("{count} saved run(s)"));
+        }
+    }
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let stamp = crate::engine::common::strftime("%Y%m%d-%H%M%S", &crate::engine::common::localtime(secs));
+    let full = normcase(&os_path_realpath(&root.to_string_lossy()));
+    let mut dest = Path::new(home).join("memory_backup").join(format!("{}-{stamp}", folder_key(&full)));
+    if dest.exists() {
+        dest = dest.with_file_name(format!("{}-{stamp}-{}", folder_key(&full), std::process::id()));
+    }
+    std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+    if std::fs::rename(&old, &dest).is_err() {
+        copy_tree(&old, &dest).map_err(|e| format!("the backup at {} could not be made ({e})", dest.display()))?;
+        std::fs::remove_dir_all(&old).map_err(|e| format!("{OLD_DIR} was backed up at {} but could not be removed ({e})", dest.display()))?;
+    }
+    let what = if added.is_empty() { "nothing the new folder lacked".to_string() } else { added.join(", ") };
+    Ok(format!("  [MEMORY FOLDER] {OLD_DIR} was here again beside {NEW_DIR} holding only run state (a run of an older harness, or one that started before the move): {what} went into {NEW_DIR}, nothing there was overwritten, and {OLD_DIR} is kept at {}", dest.display()))
 }
 
 fn git_in(root: &Path, args: &[&str]) -> (i32, String, String) {
@@ -234,6 +349,11 @@ fn old_in_head(root: &Path) -> bool {
 /// Move the memory folder at root and, in git, commit the move with the ignore files only the move changed: whether it moved, and the lines to print.
 fn move_memory_folder_in(root: &Path, git: bool) -> (bool, Vec<String>) {
     use crate::storage::{Moved, NEW_DIR, OLD_DIR};
+    // Comment (decision): 2026-12-23 (owner via cli-redesign): an old folder that came back holding only run state blocked every later run as two memory folders; it is brought in, while one holding anything else (notes, git.json, knowledge, a file the harness does not write) is still refused below
+    if root.join(OLD_DIR).is_dir() && root.join(NEW_DIR).is_dir() && crate::storage::is_ours(&root.join(NEW_DIR)) && only_run_state(&root.join(OLD_DIR)) {
+        let line = absorb_run_state(root, &home_dir()).unwrap_or_else(|e| format!("  [MEMORY FOLDER] {OLD_DIR} beside {NEW_DIR} holds only run state but could not be brought in ({e}); the harness uses {NEW_DIR}"));
+        return (false, vec![line]);
+    }
     let tracked = git && (!git_in(root, &["ls-files", "--", OLD_DIR]).1.is_empty() || old_in_head(root));
     let retry = tracked && move_uncommitted(root);
     // Comment (decision): an ignore file the user had already changed would carry those changes into the harness's commit, so it is left for the user's own commit; on a retry the move has already changed it, so it goes in only when its one change is the move's own lines
@@ -491,6 +611,89 @@ mod tests {
         assert!(in_home, "the lock is in the harness home");
         let _ = std::fs::remove_dir_all(&r);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_run_that_chose_the_old_name_follows_the_moved_folder() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let r = std::env::temp_dir().join(format!("mode_follow_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join(".terminal-only")).unwrap();
+        std::fs::write(r.join(".terminal-only/git.json"), r#"{"version": 1, "work_mode": "solo"}"#).unwrap();
+        let was = gv(&WORKSPACE_NOTES_DIR);
+        notes_in(".llm_harness");
+        let followed = follow_moved_folder(&r);
+        let (dir, notes) = (gv(&WORKSPACE_NOTES_DIR), gv(&WORKSPACE_NOTES_PATH));
+        let again = follow_moved_folder(&r);
+        std::fs::create_dir_all(r.join(".llm_harness")).unwrap();
+        notes_in(".llm_harness");
+        let kept = !follow_moved_folder(&r) && gv(&WORKSPACE_NOTES_DIR) == ".llm_harness";
+        notes_in(&was);
+        assert!(kept, "an old folder still here keeps the paths where they were");
+        assert!(followed && dir == ".terminal-only" && notes == os_path_join(&[".terminal-only", "notes.md"]), "{dir} {notes}");
+        assert!(!again, "a run already on the new name stays");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    fn leftover(tag: &str, extra: &[(&str, &str)]) -> std::path::PathBuf {
+        let r = std::env::temp_dir().join(format!("mode_leftover_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        for (p, t) in [
+            (".terminal-only/sessions.json", r#"{"a": {"aim": "new a", "last_active": 2, "last_script": "P-9"}}"#),
+            (".terminal-only/state.json", r#"{"last_num": 9, "last_id": "P-9", "goal": "g"}"#),
+            (".terminal-only/runs/000009_P-9.json", "{}"),
+            (".llm_harness/sessions.json", r#"{"a": {"aim": "old a", "last_active": 1, "last_script": "P-11"}, "b": {"aim": "old b", "last_active": 1, "last_script": "P-11"}}"#),
+            (".llm_harness/state.json", r#"{"last_num": 11, "last_id": "P-11", "goal": "old"}"#),
+            (".llm_harness/inflight.json", "{}"),
+            (".llm_harness/state.lock", ""),
+            (".llm_harness/runs/000009_P-9.json", r#"{"old": true}"#),
+            (".llm_harness/runs/000011_P-11.json", "{}"),
+        ]
+        .iter()
+        .chain(extra.iter())
+        {
+            let f = r.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, t).unwrap();
+        }
+        r
+    }
+
+    #[test]
+    fn a_leftover_old_folder_of_run_state_is_brought_in_and_kept_as_a_backup() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let r = leftover("in", &[]);
+        let home = std::env::temp_dir().join(format!("mode_leftover_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(only_run_state(&r.join(".llm_harness")));
+        let line = absorb_run_state(&r, &home.to_string_lossy()).unwrap();
+        let read = |p: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(r.join(p)).unwrap()).unwrap();
+        let sessions = read(".terminal-only/sessions.json");
+        assert_eq!(sessions["a"]["aim"], "new a", "nothing in the new folder is overwritten");
+        assert_eq!(sessions["b"]["aim"], "old b", "a session it lacked is added");
+        let state = read(".terminal-only/state.json");
+        assert!(state["last_num"] == 11 && state["last_id"] == "P-11" && state["goal"] == "g", "{state}");
+        assert_eq!(std::fs::read_to_string(r.join(".terminal-only/runs/000009_P-9.json")).unwrap(), "{}");
+        assert!(r.join(".terminal-only/runs/000011_P-11.json").is_file());
+        assert!(!r.join(".llm_harness").exists(), "the old folder is gone from the project");
+        let backups: Vec<_> = std::fs::read_dir(home.join("memory_backup")).unwrap().flatten().collect();
+        assert!(backups.len() == 1 && backups[0].path().join("sessions.json").is_file(), "kept whole in the harness home");
+        assert!(line.contains("1 from sessions.json") && line.contains("script number 11") && line.contains("1 saved run(s)") && line.contains("nothing there was overwritten"), "{line}");
+        let _ = std::fs::remove_dir_all(&r);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_old_folder_with_anything_but_run_state_is_still_refused() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for (tag, extra) in [("notes", (".llm_harness/notes.md", "<!-- llm_harness_notes_next_id: 2 -->\n- [N001] kept\n")), ("git", (".llm_harness/git.json", r#"{"version": 1, "work_mode": "solo"}"#)), ("know", (".llm_harness/knowledge/x.txt", "k")), ("odd", (".llm_harness/mine.txt", "user"))] {
+            let r = leftover(tag, &[extra]);
+            assert!(!only_run_state(&r.join(".llm_harness")), "{tag}");
+            let (moved, lines) = move_memory_folder_in(&r, false);
+            assert!(!moved && r.join(".llm_harness").is_dir() && r.join(extra.0).is_file(), "{tag}: {lines:?}");
+            assert!(lines.iter().all(|l| !l.contains("is kept at")), "{tag}: {lines:?}");
+            let _ = std::fs::remove_dir_all(&r);
+        }
     }
 
     #[test]
