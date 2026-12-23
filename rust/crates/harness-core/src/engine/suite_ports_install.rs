@@ -2,7 +2,7 @@
 //! The checks of tests/install_after_keep_test.py, and those of tests/brief_size_test.py that called harness.py's own functions.
 
 use super::r1::tee::OutputTee;
-use super::r2::output::{cut_results, page_output, print_more, spool_path};
+use super::r2::output::{cut_results, page_output, print_more, split_footer_rules, spool_path};
 use super::r4b::install::{install_after_keep, install_cmd, install_kept, install_later};
 use super::suite_ports_short::{alone_in, captured, git, Place};
 use crate::engine::common::*;
@@ -13,6 +13,21 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// The last three checks of tests/unsend_test.py: a footer that alone nearly fills the budget.
+#[test]
+fn unsend_long_footer() {
+    let rules: String = (0..30).map(|i| format!("[L1-R{i:02}] {}\n", "r".repeat(900))).collect();
+    let results: String = (0..200).map(|i| format!("result line {i} {}\n", "x".repeat(60))).collect();
+    let text = format!("=== llm_harness ===\n{results}\n=== THIS SESSION: s ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n{rules}=== UNFINISHED WORK: none ===\n");
+    let (shown, more) = cut_results(&text, None);
+    assert!(more.is_some_and(|m| !m.is_empty()) && shown.contains("=== OUTPUT CUT") && !shown.contains("result line 199"), "results give way entirely when the footer alone nearly fills the budget");
+    let (kept, late) = split_footer_rules(&shown, None);
+    assert!(clen(&kept) <= OUTPUT_BUDGET, "the output stays under the budget: {}", clen(&kept));
+    assert!(kept.contains("=== RULES CONTINUED") && late.contains("[L1-R29]") && !kept.contains("[L1-R29]"), "the last rules move to the next run");
+    assert!(kept.trim_end().ends_with("=== UNFINISHED WORK: none ===") && kept.contains("[L1-R00]"), "with the footer's end whole");
+    assert_eq!(split_footer_rules("small\n", None), ("small\n".to_string(), String::new()), "an output under the budget is left alone");
+}
 
 /// tests/install_after_keep_test.py, with the real installer steps: a stand-in run.sh in a harness folder of its own, and an install folder of its own.
 // Comment (constraint): the installer runs run.cmd on Windows, where this stand-in is not written, so Windows is not covered here

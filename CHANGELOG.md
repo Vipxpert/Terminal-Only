@@ -5,6 +5,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
+- fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
 
 - fix(output): with the experimental context mode on, a run's small results are shown whole ahead of a long footer, whose last rules come with the next run; a new chat's first run used to show none of its own results
 - feat(desk): a request from a chat that cannot open a desk tab (inside Antigravity's sandbox, or when the window does not start) waits in the desk queue, marked unseen, instead of being dropped; the chat is told that nobody has seen it yet and why, and the tab that later shows it warns of its age

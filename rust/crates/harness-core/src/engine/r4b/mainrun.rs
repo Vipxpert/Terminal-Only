@@ -420,7 +420,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     if !review_wait(needs_trust) {
         return footer(&state);
     }
-    *START_BRANCH.lock().unwrap() = if g(&MODE) == "git" { run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1 } else { String::new() };
+    // Comment (invariant): the start and the end of a run read the branch the same way; git answers "HEAD" on a branch with no commit yet while the HEAD file names it, so asking git here told every run in a new repository that its checkout had moved (2026-12-24)
+    *START_BRANCH.lock().unwrap() = if g(&MODE) == "git" { head_file_branch(Path::new(".")).unwrap_or_else(|| run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1) } else { String::new() };
     let session = session_of(&p);
     let trusted = trust_for(&session);
     *TRUSTED.lock().unwrap() = trusted.clone();

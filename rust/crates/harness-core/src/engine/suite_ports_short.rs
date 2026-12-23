@@ -38,6 +38,8 @@ use std::time::{Duration, Instant};
 fn rerun(module: &str, test: &str) -> Command {
     let module = module.split_once("::").unwrap().1;
     let mut c = Command::new(std::env::current_exe().unwrap());
+    // Comment (constraint): tests of the shared process enter temporary folders and remove them, so a child started at that moment inherited a folder that was gone and failed with 'No such file or directory' (three tests at once, 2026-12-24)
+    c.current_dir(env!("CARGO_MANIFEST_DIR"));
     c.args(["--exact", &format!("{module}::{test}"), "--nocapture", "--test-threads=1"]);
     c
 }

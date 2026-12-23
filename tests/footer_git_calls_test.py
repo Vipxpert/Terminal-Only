@@ -46,6 +46,10 @@ with open(os.path.join(shared, "swarm.json"), "w") as f:
 text, seen = traced()
 check("no git lookup per worker branch", not [k for k in seen if k.startswith("rev-parse --verify --quiet refs/heads/swarm/")], dict(seen))
 check("no git question is asked twice in the run", max(seen.values() or [0]) == 1, {k: n for k, n in seen.items() if n > 1})
+fresh = tempfile.mkdtemp(prefix="footer-git-new-")
+subprocess.run(["git", "init", "-q", "-b", "main"], cwd=fresh, check=True)
+out = subprocess.run([sys.executable, HARNESS], input=SCRIPT.replace(WS, fresh), capture_output=True, text=True, timeout=120, cwd=fresh, env=BASE).stdout
+check("a run in a repository with no commit yet is not told that its checkout moved", "THIS SESSION: lead" in out and "[CHECKPOINT UPDATED]" not in out, out)
 check("a worker branch with commits not merged is still reported", "1 commit(s) on swarm/lead/w2 not merged" in text, text[-1500:])
 check("and a closed worker whose branch is gone is not", "swarm/lead/w5" not in text, text[-1500:])
 text, seen = traced(LLM_HARNESS_SWARM_WORKER="lead/w2")

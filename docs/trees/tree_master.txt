@@ -1945,6 +1945,7 @@
                         └── print_layer_tests() (L925-L947)
                             └── capture_and_tee() (L930-L946)
                     ├── suite_ports_install.rs (the install after a keep, an install without harness.py, and the output pager on made-up text)
+                        ├── unsend_long_footer() (L19-L30)
                         ├── a_keep_judges_the_install_by_its_files() (L21-L60)
                         ├── an_install_without_harness_py_runs_its_program() (L66-L106)
                         ├── card() (L112-L114)
