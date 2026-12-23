@@ -15,7 +15,11 @@ mkdir "$T/tools"
 for f in "$ROOT"/tools/*; do ln -s "$f" "$T/tools/$(basename "$f")"; done
 # Comment (decision): the copy is named rust_harness.py, since the engine knows a call of the harness by a path ending in harness.py (a script running --release inside @RUN is refused only then), while 'import harness' still finds nothing here
 cp "$ROOT/tools/rust_harness_shim.py" "$T/rust_harness.py"
-export LLM_RUST_REF="$ROOT/harness.py" LLM_RUST_BIN="${LLM_RUST_BIN:-$ROOT/rust/target/debug/llm_harness_engine}"
+# Comment (constraint): cargo build -p harness-cli makes rust/target/debug/llm_harness and no llm_harness_engine any more, so the old default named a missing file and every suite failed on the shim's exec, which read as engine faults; a missing binary stops the run here instead
+export LLM_RUST_REF="$ROOT/harness.py" LLM_RUST_BIN="${LLM_RUST_BIN:-$ROOT/rust/target/debug/llm_harness}"
+if [ ! -x "$LLM_RUST_BIN" ]; then echo "rust_suite.sh: no engine at $LLM_RUST_BIN: run 'cargo build -p harness-cli' in rust/, or set LLM_RUST_BIN" >&2; exit 2; fi
+# Comment (decision): tests/rust_cli_test.py tests the installed program, which is the same binary; without this it looked for a program beside the engine and skipped itself when none stood there
+export LLM_HARNESS_BIN="${LLM_HARNESS_BIN:-$LLM_RUST_BIN}"
 # --strict: a suite may not load harness.py as a module in the engine's place, so only what the Rust engine does counts
 if [ "$1" = "--strict" ]; then export LLM_RUST_STRICT=1; shift; fi
 cd "$ROOT"

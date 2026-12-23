@@ -18,7 +18,7 @@ def find_bin():
     engine = os.environ.get("LLM_RUST_BIN", "")
     near = os.path.join(os.path.dirname(engine), "llm_harness" + os.path.splitext(engine)[1]) if engine else ""
     debug = os.path.join(REPO, "rust", "target", "debug", "llm_harness")
-    for cand in (os.environ.get("LLM_HARNESS_BIN"), near, debug, debug + ".exe"):
+    for cand in (os.environ.get("LLM_HARNESS_BIN"), engine if os.path.splitext(os.path.basename(engine))[0] == "llm_harness" else "", near, debug, debug + ".exe"):
         if cand and os.path.isfile(cand):
             return cand
     return None
