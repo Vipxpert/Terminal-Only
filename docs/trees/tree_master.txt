@@ -1385,7 +1385,7 @@
                                 ├── get() (L188-L190)
                                 ├── every_checkout_is_read_and_one_chat_counts_once() (L193-L206)
                                 └── a_new_member_on_a_free_candidates_files_is_noticed() (L209-L221)
-                        └── advisors.rs
+                        ├── advisors.rs
                             ├── advisor_territory() (L15-L20)
                             ├── territory_overlap() (L23-L34)
                             ├── tree_link() (L37-L57)
@@ -1408,6 +1408,22 @@
                                 ├── fmt_g_like_python() (L406-L413)
                                 ├── held_paths_and_territory() (L416-L421)
                                 └── contracts_open_keeps_standing_and_live_delivery() (L424-L429)
+                        └── carry.rs
+                            ├── reads() (L17-L20)
+                            ├── is_worker() (L23-L25)
+                            ├── facts_out() (L28-L57)
+                            ├── facts_in() (L60-L78)
+                            ├── free_files() (L81-L91)
+                            ├── claim() (L94-L113)
+                            ├── claim_team() (L116-L138)
+                            ├── drop_worker_files() (L141-L151)
+                            ├── hand_over_workers() (L154-L191)
+                            ├── returning_worker() (L194-L196)
+                            ├── restore_worker() (L199-L205)
+                            └── tests() (L208-L251)
+                                ├── a_waiting_session_carries_its_work_and_a_running_one_only_its_role() (L212-L232)
+                                ├── files_someone_holds_here_are_left_to_them() (L235-L240)
+                                └── only_its_own_worker_from_elsewhere_is_opened_again() (L243-L250)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
@@ -1522,7 +1538,7 @@
                         ├── suite_ports_skills() (L21-L21)
                         └── run_engine() (L32-L42)
             └── /tests
-                └── keep_installs_later.rs
+                ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)
                     ├── Case() (L18-L44)
                         ├── engine() (L19-L30)
@@ -1530,6 +1546,16 @@
                         └── git() (L40-L43)
                     ├── read() (L46-L48)
                     └── trust_is_back_while_the_kept_commit_installs() (L51-L96)
+                └── team_moves_machine.rs
+                    ├── -> Pc (L12-L16)
+                    ├── Pc() (L18-L41)
+                        ├── engine() (L19-L28)
+                        ├── run() (L30-L36)
+                        └── state() (L38-L40)
+                    ├── git() (L43-L46)
+                    ├── load() (L48-L50)
+                    ├── save() (L52-L55)
+                    └── a_team_goes_home_through_git() (L58-L140)
         ├── /harness-fs
             ├── Cargo.toml (Manifest for harness-fs crate (read-only filesystem inspection primitives).)
             └── /src

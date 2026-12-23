@@ -2,7 +2,7 @@
 
 What is really left, sorted 2026-12-23 (the lines below hold the details):
 
-- **An AI can do alone, in this order:** carry a team to another machine (portable sessions); one state-folder function for worktrees; retire the second runner (native.rs); the rename to `.terminal-only`; the twelve suites that fail in the sandbox; archive harness.py.
+- **An AI can do alone, in this order:** one state-folder function for worktrees; retire the second runner (native.rs); the rename to `.terminal-only`; the twelve suites that fail in the sandbox; archive harness.py.
 - **Needs the owner to look or try, on Windows or in a real chat:** the page in a browser (roles, teams, groups), the desk tab's QUEUED line, two real chats passing reads or using a group, the menu, and most lines under Unverified.
 - **Ideas and plans, nothing owed:** everything under Ideas, and the lines marked idea or deferred.
 
