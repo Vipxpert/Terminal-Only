@@ -2776,6 +2776,12 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn the_consoles_button_keeps_on_and_off_across_reloads() {
+        let line = EMBEDDED_SPA.lines().find(|l| l.contains("act==='tog-cons'")).expect("the Consoles button");
+        assert!(line.contains("conTurn(s.name,!any)") && !line.contains("NODE_CONS={}"), "every console turned on or off is kept, as the card's own button keeps it");
+    }
+
+    #[test]
     fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
         assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
         assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
