@@ -24,6 +24,8 @@ struct TeeState {
     locked: bool,
     held: bool,
     hold_s: f64,
+    // a spill reached what the results may take: the rest of the run's results go to @MORE, its footer is still paged at release()
+    cut: bool,
 }
 
 /// Copies everything printed during a run, so the output can be replayed when the same script is pasted again.
@@ -47,7 +49,9 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let (shown, mut rest) = page_output(text, &spool, Some(budget), force, part);
     // Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
-    let (mut shown, more) = if force { (shown, None) } else { cut_results(&shown, Some(budget)) };
+    // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
+    let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
+    let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(budget)) };
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it, while the next cut run overwrote it; unread results now stay saved, a later cut joins them, and every finished run says they wait
     let pending = if force { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
@@ -83,7 +87,7 @@ impl OutputTee {
     pub fn new(stream: Box<dyn Write + Send>) -> Self {
         // Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
         let color = std::env::var("LLM_HARNESS_COLOR").map_or(false, |v| v == "1");
-        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S };
+        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false };
         OutputTee { stream: Mutex::new(stream), st: Mutex::new(st), color }
     }
 
@@ -165,8 +169,8 @@ impl OutputTee {
         }
         if st.held {
             st.held = false;
-            let part = st.spent == 0;
-            self._page(&mut st, false, part);
+            // Comment (decision): 2026-12-23 (PM-157): with a short hold every run spills once, so a part rode on no run and standing rules a cut moved to the spool never came; page_output measures its room against the budget left, which already counts what a spill wrote
+            self._page(&mut st, false, true);
         }
     }
 
@@ -185,10 +189,70 @@ impl OutputTee {
         // Comment (constraint): the host's limit is on the whole tool output, so what a spill already wrote counts against it; the floor keeps room for the footer's session lines
         let budget = 6000usize.max(OUTPUT_BUDGET.saturating_sub(st.spent));
         // Comment (workaround): Python catches any Exception here and writes the run unpaged; a panic (an OSError stand-in or an unported stub) is caught the same way
-        let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| page_spool(&text, budget, force, part))).unwrap_or_else(|_| text.clone());
+        let mut shown = page_held(&text, budget, force, part);
+        // Comment (invariant): what spills write and the footer release() writes share one budget, so spills stop FOOTER_ROOM short of it and the rest of the results waits for @MORE, as a finished run's would
+        if force {
+            let room = OUTPUT_BUDGET.saturating_sub(FOOTER_ROOM).saturating_sub(st.spent);
+            if st.cut || shown.chars().count() > room {
+                let keep = if st.cut { String::new() } else { cut_at_line(&shown, room) };
+                let rest = shown[keep.len()..].to_string();
+                let first = !st.cut;
+                st.cut = true;
+                save_more(&rest, first);
+                shown = if first { format!("{keep}=== OUTPUT CUT: this run's results go on past this point, saved for this chat; send @MORE in your next script for the next part (past the host's limit, about 30,000 characters, an output reaches you only as a short preview) ===\n") } else { keep };
+                if shown.is_empty() {
+                    return;
+                }
+            }
+        }
         st.spent += shown.chars().count();
         self.out(&shown);
         let _ = self.stream.lock().unwrap().flush();
+    }
+}
+
+/// What a spill leaves for the footer of the same run.
+const FOOTER_ROOM: usize = 7000;
+
+/// The longest start of text, at most room characters, that ends at a line.
+fn cut_at_line(text: &str, room: usize) -> String {
+    let mut keep: String = text.chars().take(room).collect();
+    if keep.len() < text.len() {
+        keep.truncate(keep.rfind('\n').map_or(0, |i| i + 1));
+    }
+    keep
+}
+
+/// Save results a spill cut for @MORE: after what waits from earlier runs for the run's first cut, joined to it for the later ones.
+fn save_more(rest: &str, first: bool) {
+    if rest.is_empty() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        let path = spool_path();
+        let mut data = load_json(&path, json!({}));
+        if !data.is_object() {
+            data = json!({});
+        }
+        let had = data.get("more").and_then(Value::as_str).unwrap_or("").to_string();
+        let more = if had.is_empty() { rest.to_string() } else if first { format!("{had}=== (the results cut from a later run) ===\n{rest}") } else { had + rest };
+        // Comment (constraint): this run's own cut note says the results wait, so the footer does not say it again as an earlier run's
+        data["told"] = json!(more.chars().count() as u64);
+        data["more"] = json!(more);
+        let _ = std::fs::create_dir_all(os_path_dirname(&path));
+        save_json(&path, &data);
+    });
+}
+
+/// page_spool for held text, or the text unpaged when paging panics.
+// Comment (workaround): 2026-12-23 (PM-157): text a spill kept back starts at its footer, while cut_results and split_footer_rules find a footer only after a newline, so release() wrote the whole footer uncut (52 KB for @L1_REFRESH plus a 250-line probe); such text is paged with a newline put before it and taken off again
+fn page_held(text: &str, budget: usize, force: bool, part: bool) -> String {
+    let lead = text.starts_with("=== THIS SESSION:");
+    let paged: String = if lead { format!("\n{text}") } else { text.to_string() };
+    let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| page_spool(&paged, budget, force, part))).unwrap_or_else(|_| paged.clone());
+    match shown.strip_prefix('\n') {
+        Some(s) if lead => s.to_string(),
+        _ => shown,
     }
 }
 
@@ -328,5 +392,33 @@ mod tests {
         assert_eq!(footer_start("a\n=== RUN: x ===\nb\n=== THIS SESSION: s ===\nrules"), Some(19));
         assert_eq!(footer_start("=== THIS SESSION: s"), Some(0));
         assert_eq!(footer_start("results only\n"), None);
+    }
+
+    #[test]
+    fn a_footer_kept_back_by_a_spill_is_cut_to_what_is_left_of_the_budget() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("tee_footer_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+        }
+        let rules: String = (0..20).map(|i| format!("[L1-R{i}] {}\n", "r".repeat(1400))).collect();
+        let footer = format!("=== THIS SESSION: s1 | aim: x ===\n=== RUN TIME: 0.1s ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n{rules}=== UNFINISHED WORK: none ===\n");
+        let shown = page_held(&footer, 6000, false, false);
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(cut_at_line("ab\ncd\nef", 7), "ab\ncd\n");
+        assert_eq!(cut_at_line("ab\ncd\n", 9), "ab\ncd\n");
+        assert!(footer.chars().count() > 28000);
+        assert!(shown.chars().count() <= 6000 && shown.starts_with("=== THIS SESSION: s1") && shown.contains("=== RULES CONTINUED") && shown.contains("=== UNFINISHED WORK"), "{} chars: {}", shown.chars().count(), &shown[..shown.len().min(400)]);
     }
 }

@@ -538,6 +538,7 @@ mod tests {
         let p = json!({"ops": [], "notes": [], "scope": null, "runs": [], "role": "list", "peer": "LIST"});
         assert!(side_allowed(&p) && read_only(&p) && idle_script(&p));
         assert!(!read_only(&json!({"runs": ["x"], "scope": null})));
+        assert!(!read_only(&json!({"borrow": "owner", "scope": null})) && !read_only(&json!({"reclaim": true, "scope": null})));
         assert!(!side_allowed(&json!({"scope": {"aim": "x"}})));
         assert!(!idle_script(&json!({"scope": null, "greps": ["x"]})));
         let d = std::env::temp_dir().join(format!("r3prune-{}", super::super::util::uuid4_hex()));
