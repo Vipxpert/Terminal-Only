@@ -122,7 +122,7 @@ pub fn in_memory_dir(rel: &str) -> bool {
 
 /// A .gitignore or .gitattributes text with a line for the new folder beside each line about the old one, unless the text has it already.
 // Comment (decision): the old line stays, since a machine with an older install makes the old folder again and its files must stay ignored or merged the same way; '.llm_harness*' also covers names such as .llm_harness-backup
-fn renamed_lines(text: &str) -> String {
+pub fn renamed_lines(text: &str) -> String {
     let (bom, text) = text.strip_prefix('\u{feff}').map_or(("", text), |r| ("\u{feff}", r));
     let mut have: std::collections::HashSet<String> = text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
     let mut out = Vec::new();
