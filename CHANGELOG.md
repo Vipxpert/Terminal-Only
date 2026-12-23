@@ -9,6 +9,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - feat(desk): every run tells the chat what its desk tab holds: what runs and since when it is silent, what waits for the user, and what is queued behind what
 - feat(desk): the prompt stays at the bottom of the desk tab while you scroll what is above it; `s` shows the next waiting prompt and goes round, so a skipped one always comes back; a prompt that arrives meanwhile only changes the count. The mouse scrollback moved from `s` to `b`
 - fix(messages): a message to a swarm worker or another folder no longer holds the sender's later scripts in auto-shell; an answer settles it, '@WAIT_MSG drop <id>' stops waiting without taking the message back, and the footer names whom it waits on
+- fix(sessions): the commits named since a handoff leave out the harness's own memory commits, and such a commit names the folder it adds instead of "()"
 - fix(kb): an entry added with '@KB add' is found at once
 - fix(menu): on Windows the arrow keys move the pointer again instead of jumping to the option that starts with H or P; the desk tab reads its keys the same way now, so Down can no longer arrive there as `p`
 - fix(menu): "Start a new chat" prints its text again instead of stopping with `KeyError: GOAL`
