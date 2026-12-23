@@ -1302,6 +1302,7 @@
                             ├── remove_portable_session() (L176-L184)
                             ├── sync_portable_sessions() (L187-L274)
                             ├── load_sessions_synced() (L277-L284)
+                            ├── not_memory() (L294-L296)
                             ├── print_git_log_since() (L286-L293)
                             ├── touch_session() (L296-L434)
                             ├── chat_link() (L437-L448)
@@ -1542,7 +1543,6 @@
                                 ├── blocked() (L172-L175)
                                 ├── only_what_touches_the_same_waits() (L178-L193)
                                 └── at_most_three_run_at_once() (L196-L202)
-                            └── desk_open() (L120-L128)
                         └── deskscreen.rs
                             ├── spin() (L25-L27)
                             ├── mmss() (L29-L31)
