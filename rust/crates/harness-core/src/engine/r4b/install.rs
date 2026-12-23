@@ -17,10 +17,10 @@ use std::sync::Mutex;
 
 pub const INSTALL_FOLDERS: &[&str] = &["knowledge", "playbooks"];
 
-/// Whether src holds the harness's own files: its rules, with the Rust sources or, in an older checkout, harness.py.
+/// Whether src holds the harness's own files: harness.py, as every checkout had it, or without it the rules and the Rust sources.
 pub fn is_harness_folder(src: &str) -> bool {
     let has = |f: &[&str]| isfile(&join(&[&[src], f].concat()));
-    !src.is_empty() && has(&["workflow_commands.txt"]) && (has(&["harness.py"]) || has(&["rust", "Cargo.toml"]))
+    !src.is_empty() && (has(&["harness.py"]) || (has(&["workflow_commands.txt"]) && has(&["rust", "Cargo.toml"])))
 }
 
 /// The harness installed in inst, to start with these arguments: its Rust program, else harness.py with the Python on PATH.

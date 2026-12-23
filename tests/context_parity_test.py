@@ -41,6 +41,8 @@ def chat(mode):
     ws = tempfile.mkdtemp(prefix="parity-ws-")
     with open(os.path.join(ws, "big.txt"), "w") as f:
         f.write("\n".join("line %05d %s" % (i, "y" * 70) for i in range(60)) + "\n")
+    with open(os.path.join(ws, "huge.txt"), "w") as f:
+        f.write("\n".join("row %05d %s" % (i, "z" * 70) for i in range(500)) + "\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS_") and k != "CLAUDE_CODE_SESSION_ID"}
     env.update(LLM_HARNESS_HOME=home, LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_EXPERIMENTAL_CONTEXT=mode)
     subprocess.run(["git", "init", "-q", ws], capture_output=True)
@@ -60,6 +62,8 @@ SCRIPTS = [
     "@NOTE_LIST",
     "@RULES",
     "@PROBE /big.txt | Lines | 21-40",
+    # Comment (decision): small results are always shown (2026-12-24), so only a run too big for the limit hides something behind @MORE, which the last check needs
+    "@PROBE /huge.txt | Lines | all\n@VERDICTS",
 ]
 classic, experimental = chat("0"), chat("1")
 # Comment (decision): some output rides over several runs (knowledge batches, the brief's parts) and the experimental mode may deliver it on a different run, @MORE included, so the check is on everything the chat received by the end, not run by run

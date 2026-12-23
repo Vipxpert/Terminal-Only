@@ -145,7 +145,7 @@ pub fn roles_path() -> String {
 
 /// Whether root is a checkout of the harness's own repository (the folder an install comes from).
 pub fn is_harness_clone(root: &str) -> bool {
-    crate::engine::r4b::install::is_harness_folder(root) && ["run.cmd", "run.sh"].iter().all(|f| os_path_isfile(&os_path_join(&[root, f]))) && Path::new(&os_path_join(&[root, "knowledge"])).is_dir()
+    crate::engine::r4b::install::is_harness_folder(root) && ["workflow_commands.txt", "run.cmd", "run.sh"].iter().all(|f| os_path_isfile(&os_path_join(&[root, f]))) && Path::new(&os_path_join(&[root, "knowledge"])).is_dir()
 }
 
 /// contributor or user, for a checkout of the harness's repository on this machine: the role set with --role, else contributor when origin is on GitHub under the account pinned here, or when the upstream already holds harness memory this machine's git identity committed (a contributor's pushed memory); else user.
