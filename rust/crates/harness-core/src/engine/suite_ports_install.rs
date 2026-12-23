@@ -59,6 +59,52 @@ fn a_keep_judges_the_install_by_its_files() {
     }
 }
 
+/// An install and a harness folder without harness.py: the push after a keep starts the installed program, an update runs from the folder, and an older install with harness.py keeps its own way.
+// Comment (constraint): the stand-in programs are shell scripts, so Windows is not covered here
+#[cfg(unix)]
+#[test]
+fn an_install_without_harness_py_runs_its_program() {
+    if !alone_in(module_path!(), "an_install_without_harness_py_runs_its_program") {
+        return;
+    }
+    use super::r2::delegate::rust_program;
+    use super::r4b::install::{is_harness_folder, push_after_keep, update_install, JUST_INSTALLED};
+    use std::os::unix::fs::PermissionsExt;
+    let p = Place::project("no python");
+    let (src, inst) = (p.dir.join("project"), p.dir.join("inst"));
+    std::fs::create_dir_all(inst.join("bin")).unwrap();
+    std::fs::create_dir_all(src.join("rust")).unwrap();
+    for k in ["LLM_HARNESS_ENGINE", "LLM_HARNESS_SELF"] {
+        std::env::remove_var(k);
+    }
+    let harness = inst.join("harness.py").to_string_lossy().into_owned();
+    assert_eq!(rust_program(&harness), None, "no program, nothing to run");
+    let exe = inst.join("bin").join("llm_harness");
+    std::fs::write(&exe, "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args\"\necho pushed > \"$LLM_HARNESS_PUSH_KEPT_OUT\"\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(rust_program(&harness).as_deref(), exe.to_str(), "without harness.py the program is what runs, whatever the switch");
+    std::fs::write(&harness, "").unwrap();
+    assert_eq!(rust_program(&harness), None, "an older install that never switched keeps harness.py");
+    std::fs::remove_file(&harness).unwrap();
+
+    std::env::set_current_dir(&src).unwrap();
+    *JUST_INSTALLED.lock().unwrap() = vec![inst.to_string_lossy().into_owned()];
+    assert!(push_after_keep(), "the installed program's exit code says the push went through");
+    let args = std::fs::read_to_string(inst.join("bin").join("args")).unwrap();
+    assert!(args.starts_with("--engine --workspace ") && args.trim_end().ends_with("--push-kept"), "{args}");
+
+    std::env::set_var("LLM_HARNESS_SOURCE", &src);
+    let s = src.to_string_lossy().into_owned();
+    std::fs::write(src.join("run.sh"), "touch ran\n").unwrap();
+    std::fs::write(src.join("workflow_commands.txt"), "w\n").unwrap();
+    let mut rc = 0;
+    let out = captured(|| rc = update_install(false));
+    assert!(rc == 1 && !is_harness_folder(&s) && out.contains("[NOT UPDATED] no harness folder to update from"), "rules alone are no harness folder: {out}");
+    std::fs::write(src.join("rust").join("Cargo.toml"), "").unwrap();
+    let out = captured(|| rc = update_install(false));
+    assert!(rc == 0 && is_harness_folder(&s) && src.join("ran").is_file(), "the Rust sources make it one: {out}");
+}
+
 const B: usize = 6000;
 const HEAD: &str = "=== llm_harness v3 | EXECUTING ===\n=== RUN: ls ===\n  a.py\n";
 const FOOT: &str = "=== THIS SESSION: s ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n[L1-Core] the rules\n";

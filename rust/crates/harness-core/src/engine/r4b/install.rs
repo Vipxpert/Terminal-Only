@@ -17,6 +17,27 @@ use std::sync::Mutex;
 
 pub const INSTALL_FOLDERS: &[&str] = &["knowledge", "playbooks"];
 
+/// Whether src holds the harness's own files: its rules, with the Rust sources or, in an older checkout, harness.py.
+pub fn is_harness_folder(src: &str) -> bool {
+    let has = |f: &[&str]| isfile(&join(&[&[src], f].concat()));
+    !src.is_empty() && has(&["workflow_commands.txt"]) && (has(&["harness.py"]) || has(&["rust", "Cargo.toml"]))
+}
+
+/// The harness installed in inst, to start with these arguments: its Rust program, else harness.py with the Python on PATH.
+fn installed_command(inst: &str, engine: bool) -> Command {
+    let harness = join(&[inst, "harness.py"]);
+    if let Some(exe) = crate::engine::r2::delegate::rust_program(&harness) {
+        let mut c = Command::new(exe);
+        if engine {
+            c.arg("--engine");
+        }
+        return c;
+    }
+    let mut c = Command::new(which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into()));
+    c.arg(harness);
+    c
+}
+
 /// os.path.realpath: the path with links resolved, without Windows' \\?\ prefix.
 pub fn real_path(p: &str) -> String {
     let r = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| abspath(p));
@@ -374,7 +395,7 @@ pub fn self_command(args: &[&str]) -> Command {
 pub fn update_install(ask: bool) -> i32 {
     let src = install_source();
     let script = if src.is_empty() { String::new() } else { join(&[&src, launcher_name()]) };
-    if !(!src.is_empty() && isfile(&join(&[&src, "harness.py"])) && isfile(&script)) {
+    if !(is_harness_folder(&src) && isfile(&script)) {
         println!("  [NOT UPDATED] no harness folder to update from ({}): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once", if src.is_empty() { "none recorded" } else { &src });
         return 1;
     }
@@ -586,10 +607,8 @@ pub fn push_after_keep() -> bool {
         flush_out();
         let side = std::env::temp_dir().join(format!("harness-push-{}-{}.txt", std::process::id(), (now() * 1e6) as u64)).to_string_lossy().into_owned();
         let _ = std::fs::write(&side, "");
-        // Comment (workaround): Python started the installed harness.py with its own interpreter; this starts it with the Python on PATH
-        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
         let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let rc = Command::new(py).arg(join(&[&inst, "harness.py"])).args(["--workspace", &cwd, "--push-kept"]).env("LLM_HARNESS_PUSH_KEPT_OUT", &side).status().ok().map(|s| s.code().unwrap_or(1));
+        let rc = installed_command(&inst, true).args(["--workspace", &cwd, "--push-kept"]).env("LLM_HARNESS_PUSH_KEPT_OUT", &side).status().ok().map(|s| s.code().unwrap_or(1));
         let told = std::fs::read(&side).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let _ = std::fs::remove_file(&side);
         // Comment (order): the child printed to the terminal itself, so its text joins this run's copy (the review's record) without being printed again
@@ -654,8 +673,7 @@ pub fn launch_cli() -> i32 {
     let code = if normcase(&real_path(&join(&[&target, "harness.py"]))) == normcase(&real_path(&SELF_PATH)) {
         menu_cli()
     } else {
-        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
-        Command::new(py).arg(join(&[&target, "harness.py"])).arg("--menu").args(&rest).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+        installed_command(&target, false).arg("--menu").args(&rest).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
     };
     if env("LLM_HARNESS_PAUSE").is_some_and(|s| !s.is_empty()) && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let _ = ask_line("Press Enter to close...");

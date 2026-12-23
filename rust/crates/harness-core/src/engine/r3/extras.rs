@@ -175,7 +175,7 @@ pub fn setup_profile() -> String {
     if let Some(p) = vget(&rec, "profile").as_str().filter(|p| *p == "full" || *p == "minimal") {
         return p.to_string();
     }
-    if Path::new(&join(&[&home_dir(), "harness.py"])).exists() || !setup_interactive() {
+    if ["harness.py", "workflow_commands.txt"].iter().any(|f| Path::new(&join(&[&home_dir(), f])).exists()) || !setup_interactive() {
         return "existing".into();
     }
     let answer = {

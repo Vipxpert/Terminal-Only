@@ -229,7 +229,8 @@ pub fn rust_program(harness: &str) -> Option<String> {
         .or_else(|| std::fs::read_to_string(dir.join("engine.txt")).ok().map(|s| s.trim().to_lowercase()))
         .unwrap_or_default();
     let exe = program_path(harness);
-    (want == "rust" && std::path::Path::new(&exe).is_file()).then_some(exe)
+    // Comment (decision): an install without harness.py (archived, owner 2026-12-24) has only the Rust program to run, whatever the switch says
+    ((want == "rust" || !std::path::Path::new(harness).is_file()) && std::path::Path::new(&exe).is_file()).then_some(exe)
 }
 
 /// What follows the pipe in a chat's harness call: the installed Rust program with --engine, else python and harness.py.
