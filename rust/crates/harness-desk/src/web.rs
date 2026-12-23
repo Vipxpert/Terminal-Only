@@ -2708,6 +2708,57 @@ mod spa_source_tests {
         }
         assert!(EMBEDDED_SPA.contains("id:'goal',root:true") && EMBEDDED_SPA.contains("id:s.name,") && EMBEDDED_SPA.contains("id:'team:'+idx,"));
     }
+
+    /// One function of the page: from its line to its closing line, or to the next top-level line for a one-line function.
+    fn spa_fn(name: &str) -> &'static str {
+        let at = EMBEDDED_SPA.find(&format!("\nfunction {name}(")).unwrap_or_else(|| panic!("ui.html has no function {name}")) + 1;
+        let rest = &EMBEDDED_SPA[at..];
+        let end = ["\n}\n", "\nfunction ", "\n// ", "\nvar "].iter().filter_map(|m| rest[1..].find(m).map(|e| e + 1 + if *m == "\n}\n" { 2 } else { 0 })).min().unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    #[test]
+    fn no_card_or_row_has_a_colour_strip_on_a_side() {
+        // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
+        for side in ["border-left:", "border-right:"] {
+            for (at, _) in EMBEDDED_SPA.match_indices(side) {
+                let v: String = EMBEDDED_SPA[at + side.len()..].chars().take_while(|c| *c != ';' && *c != '}' && *c != '"').collect();
+                assert!(v.starts_with("1px") || v.starts_with('0') || v == "none", "a side strip: {side}{v}");
+            }
+        }
+        assert!(!EMBEDDED_SPA.contains("t-node rc") && !EMBEDDED_SPA.contains(".t-node.rc"));
+    }
+
+    #[test]
+    fn every_eased_change_goes_through_one_helper_that_reduced_motion_switches_off() {
+        assert_eq!(EMBEDDED_SPA.matches(".animate(").count(), 1, "only play animates");
+        assert!(spa_fn("play").contains(".animate(") && spa_fn("play").contains("motionMs()"));
+        assert!(spa_fn("motionMs").contains("'--t'") && EMBEDDED_SPA.contains("@media (prefers-reduced-motion:reduce){:root{--t:0s}}"));
+        assert!(spa_fn("syncParts").contains("if(e.html!==p.html)"), "only a changed part is rewritten, so nothing flickers");
+    }
+
+    #[test]
+    fn channel_rows_come_from_the_engine_and_answer_through_the_desk() {
+        let rows = spa_fn("chRows");
+        assert!(rows.contains("e.row||e.id") && rows.contains("e.step") && !rows.contains(".sort("), "the engine decides rows; the page sorts nothing");
+        assert_eq!(EMBEDDED_SPA.matches("'/api/desk/answer'").count(), 1, "one answer path, the desk's own");
+        let keys = spa_fn("chKeys");
+        assert!(keys.contains("if(!rowFree(r))return [];") && keys.contains("{key:'stop',label:'Stop',drop:true"), "buttons only on a free first step; Stop is never the default");
+        let free = spa_fn("rowFree");
+        assert!(free.contains("!h.why") && free.contains("!ANSWERED[h.id]") && free.contains("!h.running"));
+        assert!(spa_fn("chooseKey").contains("k.def?deskAnswer(sess,id,key):askFirst(sess,r,k)"));
+        assert!(spa_fn("chPart").contains("r.steps.slice(1)") && spa_fn("chPart").contains("then: "));
+    }
+
+    #[test]
+    fn a_prompt_borrows_the_console_and_the_dialog_survives_a_poll() {
+        assert!(spa_fn("chArrive").contains("if(!conRow(s))conShow(s,r.id)"), "a new prompt never takes the console from another open prompt");
+        assert!(spa_fn("conShow").contains("conView(id).on"), "a closed or ended prompt gives the console back as it was");
+        assert!(spa_fn("conTurn").contains("cvSave()") && spa_fn("cvSave").contains("localStorage.setItem"));
+        assert!(spa_fn("askDlg").contains("document.body.insertAdjacentHTML"), "the one dialog lives outside the cards a poll rebuilds");
+        assert!(spa_fn("askHolds").contains("r.head.id===a.id") && spa_fn("renderTree").contains("if(CH_ASK&&!askHolds(CH_ASK))askDlg().close();"));
+        assert!(spa_fn("conTarget").contains("l.length===1?l[0]:null"));
+    }
 }
 
 #[derive(Debug, Deserialize)]
