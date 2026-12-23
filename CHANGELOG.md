@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(team): `@TEAM propose` asks for each member's first reads (or a reason for none), so no worker starts with nothing read; a closed worker of another leader is no longer offered as one that can be reopened
+
 - fix(antigravity): a project on a mapped network drive (SSHFS) is found when the host runs the chat under the drive's network path, and the app's sandbox gets an Allow rule for the state folder under that path too
 - fix(harness): Docker Desktop is started through the user's own desktop shell, since a start from a chat's run crashed it; a pull that renames the memory folder no longer aborts over changed token counts; the install shows its steps instead of compiler warnings
 - docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
