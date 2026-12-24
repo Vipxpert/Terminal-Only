@@ -46,6 +46,7 @@ fn last_line(err: &str, out: &str, rc: i32) -> String {
 
 /// A trusted chat's @GIT_PULL: fast-forward the checkpoint (and the user's branch it started from) to that branch's upstream while it holds no commits of its own; 'merge' merges a clean divergence. -> True when pulled or already up to date.
 pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
+    crate::engine::r1::footer_git::upstream_forget();
     let mut cp = vget(t, "checkpoint").clone();
     let base = vtext(vget(&cp, "base_branch"));
     if base.is_empty() || g(&MODE) != "git" {

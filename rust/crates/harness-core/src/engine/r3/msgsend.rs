@@ -39,8 +39,7 @@ fn msgs(store: &Value) -> Vec<Value> {
 }
 
 fn clean(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 fn nap(deadline: f64) {
@@ -363,7 +362,8 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             create_session(&mut reg, &me, &kind, &arg);
             continue;
         }
-        let parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let behind_ok = (kind == "message" || kind == "brake") && take_behind_ok(&mut parts);
         let raw_to = parts.first().cloned().unwrap_or_default();
         let mut text = parts[1..].join(" | ").trim().to_string();
         let mut wait_rule: Option<(String, Option<String>)> = None;
@@ -374,7 +374,11 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             }
         }
         let wr = wait_rule.as_ref().map(|(r, s)| (r.as_str(), s.as_deref()));
-        let to_clean = clean(&raw_to);
+        let mut to_clean = clean(&raw_to);
+        // Comment (decision): a renamed session keeps its old name as an alias (docs/specs/team-and-roles.md 1c), so a message to the old name goes to the session that holds it
+        if reg.get(&to_clean).is_none() {
+            if let Some(h) = crate::engine::r2::names::name_holder(&reg, &to_clean) { to_clean = h; }
+        }
         let swarm_ws = if kind == "message" && !text.is_empty() { swarm_route(&me, &to_clean) } else { None };
         // Comment (decision): the leader's brief (2026-12-22): a reply to a message that reached this chat through a redirect goes back to the sender's folder, whose mailbox the sender reads
         let back_ws = if kind == "message" && !text.is_empty() && swarm_ws.is_none() && raw_to != "*" && !raw_to.contains(':') { redirect_back_ws(&me, &to_clean, &text, reg.get(&to_clean).is_some()) } else { None };
@@ -382,7 +386,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             let wrec = vget(&load_json(Path::new(&swarm_path()), json!({})), &to_clean).clone();
             // Comment (decision): a brake on a worker would sit in the leader's registry, which the worker never reads (decision 9), and the worker could lift it itself with @BRAKE_ACK, so a leader's brake on its own worker stops its run instead (decision 8: paused = not resumed, messages wait)
             if wrec["leader"] == me.as_str() && (wrec["state"] == "running" || wrec["state"] == "paused") {
-                swarm_pause(&me, &to_clean, &text);
+                swarm_pause(&me, &to_clean, &text, behind_ok);
                 continue;
             }
             if messages_only {
@@ -416,7 +420,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             log_event(json!({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid}));
             println!("  [SENT{}] message [{mid}] to {to} (swarm, in {ws}): {text}", if dup { " (duplicate)" } else { "" });
             if !dup && is_mine() {
-                swarm_wake(&me, &to, None);
+                swarm_wake(&me, &to, None, behind_ok);
             }
             continue;
         }

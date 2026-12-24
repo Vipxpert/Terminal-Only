@@ -51,11 +51,27 @@ fn parse_member_line(line: &str) -> Result<Value, String> {
     if !["new", "reuse"].contains(&mode.as_str()) || name.is_empty() || name.contains(char::is_whitespace) || at(3).is_empty() || parts.len() > 5 {
         return Err(format!("member line '{line}' is not '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then optionally '| why: <reason>', '| skills: <names>' and last '| prefetch: <read> ; <read>'"));
     }
+    if let Some(why) = privilege_as_role(at(1)) {
+        return Err(format!("member '{name}': {why}"));
+    }
     let files = split_paths(at(4));
     let or = |v: &str, d: &str| if v.is_empty() { d.to_string() } else { v.to_string() };
-    Ok(json!({"name": name, "mode": mode, "role": or(at(1), "worker"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
+    Ok(json!({"name": name, "mode": mode, "role": or(at(1), "developer"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
         "why": why, "skills": skills, "prefetch": prefetch, "no_prefetch": no_prefetch,
         "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }}))
+}
+
+/// Why a member's role word is refused: a privilege (worker, advisor) given as a role, naming the role to use; None for a role, 'leader' included, and for one in the owner's own words.
+// Comment (decision): leader PM-312 and spec 1: a privilege is never recorded as a role, the same rule as rust-direct's gate (59ebb8f); 'leader' is a role with a delivery and an end of its own
+pub fn privilege_as_role(role: &str) -> Option<String> {
+    let parts: Vec<String> = role.split('+').map(|p| p.trim().to_lowercase()).collect();
+    if parts.iter().any(|p| p == "worker") {
+        return Some(format!("'{}' is a privilege, not a role: give the role it delivers as, such as developer for worker", role.trim()));
+    }
+    if parts.iter().any(|p| p == "advisor") {
+        return Some(format!("'{}' is a privilege, not a role: give the role it advises as, such as ui-advisor, architect or ba", role.trim()));
+    }
+    None
 }
 
 static PREFETCH_PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\|\s*prefetch\s*:").unwrap());
@@ -904,6 +920,42 @@ mod approved_member_tests {
 mod tests {
     use super::*;
 
+    // Comment (invariant): leader PM-250: the desk folder is <git common dir>/llm_harness/desk, one for every worktree of the repo, and desk_items reads it by session without looking at the item's ws, so the page's team-done, run from any checkout, reaches a leader whose requests were queued from its own checkout
+    #[test]
+    fn clearing_reaches_the_leaders_waiting_approvals_queued_from_another_checkout() {
+        use crate::engine::common::load_json;
+        use crate::engine::r1::consts::{gset, gv, SHARED_DIR};
+        use crate::engine::r2::desk::{desk_queue, desk_result_path};
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("harness-team-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (prev_sd, prev_net, prev_home) = (gv(&SHARED_DIR), std::env::var("LLM_HARNESS_DESK_NETWORK").ok(), std::env::var("LLM_HARNESS_HOME").ok());
+        gset(&SHARED_DIR, &root.join("common").join("llm_harness").to_string_lossy());
+        unsafe {
+            std::env::set_var("LLM_HARNESS_DESK_NETWORK", "0");
+            std::env::set_var("LLM_HARNESS_HOME", root.join("home"));
+        }
+        let leader_ws = root.join("leader-checkout").to_string_lossy().into_owned();
+        let mine = desk_queue("lead", "@SESSION lead | x\n@TEAM approve team-3", &leader_ws);
+        let other = desk_queue("lead", "@SESSION lead | x\n@TEAM approve team-4", &leader_ws);
+        let plain = desk_queue("lead", "@SESSION lead | x\n@LIST_DIR /", &leader_ws);
+        let someone = desk_queue("w2", "@SESSION w2 | x\n@TEAM approve team-3", &leader_ws);
+        let dropped = drop_desk_approvals("lead", "team-3");
+        let answered = |i: &Value| !load_json(std::path::Path::new(&desk_result_path(i)), Value::Null).is_null();
+        let seen = (answered(&mine), answered(&other), answered(&plain), answered(&someone));
+        let again = drop_desk_approvals("lead", "team-3");
+        gset(&SHARED_DIR, &prev_sd);
+        unsafe {
+            match prev_net { Some(v) => std::env::set_var("LLM_HARNESS_DESK_NETWORK", v), None => std::env::remove_var("LLM_HARNESS_DESK_NETWORK") }
+            match prev_home { Some(v) => std::env::set_var("LLM_HARNESS_HOME", v), None => std::env::remove_var("LLM_HARNESS_HOME") }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(dropped, 1, "the leader's one waiting approval of team-3 is cancelled, though it was queued from another checkout");
+        assert_eq!(seen, (true, false, false, false), "only that request is answered: another proposal's, a plain script and another chat's stay waiting");
+        assert_eq!(again, 0, "an answered request is not cancelled twice");
+    }
+
     #[test]
     fn evaluate_distinguishes_solo_and_team() {
         let (mode, _) = evaluate_requirement("fix typo in login button", &["src/login.rs".into()], &[]);
@@ -969,19 +1021,30 @@ mod tests {
     }
 
     #[test]
+    fn a_member_given_a_privilege_as_its_role_is_refused_with_the_role_to_use() {
+        let e = parse_member_line("new w2 | worker | claude-code | build it | src/a.rs").unwrap_err();
+        assert!(e.contains("w2") && e.contains("developer"), "{e}");
+        assert!(parse_member_line("new w2 | Advisor | claude-code | design it | docs/a.md").unwrap_err().contains("ui-advisor"));
+        assert!(parse_member_line("new w2 | leader+worker | claude-code | lead | src/a.rs").is_err(), "a privilege inside a combination is refused too");
+        for ok in ["developer", "leader", "UI developer", "translator", "cli-leader+developer"] {
+            assert!(parse_member_line(&format!("new w2 | {ok} | claude-code | do it | src/a.rs")).is_ok(), "{ok} is a role");
+        }
+    }
+
+    #[test]
     fn a_member_line_keeps_its_reason_skills_and_reads() {
         let line = "new ui-dev | ui developer | claude-code | the page | desk/ui.html | why: no chat did the page | skills: vue, css | prefetch: @PROBE /desk/ui.html | Lines | 1-40 ; @GREP nodesList | in desk/**";
         let m = parse_member_line(line).unwrap();
         assert_eq!(m["prefetch"], json!(["@PROBE /desk/ui.html | Lines | 1-40", "@GREP nodesList | in desk/**"]));
         assert_eq!((&m["why"], &m["skills"]), (&json!("no chat did the page"), &json!(["vue", "css"])));
         assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
-        assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
-        assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
-        let none = "new a | worker | claude-code | x | y | prefetch: none, it starts from nothing";
+        assert!(parse_member_line("new a | developer | claude-code | x | y | z").is_err());
+        assert!(parse_member_line("new a | developer | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
+        let none = "new a | developer | claude-code | x | y | prefetch: none, it starts from nothing";
         let m = parse_member_line(none).unwrap();
         assert_eq!((&m["prefetch"], &m["no_prefetch"]), (&json!([]), &json!("it starts from nothing")));
         assert_eq!(member_lines(&json!({"members": [m]})), [none]);
-        assert_eq!(parse_member_line("new a | worker | claude-code | x | y").unwrap()["no_prefetch"], "", "a line that says nothing gives no reason");
+        assert_eq!(parse_member_line("new a | developer | claude-code | x | y").unwrap()["no_prefetch"], "", "a line that says nothing gives no reason");
     }
 
     #[test]

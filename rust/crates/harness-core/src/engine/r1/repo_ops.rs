@@ -418,6 +418,7 @@ fn my_scope_paths() -> Vec<String> {
 
 /// @GIT_PULL [rebase | merge | --continue | --abort]: a plain pull only fast-forwards a clean checkout.
 pub fn repo_op_pull(op: &Value, here: &str) -> bool {
+    super::footer_git::upstream_forget();
     let mode = op_str(op, "arg").trim().to_lowercase();
     if !["", "rebase", "merge", "--continue", "--abort"].contains(&mode.as_str()) {
         print("  [PULL REFUSED] expected '@GIT_PULL [rebase | merge | --continue | --abort]'. Nothing changed.");
@@ -584,6 +585,7 @@ fn review_after_merge() {
 
 /// @GIT_MERGE [<ref> | --continue | --abort]: another branch in, after the project's check passes on a trial merge.
 pub fn repo_op_merge(op: &Value, here: &str) -> bool {
+    super::footer_git::upstream_forget();
     let arg = op_str(op, "arg").trim().to_string();
     let in_merge = run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 == 0;
     if (arg == "--abort" || arg == "--continue") && !in_merge {
