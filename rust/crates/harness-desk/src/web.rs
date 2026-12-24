@@ -79,6 +79,8 @@ pub struct UiSession {
     pub area: String,
     /// Its older names, each leading to it (a hand-over to an old name still finds this card).
     pub aliases: Vec<String>,
+    /// A new name it asks for, waiting for the owner's yes or no; None when it asks for none.
+    pub rename: Option<UiRename>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -1175,6 +1177,47 @@ fn status_rank(st: &str) -> u8 {
 }
 
 /// The height the page's card for this session takes, by how many flag rows it shows.
+/// A session's request for a new name, as the engine records it (msg-redirect PM-327: rename {to, why, at}, approved once the owner said yes while it was busy).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct UiRename {
+    pub to: String,
+    pub why: String,
+    pub at: String,
+    /// The owner said yes while the session was busy: it takes the name once it is idle.
+    pub approved: bool,
+}
+
+fn read_rename(v: Option<&serde_json::Value>) -> Option<UiRename> {
+    let v = v?;
+    let s = |k: &str| v.get(k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| if x.is_null() { String::new() } else { x.to_string() })).unwrap_or_default().trim().to_string();
+    let to = s("to");
+    (!to.is_empty()).then(|| UiRename { to, why: s("why"), at: s("at"), approved: v.get("approved").and_then(|x| x.as_bool()).unwrap_or(false) })
+}
+
+/// The engine's words for the owner's answer to a rename: '--session-name <session> yes' or 'no', nothing else.
+fn rename_answer_words(sess: &str, answer: &str) -> Result<Vec<String>, String> {
+    let (sess, answer) = (sess.trim(), answer.trim());
+    if !valid_id(sess) {
+        return Err("a valid session is required".into());
+    }
+    if answer != "yes" && answer != "no" {
+        return Err("the answer to a rename is yes or no".into());
+    }
+    Ok(vec!["--session-name".into(), sess.into(), answer.into()])
+}
+
+/// Answers a session's rename request from its card, through the engine's own command.
+// Comment (decision): msg-redirect PM-327: the engine owns the rename (it applies a yes only once the session is idle), so the page never writes the record itself
+pub fn answer_session_rename(workspace: &Path, sess: &str, answer: &str) -> Result<String, String> {
+    let words = rename_answer_words(sess, answer)?;
+    let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
+    let out = run_engine_command(&session_home(workspace, sess.trim()), &refs)?;
+    if let Some(l) = out.lines().find(|l| l.contains("NOT CHANGED") || l.contains("REFUSED")) {
+        return Err(l.trim().to_string());
+    }
+    Ok(out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("answered").to_string())
+}
+
 fn est_card_h(s: &UiSession) -> i32 {
     // Comment (invariant): count every chip the page's nodeFlagsHtml draws (the app chip always, machine and tags when shown), about two to a row, or the layout puts cards on top of each other.
     let mut flags = 1i32;
@@ -1201,7 +1244,7 @@ fn est_card_h(s: &UiSession) -> i32 {
     // Comment (invariant): the page adds a 'next:' line while a role waits with a due step, and one row of chips for the roles after the headline
     let due = s.jobs.iter().any(|j| j.duty.state == "waiting" && !j.duty.due.is_empty()) || s.duty.as_ref().is_some_and(|d| d.state == "waiting" && !d.due.is_empty());
     let no_role = s.job.is_empty() && !s.jobs.iter().any(|j| !j.role.is_empty());
-    160 + if owes { 16 } else { 0 } + if due || no_role { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
+    160 + if owes { 16 } else { 0 } + if due || no_role { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + if s.rename.is_some() { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -1228,7 +1271,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1700,7 +1743,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1826,6 +1869,7 @@ fn load_merged_sessions(
                 };
                 let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                 let job_hint = obj.get("job_hint").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let rename = read_rename(obj.get("rename"));
                 let duty = read_duty(obj.get("duty"));
                 let jobs = read_jobs(obj.get("jobs"), &job, duty.as_ref());
                 // Comment (decision): leader PM-277: the engine is built beside the page, so a record with 'jobs' gives job and duty from its first entry, and every older reader of job and duty keeps working
@@ -1899,7 +1943,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1919,6 +1963,7 @@ fn load_merged_sessions(
                     s.jobs = jobs;
                     s.area = area;
                     s.aliases = aliases;
+                    s.rename = rename;
                 }
             }
         }
@@ -2013,7 +2058,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -2987,6 +3032,15 @@ mod spa_source_tests {
         assert!(b.contains("STATE.git_holder") && b.contains("n.aliases") && b.contains("git-badge"), "{b}");
         assert!(EMBEDDED_SPA.contains("+cBadge+gitBadge(n)+"), "the badge sits beside the name on the card");
         assert!(EMBEDDED_SPA.contains("JSON.stringify((STATE&&STATE.git_holder)||null)"), "a move of the duty redraws the cards");
+    }
+
+    #[test]
+    fn a_rename_request_asks_the_owner_on_the_card_and_answers_through_the_engine() {
+        let f = spa_fn("renameHtml");
+        assert!(f.contains("asks to be renamed") && f.contains("data-act=\"sess-rename\"") && f.contains("data-ans=\"'+a+'\"") && f.contains("b('yes','Yes')+b('no','No')") && f.contains("once it is idle"), "{f}");
+        assert!(EMBEDDED_SPA.contains("+noRoleHtml(n)+renameHtml(n)+dueHtml(n)"), "the question shows on the card");
+        assert!(EMBEDDED_SPA.contains("act==='sess-rename'){apiCall('POST','/api/sessions/rename',{session:el.getAttribute('data-sess'),answer:el.getAttribute('data-ans')})"), "the answer goes to the engine's command");
+        assert!(EMBEDDED_SPA.contains("rename:s.rename||null") && EMBEDDED_SPA.contains("JSON.stringify(n.rename||null)"), "a new request redraws the card");
     }
 
     #[test]
@@ -5300,6 +5354,20 @@ pub fn handle_connection_with_mode(
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
+                ("POST", "/api/sessions/rename") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                    match answer_session_rename(workspace, req["session"].as_str().unwrap_or(""), req["answer"].as_str().unwrap_or("")) {
+                        Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 ("POST", "/api/sessions/job") => {
                     let body = match read_json_body(&mut reader, content_len) {
                         Ok(b) => b,
@@ -5759,6 +5827,29 @@ mod tests {
         let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
         assert!(change_session_job(&dir, "adv", "change", "qa", " ").is_err(), "a change names the role it replaces, and nothing runs without it");
         assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the record");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_reads_a_rename_request_and_answers_it_only_yes_or_no_through_the_engine() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let recs = r#"{
+            "w1":{"aim":"A","role":"worker","job":"developer","rename":{"to":"page-dev","why":"it builds the page","at":1797650000.5},"last_active":1797650000.0},
+            "w2":{"aim":"B","role":"worker","job":"developer","rename":{"to":"api-dev","why":"","approved":true},"last_active":1797640000.0},
+            "w3":{"aim":"C","role":"worker","job":"developer","rename":{"to":" "},"last_active":1797630000.0}
+        }"#;
+        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        assert_eq!(get("w1").rename, Some(UiRename { to: "page-dev".into(), why: "it builds the page".into(), at: "1797650000.5".into(), approved: false }));
+        assert!(get("w2").rename.unwrap().approved);
+        assert_eq!(get("w3").rename, None, "a request with no name is none");
+        assert!(est_card_h(&get("w1")) > est_card_h(&get("w3")), "the question has its line");
+        assert_eq!(rename_answer_words(" w1 ", "yes").unwrap(), vec!["--session-name", "w1", "yes"]);
+        assert!(rename_answer_words("w1", "maybe").is_err() && rename_answer_words("w1", "YES --grant").is_err() && rename_answer_words("", "no").is_err());
+        assert!(answer_session_rename(&dir, "w1", "later").is_err(), "a wrong answer never reaches the engine");
         let _ = fs::remove_dir_all(&dir);
     }
 
