@@ -216,6 +216,20 @@ pub fn failed_before(g: &Value, stamp: &str, now: f64) -> Option<String> {
     (same && fresh).then(|| g.get("failed_why").and_then(Value::as_str).unwrap_or("index_repository failed").to_string())
 }
 
+/// One index run as cbm_index_runs.jsonl keeps it: start, end, folder, exit code (null when it did not finish) and this harness's process.
+pub fn index_run_line(start: f64, end: f64, folder: &str, exit: Option<i32>) -> String {
+    json!({"start": start, "end": end, "folder": folder, "exit": exit, "pid": std::process::id()}).to_string()
+}
+
+/// Add one index run to the file, keeping the last 500.
+// Comment (decision): leader PM-512: the guess that two CBM indexers at once crash it needs proof before any lock, so every index run of every checkout is written to one file in the user's harness folder, where overlapping start..end spans show
+pub fn record_index_run(path: &str, line: &str) {
+    let mut lines: Vec<String> = std::fs::read_to_string(path).map(|t| t.lines().map(String::from).collect()).unwrap_or_default();
+    lines.push(line.to_string());
+    let keep = &lines[lines.len().saturating_sub(500)..];
+    let _ = std::fs::write(path, keep.join("\n") + "\n");
+}
+
 /// Keep a failed index's reason with its stamp in graph.json, beside the last good project.
 fn remember_failed(g: &Value, stamp: &str, why: &str) {
     let mut g2 = if g.is_object() { g.clone() } else { json!({}) };
@@ -239,7 +253,9 @@ pub fn ensure_graph_index(exe: &str, force: bool) -> (Option<String>, Option<Str
             return (None, Some(format!("{why}; not tried again: this checkout has not changed since, so the index is retried after a file or commit changes or {} min pass", (FAILED_RETRY_S / 60.0) as i64)));
         }
     }
+    let started = now_s();
     let (rc, out, err) = run_cbm(exe, &["index_repository", "--repo-path", &os_path_abspath(".")], 600);
+    record_index_run(&os_path_join(&[&crate::engine::r4b::install::home_dir(), "cbm_index_runs.jsonl"]), &index_run_line(started, now_s(), &os_path_abspath("."), rc));
     if rc.is_none() {
         let why = format!("index_repository {}", err);
         remember_failed(&g, &stamp, &why);
@@ -383,5 +399,23 @@ mod tests {
         assert_eq!(failed_before(&g, "s1", 1000.0 + 60.0).as_deref(), Some("index_repository failed: x"), "the same checkout falls back at once");
         assert_eq!(failed_before(&g, "s2", 1060.0), None, "a changed checkout is indexed again");
         assert_eq!(failed_before(&g, "s1", 1000.0 + FAILED_RETRY_S + 1.0), None, "and so is an old failure");
+    }
+
+    #[test]
+    fn every_index_run_is_kept_with_its_span_folder_and_exit() {
+        let f = std::env::temp_dir().join(format!("cbm-runs-{}.jsonl", std::process::id()));
+        let p = f.to_string_lossy().into_owned();
+        let _ = std::fs::remove_file(&f);
+        record_index_run(&p, &index_run_line(10.0, 30.0, "/a", Some(-1073741819)));
+        record_index_run(&p, &index_run_line(20.0, 25.0, "/b", None));
+        let rows: Vec<Value> = std::fs::read_to_string(&f).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0]["folder"].as_str(), rows[0]["exit"].as_i64()), (Some("/a"), Some(-1073741819)));
+        assert!(rows[1]["exit"].is_null() && rows[1]["start"].as_f64() < rows[0]["end"].as_f64(), "an overlap reads straight off the spans");
+        for i in 0..520 {
+            record_index_run(&p, &index_run_line(i as f64, i as f64, "/c", Some(0)));
+        }
+        assert_eq!(std::fs::read_to_string(&f).unwrap().lines().count(), 500);
+        let _ = std::fs::remove_file(&f);
     }
 }
