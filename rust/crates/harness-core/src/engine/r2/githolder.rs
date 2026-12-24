@@ -46,14 +46,14 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
             // Comment (decision): a project that ran before the git holder existed already has several sessions; a session with the leader role holds it for the others, else the session that runs first, and it is told so; a project with one session hears nothing
             let leader = if duty == me { leader_in(reg, me) } else { None };
             let who = leader.unwrap_or(duty.clone());
-            let others = reg.as_object().map_or(0, |o| o.keys().filter(|k| k.as_str() != me).count());
-            let say = if others > 0 && who == me { Some(format!("=== GIT HOLDER: this session now holds the shared git duty (merging into the base branch, pushing it, tagging, the changelog), as the first session to run since the project has a git holder; the owner moves it with one y ===")) } else { None };
+            let say = if !live_others(reg, me, now_ts).is_empty() && who == me { Some(format!("=== GIT HOLDER: this session now holds the shared git duty (merging into the base branch, pushing it, tagging, the changelog), as the first session to run since the project has a git holder; the owner moves it with one y ===")) } else { None };
             Some((make(&who, "first", now_ts), say))
         }
         Some(r) => {
             let s = vtext(vget(&r, "session"));
             // Comment (decision): docs/specs/team-and-roles.md 1d: a session opened with the role release takes the duty along by the same y of the owner that opened it; only a duty given before that session opened moves, so an owner who later moves it elsewhere is not overruled
-            if s != me && is_release(reg, me) && py_float(vget(&r, "since")) < py_float(vget(vget(reg, me), "created")) {
+            let opened = py_float(vget(vget(reg, me), "created")).max(py_float(vget(vget(reg, me), "claimed_at")));
+            if s != me && is_release(reg, me) && py_float(vget(&r, "since")) < opened {
                 let say = format!("=== GIT HOLDER: this release session took the shared git duty along from {} (merging into the base branch, pushing it, tagging, the changelog): follow @PLAYBOOK release ===", if s.is_empty() { "nobody".to_string() } else { s });
                 return Some((make(me, "owner", now_ts), Some(say)));
             }
@@ -61,6 +61,10 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
                 return None;
             }
             let from = vtext(vget(&r, "from"));
+            // Comment (decision): an ended or unclaimed session that comes back under its own name, or a project where no other session is live, takes the duty back silently, so a project run one chat at a time notices nothing
+            if from == me || live_others(reg, me, now_ts).is_empty() {
+                return Some((make(me, "handed", now_ts), None));
+            }
             let say = format!("=== GIT HOLDER: {} ended without naming who takes the shared git duty, so this session, the next to open, now holds it (merging into the base branch, pushing it, tagging, the changelog); the owner moves it with one y ===", if from.is_empty() { "the last holder".to_string() } else { from });
             Some((make(me, "handed", now_ts), Some(say)))
         }
@@ -69,7 +73,17 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
 
 /// True when session `me` holds the role release (its job).
 pub fn is_release(reg: &Value, me: &str) -> bool {
-    vtext(vget(vget(reg, me), "job")).trim().eq_ignore_ascii_case("release")
+    let r = vget(reg, me);
+    ["job", "lens"].iter().any(|k| vtext(vget(r, k)).trim().eq_ignore_ascii_case("release"))
+}
+
+/// Seconds after which a session counts as gone for the holder's notices: the session list's IDLE line (3 days).
+pub const LIVE_SECS: f64 = 3.0 * 86400.0;
+
+/// The sessions of `reg` other than `me` that are claimed and ran within LIVE_SECS: the "other sessions" every notice and the short footer count.
+pub fn live_others(reg: &Value, me: &str, now_ts: f64) -> Vec<String> {
+    let Some(o) = reg.as_object() else { return vec![] };
+    o.iter().filter(|(n, r)| n.as_str() != me && !truthy(vget(r, "unclaimed")) && now_ts - py_float(vget(r, "last_active")) < LIVE_SECS).map(|(n, _)| n.clone()).collect()
 }
 
 /// The first session of `reg` other than `me` whose roles include leader, by name.
@@ -77,7 +91,7 @@ fn leader_in(reg: &Value, me: &str) -> Option<String> {
     let o = reg.as_object()?;
     let mut names: Vec<&String> = o.keys().filter(|k| k.as_str() != me).collect();
     names.sort();
-    names.into_iter().find(|n| vget(&o[n.as_str()], "roles").as_array().map_or(false, |a| a.iter().any(|x| x.as_str() == Some("leader")))).cloned()
+    names.into_iter().find(|n| crate::engine::r3::roles::session_roles(&o[n.as_str()], Some(reg), Some(n.as_str())).iter().any(|x| x == "leader")).cloned()
 }
 
 /// The holder `ending` ends or is unclaimed: the record that hands the duty to `named`, or waits for the next session; None when `ending` does not hold it.
@@ -194,6 +208,10 @@ pub fn on_end(ending: &str, named: Option<&str>) {
     if let Some(rec) = hand_on(&load(), ending, named, now()) {
         let to = vtext(vget(&rec, "session"));
         store_unlocked(&rec);
+        let reg = load_json(Path::new(&super::sessions::sessions_path()), json!({}));
+        if to.is_empty() && live_others(&reg, ending, now()).is_empty() {
+            return;
+        }
         println!("  [GIT HOLDER] {} handed the shared git duty to {}", ending, if to.is_empty() { "the next session that opens".to_string() } else { to });
     }
 }
@@ -228,7 +246,7 @@ pub fn take(reg: &Value, me: &str, explicit: bool) -> Result<bool, String> {
 /// The unfinished-work rows a chat that is not the holder sees: its own row, rows of sessions it waits on, and the holder line; None leaves the full list (the holder, a single session, no holder yet).
 pub fn shorten_rows(rows: &[String], reg: &Value, current: &str, h: Option<&str>) -> Option<Vec<String>> {
     let h = h.filter(|h| *h != current)?;
-    if reg.as_object().map_or(0, |o| o.len()) <= 1 {
+    if live_others(reg, current, now()).is_empty() {
         return None;
     }
     let me = vget(reg, current);
@@ -458,6 +476,18 @@ pub fn guard_here(action: &Shared) -> String {
     guard(action, &me, &super::sessions::load_sessions_synced()).err().unwrap_or_default()
 }
 
+/// The reminder after a `kind` (feat, fix, perf) commit that left CHANGELOG.md out: the holder (and a project with no holder, or before trailers parse) is told to add the line, any other session that its note is what the holder writes from.
+pub fn changelog_reminder(op: &Value, kind: &str) -> Option<String> {
+    let old = format!("  -> CHANGELOG.md was not in this {kind} commit: add a line under '## Unreleased' and commit it with the next change");
+    let Some(tr) = op.get("trailers").and_then(Value::as_array) else { return Some(old) };
+    let me = super::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    match holder(&load()).filter(|h| *h != me) {
+        None => Some(old),
+        Some(_) if !tr.is_empty() => None,
+        Some(h) => Some(format!("  -> only the git holder ({h}) writes CHANGELOG.md: say what changed for the user in a 'Release-Note:' line of the next @GIT_COMMIT block")),
+    }
+}
+
 /// The commit message for a @GIT_COMMIT op: Err(refusal) under the release line, else the message with its trailers.
 pub fn commit_op_message(op: &Value, msg: &str, paths: &[String]) -> Result<String, String> {
     // Comment (constraint): only a payload that parses trailers sets "trailers" on the op (even empty); before that a session could not write a note at all, so nothing is refused and the message stays as it was
@@ -484,6 +514,8 @@ mod tests {
         let moved_later = json!({KEY: make("lead", "owner", 30.0)});
         assert!(settle(&moved_later, &reg, "rel", None, 31.0).is_none());
         assert!(settle(&st, &json!({"dev": {"job": "developer", "created": 20.0}}), "dev", None, 21.0).is_none());
+        let split = json!({"lead": {}, "rel": {"lens": "release", "claimed_at": 20.0}});
+        assert_eq!(settle(&st, &split, "rel", None, 21.0).unwrap().0, make("rel", "owner", 21.0));
     }
 
     #[test]
@@ -573,7 +605,7 @@ mod tests {
         let (rec, say) = settle(&json!({}), &reg, "a", None, 1.0).unwrap();
         assert_eq!(vtext(&rec["session"]), "boss");
         assert!(say.is_none());
-        let (rec, say) = settle(&json!({}), &json!({"a": {}, "b": {}}), "a", None, 1.0).unwrap();
+        let (rec, say) = settle(&json!({}), &json!({"a": {}, "b": {"last_active": 1.0}}), "a", None, 1.0).unwrap();
         assert_eq!(vtext(&rec["session"]), "a");
         assert!(say.unwrap().contains("first session"));
     }
@@ -587,9 +619,15 @@ mod tests {
         let st2 = json!({KEY: waiting});
         assert!(holder(&st2).is_none());
         assert!(settle(&st2, &json!({}), "w", Some("x/w"), 3.0).is_none());
-        let (rec, say) = settle(&st2, &json!({}), "next", None, 3.0).unwrap();
+        let (rec, say) = settle(&st2, &json!({"next": {}, "b": {"last_active": 3.0}}), "next", None, 3.0).unwrap();
         assert_eq!(rec, make("next", "handed", 3.0));
         assert!(say.unwrap().contains("a ended"));
+        let (rec, say) = settle(&st2, &json!({"next": {}}), "next", None, 3.0).unwrap();
+        assert_eq!(rec, make("next", "handed", 3.0));
+        assert!(say.is_none(), "a project run one chat at a time hears nothing when the next chat opens");
+        let (rec, say) = settle(&st2, &json!({"a": {}, "b": {"last_active": 3.0}}), "a", None, 3.0).unwrap();
+        assert_eq!(rec, make("a", "handed", 3.0));
+        assert!(say.is_none(), "an unclaimed session reclaimed under its own name takes its duty back quietly");
     }
 
     #[test]
@@ -607,7 +645,8 @@ mod tests {
     #[test]
     fn others_see_a_short_list_naming_the_holder() {
         let rows = vec!["  me (this chat) | aim: x | chat: c | holds files".to_string(), "  b | aim: y | chat: c | 2 changed".to_string(), "  changed by no session: 3 file(s) not committed: /a".to_string()];
-        let reg = json!({"me": {}, "b": {}, "h": {}});
+        let t = now();
+        let reg = json!({"me": {"last_active": t}, "b": {"last_active": t}, "h": {"last_active": t}});
         let short = shorten_rows(&rows, &reg, "me", Some("h")).unwrap();
         assert_eq!(short.len(), 2);
         assert!(short[0].starts_with("  me (this chat)"));

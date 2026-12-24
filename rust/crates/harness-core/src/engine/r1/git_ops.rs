@@ -283,7 +283,9 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
                 q.starts_with("tests/") || q.starts_with("test/")
             });
             if os_path_isfile("CHANGELOG.md") && !paths.iter().any(|p| p == "CHANGELOG.md") && !all_tests {
-                print(&format!("  -> CHANGELOG.md was not in this {} commit: add a line under '## Unreleased' and commit it with the next change", &k[1]));
+                if let Some(t) = crate::engine::r2::githolder::changelog_reminder(op, &k[1]) {
+                    print(&t);
+                }
             }
         }
     }
