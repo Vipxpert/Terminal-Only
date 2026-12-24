@@ -815,6 +815,7 @@ pub fn run_repo_ops(ops: &[Value]) -> bool {
             "merge" => repo_op_merge(op, &here),
             "remote" => repo_op_remote(op),
             "account" => repo_op_account(op),
+            "restore" => crate::engine::r2::gitrestore::repo_op_restore(op),
             _ => true,
         };
         if !go_on {

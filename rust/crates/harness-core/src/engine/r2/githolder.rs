@@ -366,7 +366,19 @@ pub fn release_lines() -> Vec<ReleaseLine> {
     if rc != 0 {
         return vec![];
     }
-    parse_release_log(&out)
+    let mut lines = parse_release_log(&out);
+    let (rc, shas, _) = run_git(&["log", "--no-merges", "--format=%h", &range, "--", "CHANGELOG.md"]);
+    if rc == 0 {
+        mark_changelog(&mut lines, &splitlines(&shas).into_iter().map(|s| s.trim().to_string()).collect::<Vec<_>>());
+    }
+    lines
+}
+
+/// A commit with no note that changed CHANGELOG.md itself (the holder's own line) counts as noted.
+pub fn mark_changelog(lines: &mut [ReleaseLine], shas: &[String]) {
+    for l in lines.iter_mut().filter(|l| l.note.is_none() && shas.contains(&l.sha)) {
+        l.note = Some("written into CHANGELOG.md by this commit".into());
+    }
 }
 
 /// The lines printed on request, grouped by session; a commit with no note is marked unknown, never filled in.
@@ -587,6 +599,10 @@ mod tests {
         assert!(text.iter().any(|l| l.contains("UNKNOWN")));
         assert!(text.contains(&"  w1:".to_string()));
         assert!(release_count_line(&v).unwrap().contains("2, 1 with no note"));
+        let mut v2 = v.clone();
+        mark_changelog(&mut v2, &[v[0].sha.clone()]);
+        assert!(v2[0].note.as_deref().unwrap().contains("CHANGELOG.md"));
+        assert!(release_count_line(&v2).unwrap().ends_with("by session)"));
     }
 
     #[test]
