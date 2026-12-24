@@ -656,7 +656,12 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
-                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string()).to_lowercase();
+                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string());
+                // Comment (decision): only the role's name is lowercased; what a role in its own words delivers and when it ends stays as the chat wrote it
+                let role = match role.split_once('|') {
+                    Some((name, rest)) => format!("{}|{rest}", name.to_lowercase()),
+                    None => role.to_lowercase(),
+                };
                 p.insert("role".into(), json!(if role.is_empty() { "list".to_string() } else { role }));
                 let terr: Vec<String> = m_on.as_ref().map_or(Vec::new(), |c| c[2].split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect());
                 p.insert("territory".into(), json!(terr));

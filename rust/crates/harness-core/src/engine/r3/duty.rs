@@ -192,6 +192,9 @@ pub fn duty_directive(p: &Value) -> Result<(), String> {
 /// The role part of [L1-Role]: what this session delivers, how it ends, and that going on stays inside it ('' with no role).
 pub fn duty_rule(rec: &Value, defs: &[DutyDef]) -> String {
     let job = vtext(vget(rec, "job"));
+    if gate_job(rec).is_empty() {
+        return no_role_rule(rec, defs);
+    }
     if job.is_empty() {
         return String::new();
     }
@@ -199,7 +202,8 @@ pub fn duty_rule(rec: &Value, defs: &[DutyDef]) -> String {
         return format!(" || YOUR ROLE [{job}] HAS ENDED: take nothing further on, whatever [L1-Pace] or an open list says; the next work is another role's, and only the user gives this session a new one");
     }
     let owes = vtext(vget(vget(rec, "duty"), "owes"));
-    let what = duty_def(&job, defs).map(|d| d.text.clone()).unwrap_or_else(|| "delivers what the user asked of it; ends when the user accepted that".into());
+    let own = vtext(vget(rec, "job_text"));
+    let what = duty_def(&job, defs).map(|d| d.text.clone()).or_else(|| Some(own).filter(|t| !t.is_empty())).unwrap_or_else(|| "delivers what the user asked of it; ends when the user accepted that".into());
     format!(" || YOUR ROLE is [{job}], and the privileges above only say what you may do on the way: {what}{} | write whatever serves that, a prototype included, and nothing that is the next role's work | going on ([L1-Pace]) covers this role only: once it is finished, '@DUTY handed <session> | <result>' (with '| accepted: <the user's words>' when the user accepts it) gives it to whoever does the next part, and you stop; nobody has that part -> ask the user who should | waiting for the user -> '@DUTY waiting | <what for>'; blocked, no longer needed or really another job -> '@DUTY ended | <why>'", if owes.is_empty() { "; say what that is here with '@DUTY owes <line>'".to_string() } else { format!("; here that is: {owes}") })
 }
 
@@ -272,12 +276,19 @@ pub fn role_gate(p: &mut Value, me: &str, reg: &Value, defs: &[DutyDef]) -> bool
 
 /// The ROLE NOT PICKED refusal: what was held, the suggestion from the session's name and aim, every defined role on a line, and the exact line to send.
 pub fn role_not_picked(me: &str, aim: &str, held: &[&str], defs: &[DutyDef]) -> String {
-    let hint = job_hint(me, aim).map(|h| format!("your name and aim suggest '@ROLE {h}'; ")).unwrap_or_default();
+    let hint = job_hint(me, aim).map(|h| format!("your name and aim suggest '@ROLE {h}'; ")).unwrap_or_else(|| "nothing in your name or aim points to one, so pick by what you will deliver; ".into());
     let mut out = format!("  [REFUSED] ROLE NOT PICKED: session {me} has no role yet, so these parts of this script were not applied: {} (reads, @RUN, messages, @PING, @ROLE and @DUTY still work) -> pick the role your aim calls for and say which in your reply: send '@ROLE <name>' (in this same script it counts too, before the rest); {hint}a privilege is no role ('worker' is the role developer); changing a role once picked is the user's. The roles:", held.join(", "));
     for d in defs {
         out.push_str(&format!("\n    {}: {}", d.name, d.text));
     }
     out
+}
+
+/// The role part of [L1-Role] while a session has no role (PM-314): picking one comes first, with every defined role.
+fn no_role_rule(rec: &Value, defs: &[DutyDef]) -> String {
+    let hint = job_hint("", &vtext(vget(rec, "aim"))).map(|h| format!(" (your aim suggests '@ROLE {h}')")).unwrap_or_default();
+    let list = defs.iter().map(|d| format!("{}: {}", d.name, d.text)).collect::<Vec<_>>().join(" ; ");
+    format!(" || NO ROLE PICKED YET: the privileges above say what you may do, a role says what you owe; until you pick one, @SCOPE, edits, commits, @SPLIT and @DELEGATE are refused -> pick the role your aim calls for{hint} with '@ROLE <name>' (it counts in the same script) or in your own words '@ROLE <name> | delivers <what> | ends when <when>', and say which in your reply | the roles: {list}")
 }
 
 /// The role a session's name or aim suggests while it has none; a suggestion only, never its role.
@@ -296,6 +307,8 @@ pub fn job_hint(name: &str, aim: &str) -> Option<&'static str> {
             Some("pm")
         } else if any(w, &["architect"]) {
             Some("architect")
+        } else if any(w, &["lead", "leading", "leader", "coordinate", "coordinating", "coordinator", "orchestrate", "orchestrating"]) {
+            Some("leader")
         } else if any(w, &["advisor", "designer"]) && (any(&n, &["ui", "design", "page"]) || any(&a, &["ui", "design", "page", "layout", "prototype", "screen"])) {
             Some("ui-advisor")
         } else if any(w, &["dev", "developer"]) {
@@ -426,7 +439,11 @@ mod tests {
     #[test]
     fn the_rule_keeps_going_on_inside_the_role() {
         let d = l1_duties(Some(RULES));
-        assert_eq!(duty_rule(&json!({}), &d), "");
+        let none = no_stand_in(|| duty_rule(&json!({"aim": "lead the port"}), &d));
+        assert!(none.contains("NO ROLE PICKED YET") && none.contains("your aim suggests '@ROLE leader'") && none.contains("ui-advisor: delivers a design") && none.contains("'@ROLE <name> | delivers <what> | ends when <when>'"), "{none}");
+        assert!(no_stand_in(|| duty_rule(&json!({"job": "worker"}), &d)).contains("NO ROLE PICKED YET"), "a privilege as job is no role");
+        assert_eq!(job_hint("x", "coordinate the workers"), Some("leader"));
+        assert!(role_not_picked("x", "tidy things", &["edits"], &d).contains("nothing in your name or aim points to one"));
         let open = duty_rule(&json!({"job": "ui-advisor"}), &d);
         assert!(open.contains("delivers a design") && open.contains("this role only"));
         assert!(duty_rule(&json!({"job": "ui-advisor", "duty": {"state": "ended"}}), &d).contains("HAS ENDED"));
