@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(names): one function cleans and checks a session name, and a `+` joins its parts (`ui+backend-developer`) instead of turning into `-`; a name with nothing usable or over 64 characters is refused with the reason
 - refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
 - fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
 
