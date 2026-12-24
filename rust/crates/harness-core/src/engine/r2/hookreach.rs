@@ -51,6 +51,7 @@ pub fn project_root(start: &Path, home: &Path) -> Option<PathBuf> {
             let m = cur.join(n);
             m.is_dir() && !m.join("harness.py").is_file() && !crate::storage::is_install(&m)
         });
+        // Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without the home check every folder under home was one project rooted at home
         if (memory || git_state(cur)) && !same(cur, home) {
             return Some(cur.to_path_buf());
         }
