@@ -223,7 +223,8 @@ pub static LINES_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 pub fn line_due(rid: &str, text: &str) -> bool {
     let mark = crate::engine::r4::host::prompt_mark();
     let key = format!("LINE {rid}#{}", &sha256_hex(format!("{mark}|{text}").as_bytes())[..12]);
-    let due = gloss_due(&key);
+    // Comment (decision): PM-356 (owner, 2026-12-24): a refresh gives back the exact text, never 'in full earlier', so on @L1_REFRESH and after a host compaction every line is due
+    let due = gloss_due(&key) || crate::engine::r4::footer_body::refresh_now();
     if due {
         LINE_TEXTS.lock().unwrap().push((key, text.to_string()));
     }
@@ -360,6 +361,21 @@ pub fn working_set_add(kind: &str, names: &[String]) -> Result<(), String> {
         let _ = save_json(Path::new(&sessions_path()), &reg);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn on_a_refresh_every_line_is_due_again() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        *L1_REFRESH.lock().unwrap() = true;
+        let (a, b) = (line_due("pm356-test", "the same text"), line_due("pm356-test", "the same text"));
+        *L1_REFRESH.lock().unwrap() = false;
+        crate::engine::r4::footer_body::REFRESHING.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(a && b, "a refresh never says 'in full earlier'");
+    }
 }
 
 /// After a full rules print: the footer tags and the cases and knowledge entries used since the last full print, which a summary may have dropped; the working set then starts over.
