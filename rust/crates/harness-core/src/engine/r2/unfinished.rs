@@ -265,11 +265,34 @@ pub fn print_unfinished_report() {
         }
     }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
-    if unfinished_short(&r, crate::engine::r1::stubs::agent_mode(), crate::engine::r3::glossary::line_due("unfinished", &r), refresh_run()) {
-        println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
-    } else if !r.is_empty() {
-        println!("{r}");
+    // Comment (decision): leader PM-486: a leader with workers got the whole list again on nearly every run when one commit count changed; each row is due once per prompt on its own text, with 'Nm ago' left out, so only the sessions that changed print again
+    let agent = crate::engine::r1::stubs::agent_mode();
+    let out = unfinished_print(&r, &|row| crate::engine::r3::glossary::line_due(&format!("unfinished:{}", row.split_whitespace().next().unwrap_or("")), &unfinished_key(row)), !agent || refresh_run());
+    if !out.is_empty() {
+        println!("{out}");
     }
+}
+
+/// A row as the once-per-prompt check sees it: without any 'Nm ago', which moves every minute although nothing changed.
+pub fn unfinished_key(row: &str) -> String {
+    regex::Regex::new(r"\b\d+[smhd] ago\b").unwrap().replace_all(row, "").into_owned()
+}
+
+/// The report as printed: in full when `all` (a manual chat, a refresh) or when every row is due (its first print this prompt), else one short line and only the rows that changed. `due` is asked once for every row, so each is marked seen.
+pub fn unfinished_print(report: &str, due: &dyn Fn(&str) -> bool, all: bool) -> String {
+    if !report.starts_with(UNFINISHED_HEAD) {
+        return report.to_string();
+    }
+    let rows: Vec<&str> = report.lines().skip(1).collect();
+    let fresh: Vec<bool> = rows.iter().map(|r| due(r)).collect();
+    if all || fresh.iter().all(|d| *d) {
+        return report.to_string();
+    }
+    let changed: Vec<&str> = rows.iter().zip(&fresh).filter(|(_, d)| **d).map(|(r, _)| *r).collect();
+    if changed.is_empty() {
+        return format!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", rows.len());
+    }
+    format!("=== UNFINISHED WORK: {} item(s), in full earlier in this prompt; {} changed since: ===\n{}", rows.len(), changed.len(), changed.join("\n"))
 }
 
 /// True when the report prints as one 'unchanged' line: an auto-shell chat that saw it in full earlier, and never on a refresh.
@@ -332,5 +355,26 @@ mod short_tests {
         assert!(!unfinished_short(&r, false, false, false), "a manual chat always reads it in full");
         assert!(!unfinished_short(&r, true, true, false), "due again: in full");
         assert!(!unfinished_short(UNFINISHED_NONE, true, false, false));
+    }
+
+    #[test]
+    fn unfinished_work_prints_in_full_once_then_only_the_rows_that_changed() {
+        let a = "  w1 | aim: x | 2 worker commit(s) not merged, last 3m ago";
+        assert_eq!(unfinished_key(a), unfinished_key(&a.replace("3m ago", "4m ago")), "a minute passing is no change");
+        assert_ne!(unfinished_key(a), unfinished_key(&a.replace("2 worker", "3 worker")), "a new commit is");
+        let report = format!("{UNFINISHED_HEAD}\n  w1 | a\n  w2 | b\n  w3 | c");
+        let seen = std::cell::RefCell::new(Vec::<String>::new());
+        let due = |fresh: &'static [&'static str]| move |r: &str| fresh.iter().any(|f| r.contains(f));
+        assert_eq!(unfinished_print(&report, &due(&["w1", "w2", "w3"]), false), report, "first print this prompt: in full");
+        assert_eq!(unfinished_print(&report, &due(&[]), false), "=== UNFINISHED WORK: 3 item(s), unchanged since they were listed in full earlier in this prompt ===");
+        assert_eq!(unfinished_print(&report, &due(&["w2"]), false), "=== UNFINISHED WORK: 3 item(s), in full earlier in this prompt; 1 changed since: ===\n  w2 | b");
+        assert_eq!(unfinished_print(&report, &due(&[]), true), report, "a refresh or a manual chat: in full");
+        assert_eq!(unfinished_print(UNFINISHED_NONE, &due(&[]), false), UNFINISHED_NONE);
+        let count = |r: &str| {
+            seen.borrow_mut().push(r.to_string());
+            false
+        };
+        let _ = unfinished_print(&report, &count, false);
+        assert_eq!(seen.borrow().len(), 3, "every row is asked once, so each is marked seen");
     }
 }
