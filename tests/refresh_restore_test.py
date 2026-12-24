@@ -160,6 +160,11 @@ judge("mid-prompt refresh", out, note, case, rule)
 chat(WS, "alpha", SID_A, "@LIST_DIR /")
 again = chat(WS, "alpha", SID_A, "@L1_REFRESH a second check | High")
 judge("a refresh moves no layer (the next refresh)", again, note, case, rule, skipped=False)
+# Comment (decision): cli-redesign (PM-442, the owner): what a refresh gives back stands in the chat again and the next compaction loses it again, so it comes back at EVERY refresh until it exits, is discarded or the session ends
+third = chat(WS, "alpha", SID_A, "@L1_REFRESH a third check | High")
+judge("a third refresh in a row still gives every item back whole", third, note, case, rule, skipped=False)
+gone = chat(WS, "alpha", SID_A, "@L1_REFRESH without the library | High", extra={"LLM_HARNESS_KNOWLEDGE": os.path.join(TMP, "no-library")})
+check("an entry whose text cannot be found is still named, and said to be missing (never silence under the header)", bool(re.search(r"demo-sentinel[^\n]*(missing|not found|cannot be found|no text)", gone, re.I)), [l[:200] for l in gone.split("\n") if "demo-sentinel" in l or "Restore" in l])
 
 # 2) a host compaction: the session in a worktree, the hook started in the main folder
 git(WS, "worktree", "add", "-q", WT, "-b", "side")
@@ -188,6 +193,45 @@ for _ in range(4):
     parts.append(chat(WS, "alpha", SID_A, "@MORE", extra=big))
 check("each part stays under the host's limit", all(len(p) <= 25000 for p in parts), [len(p) for p in parts])
 judge("a refresh cut for the host's limit, with the runs after it", "\n".join(parts), note, case, rule, skipped=False)
+
+# 4) a refresh well over the host's limit by itself: a lone @L1_REFRESH with a big footer (PM-411, PM-434: 29.7 KB came out of a lone refresh and the host kept a 2 KB preview)
+SID_C, LIMIT, notes = "0a0a0a0a-0000-4000-8000-00000000r003", 30000, []
+for k in range(30):
+    detail = "BIGNOTE-%02d-7Q " % k + " ".join("w%02d" % (i % 50) for i in range(140))
+    added = chat(WS, "gamma", SID_C, "@NOTE_ADD own | brief %02d || %s" % (k, detail))
+    nid = re.search(r"\[NOTE ADDED\] (N\d+)", added)
+    if nid:
+        chat(WS, "gamma", SID_C, "@RULE_GO note/%s 1 | the detail is needed" % nid.group(1))
+        notes.append(detail)
+check("the big session holds 30 opened notes", len(notes) == 30, len(notes))
+MORE = re.compile(r"=== (OUTPUT CUT|RULES CONTINUED)")
+
+
+def parts_of(body):
+    parts = [chat(WS, "gamma", SID_C, body)]
+    for _ in range(10):
+        if not MORE.search(parts[-1]):
+            break
+        parts.append(chat(WS, "gamma", SID_C, "@MORE"))
+    return parts
+
+
+def judge_big(where, parts):
+    sizes = [(len(p), len(p.encode("utf-8"))) for p in parts]
+    check("%s: each run's whole output, header and footer included, stays under 30,000 characters and bytes" % where, all(c <= LIMIT and b <= LIMIT for c, b in sizes), sizes)
+    joined = flat("\n".join(parts))
+    lost = [n[:14] for n in notes if flat(n) not in joined]
+    check("%s: the runs joined hold every opened note in full, and the goal" % where, not lost and flat(GOAL) in joined, (lost, len(parts)))
+
+
+judge_big("a lone @L1_REFRESH", parts_of("@L1_REFRESH a summary replaced the turns | High"))
+first = chat(WS, "gamma", SID_C, "@L1_REFRESH a summary replaced the turns | High")
+again = parts_of("@L1_REFRESH sent again before the rest was read | High")
+held = lambda out: [n[:14] for n in notes if flat(n) in flat(out)] + (["goal"] if flat(GOAL) in flat(out) else [])
+check("a second @L1_REFRESH sent before the rest was read starts again from the beginning", held(again[0]) == held(first) and held(first), (held(first), held(again[0])))
+judge_big("the second @L1_REFRESH", again)
+chat(WS, "gamma", SID_C, "@PROBE /big.txt | Lines | 1-400")
+judge_big("a lone @L1_REFRESH after a long run", parts_of("@L1_REFRESH after a long run | High"))
 print("test workspace: " + TMP)
 print("refresh restore: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

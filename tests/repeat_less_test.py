@@ -52,7 +52,8 @@ def main():
     r5 = run(ws, "alpha", "@L1_REFRESH test of the restore | High", "@LIST_DIR /")
     check("a refresh lists the scope in full, explains the session list and restores the cases opened before", "a.py, b.py, c.py" in line(r5, "=== THIS SESSION:") and "@SESSIONS lists" in r5 and "case/advisor" in r5, r5)
     r6 = run(ws, "alpha", "@L1_REFRESH second refresh | High", "@LIST_DIR /")
-    check("a case not reopened drops off at the next full print", "advisor" not in line(r6, "[L1-Restore]"), line(r6, "[L1-Restore]"))
+    # Comment (decision): cli-redesign (PM-442, the owner): what a refresh gives back stands in the chat again and the next compaction loses it again, so an opened case comes back at every refresh (the old drop-off rule went)
+    check("an opened case comes back at the next refresh too", "case/advisor" in r6, r6[-2000:])
     r7 = run(ws, "alpha", "@HELP TAG checkpoint")
     check("@HELP TAG explains a footer tag", "=== TAG checkpoint ===" in r7 and "the user reviews it when back" in r7, r7)
     g1 = run(ws, "gamma", "@LIST_DIR /", LLM_HARNESS_AGENT="test-host", LLM_HARNESS_HOST_SESSION="chat-one")
@@ -80,7 +81,8 @@ def main():
     k4 = run(ws, "epsilon", "@L1_REFRESH test of the added-knowledge restore | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
     k5 = run(ws, "epsilon", "@L1_REFRESH second refresh | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
     check("an entry the session wrote comes back in full at the next full print", "KB other-added (other): tags: other, high-confidence | symptom: s" in k4, [l[:240] for l in k4.split("\n") if "other-added" in l or "Restore" in l])
-    check("and drops off at the one after", "KB other-added" not in k5, k5[-2500:])
+    k6 = run(ws, "epsilon", "@L1_REFRESH third refresh | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
+    check("and comes back in full at the second and third refresh too", all("KB other-added (other): tags: other, high-confidence | symptom: s" in k for k in (k5, k6)), [l[:200] for l in (k5 + k6).split("\n") if "other-added" in l or "Restore" in l])
     sys.exit(0 if all(RESULTS) else 1)
 
 
