@@ -338,13 +338,6 @@ fn user_home() -> Option<PathBuf> {
 }
 
 
-fn same_dir(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
-        let s = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
-        if cfg!(windows) { s.to_lowercase() } else { s }
-    };
-    norm(a) == norm(b)
-}
 
 /// The nearest folder at or above dir with a memory folder under either name, leaving out the home folder itself and an install.
 fn root_below(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {

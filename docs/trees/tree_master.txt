@@ -1882,10 +1882,12 @@
                             ├── session_id() (L96-L99)
                             ├── work_only_line() (L102-L104)
                             ├── prompt_hook() (L107-L131)
+                            ├── sandbox_python_risk() (L145-L158)
                             ├── compact_hook() (L134-L154)
                             ├── stop_hook() (L157-L166)
                             └── tests() (L169-L195)
                                 ├── the_call_names_the_program_only_when_it_is_there_and_not_switched_off() (L173-L184)
+                                ├── codex_hears_of_a_python_its_sandbox_cannot_start() (L214-L224)
                                 └── outside_every_project_the_hooks_say_nothing() (L187-L194)
                         └── hookpretool.rs
                             ├── home() (L13-L15)

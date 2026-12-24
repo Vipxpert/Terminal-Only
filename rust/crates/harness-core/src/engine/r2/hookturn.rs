@@ -126,8 +126,35 @@ pub fn prompt_hook(agent: &str, data: &Value, cwd_now: &Path) -> HookOut {
     if out.lines().next().unwrap_or("").contains(" continues") {
         return HookOut::default();
     }
-    let context = format!("MODE: auto-shell (this folder is a Terminal-Only project: {})\n{}\n{}", root.display(), out, work_only_line(&call_form(&harness)));
+    let mut context = format!("MODE: auto-shell (this folder is a Terminal-Only project: {})\n{}\n{}", root.display(), out, work_only_line(&call_form(&harness)));
+    if agent == "codex" {
+        let risk = sandbox_python_risk(crate::engine::common::which("python"), &env_s("USERPROFILE").unwrap_or_default(), cfg!(windows));
+        if !risk.is_empty() {
+            context += &format!("\nPYTHON CHECK: {risk} If a harness call fails to start Python, tell the user this fix in plain words; do not suggest other commands, a different per-user Python or turning the sandbox off.");
+        }
+    }
     HookOut { code: 0, stdout: json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}).to_string(), stderr: String::new() }
+}
+
+/// The fix python_check.py FIX names, word for word.
+// Comment (constraint): python.org's big Download button fetches the Python install manager (.msix), which installs per user, so the fix names the standalone .exe installer; 3.16 and later have only the manager's administrator-run 'py install --target' (python_check.py keeps the sources of each point)
+pub const PYTHON_FIX: &str = r#"on python.org's download page do not click the big highlighted Download button: it gets 'Installer (MSIX)', the Python install manager; take 'Windows installer (64-bit)' (the .exe) or the .msi instead. Before installing, first uninstall every Python 3.x entry and the Python install manager in Settings > Apps > Installed apps (a leftover per-user copy greys out 'Install for all users'); then run python.org's standalone 'Windows installer (64-bit)' .exe (python.org/downloads/windows), not the Python install manager .msix: choose Customize installation, tick 'py launcher' and its 'for all users', and on Advanced Options tick 'Install Python 3.XX for all users' (the location becomes C:\Program Files\Python3XX) and 'Add Python to environment variables'; turn off the python.exe and python3.exe entries in Settings > Apps > Advanced app settings > App execution aliases (keep py); then quit Codex completely, its tray icon too, and open it again so it reads the new PATH. Python 3.16 and later have no standalone installer: as administrator, py install --target="C:\Program Files\Python3XX" <version>, then add that folder to the system PATH"#;
+
+/// When the python a bare `python` finds is one Codex's Windows sandbox cannot start (an App Execution Alias, or a per-user install in the profile), what to tell the chat; else "" (python_check.py sandbox_python_risk).
+// Comment (constraint): Codex's Windows sandbox cannot launch packaged apps from WindowsApps (openai/codex#35871) nor run a per-user Python under AppData (openai/codex#38222), while the user's own terminal runs both
+pub fn sandbox_python_risk(found: Option<String>, userprofile: &str, windows: bool) -> String {
+    let Some(found) = found.filter(|f| windows && !f.is_empty()) else { return String::new() };
+    let p = found.replace('/', "\\").to_lowercase();
+    let why = if p.contains("\\microsoft\\windowsapps\\") {
+        "it is a Windows App Execution Alias, which Codex's Windows sandbox cannot start"
+    } else {
+        let home = userprofile.replace('/', "\\").to_lowercase();
+        if home.is_empty() || !p.starts_with(&format!("{}\\", home.trim_end_matches('\\'))) {
+            return String::new();
+        }
+        "it is a per-user install inside your profile, which Codex's Windows sandbox may not be allowed to run"
+    };
+    format!("python resolves to {found}, and {why}; then every harness call fails before the harness starts. Fix: {PYTHON_FIX}.")
 }
 
 /// The SessionStart (compact) hook (compact_hook.py): records the compaction and tells the chat its rules may be gone.
@@ -181,6 +208,19 @@ mod tests {
         std::fs::write(d.join("engine.txt"), "python\n").unwrap();
         assert_eq!(rust_program(&harness), None, "engine.txt says python");
         assert!(program_path("C:\\u\\.llm_harness\\harness.py").contains('\\') || !cfg!(windows));
+    }
+
+    #[test]
+    fn codex_hears_of_a_python_its_sandbox_cannot_start() {
+        let up = r"C:\Users\Ann";
+        assert_eq!(sandbox_python_risk(Some(r"C:\Python313\python.exe".into()), up, true), "", "a machine-wide install");
+        assert_eq!(sandbox_python_risk(Some(r"C:\Users\Ann\AppData\Local\Microsoft\WindowsApps\python.exe".into()), up, false), "", "not Windows");
+        assert_eq!(sandbox_python_risk(None, up, true), "");
+        let alias = sandbox_python_risk(Some(r"C:\Users\Ann\AppData\Local\Microsoft\WindowsApps\python.exe".into()), up, true);
+        assert!(alias.starts_with(r"python resolves to C:\Users\Ann\AppData\Local\Microsoft\WindowsApps\python.exe, and it is a Windows App Execution Alias") && alias.ends_with("to the system PATH."), "{alias}");
+        let own = sandbox_python_risk(Some(r"c:/users/ann/AppData/Local/Programs/Python/Python313/python.exe".into()), up, true);
+        assert!(own.contains("a per-user install inside your profile"), "{own}");
+        assert!(PYTHON_FIX.contains(r#"--target="C:\Program Files\Python3XX" <version>"#));
     }
 
     #[test]
