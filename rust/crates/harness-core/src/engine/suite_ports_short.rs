@@ -57,7 +57,13 @@ pub(super) fn alone_in(module: &str, test: &str) -> bool {
     for k in ["LLM_HARNESS_AGENT", "LLM_HARNESS_HOST_SESSION", "CLAUDE_CODE_SESSION_ID", "LLM_HARNESS_PEER_DIR"] {
         c.env_remove(k);
     }
-    let o = c.env("LH_TEST_ALONE", test).stdin(Stdio::null()).output().unwrap();
+    c.env("LH_TEST_ALONE", test).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Comment (constraint): a child copies the parent's environment when it starts; claude_cli_suite and copy_suite set PATH to an empty or fake folder under SERIAL, and a child started in that window could not find git (NotFound in 4 of 5 full runs, 2026-12-24), so the start waits for SERIAL and the child then runs without holding it
+    let child = {
+        let _s = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        c.spawn().unwrap()
+    };
+    let o = child.wait_with_output().unwrap();
     let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     assert!(o.status.success() && out.contains("1 passed"), "{test} in its own process:\n{out}");
     false
@@ -363,7 +369,8 @@ fn swarm_pace() {
         return;
     }
     let p = Place::project("pace");
-    let t = now();
+    // Comment (constraint): the pace is a whole number of seconds cut down from floats; from a fractional now() the three runs 60s apart came out as 'about 59s each' (1 in 5 full runs, 2026-12-24)
+    let t = now().floor();
     let gd = p.dir.join("worker git");
     let runs = gd.join("llm_harness").join("runs");
     std::fs::create_dir_all(&runs).unwrap();

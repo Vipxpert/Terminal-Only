@@ -189,6 +189,7 @@ mod tests {
 
     #[test]
     fn trustui_bits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(trust_run_text(&json!({}), false), "(@RUN runs only the allowlist)");
         assert!(trust_run_text(&json!({"sandbox": {"image": "rust:1", "container": "c"}}), true).contains("sandbox container c (image rust:1)"));
         assert_eq!(trust_until_text(&json!({})), "with no end time (until the user switches it off)");

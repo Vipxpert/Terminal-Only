@@ -52,6 +52,7 @@ mod tests {
 
     #[test]
     fn tags_and_detection_match_python() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let kdir = format!("{}/knowledge", root);
         #[allow(unused_unsafe)]
