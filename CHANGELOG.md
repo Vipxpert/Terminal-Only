@@ -5,7 +5,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(hooks): wire native `Stop` end-of-turn hook (`--hook-stop <agent>`) for Antigravity and Claude Code so desk tabs flip immediately to `CHAT DONE: your turn` instead of waiting for `DESK_TURN_QUIET_S`
-- feat(cli): add **Upgrade dependencies** (`upgrade-deps`) to the Terminal CLI menu to check and upgrade Codebase Memory (CBM) to the latest GitHub release on demand
+- feat(cli): make **Connect AI apps** (`hooks`) and **Upgrade dependencies** (`upgrade-deps`) interactive arrow-key submenus showing per-platform hook status (Antigravity / Claude Code) and live dependency versions (CBM with GitHub latest pre-check before prompting, Rust, Docker, Git, Python)
 - feat(graph): add `[DIRECT]` / `[INFERRED]` / `[AMBIGUOUS]` / `[RUNTIME]` / `[TEXT-FALLBACK]` evidence provenance, index freshness/coverage metadata, `@XREF <sym> | tests`, `@XREF status`, and a zero-Python Rust reader for optional local Graphify `graph.json` (`@XREF <topic> | related`)
 - refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
 - fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less

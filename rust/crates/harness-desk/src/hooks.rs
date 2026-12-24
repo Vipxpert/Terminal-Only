@@ -568,6 +568,54 @@ pub fn record_hook_stop(workspace: &Path, payload: &Value, now_secs: f64) -> boo
     fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default()).is_ok()
 }
 
+/// Inspect whether native Rust hooks (including Stop) are installed for a given host platform.
+/// Returns `(short_status_badge, human_detail)`.
+pub fn host_hook_status(home_or_root: &Path, agent: &str) -> (String, String) {
+    match agent.trim().to_ascii_lowercase().as_str() {
+        "antigravity" => {
+            let path = home_or_root.join(".gemini").join("config").join("hooks.json");
+            let Ok(raw) = fs::read_to_string(&path) else {
+                return ("not installed".into(), format!("No hooks file at {}. Press Enter to install Antigravity hooks.", path.display()));
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                return ("invalid".into(), format!("Could not parse {}. Press Enter to reinstall.", path.display()));
+            };
+            let lh = &v["llm-harness"];
+            let has_turn = lh["PreInvocation"].to_string().contains("--hook-turn");
+            let has_pre = lh["PreToolUse"].to_string().contains("--hook-pretool");
+            let has_stop = lh["Stop"].to_string().contains("--hook-stop");
+            if has_turn && has_pre && has_stop {
+                ("installed".into(), format!("Active in {} (PreInvocation, PreToolUse, Stop). Press Enter to reinstall.", path.display()))
+            } else if has_turn || has_pre || has_stop {
+                ("outdated".into(), format!("Partial hooks in {} (missing {}). Press Enter to update.", path.display(), if !has_stop { "Stop" } else { "native hooks" }))
+            } else {
+                ("not installed".into(), format!("No llm-harness entry in {}. Press Enter to install.", path.display()))
+            }
+        }
+        "claude-code" | "claude" => {
+            let path = home_or_root.join(".claude").join("settings.json");
+            let Ok(raw) = fs::read_to_string(&path) else {
+                return ("not installed".into(), format!("No settings file at {}. Press Enter to install Claude Code hooks.", path.display()));
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                return ("invalid".into(), format!("Could not parse {}. Press Enter to reinstall.", path.display()));
+            };
+            let h = &v["hooks"];
+            let has_pre = h["PreToolUse"].to_string().contains("--hook-pretool");
+            let has_turn = h["UserPromptSubmit"].to_string().contains("--hook-turn");
+            let has_stop = h["Stop"].to_string().contains("--hook-stop");
+            if has_pre && has_turn && has_stop {
+                ("installed".into(), format!("Active in {} (PreToolUse, UserPromptSubmit, Stop). Press Enter to reinstall.", path.display()))
+            } else if has_pre || has_turn || has_stop || raw.contains("auto_shell_hook") || raw.contains("harness.py") {
+                ("outdated".into(), format!("Older or partial hooks in {}. Press Enter to update and deduplicate.", path.display()))
+            } else {
+                ("not installed".into(), format!("No llm-harness hooks in {}. Press Enter to install.", path.display()))
+            }
+        }
+        other => ("unknown".into(), format!("Unsupported agent '{other}'.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +628,8 @@ mod tests {
         let hooks_file = install_host_hooks(&tmp, "antigravity", "C:/bin/llm_harness.exe").unwrap();
         let cfg: Value = serde_json::from_str(&fs::read_to_string(&hooks_file).unwrap()).unwrap();
         assert_eq!(cfg["llm-harness"]["Stop"][0]["command"], "\"C:/bin/llm_harness.exe\" --hook-stop antigravity");
+        assert_eq!(host_hook_status(&tmp, "antigravity").0, "installed");
+        assert_eq!(host_hook_status(&tmp, "claude-code").0, "not installed");
 
         let payload = json!({
             "hookEventName": "Stop",

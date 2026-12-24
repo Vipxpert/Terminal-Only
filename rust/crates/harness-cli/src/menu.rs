@@ -731,35 +731,139 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
     }
 
     fn upgrade_deps(&mut self) {
-        self.page("Upgrade dependencies");
-        let cur = engine::r1::graph::find_cbm().and_then(|exe| {
-            Command::new(&exe)
-                .arg("--version")
-                .output()
-                .ok()
-                .map(|o| format!("{} ({})", String::from_utf8_lossy(&o.stdout).trim(), exe))
-        });
-        match &cur {
-            Some(v) => self.ui.say(&format!("  Codebase Memory (CBM): {v}")),
-            None => self.ui.say("  Codebase Memory (CBM): not installed"),
-        }
-        if !self.ui.confirm("Check GitHub and upgrade Codebase Memory (CBM) to the latest release?") {
-            return;
-        }
-        match upgrade_cbm_latest(&self.ws) {
-            Ok(lines) => lines.iter().for_each(|l| self.ui.say(&format!("  {l}"))),
-            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        let mut at = 0;
+        while !self.quit {
+            let cbm_ver = detect_cbm_version();
+            let rust_ver = detect_cmd_version("rustc", &["--version"]);
+            let docker_ver = detect_cmd_version("docker", &["--version"]);
+            let git_ver = detect_cmd_version("git", &["--version"]);
+            let py_ver = detect_cmd_version("python", &["--version"]).or_else(|| detect_cmd_version("python3", &["--version"]));
+            let rows = vec![
+                Row::new("Codebase Memory (CBM)", cbm_ver.clone().unwrap_or_else(|| "not installed".into()), "Checks latest GitHub release first; upgrades only if a newer version is available."),
+                Row::new("Rust (cargo / rustup)", rust_ver.clone().unwrap_or_else(|| "not installed (Docker fallback)".into()), "Runs 'rustup update' if rustup is installed, or shows how to install Rust."),
+                Row::new("Docker", docker_ver.clone().unwrap_or_else(|| "not installed".into()), "Checks Docker daemon status and offers to upgrade Docker Desktop."),
+                Row::new("Git", git_ver.clone().unwrap_or_else(|| "not installed".into()), "Checks Git version and offers to upgrade Git."),
+                Row::new("Python", py_ver.clone().unwrap_or_else(|| "not installed".into()), "Shows detected Python version (used only for legacy reference tests)."),
+            ];
+            let title = format!("{} > Upgrade dependencies", self.title());
+            let Some(i) = self.pick(&title, "Select a dependency to check or upgrade", &rows, at) else { return };
+            at = i;
+            match i {
+                0 => {
+                    self.page("Codebase Memory (CBM)");
+                    self.ui.say(&format!("  Installed: {}", cbm_ver.as_deref().unwrap_or("not installed")));
+                    self.ui.say("  Checking GitHub releases/latest...");
+                    let _ = self.ui.out.flush();
+                    match fetch_cbm_latest_version() {
+                        Ok(latest) => {
+                            let need = match cbm_ver.as_deref() {
+                                Some(cur) => semver_gt(&latest, cur),
+                                None => true,
+                            };
+                            if !need {
+                                self.ui.say(&format!("  Already up to date (latest: {latest}). No upgrade needed."));
+                            } else {
+                                let msg = match cbm_ver.as_deref() {
+                                    Some(cur) => format!("Upgrade CBM from {cur} to {latest}?"),
+                                    None => format!("Install CBM {latest}?"),
+                                };
+                                if self.ui.confirm(&msg) {
+                                    match upgrade_cbm_latest(&self.ws) {
+                                        Ok(lines) => lines.iter().for_each(|l| self.ui.say(&format!("  {l}"))),
+                                        Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => self.ui.say(&format!("  Could not check GitHub latest release: {e}")),
+                    }
+                    self.ui.pause();
+                }
+                1 => {
+                    self.page("Rust (cargo / rustup)");
+                    self.ui.say(&format!("  Installed: {}", rust_ver.as_deref().unwrap_or("not installed")));
+                    if detect_cmd_version("rustup", &["--version"]).is_some() {
+                        if self.ui.confirm("Run 'rustup update' now?") {
+                            let _ = Command::new("rustup").arg("update").status();
+                        }
+                    } else {
+                        self.ui.say("  rustup not found on PATH (Terminal-Only falls back to Docker for Rust builds).");
+                        self.ui.say("  Install Rust from https://rustup.rs");
+                    }
+                    self.ui.pause();
+                }
+                2 => {
+                    self.page("Docker");
+                    self.ui.say(&format!("  Installed: {}", docker_ver.as_deref().unwrap_or("not installed")));
+                    let daemon = detect_cmd_version("docker", &["info", "--format", "daemon {{.ServerVersion}}"]);
+                    self.ui.say(&format!("  Status: {}", daemon.as_deref().unwrap_or("daemon not running or unreachable")));
+                    #[cfg(windows)]
+                    if docker_ver.is_some() && self.ui.confirm("Run 'winget upgrade Docker.DockerDesktop'?") {
+                        let _ = Command::new("winget").args(["upgrade", "Docker.DockerDesktop"]).status();
+                    }
+                    #[cfg(not(windows))]
+                    self.ui.say("  Upgrade Docker through your OS package manager or Docker Desktop.");
+                    self.ui.pause();
+                }
+                3 => {
+                    self.page("Git");
+                    self.ui.say(&format!("  Installed: {}", git_ver.as_deref().unwrap_or("not installed")));
+                    #[cfg(windows)]
+                    if git_ver.is_some() && self.ui.confirm("Run 'git update-git-for-windows'?") {
+                        let _ = Command::new("git").arg("update-git-for-windows").status();
+                    }
+                    #[cfg(not(windows))]
+                    self.ui.say("  Upgrade Git through your OS package manager.");
+                    self.ui.pause();
+                }
+                _ => {
+                    self.page("Python");
+                    self.ui.say(&format!("  Installed: {}", py_ver.as_deref().unwrap_or("not installed")));
+                    self.ui.say("  Terminal-Only now runs natively in Rust; Python is only used for legacy tests.");
+                    self.ui.pause();
+                }
+            }
         }
     }
 
     fn hooks(&mut self) {
-        self.page("Connect AI apps");
-        if !self.ui.confirm("Install the hooks for Claude Code and Antigravity on this computer?") {
-            return;
-        }
-        match web::switch_host_hooks(&self.ws) {
-            Ok(lines) => lines.iter().for_each(|l| self.ui.say(&format!("  {l}"))),
-            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        let home = user_home_dir();
+        let mut at = 0;
+        while !self.quit {
+            let (ag_st, ag_help) = harness_desk::hooks::host_hook_status(&home, "antigravity");
+            let (cc_st, cc_help) = harness_desk::hooks::host_hook_status(&home, "claude-code");
+            let rows = vec![
+                Row::new("Antigravity", ag_st, ag_help),
+                Row::new("Claude Code", cc_st, cc_help),
+                Row::new("Install / refresh all", "2 platforms", "Installs or refreshes native Rust hooks for both Antigravity and Claude Code."),
+            ];
+            let title = format!("{} > Connect AI apps", self.title());
+            let Some(i) = self.pick(&title, "Navigate platforms to view hook status or install", &rows, at) else { return };
+            at = i;
+            let bin = default_install_bin_path().map(|p| p.display().to_string());
+            let Ok(bin) = bin else {
+                self.page("Connect AI apps");
+                self.ui.say("  Not done: could not resolve installed llm_harness binary path.");
+                self.ui.pause();
+                continue;
+            };
+            let targets: &[(&str, &str)] = match i {
+                0 => &[("antigravity", "Antigravity")],
+                1 => &[("claude-code", "Claude Code")],
+                _ => &[("antigravity", "Antigravity"), ("claude-code", "Claude Code")],
+            };
+            self.page("Connect AI apps");
+            let names: Vec<&str> = targets.iter().map(|(_, n)| *n).collect();
+            if !self.ui.confirm(&format!("Install / refresh native Rust hooks for {}?", names.join(" and "))) {
+                continue;
+            }
+            for (agent, label) in targets {
+                match harness_desk::hooks::install_host_hooks(&home, agent, &bin) {
+                    Ok(p) => self.ui.say(&format!("  {label}: installed ({})", p.display())),
+                    Err(e) => self.ui.say(&format!("  {label}: not done ({e})")),
+                }
+            }
+            self.ui.pause();
         }
     }
 
@@ -808,6 +912,80 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             self.ui.say(&format!("  Not done: {e}"));
         }
     }
+}
+
+fn user_home_dir() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn first_semver(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            continue;
+        }
+        let rest = &text[i..];
+        let mut parts = rest.split(|c: char| !c.is_ascii_digit() && c != '.');
+        if let Some(tok) = parts.next() {
+            let nums: Vec<&str> = tok.trim_matches('.').split('.').collect();
+            if nums.len() >= 3 && nums[..3].iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+                return Some(format!("{}.{}.{}", nums[0], nums[1], nums[2]));
+            }
+        }
+    }
+    None
+}
+
+fn semver_gt(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> (u64, u64, u64) {
+        let mut it = s.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+        (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+    };
+    parse(latest) > parse(current)
+}
+
+fn detect_cmd_version(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(cmd).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let combined = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    combined.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(48).collect())
+}
+
+fn detect_cbm_version() -> Option<String> {
+    let exe = engine::r1::graph::find_cbm()?;
+    let out = Command::new(&exe).arg("--version").output().ok()?;
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    first_semver(&text).or_else(|| text.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from))
+}
+
+fn fetch_cbm_latest_version() -> Result<String, String> {
+    #[cfg(windows)]
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Invoke-RestMethod -Uri 'https://api.github.com/repos/DeusData/codebase-memory-mcp/releases/latest' -TimeoutSec 8).tag_name",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            "curl -fsSL --connect-timeout 5 --max-time 10 https://api.github.com/repos/DeusData/codebase-memory-mcp/releases/latest",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("GitHub unavailable or offline".into());
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    first_semver(&body).ok_or_else(|| "could not parse latest version tag".into())
 }
 
 /// Upgrade Codebase Memory (CBM) to the latest GitHub release without pinning a version.

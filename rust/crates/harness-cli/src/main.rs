@@ -524,8 +524,9 @@ fn main() -> ExitCode {
         let mut raw = String::new();
         let _ = io::stdin().read_to_string(&mut raw);
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
-        let sid = v["conversationId"]
+        let sid = v["rootConversationId"]
             .as_str()
+            .or_else(|| v["conversationId"].as_str())
             .or_else(|| v["session_id"].as_str())
             .unwrap_or("local");
         let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -542,16 +543,23 @@ fn main() -> ExitCode {
                     .as_str()
                     .or_else(|| v["prompt"].as_str())
                     .unwrap_or("");
-                let turn_path = harness_core::storage::own_state_dir(&cwd_path).join("agent_turn_rs.json");
+                let turn_path = harness_core::storage::own_state_dir(&cwd_path).join("agent_turn.json");
                 let mut data: serde_json::Value = fs::read_to_string(&turn_path)
                     .ok()
                     .and_then(|s| serde_json::from_str(&s).ok())
+                    .filter(|val: &serde_json::Value| val.is_object())
                     .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+                if !data.get("hosts").map_or(false, serde_json::Value::is_object) {
+                    data["hosts"] = serde_json::json!({});
+                }
                 let host = data["hosts"]
                     .as_object_mut()
                     .unwrap()
                     .entry(sid.to_string())
                     .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+                if !host.is_object() {
+                    *host = serde_json::json!({"turn": 0, "events": []});
+                }
                 let last_ev = host["events"]
                     .as_array()
                     .and_then(|a| a.last())
@@ -562,17 +570,31 @@ fn main() -> ExitCode {
                     computed_turn = format!("AGENT TURN {n} continues ({ev})");
                 } else {
                     let n = host["turn"].as_u64().unwrap_or(0) + 1;
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0);
                     host["turn"] = serde_json::json!(n);
+                    host["turn_at"] = serde_json::json!(now_secs);
                     if !ev.is_empty() {
+                        if !host.get("events").map_or(false, serde_json::Value::is_array) {
+                            host["events"] = serde_json::json!([]);
+                        }
                         if let Some(arr) = host["events"].as_array_mut() {
                             arr.push(serde_json::json!(ev));
                         }
                     }
+                    let bound = host["session"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("none yet")
+                        .to_string();
                     if let Some(parent) = turn_path.parent() {
                         let _ = harness_core::storage::make_dirs(parent);
                     }
                     let _ = fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default());
-                    computed_turn = format!("AGENT TURN {n} starts | harness session: none yet");
+                    computed_turn = format!("AGENT TURN {n} starts | harness session: {bound}");
                 }
                 &computed_turn
             }
@@ -739,16 +761,23 @@ fn main() -> ExitCode {
             }
         }
         let hid = env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_else(|_| "local".to_string());
-        let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn_rs.json");
+        let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn.json");
         let mut data: serde_json::Value = fs::read_to_string(&turn_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
+            .filter(|val: &serde_json::Value| val.is_object())
             .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+        if !data.get("hosts").map_or(false, serde_json::Value::is_object) {
+            data["hosts"] = serde_json::json!({});
+        }
         let host = data["hosts"]
             .as_object_mut()
             .unwrap()
             .entry(hid.clone())
             .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+        if !host.is_object() {
+            *host = serde_json::json!({"turn": 0, "events": []});
+        }
         let events: Vec<String> = host["events"]
             .as_array()
             .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
@@ -764,7 +793,12 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         let next_turn = host["turn"].as_u64().unwrap_or(0) + 1;
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
         host["turn"] = serde_json::json!(next_turn);
+        host["turn_at"] = serde_json::json!(now_secs);
         if !event.is_empty() {
             let mut ev = events;
             ev.push(event);
