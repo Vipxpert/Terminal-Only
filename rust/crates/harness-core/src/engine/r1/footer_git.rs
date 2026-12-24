@@ -36,9 +36,24 @@ static SIGNIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)terminal p
 
 // Comment (decision): PM-265 (owner, 2026-12-24: 'Why does "I'm back" lead to an assumption of nothing change?'): a chat woke its workers in its first run after a night away, since the upstream was asked only for the footer, after every directive had acted; the run now asks before any directive, and the footer reads that answer instead of asking again
 static UPSTREAM_SEEN: Mutex<Option<Option<Value>>> = Mutex::new(None);
+// Comment (decision): PM-392: rename-qa's footer_git_calls found rev-parse @{u} asked twice in every run, once by upstream_early before any directive and again by the footer's unpushed_age through upstream_ref, whose cache opens only with the footer; the early answer now stands for the footer too, until upstream_forget
+static UPSTREAM_REF_SEEN: Mutex<Option<(i32, String, String)>> = Mutex::new(None);
+
+/// The upstream_ref answer of this script's early look, while no pull or merge came since; git::upstream_ref gives it to the footer's callers.
+pub fn upstream_ref_early() -> Option<(i32, String, String)> {
+    UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The upstream_ref answer of this script's early look, or a new one when there was none (or a pull or merge came since).
+fn upstream_ref_seen() -> (i32, String, String) {
+    upstream_ref_early().unwrap_or_else(upstream_ref)
+}
 
 /// upstream_status asked before any directive acts; the answer stands for the rest of the script until a pull or merge (upstream_forget).
 pub fn upstream_early() -> Option<Value> {
+    if gv(&MODE) == "git" {
+        *UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(upstream_ref());
+    }
     let v = upstream_fresh();
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
     v
@@ -47,6 +62,7 @@ pub fn upstream_early() -> Option<Value> {
 /// Drop the answer upstream_early kept, after a pull or merge changed what this checkout has.
 pub fn upstream_forget() {
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Tests: stand in for upstream_early's answer.
@@ -73,7 +89,7 @@ pub fn upstream_fresh() -> Option<Value> {
     if gv(&MODE) != "git" {
         return None;
     }
-    let (rc_up, mut up, _) = upstream_ref();
+    let (rc_up, mut up, _) = upstream_ref_seen();
     let mut cp: Option<Value> = None;
     if rc_up != 0 {
         let (c, u) = checkpoint_upstream();
@@ -299,7 +315,7 @@ pub fn unpushed_age() -> Option<(usize, String, String)> {
     if gv(&MODE) != "git" {
         return None;
     }
-    let (rc, up, _) = upstream_ref();
+    let (rc, up, _) = upstream_ref_seen();
     if rc != 0 {
         return None;
     }
