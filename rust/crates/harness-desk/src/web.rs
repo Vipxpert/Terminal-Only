@@ -1338,7 +1338,37 @@ fn session_job_words(sess: &str, job: &str) -> Result<Vec<String>, String> {
 /// Sets a session's role from its card.
 // Comment (decision): the owner's change goes through the engine's --session-role command, which checks it, never through a write to the session record here (owner, 2026-12-22).
 pub fn set_session_job(workspace: &Path, sess: &str, job: &str) -> Result<String, String> {
-    let words = session_job_words(sess, job)?;
+    change_session_job(workspace, sess, "set", job, "")
+}
+
+/// The engine's --session-role words for one change: set the headline role, add one ('+role') or take one away ('-role').
+fn session_job_op_words(sess: &str, op: &str, job: &str) -> Result<Vec<String>, String> {
+    let mut w = session_job_words(sess, job)?;
+    if job.trim().starts_with('+') {
+        return Err("a role of 1 to 60 characters is required".into());
+    }
+    match op {
+        "" | "set" => {}
+        "add" => w[2] = format!("+{}", w[2]),
+        "remove" => w[2] = format!("-{}", w[2]),
+        _ => return Err(format!("unknown role change '{op}': set, add, remove or change")),
+    }
+    Ok(w)
+}
+
+/// Sets, adds, takes away or changes one of a session's roles from its card.
+// Comment (decision): leader PM-290: the engine's '--session-role <session> +<role>' adds and '-<role>' takes away; changing one of several is taking it away and adding the new one, from one dialog, and both are checked before either runs
+pub fn change_session_job(workspace: &Path, sess: &str, op: &str, job: &str, from: &str) -> Result<String, String> {
+    if op == "change" {
+        let (gone, added) = (session_job_op_words(sess, "remove", from)?, session_job_op_words(sess, "add", job)?);
+        let a = run_session_role(workspace, sess, gone)?;
+        let b = run_session_role(workspace, sess, added)?;
+        return Ok(format!("{a}; {b}"));
+    }
+    run_session_role(workspace, sess, session_job_op_words(sess, op, job)?)
+}
+
+fn run_session_role(workspace: &Path, sess: &str, words: Vec<String>) -> Result<String, String> {
     let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let out = run_engine_command(&session_home(workspace, sess.trim()), &refs)?;
     if let Some(l) = out.lines().find(|l| l.contains("NOT CHANGED")) {
@@ -2939,6 +2969,15 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn the_owner_sets_adds_changes_or_takes_away_a_role_on_the_card() {
+        assert!(EMBEDDED_SPA.contains("data-act=\"sess-job-add\"") && EMBEDDED_SPA.contains("+jobRowsHtml(n,dis)+"), "Add sits beside Set role, and every role has its row");
+        let rows = spa_fn("jobRowsHtml");
+        assert!(rows.contains("data-act=\"sess-job-change\"") && rows.contains("data-act=\"sess-job-remove\""), "{rows}");
+        let ch = spa_fn("roleChange");
+        assert!(ch.contains("'/api/sessions/job'") && ch.contains("op:op") && ch.contains("from:op==='change'?from:''"), "{ch}");
+    }
+
+    #[test]
     fn no_card_or_row_has_a_colour_strip_on_a_side() {
         // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
         for side in ["border-left:", "border-right:"] {
@@ -3069,6 +3108,12 @@ struct ApproveDeskRequest {
 struct SetRoleRequest {
     session: String,
     role: String,
+    /// For a role: set (the default), add, remove or change.
+    #[serde(default)]
+    op: String,
+    /// The role a change replaces.
+    #[serde(default)]
+    from: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5238,7 +5283,7 @@ pub fn handle_connection_with_mode(
                         send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
                         return;
                     };
-                    match set_session_job(workspace, &req.session, &req.role) {
+                    match change_session_job(workspace, &req.session, &req.op, &req.role, &req.from) {
                         Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
@@ -5659,6 +5704,22 @@ mod tests {
         assert_eq!(build_ui_state(&dir).git_holder, Some(UiGitHolder { session: "a".into(), since: "1797650000.5".into(), by: "the first session".into() }));
         fs::write(&state, r#"{"git_holder":{"session":" "}}"#).unwrap();
         assert_eq!(build_ui_state(&dir).git_holder, None, "a holder with no session is none");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_role_is_added_taken_away_or_changed_only_through_the_engines_own_command() {
+        assert_eq!(session_job_op_words(" adv ", "add", "qa").unwrap(), vec!["--session-role", "adv", "+qa"]);
+        assert_eq!(session_job_op_words("adv", "remove", "qa").unwrap(), vec!["--session-role", "adv", "-qa"]);
+        assert_eq!(session_job_op_words("adv", "set", "qa").unwrap(), session_job_words("adv", "qa").unwrap());
+        assert!(session_job_op_words("adv", "bogus", "qa").is_err() && session_job_op_words("adv", "add", "+qa").is_err() && session_job_op_words("adv", "add", "-qa").is_err());
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-role-change-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"adv":{"aim":"A","role":"worker","job":"developer"}}"#).unwrap();
+        let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
+        assert!(change_session_job(&dir, "adv", "change", "qa", " ").is_err(), "a change names the role it replaces, and nothing runs without it");
+        assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the record");
         let _ = fs::remove_dir_all(&dir);
     }
 
