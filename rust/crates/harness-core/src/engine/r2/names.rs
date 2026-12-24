@@ -293,11 +293,191 @@ pub fn apply_name_answer(me: &str, yes: bool, busy: bool) -> Result<String, Stri
     Ok(match renamed {
         Some(n) => {
             crate::engine::r3::merge_sessions(me, &n)?;
-            format!("[RENAMED] session {me} is now {n} (the owner's y); '{me}' stays its alias and still receives messages: send @SESSION {n} from now on")
+            let carried = carry_everything(me, &n);
+            format!("[RENAMED] session {me} is now {n} (the owner's y; carried: {}); '{me}' stays its alias and still receives messages: send @SESSION {n} from now on", if carried.is_empty() { "the record, scope, grants, history, notes, verdicts and waits".to_string() } else { format!("the record, scope, grants, history, notes, verdicts, waits, {}", carried.join(", ")) })
         }
         None if yes => format!("[RENAME APPROVED] {me} takes its new name once its unmerged work is merged"),
         None => format!("[NAME KEPT] {me} keeps its name (the owner's n) until its roles or area change"),
     })
+}
+
+/// Moves this project's trust to the new name in trust.json's data: the entry of this folder (`here`) whose session is `old`, and every swarm worker's 'worker_of' that names `old` as its leader here. -> how many entries changed.
+pub fn carry_trust(data: &mut Value, here: &str, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    for (k, e) in data.as_object_mut().into_iter().flatten() {
+        if k == here && e.get("session").and_then(Value::as_str) == Some(old) {
+            e["session"] = Value::String(new.into());
+            n += 1;
+        }
+        if let Some(w) = e.get_mut("worker_of").filter(|w| w.get("key").and_then(Value::as_str) == Some(here) && w.get("session").and_then(Value::as_str) == Some(old)) {
+            w["session"] = Value::String(new.into());
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Moves the contracts a session set ('by') or opened ('opener') to its new name. -> how many changed.
+pub fn carry_contracts(cs: &mut Value, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    for c in cs.as_object_mut().into_iter().flatten().map(|(_, c)| c).filter(|c| c.is_object()) {
+        for f in ["by", "opener"] {
+            if c.get(f).and_then(Value::as_str) == Some(old) {
+                c[f] = Value::String(new.into());
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Moves a swarm worker's roster entry (swarm.json, keyed by worker name) and the 'leader' of its workers to the new name. -> whether anything changed.
+pub fn carry_roster(roster: &mut Value, old: &str, new: &str) -> bool {
+    let Some(o) = roster.as_object_mut() else { return false };
+    let mut changed = false;
+    if !o.contains_key(new) {
+        if let Some(w) = o.remove(old) {
+            o.insert(new.to_string(), w);
+            changed = true;
+        }
+    }
+    for w in o.values_mut() {
+        if w.get("leader").and_then(Value::as_str) == Some(old) {
+            w["leader"] = Value::String(new.into());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// What a rename cannot carry, named in the question before the owner answers: a swarm worker's git branch and worktree folder (git cannot rename them while its chat runs there) and its run log.
+pub fn rename_leaves(old: &str, roster: &Value) -> Vec<String> {
+    let Some(w) = roster.get(old).filter(|w| w.is_object()) else { return vec![] };
+    let mut v = vec![];
+    let br = w.get("branch").and_then(Value::as_str).unwrap_or_default();
+    if !br.is_empty() {
+        v.push(format!("its branch {br}"));
+    }
+    let wt = w.get("worktree").and_then(Value::as_str).unwrap_or_default();
+    if !wt.is_empty() {
+        v.push(format!("its folder {wt}"));
+    }
+    v.push(format!("its run log swarm/{old}.log"));
+    v
+}
+
+/// The question put to the owner (terminal, desk tab or page): the rename, the reason, what moves and what keeps the old name.
+pub fn rename_question(me: &str, to: &str, why: &str) -> String {
+    let roster = crate::engine::common::load_json(std::path::Path::new(&crate::engine::r2::swarm_path()), serde_json::json!({}));
+    let leaves = rename_leaves(me, &roster);
+    format!(
+        "Rename session {me} to {to}?{} Its record, scope, grants, history, notes, verdicts, waits, contracts, trust, listener and desk tab move to the new name, and '{me}' stays an alias that still receives messages.{}",
+        if why.trim().is_empty() { String::new() } else { format!(" Why: {}.", why.trim()) },
+        if leaves.is_empty() { String::new() } else { format!(" These keep the old name: {}.", leaves.join(", ")) }
+    )
+}
+
+/// Readdresses the messages that wait for `old`: each receipt kept under the old name moves to the new one (unless the new one has its own), and a 'to' of the old name follows. -> how many messages changed.
+pub fn carry_messages(store: &mut Value, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    for m in store.get_mut("msgs").and_then(Value::as_array_mut).into_iter().flatten() {
+        let mut hit = false;
+        if let Some(rc) = m.get_mut("receipts").and_then(Value::as_object_mut) {
+            if !rc.contains_key(new) {
+                if let Some(r) = rc.remove(old) {
+                    rc.insert(new.to_string(), r);
+                    hit = true;
+                }
+            }
+        }
+        if m.get("to").and_then(Value::as_str) == Some(old) {
+            m["to"] = Value::String(new.into());
+            hit = true;
+        }
+        n += hit as usize;
+    }
+    n
+}
+
+/// Readdresses the bus events sent to `old`. -> how many changed.
+pub fn carry_events(log: &mut Value, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    for e in log.get_mut("events").and_then(Value::as_array_mut).into_iter().flatten() {
+        if e.get("to").and_then(Value::as_str) == Some(old) {
+            e["to"] = Value::String(new.into());
+            n += 1;
+        }
+    }
+    n
+}
+
+/// A run's @SESSION naming an older name of a renamed session: None when the name is no one's alias; Ok(new name) when the run comes from that session's own chat (`hid`, its host session id; two manual-chat runs, which have none, count as the same chat), which goes on under the new name; Err(why) for any other chat, which is refused the name.
+pub fn alias_claim(reg: &Value, asked: &str, hid: &str) -> Option<Result<String, String>> {
+    if asked.is_empty() || reg.get(asked).is_some() {
+        return None;
+    }
+    let holder = name_holder(reg, asked).filter(|h| h != asked)?;
+    let theirs = reg[&holder].get("host_session_id").and_then(Value::as_str).unwrap_or_default();
+    Some(if theirs == hid {
+        Ok(holder)
+    } else {
+        Err(format!("'{asked}' is an older name of session {holder}, so no other chat may take it: choose another name, or continue that session's own chat"))
+    })
+}
+
+fn move_file(from: &str, to: &str) -> bool {
+    std::path::Path::new(from).exists() && !std::path::Path::new(to).exists() && std::fs::rename(from, to).is_ok()
+}
+
+/// Carries the stores outside the session registry to the new name: trust.json (under the home lock), the contracts, the swarm roster (under the state lock), the inbox listener and the desk tab. -> what was carried, for the [RENAMED] line.
+pub fn carry_everything(old: &str, new: &str) -> Vec<String> {
+    use crate::engine::common::{load_json, save_json};
+    use std::path::Path;
+    let mut done = vec![];
+    if let Ok(_l) = crate::engine::r2::home_lock("carry_trust") {
+        let p = crate::engine::r3::trust_path();
+        let mut t = load_json(Path::new(&p), serde_json::json!({}));
+        if carry_trust(&mut t, &crate::engine::r3::trust_key(), old, new) > 0 && save_json(Path::new(&p), &t).is_ok() {
+            done.push("trust".to_string());
+        }
+    }
+    if let Ok(_l) = crate::engine::r2::state_lock("carry_contracts") {
+        let (a, b) = crate::engine::r2::contract_files();
+        let mut n = 0;
+        for p in [a, b] {
+            let mut cs = load_json(Path::new(&p), serde_json::json!({}));
+            let k = carry_contracts(&mut cs, old, new);
+            if k > 0 && save_json(Path::new(&p), &cs).is_ok() {
+                n += k;
+            }
+        }
+        if n > 0 {
+            done.push(format!("contracts ({n})"));
+        }
+        let mp = crate::engine::r3::messages_path();
+        let mut store = load_json(Path::new(&mp), serde_json::json!({"seq": 0, "msgs": []}));
+        let ep = crate::engine::r2::events_path();
+        let mut log = load_json(Path::new(&ep), serde_json::json!({"events": []}));
+        let (m, e) = (carry_messages(&mut store, old, new), carry_events(&mut log, old, new));
+        if m > 0 && save_json(Path::new(&mp), &store).is_ok() {
+            done.push(format!("queued messages ({m})"));
+        }
+        if e > 0 {
+            let _ = save_json(Path::new(&ep), &log);
+        }
+        let sp = crate::engine::r2::swarm_path();
+        let mut roster = load_json(Path::new(&sp), serde_json::json!({}));
+        if carry_roster(&mut roster, old, new) && save_json(Path::new(&sp), &roster).is_ok() {
+            done.push("swarm record".to_string());
+        }
+    }
+    if move_file(&crate::engine::r2::inbox_listener_path(old), &crate::engine::r2::inbox_listener_path(new)) {
+        done.push("listener".to_string());
+    }
+    if move_file(&crate::engine::r2::desk_tab_path(old), &crate::engine::r2::desk_tab_path(new)) {
+        done.push("desk tab".to_string());
+    }
+    done
 }
 
 #[cfg(test)]
@@ -389,6 +569,51 @@ mod tests {
         assert!(rename_in_registry(&mut reg, "other", "msg-redirect").unwrap_err().contains("held by session msg+redirect-developer"));
         assert_eq!(rename_in_registry(&mut reg, "msg+redirect-developer", "msg-redirect").unwrap(), "msg-redirect");
         assert_eq!(answers_to(&reg["msg-redirect"], "msg-redirect"), vec!["msg-redirect", "mr", "msg+redirect-developer"]);
+    }
+
+    #[test]
+    fn the_rename_carries_trust_contracts_and_the_roster() {
+        let mut t = serde_json::json!({
+            "D:/p": {"session": "old", "until": null},
+            "D:/other": {"session": "old"},
+            "D:/p.swarm/w": {"session": "w", "worker_of": {"key": "D:/p", "session": "old"}},
+            "D:/q.swarm/w": {"session": "w", "worker_of": {"key": "D:/q", "session": "old"}}
+        });
+        assert_eq!(carry_trust(&mut t, "D:/p", "old", "new"), 2);
+        assert_eq!(t["D:/p"]["session"], "new");
+        assert_eq!(t["D:/other"]["session"], "old", "another project's session of the same name keeps its trust");
+        assert_eq!(t["D:/p.swarm/w"]["worker_of"]["session"], "new");
+        assert_eq!(t["D:/q.swarm/w"]["worker_of"]["session"], "old");
+        let mut cs = serde_json::json!({"C001": {"by": "old", "opener": "lead"}, "C002": {"by": "ba", "opener": "old"}, "C003": 5});
+        assert_eq!(carry_contracts(&mut cs, "old", "new"), 2);
+        assert_eq!((cs["C001"]["by"].as_str(), cs["C002"]["opener"].as_str()), (Some("new"), Some("new")));
+        let mut roster = serde_json::json!({"old": {"branch": "swarm/lead/old", "worktree": "D:/p.swarm/old", "leader": "lead"}, "w2": {"leader": "old"}});
+        assert_eq!(rename_leaves("old", &roster), vec!["its branch swarm/lead/old", "its folder D:/p.swarm/old", "its run log swarm/old.log"]);
+        assert!(carry_roster(&mut roster, "old", "new"));
+        assert!(roster.get("old").is_none() && roster["new"]["branch"] == "swarm/lead/old" && roster["w2"]["leader"] == "new");
+        assert!(rename_leaves("solo", &roster).is_empty());
+    }
+
+    #[test]
+    fn queued_mail_follows_and_an_older_name_stays_with_its_chat() {
+        let mut store = serde_json::json!({"seq": 2, "msgs": [
+            {"id": "M-1", "to": "old", "receipts": {"old": {"state": "queued"}}},
+            {"id": "M-2", "to": "*", "receipts": {"old": {"state": "done"}, "new": {"state": "queued"}}},
+            {"id": "M-3", "to": "x", "receipts": {"x": {"state": "queued"}}}
+        ]});
+        assert_eq!(carry_messages(&mut store, "old", "new"), 1);
+        assert_eq!(store["msgs"][0]["to"], "new");
+        assert_eq!(store["msgs"][0]["receipts"]["new"]["state"], "queued");
+        assert_eq!(store["msgs"][1]["receipts"]["new"]["state"], "queued", "a receipt the new name has is kept");
+        let mut log = serde_json::json!({"events": [{"to": "old"}, {"to": "y"}, {"session": "old"}]});
+        assert_eq!(carry_events(&mut log, "old", "new"), 1);
+        let reg = serde_json::json!({"new": {"aliases": ["old"], "host_session_id": "h1"}, "m": {"aliases": ["mm"]}});
+        assert_eq!(alias_claim(&reg, "old", "h1"), Some(Ok("new".to_string())));
+        assert!(alias_claim(&reg, "old", "h2").unwrap().unwrap_err().contains("older name of session new"));
+        assert!(alias_claim(&reg, "old", "").unwrap().is_err());
+        assert_eq!(alias_claim(&reg, "mm", ""), Some(Ok("m".to_string())), "manual chats have no host id");
+        assert_eq!(alias_claim(&reg, "new", "h2"), None);
+        assert_eq!(alias_claim(&reg, "fresh", "h2"), None);
     }
 
     #[test]

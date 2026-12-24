@@ -133,22 +133,100 @@ pub fn _foot_inherited(_why: &str) -> Value {
 }
 
 pub fn _foot_delegated(_why: &str) -> Value {
-    let items: Vec<String> = vget(&foot_mine(), "delegated")
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|d| {
-            let to = vstr(vget(d, "to"));
-            let ps: Vec<String> = strs(vget(d, "paths")).into_iter().take(4).map(|p| format!("/{p}")).collect();
-            format!("{}{} has {} ({})", to, chat_link(&to), ps.join(", "), vstr(vget(d, "task")))
-        })
-        .collect();
-    if !crate::engine::r3::glossary::line_due("delegated", &items.join("; ")) {
-        let to: Vec<String> = vget(&foot_mine(), "delegated").as_array().cloned().unwrap_or_default().iter().map(|d| vstr(vget(d, "to"))).collect();
-        return json!(format!("DELEGATED: files are still with {} (unchanged, in full earlier)", to.join(", ")));
+    let hs = live_handouts(vget(&foot_mine(), "delegated"), &foot_reg());
+    if hs.is_empty() {
+        return json!("");
     }
-    json!(format!("DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): {}", items.join("; ")))
+    let items: Vec<String> = hs.iter().map(|h| handout_text(h, &chat_link(&h.to))).collect();
+    let to: Vec<String> = hs.iter().map(|h| h.to.clone()).collect();
+    json!(delegated_line(&items, &to, show_full("delegated", &items.join("; "))))
+}
+
+/// The work this session handed to one other session: every file that session still holds and every task, once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handout {
+    pub to: String,
+    pub paths: Vec<String>,
+    pub tasks: Vec<String>,
+}
+
+// Comment (decision): PM-379 (2026-12-24): the leader's footer named rust-direct twice and page-ui-dev twice and kept hand-outs long returned, so hand-outs are grouped per session and a file the other session no longer holds is dropped
+/// A session's 'delegated' list as one Handout per receiving session, in first-handed order, keeping only the files that session's scope still holds; a hand-out with none left is gone.
+pub fn live_handouts(delegated: &Value, reg: &Value) -> Vec<Handout> {
+    let mut out: Vec<Handout> = vec![];
+    for d in delegated.as_array().into_iter().flatten() {
+        let to = vstr(vget(d, "to"));
+        let held = strs(vget(vget(vget(reg, &to), "scope"), "paths"));
+        let paths: Vec<String> = strs(vget(d, "paths")).into_iter().filter(|p| held.contains(p)).collect();
+        if to.is_empty() || paths.is_empty() {
+            continue;
+        }
+        let task = vstr(vget(d, "task"));
+        let i = match out.iter().position(|h| h.to == to) {
+            Some(i) => i,
+            None => {
+                out.push(Handout { to, paths: vec![], tasks: vec![] });
+                out.len() - 1
+            }
+        };
+        let h = &mut out[i];
+        for p in paths {
+            if !h.paths.contains(&p) {
+                h.paths.push(p);
+            }
+        }
+        if !task.is_empty() && !h.tasks.contains(&task) {
+            h.tasks.push(task);
+        }
+    }
+    out
+}
+
+/// One hand-out as the DELEGATED line shows it: the session, its chat link, up to four files and every task.
+pub fn handout_text(h: &Handout, link: &str) -> String {
+    let ps: Vec<String> = h.paths.iter().take(4).map(|p| format!("/{p}")).collect();
+    let more = if h.paths.len() > 4 { format!(" and {} more", h.paths.len() - 4) } else { String::new() };
+    format!("{}{} has {}{} ({})", h.to, link, ps.join(", "), more, h.tasks.join("; "))
+}
+
+/// The sessions a hand-out list still waits on, each once (for UNFINISHED WORK, which has no registry at hand).
+pub fn handout_targets_now(delegated: &Value) -> Vec<String> {
+    let reg = load_json(std::path::Path::new(&sessions_path()), json!({}));
+    live_handouts(delegated, &reg).into_iter().map(|h| h.to).collect()
+}
+
+// Comment (decision): owner 2026-12-24 (PM-365): a refresh gives back the exact text a compaction would lose, so on @L1_REFRESH and the first run after a host compaction every line that would say 'in full earlier' prints whole
+/// True on a refresh run: @L1_REFRESH, or the first run after a host compaction (r4 footer_body decides).
+pub fn refresh_now() -> bool {
+    crate::engine::r4::footer_body::refresh_now()
+}
+
+/// Whether a repeating line prints whole: always on a refresh, else once per rules window (line_due).
+pub fn show_full(rid: &str, text: &str) -> bool {
+    full_after(refresh_now(), || crate::engine::r3::glossary::line_due(rid, text))
+}
+
+/// A refresh decides alone, and the once-per-window check is not consulted (nor marked shown) then.
+pub fn full_after(refresh: bool, due: impl FnOnce() -> bool) -> bool {
+    refresh || due()
+}
+
+/// The DELEGATED line: every hand-out with its files and task when `full`, else who still has files.
+pub fn delegated_line(items: &[String], to: &[String], full: bool) -> String {
+    if full {
+        format!("DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): {}", items.join("; "))
+    } else {
+        format!("DELEGATED: files are still with {} (unchanged, in full earlier)", to.join(", "))
+    }
+}
+
+/// The CONTRACTS lines: the header and each contract's text when `full`, else their ids.
+pub fn contracts_lines(out: Vec<Value>, ids: &[&str], full: bool) -> Value {
+    if full {
+        Value::Array(out)
+    } else {
+        json!(format!("CONTRACTS: {} still bind your work on their files (unchanged, in full earlier; @CONTRACTS prints them)", ids.join(", ")))
+    }
 }
 
 pub fn _foot_advisor(_why: &str) -> Value {
@@ -186,9 +264,55 @@ pub fn _foot_contracts(_why: &str) -> Value {
     for (k, c) in &all {
         out.push(json!(format!("  {}", contract_line(k, c, &reg))));
     }
-    if !crate::engine::r3::glossary::line_due("contracts", &json!(out).to_string()) {
-        let ids: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
-        return json!(format!("CONTRACTS: {} still bind your work on their files (unchanged, in full earlier; @CONTRACTS prints them)", ids.join(", ")));
+    let ids: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
+    let full = show_full("contracts", &json!(out).to_string());
+    contracts_lines(out, &ids, full)
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn hand_outs_name_each_session_once_and_drop_returned_files() {
+        let reg = json!({"rd": {"scope": {"paths": ["a.rs", "b.rs"]}}, "pu": {"scope": {"paths": ["p.html"]}}, "gone": {"scope": {"paths": []}}});
+        let del = json!([
+            {"to": "rd", "paths": ["a.rs"], "task": "t1"},
+            {"to": "pu", "paths": ["p.html"], "task": "page"},
+            {"to": "rd", "paths": ["b.rs", "a.rs"], "task": "t2"},
+            {"to": "pu", "paths": ["old.css"], "task": "old"},
+            {"to": "gone", "paths": ["x.rs"], "task": "x"},
+            {"to": "nobody", "paths": ["y.rs"], "task": "y"}
+        ]);
+        let hs = live_handouts(&del, &reg);
+        assert_eq!(hs, vec![
+            Handout { to: "rd".into(), paths: vec!["a.rs".into(), "b.rs".into()], tasks: vec!["t1".into(), "t2".into()] },
+            Handout { to: "pu".into(), paths: vec!["p.html".into()], tasks: vec!["page".into()] },
+        ]);
+        assert_eq!(handout_text(&hs[0], ""), "rd has /a.rs, /b.rs (t1; t2)");
+        let items: Vec<String> = hs.iter().map(|h| handout_text(h, "")).collect();
+        assert_eq!(delegated_line(&items, &["rd".into(), "pu".into()], false), "DELEGATED: files are still with rd, pu (unchanged, in full earlier)");
+        assert!(live_handouts(&json!([{"to": "rd", "paths": ["z.rs"]}]), &reg).is_empty());
     }
-    Value::Array(out)
+
+    #[test]
+    fn a_refresh_prints_each_short_line_whole() {
+        let mut asked = false;
+        assert!(full_after(true, || { asked = true; false }));
+        assert!(!asked, "a refresh never marks the line shown");
+        assert!(!full_after(false, || false) && full_after(false, || true));
+        let paths = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
+        assert_eq!(crate::engine::r2::contracts::scope_text("aim", &paths, true, false), "aim (src/a.rs, src/b.rs)");
+        assert_eq!(crate::engine::r2::contracts::scope_text("aim", &paths, true, true), "aim (2 paths, listed in full earlier in this rules window)");
+        let items = vec!["w1 has /a.rs (fix it)".to_string()];
+        assert!(delegated_line(&items, &["w1".into()], true).ends_with(": w1 has /a.rs (fix it)"));
+        assert_eq!(delegated_line(&items, &["w1".into()], false), "DELEGATED: files are still with w1 (unchanged, in full earlier)");
+        let out = vec![json!("CONTRACTS (header)"), json!("  CONTRACT C001 ...: keep it")];
+        assert_eq!(contracts_lines(out.clone(), &["C001"], true), Value::Array(out.clone()));
+        assert!(contracts_lines(out, &["C001"], false).as_str().unwrap().starts_with("CONTRACTS: C001 still bind"));
+        let long = "x".repeat(200);
+        assert_eq!(crate::engine::r2::events::message_text("M-1", &long, true), long);
+        assert!(crate::engine::r2::events::message_text("M-1", &long, false).ends_with("(in full earlier; still waits for its @MSG_ACK or answer)"));
+        assert_eq!(crate::engine::r2::events::message_text("M-1", "short", false), "short");
+    }
 }

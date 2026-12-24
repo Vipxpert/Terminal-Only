@@ -217,15 +217,9 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
     let sc = vget(rec, "scope");
     let paths: Vec<String> = if truthy(sc) { vget(sc, "paths").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default() } else { vec![] };
     // Comment (decision): this chat's own path list printed on every run; it prints in full once per rules window and whenever it changes, then as a count
-    let short = own && !paths.is_empty() && !gloss_due(&format!("LINE scope#{}", &sha256_hex(paths.join("\n").as_bytes())[..8]));
+    let short = own && !paths.is_empty() && !super::footlines::refresh_now() && !gloss_due(&format!("LINE scope#{}", &sha256_hex(paths.join("\n").as_bytes())[..8]));
     let aim = { let a = vtext(vget(sc, "aim")); if a.is_empty() { "no aim".to_string() } else { a } };
-    let scope = if short {
-        format!("{} ({} path{}, listed in full earlier in this rules window)", aim, paths.len(), if paths.len() == 1 { "" } else { "s" })
-    } else if truthy(sc) {
-        format!("{} ({})", aim, paths.join(", "))
-    } else {
-        "none".to_string()
-    };
+    let scope = scope_text(&aim, &paths, truthy(sc), short);
     let rs = session_roles(rec, reg, name);
     let wlim = session_write_limit(rec, reg, name);
     let rtxt = format!("{}{}", role_text(rec), format_roles_with_write_perm(&rs, wlim.as_deref()));
@@ -260,6 +254,17 @@ pub fn role_text(rec: &Value) -> String {
         return format!(" | NO ROLE: pick one with @ROLE {}", if hint.is_empty() { "<role>" } else { hint.as_str() });
     }
     format!(" | role: {job} ({})", crate::engine::r3::duty_state(rec))
+}
+
+/// The write scope on a session line: its aim and paths, or, when `short` (shown earlier in this rules window and no refresh since), the aim and a count.
+pub fn scope_text(aim: &str, paths: &[String], has_scope: bool, short: bool) -> String {
+    if short {
+        format!("{} ({} path{}, listed in full earlier in this rules window)", aim, paths.len(), if paths.len() == 1 { "" } else { "s" })
+    } else if has_scope {
+        format!("{} ({})", aim, paths.join(", "))
+    } else {
+        "none".to_string()
+    }
 }
 
 /// Format `| may: ...` (the privileges) for `THIS SESSION:` with an explicit write-permission suffix when restricted (stays visible even under compact L1).
