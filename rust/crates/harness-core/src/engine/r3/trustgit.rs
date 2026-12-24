@@ -116,14 +116,10 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     true
 }
 
-/// Whether the commits base..head exist, hold no merge, and change only the harness's own memory files (storage::in_memory_dir): nothing else, so no changelog, trees or backlog.
+/// Whether head changes, against base, only the harness's own memory files (storage::in_memory_dir): nothing else, so no changelog, trees or backlog.
 pub fn memory_only(base: &str, head: &str) -> bool {
-    let range = format!("{base}..{head}");
-    // Comment (constraint): 'git log --name-only' lists no files for a merge commit, so a merge could bring in any file unseen; a range with one is never memory-only
-    if !run_git(&["rev-list", "--merges", &range]).1.trim().is_empty() {
-        return false;
-    }
-    let (rc, out, _) = run_git(&["log", "--format=", "--name-only", &range]);
+    // Comment (constraint): the net change, never 'git log --name-only': that lists no files for a merge commit, so a merge could bring in any file unseen, and the merge an earlier memory_pull made would refuse every later pull
+    let (rc, out, _) = run_git(&["diff", "--name-only", base, head]);
     let names: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     rc == 0 && !names.is_empty() && names.iter().all(|n| crate::storage::in_memory_dir(n))
 }
@@ -350,7 +346,7 @@ mod tests {
         const NOTE: &str = ".terminal-only/test-notes.md";
         assert!(crate::storage::in_memory_dir(NOTE));
         // -> (pulled, the review's subjects base_sha..checkpoint, whether base_sha is now the upstream commit, where the user's main is: "up", "base" or a sha)
-        let run = |case: &str, own: &[(&str, &str)], local_main: bool, upstream: (&str, &str)| -> (bool, String, bool, String) {
+        let run = |case: &str, own: &[(&str, &str)], local_main: bool, upstream: (&str, &str), again: bool| -> (bool, String, bool, String) {
             let r = root.join(case);
             let _ = std::fs::remove_dir_all(&r);
             std::fs::create_dir_all(&r).unwrap();
@@ -391,7 +387,19 @@ mod tests {
             crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
             std::env::set_current_dir(&ws).unwrap();
             let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "main", "base_sha": base_sha}});
-            let ok = trusted_pull(&mut t, "");
+            let mut ok = trusted_pull(&mut t, "");
+            let mut up_sha = up_sha;
+            if again {
+                write(&ws, NOTE, "n2\n");
+                git(&ws, &["commit", "-q", "-am", "own: the second note"]);
+                git(&other, &["pull", "-q", "origin", "main"]);
+                write(&other, "d.txt", "second web edit\n");
+                git(&other, &["add", "-A"]);
+                git(&other, &["commit", "-q", "-m", "upstream: the second web edit"]);
+                git(&other, &["push", "-q", "origin", "main"]);
+                up_sha = git(&other, &["rev-parse", "HEAD"]);
+                ok = ok && trusted_pull(&mut t, "");
+            }
             let start = vtext(vget(vget(&t, "checkpoint"), "base_sha"));
             let review = git(&ws, &["log", "--format=%s", &format!("{start}..trust/s1")]);
             let main = git(&ws, &["rev-parse", "main"]);
@@ -400,10 +408,11 @@ mod tests {
             (ok, review, start == up_sha, at)
         };
 
-        let memory = run("memory", &[(NOTE, "n1\n")], false, ("b.txt", "web\n"));
-        let code = run("code", &[(NOTE, "n1\n"), ("c.txt", "code\n")], false, ("b.txt", "web\n"));
-        let diverged = run("diverged", &[(NOTE, "n1\n")], true, ("b.txt", "web\n"));
-        let clash = run("clash", &[(NOTE, "n1\n")], false, (NOTE, "web note\n"));
+        let memory = run("memory", &[(NOTE, "n1\n")], false, ("b.txt", "web\n"), false);
+        let twice = run("twice", &[(NOTE, "n1\n")], false, ("b.txt", "web\n"), true);
+        let code = run("code", &[(NOTE, "n1\n"), ("c.txt", "code\n")], false, ("b.txt", "web\n"), false);
+        let diverged = run("diverged", &[(NOTE, "n1\n")], true, ("b.txt", "web\n"), false);
+        let clash = run("clash", &[(NOTE, "n1\n")], false, (NOTE, "web note\n"), false);
         match prev_home {
             Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
             None => std::env::remove_var("LLM_HARNESS_HOME"),
@@ -411,6 +420,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert!(memory.0 && memory.2 && memory.3 == "up", "memory-only: pulled, main fast-forwarded to the upstream commit only, the review starts there: {memory:?}");
         assert!(memory.1.contains("own: .terminal-only/test-notes.md") && !memory.1.contains("upstream:"), "the memory commit stays in the review and the pulled commit is not shown as the chat's: {memory:?}");
+        assert!(twice.0 && twice.2 && twice.3 == "up" && twice.1.contains("own: .terminal-only") && twice.1.contains("own: the second note") && !twice.1.contains("upstream:"), "a later pull passes the harness's own earlier merge, and the review keeps both notes: {twice:?}");
         assert!(!code.0 && code.3 == "base" && code.1.contains("own: c.txt") && code.1.contains("own: .terminal-only"), "any other file: today's refusal, nothing moved: {code:?}");
         assert!(!diverged.0 && diverged.3 == "base", "a base that cannot fast-forward: refused: {diverged:?}");
         assert!(!clash.0 && clash.3 == "base" && clash.1.contains("own: .terminal-only"), "a merge that is not clean: refused: {clash:?}");
