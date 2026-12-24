@@ -1,0 +1,411 @@
+// /llm_harness/rust/crates/harness-core/src/engine/r2/names.rs
+//! Session names (docs/specs/team-and-roles.md 1c): the one place that cleans and checks a name, so `+` joins parts (`ui+backend-developer`) instead of each caller's copy of the old pattern turning it into `-`.
+
+use regex::Regex;
+use serde_json::Value;
+use std::sync::LazyLock;
+
+/// The longest name kept; longer ones are refused, never cut, so two long names cannot end up the same.
+pub const NAME_MAX: usize = 64;
+
+/// A session name as the harness keeps it: each run of characters other than letters, digits, '_', '.', '-' and '+' becomes one '-', a '+' with '-' around it becomes a bare '+', a run of '+' becomes one, and '-' or '+' at either end go.
+pub fn clean_session_name(s: &str) -> String {
+    static BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.+-]+").unwrap());
+    static JOIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-+]*\+[-+]*").unwrap());
+    let s = BAD.replace_all(s.trim(), "-");
+    let s = JOIN.replace_all(&s, "+");
+    s.trim_matches(|c| c == '-' || c == '+').to_string()
+}
+
+/// The cleaned name, or why it cannot be a session's name.
+pub fn check_session_name(s: &str) -> Result<String, String> {
+    let n = clean_session_name(s);
+    if n.is_empty() {
+        return Err(format!("'{}' has no letter or digit to make a session name from", s.trim()));
+    }
+    if n.chars().count() > NAME_MAX {
+        return Err(format!("'{n}' is longer than {NAME_MAX} characters; a shorter name says the same"));
+    }
+    Ok(n)
+}
+
+/// One part of a name (an area word or a role): lowercase, with anything but letters and digits as '_', so '-' is left to split the area from the roles and '+' to join parts.
+pub fn name_part(s: &str) -> String {
+    static NON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^a-z0-9]+").unwrap());
+    NON.replace_all(&s.trim().to_lowercase(), "_").trim_matches('_').to_string()
+}
+
+fn texts(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => s.split([',', '+']).map(str::to_string).collect(),
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => vec![],
+    }
+}
+
+fn dedup(parts: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in parts.into_iter().map(|p| name_part(&p)).filter(|p| !p.is_empty()) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The roles a session record holds, in order: each job's role ('jobs', or an older 'job' as a list of one), else 'roles' without the bare privileges worker and advisor, which every session has and which say nothing of its work; 'worker' given as a role reads as 'developer'.
+pub fn record_roles(rec: &Value) -> Vec<String> {
+    let jobs: Vec<Value> = match (rec.get("jobs"), rec.get("job")) {
+        (Some(Value::Array(a)), _) => a.clone(),
+        (_, Some(j)) if j.is_object() => vec![j.clone()],
+        _ => vec![],
+    };
+    // Comment (decision): docs/specs/team-and-roles.md 1: a privilege is never a role, and worker is pointed to developer; no role is refused or bent for being unknown
+    let from_jobs = dedup(jobs.iter().flat_map(|j| texts(j.get("role").unwrap_or(&Value::Null))).map(|r| if name_part(&r) == "worker" { "developer".to_string() } else { r }));
+    if !from_jobs.is_empty() {
+        return from_jobs;
+    }
+    dedup(texts(rec.get("roles").unwrap_or(&Value::Null)).into_iter().filter(|r| !matches!(name_part(r).as_str(), "worker" | "advisor")))
+}
+
+/// The area a session record holds: free words, a list or a text split at ',' or '+'.
+pub fn record_area(rec: &Value) -> Vec<String> {
+    dedup(texts(rec.get("area").unwrap_or(&Value::Null)))
+}
+
+/// The name the record's area and roles give: '<area>-<role>', each side's parts joined with '+'; None while either is missing.
+pub fn suggest_name(area: &[String], roles: &[String]) -> Option<String> {
+    if area.is_empty() || roles.is_empty() {
+        return None;
+    }
+    Some(format!("{}-{}", area.join("+"), roles.join("+")))
+}
+
+/// (area parts, role parts) of a name in the form '<area>-<role>': the roles follow its last '-'.
+pub fn name_parts(name: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let (a, r) = name.rsplit_once('-')?;
+    let split = |s: &str| dedup(s.split('+').map(str::to_string));
+    let (a, r) = (split(a), split(r));
+    if a.is_empty() || r.is_empty() { None } else { Some((a, r)) }
+}
+
+/// Whether a name says the recorded area and roles, in any order of their parts.
+pub fn name_fits(name: &str, area: &[String], roles: &[String]) -> bool {
+    let sorted = |v: &[String]| {
+        let mut v = v.to_vec();
+        v.sort();
+        v
+    };
+    name_parts(name).map(|(a, r)| sorted(&a) == sorted(area) && sorted(&r) == sorted(roles)).unwrap_or(false)
+}
+
+/// What the owner's n was given against: the area and roles at that time, so the check speaks again only once they change.
+pub fn name_check_key(area: &[String], roles: &[String]) -> String {
+    let mut a = area.to_vec();
+    let mut r = roles.to_vec();
+    a.sort();
+    r.sort();
+    format!("{}|{}", a.join("+"), r.join("+"))
+}
+
+/// Records the owner's n on the record of session `name`: the check stays quiet until its roles or area change (a recorded area replacing the one taken from the name counts as a change).
+pub fn silence_name_check(rec: &mut Value, name: &str) {
+    let roles = record_roles(rec);
+    let key = name_check_key(&check_area(name, rec, &roles).0, &roles);
+    if let Some(o) = rec.as_object_mut() {
+        o.insert("name_check_off".into(), Value::String(key));
+    }
+}
+
+/// The area a name is judged by: the recorded one (true), else the words of the name that are not its roles (false), so a session that recorded no area yet is still checked.
+pub fn check_area(name: &str, rec: &Value, roles: &[String]) -> (Vec<String>, bool) {
+    let recorded = record_area(rec);
+    if !recorded.is_empty() {
+        return (recorded, true);
+    }
+    (dedup(name.split(['-', '+']).map(str::to_string)).into_iter().filter(|w| !roles.contains(w)).collect(), false)
+}
+
+fn role_side_fits(name: &str, roles: &[String]) -> bool {
+    let mut want = roles.to_vec();
+    want.sort();
+    name_parts(name).map(|(_, mut r)| {
+        r.sort();
+        r == want
+    }).unwrap_or(false)
+}
+
+/// The command that puts the rename question to the owner: '@SESSION_NAME <new> | <why>' in a script, answered y or n in the desk tab or on the page in auto-shell (`agent`) and at the terminal in manual chat.
+pub fn rename_command(new: &str, agent: bool) -> String {
+    format!("put '@SESSION_NAME {new} | <why>' in your next script (the owner answers y or n {})", if agent { "in the desk tab" } else { "at the terminal" })
+}
+
+fn rename_ask(rec: &Value) -> Option<&Value> {
+    rec.get("rename").filter(|r| r.get("to").is_some_and(|t| t.is_string()))
+}
+
+/// The footer line telling a chat to ask the owner for a new name now, with the name and the command, or None: when the name says its roles (and its recorded area), while no role is recorded, after the owner's n for the same roles and area, and once the owner's y waits to be applied.
+pub fn name_check_line(name: &str, rec: &Value, busy: bool, agent: bool) -> Option<String> {
+    let roles = record_roles(rec);
+    if roles.is_empty() {
+        return None;
+    }
+    if let Some(r) = rename_ask(rec) {
+        let to = r["to"].as_str().unwrap_or_default();
+        return if r.get("approved").and_then(|v| v.as_bool()) == Some(true) {
+            None
+        } else {
+            Some(format!("NAME CHECK: renaming '{name}' to '{to}' waits for the owner's y or n"))
+        };
+    }
+    let (area, recorded) = check_area(name, rec, &roles);
+    let fits = if recorded { name_fits(name, &area, &roles) } else { role_side_fits(name, &roles) };
+    if fits || rec.get("name_check_off").and_then(|v| v.as_str()) == Some(name_check_key(&area, &roles).as_str()) {
+        return None;
+    }
+    let area_words = if area.is_empty() { vec!["<area>".to_string()] } else { area.clone() };
+    let suggested = suggest_name(&area_words, &roles)?;
+    // Comment (decision): owner 2026-12-24 (PM-286): the line shows on every run until the owner answers, also while work is unmerged; only applying a y waits for the merge
+    let wait = if busy { "; this session has unmerged work or a run in progress, so a y is applied once that work is merged" } else { "" };
+    Some(format!(
+        "NAME CHECK (shown on every run until the owner answers): the name '{name}' does not say this session's work (roles: {}; area: {}{}), so a wrong name drifts from the workflow: ask the owner now, without waiting to be told, to rename it to '{suggested}' (or a better <area>-<role> name): {}; a y renames it and '{name}' stays an alias that still receives messages, an n keeps '{name}' until the roles or the area change{wait}",
+        roles.join(", "),
+        area.join(", "),
+        if recorded { "" } else { ", taken from the name until one is recorded" },
+        rename_command(&suggested, agent)
+    ))
+}
+
+/// The session that holds a name, as its own name or as one of its older names ('aliases'); an alias is never given to another session.
+pub fn name_holder(reg: &Value, name: &str) -> Option<String> {
+    let o = reg.as_object()?;
+    if o.contains_key(name) {
+        return Some(name.to_string());
+    }
+    o.iter()
+        .find(|(_, r)| texts(r.get("aliases").unwrap_or(&Value::Null)).iter().any(|a| a.eq_ignore_ascii_case(name)))
+        .map(|(k, _)| k.clone())
+}
+
+/// Every name a session answers to: its own and its older ones, so messages and waits addressed to an old name still reach it.
+pub fn answers_to(rec: &Value, me: &str) -> Vec<String> {
+    let mut v = vec![me.to_string()];
+    v.extend(texts(rec.get("aliases").unwrap_or(&Value::Null)).into_iter().filter(|a| a != me));
+    v
+}
+
+/// Moves a session's record in the registry to its new name: the old name joins its aliases, and the other records' hand-outs, inherited work and waits that name it follow.
+pub fn rename_in_registry(reg: &mut Value, old: &str, new: &str) -> Result<String, String> {
+    let new = check_session_name(new)?;
+    if new == old {
+        return Err(format!("the session is already named '{new}'"));
+    }
+    match name_holder(reg, &new) {
+        Some(h) if h != old => return Err(format!("'{new}' is held by session {h} (as its name or an older one)")),
+        _ => {}
+    }
+    let mut rec = reg.as_object_mut().and_then(|o| o.remove(old)).ok_or_else(|| format!("no session named '{old}'"))?;
+    let mut aliases: Vec<String> = texts(rec.get("aliases").unwrap_or(&Value::Null)).into_iter().filter(|a| *a != new).collect();
+    if !aliases.iter().any(|a| a == old) {
+        aliases.push(old.to_string());
+    }
+    if let Some(o) = rec.as_object_mut() {
+        o.insert("aliases".into(), serde_json::json!(aliases));
+        o.remove("name_check_off");
+        o.remove("rename");
+    }
+    let o = reg.as_object_mut().ok_or("the session registry is not an object")?;
+    for orec in o.values_mut() {
+        for (list, field) in [("inherited", "from"), ("delegated", "to"), ("waiting", "owner")] {
+            if let Some(a) = orec.get_mut(list).and_then(|v| v.as_array_mut()) {
+                for item in a.iter_mut().filter(|i| i[field] == old) {
+                    item[field] = Value::String(new.clone());
+                }
+            }
+        }
+    }
+    o.insert(new.clone(), rec);
+    Ok(new)
+}
+
+/// The chat's @SESSION_NAME: records the question on the session as 'rename': {to, why, at} (what the desk tab and the page show until the owner answers); refused when the name is held by another session, as its name or an older one.
+pub fn ask_rename(reg: &mut Value, me: &str, new: &str, why: &str, at: f64) -> Result<String, String> {
+    let want = check_session_name(new)?;
+    if want == me {
+        return Err(format!("the session is already named '{want}'"));
+    }
+    match name_holder(reg, &want) {
+        Some(h) if h != me => return Err(format!("'{want}' is held by session {h} (as its name or an older one)")),
+        _ => {}
+    }
+    let rec = reg.get_mut(me).ok_or_else(|| format!("no session named '{me}'"))?;
+    rec["rename"] = serde_json::json!({"to": want, "why": why.trim(), "at": at});
+    Ok(want)
+}
+
+/// What the owner's answer to the asked rename does: n drops the question and quiets the check for these roles and area; y renames now, or, while `busy`, marks it approved until the work is merged. Ok(Some(new)) when the record moved.
+pub fn answer_name_question(reg: &mut Value, me: &str, yes: bool, busy: bool) -> Result<Option<String>, String> {
+    let rec = reg.get_mut(me).ok_or_else(|| format!("no session named '{me}'"))?;
+    let to = rename_ask(rec).and_then(|r| r["to"].as_str()).map(str::to_string).ok_or_else(|| format!("no rename of '{me}' waits for an answer"))?;
+    if !yes {
+        if let Some(o) = rec.as_object_mut() {
+            o.remove("rename");
+        }
+        silence_name_check(rec, me);
+        return Ok(None);
+    }
+    if busy {
+        rec["rename"]["approved"] = Value::Bool(true);
+        return Ok(None);
+    }
+    rename_in_registry(reg, me, &to).map(Some)
+}
+
+/// The approved name a session takes once it is no longer busy (then: apply_name_answer(me, true, false)).
+pub fn due_rename(rec: &Value, busy: bool) -> Option<String> {
+    let r = rename_ask(rec)?;
+    if busy || r.get("approved").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    r["to"].as_str().map(str::to_string)
+}
+
+fn with_registry<T>(by: &str, f: impl FnOnce(&mut Value) -> Result<T, String>) -> Result<T, String> {
+    let _lock = crate::engine::r2::state_lock(by)?;
+    let path = crate::engine::r2::sessions_path();
+    let mut reg = crate::engine::common::load_json(std::path::Path::new(&path), serde_json::json!({}));
+    let out = f(&mut reg)?;
+    let _ = crate::engine::common::save_json(std::path::Path::new(&path), &reg);
+    Ok(out)
+}
+
+/// Records the chat's question on disk (ask_rename); returns the cleaned name to put to the owner.
+pub fn record_rename_ask(me: &str, new: &str, why: &str) -> Result<String, String> {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    with_registry("record_rename_ask", |reg| ask_rename(reg, me, new, why, at))
+}
+
+/// Applies the owner's answer on disk: the registry under the state lock, then, after a rename, the session's grants, history, notes and verdicts follow it (merge_sessions finds no record left under the old name, so it moves only those). Returns what to print.
+pub fn apply_name_answer(me: &str, yes: bool, busy: bool) -> Result<String, String> {
+    let renamed = with_registry("apply_name_answer", |reg| answer_name_question(reg, me, yes, busy))?;
+    Ok(match renamed {
+        Some(n) => {
+            crate::engine::r3::merge_sessions(me, &n)?;
+            format!("[RENAMED] session {me} is now {n} (the owner's y); '{me}' stays its alias and still receives messages: send @SESSION {n} from now on")
+        }
+        None if yes => format!("[RENAME APPROVED] {me} takes its new name once its unmerged work is merged"),
+        None => format!("[NAME KEPT] {me} keeps its name (the owner's n) until its roles or area change"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plus_joins_parts() {
+        assert_eq!(clean_session_name("ui+backend-developer"), "ui+backend-developer");
+        assert_eq!(clean_session_name("pbac + ux-advisor"), "pbac+ux-advisor");
+        assert_eq!(clean_session_name("cli-leader++developer"), "cli-leader+developer");
+        assert_eq!(clean_session_name("a-+-b"), "a+b");
+    }
+
+    #[test]
+    fn old_cleaning_kept_for_everything_else() {
+        assert_eq!(clean_session_name(" my sess! "), "my-sess");
+        assert_eq!(clean_session_name("msg-redirect"), "msg-redirect");
+        assert_eq!(clean_session_name("v1.2_x"), "v1.2_x");
+        assert_eq!(clean_session_name("+ui-"), "ui");
+        assert_eq!(clean_session_name("--a  b--"), "a-b");
+    }
+
+    #[test]
+    fn roles_and_area_from_the_record() {
+        let rec = serde_json::json!({"roles": ["worker", "advisor", "QA"], "area": "pbac, UX design"});
+        assert_eq!(record_roles(&rec), vec!["qa"]);
+        assert_eq!(record_area(&rec), vec!["pbac", "ux_design"]);
+        let jobs = serde_json::json!({"roles": ["leader"], "jobs": [{"role": "worker"}, {"role": "Translator"}, {"role": "developer"}]});
+        assert_eq!(record_roles(&jobs), vec!["developer", "translator"]);
+        assert_eq!(record_roles(&serde_json::json!({"job": {"role": "UI advisor"}})), vec!["ui_advisor"]);
+        assert!(record_roles(&serde_json::json!({"roles": ["worker", "advisor"]})).is_empty());
+    }
+
+    #[test]
+    fn the_check_speaks_until_the_name_fits_or_the_owner_says_n() {
+        let mut rec = serde_json::json!({"jobs": [{"role": "developer"}, {"role": "qa"}], "area": ["ui", "backend"]});
+        let line = name_check_line("ui-developer", &rec, false, true).unwrap();
+        assert!(line.contains("'ui+backend-developer+qa'") && line.contains("@SESSION_NAME ui+backend-developer+qa | <why>' in your next script (the owner answers y or n in the desk tab)"), "{line}");
+        assert!(name_check_line("backend+ui-qa+developer", &rec, false, true).is_none());
+        assert!(name_check_line("ui-developer", &rec, true, false).unwrap().contains("@SESSION_NAME ui+backend-developer+qa"));
+        silence_name_check(&mut rec, "ui-developer");
+        assert!(name_check_line("ui-developer", &rec, false, true).is_none());
+        rec["jobs"] = serde_json::json!([{"role": "developer"}]);
+        assert!(name_check_line("ui-developer", &rec, false, true).unwrap().contains("'ui+backend-developer'"));
+        assert!(name_check_line("anything", &serde_json::json!({"roles": ["worker"]}), false, true).is_none());
+        assert_eq!(name_parts("msg-redirect"), Some((vec!["msg".into()], vec!["redirect".into()])));
+        assert_eq!(name_parts("solo"), None);
+    }
+
+    #[test]
+    fn sessions_with_no_area_are_checked_by_their_name() {
+        let dev = serde_json::json!({"job": {"role": "developer"}});
+        let line = name_check_line("msg-redirect", &dev, true, false).unwrap();
+        assert!(line.contains("'msg+redirect-developer'") && line.contains("@SESSION_NAME msg+redirect-developer") && line.contains("once that work is merged"), "{line}");
+        assert!(name_check_line("solo", &dev, false, true).unwrap().contains("'solo-developer'"));
+        assert!(name_check_line("ui-developer", &dev, false, true).is_none());
+        assert!(name_check_line("developer", &dev, false, true).unwrap().contains("'<area>-developer'"));
+    }
+
+    #[test]
+    fn rename_keeps_the_old_name_as_an_alias() {
+        let mut reg = serde_json::json!({
+            "msg-redirect": {"job": {"role": "developer"}, "aliases": ["mr"]},
+            "lead": {"delegated": [{"to": "msg-redirect"}], "waiting": [{"owner": "msg-redirect"}]},
+            "other": {"aliases": ["old-x"]}
+        });
+        assert!(ask_rename(&mut reg, "msg-redirect", "lead", "", 1.0).unwrap_err().contains("held by session lead"));
+        assert!(ask_rename(&mut reg, "msg-redirect", "old-x", "", 1.0).unwrap_err().contains("held by session other"));
+        assert!(answer_name_question(&mut reg, "msg-redirect", true, false).unwrap_err().contains("no rename"));
+        assert_eq!(ask_rename(&mut reg, "msg-redirect", "msg + redirect-developer", "took on QA", 5.0).unwrap(), "msg+redirect-developer");
+        assert_eq!(reg["msg-redirect"]["rename"], serde_json::json!({"to": "msg+redirect-developer", "why": "took on QA", "at": 5.0}));
+        assert!(name_check_line("msg-redirect", &reg["msg-redirect"], false, true).unwrap().contains("waits for the owner"));
+        assert_eq!(answer_name_question(&mut reg, "msg-redirect", true, true).unwrap(), None);
+        assert_eq!(due_rename(&reg["msg-redirect"], true), None);
+        assert_eq!(due_rename(&reg["msg-redirect"], false).as_deref(), Some("msg+redirect-developer"));
+        assert!(name_check_line("msg-redirect", &reg["msg-redirect"], false, true).is_none());
+        assert_eq!(answer_name_question(&mut reg, "msg-redirect", true, false).unwrap().as_deref(), Some("msg+redirect-developer"));
+        let rec = &reg["msg+redirect-developer"];
+        assert!(reg.get("msg-redirect").is_none() && rec.get("rename").is_none());
+        assert_eq!(answers_to(rec, "msg+redirect-developer"), vec!["msg+redirect-developer", "mr", "msg-redirect"]);
+        assert_eq!(name_holder(&reg, "msg-redirect").as_deref(), Some("msg+redirect-developer"));
+        assert_eq!(reg["lead"]["delegated"][0]["to"], "msg+redirect-developer");
+        assert_eq!(reg["lead"]["waiting"][0]["owner"], "msg+redirect-developer");
+        assert!(rename_in_registry(&mut reg, "other", "msg-redirect").unwrap_err().contains("held by session msg+redirect-developer"));
+        assert_eq!(rename_in_registry(&mut reg, "msg+redirect-developer", "msg-redirect").unwrap(), "msg-redirect");
+        assert_eq!(answers_to(&reg["msg-redirect"], "msg-redirect"), vec!["msg-redirect", "mr", "msg+redirect-developer"]);
+    }
+
+    #[test]
+    fn no_says_no_until_roles_change() {
+        let mut reg = serde_json::json!({"solo": {"job": {"role": "developer"}}});
+        ask_rename(&mut reg, "solo", "solo-developer", "", 1.0).unwrap();
+        assert_eq!(answer_name_question(&mut reg, "solo", false, false).unwrap(), None);
+        assert!(reg["solo"].get("rename").is_none());
+        assert!(name_check_line("solo", &reg["solo"], false, true).is_none());
+        reg["solo"]["area"] = serde_json::json!("ui");
+        assert!(name_check_line("solo", &reg["solo"], false, true).unwrap().contains("'ui-developer'"));
+        reg["solo"]["area"] = serde_json::json!("solo");
+        assert!(name_check_line("solo", &reg["solo"], false, true).is_none());
+        reg["solo"].as_object_mut().unwrap().remove("area");
+        reg["solo"]["job"]["role"] = serde_json::json!("qa");
+        assert!(name_check_line("solo", &reg["solo"], false, true).unwrap().contains("'solo-qa'"));
+    }
+
+    #[test]
+    fn check_refuses_empty_and_long() {
+        assert_eq!(check_session_name(" Ops Lead "), Ok("Ops-Lead".into()));
+        assert!(check_session_name("!!! +").is_err());
+        assert!(check_session_name(&"a".repeat(NAME_MAX + 1)).is_err());
+        assert!(check_session_name(&"a".repeat(NAME_MAX)).is_ok());
+    }
+}
