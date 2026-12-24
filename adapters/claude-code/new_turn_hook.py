@@ -7,7 +7,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
-from host_payload import call_form, fields, prompt_block, prompt_context
+from host_payload import call_form, fields, prompt_block, prompt_context, run_harness
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -36,14 +36,14 @@ def main():
     if not root:
         # Comment (decision): not a Terminal-Only project, so stay silent and leave Claude Code as it is there
         return 0
-    args = [sys.executable, harness, "--workspace", root, "--new-turn"]
+    args = ["--workspace", root, "--new-turn"]
     pid = f["prompt_id"]
     if pid:
         args.append(str(pid))
         if f.get("last_only"):
             args.append("--last-only")
     try:
-        p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
+        p = run_harness(harness, args, env, 25)
         out = p.stdout.decode("utf-8", "replace").strip()
         ok = p.returncode == 0 and "AGENT TURN" in out
     except (OSError, subprocess.SubprocessError) as e:

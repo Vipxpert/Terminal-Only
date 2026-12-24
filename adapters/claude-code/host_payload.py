@@ -1,6 +1,6 @@
 # /llm_harness/adapters/claude-code/host_payload.py
 """The one place that knows each host's hook schema: fields() reads a hook's input into the names the shared hooks use, tool_decision() and prompt_context() write their answer in the host's shape, and call_form() gives the exact harness call the host's shell tool must send. Claude Code and Codex share one schema; Antigravity's (PreInvocation with conversationId, lastUserInput, cwd and workspacePaths; PreToolUse with toolCall.name and toolCall.args; answers as injectSteps and decision/reason) follows its hook docs as relayed and worked in a live Antigravity chat on Windows (2026-12-07)."""
-import hashlib, os
+import hashlib, os, subprocess, sys
 
 ANTIGRAVITY_SHELL = "run_command"
 
@@ -67,6 +67,19 @@ def harness_runner(harness):
     # Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is required, since a script piped into it without that word reaches its separate native runner, with its own messages, verdicts and history
     exe = rust_program(harness)
     return "& '%s' --engine" % exe if exe else "python '%s'" % harness
+
+
+def run_harness(harness, args, env, timeout):
+    """Run a hook's harness command (args after the program) with the program the chat's own call names: the installed Rust program with --engine, else python and harness.py; python also when the program cannot start."""
+    # Comment (decision): leader PM-370: harness.py is frozen, so a hook that always started python harness.py ran the frozen Python's --new-turn and --compacted, and the Rust engine's fixes (@SAID's note) never ran in a real chat
+    exe = rust_program(harness)
+    calls = ([[exe, "--engine"]] if exe else []) + [[sys.executable, harness]]
+    for i, call in enumerate(calls):
+        try:
+            return subprocess.run(call + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        except OSError:
+            if i == len(calls) - 1:
+                raise
 
 
 def call_form(agent, sid, harness):
