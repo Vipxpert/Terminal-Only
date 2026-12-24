@@ -357,6 +357,18 @@ pub fn session_role_cli() -> Result<(), String> {
     let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
     let err = enter_workspace(arg_value("--workspace").as_deref());
     let roles = roles_value();
+    // Comment (decision): PM-436 (owner via the leader, 2026-12-24): with PM-416 the owner sets lenses, and '<role> on <globs>' was a chat's way to an advisor territory, so none was left; the owner's spec carries it now, split off only when every part after 'on' is a path, so a role in own words such as 'translator on call' stays one
+    let mut rest = rest;
+    let mut terr: Vec<String> = Vec::new();
+    if rest.len() == 2 {
+        if let Some(c) = regex::Regex::new(r"(?i)^\s*(\S.*?)\s+on\s+(\S.*)$").unwrap().captures(&rest[1].clone()) {
+            let globs: Vec<String> = c[2].split(',').map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).filter(|x| !x.is_empty()).collect();
+            if !globs.is_empty() && globs.iter().all(|g| g.contains('/') || g.contains('*') || g.contains('.')) {
+                rest[1] = c[1].trim().to_string();
+                terr = globs;
+            }
+        }
+    }
     let raw_want = if rest.len() == 2 { rest[1].to_lowercase() } else { String::new() };
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
     let (watch_only, adv_domain) = role_spec_flags(&raw_want);
@@ -398,6 +410,9 @@ pub fn session_role_cli() -> Result<(), String> {
         let mut cand = reg[&name].clone();
         cand["advisor_watch"] = json!(watch_only);
         cand["advisor_domain"] = json!(adv_domain);
+        if !terr.is_empty() {
+            cand["territory"] = json!(terr);
+        }
         if let Some(pb) = role_problem(&reg, &name, &cand, &want, &roles, &role_set, worker_limit.as_deref(), watch_only, &adv_domain) {
             println!("SESSION ROLE NOT CHANGED: {pb}");
             return Ok(());
@@ -405,9 +420,12 @@ pub fn session_role_cli() -> Result<(), String> {
         let rec = reg[&name].clone();
         was = session_roles(&rec, Some(&reg), Some(&name)).join("+");
         set_role(&mut reg[&name], &want, &role_set, &worker_limit, watch_only, &adv_domain, &lens);
+        if !terr.is_empty() {
+            reg[&name]["territory"] = json!(terr);
+        }
         let _ = save_json(Path::new(&sessions_path()), &reg);
     }
-    println!("SESSION ROLE: {name} now holds [{}] (it held [{was}]); its chat reads the new definition as [L1-Role] in its next rules print", strs(&role_set).join("+"));
+    println!("SESSION ROLE: {name} now holds [{}] (it held [{was}]){}; its chat reads the new definition as [L1-Role] in its next rules print", strs(&role_set).join("+"), if terr.is_empty() { String::new() } else { format!(", its advisor territory {}", terr.join(", ")) });
     Ok(())
 }
 
