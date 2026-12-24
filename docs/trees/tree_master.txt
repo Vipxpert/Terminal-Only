@@ -3086,7 +3086,8 @@
         ├── layered-writing.md (Proposed: the name layered content, the two texts on following and writing it, and todos that end by themselves.)
         ├── team-and-roles.md (Requirements for teams: privileges, roles and names, the reuse check, what a proposal carries, and its preview on the page.)
         ├── web-ui.md (Authoritative web UI application flow, interaction, and visual specification for Rust Phase 1/2 implementation.)
-        └── layered-writing.md
+        ├── layered-writing.md
+        └── launchers-without-python.md
 ├── .gitattributes (The harness's merge rules for its committed notes, verdicts, and tokens: notes by note id, verdicts by key, tokens by <account>@<machine> bucket, run by git through a merge driver the harness registers in each clone)
 ├── .gitignore (Keeps machine-local harness state out of git; .llm_harness/goal.md, notes.md, verdicts.json, and tokens.json stay tracked)
 ├── CHANGELOG.md (Notable changes per version, newest first; feat, fix and perf commits add their line under Unreleased)
