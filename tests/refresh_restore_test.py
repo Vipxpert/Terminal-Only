@@ -1,0 +1,193 @@
+# /llm_harness/tests/refresh_restore_test.py
+"""A refresh gives back the exact text that would get lost (the owner, PM-360): the goal, the notes, and each layered item at the layer this session reached, with its text in full: a standing rule expanded, a case opened, a layered skill moved past its first layer, a note opened and a knowledge entry read. Checked word for word after @L1_REFRESH in the middle of a prompt, and after a host compaction whose hook (--compacted --host) starts in the main folder while the session works in a worktree. A refresh moves no layer, never shows an earlier layer as the current one, and no line of it says a part is unchanged or was listed earlier. When it is too long for one output, the following runs bring the rest."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENGINE = os.environ.get("LLM_RUST_BIN") or os.environ.get("LLM_HARNESS_ENGINE")
+if not ENGINE or not os.path.isfile(ENGINE) or os.name == "nt":
+    print("SKIP needs a built rust engine (LLM_RUST_BIN) and a pseudo-terminal")
+    sys.exit(0)
+TMP = os.path.realpath(tempfile.mkdtemp(prefix="refresh-restore-"))
+WS, WT = os.path.join(TMP, "ws"), os.path.join(TMP, "wt")
+INST, LIB = os.path.join(TMP, "install"), os.path.join(TMP, "lib")
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of a session that changes something (PM-292); no @ROLE is sent, since a pick over the stand-in is refused today (rust-direct fault 8)
+ENV.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_WORK_MODE="collab", LLM_HARNESS_HOME=os.path.join(TMP, "home"), LLM_HARNESS_PERSONAL_SKILLS=os.path.join(TMP, "personal"),
+           LLM_HARNESS_SKILLS=os.path.join(TMP, "hskills"), LLM_HARNESS_FETCH="0", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_DESK_TEST_TAB="1", LLM_SKIP_DOCKER="1",
+           LLM_HARNESS_SELF=os.path.join(INST, "harness.py"), LLM_HARNESS_KNOWLEDGE=LIB)
+for who in ("AUTHOR", "COMMITTER"):
+    ENV.update({"GIT_%s_NAME" % who: "t", "GIT_%s_EMAIL" % who: "t@t"})
+SID_A, SID_B = "0a0a0a0a-0000-4000-8000-00000000r001", "0a0a0a0a-0000-4000-8000-00000000r002"
+GOAL = "REFRESH-GOAL-7Q keep every reached layer whole"
+NOTE_FULL = "NOTE-BRIEF-7Q NOTE-DETAIL-7Q"
+SKILL_L1, SKILL_L2 = "SKILL-L1-7Q look at the step before you begin", "SKILL-L2-7Q do the step in full and say when it is done"
+KB = ("KB-SYMPTOM-7Q", "KB-TRAP-7Q", "KB-FIX-7Q")
+SKIPPED = re.compile(r"unchanged|(listed|in full|shown) earlier|not repeated", re.I)
+W = lambda text: {"words": text}
+SKILL = {"id": "rfskill", "kind": "skill", "description": "a refresh fixture", "rules": [
+    {"id": "step", "layers": [{"id": "look", "text": SKILL_L1, "exits": [{"when": W("the step is needed"), "go": "next"}]},
+                              {"id": "do", "text": SKILL_L2, "exits": [{"when": W("the step is done"), "go": "first"}]}]}]}
+RESULTS = []
+STEP = [0]
+
+
+def check(name, ok, out=""):
+    RESULTS.append(bool(ok))
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else "\n    " + str(out)[-1800:].replace("\n", "\n    ")))
+
+
+def flat(text):
+    # Comment: word for word means the same words in the same order; only runs of white space are made one, since a footer may wrap a line
+    return " ".join(text.split())
+
+
+def git(cwd, *a):
+    return subprocess.run(["git"] + list(a), cwd=cwd, env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def cli(cwd, *a):
+    r = subprocess.run([ENGINE] + list(a), cwd=cwd, env=ENV, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    return r.stdout + r.stderr
+
+
+def chat(ws, session, sid, *lines, extra=None):
+    STEP[0] += 1
+    text = "\n".join(["@SCRIPT [P: step %d]" % STEP[0], "@WORKSPACE " + ws, "@SESSION %s | refresh work" % session] + list(lines) + [""])
+    env = dict(ENV, LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID=sid, **(extra or {}))
+    r = subprocess.run([ENGINE], input=text, cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+    return r.stdout + r.stderr
+
+
+def approve(name, ws):
+    import pty, select, time
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(ws)
+        os.execve(ENGINE, [ENGINE, "--skills", ws, "approve", name], ENV)
+    out, sent, end = b"", False, time.time() + 30
+    while time.time() < end:
+        if not select.select([fd], [], [], 0.5)[0]:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if not sent and b"(y/N)" in out:
+            os.write(fd, b"y\n")
+            sent = True
+    os.waitpid(pid, 0)
+    return sent, out.decode("utf-8", "replace")
+
+
+def shown(out, tag):
+    """The text a layered item showed when it opened: its rules-print line after the '(...)' that says where it stands."""
+    for line in out.replace("\r", "").split("\n"):
+        line = line.strip()
+        for head in ("[NEW] [%s] " % tag, "[CHANGED] [%s] " % tag, "[%s] " % tag):
+            if line.startswith(head) and ") " in line:
+                return line.split(") ", 1)[1]
+    return ""
+
+
+def open_all(ws, session, sid):
+    """Opens each layered item past its first layer; returns the texts the rule and the case showed, and the note's id."""
+    added = chat(ws, session, sid, "@NOTE_ADD own | NOTE-BRIEF-7Q || NOTE-DETAIL-7Q")
+    note = (re.search(r"\[NOTE ADDED\] (N\d+)", added) or re.search(r"(N\d+)", "N000")).group(1)
+    chat(ws, session, sid, "@RULE_GO note/%s 1 | I need the detail" % note)
+    case = shown(chat(ws, session, sid, "@RULE_GO case/advisor 1 | the user says the page looks wrong"), "case/advisor")
+    # Comment: R-run-dollar is a rule of the real workflow_commands.txt, copied into this test's install
+    rule = shown(chat(ws, session, sid, "@RULE_EXPAND R-run-dollar | an argument starts with a dollar sign"), "R-run-dollar")
+    moved = chat(ws, session, sid, "@RULE_GO rfskill/step 1 | the step is needed")
+    read = chat(ws, session, sid, "@KB demo-sentinel")
+    return note, case, rule, moved, read, added
+
+
+def judge(where, out, note, case, rule, skipped=True):
+    f = flat(out)
+    check("%s: the goal comes back word for word" % where, flat(GOAL) in f, out)
+    check("%s: the note comes back opened, in full" % where, NOTE_FULL in f, out)
+    check("%s: the expanded rule comes back with the text it showed" % where, bool(rule) and flat(rule) in f, (rule, out))
+    check("%s: the case comes back at its open layer with the text it showed" % where, bool(case) and flat(case) in f, (case, out))
+    check("%s: the skill comes back at its second layer, in full" % where, SKILL_L2 in f, out)
+    check("%s: and its first layer is not shown as the current one" % where, SKILL_L1 not in f, out)
+    check("%s: the knowledge entry read comes back in full" % where, all(k in f for k in KB), out)
+    if skipped:
+        # Comment: a standing rule's own text may use these words ('[REVISIT] (read before, unchanged since)' in L1-No-Guess), so a rule's line is its content, not a notice that something was left out; [L1-Compact] is a notice
+        bad = [l for l in out.split("\n") if SKIPPED.search(l) and not (re.match(r"\s*\[(L1-|R-)", l) and not l.lstrip().startswith("[L1-Compact]"))]
+        check("%s: no line says a part is unchanged or was listed earlier" % where, not bad, "\n".join(SKIPPED.sub(lambda m: ">>" + m.group(0) + "<<", l)[:140] + " ... " + l[max(0, SKIPPED.search(l).start() - 80):SKIPPED.search(l).end() + 60] for l in bad[:8]))
+
+
+os.makedirs(INST)
+os.makedirs(LIB)
+for name in ("harness.py", "workflow_commands.txt"):
+    shutil.copy(os.path.join(ROOT, name), INST)
+with open(os.path.join(LIB, "demo.txt"), "w") as f:
+    f.write("# tech: demo\n# detect: demolib\n\n## demo-sentinel\ntags: demo, high-confidence\nsymptom: %s\ntrap: %s\nfix: %s\nobserved: o\nvariables: v\nverified: tested\n" % KB)
+os.makedirs(WS)
+with open(os.path.join(WS, "big.txt"), "w") as f:
+    f.write("\n".join("line %05d %s" % (i, "y" * 70) for i in range(400)) + "\n")
+git(WS, "init", "-q", "-b", "main")
+sk = os.path.join(TMP, "skill.json")
+with open(sk, "w") as f:
+    json.dump(SKILL, f)
+out = cli(WS, "--context-import", sk)
+sent, said = approve("rfskill", WS)
+check("the layered skill is imported and approved", sent and os.path.isdir(os.path.join(WS, ".agents", "skills", "rfskill")), out + said)
+git(WS, "add", ".")
+git(WS, "commit", "-qm", "start")
+
+# 1) @L1_REFRESH in the middle of a prompt
+cli(WS, "--workspace", WS, "--new-turn", "ev-1")
+first = chat(WS, "alpha", SID_A, "@GOAL " + GOAL)
+check("the skill fits the session and shows its first layer", SKILL_L1 in flat(first), first)
+note, case, rule, moved, read, added = open_all(WS, "alpha", SID_A)
+check("the note is added", note != "N000", added)
+check("the skill moves to its second layer", SKILL_L2 in flat(moved), moved)
+check("the entry is read", all(k in read for k in KB), read)
+chat(WS, "alpha", SID_A, "@LIST_DIR /")
+chat(WS, "alpha", SID_A, "@LIST_DIR /")
+out = chat(WS, "alpha", SID_A, "@L1_REFRESH a summary replaced the turns | High")
+judge("mid-prompt refresh", out, note, case, rule)
+chat(WS, "alpha", SID_A, "@LIST_DIR /")
+again = chat(WS, "alpha", SID_A, "@L1_REFRESH a second check | High")
+judge("a refresh moves no layer (the next refresh)", again, note, case, rule, skipped=False)
+
+# 2) a host compaction: the session in a worktree, the hook started in the main folder
+git(WS, "worktree", "add", "-q", WT, "-b", "side")
+cli(WT, "--workspace", WT, "--new-turn", "ev-2")
+seen = chat(WT, "beta", SID_B, "@LIST_DIR /")
+check("a skill the user approved in the main folder fits a session in its worktree", SKILL_L1 in flat(seen), seen)
+# Comment: approved again in the worktree, so the refresh checks below do not hang on the check above
+sent, said = approve("rfskill", WT)
+check("the skill is approved in the worktree", sent, said)
+chat(WT, "beta", SID_B, "@LIST_DIR /")
+note_b, case_b, rule_b, moved_b, read_b, _ = open_all(WT, "beta", SID_B)
+check("in the worktree the skill moves to its second layer too", SKILL_L2 in flat(moved_b), moved_b)
+check("and the entry is read there", all(k in read_b for k in KB), read_b)
+chat(WT, "beta", SID_B, "@LIST_DIR /")
+hook = cli(WS, "--workspace", WS, "--compacted", "--host", SID_B)
+out = chat(WT, "beta", SID_B, "@LIST_DIR /")
+check("after the hook in the main folder, the worktree session's next run knows it was compacted", "COMPACTION DETECTED" in out, (hook, out[:1500]))
+judge("after --compacted --host", out, note_b, case_b, rule_b)
+
+# 3) too long for one output: the following runs bring the rest
+big = {"LLM_HARNESS_EXPERIMENTAL_CONTEXT": "1"}
+parts = [chat(WS, "alpha", SID_A, "@L1_REFRESH a summary replaced the turns | High", "@PROBE /big.txt | Lines | 1-250", extra=big)]
+for _ in range(4):
+    if not re.search(r"@MORE|CONTINUED", parts[-1]):
+        break
+    parts.append(chat(WS, "alpha", SID_A, "@MORE", extra=big))
+check("each part stays under the host's limit", all(len(p) <= 25000 for p in parts), [len(p) for p in parts])
+judge("a refresh cut for the host's limit, with the runs after it", "\n".join(parts), note, case, rule, skipped=False)
+print("test workspace: " + TMP)
+print("refresh restore: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
+sys.exit(0 if all(RESULTS) else 1)
