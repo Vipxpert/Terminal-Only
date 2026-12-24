@@ -81,6 +81,21 @@ fn rand_u64() -> u64 {
 
 const SYNTAX_LINE: &str = "[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob[,glob]  |  @SCOPE <aim> | /path, /path  |  @FILE /path, then @HUNK <symbol or TOP> | <label> with lines === OLD ===, the whole old lines, === NEW ===, the new lines, === END ===  |  @NEW_FILE /path, its lines, @END_NEW_FILE  |  @GIT_COMMIT type(scope): subject, one /path per line, @END_GIT_COMMIT  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS";
 
+/// Whether this run's footer is a refresh (@L1_REFRESH, or the first run after a host compaction), set once at its start: every footer line that would say 'unchanged' or 'listed earlier' prints its text in full instead (PM-356).
+pub static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True for @L1_REFRESH and for the first run after a host compaction; the answer is kept for the whole run, since the full rules print clears the hook's mark.
+pub fn refresh_now() -> bool {
+    if REFRESHING.load(Ordering::Relaxed) {
+        return true;
+    }
+    let now = *L1_REFRESH.lock().unwrap() || (cur().is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null)));
+    if now {
+        REFRESHING.store(true, Ordering::Relaxed);
+    }
+    now
+}
+
 /// Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode.
 pub fn print_footer_body(state: Option<&Value>) {
     let mut repeat = false;
@@ -104,7 +119,9 @@ pub fn print_footer_body(state: Option<&Value>) {
         }
         // Comment (decision): a host compaction hook marks the session in the middle of a prompt, after its first run already briefed the rules; without this the next run said the rules were unchanged and the summary had dropped them
         let hooked = me.is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null));
-        repeat = footer_repeat() && !hooked;
+        // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost'; an @L1_REFRESH later in a prompt counted as a repeat and printed no goal, so the flag is taken once here, before the full print clears the hook's mark
+        let refresh = hooked || refresh_now();
+        repeat = footer_repeat() && !refresh;
         if !repeat {
             print_goal(st);
             ctx("goal", "", "shown", "");
@@ -206,6 +223,11 @@ pub fn print_footer_body(state: Option<&Value>) {
         print("=== goal, notes and standing rules: unchanged since this prompt's first run, so not repeated (@L1_REFRESH prints them again) ===");
         ctx("rule", &format!("(all {})", rules.len()), "held back", "unchanged since this prompt's first run");
     }
+    if !repeat {
+        for l in super::saidfoot::not_taken_up() {
+            print(&format!("=== {l} ==="));
+        }
+    }
     if !rules.is_empty() && !quiet_turn {
         print_rules(state, &rules, &briefs, &brief_conds, &Value::Bool(l1_refresh), &mode);
     }
@@ -289,6 +311,13 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             print(&format!("  [COMPACTION DETECTED \u{2014} AI report] {} -> restoring full L1", why_ref));
         } else if periodic_due {
             print(&format!("  [L1 PERIODIC REFRESH] {} clean turns elapsed since last full L1 \u{2014} scheduled safety reminder (certainty: Scheduled, not a compaction detection)", cur_turns + 1));
+        }
+    }
+    // Comment (decision): PM-340: the owner feared their words got lost in a compaction, so its first run gives back what they said since this branch last went into its base
+    if compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF") && !hook_reason.starts_with("NEW CHAT"))) {
+        let s = super::saidfoot::since_after_compaction();
+        if !s.trim().is_empty() {
+            print(s.trim_end());
         }
     }
     let (mut hidden, mut compact_hidden) = (0usize, 0usize);

@@ -180,7 +180,7 @@ impl RunCode {
 }
 
 static NESTED_SH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:ba|da|z)?sh\s+-c\s+"[^"]*\$"#).unwrap());
-static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|session-name|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
 static OFFLINE_CRATES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"no matching package named|attempting to make an HTTP request, but --offline was specified|failed to download .* offline").unwrap());
 
 fn last_chars(s: &str, n: usize) -> String {

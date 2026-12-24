@@ -43,7 +43,7 @@ def main():
     # 1. Default root session holds [worker, advisor], shown in THIS SESSION, can edit code and set @CONTRACT.
     out = run(ws, "root", "@SCOPE work | src/a.py", "@CONTRACT src/a.py | keep x positive")
     check("default root session holds [worker, advisor] and shows roles in THIS SESSION",
-          "roles: worker, advisor" in out and "[L1-Role] default role set [worker+advisor]" in out, out[-2500:])
+          "may: worker, advisor" in out and "[L1-Role] default role set [worker+advisor]" in out, out[-2500:])
     check("default root [worker, advisor] can claim code and set @CONTRACT",
           "[SCOPE] root scope set" in out and "[CONTRACT SET] C001" in out, out[:2000])
 
@@ -58,7 +58,7 @@ def main():
     # 3. Existing unlabeled session (root) automatically aligns to true pure [worker] once an explicit advisor owns its territory.
     out = run(ws, "root", "@CONTRACT src/a.py | worker try")
     check("unlabeled session aligns to pure [worker] under explicit advisor and cannot set @CONTRACT",
-          "roles: worker |" in out and "[CONTRACT REFUSED]" in out and "no advisor_scope" in out, out[:2500])
+          "may: worker |" in out and "[CONTRACT REFUSED]" in out and "no advisor_scope" in out, out[:2500])
 
     # 4. Pure leader cannot write files AND cannot read/probe files.
     out = run(ws, "boss", "@ROLE leader")
@@ -88,7 +88,7 @@ def main():
     out = run(ws2, "pm1", "@CONTRACT src/a.py | pm try")
     check("watch-only pm cannot set @CONTRACT", "[CONTRACT REFUSED]" in out, out[:1500])
     out = run(ws2, "dev2", "@SCOPE work | src/a.py")
-    check("watch-only pm does NOT downgrade default [worker, advisor] session", "roles: worker, advisor" in out, out[-2500:])
+    check("watch-only pm does NOT downgrade default [worker, advisor] session", "may: worker, advisor" in out, out[-2500:])
     out = run(ws2, "pm1", "@L1_REFRESH test | High")
     check("pm keeps [L1-Compaction] while shedding [L1-Debug] and [L1-Script]",
           "[L1-Compaction]" in out and "\n[L1-Debug]" not in out and "\n[L1-Script]" not in out, out[-4000:])

@@ -196,7 +196,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         (watch_only, adv_domain) = role_spec_flags(&m.1);
         raw_role = Some(m.1);
     }
-    let name = NAME_BAD.replace_all(parts.first().map(|s| s.as_str()).unwrap_or(""), "-").trim_matches('-').to_string();
+    let name = crate::engine::r2::names::clean_session_name(parts.first().map(|s| s.as_str()).unwrap_or(""));
     let need = 4;
     let form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>";
     if parts.len() < need || name.is_empty() || parts[1].is_empty() || parts[3..].join(" | ").trim().is_empty() {
@@ -212,6 +212,13 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
     let paths = path_list(&parts[2]);
     let approved = run_host.as_ref().and_then(|_| crate::engine::r2::team::approved_member(me, &name));
+    // Comment (decision): PM-343 (8): an approved team member takes the role the owner approved for it, also when the split opens no worker; a different 'as <role>' is refused, since the owner approved that one
+    let member = approved.clone().or_else(|| crate::engine::r2::team::approved_member(me, &name));
+    let member_role = member.as_ref().map(|m| vtext(vget(m, "role"))).unwrap_or_default();
+    if let Some(r) = raw_role.as_ref().filter(|r| !member_role.is_empty() && !r.eq_ignore_ascii_case(&member_role)) {
+        println!("  [SESSION REFUSED] {name} is a member of the approved team as {member_role}, so it opens as {member_role}, not as {r}: send '@SPLIT {name} | <aim> | <paths> | <brief>' with no 'as', or ask the owner to change the team. Nothing changed.");
+        return;
+    }
     let mut known = approved.as_ref().map(|m| strs(vget(m, "prefetch"))).unwrap_or_default();
     if returns {
         known.extend(strs(vget(&returning, "prefetch")).into_iter().filter(|l| !known.contains(l)).collect::<Vec<_>>());
@@ -256,7 +263,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let cur = CURRENT_SCRIPT.lock().unwrap().clone();
     reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur});
-    if let Some(m) = &approved {
+    if let Some(m) = &member {
         crate::engine::r2::team::member_facts(m, &mut reg[&name]);
     }
     if returns {

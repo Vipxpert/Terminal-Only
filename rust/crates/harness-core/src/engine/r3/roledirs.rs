@@ -20,8 +20,7 @@ fn yes(ans: &str) -> bool {
 }
 
 fn clean(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 /// Sets role, roles and the role's optional keys on a session record (a None drops the key).
@@ -78,32 +77,39 @@ fn set_job_only(rec: &mut Value, job: &str) {
 }
 
 /// '@ROLE <a role of workflow_commands.txt's L1 Duty lines>': a session with no role picks it and keeps its privileges; changing one already picked is the user's (asked at the terminal in a manual chat, @DESK in auto-shell).
-fn pick_job(me: &str, d: &DutyDef) -> Result<(), String> {
+fn pick_job(me: &str, job: &str, d: &DutyDef, own: bool) -> Result<(), String> {
     let _lock = state_lock("role_directive")?;
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
     if !reg[me].is_object() {
         reg[me] = json!({});
     }
     let had = super::duty::gate_job(&json!({"job": vtext(vget(&reg[me], "job"))}));
-    if had.eq_ignore_ascii_case(&d.name) && !duty_closed(&reg[me]) {
-        println!("  [ROLE] {me} already has the role {}; nothing changed", d.name);
+    if had.eq_ignore_ascii_case(job) && !duty_closed(&reg[me]) {
+        println!("  [ROLE] {me} already has the role {job}; nothing changed");
         return Ok(());
     }
     if !had.is_empty() {
-        let ask = format!("'@DESK --session-role {me} {}' sent in a script (it opens in the user's desk tab, where they run it with y)", d.name);
+        let ask = format!("'@DESK --session-role {me} {job}' sent in a script (it opens in the user's desk tab, where they run it with y)");
         if agent_mode() {
             println!("  [ROLE REFUSED] {me} picked the role {had} earlier, and changing a picked role is the user's: {ask}. Nothing changed.");
             return Ok(());
         }
-        let ans = ask_console(&format!("\nThe AI asks to change session {me}'s role from {had} to {}.\nPress Enter or y to agree, or type n to keep {had}: ", d.name), true);
+        let ans = ask_console(&format!("\nThe AI asks to change session {me}'s role from {had} to {job}.\nPress Enter or y to agree, or type n to keep {had}: "), true);
         if !ans.as_deref().is_some_and(yes) {
             println!("  [ROLE REFUSED] {me} keeps the role {had}: changing a picked role is the user's ({}). Nothing changed.", if ans.is_none() { ask } else { "you answered no".to_string() });
             return Ok(());
         }
     }
-    set_job_only(&mut reg[me], &d.name);
+    set_job_only(&mut reg[me], job);
+    if let Some(o) = reg[me].as_object_mut() {
+        if own {
+            o.insert("job_text".into(), json!(d.text));
+        } else {
+            o.remove("job_text");
+        }
+    }
     let _ = save_json(Path::new(&sessions_path()), &reg);
-    println!("  [ROLE] {me} {} the role {}: {} | its privileges stay as they were; changing the role later is the user's", if had.is_empty() { "picked" } else { "now has (by your answer at the terminal)" }, d.name, d.text);
+    println!("  [ROLE] {me} {} the role {job}: {} | its privileges stay as they were; changing the role later is the user's", if had.is_empty() { "picked" } else { "now has (by your answer at the terminal)" }, d.text);
     Ok(())
 }
 
@@ -128,15 +134,44 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
         println!("  [ROLE REFUSED] it needs a numbered script with an @SESSION line (not @SIDE or @REPEATABLE). Nothing changed.");
         return Ok(());
     }
+    // Comment (decision): PM-310 (owner via the leader, 2026-12-24): a role says what is owed and privileges what is allowed, so a chat's pick of a role keeps the privileges it holds, developer and the lens roles too, and only the owner's own change narrows them; a role in its own words names what it delivers and when it ends, and is never bent into a preset; leader stays on the privilege path, since it is a privilege as well
+    {
+        let (head, rest) = match raw_want.split_once('|') {
+            Some((a, b)) => (a.trim().to_string(), Some(b.to_string())),
+            None => (raw_want.trim().to_string(), None),
+        };
+        let defs = l1_duties(None);
+        let has_job = !super::duty::gate_job(vget(&load_json(Path::new(&sessions_path()), json!({})), &me)).is_empty();
+        // Comment (decision): PM-314: a chat that followed the old wording sent '@ROLE worker', then was refused '@ROLE leader' as a change of a picked role and locked itself out; while a session has no role a privilege word changes nothing, and its first pick of a role, leader included, is its own
+        if !has_job && rest.is_none() && !head.is_empty() && head.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+            println!("  [ROLE REFUSED] '{head}' is a privilege, not a role, so while {me} has no role it changes nothing: pick the role your aim calls for, '@ROLE developer' for the code a worker builds, or another of @ROLE list, or one in your own words '@ROLE <name> | delivers <what> | ends when <when>'. Nothing changed.");
+            return Ok(());
+        }
+        if head.eq_ignore_ascii_case("leader") && !has_job && rest.is_none() {
+            let d = duty_def("leader", &defs).cloned().unwrap_or(DutyDef { name: "leader".into(), accepted: false, text: "delivers the user's whole request, landed where they expect it; ends when every part is landed or owned by another session".into() });
+            return pick_job(&me, "leader", &d, false);
+        }
+        if !head.eq_ignore_ascii_case("leader") || !has_job {
+            if let (Some(d), None) = (duty_def(&head, &defs).cloned(), rest.as_ref()) {
+                return pick_job(&me, &head, &d, false);
+            }
+            if let Some(rest) = rest {
+                let part = |w: &str| rest.split('|').map(str::trim).find(|x| x.to_lowercase().starts_with(w)).map(|x| x[w.len()..].trim().to_string()).filter(|x| !x.is_empty());
+                return match (own_wording(&head), part("delivers"), part("ends when")) {
+                    (Some(name), Some(what), Some(when)) => pick_job(&me, &name, &DutyDef { name: name.clone(), accepted: true, text: format!("delivers {what}; ends when {when}") }, true),
+                    _ => {
+                        println!("  [ROLE REFUSED] a role in your own words names what it delivers and when it ends: '@ROLE <name> | delivers <what> | ends when <when>'. Nothing changed.");
+                        Ok(())
+                    }
+                };
+            }
+        }
+    }
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
     let (watch_only, adv_domain) = role_spec_flags(&raw_want);
     let Some(want) = want else {
-        // Comment (decision): PM-285: the role gate asks for '@ROLE <name>' with a role that delivers something (developer, qa, ...), which is a job and no privilege set; a session with no job picks one that way and keeps its privileges
-        if let Some(d) = duty_def(&raw_want, &l1_duties(None)).cloned() {
-            return pick_job(&me, &d);
-        }
         let names: Vec<String> = role_list.iter().map(|r| r.0.clone()).collect();
-        println!("  [ROLE REFUSED] no role named {raw_want}; roles: {} (or '+' combinations like leader+advisor). Nothing changed.", if names.is_empty() { "none (workflow_commands.txt defines none)".to_string() } else { names.join(", ") });
+        println!("  [ROLE REFUSED] no role named {raw_want}; roles: {} (or '+' combinations like leader+advisor), the roles of @ROLE list, or one in your own words: '@ROLE <name> | delivers <what> | ends when <when>'. Nothing changed.", if names.is_empty() { "none (workflow_commands.txt defines none)".to_string() } else { names.join(", ") });
         return Ok(());
     };
     let rs_label = strs(&role_set).join("+");
@@ -207,6 +242,110 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
     };
     println!("  [ROLE] {me} now holds [{rs_label}]{changed_note}: its definition stays in the rules print as [L1-Role], and changing it is the user's{lens_note}");
     Ok(())
+}
+
+fn rename_busy(me: &str) -> bool {
+    !crate::engine::r2::events::own_uncommitted(me).is_empty()
+}
+
+/// @SESSION_NAME <new> | <why>: the chat asks the owner to rename its session (docs/specs/team-and-roles.md 1c); manual chat asks at the terminal, auto-shell in the desk tab, where y runs '--session-name <me> yes' and n keeps the name.
+pub fn session_name_directive(p: &Value) -> Result<(), String> {
+    let me = vtext(vget(p, "session"));
+    let raw = vtext(vget(p, "session_name"));
+    let (new, why) = match raw.split_once('|') { Some((n, w)) => (n.trim().to_string(), w.trim().to_string()), None => (raw.trim().to_string(), String::new()) };
+    if me.is_empty() || new.is_empty() || why.is_empty() {
+        println!("  [REFUSED] @SESSION_NAME needs this session's @SESSION line, the new name and why: '@SESSION_NAME <new name> | <why it fits the work>'. Nothing changed.");
+        return Ok(());
+    }
+    let to = match crate::engine::r2::names::record_rename_ask(&me, &new, &why) {
+        Ok(t) => t,
+        Err(e) => { println!("  [REFUSED] @SESSION_NAME {new}: {e}. Nothing changed."); return Ok(()); }
+    };
+    let busy = rename_busy(&me);
+    if !agent_mode() {
+        let ans = ask_console(&format!("\nThe AI asks to rename session {me} to {to}: {why}\n'{me}' stays an alias that still receives messages.\nPress Enter or y to rename, or type n to keep {me}: "), true);
+        match ans {
+            Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] @SESSION_NAME {to}: {e}. Nothing changed."),
+            },
+            None => println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner's y or n at a terminal ('--session-name {me} yes' or 'no'); the footer says so until then"),
+        }
+        return Ok(());
+    }
+    let ws = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let args = format!("--session-name {me} yes");
+    if !desk_available() || !desk_open(&me, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+        println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner: no desk tab here, so the owner answers with the harness command --workspace '{ws}' --session-name {me} yes (or no)");
+        return Ok(());
+    }
+    name_session(p);
+    let item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
+    if let Ok(_lock) = state_lock("session_name_directive") {
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(&me).is_some_and(|r| r.get("rename").is_some()) {
+            reg[&me]["rename"]["desk_item"] = item.clone();
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
+    println!("  [DESK] renaming {me} to {to} ({why}) went to the tab 'chat {me}': the owner's y renames it, n keeps the name");
+    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
+    // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
+    match desk_wait(&item, wait, Some(&ws)) {
+        None => println!("  -> the owner has not answered yet; never send @SESSION_NAME again for it, the footer says when it is answered"),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the owner answered y: send @SESSION {to} from now on, unless the rename waits for unmerged work"),
+        Some(_) => match crate::engine::r2::names::apply_name_answer(&me, false, busy) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [REFUSED] {e}"),
+        },
+    }
+    Ok(())
+}
+
+/// User-only command: harness.py --workspace <folder> --session-name <session> yes|no, the owner's answer to the chat's @SESSION_NAME.
+pub fn session_name_cli() -> Result<(), String> {
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
+    let i = args.iter().position(|a| a == "--session-name").unwrap_or(0);
+    let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
+    let err = enter_workspace(arg_value("--workspace").as_deref());
+    if !err.is_empty() {
+        println!("{err}");
+        return Ok(());
+    }
+    if rest.len() != 2 || !matches!(rest[1].to_lowercase().as_str(), "yes" | "no" | "y" | "n") {
+        println!("  usage: --session-name <session> yes|no (the answer to the session's @SESSION_NAME)");
+        return Ok(());
+    }
+    match crate::engine::r2::names::apply_name_answer(&rest[0], rest[1].to_lowercase().starts_with('y'), rename_busy(&rest[0])) {
+        Ok(s) => println!("  {s}"),
+        Err(e) => println!("  [REFUSED] {e}. Nothing changed."),
+    }
+    Ok(())
+}
+
+/// A rename the owner approved while the session was busy, taken on its first run with no unmerged work.
+pub fn rename_when_due(me: &str) {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let ask = vget(vget(&reg, me), "rename");
+    let item = vget(ask, "desk_item");
+    if item.is_object() && !truthy(vget(ask, "approved")) {
+        let r = load_json(Path::new(&desk_result_path(item)), Value::Null);
+        // Comment (decision): only the owner's n counts as an answer; an item taken back or left to expire leaves the question open
+        if vget(&r, "state").as_str() == Some("cancelled") {
+            match crate::engine::r2::names::apply_name_answer(me, false, rename_busy(me)) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] {e}"),
+            }
+            return;
+        }
+    }
+    if crate::engine::r2::names::due_rename(vget(&reg, me), rename_busy(me)).is_some() {
+        match crate::engine::r2::names::apply_name_answer(me, true, false) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [RENAME HELD] {e}"),
+        }
+    }
 }
 
 /// User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>.
@@ -297,8 +436,10 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     };
     if yes(&ans) {
+        let src_rec = reg[&src].clone();
         merge_sessions(&src, &me)?;
         crate::engine::common::print(&format!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)"));
+        carry_role(&src, &src_rec, &me)?;
     } else {
         crate::engine::common::print(&format!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work"));
     }
@@ -406,7 +547,37 @@ pub fn merge_session_cli() -> Result<(), String> {
         println!("usage: harness.py --workspace <project folder> --merge <from_session> <into_session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());
     }
-    merge_sessions(&src, &dst)
+    let src_rec = vget(&load_json(Path::new(&sessions_path()), json!({})), &src).clone();
+    merge_sessions(&src, &dst)?;
+    carry_role(&src, &src_rec, &dst)
+}
+
+/// PM-343 (7): a take-over gives a taker with no role the role the other session had, with its words; a taker with its own role keeps it and hears what the other one owed.
+fn carry_role(src: &str, src_rec: &Value, me: &str) -> Result<(), String> {
+    let job = vtext(vget(src_rec, "job"));
+    if job.is_empty() || job.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        return Ok(());
+    }
+    let defs = l1_duties(None);
+    let own_text = vtext(vget(src_rec, "job_text"));
+    let text = if own_text.is_empty() { duty_def(&job, &defs).map(|d| d.text.clone()).unwrap_or_default() } else { own_text.clone() };
+    let _lock = state_lock("carry_role")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if reg.get(me).is_none() {
+        return Ok(());
+    }
+    let mine = vtext(vget(&reg[me], "job"));
+    if mine.is_empty() || mine.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        set_job_only(&mut reg[me], &job);
+        if let Some(o) = reg[me].as_object_mut() {
+            if own_text.is_empty() { o.remove("job_text"); } else { o.insert("job_text".into(), json!(own_text)); }
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        println!("  [ROLE] {me} takes {src}'s role {job}: {text} | it is YOUR ROLE in the rules print from now on");
+    } else if !mine.eq_ignore_ascii_case(&job) {
+        println!("  [ROLE KEPT] {me} keeps its role {mine}; {src} had the role {job}, which owed: {text} -> what of it is still open is yours to finish or to hand on");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
