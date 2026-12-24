@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(rules): update `[L1-Script]` missing-output rule to report unconfirmed effects without falsely claiming `[validated]` that the user did not run the script, exempt zero-directive/idle scripts, and allow cheap read-only `@GIT_STATUS`/`@PROBE` verification when ambiguous
 - feat(layered): extract standalone, stateless, zero-harness-dependency `layered-rules` crate (`rust/crates/layered-rules`, with JSON stdio binary for Go/Python/TS snap-in) and wire `harness-core` (`when.rs` and `layered.rs`) directly onto it
 - fix(desk,hooks): open the bound session's desk tab automatically from Antigravity's outside-sandbox `--hook-turn` hook (matching `--new-turn`), and queue `@DESK` scripts and commands as `unseen` in `desk_send` / `desk_send_cmd` instead of refusing when no tab is open yet
 - feat(redo): infer `@WORKSPACE` from CWD when `@REDO <n>` matches a saved run there, add `@DROP @FILE /<path>` and `@DROP @RUN <prefix>` shorthand inside `@REDO`, and document `@WORKSPACE` / `@DROP` in `[L1-Script]`, `@HELP REDO`, and refusal hints
