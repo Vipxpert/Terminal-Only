@@ -179,7 +179,6 @@ GAPS = {
     (("proj", "wt"), ("prompt start", "next prompt"), ("files written",)): "G3 --hook-turn keeps its own counter in agent_turn_rs.json and does not run the engine's --new-turn: agent_turn.json (what prompt_mark and footer_repeat read), host_trim.json, the .claude/settings.local.json trim and the .git/info/exclude line are not written",
     (("proj", "wt"), ("prompt start", "next prompt"), ("whole context",)): "G4 --hook-turn adds its own one-line turn header instead of the engine's --new-turn text (host session, what the next run brings, the rules brief)",
     (("proj", "wt"), ("tool refused (Read)", "tool refused (other command)", "tool reaching into the project from outside"), ("answer",)): "G5 deny reasons: Rust's are generic; Python's name the file or what is wrong with the command and give the exact call to send, which is what the chat corrects itself from",
-    (("plain",), ("tool reaching into the project from outside",), ("answer",)): "G6 a chat outside every project that reads a file inside one: Python denies it (reached_project, known_projects), Rust lets it through",
 }
 
 

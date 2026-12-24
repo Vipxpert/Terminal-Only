@@ -2200,7 +2200,7 @@
                     ├── select() (L10-L10)
                     ├── open_menu() (L23-L33)
                     ├── engine() (L34-L37)
-                    ├── main() (L82-L142)
+                    └── main() (L82-L142)
                 ├── menu.rs (Native interactive Terminal CLI menu (--menu/--launch) with Web UI launcher and legacy fallback.)
                     ├── -> Menu (L26-L33)
                     ├── -> Handler (L35-L35)

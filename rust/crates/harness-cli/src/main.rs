@@ -592,6 +592,13 @@ fn main() -> ExitCode {
         let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let ws_path = harness_desk::hooks::resolve_hook_workspace(&v, &cwd_path);
         if !harness_desk::hooks::is_terminal_only_project(&ws_path) {
+            // Comment (invariant): PM-445 G6: a chat outside every project is not guarded by any project, so a call that reaches into one is refused here, as pretooluse_hook.py reached_project refuses it
+            let tin = if v["tool_input"].is_null() { &v["toolCall"]["args"] } else { &v["tool_input"] };
+            let tname = v["toolCall"]["name"].as_str().or_else(|| v["tool_name"].as_str()).unwrap_or("");
+            if let Some(why) = harness_core::engine::r2::hookreach::outside_decision(&ws_path, tname, tin) {
+                println!("{}", harness_desk::hooks::format_hook_json(agent, &harness_desk::hooks::HookDecision::Deny(why)));
+                return ExitCode::SUCCESS;
+            }
             println!("{{}}");
             return ExitCode::SUCCESS;
         }
