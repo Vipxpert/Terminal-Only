@@ -76,6 +76,7 @@ pub mod delegate;
 pub use delegate::*;
 pub mod names;
 pub mod deviceline;
+pub mod installsteps;
 pub mod swarm;
 pub use swarm::*;
 pub mod team;
