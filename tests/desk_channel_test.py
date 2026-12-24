@@ -1,7 +1,7 @@
 # /llm_harness/tests/desk_channel_test.py
 """Desk channel test, against the real program: which requests of one chat's desk may take their answer side by side, which wait for another and name it, the s key through every waiting prompt, and the DESK TAB NOW line a chat reads (PM-342).
 The channel logic itself has unit tests in rust/crates/harness-core/src/engine/r2/deskchannel.rs (only_what_touches_the_same_waits, at_most_three_run_at_once, a_chain_is_one_row_of_steps_and_unrelated_ones_are_rows_of_their_own, a_run_always_heads_its_own_row); this suite checks the same cases end to end, through a chat's runs and the desk tab."""
-import os, re, subprocess, sys, tempfile, time
+import glob, os, re, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tty_answer as T
@@ -119,5 +119,72 @@ else:
     T.no_screen("the tab shows both folders' requests waiting and the third queued, with what it waits for")
     T.no_screen("s goes through every waiting prompt and comes back, and never stops on the queued one")
 
+
+
+def running_section():
+    """Runs that stay open: pushes to a remote whose hook holds them until a gate file exists, one worktree each, so they touch nothing in common."""
+    m = project("run")
+    for a in (["init", "-q", "-b", "main"], ["add", "a.txt"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git"] + a, cwd=m)
+    remote, gate = m + "-remote.git", m + "-gate"
+    subprocess.run(["git", "init", "-q", "--bare", remote])
+    hook = os.path.join(remote, "hooks", "pre-receive")
+    put(hook, "#!/bin/sh\ncat >/dev/null\nwhile [ ! -f '%s' ]; do sleep 0.2; done\n" % gate)
+    os.chmod(hook, 0o755)
+    subprocess.run(["git", "remote", "add", "origin", remote], cwd=m)
+    wts = []
+    for i in range(1, 5):
+        w = "%s-w%d" % (m, i)
+        subprocess.run(["git", "worktree", "add", "-q", w, "-b", "b%d" % i], cwd=m)
+        wts.append(w)
+    put(os.path.join(wts[2], "w.txt"))
+    for w in wts[:3]:
+        chat_in(m, w, ["@GIT_PUSH"])
+    chat_in(m, wts[2], edit_of("w.txt", "two", "TWO-W3"))
+    chat_in(m, wts[3], ["@GIT_PUSH"])
+    line = lambda: items(tab_now(chat_in(m, m, ["@LIST_DIR /"])))
+    s = T.Screen([sys.executable, HARNESS, "--workspace", m, "--desk", "alpha"], BASE)
+    try:
+        if s.wait_for(("Install it now with pip", "waits for you"), 15) == "Install it now with pip":
+            s.press("n")
+            s.wait_for("waits for you", 15)
+        for _ in range(2):
+            s.pump(ARM)
+            s.press("y")
+            s.pump(2.0)
+        lives = sorted(glob.glob(os.path.join(m, ".git", "llm_harness", "desk", "*.live")))
+        # Comment: SILENT_S is 300s; only the time is simulated, by moving one run's live file back past it, which is the very mtime desk_state_line reads
+        if lives:
+            os.utime(lives[0], (time.time() - 400, time.time() - 400))
+        now = line()
+        kinds = [("stuck" if "may be stuck" in i else "running") if i.startswith("RUNNING") else i.split(" ")[0] for i in now]
+        check("the DESK TAB NOW line shows a silent run (it may be stuck), a running one, one waiting for the user and one queued behind it", sorted(kinds) == ["QUEUED", "WAITS", "WAITS", "running", "stuck"] and any(i.startswith("QUEUED") and "w.txt" in i and i.endswith("answer that one first") for i in now), (len(lives), now))
+        s.pump(ARM)
+        s.press("y")
+        s.pump(2.0)
+        now = line()
+        capped = [i for i in now if i.startswith("QUEUED") and "push" in i.split(" behind ")[0]]
+        check("at most three run at once: with three pushes running, the fourth, which touches nothing of theirs, is queued and the user has nothing to do yet", sum(i.startswith("RUNNING") for i in now) == 3 and capped and capped[0].endswith("nothing for you to do yet"), now)
+        s.pump(ARM)
+        s.since()
+        s.press("y")
+        s.pump(2.0)
+        said = T.plain(s.since())
+        pushed = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=remote, capture_output=True, text=True).stdout
+        check("a y on a queued request is not taken and says what it waits for; nothing more runs", "y not taken" in said and sum(i.startswith("RUNNING") for i in line()) == 3 and not pushed.strip(), (said[-400:], pushed))
+        put(gate, "go")
+        s.pump(6)
+        pushed = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=remote, capture_output=True, text=True).stdout
+        check("once the runs end, their pushes land and nothing is left running", pushed.count("refs/heads/b") == 3 and not any(i.startswith("RUNNING") for i in line()), (pushed, line()))
+    finally:
+        put(gate, "go")
+        s.close()
+
+
+if T.AVAILABLE:
+    running_section()
+else:
+    for name in ("the DESK TAB NOW line shows a silent run (it may be stuck), a running one, one waiting for the user and one queued behind it", "at most three run at once", "a y on a queued request is not taken", "once the runs end"):
+        T.no_screen(name)
 print("\ndesk channel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
