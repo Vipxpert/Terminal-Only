@@ -213,7 +213,8 @@ for k in range(30):
         chat(WS, "gamma", SID_C, "@RULE_GO note/%s 1 | the detail is needed" % nid.group(1))
         notes.append(detail)
 check("the big session holds 30 opened notes", len(notes) == 30, len(notes))
-MORE = re.compile(r"=== (OUTPUT CUT|RULES CONTINUED)")
+# Comment: the first part says OUTPUT CUT (or RULES CONTINUED), each later one '=== MORE (<n> characters still wait: send @MORE again)', the last 'this is the last part'
+MORE = re.compile(r"=== (OUTPUT CUT|RULES CONTINUED)|still wait: send @MORE")
 
 
 def parts_of(body, mode=None):
