@@ -735,6 +735,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     *CURRENT_RUN.lock().unwrap() = Some(format!("{id}@{}", fmt_f(now(), 6)));
     *CURRENT_PART.lock().unwrap() = crate::engine::r1::refs::part_text(vget(&p, "part"));
     *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
+    crate::engine::r4::footer_body::REFRESHING.store(false, std::sync::atomic::Ordering::Relaxed);
     *crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap() = vget(&p, "l1_refresh").as_str().unwrap_or("").to_string();
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
     CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);

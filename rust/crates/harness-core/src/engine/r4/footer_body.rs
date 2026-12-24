@@ -84,8 +84,16 @@ const SYNTAX_LINE: &str = "[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  
 /// Whether this run's footer is a refresh (@L1_REFRESH, or the first run after a host compaction), set once at its start: every footer line that would say 'unchanged' or 'listed earlier' prints its text in full instead (PM-356).
 pub static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn refreshing() -> bool {
-    REFRESHING.load(Ordering::Relaxed)
+/// True for @L1_REFRESH and for the first run after a host compaction; the answer is kept for the whole run, since the full rules print clears the hook's mark.
+pub fn refresh_now() -> bool {
+    if REFRESHING.load(Ordering::Relaxed) {
+        return true;
+    }
+    let now = *L1_REFRESH.lock().unwrap() || (cur().is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null)));
+    if now {
+        REFRESHING.store(true, Ordering::Relaxed);
+    }
+    now
 }
 
 /// Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode.
@@ -112,9 +120,8 @@ pub fn print_footer_body(state: Option<&Value>) {
         // Comment (decision): a host compaction hook marks the session in the middle of a prompt, after its first run already briefed the rules; without this the next run said the rules were unchanged and the summary had dropped them
         let hooked = me.is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null));
         // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost'; an @L1_REFRESH later in a prompt counted as a repeat and printed no goal, so the flag is taken once here, before the full print clears the hook's mark
-        let refresh_now = hooked || *L1_REFRESH.lock().unwrap();
-        REFRESHING.store(refresh_now, Ordering::Relaxed);
-        repeat = footer_repeat() && !refresh_now;
+        let refresh = hooked || refresh_now();
+        repeat = footer_repeat() && !refresh;
         if !repeat {
             print_goal(st);
             ctx("goal", "", "shown", "");
