@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/sessiontree.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/sessiontree.rs
 // harness.py 7992-8178: the last footer session rules (LENT, BORROWING, MILESTONES, OTHER SESSIONS) and the session tree as data and text.
 
 use super::advisors::*;
@@ -64,9 +64,26 @@ pub fn _foot_milestones(_why: &str) -> Value {
     json!(format!("MILESTONES (what chats that held this session's work recorded as done, a week at most): {}", items.join("; ")))
 }
 
+/// A worker of this leader is as recent as its newest run in its own worktree (swarmwatch::worker_last_run), with that run's script id, when that is newer than what the leader's registry holds.
+pub fn worker_time(rec: &mut Value, roster_rec: Option<&Value>, leader: Option<&str>) {
+    let Some(w) = roster_rec.filter(|w| leader.is_some() && vget(w, "leader").as_str() == leader) else { return };
+    if let Some((t, id)) = super::swarmwatch::worker_last_run(w) {
+        if t > py_float(vget(rec, "last_active")) {
+            rec["last_active"] = json!(t);
+            if regex::Regex::new(r"^[A-Za-z]+-\d+$").unwrap().is_match(&id) {
+                rec["last_script"] = json!(id);
+            }
+        }
+    }
+}
+
 pub fn _foot_others(_why: &str) -> Value {
     let (reg, cur, mine) = (foot_reg(), foot_session(), foot_mine());
     let mut others: Vec<(String, Value)> = reg.as_object().map(|o| o.iter().filter(|(n, _)| Some(n.as_str()) != cur.as_deref()).map(|(n, r)| (n.clone(), r.clone())).collect()).unwrap_or_default();
+    let roster = load_json(std::path::Path::new(&super::swarm::swarm_path()), json!({}));
+    for (n, r) in others.iter_mut() {
+        worker_time(r, roster.get(n.as_str()), cur.as_deref());
+    }
     others.sort_by(|a, b| py_float(vget(&b.1, "last_active")).partial_cmp(&py_float(vget(&a.1, "last_active"))).unwrap_or(std::cmp::Ordering::Equal));
     let full = _FOOT_CTX.lock().unwrap().full;
     // Comment (decision): every footer used to list every registered session with its scope and address, a cost that grows with the number of chats and never shrinks (idle ones stayed); now a count and the names, and the full list only on request (@SESSIONS) or when this chat waits, holds delegated or inherited work, or is braked
@@ -323,6 +340,28 @@ pub fn session_tree_one(reg: &Value, name: &str, current: Option<&str>, now_t: O
     }
     out.push(format!("chat: {}", or_d(vstr(&nd["chat"]), "no chat address")));
     out
+}
+
+#[cfg(test)]
+mod worker_time_tests {
+    use super::*;
+
+    #[test]
+    fn a_workers_last_run_is_read_from_its_own_runs_folder() {
+        let gd = std::env::temp_dir().join(format!("worker-runs-{}", std::process::id()));
+        std::fs::create_dir_all(gd.join("llm_harness").join("runs")).unwrap();
+        std::fs::write(gd.join("llm_harness").join("runs").join("CR-12.json"), "{}").unwrap();
+        std::fs::write(gd.join("llm_harness").join("runs").join("side_x.json"), "{}").unwrap();
+        let w = json!({"leader": "lead", "git_dir": gd.to_string_lossy()});
+        let mut rec = json!({"last_active": 1000.0, "last_script": "S-8560"});
+        worker_time(&mut rec, Some(&w), Some("lead"));
+        assert_eq!(rec["last_script"], "CR-12");
+        assert!(now() - py_float(&rec["last_active"]) < 120.0, "{rec}");
+        let mut other = json!({"last_active": 1000.0, "last_script": "S-1"});
+        worker_time(&mut other, Some(&w), Some("someone-else"));
+        assert_eq!(other["last_script"], "S-1", "only this leader's own workers");
+        let _ = std::fs::remove_dir_all(&gd);
+    }
 }
 
 #[cfg(test)]
