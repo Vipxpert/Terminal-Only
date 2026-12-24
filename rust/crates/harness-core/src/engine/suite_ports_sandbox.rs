@@ -260,6 +260,46 @@ fn trust_sandbox_default() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A fast-forward that renames the memory folder, with this checkout's tokens.json changed (2026-12-23: git aborted such a pull).
+#[test]
+fn a_pull_renaming_the_memory_folder_keeps_the_token_counts() {
+    use crate::engine::r1::consts::{gset, gv, WORKSPACE_NOTES_DIR};
+    use crate::engine::r1::git::{park_tokens, run_git, unpark_tokens};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let root = fresh_dir("tokens-rename");
+    let (cwd, notes) = (std::env::current_dir().unwrap(), gv(&WORKSPACE_NOTES_DIR));
+    std::env::set_current_dir(&root).unwrap();
+    gset(&WORKSPACE_NOTES_DIR, ".llm_harness");
+    let counts = |t: i64| format!("{{\"buckets\": {{\"a@b\": {{\"tokens\": {t}, \"pastes\": 1}}}}}}\n");
+    let git = |a: &[&str]| { let r = run_git(a); assert_eq!(r.0, 0, "git {a:?}: {}{}", r.1, r.2); r.1 };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "t"]);
+    std::fs::create_dir_all(".llm_harness").unwrap();
+    std::fs::write(".llm_harness/tokens.json", counts(10)).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "old name"]);
+    git(&["checkout", "-qb", "incoming"]);
+    git(&["mv", ".llm_harness", ".terminal-only"]);
+    git(&["commit", "-qm", "new name"]);
+    git(&["checkout", "-q", "main"]);
+    std::fs::write(".llm_harness/tokens.json", counts(25)).unwrap();
+    let files: Vec<String> = git(&["diff", "--name-only", "HEAD...incoming"]).lines().map(String::from).collect();
+    let plain = run_git(&["merge", "--ff-only", "incoming"]).0;
+    let parked = park_tokens(&files);
+    let moved = run_git(&["merge", "--ff-only", "incoming"]).0;
+    let note = parked.as_ref().map(|p| unpark_tokens(p, moved == 0));
+    let (new, old_left) = (std::fs::read_to_string(".terminal-only/tokens.json").unwrap_or_default(), root.join(".llm_harness").exists());
+    std::env::set_current_dir(&cwd).unwrap();
+    gset(&WORKSPACE_NOTES_DIR, &notes);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(files, [".terminal-only/tokens.json"], "git names a renamed file by its new name alone");
+    assert_ne!(plain, 0, "git refuses it while the counts are in the way");
+    assert_eq!(moved, 0, "set aside, the pull goes through");
+    assert!(note.is_some_and(|n| n.contains("merged")) && new.contains("25"), "the local counts are in the new folder: {new}");
+    assert!(!old_left, "the old folder is not made again");
+}
+
 /// tests/docker_start_test.py
 // Comment (decision): Windows winget / macOS brew interactive installer flows are platform-gated in ensure_docker and stay verified on Windows in tests/docker_start_test.py.
 #[test]

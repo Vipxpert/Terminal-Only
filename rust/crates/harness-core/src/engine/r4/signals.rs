@@ -427,7 +427,7 @@ pub fn _sig_untrusted() -> String {
 /// True when the user is Terminal-Only's owner: the installed harness comes from a source checkout on this machine (LLM_HARNESS_SOURCE, or the source_dir.txt the launcher writes), a folder holding harness.py and git. Machine state only, so no project's files can claim it.
 pub fn harness_owner() -> bool {
     let src = install_source();
-    !src.is_empty() && Path::new(&join(&src, "harness.py")).is_file() && Path::new(&join(&src, ".git")).exists()
+    !src.is_empty() && crate::engine::r4b::install::is_harness_folder(&src) && Path::new(&join(&src, ".git")).exists()
 }
 
 pub fn _sig_owner() -> String {

@@ -39,6 +39,9 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// Results up to this many characters are shown whole, ahead of the footer's last standing rules.
+const RESULTS_FIRST: usize = 4000;
+
 /// The try body of _page: page the text against the spool, cut the results, note unread ones, and save what waits.
 fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     let path = spool_path();
@@ -51,6 +54,10 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     // Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
     // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
     let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
+    // Comment (order): a footer that fills the budget by itself loses rules to the next run anyway; when the run's results are small it loses them first, since cut_results gave such results no room at all: a new chat's first run showed nothing of what it had asked for (2026-12-23)
+    let few = !force && results && footer_start(&shown).is_some_and(|at| shown[..at].chars().count() <= RESULTS_FIRST);
+    let (shown, early) = if few { split_footer_rules(&shown, Some(budget)) } else { (shown, String::new()) };
+    rest = early + &rest;
     let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(budget)) };
     // Comment (decision): PM-184 (2026-12-23): a later cut joined after the unread ones, so a plain @MORE gave 150,000 characters of an earlier day's runs before the end of the run just made; a run's own cut now replaces another run's leftovers and names them, since @MORE S-<n> still prints that run whole
     if let Some(m) = &more {

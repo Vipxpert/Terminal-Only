@@ -12,6 +12,9 @@ if /I "%~2"=="--engine-only" set "ENGINE_ONLY=1"
 set "CARGO_PKG="
 if defined ENGINE_ONLY set "CARGO_PKG=-p harness-core --bin llm_harness_engine"
 
+:: Comment (decision): the owner's install scrolled hundreds of lines of compiler warnings past instead of the step it was on (2026-12-22); warnings are for the developer's own cargo runs, and errors still print here
+set "RUSTFLAGS=%RUSTFLAGS% -Awarnings"
+
 set "DEST=%USERPROFILE%\.llm_harness\bin"
 if not exist "%DEST%" mkdir "%DEST%"
 
@@ -53,7 +56,7 @@ if errorlevel 1 (
         exit /b 1
     )
 )
-docker run --rm -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir rust/target/docker-windows %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f ]; then cp rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
+docker run --rm -e RUSTFLAGS -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir rust/target/docker-windows %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f ]; then cp rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
 if errorlevel 1 (
     echo [ERROR] Docker cross-compile failed with exit code %errorlevel%.
     if not defined NO_PAUSE pause

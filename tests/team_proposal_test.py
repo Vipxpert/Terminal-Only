@@ -60,7 +60,9 @@ with tempfile.TemporaryDirectory() as base:
     out = chat("@TEAM propose bad | rename it", "new w1 | worker | claude-code", "@END_TEAM")
     check("a member without an aim is refused", "[TEAM REFUSED] member line" in out and not os.path.exists(record), out)
 
-    out = chat("@TEAM propose ren | rename the folder", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**", "reuse old-qa | qa | manual | check the tests | tests/**", "@END_TEAM")
+    out = chat("@TEAM propose ren | rename the folder", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**", "reuse old-qa | qa | manual | check the tests | tests/** | prefetch: none, it knows the tests", "@END_TEAM")
+    check("a member without first reads is refused by name, and one with a reason is not", "[TEAM REFUSED] no first reads for apps:" in out and not os.path.exists(record), out)
+    out = chat("@TEAM propose ren | rename the folder", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/** | prefetch: @GREP menu | in cli/**", "reuse old-qa | qa | manual | check the tests | tests/** | prefetch: none, it knows the tests", "@END_TEAM")
     prop = json.load(open(record))["proposals"]["ren"] if os.path.exists(record) else {}
     ms = prop.get("members", [])
     check("a worktree's proposal lands in the main folder's record, open, with aims and files", prop.get("status") == "proposed" and [m["name"] for m in ms] == ["apps", "old-qa"] and ms[0]["aim"] == "rename the menu and page" and ms[0]["files"] == ["cli/**", "desk/**"], out)
@@ -81,7 +83,7 @@ with tempfile.TemporaryDirectory() as base:
     out = send(q[0], user) if q else ""
     check("a y on the shown members approves them and names the next step", "[TEAM APPROVED]" in out and "@SPLIT" in out and json.load(open(record))["proposals"]["ren"]["status"] == "approved", out)
 
-    out = chat("@TEAM propose ren | one more worker", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**", "new docs-dev | writer | claude-code | write the docs | docs/**", "@END_TEAM")
+    out = chat("@TEAM propose ren | one more worker", "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**", "new docs-dev | writer | claude-code | write the docs | docs/** | prefetch: @GREP title | in docs/**", "@END_TEAM")
     props = json.load(open(record))["proposals"]
     grown = props.get("ren-2", {})
     check("growing an approved team is a review of its own, with only the added member", grown.get("status") == "proposed" and [m["name"] for m in grown.get("members", [])] == ["docs-dev"] and grown.get("extends") == "ren", out)

@@ -4,6 +4,16 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
+- fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
+
+- fix(output): with the experimental context mode on, a run's small results are shown whole ahead of a long footer, whose last rules come with the next run; a new chat's first run used to show none of its own results
+- feat(desk): a request from a chat that cannot open a desk tab (inside Antigravity's sandbox, or when the window does not start) waits in the desk queue, marked unseen, instead of being dropped; the chat is told that nobody has seen it yet and why, and the tab that later shows it warns of its age
+
+- feat(team): `@TEAM propose` asks for each member's first reads (or a reason for none), so no worker starts with nothing read; a closed worker of another leader is no longer offered as one that can be reopened
+
+- fix(antigravity): a project on a mapped network drive (SSHFS) is found when the host runs the chat under the drive's network path, and the app's sandbox gets an Allow rule for the state folder under that path too
+- fix(harness): Docker Desktop is started through the user's own desktop shell, since a start from a chat's run crashed it; a pull that renames the memory folder no longer aborts over changed token counts; the install shows its steps instead of compiler warnings
 - docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
 - feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
 - feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
