@@ -2408,7 +2408,7 @@ fn team_record_with(path: &Path, prop: &TeamProposal) -> Result<String, String> 
 /// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
 /// The member form's refusal of a privilege given as a role, by the engine's own rule; None when every role passes.
 fn member_role_refused(members: &[TeamMember]) -> Option<String> {
-    members.iter().find_map(|m| harness_core::engine::r2::team::privilege_as_role(&m.role).map(|why| format!("member '{}': {why}; nothing was saved", m.name)))
+    members.iter().find_map(|m| harness_core::engine::r2::team::privilege_as_role(&m.role).map(|why| format!("member '{}': {why}", m.name)))
 }
 
 /// The privilege an approved member's session gets: its role when the harness knows it as a privilege or lens (leader, qa, ba), else worker, the privilege a developer or any role in the owner's own words delivers with.
@@ -2439,7 +2439,7 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
         prop.status = "pending".to_string();
     }
     if let Some(why) = member_role_refused(&prop.members) {
-        return Err(why);
+        return Err(format!("{why}; nothing was saved"));
     }
     // Comment (invariant): a save writes only an open proposal: one answered elsewhere stays answered, and a new one from the page (created_at 0) takes a free id rather than write over it
     let rec: serde_json::Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -2668,6 +2668,10 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
     // Comment (invariant): the terminal's --team approve and the menu approve through here as well, so an outdated proposal is refused on every path, not only on the page
     if let Ok(Some(why)) = team_outdated(workspace, &prop.id) {
         return Err(format!("team proposal '{}' is outdated: {why}. Its leader proposes it again", prop.id));
+    }
+    // Comment (invariant): leader PM-312: a proposal saved before the rule may still give a privilege as a member's role, and the role gate would hold such a member back, so it is refused here as on save
+    if let Some(why) = member_role_refused(&prop.members) {
+        return Err(format!("team proposal '{}' is not approved: {why}. Its leader proposes it again", prop.id));
     }
     if prop.status != "pending" {
         return Err(format!("team proposal is already {}", prop.status));
@@ -5808,7 +5812,18 @@ mod tests {
     fn the_member_form_refuses_a_privilege_given_as_a_role() {
         let m = |role: &str| serde_json::from_value::<TeamMember>(serde_json::json!({"name": "w2", "role": role})).unwrap();
         let e = member_role_refused(&[m("developer"), m("worker")]).unwrap();
-        assert!(e.contains("w2") && e.contains("developer") && e.contains("nothing was saved"), "{e}");
+        assert!(e.contains("w2") && e.contains("developer"), "{e}");
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-old-prop-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "", "leader": "lead", "status": "", "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "a", "files": []}], "created_at": 0})).unwrap();
+        assert!(save_team_proposal(&dir, TeamProposal { members: vec![m("worker")], ..prop.clone() }).unwrap_err().ends_with("; nothing was saved"));
+        save_team_proposal(&dir, prop).unwrap();
+        let path = team_proposal_path(&dir);
+        fs::write(&path, fs::read_to_string(&path).unwrap().replace("\"developer\"", "\"worker\"")).unwrap();
+        let err = approve_team_proposal(&dir).unwrap_err();
+        assert!(err.contains("is not approved") && err.contains("developer for worker"), "a proposal saved before the rule is refused at approve: {err}");
+        let _ = fs::remove_dir_all(&dir);
         assert!(member_role_refused(&[m("advisor")]).is_some());
         assert_eq!(member_role_refused(&[m("leader"), m("page developer"), m("qa")]), None, "leader and the owner's own words pass");
         assert_eq!((member_privilege("developer"), member_privilege("page developer"), member_privilege("leader"), member_privilege("qa")), ("worker".into(), "worker".into(), "leader".into(), "qa".into()), "a role's words never reach the privilege resolver as a privilege");
