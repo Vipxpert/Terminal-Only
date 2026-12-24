@@ -9,6 +9,21 @@ import glob, os, re, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = ("PASS", "FAIL", "SKIP")
+RUST_TEST = re.compile(r"the Rust test ([A-Za-z_]\w*)::([A-Za-z_]\w*)")
+
+
+def in_rust(out):
+    """The Rust tests a skip-only suite names for its checks, and which of them the crate does not hold, found by name: module file <module>.rs or <module>/mod.rs, holding 'fn <name>('."""
+    named, missing = [], []
+    for line in (l for l in out.splitlines() if l.startswith("SKIP ")):
+        m = RUST_TEST.search(line)
+        if not m:
+            return [], ["(a skip names no Rust test) " + line[5:90]]
+        named.append("%s::%s" % m.groups())
+        files = glob.glob(os.path.join(HERE, "..", "rust", "crates", "*", "src", "**", m.group(1) + ".rs"), recursive=True) + glob.glob(os.path.join(HERE, "..", "rust", "crates", "*", "src", "**", m.group(1), "mod.rs"), recursive=True)
+        if not any(re.search(r"\bfn %s\s*\(" % m.group(2), open(f, encoding="utf-8", errors="replace").read()) for f in files):
+            missing.append(named[-1])
+    return named, missing
 
 
 
@@ -63,7 +78,7 @@ def main():
     known, times = load_times(), {}
     suites.sort(key=lambda p: -float(known.get(os.path.basename(p)[:-len("_test.py")], 999)))
     total = dict.fromkeys(KINDS, 0)
-    failed, skipped = [], []
+    failed, skipped, ported = [], [], []
     lock = threading.Lock()
     started = time.time()
 
@@ -99,11 +114,20 @@ def main():
                     failed.append(name)
                     print("    " + out.rstrip().replace("\n", "\n    "))
                 elif none_ran:
+                    # Comment (decision): cli-redesign (PM-362, 2026-12-24): a suite whose checks moved into Rust tests skips them all by design; it counts only when every skip names a Rust test the crate holds by that name, so a renamed or deleted test makes it not passed again
+                    named, missing = in_rust(out)
+                    if named and not missing:
+                        ported.append(name)
+                        continue
                     skipped.append(name)
                     print("    " + "\n    ".join(l for l in out.splitlines() if l.startswith("SKIP ")))
+                    if missing and named:
+                        print("    not in the Rust crate: " + ", ".join(missing))
     save_times(times)
     print("")
     print("%d suite(s), %d check(s) passed, %d failed, %d skipped, %.0fs" % (len(suites), total["PASS"], total["FAIL"], total["SKIP"], time.time() - started))
+    if ported:
+        print("IN RUST (every check is a Rust test the crate holds by the name the suite gives): " + ", ".join(sorted(ported)))
     if skipped:
         print("SKIPPED (no check ran): " + ", ".join(skipped))
     if failed:
