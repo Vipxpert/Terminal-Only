@@ -532,6 +532,8 @@ fn main() -> ExitCode {
         if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
             return ExitCode::SUCCESS;
         }
+        // Comment (order): noted before any early return below (a turn that continues returns early), so every message of the user's is noted
+        harness_desk::hooks::note_prompt_from_payload(agent, &v, sid);
         let cwd = cwd_path.display().to_string();
         let computed_turn: String;
         let turn_out = match v["turnOutput"].as_str() {

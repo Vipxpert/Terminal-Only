@@ -274,6 +274,17 @@ pub fn role_gate(p: &mut Value, me: &str, reg: &Value, defs: &[DutyDef]) -> bool
     true
 }
 
+/// Auto-shell: whether nothing of this script may reach the desk tab, since its session has no role and the script picks none (PM-335).
+pub fn desk_role_hold(p: &Value) -> bool {
+    let me = vtext(vget(p, "session"));
+    let picks = vget(p, "role").as_str().is_some_and(|r| !r.trim().is_empty() && r != "list");
+    if me.is_empty() || picks || truthy(vget(p, "side")) {
+        return false;
+    }
+    let reg = crate::engine::common::load_json(std::path::Path::new(&crate::engine::r2::sessions_path()), json!({}));
+    gate_job(vget(&reg, &me)).is_empty()
+}
+
 /// The ROLE NOT PICKED refusal: what was held, the suggestion from the session's name and aim, every defined role on a line, and the exact line to send.
 pub fn role_not_picked(me: &str, aim: &str, held: &[&str], defs: &[DutyDef]) -> String {
     let hint = job_hint(me, aim).map(|h| format!("your name and aim suggest '@ROLE {h}'; ")).unwrap_or_else(|| "nothing in your name or aim points to one, so pick by what you will deliver; ".into());
@@ -443,6 +454,9 @@ mod tests {
         assert!(none.contains("NO ROLE PICKED YET") && none.contains("your aim suggests '@ROLE leader'") && none.contains("ui-advisor: delivers a design") && none.contains("'@ROLE <name> | delivers <what> | ends when <when>'"), "{none}");
         assert!(no_stand_in(|| duty_rule(&json!({"job": "worker"}), &d)).contains("NO ROLE PICKED YET"), "a privilege as job is no role");
         assert_eq!(job_hint("x", "coordinate the workers"), Some("leader"));
+        assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz"}))), "no role, no @ROLE: nothing reaches the desk");
+        assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz", "role": "list"}))), "@ROLE list picks nothing");
+        assert!(!no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz", "role": "developer"}))), "a script that picks a role may reach the desk");
         assert!(role_not_picked("x", "tidy things", &["edits"], &d).contains("nothing in your name or aim points to one"));
         let open = duty_rule(&json!({"job": "ui-advisor"}), &d);
         assert!(open.contains("delivers a design") && open.contains("this role only"));

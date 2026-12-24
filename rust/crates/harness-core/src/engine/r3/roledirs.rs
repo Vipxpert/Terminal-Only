@@ -244,6 +244,110 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn rename_busy(me: &str) -> bool {
+    !crate::engine::r2::events::own_uncommitted(me).is_empty()
+}
+
+/// @SESSION_NAME <new> | <why>: the chat asks the owner to rename its session (docs/specs/team-and-roles.md 1c); manual chat asks at the terminal, auto-shell in the desk tab, where y runs '--session-name <me> yes' and n keeps the name.
+pub fn session_name_directive(p: &Value) -> Result<(), String> {
+    let me = vtext(vget(p, "session"));
+    let raw = vtext(vget(p, "session_name"));
+    let (new, why) = match raw.split_once('|') { Some((n, w)) => (n.trim().to_string(), w.trim().to_string()), None => (raw.trim().to_string(), String::new()) };
+    if me.is_empty() || new.is_empty() || why.is_empty() {
+        println!("  [REFUSED] @SESSION_NAME needs this session's @SESSION line, the new name and why: '@SESSION_NAME <new name> | <why it fits the work>'. Nothing changed.");
+        return Ok(());
+    }
+    let to = match crate::engine::r2::names::record_rename_ask(&me, &new, &why) {
+        Ok(t) => t,
+        Err(e) => { println!("  [REFUSED] @SESSION_NAME {new}: {e}. Nothing changed."); return Ok(()); }
+    };
+    let busy = rename_busy(&me);
+    if !agent_mode() {
+        let ans = ask_console(&format!("\nThe AI asks to rename session {me} to {to}: {why}\n'{me}' stays an alias that still receives messages.\nPress Enter or y to rename, or type n to keep {me}: "), true);
+        match ans {
+            Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] @SESSION_NAME {to}: {e}. Nothing changed."),
+            },
+            None => println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner's y or n at a terminal ('--session-name {me} yes' or 'no'); the footer says so until then"),
+        }
+        return Ok(());
+    }
+    let ws = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let args = format!("--session-name {me} yes");
+    if !desk_available() || !desk_open(&me, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+        println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner: no desk tab here, so the owner answers with the harness command --workspace '{ws}' --session-name {me} yes (or no)");
+        return Ok(());
+    }
+    name_session(p);
+    let item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
+    if let Ok(_lock) = state_lock("session_name_directive") {
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(&me).is_some_and(|r| r.get("rename").is_some()) {
+            reg[&me]["rename"]["desk_item"] = item.clone();
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
+    println!("  [DESK] renaming {me} to {to} ({why}) went to the tab 'chat {me}': the owner's y renames it, n keeps the name");
+    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
+    // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
+    match desk_wait(&item, wait, Some(&ws)) {
+        None => println!("  -> the owner has not answered yet; never send @SESSION_NAME again for it, the footer says when it is answered"),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the owner answered y: send @SESSION {to} from now on, unless the rename waits for unmerged work"),
+        Some(_) => match crate::engine::r2::names::apply_name_answer(&me, false, busy) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [REFUSED] {e}"),
+        },
+    }
+    Ok(())
+}
+
+/// User-only command: harness.py --workspace <folder> --session-name <session> yes|no, the owner's answer to the chat's @SESSION_NAME.
+pub fn session_name_cli() -> Result<(), String> {
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
+    let i = args.iter().position(|a| a == "--session-name").unwrap_or(0);
+    let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
+    let err = enter_workspace(arg_value("--workspace").as_deref());
+    if !err.is_empty() {
+        println!("{err}");
+        return Ok(());
+    }
+    if rest.len() != 2 || !matches!(rest[1].to_lowercase().as_str(), "yes" | "no" | "y" | "n") {
+        println!("  usage: --session-name <session> yes|no (the answer to the session's @SESSION_NAME)");
+        return Ok(());
+    }
+    match crate::engine::r2::names::apply_name_answer(&rest[0], rest[1].to_lowercase().starts_with('y'), rename_busy(&rest[0])) {
+        Ok(s) => println!("  {s}"),
+        Err(e) => println!("  [REFUSED] {e}. Nothing changed."),
+    }
+    Ok(())
+}
+
+/// A rename the owner approved while the session was busy, taken on its first run with no unmerged work.
+pub fn rename_when_due(me: &str) {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let ask = vget(vget(&reg, me), "rename");
+    let item = vget(ask, "desk_item");
+    if item.is_object() && !truthy(vget(ask, "approved")) {
+        let r = load_json(Path::new(&desk_result_path(item)), Value::Null);
+        // Comment (decision): only the owner's n counts as an answer; an item taken back or left to expire leaves the question open
+        if vget(&r, "state").as_str() == Some("cancelled") {
+            match crate::engine::r2::names::apply_name_answer(me, false, rename_busy(me)) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] {e}"),
+            }
+            return;
+        }
+    }
+    if crate::engine::r2::names::due_rename(vget(&reg, me), rename_busy(me)).is_some() {
+        match crate::engine::r2::names::apply_name_answer(me, true, false) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [RENAME HELD] {e}"),
+        }
+    }
+}
+
 /// User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>.
 pub fn session_role_cli() -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
@@ -332,8 +436,10 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     };
     if yes(&ans) {
+        let src_rec = reg[&src].clone();
         merge_sessions(&src, &me)?;
         crate::engine::common::print(&format!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)"));
+        carry_role(&src, &src_rec, &me)?;
     } else {
         crate::engine::common::print(&format!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work"));
     }
@@ -441,7 +547,37 @@ pub fn merge_session_cli() -> Result<(), String> {
         println!("usage: harness.py --workspace <project folder> --merge <from_session> <into_session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());
     }
-    merge_sessions(&src, &dst)
+    let src_rec = vget(&load_json(Path::new(&sessions_path()), json!({})), &src).clone();
+    merge_sessions(&src, &dst)?;
+    carry_role(&src, &src_rec, &dst)
+}
+
+/// PM-343 (7): a take-over gives a taker with no role the role the other session had, with its words; a taker with its own role keeps it and hears what the other one owed.
+fn carry_role(src: &str, src_rec: &Value, me: &str) -> Result<(), String> {
+    let job = vtext(vget(src_rec, "job"));
+    if job.is_empty() || job.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        return Ok(());
+    }
+    let defs = l1_duties(None);
+    let own_text = vtext(vget(src_rec, "job_text"));
+    let text = if own_text.is_empty() { duty_def(&job, &defs).map(|d| d.text.clone()).unwrap_or_default() } else { own_text.clone() };
+    let _lock = state_lock("carry_role")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if reg.get(me).is_none() {
+        return Ok(());
+    }
+    let mine = vtext(vget(&reg[me], "job"));
+    if mine.is_empty() || mine.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        set_job_only(&mut reg[me], &job);
+        if let Some(o) = reg[me].as_object_mut() {
+            if own_text.is_empty() { o.remove("job_text"); } else { o.insert("job_text".into(), json!(own_text)); }
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        println!("  [ROLE] {me} takes {src}'s role {job}: {text} | it is YOUR ROLE in the rules print from now on");
+    } else if !mine.eq_ignore_ascii_case(&job) {
+        println!("  [ROLE KEPT] {me} keeps its role {mine}; {src} had the role {job}, which owed: {text} -> what of it is still open is yours to finish or to hand on");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

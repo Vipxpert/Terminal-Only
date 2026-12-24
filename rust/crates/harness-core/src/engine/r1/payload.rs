@@ -654,6 +654,12 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "GROUP" => {
                 push(&mut p, "group", json!(if arg.is_empty() { "list" } else { arg.as_ref() }));
             }
+            "SAID" => {
+                push(&mut p, "saids", json!(arg.clone()));
+            }
+            "SESSION_NAME" => {
+                p.insert("session_name".into(), json!(arg.clone()));
+            }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
                 let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string());
