@@ -510,7 +510,9 @@ pub const LOOP_AT: i64 = 3;
 /// True for a script that did and read nothing: no changes, no searches, no probes, no help.
 pub fn idle_script(p: &Value) -> bool {
     let t = |k: &str| truthy(vget(p, k));
-    read_only(p) && !(t("probes") || t("xrefs") || t("greps") || t("finds") || t("list_dir") || t("list_rec") || t("helps") || t("git_status") || t("verdict_lists"))
+    // Comment (decision): leader PM-467: LOOP CHECK told a chat the user may be pasting in a loop after runs of @MORE, @PING, @MSG_ACK or @L1_REFRESH, which read messages, acknowledge them or print what was cut; a run that does any of these did something
+    let acts = t("ping") || t("msg_acks") || t("wait_msgs") || t("unsends") || t("msg_redirect") || t("more") || t("l1_refresh") || t("context") || t("handshake") || t("handshake_of");
+    read_only(p) && !(acts || t("probes") || t("xrefs") || t("greps") || t("finds") || t("list_dir") || t("list_rec") || t("helps") || t("git_status") || t("verdict_lists"))
 }
 
 /// True when a script only reads: no file, note, goal, git, undo or @RUN actions.
@@ -597,6 +599,10 @@ mod tests {
         assert!(!read_only(&json!({"borrow": "owner", "scope": null})) && !read_only(&json!({"reclaim": true, "scope": null})));
         assert!(!side_allowed(&json!({"scope": {"aim": "x"}})));
         assert!(!idle_script(&json!({"scope": null, "greps": ["x"]})));
+        assert!(idle_script(&json!({"scope": null})), "a run with nothing but its header is footer only");
+        for (k, v) in [("ping", json!(true)), ("msg_acks", json!(["PM-1"])), ("wait_msgs", json!(["PM-1"])), ("more", json!(true)), ("more", json!("S-12")), ("l1_refresh", json!(true)), ("context", json!(true))] {
+            assert!(!idle_script(&json!({"scope": null, k: v})), "a run of {k} does something, so LOOP CHECK does not count it");
+        }
         let d = std::env::temp_dir().join(format!("r3prune-{}", super::super::util::uuid4_hex()));
         crate::storage::make_dirs(d.join("a/b/__pycache__")).unwrap();
         let base = d.to_string_lossy().into_owned();
