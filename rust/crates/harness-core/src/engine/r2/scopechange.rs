@@ -391,7 +391,7 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 for l in super::crossclaim::cross_lines(&cross) {
                     println!("{l}");
                 }
-                let _ = save_json(Path::new(&sp), &reg);
+                // Comment (invariant): like the refusals above, nothing is saved, so a claim of another session that lapsed for this request stays as it was
                 return Ok(());
             }
             reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths});
