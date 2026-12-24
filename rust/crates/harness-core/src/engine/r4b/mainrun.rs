@@ -462,6 +462,18 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     for pk in arr(&p, "picks") {
         git_pick_directive(&mut p, &pk);
     }
+    // Comment (decision): PM-335 (rename-qa, 2026-12-24): the desk path ran before the role gate, so the owner was asked to approve the work of a session with no role; before a role is picked only the owner's answer about the role itself reaches the desk
+    let role_hold = agent_mode() && crate::engine::r3::duty::desk_role_hold(&p);
+    if role_hold {
+        let (keep, drop): (Vec<String>, Vec<String>) = strs(vget(&p, "desk_cmds")).into_iter().partition(|a| a.starts_with("--session-role") || a.starts_with("--recommend"));
+        let runs = strs(vget(&p, "desk_runs"));
+        if !drop.is_empty() || !runs.is_empty() {
+            let what: Vec<String> = drop.iter().chain(runs.iter()).cloned().collect();
+            println!("  [REFUSED] ROLE NOT PICKED: '@DESK {}' did not go to the desk tab, since this session has no role yet: pick one first with '@ROLE <name>' (@ROLE list describes them); only the owner's answer about the role itself (--session-role) reaches the desk before that. Nothing was queued.", what.join("', '@DESK "));
+        }
+        p["desk_cmds"] = json!(keep);
+        p["desk_runs"] = json!([]);
+    }
     if agent_mode() && (t(&p, "desk_cmds") || t(&p, "desk_runs") || t(&p, "desk_takebacks")) {
         for tb in strs(vget(&p, "desk_takebacks")) {
             desk_take_back(&p, &tb);
@@ -512,8 +524,29 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             vget(op, "kind").as_str() == Some("push")
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
+    if role_hold {
+        let me = vtext(vget(&p, "session"));
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        let defs = crate::engine::r3::duty::l1_duties(None);
+        let aim = vtext(vget(vget(&reg, &me), "aim"));
+        let ops = strs(vget(&p, "desk_ops"));
+        if !ops.is_empty() {
+            let held = format!("session operations {}", ops.join(", "));
+            println!("{}", crate::engine::r3::duty::role_not_picked(&me, &aim, &[held.as_str()], &defs));
+            println!("  -> nothing of this script ran and nothing went to the desk tab, since its session operations wait for the owner there; send them again once a role is picked");
+            return footer(&state);
+        }
+        let had_desk = t(&p, "desk");
+        let gated = crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &defs);
+        if had_desk {
+            p["desk"] = json!(false);
+            if !gated {
+                println!("{}", crate::engine::r3::duty::role_not_picked(&me, &aim, &["the @DESK line (this script ran here, not in the desk tab)"], &defs));
+            }
+        }
+    }
     let team_approve = crate::engine::r2::team::team_has_approve(&p);
-    let for_desk = agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || crate::engine::r3::groups::group_needs_user(&p) || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
+    let for_desk = agent_mode() && !role_hold && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || crate::engine::r3::groups::group_needs_user(&p) || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
     if for_desk && t(&p, "git") {
         name_session(&p);
         let gits = arr(&p, "git");
@@ -540,7 +573,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         return footer(&state);
     }
     let edits = ["@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"];
-    if agent_mode() && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
+    if agent_mode() && !role_hold && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
         println!("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.");
         // Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
         let tr = vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()).clone();
