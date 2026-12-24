@@ -14,9 +14,10 @@ OLD_DIR, NEW_DIR = ".llm_harness", ".terminal-only"
 
 def is_rust(harness):
     """True when the harness given is the suite shim that runs the Rust engine."""
+    # Comment: read as bytes, since a suite given the engine binary itself crashed here on UnicodeDecodeError
     try:
-        with open(harness, encoding="utf-8") as f:
-            return "LLM_RUST_BIN" in f.read()
+        with open(harness, "rb") as f:
+            return b"LLM_RUST_BIN" in f.read()
     except OSError:
         return False
 

@@ -52,7 +52,8 @@ def main():
     for n in ("game.cs", "app.vue", "tool.py"):
         open(os.path.join(ws, n), "w").write("x\n")
     subprocess.run(["git", "init", "-q", ws])
-    env = {"LLM_HARNESS_WORK_MODE": "collab"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    env = {"LLM_HARNESS_WORK_MODE": "collab", "LLM_HARNESS_ROLE": "developer"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
     env.update(LLM_HARNESS_KNOWLEDGE=kdir, LLM_HARNESS_HOME=home, LLM_HARNESS_KB_INBOX=inbox, LLM_HARNESS_SKILLS=os.path.join(base, "no-skills"), LLM_HARNESS_PERSONAL_SKILLS=os.path.join(base, "no-skills"))
     out = run(ws, env, "s1", "fix enemy movement", "unity3d, c#, gamedev, debug")
     check("other names land on the official names", "[TAGS] this session's tags: stack: unity, csharp | area: gamedev | workflow: debugging" in out, out)

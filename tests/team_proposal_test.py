@@ -36,7 +36,8 @@ with tempfile.TemporaryDirectory() as base:
     ws, wt = os.path.join(base, "proj"), os.path.join(base, "proj.lead")
     os.mkdir(ws)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
-    env.update(LLM_HARNESS_HOME=os.path.join(base, "home"), LLM_HARNESS_FETCH="0", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_DESK_WAIT="1",
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of @TEAM propose (PM-292); role_gate_test checks the gate itself
+    env.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_HOME=os.path.join(base, "home"), LLM_HARNESS_FETCH="0", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_DESK_WAIT="1",
                GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL="a@example.com", GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@example.com")
     agent = dict(env, LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="chat-1")
     user = dict(env, LLM_HARNESS_DESK_SESSION="lead")
@@ -68,7 +69,7 @@ with tempfile.TemporaryDirectory() as base:
     check("a worktree's proposal lands in the main folder's record, open, with aims and files", prop.get("status") == "proposed" and [m["name"] for m in ms] == ["apps", "old-qa"] and ms[0]["aim"] == "rename the menu and page" and ms[0]["files"] == ["cli/**", "desk/**"], out)
     check("the chat is told where the user sees it", "web page shows it" in out and "@TEAM approve ren" in out, out)
 
-    out = chat("@TEAM approve ren")
+    out = chat("@TEAM approve ren", "@DESK --recommend y | the members are as proposed")
     q = queued(base)
     check("the desk tab gets the members with the approval", len(q) == 1 and "new apps | worker | claude-code | rename the menu and page | cli/**, desk/**" in q[0] and "@END_TEAM" in q[0], out + str(q))
     check("nothing is approved before the y", json.load(open(record))["proposals"]["ren"]["status"] == "proposed")
