@@ -83,7 +83,8 @@ fn pick_job(me: &str, job: &str, d: &DutyDef, own: bool) -> Result<(), String> {
     if !reg[me].is_object() {
         reg[me] = json!({});
     }
-    let had = super::duty::gate_job(&json!({"job": vtext(vget(&reg[me], "job"))}));
+    // Comment (decision): PM-363: the stand-in only satisfies the gate; it is no pick, so a session's first @ROLE is always its own, and no terminal question waits on it
+    let had = super::duty::recorded_job(&reg[me]);
     if had.eq_ignore_ascii_case(job) && !duty_closed(&reg[me]) {
         println!("  [ROLE] {me} already has the role {job}; nothing changed");
         return Ok(());
@@ -141,6 +142,7 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
             None => (raw_want.trim().to_string(), None),
         };
         let defs = l1_duties(None);
+        // Comment (invariant): PM-363: here the stand-in counts, as it does at the gate, so the suites' sessions keep the privilege path; only pick_job's 'already has a role' ignores it
         let has_job = !super::duty::gate_job(vget(&load_json(Path::new(&sessions_path()), json!({})), &me)).is_empty();
         // Comment (decision): PM-314: a chat that followed the old wording sent '@ROLE worker', then was refused '@ROLE leader' as a change of a picked role and locked itself out; while a session has no role a privilege word changes nothing, and its first pick of a role, leader included, is its own
         if !has_job && rest.is_none() && !head.is_empty() && head.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {

@@ -208,6 +208,15 @@ pub fn duty_rule(rec: &Value, defs: &[DutyDef]) -> String {
 }
 
 /// The role the role gate sees: the record's job, or LLM_HARNESS_ROLE when none is recorded (tools/rust_suite.sh and the Rust test helpers set it, so suites whose sessions pick no role still run; a script cannot set the engine's own environment). The stand-in is never written to the record.
+/// The role a session picked or was given, never the tests' LLM_HARNESS_ROLE stand-in: what makes a later @ROLE a change (PM-363).
+pub fn recorded_job(rec: &Value) -> String {
+    let job = vtext(vget(rec, "job"));
+    if job.trim().is_empty() || job.split('+').all(|w| matches!(w.trim().to_lowercase().as_str(), "worker" | "advisor")) {
+        return String::new();
+    }
+    job
+}
+
 pub fn gate_job(rec: &Value) -> String {
     // Comment (invariant): a team member's role word becomes its job as it is, and 'worker' or 'advisor' there is a privilege, never a role, so it counts as none
     let privilege = |j: &str| !j.trim().is_empty() && j.split('+').all(|w| matches!(w.trim().to_lowercase().as_str(), "worker" | "advisor"));
@@ -454,6 +463,10 @@ mod tests {
         assert!(none.contains("NO ROLE PICKED YET") && none.contains("your aim suggests '@ROLE leader'") && none.contains("ui-advisor: delivers a design") && none.contains("'@ROLE <name> | delivers <what> | ends when <when>'"), "{none}");
         assert!(no_stand_in(|| duty_rule(&json!({"job": "worker"}), &d)).contains("NO ROLE PICKED YET"), "a privilege as job is no role");
         assert_eq!(job_hint("x", "coordinate the workers"), Some("leader"));
+        std::env::set_var("LLM_HARNESS_ROLE", "developer");
+        let (g, r) = (gate_job(&json!({})), recorded_job(&json!({})));
+        std::env::remove_var("LLM_HARNESS_ROLE");
+        assert!(g == "developer" && r.is_empty(), "the stand-in lets the gate through and is never a pick");
         assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz"}))), "no role, no @ROLE: nothing reaches the desk");
         assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz", "role": "list"}))), "@ROLE list picks nothing");
         assert!(!no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz", "role": "developer"}))), "a script that picks a role may reach the desk");
