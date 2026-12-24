@@ -2372,6 +2372,18 @@ fn member_privilege(role: &str) -> String {
     if resolve_role_or_lens(role.trim()).is_ok() { role.trim().to_string() } else { "worker".to_string() }
 }
 
+/// Puts an approved member's role (and skills) on its session record as the engine's own approve does, so the session passes the role gate.
+// Comment (constraint): the page's SessionRegistry has no field for the job, so the record is changed as raw JSON after the registry's own writes; leader PM-320: without it a member approved on the page has no role and cannot work
+fn record_member_job(workspace: &Path, sess: &str, m: &TeamMember) {
+    let path = sessions_store_path(&session_home(workspace, sess));
+    let Some(mut reg) = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return };
+    let Some(rec) = reg.get_mut(sess).filter(|r| r.is_object()) else { return };
+    harness_core::engine::r2::team::member_facts(&serde_json::to_value(m).unwrap_or_default(), rec);
+    if let Ok(text) = serde_json::to_string_pretty(&reg) {
+        let _ = fs::write(&path, text);
+    }
+}
+
 pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<TeamProposal, String> {
     let path = team_proposal_path(workspace);
     let dir = path.parent().unwrap_or(workspace);
@@ -2655,6 +2667,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
             );
             let _ = send_merged_message(workspace, &leader, target, &body)?;
             let _ = set_session_role(workspace, target, &member_privilege(&m.role));
+            record_member_job(workspace, target, m);
             actions.push(format!("reused {target} ({})", m.role));
         } else {
             let brief = format!(
@@ -2692,6 +2705,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                     m.name.clone()
                 }
             };
+            record_member_job(workspace, &session_name, m);
             if spawn_workers && workspace.join(".git").exists() {
                 let branch = format!("swarm/{leader}/{session_name}");
                 match harness_git::worktree::create_trust_worktree(workspace, &branch) {
@@ -6016,6 +6030,8 @@ mod tests {
 
         let st1 = build_ui_state(&dir);
         assert!(st1.sessions.iter().any(|s| s.name == "port-r3" && s.unclaimed));
+        let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(sessions_store_path(&session_home(&dir, "port-r3"))).unwrap()).unwrap();
+        assert_eq!(harness_core::engine::r3::duty::gate_job(&raw["port-r3"]), "developer", "a member approved on the page has its role as its job and passes the role gate: {}", raw["port-r3"]);
         assert!(st1
             .messages
             .iter()
