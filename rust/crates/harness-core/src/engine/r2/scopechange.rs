@@ -384,7 +384,11 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 return Ok(());
             }
             // Comment (decision): PM-459: a swarm worker's registry is in its own worktree, so a worker could claim a file its leader was changing in another folder; the other checkouts' uncommitted changes refuse the claim too
-            let cross = super::crossclaim::cross_clashes(&paths, &me, &super::crossclaim::checkouts_now());
+            let others = super::crossclaim::checkouts_now();
+            for l in super::crossclaim::unread_lines(&others) {
+                println!("{l}");
+            }
+            let cross = super::crossclaim::cross_clashes(&super::crossclaim::new_entries(&rec, &paths), &me, &others);
             if !cross.is_empty() {
                 p["scope_refused"] = json!(true);
                 FAIL_KINDS.lock().unwrap().insert("scope".to_string());
