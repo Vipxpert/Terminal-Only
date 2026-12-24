@@ -293,6 +293,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         }
         let rc = res.get("rc").map_or(0, |r| r.as_i64().or_else(|| r.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)) as i32;
         print(&format!("  [exit {} | {:.1}s]", rc, t0.elapsed().as_secs_f64()));
+        crate::engine::r2::deviceline::print_device_notes(&out, rc != 0);
         record_run(cmd, Some(rc));
         if rc != 0 {
             RUN_FAILED.store(true, Ordering::SeqCst);
@@ -478,6 +479,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         print(&format!("  {}{}", l.chars().take(400).collect::<String>(), if n > 400 { format!(" ...[{} more characters on this line; @PROBE the file, or cut the line in the command]", n - 400) } else { String::new() }));
     }
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
+    crate::engine::r2::deviceline::print_device_notes(&out, code != RunCode::Exit(0));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
     if code != RunCode::Exit(0) {
         RUN_FAILED.store(true, Ordering::SeqCst);
