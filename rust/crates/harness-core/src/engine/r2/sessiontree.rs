@@ -70,9 +70,8 @@ pub fn worker_time(rec: &mut Value, roster_rec: Option<&Value>, leader: Option<&
     if let Some((t, id)) = super::swarmwatch::worker_last_run(w) {
         if t > py_float(vget(rec, "last_active")) {
             rec["last_active"] = json!(t);
-            if regex::Regex::new(r"^[A-Za-z]+-\d+$").unwrap().is_match(&id) {
-                rec["last_script"] = json!(id);
-            }
+            // Comment (decision): a fresh time beside the registry's old id would name the wrong script, so an id the run record does not give is dropped ('?')
+            rec["last_script"] = if id.is_empty() { json!("?") } else { json!(id) };
         }
     }
 }
@@ -350,12 +349,12 @@ mod worker_time_tests {
     fn a_workers_last_run_is_read_from_its_own_runs_folder() {
         let gd = std::env::temp_dir().join(format!("worker-runs-{}", std::process::id()));
         std::fs::create_dir_all(gd.join("llm_harness").join("runs")).unwrap();
-        std::fs::write(gd.join("llm_harness").join("runs").join("CR-12.json"), "{}").unwrap();
+        std::fs::write(gd.join("llm_harness").join("runs").join("000012_ab12cd.json"), "{}").unwrap();
         std::fs::write(gd.join("llm_harness").join("runs").join("side_x.json"), "{}").unwrap();
         let w = json!({"leader": "lead", "git_dir": gd.to_string_lossy()});
         let mut rec = json!({"last_active": 1000.0, "last_script": "S-8560"});
         worker_time(&mut rec, Some(&w), Some("lead"));
-        assert_eq!(rec["last_script"], "CR-12");
+        assert_eq!(rec["last_script"], "S-12");
         assert!(now() - py_float(&rec["last_active"]) < 120.0, "{rec}");
         let mut other = json!({"last_active": 1000.0, "last_script": "S-1"});
         worker_time(&mut other, Some(&w), Some("someone-else"));

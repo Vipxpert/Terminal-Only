@@ -113,7 +113,8 @@ pub fn worker_last_run(w: &Value) -> Option<(f64, String)> {
     listdir_sorted(&rd)
         .into_iter()
         .filter(|f| f.ends_with(".json") && !f.starts_with("side_"))
-        .map(|f| (mtime(&join(&[&rd, &f])), f.trim_end_matches(".json").to_string()))
+        // Comment (invariant): a run record is named <script number, six digits>_<key>.json (opsexpand find_run); its letters are not in the name, so the id is S-<number>, as '@MORE runs' names it
+        .map(|f| (mtime(&join(&[&rd, &f])), f.split('_').next().and_then(|n| n.parse::<i64>().ok()).map_or(String::new(), |n| format!("S-{n}"))))
         .fold(None, |best: Option<(f64, String)>, cur| match best {
             Some(b) if b.0 >= cur.0 => Some(b),
             _ => Some(cur),
