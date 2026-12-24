@@ -654,6 +654,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "GROUP" => {
                 push(&mut p, "group", json!(if arg.is_empty() { "list" } else { arg.as_ref() }));
             }
+            "SAID" => {
+                push(&mut p, "saids", json!(arg.clone()));
+            }
             "SESSION_NAME" => {
                 p.insert("session_name".into(), json!(arg.clone()));
             }

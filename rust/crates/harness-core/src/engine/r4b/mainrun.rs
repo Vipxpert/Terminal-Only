@@ -751,6 +751,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         let reg = load_json(Path::new(&sessions_path()), json!({}));
         crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &crate::engine::r3::duty::l1_duties(None));
     }
+    for w in strs(vget(&p, "saids")) {
+        print!("{}", crate::engine::r3::said::said_command(&w));
+    }
     unsend_messages(&mut p)?;
     msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;

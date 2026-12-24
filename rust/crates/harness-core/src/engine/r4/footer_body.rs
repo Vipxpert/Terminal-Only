@@ -206,6 +206,11 @@ pub fn print_footer_body(state: Option<&Value>) {
         print("=== goal, notes and standing rules: unchanged since this prompt's first run, so not repeated (@L1_REFRESH prints them again) ===");
         ctx("rule", &format!("(all {})", rules.len()), "held back", "unchanged since this prompt's first run");
     }
+    if !repeat {
+        for l in super::saidfoot::not_taken_up() {
+            print(&format!("=== {l} ==="));
+        }
+    }
     if !rules.is_empty() && !quiet_turn {
         print_rules(state, &rules, &briefs, &brief_conds, &Value::Bool(l1_refresh), &mode);
     }
@@ -289,6 +294,13 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             print(&format!("  [COMPACTION DETECTED \u{2014} AI report] {} -> restoring full L1", why_ref));
         } else if periodic_due {
             print(&format!("  [L1 PERIODIC REFRESH] {} clean turns elapsed since last full L1 \u{2014} scheduled safety reminder (certainty: Scheduled, not a compaction detection)", cur_turns + 1));
+        }
+    }
+    // Comment (decision): PM-340: the owner feared their words got lost in a compaction, so its first run gives back what they said since this branch last went into its base
+    if compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF") && !hook_reason.starts_with("NEW CHAT"))) {
+        let s = super::saidfoot::since_after_compaction();
+        if !s.trim().is_empty() {
+            print(s.trim_end());
         }
     }
     let (mut hidden, mut compact_hidden) = (0usize, 0usize);
