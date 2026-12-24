@@ -22,7 +22,8 @@ fn start(top: &Path, ws: &Path, title: &str) -> Child {
     }
     c.current_dir(ws).env("HOME", top).env("LLM_HARNESS_HOME", top.join("home")).env("LLM_HARNESS_WORK_MODE", "collab").env("LLM_HARNESS_NO_REAL_TABS", "1").env("LLM_HARNESS_FETCH", "off");
     let mut p = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let text = format!("@SCRIPT [G: {title}]\n@WORKSPACE {}\n@SESSION a | a\n@GIT_MERGE feature\n", ws.display());
+    // Comment: the role gate refuses edits, commits and merges until the session has picked a role; @ROLE counts in the same script. A role in its own words, since a test's engine has no workflow_commands.txt beside it and so knows no catalogue role
+    let text = format!("@SCRIPT [G: {title}]\n@WORKSPACE {}\n@SESSION a | a\n@ROLE fixture | delivers the test's change | ends when the test ends\n@GIT_MERGE feature\n", ws.display());
     p.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
     p
 }
