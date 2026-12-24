@@ -19,6 +19,8 @@ pub struct Checkout {
 pub enum Cross {
     /// A file of the claim with uncommitted changes there: (file, session that changed it, folder).
     Changed(String, String, String),
+    /// A scope entry of the claim overlapping one a session holds there: (this claim's entry, the session, its entry, folder).
+    Claimed(String, String, String, String),
 }
 
 /// The session in `reg` that changed `file`: the one whose scope covers it, else the one active last.
@@ -43,6 +45,26 @@ pub fn cross_clashes(paths: &[String], me: &str, others: &[Checkout]) -> Vec<Cro
             }
         }
     }
+    // Comment (decision): PM-459: two workers both held CHANGELOG.md, each claim checked only against its own worktree's registry; a session seen in several checkouts (a leader keeps a copy of each worker's record) counts by the record active last, which is its own
+    let mut latest: std::collections::BTreeMap<String, (f64, Value, String)> = std::collections::BTreeMap::new();
+    for c in others {
+        for (name, rec) in c.reg.as_object().into_iter().flatten() {
+            let t = py_float(vget(rec, "last_active"));
+            if name != me && latest.get(name).map_or(true, |(t0, _, _)| t > *t0) {
+                latest.insert(name.clone(), (t, rec.clone(), c.folder.clone()));
+            }
+        }
+    }
+    for (name, (_, rec, folder)) in latest {
+        if !truthy(vget(&rec, "scope")) || scope_lapsed(&name, &rec).is_some() {
+            continue;
+        }
+        for (x, y) in scope_overlap(paths, &strs(vget(vget(&rec, "scope"), "paths"))) {
+            if !granted(Some(me), &literal_base(&scope_item(&x).0)) && !out.iter().any(|o| matches!(o, Cross::Changed(f, _, _) if *f == x)) {
+                out.push(Cross::Claimed(x, name.clone(), y, folder.clone()));
+            }
+        }
+    }
     out
 }
 
@@ -59,6 +81,14 @@ pub fn cross_lines(found: &[Cross]) -> Vec<String> {
                     format!("send what you need in it with '@MESSAGE {who} | <the change in /{f}> | wait none'")
                 };
                 lines.push(format!("    /{f} has uncommitted changes by {who} in {folder}: leave it out of this @SCOPE and {instead}"));
+            }
+            Cross::Claimed(x, who, y, folder) => {
+                let instead = if literal_base(&scope_item(x).0).eq_ignore_ascii_case("CHANGELOG.md") {
+                    "put the line in your @GIT_COMMIT block as 'Release-Note: <the line>'".to_string()
+                } else {
+                    format!("ask for it with '@MESSAGE {who} | <why you need {x}> | wait none'")
+                };
+                lines.push(format!("    {x} overlaps {who}'s {y} in {folder}: leave it out of this @SCOPE and {instead}"));
             }
         }
     }
@@ -95,5 +125,18 @@ mod tests {
         assert!(cross_lines(&found).join("\n").contains("'Release-Note: <the line>'"));
         let clean = Checkout { folder: "/p/main".into(), reg: json!({}), dirty: vec![] };
         assert!(cross_clashes(&["CHANGELOG.md".into()], "w2", &[clean]).is_empty(), "nothing changed elsewhere: the claim goes through");
+    }
+
+    #[test]
+    fn a_file_another_checkouts_session_holds_is_refused() {
+        let now = crate::engine::common::now();
+        let w1_own = Checkout { folder: "/p/w1".into(), reg: json!({"w1": {"scope": {"paths": ["CHANGELOG.md"]}, "last_active": now}}), dirty: vec![] };
+        let lead = Checkout { folder: "/p/main".into(), reg: json!({"w1": {"scope": {"paths": ["old.rs"]}, "last_active": now - 600.0}, "w2": {"scope": {"paths": ["x.rs"]}, "last_active": now}}), dirty: vec![] };
+        let found = cross_clashes(&["CHANGELOG.md".into(), "y.rs".into()], "w2", &[lead, w1_own]);
+        assert_eq!(found, vec![Cross::Claimed("CHANGELOG.md".into(), "w1".into(), "CHANGELOG.md".into(), "/p/w1".into())], "the second worker is refused; w1's own record (active last) counts, not the leader's old copy, and w2's own copy is no clash");
+        let lines = cross_lines(&found).join("\n");
+        assert!(lines.contains("CHANGELOG.md overlaps w1's CHANGELOG.md in /p/w1") && lines.contains("'Release-Note: <the line>'"), "{lines}");
+        let stale = Checkout { folder: "/p/main".into(), reg: json!({"w1": {"scope": {"paths": ["old.rs"]}, "last_active": now}}), dirty: vec![] };
+        assert!(cross_clashes(&["new.rs".into()], "w2", &[stale]).is_empty(), "no overlap: the claim goes through");
     }
 }
