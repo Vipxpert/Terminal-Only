@@ -11,15 +11,15 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## The roles and refresh round (handover, 2026-12-24)
 
-Written by the leader (session cli-redesign) from its own handover summary after a compaction, not from a fresh read of the code: check a commit, a path or a line number before relying on it. Everything here is on the owner's main machine only, not pushed. The five workers are paused ('@BRAKE <worker> | resume').
+Written by the leader (session cli-redesign) from its own handover summary after a compaction, not from a fresh read of the code: check a path, a line number or a test count before relying on it. The commits, the branches they are on, and the merge with main were checked in git the same afternoon. Everything here is on the owner's main machine only, not pushed. The five workers are paused ('@BRAKE <worker> | resume').
 
 ### Landing this round, in this order
 
-1. **The 7 failing checks.** r2/githolder.rs refuses a request before the check on held files has answered. At the last report this failed unfinished_work 2, team_proposal 2, footer_once 1, desk_friction 2. It was first put on rust-direct's 395e7c9, which is wrong. git-developer has the fix (PM-472, PM-509). Next: rename-qa applies those exact lines to the combined tree and reruns the four suites.
-2. **main has moved.** origin/main has 7 commits of session graph-intel (an Antigravity chat; tip d605e62, which extracts a layered-rules crate). They touch deskguard.rs, deskopen.rs, deskreview.rs and workflow_commands.txt, which this round changes too, and Cargo.toml, CHANGELOG.md and the tree. Next: merge main into the combined tree, never the other way round, and read each of the four files after it. Not tried yet.
-3. **The combined tree** is on rename-qa's branch (last known 65513b8). It holds 230340c, rust-direct's 2b517db, fd72188 and 4ac1e9d, the tests, and the desk channel tests of PM-342.
+1. **The 7 failing checks.** r2/githolder.rs refuses a request before the check on held files has answered. At the last report this failed unfinished_work 2, team_proposal 2, footer_once 1, desk_friction 2. It was first put on rust-direct's 395e7c9, which is wrong. git-developer has the fix (PM-472, PM-509). No commit that names this fix was seen on git-developer's branch (tip 9de665e), so look at the uncommitted files of that worktree first. Next: rename-qa applies those exact lines to the combined tree and reruns the four suites.
+2. **main has moved.** origin/main has 7 commits of session graph-intel (an Antigravity chat; tip d605e62, which extracts a layered-rules crate). They touch deskguard.rs, deskopen.rs, deskreview.rs and workflow_commands.txt, which this round changes too, and Cargo.toml, CHANGELOG.md and the tree. A trial merge of rename-qa's 96d6e74 with origin/main (nothing changed by it) conflicts in four files: rust/crates/harness-cli/src/main.rs, rust/crates/harness-desk/src/hooks.rs, docs/trees/tree_master.txt and CHANGELOG.md. The harness's own changelog merge could not run in the Linux sandbox, so CHANGELOG.md may merge by itself on Windows. The four shared files above merge without a conflict, but the leader's uncommitted changes to them were not part of the trial. Expect a conflict of meaning in the hooks: main wires Antigravity and Claude Code Stop hooks (06e03d9), --hook-turn on agent_turn.json (be9949b) and the desk tab from --hook-turn (98fdeac), while msg-redirect rebuilt the same hooks to match the Python ones. Decide which behaviour stays before resolving, and run hook parity after it. Next: merge main into the combined tree, never the other way round.
+3. **The combined tree** is on rename-qa's branch (65513b8, then 96d6e74 with a desk channel test for a main folder and its worktree). It holds 230340c, rust-direct's 2b517db, fd72188 and 4ac1e9d, the tests, and the desk channel tests of PM-342.
 4. **The leader's 8 uncommitted files** in the worktree llm_harness.cli-redesign: both specs, delegate.rs, deskguard.rs, deskopen.rs, deskreview.rs, suite_ports_desk.rs, workflow_commands.txt. They make each desk request read the recommendation whose key fits it (k, c, p, d for a review, y or n otherwise). They need the round's code, so they are committed at landing. Tested on 230340c: harness-core lib 479 passed, 0 failed; review_recommend 8 of 8, review_recommend_stale 3 of 3, merge_review 10 of 10, desk_arm 3 of 3.
-5. **Take out what does not exist yet:** @GIT_RELEASE_LINES is named in workflow_commands.txt:184, playbooks/release.txt:6 and r2/githolder.rs:414, and the directive is not built.
+5. **Take out what does not exist yet:** @GIT_RELEASE_LINES is named in workflow_commands.txt:184, playbooks/release.txt:6 and r2/githolder.rs:414, and the directive is not in this round. It is built on git-developer's branch (cdb87f8), so either take the text out now or bring that commit and f8ab5da, which it needs, into the round; taking the text out is the smaller step.
 6. **Papers:** CHANGELOG lines (asked from the four builders, PM-515 to PM-518), the State lines in docs/specs/layered-writing.md and docs/specs/team-and-roles.md, and '@TREE sync' for tree_channels.html and deskreview.rs.
 7. **One full run after the last change,** then one review, merge, push and install. The last full run of main (385 suites, 2330 passed, 0 failed) was before this round.
 8. **After the install, on the owner's machine:** a live @L1_REFRESH, @SAID on a real transcript, and the promise in the next part.
@@ -43,18 +43,20 @@ The quotes are exact; a reading is the leader's and is marked. A later chat corr
 
 ### Finished by workers, for the next round (do not merge early)
 
-- **page-ui-dev, after c783bcd:** d6034fc (shorter session list in the footer; land first), 1c99408, ff92c96, 6d92c66, 1f7e791, 5b694bf and later ones.
-- **git-developer, after b20ff86:** f36e692 (unfinished work listed once; land first), 79ded66 (claims), 3c1ad58 and 1e26e03 (a pull gets past memory commits), and later ones.
-- **msg-redirect, after 15b3c5b:** 69355df, b0500e2 (hookturn.rs) and later ones.
+None of these has been merged with the others or been through a full run. The subjects say what each does; the worker's own tests are not listed here.
+
+- **page-ui-dev, after c783bcd (tip f1e56fb):** land first: d6034fc (the session list in full once per prompt, then one line), with 1c99408 and ff92c96 (a worker's real last run in it). Then a20e143 and 3dd02f3 (a message arrives and shows as written, several lines included), 6d92c66 (LOOP CHECK), 1f7e791 (a second wake is no failure), 5b694bf (an install approved on the page wakes the chat), c348aa9 (@XREF says when the graph is unavailable) and f1e56fb (every index run recorded).
+- **git-developer, after b20ff86 (tip 9de665e):** land first: f36e692 (UNFINISHED WORK in full once per prompt). Then the claims bba3937, 81c397b, 84245e6, c255ea2 and 79ded66; the pull past memory commits 3c1ad58 and 1e26e03; 8c005ca (a usage limit read only from the run that just ended); f8ab5da (commit trailers), cdb87f8 (@GIT_RELEASE_LINES) and 9de665e (@GIT_HOLDER take).
+- **msg-redirect, after 15b3c5b (tip dac4549):** the hooks in Rust matching the Python ones: 69355df, 5fd7379, b0500e2, ee992f7, 3d50664 and dac4549 (Codex's PYTHON CHECK). a20e143 is on this branch too. These meet main's own hook changes, see step 2 above.
 
 ### Queued for the next round, not built
 
 - **rust-direct:** ROLE DUE; the desk path that skips the role gate (role_gate 3); the install step: `if let Some(c) = crate::engine::r2::installsteps::install_step_more(other, rest) { return c; }` first in the `other =>` arm of install_step_cli in r4b/mainrun.rs; two lines in swarmext.rs for 8c005ca; adding and removing jobs; PM-339, 348, 252, 203, 397.
-- **git-developer:** commit trailers in payload.rs, @GIT_RELEASE_LINES, @GIT_HOLDER take.
+- **git-developer:** nothing else queued: the commit trailers, @GIT_RELEASE_LINES and '@GIT_HOLDER take' are committed, see above.
 - **page-ui-dev:** within one checkout every desk request still queues, even reads and messages (deskchannel.rs); @SPLIT with @SCOPE in the same script; the footer of '@MORE S-n'; the "-0.0s" time; the graph fallback below.
-- **msg-redirect:** G5; .git/llm_harness in hooks.rs; Codex's PYTHON CHECK; Antigravity's --hook-turn.
+- **msg-redirect:** Antigravity's --hook-turn, after main's be9949b and 98fdeac, which changed it. G5 and the .git/llm_harness state in hooks.rs look covered by 3d50664 and ee992f7; ask the worker.
 - **No owner yet:** the launchers off harness.py, steps 2 to 9; the second device slice; the rename to layered content with todo exits; then archiving harness.py and closing the workers.
-- **The graph indexer (CBM) crashes at times:** exit 0xC0000005 after 119 s and 88 s, once fine in 17.6 s. The cause is not proven. A failed index was retried each time, about 100 s a time. Wanted: remember the failure, fall back, keep the index log (r1/graph.rs).
+- **The graph indexer (CBM) crashes at times:** exit 0xC0000005 after 119 s and 88 s, once fine in 17.6 s. The cause is not proven. A failed index was retried each time, about 100 s a time. c348aa9 and f1e56fb (next round) handle a failed index of an unchanged checkout, name the CBM log, and record every run, so overlapping runs can be seen. Next: once they are in use, read cbm_index_runs.jsonl for a crash that overlaps another run before naming a cause. main's 33eea2c and f77e667 change r1/graph.rs too.
 - **One flaky check:** a desk load failure in 1 of 5 runs of rename-qa; cause unknown.
 
 ### Token use (the owner, 2026-12-24: the doubled 5-hour limit was gone in 30 minutes)
@@ -77,6 +79,9 @@ No split per chat was measured; the order below is the leader's estimate.
 - friction: '@DESK --recommend y' beside '@DESK --trust' was refused with "write '@DESK --recommend <k|c|p|d>'", so the owner sees a prompt with no recommendation. Check that the 8 files above cover a --trust request.
 - friction: a script that also sends a request to the desk holds its other results back until the wait ends, so a plain read came about 15 minutes late.
 - friction: a paused or stopped worker would have been resumed by the harness at the limit's reset (16:01) although the owner had asked to wrap up; the leader had to pause each one by hand. Wanted: one directive that pauses the whole team.
+- friction: docs/backlog.md leaves a session's scope once the harness has committed it, so the next correction of the same text is refused until it is claimed again.
+- friction: a @REDO correction whose text holds edit markers (@TEXT_REPLACE, === OLD ===) is applied and then also read as one more edit of its own, which fails and holds back the whole script.
+- open: the leader's uncommitted change in r2/delegate.rs sits beside page-ui-dev's claim on its function rust_program; look at both when landing.
 
 ### Built, never proven where it matters
 
