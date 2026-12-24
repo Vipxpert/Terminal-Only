@@ -265,11 +265,22 @@ pub fn print_unfinished_report() {
         }
     }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
-    if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {
+    if unfinished_short(&r, crate::engine::r1::stubs::agent_mode(), crate::engine::r3::glossary::line_due("unfinished", &r), refresh_run()) {
         println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
     } else if !r.is_empty() {
         println!("{r}");
     }
+}
+
+/// True when the report prints as one 'unchanged' line: an auto-shell chat that saw it in full earlier, and never on a refresh.
+pub fn unfinished_short(report: &str, agent: bool, due: bool, refresh: bool) -> bool {
+    // Comment (decision): owner 2026-12-24: "The purpose of a refresh is to give back the exact text that would get lost ... Not to show that something is unchanged", so @L1_REFRESH and the first run after a compaction print the list in full
+    report.starts_with(UNFINISHED_HEAD) && agent && !due && !refresh
+}
+
+// Comment (workaround): crate::engine::r4::footer_body::refresh_now() is rust-direct's and not on this branch yet; this calls it once it lands
+fn refresh_run() -> bool {
+    false
 }
 
 /// The unfinished-work report for the end of a terminal command's output, which has no script footer to carry it.
@@ -308,4 +319,19 @@ pub fn foot_mine() -> Value {
 pub fn foot_state() -> Value {
     let s = _FOOT_CTX.lock().unwrap().state.clone();
     s.unwrap_or_else(load_state)
+}
+
+#[cfg(test)]
+mod short_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_prints_unfinished_work_in_full() {
+        let r = format!("{UNFINISHED_HEAD}\n  a | holds files");
+        assert!(unfinished_short(&r, true, false, false), "seen earlier in an auto-shell chat: the short line");
+        assert!(!unfinished_short(&r, true, false, true), "a refresh gives the full list back");
+        assert!(!unfinished_short(&r, false, false, false), "a manual chat always reads it in full");
+        assert!(!unfinished_short(&r, true, true, false), "due again: in full");
+        assert!(!unfinished_short(UNFINISHED_NONE, true, false, false));
+    }
 }
