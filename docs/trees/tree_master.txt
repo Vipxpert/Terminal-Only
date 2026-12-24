@@ -1406,6 +1406,7 @@
                             ├── names() (L77-L77)
                             ├── deviceline() (L78-L78)
                             ├── installsteps() (L79-L79)
+                            ├── hookreach() (L80-L80)
                             ├── swarm() (L77-L77)
                             ├── team() (L79-L79)
                             ├── swarmwatch() (L81-L81)
@@ -1836,7 +1837,7 @@
                                 ├── a_refusal_says_the_device_is_there_but_the_service_is_not() (L117-L120)
                                 ├── public_addresses_success_and_plain_mentions_get_nothing() (L123-L131)
                                 └── each_address_is_named_once() (L134-L139)
-                        └── installsteps.rs
+                        ├── installsteps.rs
                             ├── file_version() (L12-L19)
                             ├── mtime() (L21-L23)
                             ├── newest_under() (L25-L37)
@@ -1847,6 +1848,20 @@
                                 ├── touch() (L78-L83)
                                 ├── the_version_line_is_read_as_getver_reads_it() (L86-L98)
                                 └── binaries_older_than_any_source_are_stale() (L101-L125)
+                        └── hookreach.rs
+                            ├── clean() (L10-L22)
+                            ├── same() (L24-L30)
+                            ├── git_state() (L33-L45)
+                            ├── project_root() (L48-L59)
+                            ├── known_projects() (L62-L73)
+                            ├── strings() (L75-L82)
+                            ├── reached_project() (L85-L119)
+                            ├── outside_deny_reason() (L122-L125)
+                            ├── outside_decision() (L128-L135)
+                            └── tests() (L138-L184)
+                                ├── temp() (L142-L146)
+                                ├── a_call_from_outside_into_a_project_is_refused_as_python_refuses_it() (L150-L165)
+                                └── a_project_by_machine_state_counts_and_the_home_folder_never_does() (L168-L183)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
