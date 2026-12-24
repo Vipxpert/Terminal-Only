@@ -340,7 +340,17 @@ pub fn reached_layers_text() -> Vec<String> {
             Some(id) => note_rule_find(&id.to_lowercase()),
             None => known.iter().find(|(k, _)| k == key).map(|(_, r)| r.clone()),
         };
-        let Some(r) = r.filter(truthy) else { continue };
+        let Some(r) = r.filter(truthy) else {
+            // Comment (decision): PM-443: a rule this session moved, whose text cannot be found now, is named with where it was looked for instead of being left out
+            if stored.get("why").is_some() && !stored.get("off").map_or(false, truthy) {
+                let where_ = match key.strip_prefix("note/") {
+                    Some(id) => format!("no note {id} in this project's notes"),
+                    None => "no approved skill that fits this session's tags holds this rule (looked in this project's skills and the library)".to_string(),
+                };
+                out.push(format!("  === RULE {key}, at layer {}: its text is missing: {where_} ===", py_str(&stored["at"])));
+            }
+            continue;
+        };
         let p = layer_pos_for(&r, Some(stored));
         if p.get("off").map_or(false, truthy) || p.get("at") == r["layers"].get(0).map(|l| &l["id"]) {
             continue;
