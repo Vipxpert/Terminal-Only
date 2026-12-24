@@ -135,7 +135,9 @@ fn main_run() -> Result<i32, String> {
     // Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if !(has(&argv, "--menu") || has(&argv, "--launch")) && (has(&argv, "--workspace") || has(&argv, "--shell") || !stdin_tty) {
         tee_install();
-        if agent_mode() && experimental_context() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) && env("LLM_HARNESS_NO_PAGE").map_or(true, |s| s.is_empty()) {
+        // Comment (decision): PM-454 (owner via the leader, 2026-12-24): the host's limit does not depend on our mode: in the plain mode a lone @L1_REFRESH wrote one 75 KB output to Claude Code, which kept a 2 KB preview; the output is held and paged for every host whose limit is known (OUTPUT_BUDGET is Claude Code's), and the experimental switch still holds it for the others, as before; a person at a terminal is no host
+        let limit_known = crate::engine::r3::agentrun::host_name() == "claude-code";
+        if agent_mode() && (limit_known || experimental_context()) && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) && env("LLM_HARNESS_NO_PAGE").map_or(true, |s| s.is_empty()) {
             tee_hold();
         }
     }
