@@ -58,10 +58,139 @@ pub fn parked_rows() -> Vec<String> {
     rows
 }
 
+/// Local-only allowlist of parked branches the user explicitly chose to edit alongside (`--allow-parked <branch>`).
+pub fn parked_allow_path() -> String {
+    let sp = sessions_path();
+    if let Some(dir) = std::path::Path::new(&sp).parent() {
+        if !dir.as_os_str().is_empty() {
+            return dir.join("parked_allow.json").to_string_lossy().into_owned();
+        }
+    }
+    ".git/llm_harness/parked_allow.json".to_string()
+}
+
+pub fn parked_allowed() -> HashSet<String> {
+    let p = parked_allow_path();
+    load_json(&p, json!({}))
+        .get("allowed")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_parked_allow(branch: &str) -> Result<(), String> {
+    let b = branch.trim();
+    if b.is_empty() {
+        return Err("--allow-parked requires a branch name (e.g. origin/trust/...)".to_string());
+    }
+    let p = parked_allow_path();
+    let mut allowed: BTreeSet<String> = parked_allowed().into_iter().collect();
+    allowed.insert(b.to_string());
+    let list: Vec<Value> = allowed.into_iter().map(Value::String).collect();
+    save_json(&p, &json!({ "allowed": list }));
+    Ok(())
+}
+
+/// User-only CLI handler: `--allow-parked <branch>` records a local override for a parked remote branch.
+pub fn allow_parked_branch_cli() -> Result<i32, String> {
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv();
+    let branch = argv
+        .iter()
+        .position(|a| a == "--allow-parked")
+        .and_then(|i| argv.get(i + 1))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if branch.is_empty() {
+        println!("Usage: --allow-parked <remote/branch>");
+        return Ok(1);
+    }
+    save_parked_allow(&branch)?;
+    println!("  [PARKED ALLOWED] edits overlapping {branch} are now allowed in this checkout");
+    Ok(0)
+}
+
+/// Return `(branch, commit_count, changed_files)` for each parked remote branch not in `parked_allowed()`.
+/// Local-only (zero network): compares `HEAD...<remote_ref>` and ignores `.llm_harness/` / `.terminal-only/` memory files.
+pub fn parked_branch_files() -> Vec<(String, u64, Vec<String>)> {
+    if gv(&MODE) != "git" || footer_lean() {
+        return Vec::new();
+    }
+    let allowed = parked_allowed();
+    let tracked: HashSet<String> = py_splitlines(&run_git(&["for-each-ref", "--format=%(upstream:short)", "refs/heads"]).1)
+        .iter()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let listing = run_git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"]).1;
+    let mut out = Vec::new();
+    for line in py_splitlines(&listing).iter().take(20) {
+        let r = line.trim();
+        if r.is_empty() || tracked.contains(r) || r.ends_with("/HEAD") || !r.contains('/') || allowed.contains(r) {
+            continue;
+        }
+        let n_str = run_git(&["rev-list", "--count", r, "--not", "--branches"]).1.trim().to_string();
+        let cnt = n_str.parse::<u64>().unwrap_or(0);
+        if cnt == 0 {
+            continue;
+        }
+        let diff_out = run_git(&["diff", "--name-only", &format!("HEAD...{r}")]).1;
+        let files: Vec<String> = py_splitlines(&diff_out)
+            .into_iter()
+            .map(|f| f.trim().trim_start_matches('/').replace('\\', "/"))
+            .filter(|f| {
+                !f.is_empty()
+                    && !f.starts_with(".llm_harness/")
+                    && !f.starts_with(".terminal-only/")
+            })
+            .collect();
+        if !files.is_empty() {
+            out.push((r.to_string(), cnt, files));
+        }
+    }
+    out
+}
+
+/// Map normalized file path -> `(parked_branch, commit_count)` for O(1) edit-guard lookups.
+pub fn parked_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut map = std::collections::BTreeMap::new();
+    for (branch, cnt, files) in parked_branch_files() {
+        for f in files {
+            map.entry(f).or_insert_with(|| (branch.clone(), cnt));
+        }
+    }
+    map
+}
+
 // Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
 pub fn _foot_parked(_why: &str) -> FootText {
     let rows = foot_memo("parked", parked_rows);
-    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }))
+    let mut scope_hits: Vec<String> = Vec::new();
+    if let Some(sess) = foot_session() {
+        let sp = sessions_path();
+        let reg = load_json(&sp, json!({}));
+        let owned = reg.get("sessions").and_then(|s| s.get(&sess)).and_then(|r| r.get("scope")).and_then(|sc| sc.get("paths"));
+        if let Some(paths) = owned.and_then(Value::as_array) {
+            let pat_list: Vec<String> = paths.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            if !pat_list.is_empty() {
+                for (f, (br, _)) in parked_file_owners() {
+                    if pat_list.iter().any(|pat| scope_path_covers(pat, &f)) {
+                        scope_hits.push(format!("{f} ({br})"));
+                    }
+                }
+            }
+        }
+    }
+    let scope_note = if scope_hits.is_empty() {
+        String::new()
+    } else {
+        format!(" | INSIDE YOUR SCOPE: {}", few(&scope_hits, 4))
+    };
+    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine{} | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }, scope_note))
 }
 
 /// Said on the run that finds new commits by someone else; they are then marked seen, so the line hides again until the next ones arrive.
@@ -390,5 +519,72 @@ mod tests {
             assert!(run_capped(&["no-such-program-xyz".to_string()], 5, None).is_err());
         }
         assert_eq!(few(&["a".into(), "b".into(), "c".into()], 2), "a, b +1 more");
+    }
+
+    #[test]
+    fn parked_overlap_blocks_shared_file_and_respects_allow() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("parked_guard_{nanos}"));
+        let remote = base.join("remote.git");
+        let work = base.join("work");
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let o = Command::new("git").args(args).current_dir(dir).output().unwrap();
+            assert!(o.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&o.stderr));
+        };
+
+        git(&remote, &["init", "--bare"]);
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["config", "user.email", "t@example.com"]);
+        git(&work, &["config", "user.name", "Test"]);
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        std::fs::write(work.join("src/a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(work.join("src/b.rs"), "fn b() {}\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        git(&work, &["push", "-u", "origin", "main"]);
+
+        // Create a parked branch from another machine modifying src/a.rs and .terminal-only/notes.md
+        git(&work, &["checkout", "-b", "trust/other-box"]);
+        std::fs::write(work.join("src/a.rs"), "fn a() { /* parked */ }\n").unwrap();
+        std::fs::create_dir_all(work.join(".terminal-only")).unwrap();
+        std::fs::write(work.join(".terminal-only/notes.md"), "note\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "parked work"]);
+        git(&work, &["push", "origin", "trust/other-box"]);
+        git(&work, &["checkout", "main"]);
+        git(&work, &["branch", "-D", "trust/other-box"]);
+
+        let old_cwd = std::env::current_dir().unwrap();
+        let old_mode = gv(&MODE);
+        let old_hdir = gv(&HARNESS_DIR);
+        let old_sdir = gv(&SHARED_DIR);
+        std::env::set_current_dir(&work).unwrap();
+        gset(&MODE, "git");
+        let hdir = work.join(".git").join("llm_harness").to_string_lossy().into_owned();
+        gset(&HARNESS_DIR, &hdir);
+        gset(&SHARED_DIR, &hdir);
+
+        let owners = parked_file_owners();
+        assert_eq!(owners.get("src/a.rs"), Some(&("origin/trust/other-box".to_string(), 1)));
+        assert!(!owners.contains_key("src/b.rs"), "unrelated file must remain editable");
+        assert!(!owners.contains_key(".terminal-only/notes.md"), "project memory must be ignored");
+
+        // User approves override -> overlap clears
+        save_parked_allow("origin/trust/other-box").unwrap();
+        assert!(parked_file_owners().is_empty());
+
+        std::env::set_current_dir(&old_cwd).unwrap();
+        gset(&MODE, &old_mode);
+        gset(&HARNESS_DIR, &old_hdir);
+        gset(&SHARED_DIR, &old_sdir);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

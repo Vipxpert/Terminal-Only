@@ -172,6 +172,8 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
     let mut blocked: Vec<(String, String)> = vec![];
     // Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
     let incoming = incoming_files();
+    // Comment (decision): parked remote branches (unmerged work from another machine) carry the same conflict risk; refuse overlapping file edits unless the user explicitly overrides with --allow-parked <branch>
+    let parked_owners = crate::engine::r1::footer_more::parked_file_owners();
     for i in 0..n {
         let op = p["ops"][i].clone();
         if truthy(vget(&op, "blocked")) {
@@ -188,6 +190,12 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
             if !hit.is_empty() && incoming.contains(&hit) && !shared_edit_ok(&hit) {
                 p["ops"][i]["blocked"] = json!(format!("GitHub has newer changes to /{hit}: bring them in first with @GIT_PULL (@GIT_PULL merge when diverged), resolve any conflict, then resend"));
                 break;
+            }
+            if !hit.is_empty() && !shared_edit_ok(&hit) {
+                if let Some((branch, cnt)) = parked_owners.get(&hit) {
+                    p["ops"][i]["blocked"] = json!(format!("parked branch {branch} ({cnt} commit(s) not on local branches) also modifies /{hit}: pick up or merge {branch} first, or override with '--allow-parked {branch}' (auto-shell: '@DESK --allow-parked {branch}')"));
+                    break;
+                }
             }
         }
         if truthy(vget(&p["ops"][i], "blocked")) {

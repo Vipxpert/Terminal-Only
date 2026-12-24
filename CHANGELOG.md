@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(guard): add parked-branch file-overlap safeguard in `harness-core` (`r1/footer_more.rs`, `r2/guard.rs`, `r4b/mainrun.rs`) — refuses edits touching files modified on an unmerged parked remote branch (ignoring `.llm_harness/` and `.terminal-only/` memory files and leaving unrelated files editable), surfaces `INSIDE YOUR SCOPE:` in the `PARKED:` footer, and supports explicit user override via `--allow-parked <branch>` (`@DESK --allow-parked <branch>` in auto-shell).
+
 - fix(rules,kb): add triple-backtick fence safety (BT3 sentinel / 4-space indented Markdown) to `[L1-Script]` so it survives compaction without needing a manual `@KB` pull, and update `chatui-triple-backticks` in `knowledge/chat-interfaces.txt`
 - fix(rules): update `[L1-Script]` missing-output rule to report unconfirmed effects without falsely claiming `[validated]` that the user did not run the script, exempt zero-directive/idle scripts, and allow cheap read-only `@GIT_STATUS`/`@PROBE` verification when ambiguous
 - feat(layered): extract standalone, stateless, zero-harness-dependency `layered-rules` crate (`rust/crates/layered-rules`, with JSON stdio binary for Go/Python/TS snap-in) and wire `harness-core` (`when.rs` and `layered.rs`) directly onto it
