@@ -22,7 +22,8 @@ def check(name, ok, out=""):
 HOME = tempfile.mkdtemp(prefix="desk-channel-home-")
 # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
 BASE = dict({k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}, LLM_HARNESS_ROLE="developer")
-BASE.update(LLM_HARNESS_HOME=HOME, LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3", LLM_SKIP_DOCKER="1")
+# Comment: a git project refuses every edit until its work mode is chosen; the suite chooses it as the user would
+BASE.update(LLM_HARNESS_HOME=HOME, LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3", LLM_SKIP_DOCKER="1", LLM_HARNESS_WORK_MODE="solo")
 CHAT_ENV = dict(BASE, CLAUDE_CODE_SESSION_ID="desk-channel-host", LLM_HARNESS_NO_PROMPT="1")
 
 
@@ -44,13 +45,18 @@ def edit(old, new):
     return ["@SCOPE desk channel test | a.txt", "@TEXT_REPLACE /a.txt", "=== OLD ===", old, "=== NEW ===", new, "=== END ==="]
 
 
+def queued_here(out):
+    """The run's own [DESK] line, saying its script went to the desk; the standing rules name [DESK] too, so the word alone proves nothing."""
+    return any(l.startswith("  [DESK] ") for l in out.split("\n"))
+
+
 def tab_now(out):
     m = re.search(r"DESK TAB NOW[^\n]*", out)
     return m.group(0) if m else ""
 
 
-def text(ws):
-    return open(os.path.join(ws, "a.txt")).read()
+def text_of(ws, name):
+    return open(os.path.join(ws, name)).read()
 
 
 def items(line):
@@ -65,23 +71,53 @@ def chat_in(cwd, ws, lines):
     return p.stdout.decode("utf-8", "replace").replace("\r", "")
 
 
-# one chat working in one project over two of its folders
-P = project("mono")
-subprocess.run(["git", "init", "-q", P])
-for sub in ("s1", "s2"):
-    os.makedirs(os.path.join(P, sub))
-    with open(os.path.join(P, sub, "a.txt"), "w", newline="\n") as f:
-        f.write("one\ntwo\nthree\nfour\n")
-S1, S2 = os.path.join(P, "s1"), os.path.join(P, "s2")
-out1 = chat_in(P, S1, edit("two", "TWO-S1"))
-out2 = chat_in(P, S2, edit("two", "TWO-S2"))
-check("a script that changes a file in each of two folders goes to the desk, and nothing changes yet", "[DESK]" in out1 and "[DESK]" in out2 and text(S1) == text(S2) == "one\ntwo\nthree\nfour\n", (out1[-600:], out2[-600:]))
-line1, line2 = items(tab_now(chat_in(P, S1, ["@LIST_DIR /"]))), items(tab_now(chat_in(P, S2, ["@LIST_DIR /"])))
-check("two requests that touch nothing in common both wait for the user at once: neither is queued behind the other", [i.startswith("WAITS FOR THE USER") for i in line1 + line2] == [True, True], (line1, line2))
-out3 = chat_in(P, S1, edit("three", "THREE-S1"))
-line1 = items(tab_now(chat_in(P, S1, ["@LIST_DIR /"])))
-queued = [i for i in line1 if i.startswith("QUEUED ")]
-check("a request in the same folder as an earlier one is queued behind it, and the line names what it waits for", "[DESK]" in out3 and len(line1) == 2 and line1[0].startswith("WAITS FOR THE USER") and queued and " behind " in queued[0] and queued[0].endswith("answer that one first"), line1)
+def edit_of(name, old, new):
+    return ["@SCOPE desk channel test | %s" % name, "@TEXT_REPLACE /%s" % name, "=== OLD ===", old, "=== NEW ===", new, "=== END ==="]
+
+
+def put(path, body="one\ntwo\nthree\nfour\n"):
+    with open(path, "w", newline="\n") as f:
+        f.write(body)
+
+
+# Comment (decision): cli-redesign (PM-510): one desk per chat for all checkouts of one repository (desk_dir lives in the folder .git shares), so the main folder and its worktree are the normal pair of folders side by side; plain subfolders opened as workspaces keep desks of their own
+M = project("main")
+for a in (["init", "-q", "-b", "main"], ["add", "a.txt"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+    subprocess.run(["git"] + a, cwd=M)
+W = M + "-wt"
+subprocess.run(["git", "worktree", "add", "-q", W, "-b", "side"], cwd=M)
+put(os.path.join(M, "m.txt"))
+put(os.path.join(W, "w.txt"))
+out1 = chat_in(M, M, edit_of("m.txt", "two", "TWO-M"))
+out2 = chat_in(M, W, edit_of("w.txt", "two", "TWO-W"))
+check("a script that changes a file in the main folder and one in its worktree both go to the desk, and nothing changes yet", queued_here(out1) and queued_here(out2) and text_of(M, "m.txt") == text_of(W, "w.txt") == "one\ntwo\nthree\nfour\n", (out1[-600:], out2[-600:]))
+line = items(tab_now(chat_in(M, M, ["@LIST_DIR /"])))
+check("one desk holds both, and the two touch nothing in common, so both wait for the user at once: neither is queued", len(line) == 2 and all(i.startswith("WAITS FOR THE USER") for i in line) and any("m.txt" in i for i in line) and any("w.txt" in i for i in line), line)
+out3 = chat_in(M, M, edit_of("m.txt", "three", "THREE-M"))
+line = items(tab_now(chat_in(M, W, ["@LIST_DIR /"])))
+queued = [i for i in line if i.startswith("QUEUED ")]
+check("a request in the same folder as an earlier one is queued behind it, and the line names what it waits for (read from the worktree too)", queued_here(out3) and len(line) == 3 and len(queued) == 1 and "behind" in queued[0] and "m.txt" in queued[0].split(" behind ")[1] and queued[0].endswith("answer that one first"), line)
+
+if T.AVAILABLE:
+    s = T.Screen([sys.executable, HARNESS, "--workspace", M, "--desk", "alpha"], BASE)
+    if s.wait_for(("Install it now with pip", "waits for you"), 15) == "Install it now with pip":
+        s.press("n")
+        s.wait_for("waits for you", 15)
+    s.pump(ARM)
+    first = T.plain(s.since())
+    rows = [l for l in first.split("\n") if re.search(r"WAITS FOR YOU|QUEUED", l)]
+    check("the tab shows both folders' requests waiting and the third queued, with what it waits for", sum("WAITS FOR YOU" in r for r in rows) == 2 and sum("QUEUED behind" in r for r in rows) == 1, rows)
+    pinned = []
+    for _ in range(3):
+        s.press("s")
+        s.pump(1.5)
+        got = [l for l in T.plain(s.since()).split("\n") if "waits for you: y runs it" in l or "no other prompt" in l]
+        pinned.append(("w.txt" if "w.txt" in got[-1] else "m.txt" if "m.txt" in got[-1] else got[-1][:80]) if got else "")
+    check("s goes through every waiting prompt and comes back, and never stops on the queued one", len(set(pinned[:2])) == 2 and pinned[2] == pinned[0], pinned)
+    s.close()
+else:
+    T.no_screen("the tab shows both folders' requests waiting and the third queued, with what it waits for")
+    T.no_screen("s goes through every waiting prompt and comes back, and never stops on the queued one")
 
 print("\ndesk channel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
