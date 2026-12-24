@@ -42,7 +42,7 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
     let cur = record(state);
     match cur {
         None => {
-            let duty = duty_session(me, worker_env);
+            let duty = if is_release(reg, me) { me.to_string() } else { duty_session(me, worker_env) };
             // Comment (decision): a project that ran before the git holder existed already has several sessions; a session with the leader role holds it for the others, else the session that runs first, and it is told so; a project with one session hears nothing
             let leader = if duty == me { leader_in(reg, me) } else { None };
             let who = leader.unwrap_or(duty.clone());
@@ -52,6 +52,11 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
         }
         Some(r) => {
             let s = vtext(vget(&r, "session"));
+            // Comment (decision): docs/specs/team-and-roles.md 1d: a session opened with the role release takes the duty along by the same y of the owner that opened it; only a duty given before that session opened moves, so an owner who later moves it elsewhere is not overruled
+            if s != me && is_release(reg, me) && py_float(vget(&r, "since")) < py_float(vget(vget(reg, me), "created")) {
+                let say = format!("=== GIT HOLDER: this release session took the shared git duty along from {} (merging into the base branch, pushing it, tagging, the changelog): follow @PLAYBOOK release ===", if s.is_empty() { "nobody".to_string() } else { s });
+                return Some((make(me, "owner", now_ts), Some(say)));
+            }
             if !s.is_empty() || duty_session(me, worker_env) != me {
                 return None;
             }
@@ -60,6 +65,11 @@ pub fn settle(state: &Value, reg: &Value, me: &str, worker_env: Option<&str>, no
             Some((make(me, "handed", now_ts), Some(say)))
         }
     }
+}
+
+/// True when session `me` holds the role release (its job).
+pub fn is_release(reg: &Value, me: &str) -> bool {
+    vtext(vget(vget(reg, me), "job")).trim().eq_ignore_ascii_case("release")
 }
 
 /// The first session of `reg` other than `me` whose roles include leader, by name.
@@ -463,6 +473,18 @@ pub fn commit_op_message(op: &Value, msg: &str, paths: &[String]) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_session_takes_the_duty_along_once() {
+        let st = json!({KEY: make("lead", "first", 10.0)});
+        let reg = json!({"lead": {}, "rel": {"job": "release", "created": 20.0}});
+        let (rec, say) = settle(&st, &reg, "rel", Some("lead/rel"), 21.0).unwrap();
+        assert_eq!(rec, make("rel", "owner", 21.0));
+        assert!(say.unwrap().contains("@PLAYBOOK release"));
+        let moved_later = json!({KEY: make("lead", "owner", 30.0)});
+        assert!(settle(&moved_later, &reg, "rel", None, 31.0).is_none());
+        assert!(settle(&st, &json!({"dev": {"job": "developer", "created": 20.0}}), "dev", None, 21.0).is_none());
+    }
 
     #[test]
     fn a_commit_op_without_parsed_trailers_is_unchanged() {

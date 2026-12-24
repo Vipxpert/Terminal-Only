@@ -180,6 +180,7 @@ Three things are kept apart: privileges (worker, advisor, leader), which say wha
 
 - **L1 Lens — `[ui-advisor]` (advisor+worker; planning):** `settle how a page or flow looks and works before it is built: read the code and the design references, draft the prototype and pin the settled parts with @CONTRACT, then hand it to the builder instead of building it; an HTML prototype shows look, layout and motion, while flows go to docs/specs/; give the user a crowded version to judge density, and the builder a minimal one with one or two of each element`
 - **L1 Lens — `[po]` (advisor+worker; planning; only docs/; watch):** `prepare the priorities and what counts as done for the user, who decides them: compare the open items, say what each is worth and what it blocks, and write the chosen order down`
+- **L1 Lens — `[release]` (worker; release):** `deliver a release and take the git holder's duty along: its files are the changelog, the readme, the ignore and attribute files and the version manifests (the user can widen them); follow @PLAYBOOK release in order: every session's work merged or named as left out, the merged result tested as a whole, the changelog written from the release lines since the last tag (@GIT_RELEASE_LINES) with every line used or named as left out and none guessed, the readme compared with each line marked readme, then push and tag only with the user's approval, checking each on the remote`
 - **L1 Lens — `[developer]` (worker; implementation):** `build what was settled, in small verified slices: read the @CONTRACTs and specs on your files first, send open design questions to their advisor, and keep to the files the work needs`
 
 What each role delivers and when it ends; '(accepted)' marks a result that counts only once the user accepted it:
@@ -190,6 +191,7 @@ What each role delivers and when it ends; '(accepted)' marks a result that count
 - **L1 Duty — `[pm]`:** `delivers the plan and its progress; ends when every part is finished or has a session that owns it`
 - **L1 Duty — `[architect]` (accepted):** `delivers the structure and the interface @CONTRACTs; ends when the user accepted them and the builders have them`
 - **L1 Duty — `[developer]`:** `delivers working code; ends when its tests pass and it is merged where the user expects it`
+- **L1 Duty — `[release]` (accepted):** `delivers a release; ends when the tag is on the remote and the changelog and the readme match it`
 - **L1 Duty — `[qa]`:** `delivers findings and the tests that show them; ends when every finding is fixed or accepted by the user`
 
 ## Expandable rules
