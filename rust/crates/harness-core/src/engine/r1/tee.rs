@@ -89,6 +89,9 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         data = json!({});
     }
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    // Comment (decision): PM-461: a run that only waits (the listener) pages against nothing, keeps the spool ahead of what it moves itself, and says nothing of unread results, so all of it reaches the chat's next ordinary run in order
+    let quiet = crate::engine::r4b::mainrun::WAIT_ONLY.load(std::sync::atomic::Ordering::SeqCst);
+    let (spool, held_back) = if quiet { (String::new(), spool) } else { (spool, String::new()) };
     // Comment (constraint): PM-458 (2026-12-24): the host counts the output's bytes as well, and page_output, cut_results and split_footer_rules count characters; text past ASCII takes up to three bytes each, so their budget is scaled to this text's bytes per character, and the guard below measures bytes
     let cb = if text.is_empty() { budget } else { (budget as u128 * text.chars().count() as u128 / text.len() as u128) as usize };
     let (shown, mut rest) = page_output(text, &spool, Some(cb), force, part);
@@ -109,7 +112,7 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         }
     }
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it; unread results stay saved until a later run's cut, and every finished run until then says they wait
-    let pending = if force || more.is_some() { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
+    let pending = if force || quiet || more.is_some() { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
     let waits = pending.chars().count() as u64;
     let tell = !pending.is_empty() && !shown.contains("\n=== MORE (") && data.get("told").and_then(Value::as_u64) != Some(waits);
@@ -144,6 +147,7 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
             }
         }
     }
+    let (rest, spool) = if quiet { (held_back.clone() + &rest, held_back) } else { (rest, spool) };
     if rest != spool || more.is_some() || tell {
         if tell {
             data["told"] = json!(waits);
