@@ -81,6 +81,13 @@ fn rand_u64() -> u64 {
 
 const SYNTAX_LINE: &str = "[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob[,glob]  |  @SCOPE <aim> | /path, /path  |  @FILE /path, then @HUNK <symbol or TOP> | <label> with lines === OLD ===, the whole old lines, === NEW ===, the new lines, === END ===  |  @NEW_FILE /path, its lines, @END_NEW_FILE  |  @GIT_COMMIT type(scope): subject, one /path per line, @END_GIT_COMMIT  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS";
 
+/// Whether this run's footer is a refresh (@L1_REFRESH, or the first run after a host compaction), set once at its start: every footer line that would say 'unchanged' or 'listed earlier' prints its text in full instead (PM-356).
+pub static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn refreshing() -> bool {
+    REFRESHING.load(Ordering::Relaxed)
+}
+
 /// Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode.
 pub fn print_footer_body(state: Option<&Value>) {
     let mut repeat = false;
@@ -104,7 +111,10 @@ pub fn print_footer_body(state: Option<&Value>) {
         }
         // Comment (decision): a host compaction hook marks the session in the middle of a prompt, after its first run already briefed the rules; without this the next run said the rules were unchanged and the summary had dropped them
         let hooked = me.is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null));
-        repeat = footer_repeat() && !hooked;
+        // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost'; an @L1_REFRESH later in a prompt counted as a repeat and printed no goal, so the flag is taken once here, before the full print clears the hook's mark
+        let refresh_now = hooked || *L1_REFRESH.lock().unwrap();
+        REFRESHING.store(refresh_now, Ordering::Relaxed);
+        repeat = footer_repeat() && !refresh_now;
         if !repeat {
             print_goal(st);
             ctx("goal", "", "shown", "");
