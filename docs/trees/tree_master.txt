@@ -1405,6 +1405,7 @@
                             ├── delegate() (L75-L75)
                             ├── names() (L77-L77)
                             ├── deviceline() (L78-L78)
+                            ├── installsteps() (L79-L79)
                             ├── swarm() (L77-L77)
                             ├── team() (L79-L79)
                             ├── swarmwatch() (L81-L81)
@@ -1823,7 +1824,7 @@
                             └── refresh_tests() (L226-L249)
                                 ├── hand_outs_name_each_session_once_and_drop_returned_files() (L277-L296)
                                 └── a_refresh_prints_each_short_line_whole() (L230-L248)
-                        └── deviceline.rs
+                        ├── deviceline.rs
                             ├── Failure() (L18-L22)
                             ├── private_v4() (L25-L31)
                             ├── connect_failures() (L34-L52)
@@ -1835,6 +1836,17 @@
                                 ├── a_refusal_says_the_device_is_there_but_the_service_is_not() (L117-L120)
                                 ├── public_addresses_success_and_plain_mentions_get_nothing() (L123-L131)
                                 └── each_address_is_named_once() (L134-L139)
+                        └── installsteps.rs
+                            ├── file_version() (L12-L19)
+                            ├── mtime() (L21-L23)
+                            ├── newest_under() (L25-L37)
+                            ├── rust_sources_newer() (L41-L50)
+                            ├── install_step_more() (L53-L65)
+                            └── tests() (L68-L126)
+                                ├── temp() (L72-L76)
+                                ├── touch() (L78-L83)
+                                ├── the_version_line_is_read_as_getver_reads_it() (L86-L98)
+                                └── binaries_older_than_any_source_are_stale() (L101-L125)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
