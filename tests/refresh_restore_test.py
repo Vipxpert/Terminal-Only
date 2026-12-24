@@ -243,6 +243,21 @@ for label, mode in (("plain mode", None), ("experimental context mode", {"LLM_HA
     judge_big("%s, the second @L1_REFRESH" % label, again)
     chat(WS, "gamma", SID_C, "@PROBE /big.txt | Lines | 1-400", extra=mode)
     judge_big("%s, a lone @L1_REFRESH after a long run" % label, parts_of("@L1_REFRESH after a long run | High", mode))
+    # Comment (decision): cli-redesign (PM-455): the limit is Claude Code's, not the mode's, so an ordinary run with a very long result (big.txt is about 32 KB by itself) is cut too, and what was cut comes with @MORE
+    long = parts_of("@PROBE /big.txt | Lines | 1-400", mode)
+    sizes = [(len(p), len(p.encode("utf-8"))) for p in long]
+    check("%s, an ordinary run with a very long result: each output stays under 30,000 characters and bytes" % label, all(c <= LIMIT and b <= LIMIT for c, b in sizes), sizes)
+    joined = "\n".join(long)
+    check("%s, and what was cut comes with @MORE, to the last line" % label, all("line %05d" % i in joined for i in (0, 199, 399)), (sizes, joined[-300:]))
+    # Comment: seen on the owner's machine (PM-462 a): a listener run (@WAIT_MSG inbox) between a refresh with text still waiting and the next ordinary run took the waiting text, which the chat never reads there
+    first = chat(WS, "gamma", SID_C, "@L1_REFRESH before a listener | High", extra=mode)
+    listener = chat(WS, "gamma", SID_C, "@WAIT_MSG inbox | 2", extra=mode)
+    rest = parts_of("@LIST_DIR /", mode)
+    after = flat("\n".join([first] + rest))
+    check("%s, a listener between a refresh and the next run takes none of the waiting text" % label, not any(flat(n) in flat(listener) for n in notes), [l[:120] for l in listener.split("\n") if "BIGNOTE" in l][:3])
+    check("%s, and the ordinary runs around it hold every opened note in full" % label, all(flat(n) in after for n in notes), [n[:14] for n in notes if flat(n) not in after])
+    # Comment: seen on the owner's machine (PM-462 b): a refresh that also cuts results of its own came out at 30.9 KB with its OUTPUT CUT line counted
+    judge_big("%s, a refresh that also cuts results of its own" % label, parts_of("@L1_REFRESH a summary replaced the turns | High\n@PROBE /big.txt | Lines | 1-400", mode))
 print("test workspace: " + TMP)
 print("refresh restore: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
