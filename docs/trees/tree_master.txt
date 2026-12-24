@@ -1732,6 +1732,9 @@
                             ├── carry_roster() (L335-L351)
                             ├── rename_leaves() (L354-L367)
                             ├── rename_question() (L370-L378)
+                            ├── carry_messages() (L381-L400)
+                            ├── carry_events() (L403-L412)
+                            ├── alias_claim() (L415-L426)
                             ├── move_file() (L380-L382)
                             ├── carry_everything() (L385-L422)
                             └── tests() (L302-L411)
@@ -1742,6 +1745,7 @@
                                 ├── sessions_with_no_area_are_checked_by_their_name() (L350-L357)
                                 ├── rename_keeps_the_old_name_as_an_alias() (L360-L386)
                                 ├── the_rename_carries_trust_contracts_and_the_roster() (L516-L536)
+                                ├── queued_mail_follows_and_an_older_name_stays_with_its_chat() (L598-L617)
                                 ├── no_says_no_until_roles_change() (L389-L402)
                                 └── check_refuses_empty_and_long() (L405-L410)
                         ├── deskguard.rs
